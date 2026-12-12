@@ -67,14 +67,13 @@ public final class TerminalSession {
 
     /// Why a dead terminal's host was lost (nil: its process ended, or it runs).
     public var hostLoss: TerminalHostLoss? {
-        didSet { if hostLoss != oldValue { view.showHostLoss(hostLoss, cause: hostLossCause) } }
+        didSet { if !suppressHostLossSync, hostLoss != oldValue { view.showHostLoss(hostLoss, cause: hostLossCause); TerminalLaunchErrorMessage.sync(in: self) } }
     }
-
-    /// What the lost host left as evidence (who signalled it, whether it had
-    /// panicked), shown after the reason. Set it before `hostLoss`.
-    public var hostLossCause: TerminalHostLossCause? {
-        didSet { if hostLossCause != oldValue { view.showHostLoss(hostLoss, cause: hostLossCause) } }
-    }
+    /// Raw daemon `end.detail` for a launch failure; set via `TerminalLaunchErrorMessage.applyHostLoss`.
+    public var hostLossDetail: String?
+    /// Evidence the lost host left; set before `hostLoss` or via `TerminalLaunchErrorMessage.applyHostLoss`.
+    public var hostLossCause: TerminalHostLossCause? { didSet { if !suppressHostLossSync, hostLossCause != oldValue { view.showHostLoss(hostLoss, cause: hostLossCause) } } }
+    var suppressHostLossSync = false
 
     /// The daemon reports the shell's host link down (tab `terminal_state`):
     /// the banner names it instead of leaving a silent last screen.
@@ -157,12 +156,13 @@ public final class TerminalSession {
     /// Tasks an owner ties to this session's lifetime: ``close()`` cancels them.
     public var closeCancels: [Task<Void, Never>] = []
     /// Latest `.resize` grid, re-applied to a swapped-in surface.
-    private var canonicalGrid: TerminalGridSize?
-    /// The current link's last "Sized for" notice (nil: it fits, or the link said nothing yet).
-    private var linkSizedFor: TerminalSizedFor?
-    /// True once the current surface received a replay or output; a later
-    /// replay then needs a fresh surface.
+    var canonicalGrid: TerminalGridSize?
+    /// Who sizes the grid, from the current link: the dimensions chip and Connected Devices.
+    public let sizing = TerminalLinkSizing()
+    /// True once the current surface received a replay or output; a later replay then needs a fresh surface.
     private(set) var surfaceHasContent = false
+    /// In-terminal launch-failure payload rendered on the current surface (cleared on surface swap).
+    var renderedLaunchErrorPayload: Data?
     let frameHold = TerminalFrameHold()
     /// READY snapshots restored in place, and surfaces swapped in for a
     /// later VT replay (diagnostics: a snapshot attach never swaps).
@@ -178,6 +178,7 @@ public final class TerminalSession {
     /// Local-history READYs restored with the surface's own reflowed history
     /// (proves the local path ran in dogfood).
     private(set) var localSnapshots = 0
+    let digestRepair = TerminalDigestRepair() // the drift probe (lane T7, TerminalDigestRepair)
 
     /// Reports a pane that still shows nothing after a reveal (``TerminalBlankWatch``).
     let blankWatch: TerminalBlankWatch
@@ -195,7 +196,8 @@ public final class TerminalSession {
     /// - Parameter blankClock: The clock of the blank-pane check after a reveal; tests pass a manual clock.
     /// - Parameter historyFind: The daemon's whole-history search that Cmd-F uses; nil searches the screen only.
     public init(io: any TerminalIO, ownsGeometry: Bool = true, localEcho: TerminalLocalEchoPreference? = nil,
-                blankClock: any Clock<Duration> = ContinuousClock(), historyFind: (any TerminalFindHistory)? = nil) {
+                blankClock: any Clock<Duration> = ContinuousClock(), historyFind: (any TerminalFindHistory)? = nil,
+                initialFrame: NSRect? = nil, initialScale: CGFloat? = nil) {
         self.io = io
         predictsLocalEcho = localEcho?.predicts ?? true
         // Settings > Experiments > Terminal History Find, on by default (Leo's ask, cmux#53180): turned off keeps Ghostty's screen search.
@@ -208,10 +210,12 @@ public final class TerminalSession {
         let (outgoing, continuation) = AsyncStream<TerminalOutgoing>.makeStream(bufferingPolicy: .unbounded)
         input = TerminalInputSink(continuation: continuation)
 
-        view = TerminalHostView()
+        let hostView = TerminalHostView(initialFrame: initialFrame, initialScale: initialScale)
+        view = hostView
         echo = io.predictsEcho
             ? TerminalEchoPredictor(engine: TerminalEchoPrediction(enabled: predictsLocalEcho, remote: true)) : nil
-        surfaceView = TerminalSurfaceView(io: ioMode, input: input, session: nil, prediction: echo?.engine)
+        let surfaceRect = initialFrame.map { hostView.targetSurfaceFrame(for: $0.size) }
+        surfaceView = TerminalSurfaceView(io: ioMode, input: input, session: nil, prediction: echo?.engine, initialFrame: surfaceRect, initialScale: initialScale)
         surfaceView.bridge.takeUnretainedValue().installLinkFilter(nil)
         surfaceView.session = self
         surfaceView.ownsGeometry = ownsGeometry
@@ -227,8 +231,8 @@ public final class TerminalSession {
                 switch item {
                 case .bytes(let data):
                     await io.write(data)
-                case .filePaste(let pasteboard):
-                    do { try await io.pasteFiles(pasteboard) }
+                case .filePaste, .filePasteEncoding:
+                    do { try await io.pasteFiles(item.filePaste()) }
                     catch {
                         if Task.isCancelled { return }
                         await self?.filePasteFailed()
@@ -241,16 +245,14 @@ public final class TerminalSession {
                     await io.takeOverSize(setLatest: setLatest)
                 case .reconnect:
                     await io.reconnectRequested()
-                case .resync:
-                    await io.resyncRequested()
+                case .resync(let reason):
+                    await io.resyncRequested(reason: reason)
                 }
             }
         }
 
         eventsTask = Self.consume(io.events, probeSource: io.typingProbeSource, changes: frameChanges, for: self)
-        // The first grid report fired inside the surface init, before
-        // `session` was set; report it now.
-        surfaceView.updateSurfaceSize(forceReport: true)
+        // Defer first grid report until the view is shown with valid non-zero target layout bounds.
         #if DEBUG || CMUX_BENCH_HOOKS
         if NewTerminalTrace.shared.isArmed { traceSurfaceCreated(io: io) }
         #endif
@@ -470,16 +472,16 @@ public final class TerminalSession {
         view.onClose = nil
         onClose?()
         surfaceView.clipboardRequests.cancelPendingWrite()
-        surfaceView.cancelGridReport()
-        eventsTask?.cancel()
-        eventsTask = nil
+        eventsTask?.cancel(); eventsTask = nil
+        writerTask?.cancel(); writerTask = nil
         closeCancels.forEach { $0.cancel() }
         closeCancels = []
         input.finish()
-        frameHold.end() // a held frame has no time limit: it goes with the session, not with the object
+        frameHold.end()
         blankWatch.cancel()
         echo?.close()
         surfaceView.removeFromSuperview()
+        surfaceView.tearDownSurface()
     }
 
     // MARK: Events
@@ -524,24 +526,20 @@ public final class TerminalSession {
         #endif
         switch event {
         case .replay(let data):
-            if surfaceHasContent { swapSurface() }
+            if surfaceHasContent || renderedLaunchErrorPayload != nil { swapSurface() }
             surfaceView.lane?.processOutput(data, replacesScreen: true)
             surfaceHasContent = true
             frameHold.contentQueued()
             TerminalTimings.contentApplied()
         case .kittyReplay(let replay):
-            // GhosttyNextKit restores Kitty graphics through GHOSTSNP snapshots
-            // (terminal-snapshot-v1), not the desktop fork's kitty replay. Until
-            // this view attaches in snapshot mode (S2b), the VT part is
-            // replayed and on-screen Kitty images come back only when the
-            // program draws them again.
-            if surfaceHasContent { swapSurface() }
+            // GhosttyNextKit restores Kitty graphics via GHOSTSNP snapshots; replay VT here.
+            if surfaceHasContent || renderedLaunchErrorPayload != nil { swapSurface() }
             surfaceView.lane?.processOutput(replay.vt, replacesScreen: true)
             surfaceHasContent = true
             frameHold.contentQueued()
             TerminalTimings.contentApplied()
         case .snapshot(let data, let phase):
-            // The same surface takes the owner's state: no swap.
+            if phase.isReady, renderedLaunchErrorPayload != nil { swapSurface() }
             let restored = await restoreSnapshot(data, phase: phase)
             guard restored, phase.isReady else { return }
             restoredSnapshots += 1
@@ -552,6 +550,7 @@ public final class TerminalSession {
             TypingLatencyProbe.shared.mark(.outputReceived, source: io.typingProbeSource,
                                            next: surfaceView.lane.map { .object(ObjectIdentifier($0)) })
             ExpectedActivity.shared.note(.terminalOutput)
+            if renderedLaunchErrorPayload != nil { swapSurface() }
             guard let lane = surfaceView.lane else { return }
             await lane.waitForCapacity()
             // The surface may have been swapped while waiting (a replay).
@@ -564,26 +563,26 @@ public final class TerminalSession {
             await applyCanonicalGrid(TerminalGridSize(columns: columns, rows: rows))
         case .exited:
             model.hasExited = true
+            frameHold.end()
         case .status(let status):
             model.connection = status
             model.hasExited = status == .exited
+            if status == .exited { frameHold.end(); TerminalLaunchErrorMessage.sync(in: self) }
             surfaceView.updateReflowPreview()
             view.showStatus(status)
-            // A disconnected or exited view no longer knows who sets the grid; the next link says
-            // again. A connected one shows what its link said while it attached.
-            if status != .connected { linkSizedFor = nil }
-            view.showSizedFor(status == .connected ? linkSizedFor : nil)
+            view.showSizedFor(sizing.linkChanged(connected: status == .connected))
+        case .screenDigest(let digest):
+            await digestRepair.check(digest, in: self)
         case .sizedFor(let sizedFor):
-            // Kept even before the link is connected: a restored tab or a re-attach can get its size
-            // state before the replay connects it, and the daemon sends it again only when it changes.
-            linkSizedFor = sizedFor
-            view.showSizedFor(model.connection == .connected ? sizedFor : nil)
+            view.showSizedFor(sizing.noticed(sizedFor, connected: model.connection == .connected))
+        case .sizeSharing(let sharing):
+            sizing.shared(sharing, connected: model.connection == .connected)
         }
     }
 
     /// Take over ("Sized for" chip): this view sets the grid, always with a new claim; under a
     /// policy that picks by size the terminal becomes last active first.
-    func takeOverSize(setLatest: Bool) {
+    public func takeOverSize(setLatest: Bool) {
         input.takeOverSize(setLatest: setLatest)
     }
 
@@ -594,25 +593,11 @@ public final class TerminalSession {
         input.reconnect()
     }
 
-    /// Locks the live mirror to the owner's grid in stream order: the lock
-    /// is queued on the output lane behind every chunk received before this
-    /// event, so Ghostty reflows the same screen the owner reflowed. Every
-    /// `.resize` applies; the event is the PTY's size at this point in the
-    /// stream.
-    private func applyCanonicalGrid(_ grid: TerminalGridSize) async {
-        if canonicalGrid != grid { echo?.gridChanged() }
-        canonicalGrid = grid
-        surfaceView.applyAnnouncedGrid(grid)
-    }
-
-    /// Ghostty has no reset API, so a new replay goes into a new surface
-    /// that takes the old one's place (cmux-tui-contract.md 3.2).
     private func swapSurface() {
-        let old = surfaceView
-        old.clipboardRequests.cancelPendingWrite()
-        old.cancelGridReport() // detached: its waiting grid is not this session's any more
+        let old = surfaceView; old.clipboardRequests.cancelPendingWrite(); old.cancelGridReport(); old.flushRevealRedraws()
         let wasFirstResponder = old.isFirstResponder
-        let fresh = TerminalSurfaceView(io: ioMode, input: input, session: self, prediction: echo?.engine)
+        let reuseFrame: NSRect? = old.frame.width >= 1 && old.frame.height >= 1 ? old.frame : nil
+        let fresh = TerminalSurfaceView(io: ioMode, input: input, session: self, prediction: echo?.engine, initialFrame: reuseFrame, initialScale: old.resolvedBackingScale)
         swappedSurfaces += 1
         #if DEBUG || CMUX_BENCH_HOOKS
         if NewTerminalTrace.shared.isArmed { traceSurfaceSwapped(fresh) }
@@ -625,14 +610,14 @@ public final class TerminalSession {
         fresh.bridge.takeUnretainedValue().linkFilter.setWorkingDirectory(model.workingDirectory)
         view.install(fresh)
         echo?.attach(to: fresh)
-        frameHold.begin(old: old, fresh: fresh, in: view) // no empty frame until the fresh one draws (cx-6so.23)
+        frameHold.begin(old: old, fresh: fresh, in: view)
         applyTheme(to: fresh, clearing: false, animated: false)
-        TerminalFontScale(old).carry(to: fresh) // after the theme: its config update can reset the size
-        // Nothing was parsed into the fresh surface yet: no drain needed.
+        TerminalFontScale(old).carry(to: fresh)
+        old.tearDownSurface()
         if let canonicalGrid { fresh.applyAnnouncedGrid(canonicalGrid) }
         if wasFirstResponder { FocusRoute(.system, "a terminal surface swapped").moveKeyboard(in: fresh.window, to: fresh) }
         surfaceHasContent = false
-        // The fresh surface has no search; an open find bar searches it again.
+        renderedLaunchErrorPayload = nil
         find.surfaceReplaced()
     }
 
@@ -664,7 +649,7 @@ public final class TerminalSession {
 
     func noteLocalHistoryMismatch() {
         localHistoryMismatches += 1
-        input.resync()
+        input.resync(.localHistoryMismatch)
     }
 
     func surfaceDidGainFocus() {
@@ -673,6 +658,7 @@ public final class TerminalSession {
 
     /// The surface reports its grid to the PTY owner (``TerminalIO/resizeOnMain(cols:rows:window:)``).
     func surfaceDidReport(grid: TerminalGridSize, pixelWidth: Int, pixelHeight: Int) {
+        TerminalLaunchErrorMessage.reflow(in: self)
         guard ownsGeometry else { return }
         // An IO with a main-actor path takes every grid there, so a final grid never overtakes, or
         // is overtaken by, an older grid still in the ordered input stream.

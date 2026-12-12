@@ -30,6 +30,8 @@ SHIPPED_TEAM=7WLXT3NR37
 # same PR, or not at all.
 pinned_helper_id() {
   case "$1" in
+    com.cmuxterm.app) echo com.cmuxterm.app.screen-sharing ;;
+    com.cmuxterm.app.rc) echo com.cmuxterm.app.rc.screen-sharing ;;
     com.cmuxterm.app.nightly) echo com.cmuxterm.app.nightly.screen-sharing ;;
     com.cmuxterm.app.nightly.cmux-next-stable) echo com.cmuxterm.app.nightly.cmux-next-stable.screen-sharing ;;
     *) echo "" ;;

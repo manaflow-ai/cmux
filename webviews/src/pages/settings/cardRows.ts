@@ -1,26 +1,8 @@
 // The schema rows each card draws itself, so SectionView can leave them out of their groups
 // without importing the card. The cards load on demand (components/cardModules.tsx); these keys
 // stay in the page's startup script, the card's code and art do not.
-import { useSettingsState } from "./context";
+import { useSettingsSelector } from "./context";
 import { DARK_KEY, DYNAMIC_KEY, LIGHT_KEY, LOCATION_KEY, SCHEDULE_KEY } from "./wallpaperSwitch";
-
-export const CHIEF_PET_ENABLED = "home.chiefPetEnabled";
-export const CHIEF_PET_MASCOT = "home.chiefPetMascot";
-export const CHIEF_BUBBLE_STYLE = "home.chiefBubbleStyle";
-/** The bubble colors every chat starts with (`HomeBubbleColorsSetting`), in the schema's order. */
-export const CHIEF_BUBBLE_COLORS: readonly string[] = ["sent", "sentText", "received", "receivedText"].map(
-  (role) => `home.bubbleColors.${role}`,
-);
-/** Whether the main Chief's chat shows the Feed's notices (`HomeFeedRowsSetting`). */
-export const CHIEF_FEED_IN_CHIEF = "home.feedInChief";
-/** The rows the Chief Pet card draws in place of their group. */
-export const CHIEF_PET_ROWS: ReadonlySet<string> = new Set([
-  CHIEF_PET_ENABLED,
-  CHIEF_PET_MASCOT,
-  CHIEF_BUBBLE_STYLE,
-  ...CHIEF_BUBBLE_COLORS,
-  CHIEF_FEED_IN_CHIEF,
-]);
 
 export const CHIEF_ENGINE = "home.chiefEngine";
 /** The rows the Chiefs card draws in place of their group. */
@@ -51,6 +33,9 @@ export const COMPUTER_USE_ROWS: ReadonlySet<string> = new Set([
   ...COMPUTER_USE_SWITCHES,
 ]);
 
+/** The schema rows CloudSectionCards draws itself (in its GitHub card). */
+export const CLOUD_SECTION_ROWS: ReadonlySet<string> = new Set(["cloud.useMyGitHubLogin"]);
+
 export const BACKGROUND_KEY = "appearance.background";
 export const BACKGROUND_OPACITY_KEY = "appearance.backgroundOpacity";
 /** `appearance.backgroundBlur`: the window's Material, drawn in the card beside Opacity. */
@@ -73,7 +58,7 @@ export const BACKDROP_ROWS: ReadonlySet<string> = new Set([
 
 /** Whether the background picker draws (the host lists the art); its rows show in their group otherwise. */
 export function useBackdropsShown(): boolean {
-  return (useSettingsState().host?.backdrops ?? []).length > 0;
+  return useSettingsSelector((state) => (state.host?.backdrops ?? []).length > 0);
 }
 
 /** `appearance.machineColors`: a machine's color, keyed by its color key. The card draws it, not a map row. */
@@ -118,6 +103,5 @@ export const SPACE_ROWS: ReadonlySet<string> = new Set([
 
 /** Whether the active window has a second space: until then no Settings page names spaces. */
 export function useSeveralSpaces(): boolean {
-  const { host } = useSettingsState();
-  return (host?.rooms?.length ?? 0) > 1;
+  return useSettingsSelector((state) => (state.host?.rooms?.length ?? 0) > 1);
 }

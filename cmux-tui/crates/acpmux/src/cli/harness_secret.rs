@@ -455,7 +455,7 @@ pub async fn set_cmd(id: &str, key: &str) -> Result<()> {
             println!("  {}", reference_line(id, key));
         }
     }
-    super::harness::reload_daemon().await;
+    crate::cli::harness::reload_daemon().await;
     println!("next: cmux harness doctor {id}");
     Ok(())
 }

@@ -68,11 +68,10 @@ import Testing
                 case "session/prompt":
                     let text = (params["prompt"] as? [[String: Any]])?.first?["text"] as? String ?? ""
                     let session = params["sessionId"] as? String ?? ""
-                    // hostd records the message under the id the phone sent it with: that is how the
-                    // phone's bubble knows the Mac has it (#57933).
-                    let promptID = ((params["_meta"] as? [String: Any])?["acpmux"] as? [String: Any])?["promptId"] as? String ?? "next"
                     lock.withLock { prompts.append((machine, session, text)) }
                     result = [:]
+                    // The machine records a message under the id the phone sent it with.
+                    let promptID = ((params["_meta"] as? [String: Any])?["acpmux"] as? [String: Any])?["promptId"] as? String ?? "next"
                     let record: [String: Any] = [
                         "jsonrpc": "2.0", "method": "_acpmux/event", "params": [
                             "sessionId": session, "seq": 4, "at": 4, "dir": "mux", "kind": "user_message",
@@ -186,7 +185,8 @@ import Testing
         a.send(prompt: "continue-a")
         // Wait for the user_message the remote journal returned, then verify
         // which machine actually received the prompt.
-        #expect(await until { a.turns.count > 1 })
+        // The message shows at once (`AcpmuxSessionSource.show`): wait for the machine's record of it.
+        #expect(await until { a.turns.contains { $0.id == "next" } })
         #expect(wire.sent.contains { $0.0 == "vm-a" && $0.1 == "shared" && $0.2 == "continue-a" })
         #expect(!wire.sent.contains { $0.0 == "vm-b" })
         first.disconnect()
@@ -205,30 +205,10 @@ import Testing
         let store = try #require(relay.store(sessionID: session))
         store.send(prompt: "hello from the phone")
         // `wire` is not observed: wait for the user_message the machine sent back, then read what it received.
-        #expect(await until { !store.turns.isEmpty })
+        // The message shows at once (`AcpmuxSessionSource.show`), before the machine has it.
+        #expect(await until { store.turns.contains { $0.id == "next" } })
         #expect(wire.sent.contains { $0.0 == "vm-a" && $0.1 == session && $0.2 == "hello from the phone" })
         relay.disconnect()
-    }
-
-    @Test func channelRecoveryReopensOnlyTheCurrentCloudTarget() async throws {
-        let wire = Wire()
-        let relay = CloudChatRelay(machine: try machine("vm-a", team: "team-a"), macID: "mac")
-        relay.bind(wire)
-        #expect(await ready(relay.hub))
-        let store = try #require(relay.store(sessionID: "shared"))
-        let recover = try #require(relay.hub.onStall)
-        await recover()
-        #expect(relay.hub.isReady)
-        #expect(relay.store(sessionID: "shared") === store)
-        #expect(wire.services.count == 2)
-        #expect(wire.services.allSatisfy { $0.0 == "cloud-acpmux" && $0.1 == ["machine_id": "vm-a", "team_id": "team-a"] })
-        // A recovery captured by the old carrier or before account teardown is inert.
-        await recover()
-        #expect(wire.services.count == 2)
-        let current = try #require(relay.hub.onStall)
-        relay.retire()
-        await current()
-        #expect(wire.services.count == 2)
     }
 
     @Test func reconnectKeepsTheChatStoreAndUsesTheNewCarrier() async throws {

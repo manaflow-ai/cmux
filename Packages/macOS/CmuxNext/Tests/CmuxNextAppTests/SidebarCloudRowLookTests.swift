@@ -6,7 +6,7 @@ import Foundation
 import Testing
 
 /// Leo 2026-10-30, of a Cloud machine drawn as a header with a green dot over a row with a cloud icon, "cmux" and a
-/// second line: "when the fuck did i say i wanted a second fucking line and a green dot and a fuckign ICON ON THE
+/// second line: "when did i say i wanted a second line and a green dot and a icon on the
 /// LEFT!??!!?!?!? JUST DEPICT IT SIMILARLY TO EVERYTHING ELSE". A Cloud section's header is a name, a chevron and a +;
 /// its rows are one line, their title; an idle shell at the machine's home reads "Terminal". The machine mark stays as
 /// base draws it, in the trailing status column (#29833, Leo 2026-11-01: "I HATE THAT THEY'RE ON THE LEFT"). An SSH

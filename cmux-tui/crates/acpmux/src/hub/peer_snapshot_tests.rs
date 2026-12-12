@@ -1398,7 +1398,7 @@ fn the_hub_keeps_a_down_peers_records_and_pages_and_purges_drop_them() {
 
     // A purge on the peer drops it, and a page of it afterwards is not kept.
     let purged = PeerNotice::SessionChanged {
-        session: json!({"sessionId": "m1"}),
+        session: json!({"sessionId": "m1"}).into(),
         kind: "purged".into(),
         seq: 5,
     };
@@ -1426,8 +1426,8 @@ fn the_hub_keeps_a_down_peers_records_and_pages_and_purges_drop_them() {
     );
     hub.peer_snapshots.flush_now();
     assert!(path("m2").exists());
-    let changed = PeerNotice::SessionChanged { session: m2(43), kind: "created".into(), seq: 6 };
-    hub.apply_peer_notice(PEER, peer.generation, changed);
+    let c = PeerNotice::SessionChanged { session: m2(43).into(), kind: "created".into(), seq: 6 };
+    hub.apply_peer_notice(PEER, peer.generation, c);
     hub.peer_snapshots.flush_now();
     assert!(!path("m2").exists());
     hub.forget_peer_cache(PEER);
@@ -2684,4 +2684,23 @@ fn a_copy_a_bound_evicts_is_not_read_ahead_again_until_kept_again() {
     assert!(!covers.evicted.contains_key("first"));
     store.forget_peer(PEER);
     assert!(store.evicted.keys().all(|k| k.0 != PEER), "a forgotten peer's evictions go");
+}
+
+/// Copies a bound takes before they are written are told once, then once a minute with their
+/// count and peers: one line per copy buried every other line of the daemon's log.
+#[test]
+fn bound_evictions_are_told_once_a_minute() {
+    let mut warns = BoundWarns::default();
+    warns.note("kept", &key("a"));
+    assert!(warns.last.is_some() && warns.held.is_empty());
+    for mux in ["b", "c", "d"] {
+        warns.note("kept", &key(mux));
+    }
+    warns.note("memory", &(String::from("other"), String::from("e")));
+    assert_eq!(warns.held.get(&("kept", PEER.to_owned())), Some(&3));
+    assert_eq!(warns.held.get(&("memory", String::from("other"))), Some(&1));
+    // A minute on, the next one is told with what was held, and the count starts again.
+    warns.last = warns.last.map(|at| at - BOUND_WARN_EVERY);
+    warns.note("kept", &key("f"));
+    assert!(warns.held.is_empty());
 }

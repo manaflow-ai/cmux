@@ -30,8 +30,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: sdk-publish-crates
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   version:
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -97,8 +104,8 @@ jobs:
   bindings-e2e-rust:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
-    needs: version
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    needs: [ci-infra-overlay, version]
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 40
     permissions:
       contents: read
@@ -107,10 +114,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Init ghostty submodule
         shell: bash
         run: |
-          bash scripts/ci/init-submodule.sh ghostty
           bash scripts/ci/init-submodule.sh ghostty-next
 
       - name: Install Linux build dependencies

@@ -47,13 +47,15 @@ nonisolated struct WorkspaceRowBadges: Equatable {
     var unreadCount: Int
     var stackLimit: Int
 
+    /// `rules` (a list's ``WorkspaceRowBadgeRules``) answers a question it has seen without asking Rust again.
     init(unread: UnreadState, activity: StatusIndicatorState, stackLimit: Int = SidebarRowBadgeStackCap.five.limit,
-         detailed: Bool = true) {
+         detailed: Bool = true, rules: WorkspaceRowBadgeRules? = nil) {
         self.stackLimit = stackLimit
-        let reply = RowContentFFI.call(BadgesWire(unread, activity, detailed), as: Reply.self)
-        items = reply?.items.map(\.value) ?? []
-        pending = reply?.pending.map(\.value) ?? []
-        unreadCount = reply?.unread_count ?? 0
+        let ask = { RowContentFFI.call(BadgesWire(unread, activity, detailed), as: Reply.self).map(WorkspaceRowBadgeRules.Lists.init) }
+        let reply = if let rules { rules.badges.reply(.init(unread: unread, activity: activity, detailed: detailed), call: ask) } else { ask() }
+        items = reply?.items ?? []
+        pending = reply?.pending ?? []
+        unreadCount = reply?.unreadCount ?? 0
     }
 
     /// The one state a row shows without detailed icons, one color per meaning (Lawrence msg 11983:
@@ -62,10 +64,12 @@ nonisolated struct WorkspaceRowBadges: Equatable {
     /// for something unread or done, else the work in progress (its progress kept), else nothing.
     /// Never two dots (Leo 2026-10-21, on a blue dot beside "Needs you": "why ISN'T THIS JUST A
     /// YELLOW DOT!?"). The rule runs in Rust (`sidebar_row_content::badges::simple`).
-    static func simple(_ items: [StatusIndicatorState]) -> StatusIndicatorState? {
+    static func simple(_ items: [StatusIndicatorState], rules: WorkspaceRowBadgeRules? = nil) -> StatusIndicatorState? {
         struct Request: Encodable { let op = "simple"; var items: [RowStateWire] }
         struct Answer: Decodable { var state: RowStateWire? }
-        return RowContentFFI.call(Request(items: items.map(RowStateWire.init)), as: Answer.self)?.state?.value
+        let ask = { RowContentFFI.call(Request(items: items.map(RowStateWire.init)), as: Answer.self).map { WorkspaceRowBadgeRules.One(state: $0.state?.value) } }
+        let kept = if let rules { rules.simple.reply(items, call: ask) } else { ask() }
+        return kept?.state
     }
 
     /// Whether a row's badge going from `old` to `new` (the same workspace's) is its work finishing:
@@ -97,7 +101,27 @@ nonisolated struct WorkspaceRowBadges: Equatable {
         }
     }
 
-    private struct Reply: Decodable { var items, pending: [RowStateWire], unread_count: Int }
+    fileprivate struct Reply: Decodable { var items, pending: [RowStateWire], unread_count: Int }
+}
+
+/// The row badge rules' answers, kept by a list for its row views (`SidebarRowViewPool.badgeRules`). Each row
+/// configure asked Rust both rules again, two JSON round trips per row a scroll brings in (about 1.9 bridge calls
+/// per configured row in a 1,500-workspace scroll, 2026-12-07), though the rules are pure: `badges` of the unread
+/// state, the activity and `detailed`; `simple` of the pending list. A question seen before is answered from here,
+/// so a scroll over rows in states already seen asks nothing. A failed call is not kept (``RustReplyCache``).
+nonisolated final class WorkspaceRowBadgeRules: Sendable {
+    struct Question: Hashable, Sendable { var unread: UnreadState, activity: StatusIndicatorState, detailed: Bool }
+    struct Lists: Sendable {
+        var items, pending: [StatusIndicatorState], unreadCount: Int
+        fileprivate init(_ reply: WorkspaceRowBadges.Reply) {
+            (items, pending, unreadCount) = (reply.items.map(\.value), reply.pending.map(\.value), reply.unread_count)
+        }
+    }
+    /// `simple`'s answer; a row with nothing to say answers no state, which is kept too.
+    struct One: Sendable { var state: StatusIndicatorState? }
+
+    let badges = RustReplyCache<Question, Lists>()
+    let simple = RustReplyCache<[StatusIndicatorState], One>()
 }
 
 /// How many glyphs the stack shows before the rest go to the tooltip and hover card (Debug

@@ -20,7 +20,7 @@ src="$TMP/src"
 git_q init "$src"
 mkdir -p "$src/cmux-tui" "$src/scripts/cmux-next" "$src/scripts/ci"
 cp "$ROOT/scripts/cmux-next/pin-cmux-tui.sh" "$src/scripts/cmux-next/"
-cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$src/scripts/ci/"
+cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$ROOT/scripts/ci/ci_process_tree.py" "$src/scripts/ci/"
 cp "$ROOT/scripts/cmux-next/cmux-tui-tree-inputs.txt" "$src/scripts/cmux-next/"
 echo reducer > "$src/scripts/cmux-next/build-layout-reducer-ffi.sh"
 "$ROOT/scripts/cmux-next/tests/lib/tree-inputs-fixture.sh" "$src"
@@ -91,13 +91,13 @@ started=$SECONDS
 resolve CMUX_TUI_TREE_POLL_SECONDS=600
 [[ "$status" == 0 ]] || fail "resolve-newest-published failed (exit $status):" "$out" "$err"
 (( SECONDS - started < 300 )) || fail "the resolver waited $((SECONDS - started))s; it must not wait for the tip's tree"
-grep -qx "commit=$published" <<<"$out" || fail "expected commit=$published (newest published tree), got:" "$out" "$err"
-grep -qx "key=$(key "$published")" <<<"$out" || fail "expected the published tree's key, got:" "$out"
-grep -qx "source_commit=$published" <<<"$out" || fail "expected source_commit=$published, got:" "$out"
-grep -qx "tip_key=$(key "$tip")" <<<"$out" || fail "expected tip_key of the checkout, got:" "$out"
-grep -Eqx "behind=[0-9]+" <<<"$out" && grep -Eqx "behind_hours=[0-9]+" <<<"$out" \
+grep -qx "commit=$published" < <(printf '%s\n' "$out") || fail "expected commit=$published (newest published tree), got:" "$out" "$err"
+grep -qx "key=$(key "$published")" < <(printf '%s\n' "$out") || fail "expected the published tree's key, got:" "$out"
+grep -qx "source_commit=$published" < <(printf '%s\n' "$out") || fail "expected source_commit=$published, got:" "$out"
+grep -qx "tip_key=$(key "$tip")" < <(printf '%s\n' "$out") || fail "expected tip_key of the checkout, got:" "$out"
+grep -Eqx "behind=[0-9]+" < <(printf '%s\n' "$out") && grep -Eqx "behind_hours=[0-9]+" < <(printf '%s\n' "$out") \
   || fail "expected behind= (commits) and behind_hours= lines, got:" "$out"
-grep -q "manifest" <<<"$err" && grep -q "${mismatch:0:12}" <<<"$err" \
+grep -q "manifest" < <(printf '%s\n' "$err") && grep -q "${mismatch:0:12}" < <(printf '%s\n' "$err") \
   || fail "the manifest sha256 mismatch of ${mismatch:0:12} must be reported:" "$err"
 
 # The step summary records the tree and the commit.
@@ -110,7 +110,7 @@ grep -q "$(key "$published")" "$summary" && grep -q "$published" "$summary" \
 # The search is bounded: with a window of 2 commits nothing is published.
 resolve CMUX_TUI_TREE_SEARCH_COMMITS=2
 [[ "$status" != 0 ]] || fail "a bounded search with no published tree must fail, got:" "$out"
-grep -q 'no published cmux-tui tree in the last 2 commits' <<<"$err" || fail "the miss needs a clear message:" "$err"
+grep -q 'no published cmux-tui tree in the last 2 commits' < <(printf '%s\n' "$err") || fail "the miss needs a clear message:" "$err"
 
 # The window counts commits, not hours (nightly 46157002388: the newest published tree was 384
 # commits back, past the 300-commit look, under 24 h). CMUX_TUI_TREE_CHANNEL_LOOK=1 ends a miss
@@ -122,8 +122,8 @@ printf '{"commit": "%s", "key": "%s"}\n' "$published" "$(key "$published")" > "$
 resolve CMUX_TUI_TREE_SEARCH_COMMITS=2
 [[ "$status" != 0 ]] || fail "the channel look is off by default, got:" "$out"
 resolve CMUX_TUI_TREE_SEARCH_COMMITS=2 CMUX_TUI_TREE_CHANNEL_LOOK=1
-if ! { [[ "$status" == 0 ]] && grep -qx "key=$(key "$published")" <<<"$out" && grep -qx "commit=$published" <<<"$out" \
-  && grep -qx "source_commit=$published" <<<"$out"; }; then
+if ! { [[ "$status" == 0 ]] && grep -qx "key=$(key "$published")" < <(printf '%s\n' "$out") && grep -qx "commit=$published" < <(printf '%s\n' "$out") \
+  && grep -qx "source_commit=$published" < <(printf '%s\n' "$out"); }; then
   fail "a window miss must take the channel's verified tree (exit $status):" "$out" "$err"
 fi
 printf '{"commit": "%s", "key": "%s"}\n' "$mismatch" "$(key "$mismatch")" > "$cdn/channels/feat-cmux-next.json"
@@ -139,7 +139,24 @@ resolve CMUX_TUI_TREE_SEARCH_COMMITS=x
 git_q clone --depth 1 "file://$src" "$TMP/shallow"
 status=0
 out=$(cd "$TMP/shallow" && env -u GITHUB_STEP_SUMMARY PATH="$TMP/bin:$PATH" bash scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published 2>"$TMP/err") || status=$?
-[[ "$status" == 0 ]] && grep -qx "commit=$published" <<<"$out" || fail "a shallow checkout must deepen and resolve $published (exit $status):" "$out" "$(cat "$TMP/err")"
+[[ "$status" == 0 ]] && grep -qx "commit=$published" < <(printf '%s\n' "$out") || fail "a shallow checkout must deepen and resolve $published (exit $status):" "$out" "$(cat "$TMP/err")"
+
+# A verified tip in a shallow checkout must resolve without deepening. The
+# old resolver fetched the whole search window even when HEAD was published.
+publish "$tip" ""
+git_q clone --depth 1 "file://$src" "$TMP/shallow-tip"
+status=0
+out=$(cd "$TMP/shallow-tip" && env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT PATH="$TMP/bin:$PATH" CMUX_TUI_TREE_SEARCH_COMMITS=300 \
+  bash scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published 2>"$TMP/err") || status=$?
+[[ "$status" == 0 ]] && grep -qx "source_commit=$tip" < <(printf '%s\n' "$out") \
+  && grep -qx "behind=0" < <(printf '%s\n' "$out") \
+  || fail "the shallow tip's verified tree must resolve (exit $status):" "$out" "$(cat "$TMP/err")"
+[[ "$(git -C "$TMP/shallow-tip" rev-parse --is-shallow-repository)" == true ]] \
+  && [[ "$(git -C "$TMP/shallow-tip" rev-list --count HEAD)" == 1 ]] \
+  || fail "the verified tip must not deepen the shallow checkout"
+# Keep the later stale/fallback cases on their original publication fixture.
+rm -rf "$cdn/tree/$(key "$tip")" "$cdn/$tip"
+
 # Never ship a stale build: a newest published tree more than
 # CMUX_TUI_TREE_MAX_AGE_HOURS (default 24) behind the tip fails the nightly.
 echo app2 > "$src/App.swift"; git_q -C "$src" add -A
@@ -147,10 +164,10 @@ future=$(( $(git -C "$src" log -1 --format=%ct) + 30 * 3600 ))
 GIT_COMMITTER_DATE="@$future +0000" git_q -C "$src" commit -m "app 30 h later"
 resolve
 [[ "$status" != 0 ]] || fail "a published tree 30 h behind the tip must fail the 24 h bound, got:" "$out"
-grep -q 'h behind the tip' <<<"$err" && grep -q 'bound 24 h' <<<"$err" \
+grep -q 'h behind the tip' < <(printf '%s\n' "$err") && grep -q 'bound 24 h' < <(printf '%s\n' "$err") \
   || fail "the stale refusal needs a clear message:" "$err"
 resolve CMUX_TUI_TREE_MAX_AGE_HOURS=48
-[[ "$status" == 0 ]] && grep -qx "commit=$published" <<<"$out" && grep -qx "behind_hours=30" <<<"$out" \
+[[ "$status" == 0 ]] && grep -qx "commit=$published" < <(printf '%s\n' "$out") && grep -qx "behind_hours=30" < <(printf '%s\n' "$out") \
   || fail "with a 48 h bound the 30 h old tree resolves with behind_hours=30 (exit $status):" "$out" "$err"
 resolve CMUX_TUI_TREE_MAX_AGE_HOURS=x
 [[ "$status" == 2 ]] || fail "CMUX_TUI_TREE_MAX_AGE_HOURS=x must exit 2, got $status:" "$err"
@@ -164,16 +181,16 @@ mkdir -p "$src/.github/workflows"
 echo "steps: new" > "$src/.github/workflows/nightly.yml"
 git_q -C "$src" add -A; GIT_COMMITTER_DATE="@$future +0000" git_q -C "$src" commit -m "workflow change"
 resolve CMUX_TUI_TREE_MAX_AGE_HOURS=48
-[[ "$status" == 0 ]] && grep -qx "commit=$published" <<<"$out" \
+[[ "$status" == 0 ]] && grep -qx "commit=$published" < <(printf '%s\n' "$out") \
   || fail "without CMUX_TUI_TREE_SAME_PATHS the old tree still resolves (exit $status):" "$out" "$err"
 resolve CMUX_TUI_TREE_MAX_AGE_HOURS=48 CMUX_TUI_TREE_SAME_PATHS=.github/workflows/nightly.yml
 [[ "$status" != 0 ]] || fail "a published tree whose nightly.yml differs from the tip must not resolve, got:" "$out"
-grep -q '.github/workflows/nightly.yml differs from the tip' <<<"$err" \
+grep -q '.github/workflows/nightly.yml differs from the tip' < <(printf '%s\n' "$err") \
   || fail "the workflow skew needs a clear message:" "$err"
 # Once a commit with the tip's workflow has a published tree, it resolves.
 publish "$(git -C "$src" rev-parse HEAD)" ""
 resolve CMUX_TUI_TREE_MAX_AGE_HOURS=48 CMUX_TUI_TREE_SAME_PATHS=.github/workflows/nightly.yml
-[[ "$status" == 0 ]] && grep -qx "source_commit=$(git -C "$src" rev-parse HEAD)" <<<"$out" \
+[[ "$status" == 0 ]] && grep -qx "source_commit=$(git -C "$src" rev-parse HEAD)" < <(printf '%s\n' "$out") \
   || fail "the tip with the same workflow and a published tree must resolve (exit $status):" "$out" "$err"
 
 # Run the workflow's actual path policy against a repaired Chief lockfile.
@@ -192,13 +209,13 @@ git_q -C "$src" add -A; GIT_COMMITTER_DATE="@$future +0000" git_q -C "$src" comm
 repaired=$(git -C "$src" rev-parse HEAD)
 resolve CMUX_TUI_TREE_MAX_AGE_HOURS=48 "CMUX_TUI_TREE_SAME_PATHS=$nightly_same_paths"
 [[ "$status" != 0 ]] || fail "nightly must not resolve a published revision with the stale Chief lockfile, got:" "$out"
-grep -q "$chief_lock differs from the tip" <<<"$err" \
+grep -q "$chief_lock differs from the tip" < <(printf '%s\n' "$err") \
   || fail "the stale Chief lockfile refusal needs a clear message:" "$err"
 
 # Once the repaired revision's tree publishes, the same policy accepts it.
 publish "$repaired" ""
 resolve CMUX_TUI_TREE_MAX_AGE_HOURS=48 "CMUX_TUI_TREE_SAME_PATHS=$nightly_same_paths"
-[[ "$status" == 0 ]] && grep -qx "source_commit=$repaired" <<<"$out" \
+[[ "$status" == 0 ]] && grep -qx "source_commit=$repaired" < <(printf '%s\n' "$out") \
   || fail "nightly must resolve the published revision with the repaired Chief lockfile (exit $status):" "$out" "$err"
 
 # The nightly's step scripts (#30912, #31013) run from the resolved commit's checkout under the
@@ -215,11 +232,11 @@ git_q -C "$src" add -A; GIT_COMMITTER_DATE="@$future +0000" git_q -C "$src" comm
 new_step=$(git -C "$src" rev-parse HEAD)
 resolve CMUX_TUI_TREE_MAX_AGE_HOURS=48 "CMUX_TUI_TREE_SAME_PATHS=$nightly_same_paths"
 [[ "$status" != 0 ]] || fail "nightly must not resolve a published revision with an older nightly step script, got:" "$out"
-grep -q "scripts/ci/nightly-steps differs from the tip" <<<"$err" \
+grep -q "scripts/ci/nightly-steps differs from the tip" < <(printf '%s\n' "$err") \
   || fail "the stale step script refusal needs a clear message:" "$err"
 publish "$new_step" ""
 resolve CMUX_TUI_TREE_MAX_AGE_HOURS=48 "CMUX_TUI_TREE_SAME_PATHS=$nightly_same_paths"
-[[ "$status" == 0 ]] && grep -qx "source_commit=$new_step" <<<"$out" \
+[[ "$status" == 0 ]] && grep -qx "source_commit=$new_step" < <(printf '%s\n' "$out") \
   || fail "nightly must resolve the published revision with the tip's step scripts (exit $status):" "$out" "$err"
 
 # No Mac Release compile is required (#25786): nightly-next run 40427307041
@@ -236,9 +253,9 @@ app_only=$(git -C "$src" rev-parse HEAD)
 echo six > "$src/cmux-tui/a"; git_q -C "$src" add -A; GIT_COMMITTER_DATE="@$future +0000" git_q -C "$src" commit -m "tui six, unpublished tip"
 : > "$TMP/curl.log"
 resolve CMUX_TUI_TREE_MAX_AGE_HOURS=48 CMUX_TUI_TREE_REQUIRE_RELEASE_GREEN=1 GH_TOKEN=test "CMUX_TUI_TREE_SAME_PATHS=$nightly_same_paths"
-[[ "$status" == 0 ]] && grep -qx "source_commit=$app_only" <<<"$out" \
+[[ "$status" == 0 ]] && grep -qx "source_commit=$app_only" < <(printf '%s\n' "$out") \
   || fail "the newest published commit must resolve without a Mac Release compile (exit $status):" "$out" "$err"
-grep -q "CMUX_TUI_TREE_REQUIRE_RELEASE_GREEN is ignored" <<<"$err" \
+grep -q "CMUX_TUI_TREE_REQUIRE_RELEASE_GREEN is ignored" < <(printf '%s\n' "$err") \
   || fail "the ignored Release-compile flag needs a notice:" "$err"
 if grep -q "api.github.com" "$TMP/curl.log"; then
   fail "the resolver must not read the Release compile from GitHub:" "$(cat "$TMP/curl.log")"
@@ -259,8 +276,8 @@ printf '{"key": "%s", "commit": "%s"}\n' "$lk" "$legacy_commit" > "$cdn/tree/$lk
 printf '{"commit": "%s", "binaries": {"%s": "%s"}}\n' "$legacy_commit" "$bin" "$(sha "$cdn/tree/$lk/$bin")" > "$cdn/$legacy_commit/manifest.json"
 echo app4 > "$src/App.swift"; git_q -C "$src" add -A; GIT_COMMITTER_DATE="@$future +0000" git_q -C "$src" commit -m "app only after the legacy publication"
 resolve CMUX_TUI_TREE_MAX_AGE_HOURS=48
-[[ "$status" == 0 ]] && grep -qx "key=$lk" <<<"$out" \
-  && grep -qx "commit=$legacy_commit" <<<"$out" \
+[[ "$status" == 0 ]] && grep -qx "key=$lk" < <(printf '%s\n' "$out") \
+  && grep -qx "commit=$legacy_commit" < <(printf '%s\n' "$out") \
   || fail "a tree published only under its v2-legacy key must resolve with that key (exit $status):" "$out" "$err"
 # macOS curl 8.7.1 over HTTP/2 exits 56, not 22, on a --fail 404. download() took that for a dropped
 # connection and fetched every unpublished key 4 times with 12 s of backoff: the nightly's fallback search
@@ -294,10 +311,10 @@ STUB
 chmod +x "$TMP/bin56/curl"
 : > "$TMP/curl56.log"
 resolve CMUX_TUI_TREE_MAX_AGE_HOURS=48 CMUX_TUI_DOWNLOAD_BACKOFF_SECONDS=0 PATH="$TMP/bin56:$PATH"
-[[ "$status" == 0 ]] && grep -qx "key=$lk" <<<"$out" \
+[[ "$status" == 0 ]] && grep -qx "key=$lk" < <(printf '%s\n' "$out") \
   || fail "with a curl that exits 56 on a 404 the search must still resolve (exit $status):" "$out" "$err"
 repeated=$(sed 's/?.*//' "$TMP/curl56.log" | sort | uniq -d)
 [[ -z "$repeated" ]] || fail "a 404 that curl reports as exit 56 must not be retried; read more than once:" "$repeated"
-if grep -q "retrying" <<<"$err"; then fail "a 404 is not a failed transfer:" "$err"; fi
+if grep -q "retrying" < <(printf '%s\n' "$err"); then fail "a 404 is not a failed transfer:" "$err"; fi
 : "$old"
 echo "PASS: resolve-newest-published picks the newest verified published tree without waiting"

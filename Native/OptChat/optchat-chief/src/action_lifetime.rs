@@ -5,19 +5,18 @@
 //!
 //! - [`Lifetime::Direct`]: one tool call that changes app state (organize, group, rename, move).
 //!   The Chief does it in its own turn with the cmux workspace tools; `spawn` refuses such a task.
-//! - [`Lifetime::Workspace`]: every subagent. Its workspace is one of two kinds:
-//!   [`Visibility::User`], a normal sidebar workspace (ungrouped, at the top below the pinned
-//!   rows) for work the person watches, joins or steers, UI and design, long builds, anything that
-//!   needs their input; or [`Visibility::Chief`], a workspace in the collapsed [`CHIEF_GROUP`]
-//!   group for lookups, status checks, land-queue followers and cleanups. The group is still
-//!   listed and searchable, so the person always finds it; nothing closes it on its own.
+//! - [`Lifetime::Workspace`]: every subagent. Its workspace is a [`Visibility::User`] one, a
+//!   normal sidebar workspace at the top below the pinned rows, by default (Lawrence
+//!   2026-12-05: "as default system prompt we dont want chief workspace group anymore"). A
+//!   [`Visibility::Chief`] workspace, in the collapsed [`CHIEF_GROUP`] group, is only for a
+//!   person who asked for it: their `chief.subagentSidebar` setting `never`, a remembered rule,
+//!   or a task's own `Sidebar: chief` line. Nothing closes either on its own.
 //!
 //! [`route`] decides, in this order: an organize request is always Direct; then a preference the
 //! person told the Chief to remember (`## Learned` in `person.md`, `remember.rs`: "always show
 //! agents in the sidebar" makes every subagent a User workspace); then the person's
-//! `chief.subagentSidebar` setting; then the Chief's own `Sidebar:` choice; then the words of the
-//! task (`sidebar_choice` rules). Pure: the spawner hands it the task, the learned lines and the
-//! rules.
+//! `chief.subagentSidebar` setting; then a task's own `Sidebar:` line; else a normal sidebar
+//! workspace. Pure: the spawner hands it the task, the learned lines and the rules.
 //!
 //! Each Chief-made subagent carries a [`Made`] record (creator, lifetime, kind). Only running ones
 //! are watched (sub_watch.rs: a stall is noted once per run); a finished one is never checked
@@ -32,8 +31,6 @@ use crate::sidebar_choice::{Mode, Requested, Rules};
 /// The sidebar group of a [`Visibility::Chief`] workspace, made collapsed when the sidebar has
 /// none.
 pub const CHIEF_GROUP: &str = crate::workspaces::CHIEF_GROUP_NAME;
-/// A subagent expected to run longer than this is a [`Visibility::User`] workspace.
-pub const LONG_RUN: Duration = Duration::from_secs(10 * 60);
 /// How long a finished older background Task record stays in the hat (records made before every
 /// subagent got a workspace; none is routed there now).
 pub const HAT_TTL: Duration = Duration::from_secs(10 * 60);
@@ -216,24 +213,6 @@ const CODE_WORDS: &[&str] = &[
     "rust",
     "typescript",
 ];
-/// Words of something to watch or touch.
-const WATCH_WORDS: &[&str] = &[
-    "terminal",
-    "browser",
-    "dev server",
-    "simulator",
-    "run the app",
-    "running app",
-    "steer",
-    "pair",
-    "jump in",
-    "take over",
-    "watch it",
-    "watch along",
-    "follow along",
-    "interactive",
-];
-
 /// The topic words a learned line is about: its words without these.
 const PREFERENCE_WORDS: &[&str] = &[
     "a",
@@ -444,20 +423,6 @@ pub fn is_organize(text: &str) -> bool {
         && !CODE_WORDS.iter().any(has)
 }
 
-/// The task's expected run in minutes from its `Expect:` header (`Expect: 30m`, `Expect: 2h`).
-fn expected(task: &str) -> Option<Duration> {
-    let v = crate::workspaces::header(task, "expect")?.to_lowercase();
-    let v = v.split_whitespace().next()?;
-    let (n, unit) = v.split_at(v.find(|c: char| !c.is_ascii_digit()).unwrap_or(v.len()));
-    let n: u64 = n.parse().ok()?;
-    match unit.trim_start_matches(' ') {
-        "" | "m" | "min" | "mins" | "minutes" => Some(Duration::from_secs(n * 60)),
-        "h" | "hr" | "hrs" | "hour" | "hours" => Some(Duration::from_secs(n * 3600)),
-        "s" | "sec" | "secs" => Some(Duration::from_secs(n)),
-        _ => None,
-    }
-}
-
 /// The lifetime of spawn task `task` (with `requested`, its `Sidebar:` choice), after the
 /// person's `learned` profile lines and the sidebar `rules`. Anything that is not an organize
 /// request is a Workspace, of the User or the Chief kind.
@@ -501,38 +466,25 @@ pub fn route(task: &str, requested: Requested, learned: &[String], rules: &Rules
         }
         Requested::Auto => {}
     }
-    // A user word or a Chief word in the task decides first; then something the person
-    // watches, joins or steers, or a long run, is theirs to see; then the task's length.
-    let choice = crate::sidebar_choice::decide(task, Requested::Auto, rules);
-    if choice.by == crate::sidebar_choice::By::Word {
-        let kind = if choice.user {
-            Visibility::User
-        } else {
-            Visibility::Chief
-        };
-        return Route::workspace(kind, choice.why);
-    }
-    if expected(task).is_some_and(|d| d > LONG_RUN) {
-        return Route::workspace(
-            Visibility::User,
-            format!("auto: it should run past {} min", LONG_RUN.as_secs() / 60),
-        );
-    }
-    if let Some(w) = WATCH_WORDS
+    // Words the person added to `chief.subagentSidebarHideWords` are their own choice of the
+    // group for that kind of work; the built-in words no longer route anywhere.
+    if let Some(w) = rules
+        .hide_words
         .iter()
+        .filter(|w| !crate::sidebar_choice::HIDE_WORDS.contains(&w.as_str()))
         .find(|w| crate::sidebar_choice::mentions(&text, w))
     {
         return Route::workspace(
-            Visibility::User,
-            format!("auto: \"{w}\" is something the user watches or joins"),
+            Visibility::Chief,
+            format!(
+                "the task mentions \"{w}\", a word in the setting {}",
+                crate::sidebar_choice::HIDE_WORDS_KEY
+            ),
         );
     }
-    let kind = if choice.user {
-        Visibility::User
-    } else {
-        Visibility::Chief
-    };
-    Route::workspace(kind, choice.why)
+    // The default: a normal sidebar workspace. The collapsed group is only for a person who
+    // asked for it (their setting, a remembered rule, or a task's own `Sidebar: chief` line).
+    Route::workspace(Visibility::User, "that is the default".into())
 }
 
 /// The `## Learned` lines of profile text `person` (`remember.rs`).
@@ -600,19 +552,31 @@ mod tests {
     const CHIEF: (Lifetime, Option<Visibility>) = (Lifetime::Workspace, Some(Visibility::Chief));
 
     #[test]
-    fn short_errands_go_to_the_chiefs_group_and_big_or_input_work_to_the_sidebar() {
-        let r = auto("Title: PR check\nlook up the sha of the last nightly");
+    fn a_hide_word_the_person_added_still_picks_the_group() {
+        let rules = Rules::from_user(
+            Some(&json!({"chief.subagentSidebarHideWords": ["triage"]})),
+            false,
+        );
+        let r = route("triage the new issues", Requested::Auto, &[], &rules);
         assert_eq!(kind(&r), CHIEF, "{r:?}");
-        assert_eq!(kind(&auto("Make 5 design variants of the hat")), USER);
-        let big = format!("Title: Rework\nRework the importer. {}", "word ".repeat(60));
-        assert_eq!(kind(&auto(&big)), USER);
-        let r = auto("Expect: 45m\nrun the soak test");
+        assert!(r.why.contains("triage"), "{r:?}");
+        // A built-in word is not the person's choice.
+        let r = route("clean up the scratch folders", Requested::Auto, &[], &rules);
         assert_eq!(kind(&r), USER, "{r:?}");
-        assert!(r.why.contains("10 min"), "{r:?}");
-        assert_eq!(kind(&auto("Expect: 5m\nsay hi")), CHIEF);
-        // A land-queue follower stays in the Chief's group even when it runs long.
-        let r = auto("Expect: 2h\nFollow landq entry 1234 until it lands");
-        assert_eq!(kind(&r), CHIEF, "{r:?}");
+    }
+
+    #[test]
+    fn every_subagent_gets_a_normal_sidebar_workspace_by_default() {
+        for task in [
+            "Title: PR check\nlook up the sha of the last nightly",
+            "Make 5 design variants of the hat",
+            "Expect: 2h\nFollow landq entry 1234 until it lands",
+            "clean up the scratch folders",
+            "say hi",
+        ] {
+            let r = auto(task);
+            assert_eq!(kind(&r), USER, "{task}: {r:?}");
+        }
     }
 
     #[test]
@@ -625,7 +589,7 @@ mod tests {
             &[],
             &Rules::default(),
         );
-        assert_eq!(kind(&r), CHIEF, "the Chief's own choice holds");
+        assert_eq!(kind(&r), CHIEF, "a task's own `Sidebar: chief` line holds");
     }
 
     #[test]
@@ -711,14 +675,14 @@ mod tests {
             "- Show me the diff before you push (learned 2026-11-05)".to_owned(),
         ];
         let never = Rules::from_user(Some(&json!({"chief.subagentSidebar": "never"})), true);
-        for rules in [&Rules::default(), &never] {
+        for (rules, want) in [(&Rules::default(), USER), (&never, CHIEF)] {
             let r = route(
                 "Title: Fix login\nFix the login bug and check it works before you're done; push the diff",
                 Requested::Auto,
                 &learned,
                 rules,
             );
-            assert_eq!(kind(&r), CHIEF, "{r:?}");
+            assert_eq!(kind(&r), want, "{r:?}");
             assert!(!r.why.contains("you told me"), "{r:?}");
         }
     }
@@ -762,7 +726,12 @@ mod tests {
 
     #[test]
     fn a_finished_workspace_never_expires_and_old_records_still_read() {
-        let mut chief = Made::of(&auto("look up a sha"));
+        let mut chief = Made::of(&route(
+            "look up a sha",
+            Requested::Chief,
+            &[],
+            &Rules::default(),
+        ));
         assert_eq!(chief.creator, CREATOR);
         assert!(chief.in_chief_group());
         chief.ended(1_000);

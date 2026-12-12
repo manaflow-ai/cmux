@@ -26,6 +26,7 @@ retention, page lifecycle, focus and the loading image's pending response at bot
 Quits the app through the socket, then ends the tag's daemons (TagTeardown).
 """
 import argparse, select, glob, http.server, importlib.util, json, os, plistlib, subprocess, sys, tempfile, threading, time
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -96,6 +97,17 @@ PAGES = {
     "chatty": "<title>chatty</title><body><h1>Console chatter</h1><script>let i=0;"
               "setInterval(()=>{{console.log('" + MARKER + " ' + (i++));if(i%4==0)fetch('/tick',{{method:'POST'}})}}, 250);fetch('/loaded/chatty',{{method:'POST'}})</script>",
 }
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -342,7 +354,7 @@ def cycle_evidence(workspace, source, other, front_tab, front_visible, loading_t
     with never_lock:
         # No bytes are sent on /never. EOF/readability means the browser disconnected;
         # an unreadable live socket proves its image response is still outstanding.
-        pending = sum(not select.select([connection], [], [], 0)[0] for connection in never_connections)
+        pending = sum(not (_readable([connection], 0), [], [])[0] for connection in never_connections)
     if pending != (1 if loading_tab else 0):
         raise RuntimeError("outstanding loading image requests do not match the requested phase")
     return {"focused_workspace": workspace, "window_number": window.get("window_number"),

@@ -1512,6 +1512,8 @@ def find_sockets(app: Path, cli: Path) -> list[str]:
                 by_pid[current].add(entry[1:])
     import concurrent.futures
     asked = {pid: sorted(names) for pid, names in by_pid.items() if names}
+    if asked:
+        cli = load("rust_live", "rust-live.py").terminal_cli(cli)
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(16, len(asked)))) as pool:
         answers = {pid: pool.submit(first_status, cli, names, pid) for pid, names in asked.items()}
     for pid in pids:
@@ -1572,18 +1574,6 @@ def find_socket(app: Path, cli: Path) -> str | None:
     return found[0] if found else None
 
 
-def owner_state_dir(pid) -> str | None:
-    """The CMUX_TUI_STATE_DIR daemon PID was started with (`ps eww`, this user's processes), or None."""
-    try:
-        out = subprocess.run(["ps", "eww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
-                             timeout=10).stdout
-    except (subprocess.TimeoutExpired, OSError):
-        return None
-    # The environment follows the argv, space-separated: the value runs to the next ` KEY=`.
-    found = re.search(r"(?:^|\s)CMUX_TUI_STATE_DIR=(.*?)(?=\s[A-Za-z_][A-Za-z0-9_]*=|$)", out.strip())
-    return found.group(1) if found and found.group(1) else None
-
-
 def restart_sessions(target: Path, sockets: list[str], state: Path) -> list[dict]:
     """Each other session's daemon running from the app's bin (a Chief's) restarted onto `target`, the build
     now in place: `server restart` by its socket stops the owner the way an update hands it off (its
@@ -1603,18 +1593,7 @@ def restart_sessions(target: Path, sockets: list[str], state: Path) -> list[dict
         with PHASES("find"):
             before = swapper.owner(target, timeout=10)
         with PHASES("sessions"):
-            # The cmux-tui surface keeps `server` for the daemon's lifecycle in every build (the nightly's too, for
-            # the rollback); on `cmux`, `server` is the machine server and refuses --socket (cmux 7a6e6fb, a Chief's).
-            surface = target.with_name("cmux-tui") if target.with_name("cmux-tui").exists() else target
-            # The restart's own ensure checks the owner against the CLI's state root; a Chief's daemon keeps
-            # its session in its own (CMUX_TUI_STATE_DIR, which the restart does not carry), so without it
-            # the check read the default root and refused (server.different_state, Leo's NIGHTLY 8568ebc).
-            env = dict(os.environ)
-            state_dir = owner_state_dir(before[0]) if before else None
-            if state_dir:
-                env["CMUX_TUI_STATE_DIR"] = state_dir
-            ran = subprocess.run([str(surface), "--socket", name, "--json", "server", "restart"],
-                                 capture_output=True, text=True, timeout=180, env=env)
+            ran = swapper.restart_app_owner(target, before[0] if before else None, timeout=180)
             now = swapper.owner(target, timeout=30)
         step = {"socket": name, "old_pid": before[0] if before else None, "new_pid": now[0] if now else None,
                 "seconds": round(time.monotonic() - t0, 3)}

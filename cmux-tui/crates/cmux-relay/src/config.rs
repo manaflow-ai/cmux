@@ -11,7 +11,13 @@ use cmux_remote_protocol::{LaneToken, RelayPermission, RelayTicketClaims};
 const DEFAULT_BIND: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8787));
 const DEFAULT_LEASE_SECONDS: u64 = 30;
 const DEFAULT_JOIN_TIMEOUT_SECONDS: u64 = 15;
-const DEFAULT_IDLE_TIMEOUT_SECONDS: u64 = 300;
+/// A ready circuit's idle close. Above acpmux's idle kept-circuit keepalive (9 min, set under the Cloudflare
+/// relay's 10 min close): at 300 s this relay closed every idle kept circuit after 5 min, and a call that rode one
+/// as it closed went unanswered ("the kept circuit went silent").
+const DEFAULT_IDLE_TIMEOUT_SECONDS: u64 = 660;
+/// acpmux's `IDLE_KEEPALIVE` (hub_carrier_quiet.rs); the idle close must outlast it.
+const KEPT_CIRCUIT_IDLE_KEEPALIVE_SECONDS: u64 = 9 * 60;
+const _: () = assert!(DEFAULT_IDLE_TIMEOUT_SECONDS >= KEPT_CIRCUIT_IDLE_KEEPALIVE_SECONDS + 60);
 const DEFAULT_HANDSHAKE_TIMEOUT_SECONDS: u64 = 10;
 /// Off: a socket's first control message must attach it (register, connect, join).
 const DEFAULT_PREATTACH_HOLD_SECONDS: u64 = 0;
@@ -35,6 +41,9 @@ const DEFAULT_MAX_ACTIVE_CIRCUITS_PER_SLOT: usize = 256;
 const DEFAULT_MAX_ALLOCATIONS_PER_SECOND_PER_SLOT: usize = 64;
 const DEFAULT_TICKET_TTL_SECONDS: u64 = RelayTicketClaims::MAX_LIFETIME_SECONDS;
 const DEFAULT_TICKET_ISSUER: &str = "cmux-relay";
+/// How long a Connect that asked for a wake waits for the slot's machine to register again:
+/// RFD 0063 measured a resume through the platform at p90 18.4 s.
+const DEFAULT_WAKE_WAIT_SECONDS: u64 = 20;
 
 #[derive(Clone)]
 pub struct RelayConfig {
@@ -67,6 +76,12 @@ pub struct RelayConfig {
     pub ticket_secret: Option<Vec<u8>>,
     pub ticket_issuer: String,
     pub allow_open: bool,
+    /// Where the relay asks the platform to resume a paused machine (`CMUX_RELAY_WAKE_URL`,
+    /// hq docs/design/autocloud-hub.md "Freestyle wake"). None, the default: the relay never
+    /// asks, and a Connect to an offline slot is refused at once, as before.
+    pub wake_url: Option<String>,
+    /// How long a Connect that asked for a wake waits for the slot to register again.
+    pub wake_wait: Duration,
 }
 
 impl Default for RelayConfig {
@@ -98,6 +113,8 @@ impl Default for RelayConfig {
             ticket_secret: None,
             ticket_issuer: DEFAULT_TICKET_ISSUER.into(),
             allow_open: false,
+            wake_url: None,
+            wake_wait: Duration::from_secs(DEFAULT_WAKE_WAIT_SECONDS),
         }
     }
 }
@@ -199,6 +216,12 @@ impl RelayConfig {
         if let Some(value) = lookup("CMUX_RELAY_ALLOW_OPEN") {
             self.allow_open = parse_bool("CMUX_RELAY_ALLOW_OPEN", &value)?;
         }
+        if let Some(value) = lookup("CMUX_RELAY_WAKE_URL") {
+            self.wake_url = (!value.trim().is_empty()).then(|| value.trim().to_owned());
+        }
+        if let Some(value) = lookup("CMUX_RELAY_WAKE_WAIT_SECONDS") {
+            self.wake_wait = parse_duration("CMUX_RELAY_WAKE_WAIT_SECONDS", &value)?;
+        }
         Ok(())
     }
 
@@ -276,6 +299,23 @@ impl RelayConfig {
             return Err(ConfigError::new(
                 "refusing an open relay; configure CMUX_RELAY_HMAC_SECRET or pass --allow-open (development only)",
             ));
+        }
+        // The wake request is signed with the relay's own ticket key, so the platform knows which
+        // placed relay asks; an open relay has no key to sign with.
+        if let Some(url) = &self.wake_url {
+            if !url.starts_with("https://") && !url.starts_with("http://127.0.0.1") {
+                return Err(ConfigError::new(
+                    "CMUX_RELAY_WAKE_URL must be an https:// URL (or http://127.0.0.1 in tests)",
+                ));
+            }
+            if self.ticket_secret.is_none() {
+                return Err(ConfigError::new(
+                    "CMUX_RELAY_WAKE_URL needs CMUX_RELAY_HMAC_SECRET: the wake request is signed with it",
+                ));
+            }
+            if self.wake_wait.is_zero() || self.wake_wait > Duration::from_secs(120) {
+                return Err(ConfigError::new("CMUX_RELAY_WAKE_WAIT_SECONDS must be 1 to 120"));
+            }
         }
         Ok(())
     }

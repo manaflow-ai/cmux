@@ -20,6 +20,8 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 fn main() {
     println!("cargo:rerun-if-changed=csrc/rb_shim.mm");
     println!("cargo:rerun-if-changed=csrc/rb_shim.h");
+    println!("cargo:rerun-if-changed=csrc/command_line_apply.h");
+    println!("cargo:rerun-if-changed=csrc/command_line_switches.h");
     println!("cargo:rerun-if-env-changed=CEF_PATH");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;

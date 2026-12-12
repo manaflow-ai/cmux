@@ -1,0 +1,327 @@
+{
+ "title": "Archived workspaces stay in their group, last and dimmed (restored after cmux#51734)",
+ "steps": [
+  {
+   "title": "Launch",
+   "wait": 6
+  },
+  {
+   "title": "Rows show the workspace name",
+   "rpc": {
+    "method": "debug.tunables",
+    "params": {
+     "action": "set",
+     "key": "sidebar.rowTitle",
+     "value": "workspace"
+    }
+   },
+   "wait": 1,
+   "shot": false,
+   "optional": "debug.tunables is DEBUG only"
+  },
+  {
+   "title": "Loose workspace Notes",
+   "cmux": [
+    "action",
+    "run",
+    "newTab",
+    "--name",
+    "Notes"
+   ],
+   "shot": false,
+   "wait": 1.2
+  },
+  {
+   "title": "Loose workspace Inbox",
+   "cmux": [
+    "action",
+    "run",
+    "newTab",
+    "--name",
+    "Inbox"
+   ],
+   "shot": false,
+   "wait": 1.2
+  },
+  {
+   "title": "Loose workspace Drafts",
+   "cmux": [
+    "action",
+    "run",
+    "newTab",
+    "--name",
+    "Drafts"
+   ],
+   "shot": false,
+   "wait": 1.2
+  },
+  {
+   "title": "Group Design",
+   "cmux": [
+    "action",
+    "run",
+    "workspace.newInNewGroup",
+    "--name",
+    "Design"
+   ],
+   "shot": false,
+   "wait": 2
+  },
+  {
+   "title": "Workspace wireframes",
+   "cmux": [
+    "action",
+    "run",
+    "newTab",
+    "--name",
+    "wireframes"
+   ],
+   "shot": false,
+   "wait": 1.2
+  },
+  {
+   "title": "wireframes into Design",
+   "cmux": [
+    "action",
+    "run",
+    "moveWorkspaceToGroup",
+    "--group",
+    "Design"
+   ],
+   "shot": false,
+   "wait": 1.2
+  },
+  {
+   "title": "Workspace palette",
+   "cmux": [
+    "action",
+    "run",
+    "newTab",
+    "--name",
+    "palette"
+   ],
+   "shot": false,
+   "wait": 1.2
+  },
+  {
+   "title": "palette into Design",
+   "cmux": [
+    "action",
+    "run",
+    "moveWorkspaceToGroup",
+    "--group",
+    "Design"
+   ],
+   "shot": false,
+   "wait": 1.2
+  },
+  {
+   "title": "Workspace icons",
+   "cmux": [
+    "action",
+    "run",
+    "newTab",
+    "--name",
+    "icons"
+   ],
+   "shot": false,
+   "wait": 1.2
+  },
+  {
+   "title": "icons into Design",
+   "cmux": [
+    "action",
+    "run",
+    "moveWorkspaceToGroup",
+    "--group",
+    "Design"
+   ],
+   "shot": false,
+   "wait": 1.2
+  },
+  {
+   "title": "Workspace handoff",
+   "cmux": [
+    "action",
+    "run",
+    "newTab",
+    "--name",
+    "handoff"
+   ],
+   "shot": false,
+   "wait": 1.2
+  },
+  {
+   "title": "handoff into Design",
+   "cmux": [
+    "action",
+    "run",
+    "moveWorkspaceToGroup",
+    "--group",
+    "Design"
+   ],
+   "shot": false,
+   "wait": 1.2
+  },
+  {
+   "title": "Light: before, nothing archived",
+   "rpc": {
+    "method": "debug.appearance",
+    "params": {
+     "mode": "light"
+    }
+   },
+   "wait": 1.5
+  },
+  {
+   "title": "Up",
+   "cmux": [
+    "action",
+    "run",
+    "prevSidebarTab"
+   ],
+   "shot": false,
+   "wait": 1.2
+  },
+  {
+   "title": "Up to palette",
+   "cmux": [
+    "action",
+    "run",
+    "prevSidebarTab"
+   ],
+   "shot": false,
+   "wait": 1.2
+  },
+  {
+   "title": "One archived, selected: last in Design, dimmed",
+   "cmux": [
+    "action",
+    "run",
+    "workspace.toggleArchive"
+   ],
+   "shot": true,
+   "wait": 2
+  },
+  {
+   "title": "Dark: one archived, selected",
+   "rpc": {
+    "method": "debug.appearance",
+    "params": {
+     "mode": "dark"
+    }
+   },
+   "wait": 1.5
+  },
+  {
+   "title": "Light",
+   "rpc": {
+    "method": "debug.appearance",
+    "params": {
+     "mode": "light"
+    }
+   },
+   "wait": 1.5
+  },
+  {
+   "title": "Up one",
+   "cmux": [
+    "action",
+    "run",
+    "prevSidebarTab"
+   ],
+   "shot": false,
+   "wait": 1.2
+  },
+  {
+   "title": "Up one",
+   "cmux": [
+    "action",
+    "run",
+    "prevSidebarTab"
+   ],
+   "shot": false,
+   "wait": 1.2
+  },
+  {
+   "title": "Up one",
+   "cmux": [
+    "action",
+    "run",
+    "prevSidebarTab"
+   ],
+   "shot": false,
+   "wait": 1.2
+  },
+  {
+   "title": "Two archived in Design, the selected one at the end",
+   "cmux": [
+    "action",
+    "run",
+    "workspace.toggleArchive"
+   ],
+   "shot": true,
+   "wait": 2
+  },
+  {
+   "title": "Dark: two archived, a selected archived row",
+   "rpc": {
+    "method": "debug.appearance",
+    "params": {
+     "mode": "dark"
+    }
+   },
+   "wait": 1.5
+  },
+  {
+   "title": "A live row selected; archived rows stay dimmed at the end",
+   "cmux": [
+    "action",
+    "run",
+    "prevSidebarTab"
+   ],
+   "shot": true,
+   "wait": 2
+  },
+  {
+   "title": "Light: a live row selected",
+   "rpc": {
+    "method": "debug.appearance",
+    "params": {
+     "mode": "light"
+    }
+   },
+   "wait": 1.5
+  },
+  {
+   "title": "Down",
+   "cmux": [
+    "action",
+    "run",
+    "nextSidebarTab"
+   ],
+   "shot": false,
+   "wait": 1.2
+  },
+  {
+   "title": "Down to the archived row",
+   "cmux": [
+    "action",
+    "run",
+    "nextSidebarTab"
+   ],
+   "shot": false,
+   "wait": 1.2
+  },
+  {
+   "title": "The loose row archived too: last of the loose rows, dimmed",
+   "cmux": [
+    "action",
+    "run",
+    "workspace.toggleArchive"
+   ],
+   "shot": true,
+   "wait": 2
+  }
+ ]
+}

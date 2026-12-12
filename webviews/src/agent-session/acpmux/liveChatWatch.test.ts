@@ -43,6 +43,11 @@ type Snapshot = {
   liveChat?: { canFork: boolean };
   liveTakeOver?: { canFork: boolean };
   summary?: { watching?: string };
+  rows?: {
+    kind?: string;
+    text?: string;
+    delivery?: { promptId?: string; state?: string };
+  }[];
 };
 
 const agentSessionId = "11111111-2222-3333-4444-555555555555";
@@ -56,6 +61,7 @@ async function open(
   {
     watchGate,
     answerGate,
+    promptGate,
     attachGate,
     adoptGate,
     trustOnce = false,
@@ -64,6 +70,7 @@ async function open(
   }: {
     watchGate?: Promise<void>;
     answerGate?: Promise<void>;
+    promptGate?: Promise<void>;
     attachGate?: Promise<void>;
     adoptGate?: Promise<void>;
     trustOnce?: boolean;
@@ -77,6 +84,7 @@ async function open(
   const asked: Record<string, unknown>[] = [];
   const methods: string[] = [];
   const killed: string[] = [];
+  const takeOvers: Record<string, unknown>[] = [];
   let trusted = false;
   let other = "";
   class LiveElsewhere extends MockAcpmuxSocket {
@@ -94,10 +102,13 @@ async function open(
       other = String(hooks.sessions[0]!.sessionId);
       hooks.answer = async (method, params) => {
         methods.push(method);
+        if (method === "session/prompt") await promptGate;
         if (method === "_acpmux/kill") killed.push(String(params.sessionId));
         if (method === "_acpmux/attach" && params.sessionId === "fork-1") await attachGate;
         if (method === "_acpmux/watch_take_over" && params.ifLive) await answerGate;
-        if (method === "_acpmux/watch_take_over" && !params.ifLive)
+        if (method === "_acpmux/watch_take_over") takeOvers.push(params);
+        // A reply's take over waits in acpmux while the other app runs it (`hub/take_over_wait.rs`), then goes.
+        if (method === "_acpmux/watch_take_over" && !params.ifLive && !params.waitWhileLive)
           throw Object.assign(new Error("claude session is open in another process"), {
             data: { reason: "adopt.live", details: { signal: "registry", pid: 4242, canFork: true } },
           });
@@ -135,7 +146,7 @@ async function open(
     undefined,
     () => new LiveElsewhere() as unknown as WebSocket,
   );
-  return { client, asked, methods, killed, other: () => other, now: () => snapshot };
+  return { client, asked, methods, killed, takeOvers, other: () => other, now: () => snapshot };
 }
 
 test("a chat another app runs opens View Only and asks nothing until a take over is refused", async () => {
@@ -152,6 +163,35 @@ test("a chat another app runs opens View Only and asks nothing until a take over
     expect(await client.takeOver()).toBe(false);
     await settle(() => Boolean(now().liveTakeOver));
     expect(now().liveTakeOver).toEqual({ canFork: true });
+  } finally {
+    client.close?.();
+  }
+});
+
+test("a reply to a live chat another app runs is sent at once and then answered", async () => {
+  let release = () => undefined as void;
+  const promptGate = new Promise<void>((resolve) => (release = resolve));
+  const { client, methods, takeOvers, now } = await open(true, { promptGate, saved: true });
+  try {
+    await settle(() => now().sessionId === "watched-1" && now().summary?.watching === "claude");
+    const sent = client.send("reply from the pane", [], "reply-1");
+    await settle(() =>
+      Boolean(
+        now().rows?.some(
+          (row) => row.text === "reply from the pane" && row.delivery?.promptId === "reply-1" && row.delivery.state === "sending",
+        ),
+      ),
+    );
+    await settle(() => methods.includes("session/prompt"));
+    expect(methods).toContain("session/prompt");
+    expect(methods).not.toContain("_acpmux/watch_take_over");
+    expect(takeOvers).toEqual([]);
+    expect(now().liveTakeOver).toBeUndefined();
+    expect(now().liveChat).toBeUndefined();
+    release();
+    await sent;
+    await settle(() => Boolean(now().rows?.some((row) => row.kind === "assistant" && row.text)));
+    expect(now().rows?.some((row) => row.kind === "assistant" && row.text)).toBe(true);
   } finally {
     client.close?.();
   }

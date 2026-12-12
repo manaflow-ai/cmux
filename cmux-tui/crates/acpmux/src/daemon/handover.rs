@@ -20,6 +20,29 @@ pub(super) enum Started {
     Acquired(super::lock::DaemonLock),
     /// Another start won; answer the launcher and exit without serving.
     Ready(Value),
+    /// Neither in [`gives_up_after`]: the launcher is told so and this start exits.
+    GaveUp(String),
+}
+
+/// The longest a start that is not its home's owner waits to become it, or for the owner to
+/// answer: past the bound a holder still starting gets before it is replaced as hung
+/// (`hung_holder::STARTING_STALL`, 120 s) and a minute for that replacement. A start that
+/// waited without one stayed alive for hours beside the daemons that owned its home and socket
+/// after it (2026-12-06, four `daemon run --ready-fd` starts reparented to launchd). Debug builds:
+/// `ACPMUX_TEST_WAITER_GIVES_UP_MS`.
+pub(super) fn gives_up_after() -> Duration {
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("ACPMUX_TEST_WAITER_GIVES_UP_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+    {
+        return Duration::from_millis(ms);
+    }
+    #[cfg(unix)]
+    let starting = super::hung_holder::Bounds::current().starting;
+    #[cfg(not(unix))]
+    let starting = Duration::from_secs(120);
+    starting + Duration::from_secs(60)
 }
 
 /// Wait for the lock to become ours or for its winner to answer at this launch's
@@ -28,8 +51,11 @@ pub(super) enum Started {
 /// files. A live lock holder is retried until it answers or releases the lock, or, on Unix, until
 /// it is hung: no probe of this wait reached it and its beat stopped, both for longer than the
 /// bound of its phase (`hung_holder.rs`); then it is replaced, once proven this home's daemon.
+/// Never past [`gives_up_after`]: then [`Started::GaveUp`].
 pub(super) async fn wait(home: &Path, socket: &Path) -> Option<Started> {
     let lock = home.join("daemon.lock");
+    let began = tokio::time::Instant::now();
+    let gives_up = gives_up_after();
     #[cfg(unix)]
     let bounds = super::hung_holder::Bounds::current();
     #[cfg(not(unix))]
@@ -110,6 +136,14 @@ pub(super) async fn wait(home: &Path, socket: &Path) -> Option<Started> {
         }
         #[cfg(not(unix))]
         let _ = (&mut watched, &mut unanswered_since, &mut said);
+        if began.elapsed() >= gives_up {
+            return Some(Started::GaveUp(format!(
+                "another daemon holds {} and neither let it go nor answered at {} in {}s",
+                lock.display(),
+                socket.display(),
+                gives_up.as_secs()
+            )));
+        }
         tokio::time::sleep(super::HANDOVER_RETRY).await;
     }
 }

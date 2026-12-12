@@ -4,13 +4,14 @@ import { ChoiceOrNumberEditor } from "./ChoiceOrNumberEditor";
 import { ChoiceOrUrlEditor } from "./ChoiceOrUrlEditor";
 import { ChoiceSetEditor } from "./ChoiceSetEditor";
 import { ColorEditor } from "./ColorEditor";
-import { DefaultImageEditor, DEFAULT_IMAGE_KEY } from "./DefaultImageEditor";
+import { DefaultMachineSizeEditor, DEFAULT_MACHINE_SIZE_KEY } from "./DefaultMachineSizeEditor";
 import { DomainListEditor } from "./DomainListEditor";
 import { ChatRootsEditor } from "./ChatRootsEditor";
 import { FolderListEditor } from "./FolderListEditor";
 import { HostListEditor } from "./HostListEditor";
 import { MenuEditor } from "./MenuEditor";
 import { NumberEditor } from "./NumberEditor";
+import { DiscreteNumberEditor } from "./DiscreteNumberEditor";
 import { ZoomEditor } from "./ZoomEditor";
 import { DurationEditor, isDuration } from "./DurationEditor";
 import { NumberListEditor } from "./NumberListEditor";
@@ -26,19 +27,28 @@ import { TimeRangeEditor } from "./TimeRangeEditor";
 import { ToggleEditor } from "./ToggleEditor";
 import { SearchTemplateEditor } from "./SearchTemplateEditor";
 import { UrlEditor } from "./UrlEditor";
+import { CloudGitHubAuthModeEditor, CloudGitHubLoginEditor } from "../components/CloudGitHubRows";
+import { CLOUD_GITHUB_AUTH_MODE_KEY, CLOUD_USE_MY_GITHUB_LOGIN_KEY } from "../components/cloudGitHubSync";
+import { InterfaceThemeEditor, ThemeFileButtonEditor, TransparencyThumbsEditor } from "./Phase1Editors";
 import type { EditorProps } from "./types";
+import { ACCENT_KEY, LIQUID_GLASS_KEY, MODE_KEY } from "./editorFaceKind";
 
-const ACCENT_KEY = "appearance.accent";
+const THEME_FILE_KEY = "appearance.themeFile";
 
 /** The editor for a row's kind. Every kind in the schema has one (editors.test.tsx). */
 export function Editor(props: EditorProps): ReactNode {
   const { row } = props;
   switch (row.kind) {
     case "toggle":
+      if (row.key === LIQUID_GLASS_KEY) return <TransparencyThumbsEditor {...props} />;
+      if (row.key === CLOUD_USE_MY_GITHUB_LOGIN_KEY) return <CloudGitHubLoginEditor {...props} />;
       return <ToggleEditor {...props} />;
     case "choice":
       // The accent is a swatch popup like the Theme section's, wherever it shows.
       if (row.key === ACCENT_KEY) return <AccentRowEditor {...props} />;
+      if (row.key === MODE_KEY) return <InterfaceThemeEditor {...props} />;
+      if (row.key === DEFAULT_MACHINE_SIZE_KEY) return <DefaultMachineSizeEditor {...props} />;
+      if (row.key === CLOUD_GITHUB_AUTH_MODE_KEY) return <CloudGitHubAuthModeEditor {...props} />;
       // Every choice is a menu (Lucas 2026-11-12, after segments read as "containers inside
       // containers" in the cards): one control shape for every row, as Aside's settings draw it.
       return <MenuEditor {...props} />;
@@ -47,7 +57,10 @@ export function Editor(props: EditorProps): ReactNode {
     case "choice_or_url":
       return <ChoiceOrUrlEditor {...props} />;
     case "number":
-      if (row.key === "app.uiScale") return <ZoomEditor {...props} />;
+      if (row.key === "app.uiScale" || row.key === "agentPane.zoom") return <ZoomEditor {...props} />;
+      if (row.key === "terminal.fontSize" || row.key === "editor.fontSize" || row.key === "editor.tabSize") {
+        return <DiscreteNumberEditor {...props} />;
+      }
       // A time row with a wide range is a menu of durations; a slider would park its value at the start.
       return isDuration(row) ? <DurationEditor {...props} /> : <NumberEditor {...props} />;
     case "color":
@@ -60,8 +73,7 @@ export function Editor(props: EditorProps): ReactNode {
     case "sound":
       return <SoundEditor {...props} />;
     case "text":
-      // Settings > Cloud > Default Image picks one of the account's environments, never free text.
-      if (row.key === DEFAULT_IMAGE_KEY) return <DefaultImageEditor {...props} />;
+      if (row.key === THEME_FILE_KEY) return <ThemeFileButtonEditor {...props} />;
       return <TextEditor {...props} />;
     case "url":
       return row.validation === "domain:search_template" ? (

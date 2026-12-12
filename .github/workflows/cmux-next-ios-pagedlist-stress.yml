@@ -1,0 +1,236 @@
+name: PagedList stress (iOS)
+run-name: >-
+  PagedList stress (iOS) · ${{ inputs.ref || github.head_ref || github.ref_name }}${{ inputs.device && format(' · {0}', inputs.device) || '' }}${{ inputs.runtimes && format(' · {0}', inputs.runtimes) || '' }}
+
+# The shared iPhone infinite-scroll list (PagedList) under load while it is scrolled:
+# PagedListStressUITests' 24 cases (direction down/up x speed slow/medium/fast x load
+# flood/edits/inserts, a busy main thread, 100,000 rows in a 300-row window, the flood
+# on a list of sections) on an iOS
+# simulator, through the same step the fleet runs (scripts/ci/cmux-next-ios-sim.sh
+# `test ui=PagedListStressUITests`, the `ios-pagedlist` bench's harness).
+#
+# The job fails only when a row being read moved (a frame shift or a landing over
+# 0.5 pt) or a case measured nothing (cmux-next-ios/scripts/pagedlist_stress_gate.py).
+# Hitches, frame times and memory go to the job summary and warnings and never fail
+# it: they depend on the runner (cmux-next-ios/verify/paged-list.md, "Stress bench").
+# The suite's own XCTest hitch assertions are why xcodebuild's exit does not decide it.
+#
+# When: a pull request or push that changes the list, its lab or this check, or a
+# dispatch with a commit (`ref`). Added at Aziz's request (cmux#45778, 2026-11-18).
+#
+# `suite: workspaces` (dispatch only) runs WorkspacesStressUITests instead: the Workspaces
+# list, its own collection view, under the list rig's flood (rows arriving above the reader,
+# Needs You entries, title churn) at every direction and speed. Its XCTest result decides:
+# it fails only when the row being read moved over 0.5 pt in a frame the person did not move
+# the list, or a case measured nothing. On pull requests it runs as the FlowSuite flow
+# `workspaces-reader-under-load` (cmux ios verify), not here.
+on:
+  pull_request:
+    branches: [feat-cmux-next]
+    paths:
+      - cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PagedList/**
+      - cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/PagedListLabRoot.swift
+      - cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/PagedListStress.swift
+      - cmux-next-ios/UITests/PagedLabDriver.swift
+      - cmux-next-ios/UITests/PagedListStressUITests.swift
+      - cmux-next-ios/scripts/pagedlist_stress_gate.py
+      - scripts/bench/benches/ios_pagedlist.py
+      - .github/workflows/cmux-next-ios-pagedlist-stress.yml
+      # Scripts and actions its steps run (as on push).
+      - .github/actions/setup-cmux-tui-rust/action.yml
+      - scripts/select-ci-xcode.sh
+      - scripts/ci/fetch-xcodegen.sh
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PagedList/**
+      - cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/PagedListLabRoot.swift
+      - cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/PagedListStress.swift
+      - cmux-next-ios/UITests/PagedLabDriver.swift
+      - cmux-next-ios/UITests/PagedListStressUITests.swift
+      - cmux-next-ios/scripts/pagedlist_stress_gate.py
+      - scripts/bench/benches/ios_pagedlist.py
+      - .github/workflows/cmux-next-ios-pagedlist-stress.yml
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - .github/actions/setup-cmux-tui-rust/action.yml
+      - scripts/select-ci-xcode.sh
+      - scripts/ci/fetch-xcodegen.sh
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: App source to stress (branch, tag or SHA); empty is this ref
+        required: false
+        default: ""
+      suite:
+        description: pagedlist (PagedListStressUITests) or workspaces (WorkspacesStressUITests)
+        required: false
+        default: pagedlist
+        type: choice
+        options: [pagedlist, workspaces]
+      device:
+        description: iPhone type (commas for spaces); empty is iPhone 17 Pro
+        required: false
+        default: ""
+      runtimes:
+        description: Simulator runtime builds only (e.g. 24B8117 for iOS 27.2; the newest of them with the iPhone); empty is the newest runtime with the iPhone
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  # A dispatch per phone or runtime for one ref (a matched before and after, a second runtime) runs beside the others.
+  group: cmux-next-ios-pagedlist-stress-${{ inputs.ref || github.head_ref || github.ref }}-${{ inputs.device }}-${{ inputs.runtimes }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  ci-infra-overlay:
+    # Keep this event set identical to stress. Any event that can run the simulator must receive
+    # the ci-stable scripts/ci artifact before the job starts.
+    if: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) }}
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-ios-pagedlist-stress
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
+  stress:
+    # A fork's pull request gets no owned Mac; it runs on a dispatch from a maintainer.
+    # A pull request does not build the iPhone app. A push of feat-cmux-next and a dispatch still do.
+    if: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) }}
+    name: PagedList under load (iPhone simulator)
+    # No secret in this job: the lab's mock data drives the list.
+    # Request one simulator, 6 cores and 16 GiB on a Mac with the Xcode required by Select Xcode.
+    # A simulator slot alone can still be on a host with only Xcode 26.6.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g","xcode-27.2"]') }}
+    timeout-minutes: 150
+    needs: ci-infra-overlay
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
+      - name: Set up pinned Rust
+        uses: ./.github/actions/setup-cmux-tui-rust
+      - name: Enable the iOS FFI cache
+        # The simulator driver otherwise skips the FFI cache on GitHub runners. Give it a
+        # root so either suite can restore the input-matched framework from the shared seed.
+        run: printf 'CMUX_CI_CACHE_DIR=%s\n' "${CMUX_CI_CACHE_DIR:-$RUNNER_TEMP/cmux-ci-cache}" >> "$GITHUB_ENV"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      # The pinned XcodeGen, never `brew install`: fleet Macs run CI as separate users, and a job's user may not own
+      # /opt/homebrew ("Permission denied ... homebrew/locks" failed this step on such a user, 2026-12-09).
+      # scripts/ci/fetch-xcodegen.sh takes the fleet tools copy or this user's cached, sha256-checked download;
+      # tests/test_ci_workflow_fleet_mac_brew.py keeps the pin equal to scripts/ci/cmux-next-ios-sim.sh's and
+      # first-user-journey-ios.yml's.
+      - name: Install xcodegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XCODEGEN_VERSION: 2.46.0
+          XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+        run: |
+          set -euo pipefail
+          xcodegen="$(bash scripts/ci/fetch-xcodegen.sh "$XCODEGEN_VERSION" "$XCODEGEN_SHA256" "$RUNNER_TEMP/xcodegen")"
+          dirname "$xcodegen" >> "$GITHUB_PATH"
+          xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
+      # One phone, so runs compare: iPhone 17 Pro on the newest runtime that has it (a host's newest
+      # runtime is not always one with the phone: iOS 27.2's iPhone19,4 runtime lists only the
+      # two-display iPhone Duo, which the step fell back to in runs 46535783801 and 46535461726). A
+      # dispatch names runtime builds to pin one (a matched before and after). A host without them,
+      # or without the phone, fails here as a missing runtime, before anything is built, not later as
+      # a stress run that measured nothing.
+      # --probe creates the phone once on the picked runtime and falls back to the next runtime when simctl refuses it
+      # (run 48321822344: a host listed iOS 27.2 as available, yet `simctl create` failed "runtime path not found"
+      # three times and all 24 cases measured nothing). Taken only once the picker has it (a cmux-infra pin bump).
+      - name: Pick the simulator
+        id: pick
+        env:
+          CMUX_CI_IOS_SIM_RUNTIME: ${{ inputs.runtimes }}
+          STRESS_DEVICE: ${{ inputs.device || 'iPhone,17,Pro' }}
+        run: |
+          set -uo pipefail
+          probe=
+          if grep -q -- '"--probe"' scripts/ci/ios_sim_runtime.py; then probe=--probe; fi
+          if ! picked="$(xcrun simctl list -j runtimes devicetypes | python3 -I scripts/ci/ios_sim_runtime.py --device "$STRESS_DEVICE" --with-name $probe 2>"$RUNNER_TEMP/pick.err")"; then
+            picked="$(cat "$RUNNER_TEMP/pick.err")"
+            echo "::error::PagedList stress: runtime missing on $(hostname -s): $picked"
+            exit 1
+          fi
+          # A runtime the picker skipped (files gone, or simctl create refused it) is named here.
+          grep -F 'skipping' "$RUNNER_TEMP/pick.err" | sed 's/^/::warning::PagedList stress: /' || true
+          runtime="${picked%% *}"
+          line="$(xcrun simctl list runtimes available | grep -F -- "$runtime" | head -1)"
+          echo "simulator: ${picked#* * } on ${line:-$runtime}, host $(hostname -s)" | tee -a "$GITHUB_STEP_SUMMARY"
+          # The run step takes this exact build, so the two picks can't differ. A run name is fixed
+          # before any step, so the runtime is shown at the top of the run page as a notice.
+          build="$(xcrun simctl list -j runtimes | python3 -I -c 'import json, sys; w = sys.argv[1]; print(next((r.get("buildversion", "") for r in json.load(sys.stdin)["runtimes"] if r.get("identifier") == w), ""))' "$runtime")"
+          echo "runtime=$build" >> "$GITHUB_OUTPUT"
+          echo "::notice title=PagedList stress simulator::${picked#* * } on ${line:-$runtime}, host $(hostname -s)"
+      # The fleet's own step: its simulator set, Debug app, UI tests and evidence folder
+      # (artifacts/ios-sim). Its exit is the XCTest result, hitches included, so it only
+      # records it; the gate below decides.
+      - name: Run PagedListStressUITests
+        if: inputs.suite != 'workspaces'
+        # 22 cases took about 45 min on an M4 Pro mini (24 since the sections cases, about 4 min more); the perl alarm leaves the steps after time to report.
+        timeout-minutes: 130
+        # The phone and runtime "Pick the simulator" checked: the runtime build it chose.
+        env:
+          CMUX_CI_IOS_SIM_RUNTIME: ${{ steps.pick.outputs.runtime || inputs.runtimes }}
+          STRESS_DEVICE: ${{ inputs.device || 'iPhone,17,Pro' }}
+        run: |
+          set +e
+          set -uo pipefail
+          perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 7500 \
+            bash scripts/ci/cmux-next-ios-sim.sh test ui=PagedListStressUITests "device=$STRESS_DEVICE"
+          code=$?
+          echo "xcodebuild and the step exited $code (hitch assertions included; the gate decides)" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -E '^- (host|simulator|device|UI tests|exit status)' artifacts/ios-sim/SUMMARY.md 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY" || true
+          exit 0
+      # Only after a run: a checkout that failed or a host without the runtime already failed the job
+      # with its own reason, which "0 of 24 cases measured" would only bury.
+      - name: Judge layout shift (hitches reported only)
+        if: ${{ !cancelled() && steps.pick.outcome == 'success' && inputs.suite != 'workspaces' }}
+        run: python3 -I cmux-next-ios/scripts/pagedlist_stress_gate.py artifacts/ios-sim
+      # The Workspaces suite's own assertions are the verdict (no hitch assertions in it).
+      - name: Run WorkspacesStressUITests
+        if: inputs.suite == 'workspaces'
+        timeout-minutes: 90
+        env:
+          CMUX_CI_IOS_SIM_RUNTIME: ${{ steps.pick.outputs.runtime || inputs.runtimes }}
+          STRESS_DEVICE: ${{ inputs.device || 'iPhone,17,Pro' }}
+        run: |
+          # The suite's exit code is kept and returned after its lines are copied (no errexit).
+          set +e -uo pipefail
+          perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 5100 \
+            bash scripts/ci/cmux-next-ios-sim.sh test ui=WorkspacesStressUITests "device=$STRESS_DEVICE"
+          code=$?
+          echo "WorkspacesStressUITests exited $code" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -hoE 'WORKSPACES WSSTRESS-.*' artifacts/ios-sim/ui-test.log artifacts/ios-sim/ui-console.txt 2>/dev/null |
+            awk '!seen[$0]++' | tee -a "$GITHUB_STEP_SUMMARY" || true
+          grep -h '^FAILED:' artifacts/ios-sim/ui-*.txt 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY" || true
+          exit "$code"
+      - name: Upload the stress evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pagedlist-stress-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            artifacts/ios-sim/SUMMARY.md
+            artifacts/ios-sim/ui-*.txt
+            artifacts/ios-sim/ui-*.json
+            artifacts/ios-sim/ui-*.log
+            artifacts/ios-sim/ui-attachments/**
+          if-no-files-found: warn
+          retention-days: 3  # retention-class: report

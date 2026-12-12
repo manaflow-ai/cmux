@@ -46,6 +46,29 @@ func readValue[T any](
 	return decodeValue[T](raw, label)
 }
 
+func readHandles[Snapshot any, Handle any](
+	ctx context.Context,
+	client *Client,
+	operation wirev2.Operation,
+	input map[string]any,
+	key string,
+	build func(*Snapshot) Handle,
+) ([]Handle, error) {
+	var raw json.RawMessage
+	if err := client.do(ctx, operation, input, "", &raw); err != nil {
+		return nil, err
+	}
+	snapshots, err := decodeList[Snapshot](raw, key)
+	if err != nil {
+		return nil, err
+	}
+	handles := make([]Handle, len(snapshots))
+	for index := range snapshots {
+		handles[index] = build(&snapshots[index])
+	}
+	return handles, nil
+}
+
 func mutationValue[T any](
 	ctx context.Context,
 	client *Client,
@@ -232,25 +255,17 @@ func putExpectedRevision(input map[string]any, options MutationOptions) {
 }
 
 func (c *Client) ListMachines(ctx context.Context, options MachineListOptions) ([]*Machine, error) {
-	var raw json.RawMessage
-	if err := c.do(ctx, wirev2.MachineList, params(options.Extra), "", &raw); err != nil {
-		return nil, err
-	}
-	snapshots, err := decodeList[MachineSnapshot](raw, "machines")
-	if err != nil {
-		return nil, err
-	}
-	result := make([]*Machine, 0, len(snapshots))
-	for index := range snapshots {
-		snapshot := &snapshots[index]
-		selector := SelectID(snapshot.ID)
-		result = append(result, &Machine{
-			client: c, selector: selector,
-			route:    resourceRoute{}.withMachine(selector),
-			snapshot: snapshot,
-		})
-	}
-	return result, nil
+	return readHandles(
+		ctx, c, wirev2.MachineList, params(options.Extra), "machines",
+		func(snapshot *MachineSnapshot) *Machine {
+			selector := SelectID(snapshot.ID)
+			return &Machine{
+				client: c, selector: selector,
+				route:    resourceRoute{}.withMachine(selector),
+				snapshot: snapshot,
+			}
+		},
+	)
 }
 
 func (c *Client) FindMachinesByName(ctx context.Context, name string) ([]*Machine, error) {
@@ -274,24 +289,16 @@ func filterMachines(values []*Machine, name string) []*Machine {
 func (m *Machine) ListSessions(ctx context.Context, options SessionListOptions) ([]*Session, error) {
 	input := m.route.params()
 	merge(input, options.Extra)
-	var raw json.RawMessage
-	if err := m.client.do(ctx, wirev2.SessionList, input, "", &raw); err != nil {
-		return nil, err
-	}
-	snapshots, err := decodeList[SessionSnapshot](raw, "sessions")
-	if err != nil {
-		return nil, err
-	}
-	result := make([]*Session, 0, len(snapshots))
-	for index := range snapshots {
-		snapshot := &snapshots[index]
-		selector := SelectID(snapshot.ID)
-		result = append(result, &Session{
-			client: m.client, machine: m.selector, selector: selector,
-			route: m.route.withSession(selector), snapshot: snapshot,
-		})
-	}
-	return result, nil
+	return readHandles(
+		ctx, m.client, wirev2.SessionList, input, "sessions",
+		func(snapshot *SessionSnapshot) *Session {
+			selector := SelectID(snapshot.ID)
+			return &Session{
+				client: m.client, machine: m.selector, selector: selector,
+				route: m.route.withSession(selector), snapshot: snapshot,
+			}
+		},
+	)
 }
 
 func (m *Machine) FindSessionsByName(ctx context.Context, name string) ([]*Session, error) {
@@ -612,23 +619,16 @@ func (c *ConnectedClient) Detach(ctx context.Context, options ConnectedClientDet
 func (s *Session) ListPairingRequests(ctx context.Context, options PairingRequestListOptions) ([]PairingRequest, error) {
 	input := s.route.params()
 	merge(input, options.Extra)
-	var raw json.RawMessage
-	if err := s.client.do(ctx, wirev2.PairingRequestList, input, "", &raw); err != nil {
-		return nil, err
-	}
-	snapshots, err := decodeList[PairingRequestSnapshot](raw, "pairing_requests")
-	if err != nil {
-		return nil, err
-	}
-	result := make([]PairingRequest, 0, len(snapshots))
-	for _, snapshot := range snapshots {
-		selector := SelectID(snapshot.ID)
-		result = append(result, PairingRequest{
-			client: s.client, session: s.selector,
-			route: s.route.withPairingRequest(selector), snapshot: snapshot,
-		})
-	}
-	return result, nil
+	return readHandles(
+		ctx, s.client, wirev2.PairingRequestList, input, "pairing_requests",
+		func(snapshot *PairingRequestSnapshot) PairingRequest {
+			selector := SelectID(snapshot.ID)
+			return PairingRequest{
+				client: s.client, session: s.selector,
+				route: s.route.withPairingRequest(selector), snapshot: *snapshot,
+			}
+		},
+	)
 }
 func (p *PairingRequest) Resolve(ctx context.Context, options PairingRequestResolveOptions) (MutationResult[*PairingRequest], error) {
 	input := p.route.params()
@@ -671,24 +671,16 @@ func (p *FrontendProjection) Put(ctx context.Context, options FrontendProjection
 func (s *Session) ListWorkspaces(ctx context.Context, options WorkspaceListOptions) ([]*Workspace, error) {
 	input := s.route.params()
 	merge(input, options.Extra)
-	var raw json.RawMessage
-	if err := s.client.do(ctx, wirev2.WorkspaceList, input, "", &raw); err != nil {
-		return nil, err
-	}
-	snapshots, err := decodeList[WorkspaceSnapshot](raw, "workspaces")
-	if err != nil {
-		return nil, err
-	}
-	result := make([]*Workspace, 0, len(snapshots))
-	for index := range snapshots {
-		snapshot := &snapshots[index]
-		selector := SelectID(snapshot.ID)
-		result = append(result, &Workspace{
-			client: s.client, session: s.selector, selector: selector,
-			route: s.route.withWorkspace(selector), snapshot: snapshot,
-		})
-	}
-	return result, nil
+	return readHandles(
+		ctx, s.client, wirev2.WorkspaceList, input, "workspaces",
+		func(snapshot *WorkspaceSnapshot) *Workspace {
+			selector := SelectID(snapshot.ID)
+			return &Workspace{
+				client: s.client, session: s.selector, selector: selector,
+				route: s.route.withWorkspace(selector), snapshot: snapshot,
+			}
+		},
+	)
 }
 func (s *Session) FindWorkspacesByName(ctx context.Context, name string) ([]*Workspace, error) {
 	values, err := s.ListWorkspaces(ctx, WorkspaceListOptions{})
@@ -1248,24 +1240,16 @@ func validateDecodedValue(raw json.RawMessage, value any) error {
 func (w *Workspace) ListScreens(ctx context.Context, options ScreenListOptions) ([]*Screen, error) {
 	input := w.route.params()
 	merge(input, options.Extra)
-	var raw json.RawMessage
-	if err := w.client.do(ctx, wirev2.ScreenList, input, "", &raw); err != nil {
-		return nil, err
-	}
-	snapshots, err := decodeList[ScreenSnapshot](raw, "screens")
-	if err != nil {
-		return nil, err
-	}
-	result := make([]*Screen, 0, len(snapshots))
-	for index := range snapshots {
-		snapshot := &snapshots[index]
-		selector := SelectID(snapshot.ID)
-		result = append(result, &Screen{
-			client: w.client, workspace: w.selector, selector: selector,
-			route: w.route.withScreen(selector), snapshot: snapshot,
-		})
-	}
-	return result, nil
+	return readHandles(
+		ctx, w.client, wirev2.ScreenList, input, "screens",
+		func(snapshot *ScreenSnapshot) *Screen {
+			selector := SelectID(snapshot.ID)
+			return &Screen{
+				client: w.client, workspace: w.selector, selector: selector,
+				route: w.route.withScreen(selector), snapshot: snapshot,
+			}
+		},
+	)
 }
 func (w *Workspace) FindScreensByName(ctx context.Context, name string) ([]*Screen, error) {
 	values, err := w.ListScreens(ctx, ScreenListOptions{})
@@ -1364,24 +1348,16 @@ func (s *Screen) UndoLayout(ctx context.Context, options ScreenLayoutUndoOptions
 func (s *Screen) ListPanes(ctx context.Context, options PaneListOptions) ([]*Pane, error) {
 	input := s.route.params()
 	merge(input, options.Extra)
-	var raw json.RawMessage
-	if err := s.client.do(ctx, wirev2.PaneList, input, "", &raw); err != nil {
-		return nil, err
-	}
-	snapshots, err := decodeList[PaneSnapshot](raw, "panes")
-	if err != nil {
-		return nil, err
-	}
-	result := make([]*Pane, 0, len(snapshots))
-	for index := range snapshots {
-		snapshot := &snapshots[index]
-		selector := SelectID(snapshot.ID)
-		result = append(result, &Pane{
-			client: s.client, screen: s.selector, selector: selector,
-			route: s.route.withPane(selector), snapshot: snapshot,
-		})
-	}
-	return result, nil
+	return readHandles(
+		ctx, s.client, wirev2.PaneList, input, "panes",
+		func(snapshot *PaneSnapshot) *Pane {
+			selector := SelectID(snapshot.ID)
+			return &Pane{
+				client: s.client, screen: s.selector, selector: selector,
+				route: s.route.withPane(selector), snapshot: snapshot,
+			}
+		},
+	)
 }
 func (s *Screen) FindPanesByName(ctx context.Context, name string) ([]*Pane, error) {
 	values, err := s.ListPanes(ctx, PaneListOptions{})
@@ -1550,24 +1526,16 @@ func (p *Pane) Run(ctx context.Context, options PaneRunOptions) (MutationResult[
 func (p *Pane) ListTabs(ctx context.Context, options TabListOptions) ([]*Tab, error) {
 	input := p.route.params()
 	merge(input, options.Extra)
-	var raw json.RawMessage
-	if err := p.client.do(ctx, wirev2.TabList, input, "", &raw); err != nil {
-		return nil, err
-	}
-	snapshots, err := decodeList[TabSnapshot](raw, "tabs")
-	if err != nil {
-		return nil, err
-	}
-	result := make([]*Tab, 0, len(snapshots))
-	for index := range snapshots {
-		snapshot := &snapshots[index]
-		selector := SelectID(snapshot.ID)
-		result = append(result, &Tab{
-			client: p.client, pane: p.selector, selector: selector,
-			route: p.route.withTab(selector), snapshot: snapshot,
-		})
-	}
-	return result, nil
+	return readHandles(
+		ctx, p.client, wirev2.TabList, input, "tabs",
+		func(snapshot *TabSnapshot) *Tab {
+			selector := SelectID(snapshot.ID)
+			return &Tab{
+				client: p.client, pane: p.selector, selector: selector,
+				route: p.route.withTab(selector), snapshot: snapshot,
+			}
+		},
+	)
 }
 func (p *Pane) FindTabsByName(ctx context.Context, name string) ([]*Tab, error) {
 	values, err := p.ListTabs(ctx, TabListOptions{})
@@ -1649,24 +1617,16 @@ func (t *Tab) Close(ctx context.Context, options TabCloseOptions) (MutationResul
 func (s *Session) ListTerminals(ctx context.Context, options TerminalListOptions) ([]*Terminal, error) {
 	input := s.route.params()
 	merge(input, options.Extra)
-	var raw json.RawMessage
-	if err := s.client.do(ctx, wirev2.TerminalList, input, "", &raw); err != nil {
-		return nil, err
-	}
-	snapshots, err := decodeList[TerminalSnapshot](raw, "terminals")
-	if err != nil {
-		return nil, err
-	}
-	result := make([]*Terminal, 0, len(snapshots))
-	for index := range snapshots {
-		snapshot := &snapshots[index]
-		selector := SelectID(snapshot.ID)
-		result = append(result, &Terminal{
-			client: s.client, selector: selector,
-			route: s.route.withTerminal(selector), snapshot: snapshot,
-		})
-	}
-	return result, nil
+	return readHandles(
+		ctx, s.client, wirev2.TerminalList, input, "terminals",
+		func(snapshot *TerminalSnapshot) *Terminal {
+			selector := SelectID(snapshot.ID)
+			return &Terminal{
+				client: s.client, selector: selector,
+				route: s.route.withTerminal(selector), snapshot: snapshot,
+			}
+		},
+	)
 }
 func (s *Session) FindTerminalsByName(ctx context.Context, name string) ([]*Terminal, error) {
 	values, err := s.ListTerminals(ctx, TerminalListOptions{})
@@ -1964,24 +1924,16 @@ func (t *Terminal) Close(ctx context.Context, options TerminalCloseOptions) (Mut
 func (s *Session) ListBrowsers(ctx context.Context, options BrowserListOptions) ([]*Browser, error) {
 	input := s.route.params()
 	merge(input, options.Extra)
-	var raw json.RawMessage
-	if err := s.client.do(ctx, wirev2.BrowserList, input, "", &raw); err != nil {
-		return nil, err
-	}
-	snapshots, err := decodeList[BrowserSnapshot](raw, "browsers")
-	if err != nil {
-		return nil, err
-	}
-	result := make([]*Browser, 0, len(snapshots))
-	for index := range snapshots {
-		snapshot := &snapshots[index]
-		selector := SelectID(snapshot.ID)
-		result = append(result, &Browser{
-			client: s.client, selector: selector,
-			route: s.route.withBrowser(selector), snapshot: snapshot,
-		})
-	}
-	return result, nil
+	return readHandles(
+		ctx, s.client, wirev2.BrowserList, input, "browsers",
+		func(snapshot *BrowserSnapshot) *Browser {
+			selector := SelectID(snapshot.ID)
+			return &Browser{
+				client: s.client, selector: selector,
+				route: s.route.withBrowser(selector), snapshot: snapshot,
+			}
+		},
+	)
 }
 func (s *Session) FindBrowsersByName(ctx context.Context, name string) ([]*Browser, error) {
 	values, err := s.ListBrowsers(ctx, BrowserListOptions{})
@@ -2137,22 +2089,15 @@ func (s *Session) ListNotifications(ctx context.Context, options NotificationLis
 		input["limit"] = *options.Limit
 	}
 	merge(input, options.Extra)
-	var raw json.RawMessage
-	if err := s.client.do(ctx, wirev2.NotificationList, input, "", &raw); err != nil {
-		return nil, err
-	}
-	snapshots, err := decodeList[NotificationSnapshot](raw, "notifications")
-	if err != nil {
-		return nil, err
-	}
-	result := make([]Notification, 0, len(snapshots))
-	for _, snapshot := range snapshots {
-		result = append(result, Notification{
-			client: s.client, session: s.selector, route: s.route,
-			snapshot: snapshot,
-		})
-	}
-	return result, nil
+	return readHandles(
+		ctx, s.client, wirev2.NotificationList, input, "notifications",
+		func(snapshot *NotificationSnapshot) Notification {
+			return Notification{
+				client: s.client, session: s.selector, route: s.route,
+				snapshot: *snapshot,
+			}
+		},
+	)
 }
 func (s *Session) CreateNotification(ctx context.Context, options NotificationCreateOptions) (MutationResult[*Notification], error) {
 	input := s.route.params()
@@ -2199,22 +2144,15 @@ func (s *Session) ListAgents(ctx context.Context, options AgentListOptions) ([]A
 		input[wirev2.FieldState] = *options.State
 	}
 	merge(input, options.Extra)
-	var raw json.RawMessage
-	if err := s.client.do(ctx, wirev2.AgentList, input, "", &raw); err != nil {
-		return nil, err
-	}
-	snapshots, err := decodeList[AgentSnapshot](raw, "agents")
-	if err != nil {
-		return nil, err
-	}
-	result := make([]Agent, 0, len(snapshots))
-	for _, snapshot := range snapshots {
-		result = append(result, Agent{
-			client: s.client, session: s.selector, route: s.route,
-			snapshot: snapshot,
-		})
-	}
-	return result, nil
+	return readHandles(
+		ctx, s.client, wirev2.AgentList, input, "agents",
+		func(snapshot *AgentSnapshot) Agent {
+			return Agent{
+				client: s.client, session: s.selector, route: s.route,
+				snapshot: *snapshot,
+			}
+		},
+	)
 }
 func (s *Session) ReportAgent(ctx context.Context, options AgentReportOptions) (MutationResult[*Agent], error) {
 	if options.TerminalID == "" {

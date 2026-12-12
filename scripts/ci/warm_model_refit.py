@@ -26,7 +26,7 @@ branch, so a person merges every change; the next run replaces an unmerged
 branch. Without the token, OUT is the result (the patch and summary to
 apply by hand).
 
-Where it runs: cmuxs-mac-mini-6, beside ci-dash (cmuxterm-hq
+Where it runs: a fleet mini, beside ci-dash (cmuxterm-hq
 build-fleet/ci-dash), as `_cidash`. That host already collects every mini's
 admission lines and runs no GitHub runners, so no pull request's code can
 read the token (hq#595). A GitHub-hosted runner cannot reach the minis, and

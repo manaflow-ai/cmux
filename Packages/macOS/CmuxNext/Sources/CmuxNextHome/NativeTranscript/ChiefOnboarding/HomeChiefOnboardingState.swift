@@ -9,35 +9,34 @@ public struct HomeChiefOnboardingState: Sendable, Equatable {
     public var index: Int
     /// How many steps there are.
     public var count: Int
-    /// The mode the access step shows.
+    /// The mode the customize step shows.
     public var mode: ChiefPermissionMode
     /// Whether the person may change the mode here.
     public var canChooseMode: Bool
-    /// An administrator sets the mode (the access step says so instead of offering the choice).
+    /// An administrator sets the mode (the customize step says so instead of offering the choice).
     public var modeManaged: Bool
-    /// The density the look step shows (nil: one it does not offer).
-    public var density: ChiefOnboardingDensity?
-    /// The text size in points, and whether it can go one point smaller and larger.
-    public var textSize: Double
-    public var canShrinkText: Bool
-    public var canGrowText: Bool
+    /// Whether Chief routes each subagent to the best agent (`chief.autoRouteSubagents`).
+    public var autoRoute: Bool
     /// The last change did not save.
     public var writeFailed: Bool
+    /// The harness step's engine; nil until the brain answers, or with no engine to show.
+    public var engine: HomeChiefOnboardingEngine?
+    /// The last rename did not take.
+    public var renameFailed = false
+    /// The Chief's name now (the customize step's field and monogram).
+    public var chiefName = ""
 
     public init(step: ChiefOnboardingStep, index: Int, count: Int, mode: ChiefPermissionMode, canChooseMode: Bool,
-                modeManaged: Bool, density: ChiefOnboardingDensity?, textSize: Double, canShrinkText: Bool,
-                canGrowText: Bool, writeFailed: Bool) {
+                modeManaged: Bool, autoRoute: Bool, writeFailed: Bool, engine: HomeChiefOnboardingEngine? = nil) {
         self.step = step
         self.index = index
         self.count = count
         self.mode = mode
         self.canChooseMode = canChooseMode
         self.modeManaged = modeManaged
-        self.density = density
-        self.textSize = textSize
-        self.canShrinkText = canShrinkText
-        self.canGrowText = canGrowText
+        self.autoRoute = autoRoute
         self.writeFailed = writeFailed
+        self.engine = engine
     }
 
     /// The card's state for `onboarding` now; nil while it does not show. Read inside observation, it follows
@@ -47,8 +46,7 @@ public struct HomeChiefOnboardingState: Sendable, Equatable {
     public init?(_ onboarding: ChiefOnboarding) {
         guard onboarding.shows else { return nil }
         self.init(step: onboarding.step, index: onboarding.index, count: onboarding.steps.count, mode: onboarding.mode,
-                  canChooseMode: onboarding.canChooseMode, modeManaged: onboarding.modeManaged, density: onboarding.density,
-                  textSize: onboarding.textSize, canShrinkText: onboarding.canShrinkText, canGrowText: onboarding.canGrowText,
+                  canChooseMode: onboarding.canChooseMode, modeManaged: onboarding.modeManaged, autoRoute: onboarding.autoRoute,
                   writeFailed: onboarding.writeFailed)
     }
 

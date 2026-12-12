@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { CONNECTING_GRACE_MS, chatUnavailable, offlineWhy } from "./chatUnavailable";
 
-// Leo, 2026-10-29: "STOP SHOWING FUCKING BULLSHIT ON LOAD". A machine whose daemon announced its
+// Leo, 2026-10-29: "Stop showing nonsense on load". A machine whose daemon announced its
 // restart is still on its way up (acpmux reconnects at once): its chat is loading, which the pane
 // shows as nothing, until the grace ends. Before, it was offline at once: a spinner and
 // "Reconnecting…" on every remote daemon restart.

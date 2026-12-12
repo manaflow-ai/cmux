@@ -186,6 +186,12 @@ pub struct SessionSummary {
     #[serde(default)]
     #[schemars(default)]
     pub created_by: Option<crate::store::CreatedBy>,
+    /// A one-shot session purged when the connection that made it closes (`acpmux run
+    /// --ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client
+    /// never draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(default)]
+    pub ephemeral: bool,
     /// The pull request URLs its `gh pr create` calls printed, oldest first;
     /// absent from a peer on an older acpmux.
     #[serde(default)]
@@ -781,7 +787,7 @@ pub struct QueuedPromptSummary {
     /// Absent from an older acpmux.
     #[serde(default)]
     #[schemars(default)]
-    pub origin: Option<crate::hub::queue_origin::QueueOrigin>,
+    pub origin: Option<QueueOrigin>,
 }
 
 /// The subagent a queued resume asks the agent to resume (`QueuedPromptSummary.subagentRetry`).
@@ -1241,4 +1247,16 @@ pub struct PeerRowsChanged {
     pub count: u64,
     pub after_seq: u64,
     pub list_seq: u64,
+}
+
+/// Who put a queued prompt in the queue ([`of`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueOrigin {
+    /// The person typed it: the composer's steer rows.
+    Person,
+    /// Another agent's message, or acpmux's notice or digest of such messages.
+    Agent,
+    /// acpmux's own prompt to the chat's agent: no steer row and none of the person's actions.
+    Acpmux,
 }

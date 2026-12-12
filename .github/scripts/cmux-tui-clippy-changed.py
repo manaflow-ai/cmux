@@ -55,6 +55,18 @@ After a clippy step that linted the base seed's target as `--workspace` (seeded_
 `--workspace` resolve too (ratchet_scope) and keeps only the members a `-p` run would have built (ratchet_reach), so
 its units stay Fresh: with `-p` it rebuilt ~52 dependency units and ~52 members after every such step.
 
+A member the change does not touch, linted only because it depends on one it does (with_dependents), is checked
+as `--lib --bins --examples` (DEPENDENT_TARGETS), not `--all-targets`: its own tests and benches did not change,
+and its library and binaries are what a change elsewhere breaks by changing an API they use. The members the change
+touches keep every target. One cargo command cannot give two packages different targets, so a seeded run with the
+workspace-hack (seeded_scope) runs two (split_targets): the touched members with `--all-targets`, then the
+dependents with DEPENDENT_TARGETS, each with the hack so both keep the seed's resolve (`--examples` keeps the
+dev-dependency features of the `--all-targets` resolve, as for the ratchet below, whose run then finds every unit
+Fresh). A dependent's test target that names a changed API is still checked post-merge by cmux-tui-clippy-seed.yml's
+whole-workspace `--all-targets` run, whose verdict pull requests read. Job 142203384937 (2026-11-30) changed acpmux
+and checked 10 dependents' tests and benches too: cmux-tui alone (3 bins, 12 test targets) took 5.2 of its 15.5
+minutes. Leo: "de facto, im asking for 99% fewer minutes of ci time, period."
+
 --compare-base (with --panic-ratchet and a base): when HEAD is over the baseline, it lints
 the same packages at the base too, then judges HEAD with the ratchet's --base-clippy-json:
 a crate the base already has over its row is red only for hits HEAD adds. A HEAD within the
@@ -76,7 +88,7 @@ Such a change is resolved with `cargo metadata --locked` (no build, seconds) bef
 (lock_reached_by_path), and a stale lock is red with the same error.
 
 Lints never fail the check (Leo, 2026-11-20, after two base clippy lints turned this required check red on
-every feat-cmux-next pull request: "WHY IS LINT EVEN STOPPING SHIT INSTEAD OF JUST BEING OOPS"). Clippy runs
+every feat-cmux-next pull request: "Why is lint even stopping stuff instead of just being oops"). Clippy runs
 with `--cap-lints warn`, so every lint, even one a crate denies with `#![deny]` or a Cargo `[lints]` table,
 is a warning; each one is printed as a `::warning file=...` annotation and listed in the step summary, and
 the lint is fixed forward. The check fails only when the code does not build: a rustc error (an `E` code or
@@ -86,10 +98,21 @@ a new panic site: it guards against crashes in production code, not style.
 --lints-on-changed-lines (cmux-next fast gates' compile job) holds the change's own lines to `-D warnings`: a lint
 whose primary span is on a line BASE..HEAD adds or edits fails the step as an `::error file=` annotation; every other
 lint stays a warning. Leo, 2026-11-29: "a lot of these should be deterministic/should honestly block changes from
-going in, like this is lint level shit you would've seen block scompiles and thereforeshouldnt merge". The clippy
+going in, like this is lint level stuff you would've seen block scompiles and thereforeshouldnt merge". The clippy
 command and its arguments are unchanged (the lints are judged from the JSON it already prints, and cargo replays a
 fresh unit's lints from the warm target), so the warm target stays warm and the step costs no extra build. The base's
 own lints never block a pull request: only lines the pull request writes are judged.
+
+A lint the change orphans is the change's own too: an `unused_imports` or `dead_code` lint on a line the change does
+not touch, naming an item whose references the change deletes (more of the name on its removed lines than on its
+added ones, orphan_names()), blocks like one on its own line. Only removed lines in the lint's own crate count:
+rustc judges `dead_code` and `unused_imports` within one crate, so a deletion in another crate cannot orphan the item.
+Counting every crate blamed #77258 (acpmux only) for cmux-tui's old dead `fn pin`, because its deleted acpmux lines
+said `Box::pin(` (run 48098878355). Removing an item's last caller leaves the import or the
+item itself unused on an untouched line, so the changed-lines rule passed it and the base went red for every
+`-D warnings` build: #76577 deleted the callers of `in_dev_bundle` and nine Cloud v1 items, and `cargo clippy -p
+cmux-tui-lib --lib -- -D warnings` (acpmux with hub-carrier) failed on feat-cmux-next for every lane after it (run
+48047652942, fixed by #77258). The judgement reads only the diff and the lints the run already printed: no build.
 
 A base red costs no whole run. cmux-tui-clippy-seed.yml's whole-workspace run records which members its commit fails
 to compile (CMUX_CLIPPY_VERDICT_OUT, write_verdict()), with the ids of everything each red rests on; a pull request's
@@ -109,7 +132,7 @@ pr-autofix-apply.sh --changed lets the push carry) and lints again. Green then: 
 commit, whose own run lints strictly. A head that is already an autofix commit (an Autofix-Run trailer),
 or a red the fix leaves, fails as before. 11-13..19: clippy was one of the mechanical-only reds on 793
 PR heads (cmuxterm-hq docs/ci/bottleneck-and-skip-candidates-2026-11-21.md, section 3). Leo: "WHY IS
-LINT EVEN STOPPING SHIT INSTEAD OF JUST BEING OOPS".
+lint even stopping stuff instead of just being oops".
 """
 
 from __future__ import annotations
@@ -166,6 +189,9 @@ COMPILE_ERROR_CODE = re.compile(r"^E\d{4}$")
 ERROR_SUMMARY = re.compile(r"^(?:aborting due to |could not compile |\d+ previous errors?)")
 CARGO_ERROR = re.compile(r"^error(?:\[|: )")
 MAX_ANNOTATIONS = 50
+# Exit code for a compiler killed by the kernel (128 + SIGKILL): the fleet's required checks treat
+# exit > 128 as a runner fault to retry rather than exit 1 (a cached verdict on the PR's inputs).
+KILLED_RC = 137
 LIB_KINDS = frozenset({"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"})
 # Cargo's own words for a Cargo.lock that no longer matches its manifests under --locked: each spelling
 # scripts/cmux-next/cargo-locks.py knows (cargo changed the sentence, and a missing lock is "create").
@@ -448,6 +474,8 @@ def with_dependents(changed: set[str], dependents: dict[str, set[str]]) -> set[s
 SEED_MARKER = ".cmux-clippy-workspace-seed"
 # cargo-hakari's workspace-hack member (cmux-tui/.config/hakari.toml): the workspace's unified dependency features.
 HACK = "cmux-workspace-hack"
+# crates/acpmux/build.rs `test_shards`: the four in-crate #[cfg(test)] shards of acpmux.
+ACPMUX_TEST_SHARDS = ("hub", "server", "cli", "rest")
 # Written beside the target's seed marker when the clippy step consumes it: the panic ratchet's run after it, in the
 # same job, lints the same resolve (ratchet_scope: `workspace`, or `hack` for the selection plus HACK), and consumes
 # this in turn.
@@ -498,6 +526,185 @@ def seeded_scope(packages: list[str], skipped: list[str], hack: bool = False) ->
     return ["--workspace", *[arg for name in skipped for arg in ("--exclude", name)]]
 
 
+# The targets a dependent the change does not touch is checked with (split_targets): its production code, and its
+# examples so cargo turns dev-dependency features on as `--all-targets` does (ratchet_targets' reason).
+DEPENDENT_TARGETS = ["--lib", "--bins", "--examples"]
+
+
+def split_targets(command: list[str], changed: set[str]) -> list[list[str]]:
+    """COMMAND as the cargo commands to run: one, or for a `-p` run over the seeded target with the workspace-hack,
+    the members in CHANGED (and the hack) with `--all-targets`, then the other members (the dependents the change
+    does not touch) with DEPENDENT_TARGETS, each with the hack so both resolve as the seed did (module docstring).
+    A `--workspace` run, a run without the hack (two `-p` resolves would build shared dependencies twice), or one
+    with no untouched dependent stays one command."""
+    if "--workspace" in command or "--all-targets" not in command or "-p" not in command:
+        return [command]
+    first = command.index("-p")
+    names, i = [], first
+    while i + 1 < len(command) and command[i] == "-p":
+        names.append(command[i + 1])
+        i += 2
+    head, tail = command[:first], command[i:]
+    if HACK not in names:
+        return [command]
+    users = [name for name in names if name not in changed and name != HACK]
+    if not users:
+        return [command]
+    own = [name for name in names if name in changed]
+    dependents = [*head, *[arg for name in [*users, HACK] for arg in ("-p", name)],
+                  *[arg for part in tail for arg in (DEPENDENT_TARGETS if part == "--all-targets" else [part])]]
+    if not own:
+        return [dependents]
+    own_args = [arg for name in [*own, *([] if HACK in own else [HACK])] for arg in ("-p", name)]
+    return [[*head, *own_args, *tail], dependents]
+
+
+def run_split(command: list[str], changed: set[str], cwd: Path, repo: Path, text: list[str] | None = None,
+              hidden: frozenset[str] = frozenset(), soft: bool = True) -> ClippyRun:
+    """run_clippy over split_targets(COMMAND): one result, the first failing exit code and every command's
+    diagnostics. After a command with compile errors the next is not run: its dependents build the red crate again
+    (cargo caches no failed unit) only to fail on it."""
+    parts = split_targets(command, changed)
+    runs: list[ClippyRun] = []
+    for index, part in enumerate(parts):
+        if len(parts) > 1:
+            print(" ".join(part), flush=True)
+        run = run_clippy(warnings_soft(part, repo) if soft else part, cwd, repo, text, hidden)
+        runs.append(run)
+        if run.compile_errors and index + 1 < len(parts):
+            print("cmux-tui-clippy-changed: the changed members fail to compile; their dependents' check is not run",
+                  flush=True)
+            break
+    files = [path for run in runs for path in run.red_files]
+    lints, seen = [], set()
+    for lint in (lint for run in runs for lint in run.lints):
+        key = (lint["code"], lint["file"], lint["line"], lint["column"], lint["message"])
+        if key not in seen:
+            seen.add(key)
+            lints.append(lint)
+    return ClippyRun(next((run.rc for run in runs if run.rc), 0), list(dict.fromkeys(files)),
+                     next((run.lock for run in runs if run.lock), None), lints,
+                     sum(run.compile_errors for run in runs), sum(run.lint_errors for run in runs))
+
+
+def acpmux_shard_features(command: list[str], text: list[str]) -> list[str] | None:
+    """Extra `--features acpmux/...` flags from `acpmux`'s compiler-artifact JSON in TEXT, or None when
+    COMMAND included other members (or `--workspace`) and no `acpmux` artifact was recorded to recover unified
+    features (fail closed: never drop `hub-carrier`/`test-support` enabled by dependents)."""
+    found: set[str] | None = None
+    for line in text:
+        if '"compiler-artifact"' not in line:
+            continue
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if item.get("reason") != "compiler-artifact":
+            continue
+        if artifact_package(str(item.get("package_id", ""))) == "acpmux":
+            if found is None:
+                found = set()
+            found.update(item.get("features") or [])
+    if found is not None:
+        extra = sorted(feature for feature in found if feature != "default")
+        return ["--features", ",".join(f"acpmux/{feature}" for feature in extra)] if extra else []
+    if "--workspace" in command:
+        return None
+    named = [b for a, b in zip(command, command[1:]) if a == "-p"]
+    if named and set(named) <= {"acpmux", HACK}:
+        return []
+    return None
+
+
+def acpmux_lib_test_command(command: list[str], use_hack: bool,
+                            feature_args: tuple[str, ...] | list[str] = ()) -> list[str] | None:
+    """The cargo clippy command for `acpmux (lib test)` alone (`--lib --profile test`), keeping HACK and any
+    unified `acpmux` features when the original resolve used them so dependencies stay Fresh and feature-gated
+    tests are never skipped."""
+    if "--all-targets" not in command:
+        return None
+    if "--workspace" in command:
+        start = command.index("--workspace")
+    elif "-p" in command:
+        start = command.index("-p")
+    else:
+        return None
+    all_targets = command.index("--all-targets")
+    if all_targets <= start:
+        return None
+    head, tail = command[:start], command[all_targets + 1:]
+    pkgs = ["-p", "acpmux", *(["-p", HACK] if use_hack else [])]
+    return [*head, *pkgs, *feature_args, "--lib", "--profile", "test", *tail]
+
+
+def only_acpmux_lib_test_killed(text: list[str]) -> bool:
+    """True only when every killed process in TEXT was SIGKILL on `acpmux (lib test)` and no other crate/target
+    has a `could not compile` line (fail closed: never erase another unit's kill or failure)."""
+    kills = 0
+    for index, line in enumerate(text):
+        if (match := KILLED.search(line)) and "process didn't exit successfully" in line:
+            kills += 1
+            if match.group(2) != "SIGKILL":
+                return False
+            matched_unit = None
+            for earlier in reversed(text[max(0, index - 4):index]):
+                if unit := KILLED_UNIT.match(earlier.strip()):
+                    matched_unit = f"{unit.group(1)} ({unit.group(2)})"
+                    break
+            if matched_unit != "acpmux (lib test)":
+                return False
+    if kills == 0:
+        return False
+    for line in text:
+        stripped = line.strip()
+        if stripped.startswith("error: could not compile "):
+            unit = KILLED_UNIT.match(stripped)
+            if not unit or f"{unit.group(1)} ({unit.group(2)})" != "acpmux (lib test)":
+                return False
+    return True
+
+
+def run_sharded_acpmux_lib_test(command: list[str], prior: ClippyRun, cwd: Path, repo: Path,
+                                hidden: frozenset[str], use_hack: bool,
+                                feature_args: list[str]) -> tuple[ClippyRun, list[str]] | None:
+    """Retry a SIGKILLed `acpmux (lib test)` one ACPMUX_TEST_SHARD at a time at -j1, merging its diagnostics with
+    PRIOR (the other targets that already finished under --keep-going). Returns None when COMMAND has no sharded form.
+    Note: `ACPMUX_TEST_SHARD` sets `cfg(acpmux_test_shard)` (which allows unused/dead_code in shared test helpers per
+    crates/acpmux/src/lib.rs); production lints remain covered by PRIOR."""
+    shard_cmd = acpmux_lib_test_command(command, use_hack, feature_args)
+    if shard_cmd is None:
+        return None
+    print(f"cmux-tui-clippy-changed: acpmux (lib test) was killed at -j1 (memory); retrying its lib tests by "
+          f"ACPMUX_TEST_SHARD ({', '.join(ACPMUX_TEST_SHARDS)})", flush=True)
+    shard_text: list[str] = []
+    runs: list[ClippyRun] = []
+    for shard in ACPMUX_TEST_SHARDS:
+        print(f"ACPMUX_TEST_SHARD={shard} {' '.join(shard_cmd)}", flush=True)
+        env = {**os.environ, "ACPMUX_TEST_SHARD": shard, "CARGO_BUILD_JOBS": "1"}
+        part_text: list[str] = []
+        run = run_clippy(warnings_soft(shard_cmd, repo), cwd, repo, part_text, hidden, env=env)
+        shard_text.extend(part_text)
+        runs.append(run)
+        if run.rc and killed_units(part_text):
+            break
+    files = list(dict.fromkeys([*prior.red_files, *(path for run in runs for path in run.red_files)]))
+    lints, seen = [], set()
+    for lint in [*prior.lints, *(lint for run in runs for lint in run.lints)]:
+        key = (lint["code"], lint["file"], lint["line"], lint["column"], lint["message"])
+        if key not in seen:
+            seen.add(key)
+            lints.append(lint)
+    merged = ClippyRun(
+        next((run.rc for run in runs if run.rc), 0),
+        files,
+        prior.lock or next((run.lock for run in runs if run.lock), None),
+        lints,
+        prior.compile_errors + sum(run.compile_errors for run in runs),
+        prior.lint_errors + sum(run.lint_errors for run in runs),
+    )
+    return merged, shard_text
+
+
 def ratchet_scope(packages: list[str], skipped: list[str]) -> list[str]:
     """The panic ratchet's cargo package arguments: the clippy step's own, so its run finds the clippy step's units
     Fresh. When that step linted the seeded target as `--workspace` (SEED_SCOPE, seeded_scope), a `-p` ratchet run
@@ -510,7 +717,8 @@ def ratchet_scope(packages: list[str], skipped: list[str]) -> list[str]:
     if handoff is None or not handoff.is_file():
         return packages
     seeded = handoff.read_text(encoding="utf-8", errors="replace").strip()
-    handoff.unlink(missing_ok=True)
+    if os.environ.get("CMUX_CLIPPY_SEED_MARKER_KEEP") != "1":
+        handoff.unlink(missing_ok=True)
     if seeded == "hack":
         print(f"cmux-tui-clippy-changed: the clippy step linted this target as the selection plus {HACK} (its base "
               "seed): the panic ratchet lints the same resolve", flush=True)
@@ -615,6 +823,9 @@ def main(argv: list[str] | None = None) -> int:
             ratchet_inputs_changed = True
     reached = None if paths is None else narrowed(repo, base, paths, workspace, uses)
     skipped: list[str] = []
+    excluded: list[str] = []
+    # The members the change touches: they keep every target; the dependents they pull in do not (split_targets).
+    touched_members: set[str] = set()
     base_reds: dict[str, dict] = {}
     verdict_sha = ""
     if paths is None or reached is None or ratchet_inputs_changed or any(path in EVERY_MEMBER for path in paths):
@@ -670,6 +881,7 @@ def main(argv: list[str] | None = None) -> int:
                                  args.panic_ratchet, compare, libs)
         command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, excluded, HACK in workspace.values()), *args_for_lint]
         scope = ", ".join(selected)
+        touched_members = changed
     if args.size_out:
         names = sorted(set(workspace.values())) if scope.startswith("the whole") else list(selected)
         args.size_out.write_text(f"{len(workspace) if scope.startswith('the whole') else len(selected)}\n")
@@ -677,17 +889,30 @@ def main(argv: list[str] | None = None) -> int:
             args.selected_out.write_text("".join(f"{name}\n" for name in names))
         return 0
     print(f"cmux-tui-clippy-changed: linting {scope}", flush=True)
-    print(" ".join(command), flush=True)
+    if len(split_targets(command, touched_members)) == 1:
+        print(" ".join(command), flush=True)
     # From cmux-tui/ so rustup uses its rust-toolchain.toml pin and cargo its workspace.
     text: list[str] = []
     lint_started = time.monotonic()
-    result = run_clippy(warnings_soft(command, repo), repo / ROOT, repo, text, hidden)
+    result = run_split(command, touched_members, repo / ROOT, repo, text, hidden)
+    if (result.rc and not result.lock and not result.compile_errors
+            and os.environ.get("CARGO_BUILD_JOBS") == "1"
+            and not os.environ.get("ACPMUX_TEST_SHARD")
+            and only_acpmux_lib_test_killed(text)):
+        feature_args = acpmux_shard_features(command, text)
+        if feature_args is not None:
+            use_hack = (any(a == "-p" and b == HACK for a, b in zip(command, command[1:]))
+                        or ("--workspace" in command and HACK in workspace.values() and HACK not in excluded))
+            recovered = run_sharded_acpmux_lib_test(command, result, repo / ROOT, repo, hidden, use_hack, feature_args)
+            if recovered is not None:
+                result, text = recovered
     lint_seconds = time.monotonic() - lint_started
     report_lints(result.lints, scope, args.lints_on_changed_lines)
     if paths is None and (verdict_out := os.environ.get("CMUX_CLIPPY_VERDICT_OUT")):
         # cmux-tui-clippy-seed.yml on feat-cmux-next: the whole workspace's verdict, which pull requests read.
         write_verdict(repo, Path(verdict_out), result, workspace, requires)
-    if result.rc and (killed := killed_units(text)):
+    killed = killed_units(text) if result.rc else []
+    if killed and not result.compile_errors:
         # A unit the kernel killed (SIGKILL: the runner ran out of memory) is no lint and no code error: the
         # autofix below cannot repair it, and its `clippy --fix` rebuilt every unit for ~23 min until the job's
         # 40-min cap cancelled it with no verdict and no cache save (141020758253, 2026-11-28).
@@ -696,9 +921,9 @@ def main(argv: list[str] | None = None) -> int:
               f"Rerun the job; the autofix was not tried (it cannot repair a kill)")
         if skipped:
             report_base_red_skips(skipped, base_reds, dependents, base, verdict_sha, scope, False)
-        return 1
-    if result.rc and not result.lock and args.autofixed_ok and paths is not None and autofix_fits(lint_seconds) \
-            and autofixed(repo, command, paths, workspace, args.autofixed_ok):
+        return KILLED_RC
+    if result.rc and not killed and not result.lock and args.autofixed_ok and paths is not None and autofix_fits(lint_seconds) \
+            and autofixed(repo, command, paths, workspace, args.autofixed_ok, touched_members):
         return 0
     if result.rc and result.lock:
         print(stale_lock_error("cmux-tui clippy", result.lock))
@@ -719,7 +944,7 @@ def main(argv: list[str] | None = None) -> int:
             nonlocal red_files
             print(" ".join(argv), flush=True)
             out: list[str] = []
-            run = run_clippy(warnings_soft(argv, repo), repo / ROOT, repo, out, hidden)
+            run = run_split(argv, touched_members, repo / ROOT, repo, out, hidden)
             report_lints(run.lints, scope)
             red_files = run.red_files
             lints_only = run.rc and not run.lock and not run.compile_errors and run.lint_errors
@@ -733,7 +958,8 @@ def main(argv: list[str] | None = None) -> int:
         own_lints = changed_line_lints(repo, base if paths is not None else "", result.lints, scope)
     if rc:
         print(f"::error title=cmux-tui clippy::clippy found compile errors in {scope}; "
-              f"run `{' '.join(command)}` in cmux-tui and fix each error"
+              f"run `{' && '.join(' '.join(part) for part in split_targets(command, touched_members))}` in "
+              f"cmux-tui and fix each error"
               f"{'' if args.lints_on_changed_lines else ' (lints alone never fail this check)'}")
         name_base_reds(repo, base if paths is not None else "", red_files)
         return 1
@@ -759,11 +985,70 @@ def changed_lines(repo: Path, base: str) -> dict[str, set[int]]:
     return lines
 
 
+# The lints a change makes by deleting the last use of something: the item (or its import) is then unused on a line
+# the change never touched (module docstring, "A lint the change orphans").
+ORPHAN_LINTS = frozenset({"unused_imports", "dead_code"})
+BACKTICKED = re.compile(r"`([^`]+)`")
+IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def lint_names(message: str) -> set[str]:
+    """The item names a rustc unused/dead lint message quotes: `a::b::c` gives c; `{x, y}` gives x and y."""
+    names = set()
+    for quoted in BACKTICKED.findall(message):
+        names.update(name for name in IDENTIFIER.findall(quoted.rsplit("::", 1)[-1] if "{" not in quoted else quoted)
+                     if name not in {"self", "super", "crate"})
+    return names
+
+
+def crate_of(path: str) -> str:
+    """The crate folder of a cmux-tui path relative to ROOT (`crates/acpmux/src/a.rs` gives `crates/acpmux`).
+
+    The path is normalized first: rustc names cmux-tui-lib's sources `crates/cmux-tui-lib/../cmux-tui/src/...`."""
+    parts = posixpath.normpath(path).split("/")
+    return "/".join(parts[:2] if parts[0] == "crates" else parts[:1])
+
+
+def orphan_names(repo: Path, base: str) -> dict[str, set[str]]:
+    """Per crate folder (crate_of()), the identifiers BASE..HEAD deletes from its Rust more often than it adds back."""
+    diff = fmt_changed.git(repo, "diff", "-U0", "-M", "--no-color", "--no-ext-diff", "--src-prefix=a/",
+                           "--dst-prefix=b/", base, "HEAD", "--", f"{ROOT}/*.rs")
+    removed: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    added: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    # A file's `---`/`+++` lines come before its first hunk: with -U0 a removed line that reads `-- x` is `--- x`.
+    old_crate = new_crate = ""
+    header = False
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            header, old_crate, new_crate = True, "", ""
+            continue
+        if header and not line.startswith("@@"):
+            if line.startswith("--- a/"):
+                old_crate = crate_of(line[6:].removeprefix(f"{ROOT}/"))
+            elif line.startswith("+++ b/"):
+                new_crate = crate_of(line[6:].removeprefix(f"{ROOT}/"))
+            continue
+        header = False
+        if line.startswith("-") and old_crate:
+            for name in IDENTIFIER.findall(line[1:]):
+                removed[old_crate][name] += 1
+        elif line.startswith("+") and new_crate:
+            for name in IDENTIFIER.findall(line[1:]):
+                added[new_crate][name] += 1
+    return {crate: {name for name, count in names.items() if count > added[crate].get(name, 0)}
+            for crate, names in removed.items()}
+
+
+def orphaned(lint: dict, orphans: dict[str, set[str]]) -> bool:
+    names = orphans.get(crate_of(lint["file"]), set())
+    return lint["code"] in ORPHAN_LINTS and bool(lint_names(lint["message"]) & names)
+
+
 def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> int:
     """Fail-level report of LINTS on lines the change adds or edits; return how many.
 
     Leo, 2026-11-29: "a lot of these should be deterministic/should honestly block changes from going in, like this
-    is lint level shit you would've seen block scompiles and thereforeshouldnt merge". With lints capped to warnings
+    is lint level stuff you would've seen block scompiles and thereforeshouldnt merge". With lints capped to warnings
     and the clippy job skipped on feat-cmux-next pull requests (Tier B), eight pull requests on 11-28..30 merged lints
     in their own new lines (#65983, #66818, #68807, #68452, #68993, #68105, #68642, #68475) and `lint (linux)` went
     red on the base. A lint on a line the change does not touch is the base's (the base still carries hundreds), so
@@ -776,15 +1061,28 @@ def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> 
     except subprocess.CalledProcessError:
         print(f"::warning title=cmux-tui clippy::could not diff {base[:12]}..HEAD; lints stay warnings")
         return 0
-    own = [lint for lint in lints if not lint["file"].startswith("/") and lint["line"] in touched.get(lint["file"], ())]
-    for lint in own[:MAX_ANNOTATIONS]:
+    try:
+        orphans = orphan_names(repo, base) if any(lint["code"] in ORPHAN_LINTS for lint in lints) else {}
+    except subprocess.CalledProcessError:
+        orphans = {}
+    own, why = [], []
+    for lint in lints:
+        if lint["file"].startswith("/"):
+            continue
+        if lint["line"] in touched.get(lint["file"], ()):
+            own.append(lint)
+            why.append("a line this change adds")
+        elif orphaned(lint, orphans):
+            own.append(lint)
+            why.append("this change deletes its last use")
+    for lint, reason in list(zip(own, why))[:MAX_ANNOTATIONS]:
         print(f"::error file={escape_property(f'{ROOT}/' + lint['file'])},line={lint['line']},col={lint['column']},"
-              f"title={escape_property('clippy ' + lint['code'] + ' (a line this change adds)')}::"
+              f"title={escape_property('clippy ' + lint['code'] + ' (' + reason + ')')}::"
               f"{escape_data(lint['message'])}")
     if own:
-        print(f"::error title=cmux-tui clippy::{len(own)} lint(s) on lines this change adds or edits in {scope}; "
-              f"fix them (`cargo clippy --fix --all-targets -p <crate>` in cmux-tui fixes most). Lints on lines it "
-              f"does not touch are the base's and stay warnings")
+        print(f"::error title=cmux-tui clippy::{len(own)} lint(s) on lines this change adds or edits, or left unused "
+              f"by uses it deletes, in {scope}; fix them (`cargo clippy --fix --all-targets -p <crate>` in cmux-tui "
+              f"fixes most). Other lints on lines it does not touch are the base's and stay warnings")
     else:
         print(f"cmux-tui-clippy-changed: no lint on a line this change adds or edits ({len(lints)} elsewhere, warnings)")
     return len(own)
@@ -802,7 +1100,14 @@ def seed_selection(repo: Path, names: str, workspace: dict[str, str], dependents
     84 Checking for -p cmux-tui -p cmux-tui-lib); a selection the seed matched ran 36 s (141502761322). `cargo
     tree` on 86d8891710b3: 44 dependencies of -p cmux-tui -p cmux-tui-lib, and 34 of with_dependents(acpmux) (half
     of the sampled compile jobs), resolve other features than --workspace. Linting the common selections here puts
-    their units in the seed too: correctness never rests on it (a unit that does not match is rebuilt)."""
+    their units in the seed too: correctness never rests on it (a unit that does not match is rebuilt).
+
+    With the workspace-hack member (HACK), the selection names it too, as a seeded pull request's step does
+    (seeded_scope): the units this puts in the seed are the ones that step reads. Without it the selection built
+    every shared dependency under its own `-p` features, units no seeded step resolves: on 2026-12-01 each seed run
+    spent the step's whole 12 min on them (runs 46522920330, 46534989188, 46562322618), and the delta that carried
+    them grew to 16 GB, a 3.4 GB archive whose save hit its 6-min cap (run 46546384755), so the next seed built
+    cold (run 46552994179, 38 min)."""
     known = set(workspace.values())
     wanted = {name.strip() for name in names.split(",") if name.strip()}
     if missing := sorted(wanted - known):
@@ -810,6 +1115,8 @@ def seed_selection(repo: Path, names: str, workspace: dict[str, str], dependents
     selected = sorted(with_dependents(wanted & known, dependents))
     if not selected:
         return 0
+    if HACK in known and HACK not in selected:
+        selected.append(HACK)
     command = ["cargo", "clippy", "--locked", "--keep-going", *[arg for name in selected for arg in ("-p", name)],
                *args_for_lint]
     print(f"cmux-tui-clippy-changed: seeding the selection {', '.join(selected)}", flush=True)
@@ -831,10 +1138,14 @@ def killed_units(text: list[str]) -> list[str]:
     for index, line in enumerate(text):
         if (match := KILLED.search(line)) and "process didn't exit successfully" in line:
             signal = signal or match.group(2)
+            found = None
             for earlier in reversed(text[max(0, index - 4):index]):
-                if (unit := KILLED_UNIT.match(earlier.strip())) and (name := f"{unit.group(1)} ({unit.group(2)})") not in units:
-                    units.append(name)
+                if unit := KILLED_UNIT.match(earlier.strip()):
+                    found = f"{unit.group(1)} ({unit.group(2)})"
                     break
+            name = found or "unknown unit"
+            if name not in units:
+                units.append(name)
     return [signal, *units] if signal else []
 
 
@@ -895,7 +1206,8 @@ def is_autofix_head(repo: Path, head: str) -> bool:
         return True
 
 
-def autofixed(repo: Path, command: list[str], paths: list[str], workspace: dict[str, str], head: str) -> bool:
+def autofixed(repo: Path, command: list[str], paths: list[str], workspace: dict[str, str], head: str,
+              changed: set[str] = frozenset()) -> bool:
     """Apply the PR autofix's clippy repair to the pull request's own files and lint again (see --autofixed-ok)."""
     if not re.fullmatch(r"[0-9a-f]{40}", head) or is_autofix_head(repo, head):
         return False
@@ -925,7 +1237,7 @@ def autofixed(repo: Path, command: list[str], paths: list[str], workspace: dict[
     if outside := [path for path in edited if path not in paths]:
         fmt_changed.git(repo, "checkout", "--quiet", "--", *outside)  # the push leaves these (pr-autofix-apply.sh)
     fixed = [path for path in edited if path in paths]
-    rc = run_clippy(command, cwd, repo)[0] if fixed else 1
+    rc = run_split(command, changed, cwd, repo, soft=False)[0] if fixed else 1
     fmt_changed.git(repo, "checkout", "--quiet", "--", ROOT)
     if rc:
         print("cmux-tui-clippy-changed: the PR autofix's repair leaves lints; they are this change's to fix")
@@ -945,7 +1257,7 @@ class ClippyRun(NamedTuple):
 
 
 def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None = None,
-               hidden: frozenset[str] = frozenset()) -> ClippyRun:
+               hidden: frozenset[str] = frozenset(), env: dict[str, str] | None = None) -> ClippyRun:
     """Run clippy (`--message-format=json`) with each diagnostic's rendered text and cargo's own lines
     passed to stderr as they come, and sort what it said into lints and compile errors. TEXT, when given,
     collects every raw line (ci-oops fault isolation reads cargo's `could not compile` lines from it).
@@ -957,7 +1269,7 @@ def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None
     lock = None
     compile_errors = lint_errors = 0
     process = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, errors="replace")
+                               text=True, errors="replace", env=env)
     assert process.stdout is not None
     for line in process.stdout:
         if text is not None:
@@ -1212,7 +1524,7 @@ def trusted_base_reds(repo: Path, base: str, workspace: dict[str, str]) -> tuple
         # clippy-changed steps in 3.8 h (17.6 job-h), each after ~580 s, though the verdict recorded it. A red
         # whose own files are unchanged at the base still stands there: the files that fail are the same, and a
         # fix that leaves them alone (a revert of what they call) is caught by the next seed, which replaces this
-        # verdict at most SEED_INTERVAL_MINUTES (30) later.
+        # verdict one seed run later (cmux-tui-clippy-seed.yml, SEED_INTERVAL_MINUTES).
         files = row.get("file_oids")
         if isinstance(files, dict) and files and all(files.values()):
             try:
@@ -1247,8 +1559,8 @@ def base_red_outside(selected: list[str], changed: set[str], reds: dict[str, dic
                      dependents: dict[str, set[str]]) -> list[str]:
     """The base reds this change neither touches nor selects. A `-p` run never builds them; a seeded `--workspace`
     run (seeded_scope) does, since the base moved them after the seed, and cargo caches no failed unit, so it
-    rechecks each and fails on the base's red: the cmux-vmd red of 16:16-18:18Z 2026-11-30 (#68156) failed
-    cmux-next-fast-gates.yml compile jobs on changes that never reached cmux-vmd (job 142022365354, 838 s). They are
+    rechecks each and fails on the base's red: the base red of 16:16-18:18Z 2026-11-30 (#68156) failed
+    cmux-next-fast-gates.yml compile jobs on changes that never reached that crate (job 142022365354, 838 s). They are
     left out with `--exclude` like a selected base red."""
     return sorted(base_red_reach(changed, reds, dependents) - set(selected))
 
@@ -1365,6 +1677,7 @@ def panic_ratchet(repo: Path, packages: list[str], has_lib: bool, scope: str, ou
              "--cargo-log", str(cargo_log)]
     print(f"cmux-tui-clippy-changed: panic ratchet on {scope}", flush=True)
     print(" ".join(command), flush=True)
+    stderr_lines: list[str] = []
     with out.open("w", encoding="utf-8") as handle, cargo_log.open("w", encoding="utf-8") as log:
         process = subprocess.Popen(command, cwd=repo / ROOT, stdout=handle, stderr=subprocess.PIPE,
                                    text=True, errors="replace")
@@ -1373,9 +1686,14 @@ def panic_ratchet(repo: Path, packages: list[str], has_lib: bool, scope: str, ou
         for line in process.stderr:
             sys.stderr.write(line)
             log.write(line)
+            stderr_lines.append(line)
             lock = lock or stale_lock(line, repo)
         sys.stderr.flush()
-        process.wait()
+        cargo_rc = process.wait()
+    if cargo_rc and (killed := killed_units(stderr_lines)):
+        print(f"::error title=cmux-tui panic ratchet::the compiler was killed ({killed[0]}) on "
+              f"{', '.join(killed[1:]) or 'a unit'} for {scope}: the runner ran out of memory, not a code error.")
+        return KILLED_RC
     if only is not None:
         keep_packages(out, only)
     # The ratchet refuses a run with no build-finished success line, so a failed build is red there.
@@ -1418,11 +1736,24 @@ def panic_ratchet(repo: Path, packages: list[str], has_lib: bool, scope: str, ou
               flush=True)
         print(" ".join(base_command), flush=True)
         fmt_changed.git(repo, "checkout", "--quiet", "--detach", compare)
+        base_stderr_lines: list[str] = []
+        base_cargo_rc = 0
         try:
             with base_out.open("w", encoding="utf-8") as handle:
-                subprocess.run(base_command, cwd=repo / ROOT, stdout=handle)
+                base_proc = subprocess.Popen(base_command, cwd=repo / ROOT, stdout=handle, stderr=subprocess.PIPE,
+                                             text=True, errors="replace")
+                assert base_proc.stderr is not None
+                for line in base_proc.stderr:
+                    sys.stderr.write(line)
+                    base_stderr_lines.append(line)
+                sys.stderr.flush()
+                base_cargo_rc = base_proc.wait()
         finally:
             fmt_changed.git(repo, "checkout", "--quiet", "--detach", head)
+        if base_cargo_rc and (killed := killed_units(base_stderr_lines)):
+            print(f"::error title=cmux-tui panic ratchet::the compiler was killed ({killed[0]}) on "
+                  f"{', '.join(killed[1:]) or 'a unit'} for {base_scope} at base {compare}: the runner ran out of memory, not a code error.")
+            return KILLED_RC
         if only is not None and base_command is command:
             keep_packages(base_out, only)
         judge += ["--base-clippy-json", str(base_out)]

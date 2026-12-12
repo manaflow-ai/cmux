@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures (sample lanes, subagents, messages and commands), not shipped UI.
 // Leo, 2026-11-22 10:55Z, on a coordinator chat's activity rows ("started working" chips, "Sent 2 messages",
 // thinking lines, a notice, a command) 22 apart beside the newer ChatGPT's tool list, about 33 apart at our size:
-// "i dont like it. it's just too much fucking text crammed together. let's just follow the newer chatgpt that his
+// "i dont like it. it's just too much text crammed together. let's just follow the newer chatgpt that his
 // this sort of spacing. i dont know about the line before the indent or even the indent, but the spacing... just add
 // some more. our is too much of a dense eyesore right now."
 // One token, the row air (transcriptGrid.ts ROW_AIR_LOOKS, conversation.css `--cv-row-air`), moves every one-line

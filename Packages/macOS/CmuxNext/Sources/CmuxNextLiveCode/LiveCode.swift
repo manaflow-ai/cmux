@@ -9,6 +9,7 @@
 // a NIGHTLY (CMUX_LIVE_CODE), which loads only patches its own team signed (PatchSignature.swift).
 import AppKit
 import CmuxLiveCode
+import CmuxNextCompat
 import Foundation
 
 extension LiveFolder {
@@ -71,8 +72,8 @@ public final class LiveCode {
         #else
         let signer: LiveCodeSigner? = LiveCodeSigner.running()
         #endif
-        let engine = LiveEngine(folder: folder, signer: signer) { generation in
-            Task { @MainActor in LiveCode.redraw(generation: generation, folder: folder) }
+        let engine = LiveEngine(folder: folder, signer: signer) { [weak self] generation in
+            Task { @MainActor in self?.redraw(generation: generation, folder: folder) }
         }
         self.engine = engine
         Task.detached(priority: .utility) { [weak self] in
@@ -90,11 +91,20 @@ public final class LiveCode {
         for body in waiting { body() }
     }
 
-    /// Every window's views draw and lay out again: their next `updateLayer`, `draw` and `layout`
-    /// run the new code. Logs when, so a harness can time a change to the redraw.
-    static func redraw(generation: Int, folder: LiveFolder) {
+    /// Runs after each redraw: the app's theme hooks (`ThemeStore.repaintAll`), so colors, fonts
+    /// and metrics a view sets in `viewDidChangeEffectiveAppearance` or `themeDidChange` take the new
+    /// code too, not only `updateLayer`, `draw` and `layout`. AppServices sets it.
+    public var afterRedraw: (@MainActor () -> Void)?
+
+    /// The new code shows in every window: SwiftUI views that read `LiveCodeTick` run their
+    /// body again with their state kept (``LiveCodeTick``), every theme hook runs (``afterRedraw``),
+    /// and every view draws and lays out again: its next `updateLayer`, `draw` and `layout` run the
+    /// new code. Logs when, so a harness can time a change to the redraw.
+    func redraw(generation: Int, folder: LiveFolder) {
+        LiveCodeTick.shared.advance()
+        afterRedraw?()
         for window in NSApp.windows where window.isVisible {
-            if let content = window.contentView { invalidate(content) }
+            if let content = window.contentView { Self.invalidate(content) }
             window.displayIfNeeded()
         }
         let line = "live code: redrawn generation=\(generation) at=\(Date().timeIntervalSince1970)"

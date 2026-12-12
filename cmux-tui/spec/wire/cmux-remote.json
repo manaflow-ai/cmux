@@ -17,6 +17,7 @@
     "control:relay/register",
     "control:relay/registered",
     "control:relay/standby",
+    "event:unknown",
     "field:open#metadata",
     "field:open#service",
     "field:opened#features",
@@ -50,6 +51,7 @@
     "field:relay/join#slot",
     "field:relay/join#ticket",
     "field:relay/ping#nonce",
+    "field:relay/ping#pausing",
     "field:relay/pong#nonce",
     "field:relay/ready#circuit",
     "field:relay/ready#generation",
@@ -78,6 +80,7 @@
     "header:CMXL",
     "method:capabilities",
     "method:response/capabilities",
+    "method:response/unknown",
     "param:local-socket#path",
     "param:mux-control#line_codecs",
     "param:terminal-bytes-v1#terminal",
@@ -92,6 +95,18 @@
       "control:relay/parked",
       "field:relay/parked#generation",
       "field:relay/parked#lane"
+    ],
+    "api-describe-v1": [
+      "field:response.api-description#method",
+      "field:response.api-list#manifest",
+      "field:response.api-llms#text",
+      "method:api-describe",
+      "method:api-list",
+      "method:api-llms",
+      "method:response/api-description",
+      "method:response/api-list",
+      "method:response/api-llms",
+      "param:api-describe#method"
     ],
     "computer-use-negotiation-v1": [
       "field:response.computer-use-capabilities#capabilities",
@@ -255,6 +270,9 @@
       "method:response/process-terminal-snapshot",
       "method:snapshot-process-terminal",
       "param:snapshot-process-terminal#process"
+    ],
+    "relay-wake-v1": [
+      "field:relay/connect#wake"
     ],
     "request-control-v1": [
       "field:response.request-canceled#accepted",

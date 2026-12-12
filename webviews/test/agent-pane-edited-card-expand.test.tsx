@@ -1,8 +1,8 @@
 // l10n-allow-file: test fixture paths and file text, not shipped UI.
 // Single-file headers open the file's diff inline, inside the card (Leo, 2026-11-22: "it should be
-// able to just open inline inside the fucking existing agent chat situation."), and the opened diff's
+// able to just open inline inside the existing agent chat situation."), and the opened diff's
 // Open in Changes icon opens the changes pane, retaining tool-call and checkpoint diffs. There is no
-// View changes button beside the header ("we cant be having bullshit like this"). Multi-file cards
+// View changes button beside the header ("we cant be having nonsense like this"). Multi-file cards
 // still expand their file lists in the transcript, and each file row opens its own diff under it.
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { JSDOM } from "jsdom";

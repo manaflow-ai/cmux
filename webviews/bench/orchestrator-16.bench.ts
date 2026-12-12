@@ -715,11 +715,24 @@ function printProfile(profile: CpuProfile, mapUrl: (file: string, line: number, 
   };
   const inclusive = new Map<string, number>();
   const self = new Map<string, number>();
+  // A native's self time (a forced layout in getBoundingClientRect, getAnimations' style flush) names the
+  // browser, not the code that forced it: its nearest script caller, per native.
+  const callers = new Map<string, Map<string, number>>();
   profile.samples.forEach((id, index) => {
     const ms = (profile.timeDeltas[index + 1] ?? 0) / 1000;
     const fn = byId.get(id)?.callFrame.functionName;
     if (fn === "(idle)" || fn === "(program)") return;
     self.set(name(id), (self.get(name(id)) ?? 0) + ms);
+    if (!byId.get(id)!.callFrame.url) {
+      let at = parent.get(id);
+      while (at !== undefined && !byId.get(at)!.callFrame.url) at = parent.get(at);
+      const by = callers.get(name(id)) ?? new Map<string, number>();
+      // Two script frames: the reader (drawnHeightOf) and who asked it.
+      const up = at === undefined ? undefined : parent.get(at);
+      const key = at === undefined ? "(root)" : up === undefined ? name(at) : `${name(at)} <- ${name(up)}`;
+      by.set(key, (by.get(key) ?? 0) + ms);
+      callers.set(name(id), by);
+    }
     const seen = new Set<string>();
     for (let at: number | undefined = id; at !== undefined; at = parent.get(at)) {
       const key = name(at);
@@ -736,6 +749,8 @@ function printProfile(profile: CpuProfile, mapUrl: (file: string, line: number, 
       .join("\n");
   console.log(`PROFILE inclusive:\n${top(inclusive, 120)}`);
   console.log(`PROFILE self:\n${top(self, 50)}`);
+  const natives = [...callers.keys()].sort((a, b) => (self.get(b) ?? 0) - (self.get(a) ?? 0)).slice(0, 5);
+  for (const native of natives) console.log(`PROFILE callers of ${native}:\n${top(callers.get(native)!, 8)}`);
 }
 
 type TraceEvent = {

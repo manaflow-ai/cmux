@@ -47,6 +47,11 @@ final class ScreenBarController {
         view.setAccessibilityLabel(ScreenStrings.barAccessibility)
         model.intentHandler = { [weak self] intent in self?.handle(intent) }
         view.contextMenuProvider = { [weak self] target in self?.contextMenu(for: target) }
+        // A rest on another screen's tab attaches its shown terminals ahead (plans/cmux-next/workspace-prewarm-DESIGN.md).
+        view.onHoverTab = { [weak content] id in
+            guard let content, !content.isParked else { return }
+            content.services.windows.controller(for: content.state.id)?.prewarm.noteScreen(id?.rawValue)
+        }
         apply(Self.snapshot(content, emojiIcons: emojiIcons))
         observation = Task { [weak self] in
             guard let content = self?.content, let emojiIcons = self?.emojiIcons else { return }
@@ -183,8 +188,8 @@ final class ScreenBarController {
         case .addToGroup(let id, let group, let index):
             let inGroup = index.map { Self.groupIndex($0, moving: id, group: group, in: model) }
             if let screen = screen(id) { ScreenGroupCommands.add([screen], to: ScreenGroupID(rawValue: group.rawValue), index: inGroup, daemon: daemon) }
-        case .removeFromGroup(let id, _):
-            if let screen = screen(id) { ScreenGroupCommands.remove([screen], daemon: daemon) }
+        case .removeFromGroup(let id, let index):
+            if let screen = screen(id) { ScreenGroupCommands.remove([screen], movingTo: daemon.supports(DaemonCapability.screenMetadata.rawValue) ? index : nil, daemon: daemon) }
         case .createGroup(let item, let ids):
             ScreenGroupCommands.create(ids.compactMap(screen), in: content.workspace, name: item.name, color: item.tint, daemon: daemon)
         case .group(let command):

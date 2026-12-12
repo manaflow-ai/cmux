@@ -151,6 +151,15 @@ fn a_prompts_outbound_copies_leave_out_its_long_bodies() {
     leave_out_prompt_bodies("claude.stdin", &mut stdin);
     assert_eq!(stdin["message"]["content"], json!([{"type": "text"}]));
     assert_eq!(stdin["session_id"], "cc-1");
+    // Claude's image block keeps its bytes under `source`: they go, its media type stays.
+    let mut image_stdin = json!({"type": "user", "message": {"role": "user", "content": [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": long}}]}});
+    leave_out_prompt_bodies("claude.stdin", &mut image_stdin);
+    assert_eq!(
+        image_stdin["message"]["content"],
+        json!([{"type": "image", "source": {"type": "base64", "media_type": "image/png"}}])
+    );
+    assert_eq!(image_stdin["_acpmux"]["bodiesLeftOut"], PROMPT_BODY_KEPT_UNDER + 2 + 4);
     let mut text_stdin = json!({"type": "user", "message": {"role": "user", "content": long}});
     leave_out_prompt_bodies("claude.stdin", &mut text_stdin);
     assert_eq!(text_stdin["message"]["content"], "");

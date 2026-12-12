@@ -2,9 +2,8 @@ import { envForObject } from "./build-space.ts"
 import { DurableObject } from "cloudflare:workers"
 import type { Env, RawEnv } from "./env.ts"
 import { authorizeDefaultMachine, defaultHandId, defaultHandScope, type DefaultHandScope } from "./chief-default-hand.ts"
-import { PROVIDERS, withProviderKey } from "./hand-providers.ts"
+import { handProviders, legacyHandProvider, withProviderKey } from "./hand-providers.ts"
 import { resolveTeamProviderKey } from "./team-provider-keys.ts"
-import { LEGACY_HAND_PROVIDER } from "./providers/index.ts"
 import { revokeAgentSession } from "./model-gateway/run-token.ts"
 import { classify, requestSummary, type Classified } from "./hand-classify.ts"
 import { createVerdictTable, listVerdicts, recordVerdict } from "./hand-verdicts.ts"
@@ -251,7 +250,21 @@ export class HandDO extends DurableObject<Env> {
   private async dropSandbox(): Promise<boolean> {
     const row = this.ctx.storage.sql.exec<{ vm: string; provider: string | null; key_team: string | null }>(`SELECT vm, provider, key_team FROM hand_sandbox WHERE id = 1`).toArray()[0]
     if (!row) return true
-    const provider = PROVIDERS[row.provider ?? LEGACY_HAND_PROVIDER]
+    const legacy = await legacyHandProvider(this.env)
+    if (!row.provider && !legacy) {
+      // The provider list did not load (machine-providers.ts): keep the row and retry; never forget a live machine.
+      await this.ctx.storage.setAlarm(Date.now() + SANDBOX_DELETE_RETRY_MS)
+      await this.rearm()
+      return false
+    }
+    const all = await handProviders(this.env)
+    const provider = all[row.provider ?? legacy]
+    if (!provider && Object.keys(all).length <= 1) {
+      // Only the test provider: the list did not load. Retry by alarm, as a failed delete does.
+      await this.ctx.storage.setAlarm(Date.now() + SANDBOX_DELETE_RETRY_MS)
+      await this.rearm()
+      return false
+    }
     if (!provider) {
       // A provider this deployment no longer knows: nothing can delete it from here; say so once.
       console.error(JSON.stringify({ msg: "hand.sandbox_provider_unknown", provider: row.provider, vm: row.vm }))
@@ -273,7 +286,7 @@ export class HandDO extends DurableObject<Env> {
         this.ctx.storage.sql.exec(`DELETE FROM hand_sandbox WHERE id = 1`)
         return true
       }
-      env = withProviderKey(this.env, provider.id, key)
+      env = withProviderKey(this.env, provider, key)
     }
     if (await provider.remove(env, row.vm)) {
       this.ctx.storage.sql.exec(`DELETE FROM hand_sandbox WHERE id = 1`)
@@ -307,7 +320,7 @@ export class HandDO extends DurableObject<Env> {
   }
 
   /** The sandbox VM this hand runs in (hand-sandbox.ts); deleted with the hand. A hand that is gone takes its VM with it now. */
-  async setSandbox(vm: string, provider = LEGACY_HAND_PROVIDER, keyTeam: string | null = null): Promise<void> {
+  async setSandbox(vm: string, provider: string, keyTeam: string | null = null): Promise<void> {
     this.ctx.storage.sql.exec(`INSERT INTO hand_sandbox (id, vm, provider, key_team) VALUES (1, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET vm = excluded.vm, provider = excluded.provider, key_team = excluded.key_team`, vm, provider, keyTeam)
     const r = this.row()
     if (!r || r.revoked_at !== null) await this.dropSandbox()
@@ -517,10 +530,13 @@ export class HandDO extends DurableObject<Env> {
   }
 
   /** The sweep (hand-sweep.ts): "live" (keep) or "gone" (no live hand holds it: delete); the sweep keeps it when this call fails. */
-  async ownsVm(vm: string, provider = LEGACY_HAND_PROVIDER): Promise<"live" | "gone" | "unknown"> {
+  async ownsVm(vm: string, provider: string): Promise<"live" | "gone" | "unknown"> {
     const r = this.row()
     const held = this.ctx.storage.sql.exec<{ provider: string | null }>(`SELECT provider FROM hand_sandbox WHERE id = 1`).toArray()[0]
-    if (held && (held.provider ?? LEGACY_HAND_PROVIDER) !== provider) return "gone"
+    const heldBy = held ? (held.provider ?? (await legacyHandProvider(this.env))) : null
+    // A legacy row while the provider list is unreadable: keep the machine (the sweep keeps "unknown").
+    if (held && !heldBy) return "unknown"
+    if (held && heldBy !== provider) return "gone"
     // No row: the hand's code expired or its install failed (the VM carries this deployment's tag).
     if (!r) return "gone"
     return r.revoked_at === null && this.sandboxVm() === vm ? "live" : "gone"

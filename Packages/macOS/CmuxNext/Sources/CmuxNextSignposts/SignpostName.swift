@@ -6,8 +6,9 @@
 /// are the catalog: `allCases` is the list tests and readers enumerate, so no second list exists.
 ///
 /// ``actionPerform``, ``actionCommit``, ``actionGate``, ``keyToFrame``, ``keyFlow``, ``scrollToFrame``,
-/// ``stallMainTask``, ``stallOverBudget`` and ``stallSidebarRows`` have an emitter today. The other cases are
-/// **reserved**: the lane named on each adds the emitter (plans/cmux-next/architecture-refactor-DESIGN.md
+/// ``stallMainTask``, ``stallOverBudget``, ``stallSidebarRows``, and in DEBUG and bench builds the flight recorder's
+/// ``motionResizeStep``, ``motionResizeGesture``, ``stallBusyTurn``, ``switchActivation``, ``actionStages`` and ``actionStage`` have an emitter today. The
+/// other cases are **reserved**: the lane named on each adds the emitter (plans/cmux-next/architecture-refactor-DESIGN.md
 /// section 7). Until then no build records them, and no bench or report may quote them.
 ///
 /// ```swift
@@ -36,6 +37,12 @@ public nonisolated enum SignpostName: Sendable, Hashable, CaseIterable, CustomSt
     /// started it, so readers keep gates out of the action's rows. Same begin message as
     /// ``actionPerform``.
     case actionGate
+    /// One staged run of an action (`debug.action_stages`, bench builds): from the main thread taking the run
+    /// to its last stage (content ready, focus landed) or the run's deadline. Message: `id=<run id>`.
+    case actionStages
+    /// One stage of a staged run reached (an event inside ``actionStages``): `id=<run id> stage=<dispatched|
+    /// handler|local|commit|chrome|work_done|ack|content|focus|live> ms=<milliseconds after the run began>`.
+    case actionStage
 
     // MARK: motion (reserved: PL-motion-core, DisplayLinkDriver)
 
@@ -43,6 +50,15 @@ public nonisolated enum SignpostName: Sendable, Hashable, CaseIterable, CustomSt
     case motionFrame
     /// Reserved. A whole motion: the structural change to the spring at rest.
     case motionRun
+    /// One resize step (DEBUG and bench builds, the flight recorder ``PerfRecorder``): a window live resize's
+    /// `setFrame`, a divider drag's or a pane spring's frame tick, to the end of its run-loop turn's commit. Message:
+    /// `kind=<window|divider|spring> step=<n> gesture=<n>`, as the step's jsonl records (`step`, `phase`).
+    case motionResizeStep
+    /// A point event at a resize gesture's first step (DEBUG and bench builds, ``PerfRecorder``). Message:
+    /// `gesture=<n> kind=<kind> first=<0|1> since_activation_ms=<ms> mode=<mode>`: `first=1` for the first gesture since
+    /// the app or a window last became active. When the activation came during the gesture's first 250 ms (a press that
+    /// activated the window), a second event corrects it: `gesture=<n> first=1 activated_after_ms=<ms>`.
+    case motionResizeGesture
 
     // MARK: key (PL-typing)
 
@@ -89,6 +105,9 @@ public nonisolated enum SignpostName: Sendable, Hashable, CaseIterable, CustomSt
     /// reader (`scripts/cmux-next/perf-signposts.py`) reads it after `pmset sleepnow` on a lab Mac; `commit=missed`
     /// as for ``actionCommit``. Not the time to a repainted web page: that comes in a later frame.
     case switchWake
+    /// A point event when the app or a window becomes active or key, or stops being (DEBUG and bench builds,
+    /// ``PerfRecorder``). Message: `state=<app_active|app_inactive|window_key|window_resign_key> window=<number>`.
+    case switchActivation
 
     // MARK: create (reserved: PL-cef-tab)
 
@@ -118,6 +137,10 @@ public nonisolated enum SignpostName: Sendable, Hashable, CaseIterable, CustomSt
     /// applied) or listed rows' content patched in place (`patchRows`, an agent status tick). Message:
     /// `kind=<reload|patch>`. One per update, never per row; not mirrored to MetricKit (the `stall` category).
     case stallSidebarRows
+    /// A point event at the end of a main-thread busy span over 8 ms (DEBUG and bench builds, ``PerfRecorder``): the
+    /// main run loop awake from waking to sleeping. Message: `ms=<ms> stage=<wake|timers|sources|event|loop|display>
+    /// stepped=<0|1>`, the stage that took most of it and whether a resize step ran in it.
+    case stallBusyTurn
 
     /// The name `os_signpost` records (a compile-time string, as the API requires).
     public var staticName: StaticString {
@@ -125,8 +148,12 @@ public nonisolated enum SignpostName: Sendable, Hashable, CaseIterable, CustomSt
         case .actionPerform: "action.perform"
         case .actionCommit: "action.commit"
         case .actionGate: "action.gate"
+        case .actionStages: "action.stages"
+        case .actionStage: "action.stage"
         case .motionFrame: "motion.frame"
         case .motionRun: "motion.run"
+        case .motionResizeStep: "motion.resize_step"
+        case .motionResizeGesture: "motion.resize_gesture"
         case .keyToFrame: "key.frame"
         case .keyFlow: "key.flow"
         case .scrollToFrame: "key.scroll_frame"
@@ -136,6 +163,7 @@ public nonisolated enum SignpostName: Sendable, Hashable, CaseIterable, CustomSt
         case .switchTab: "switch.tab"
         case .switchPaneFocus: "switch.pane_focus"
         case .switchWake: "switch.wake"
+        case .switchActivation: "switch.activation"
         case .createTab: "create.tab"
         case .createWorkspace: "create.workspace"
         case .cefPump: "cef.pump"
@@ -143,6 +171,7 @@ public nonisolated enum SignpostName: Sendable, Hashable, CaseIterable, CustomSt
         case .stallMainTask: "stall.main_task"
         case .stallOverBudget: "stall.over_budget"
         case .stallSidebarRows: "stall.sidebar_rows"
+        case .stallBusyTurn: "stall.busy_turn"
         }
     }
 

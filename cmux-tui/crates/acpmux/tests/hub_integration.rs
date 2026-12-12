@@ -49,6 +49,8 @@ mod codex_full_access_pending;
 mod cursor_requests;
 #[path = "hub_integration/drafts.rs"]
 mod drafts;
+#[path = "hub_integration/elicitation_requests.rs"]
+mod elicitation_requests;
 #[path = "hub_integration/full_access_guards.rs"]
 mod full_access_guards;
 #[path = "hub_integration/held_queue.rs"]
@@ -84,8 +86,6 @@ mod prompt_approval;
 mod prompt_attribution;
 #[path = "hub_integration/prompt_class.rs"]
 mod prompt_class;
-#[path = "hub_integration/prompt_coach.rs"]
-mod prompt_coach;
 #[path = "hub_integration/prompt_context.rs"]
 mod prompt_context;
 #[cfg(unix)]
@@ -734,7 +734,6 @@ async fn a_fork_keeps_the_chats_model_and_effort_when_the_agent_answers_with_its
     let fid = f["sessionId"].as_str().unwrap().to_owned();
     let fork = hub.session_summary(&hub.resolve(&fid).unwrap());
     assert_eq!(fork["model"], "claude-haiku-5-5", "the fork runs the chat's model: {fork}");
-    // The fork's own agent session was told the chat's model and effort.
     let agent_sid = hub.resolve(&fid).unwrap().meta().agent_session_id.unwrap();
     let sets: Vec<Value> = std::fs::read_to_string(&calls)
         .unwrap_or_default()
@@ -752,6 +751,7 @@ async fn a_fork_keeps_the_chats_model_and_effort_when_the_agent_answers_with_its
     };
     assert_eq!(set("model"), Some(json!("claude-haiku-5-5")), "{sets:?}");
     assert_eq!(set("effort"), Some(json!("low")), "{sets:?}");
+    fork_context::assert_restored_effort_visible(&mut c, &fid).await;
     let _ = std::fs::remove_file(&calls);
 }
 
@@ -812,7 +812,7 @@ async fn a_fork_keeps_a_model_picked_by_option_when_the_harness_reports_models_t
                 (c["params"]["configId"] == "model").then(|| c["params"]["value"].clone())
             }
         })
-        .last();
+        .next_back();
     assert_eq!(
         last_model,
         Some(json!("claude-haiku-5-5")),

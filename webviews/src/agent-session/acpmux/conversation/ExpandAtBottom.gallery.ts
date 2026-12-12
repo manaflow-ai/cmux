@@ -299,7 +299,7 @@ const armUnderLoad: Play = async (ctx) => {
 };
 
 /// A click whose layout is slow, as at load ~260 (Leo, 2026-11-10: "when things get slow this tool
-/// call expansion situatoin gets insanely f***ed"): the page is busy for `ms` right after React drew
+/// call expansion situatoin gets insanely broken"): the page is busy for `ms` right after React drew
 /// the click, before the browser lays out what opened, while the turn's next snapshot lands. The
 /// clicked line opens where it was clicked (foldAnchor.ts `notePlacement`).
 const slowClick = async (ctx: Parameters<Play>[0], line: HTMLElement, ms = 1_200) => {

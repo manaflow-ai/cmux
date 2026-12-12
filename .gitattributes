@@ -70,6 +70,10 @@ webviews/src/experiments/registry.ts merge=cmux-insertions-v1
 scripts/localization-allowed-omissions.json merge=cmux-insertions-v1
 .github/design-surfaces.json merge=cmux-insertions-v1
 Packages/macOS/CmuxNext/Tests/**/*.swift merge=cmux-insertions-v1
+# The iPhone app's registries: one line per entry, each entry declared in its own file beside it
+# (DevSwitch+<Name>.swift, SettingsFeatureRows+<Name>.swift), so lanes that each append an entry keep both.
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/DevSwitches/DevSwitchCatalog.swift merge=cmux-insertions-v1
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/FeatureRows/SettingsFeatureRowCatalog.swift merge=cmux-insertions-v1
 
 # Generated files that two branches always collide in. Line merging cannot
 # combine two builds; the only right result is a rebuild of the merged sources.
@@ -122,22 +126,26 @@ web/data/next-docs/*.generated.json merge=cmux-generated-v1
 # three-way when that is clean and keeps this branch's copy only when it is not
 # (scripts/merge-insertions.py --generated), so even a merge that stops on a
 # hand-written file and never reaches the rebuild keeps the other side's rows.
-# The exports only a Mac writes (the Swift settings and action exports, the CI
-# target graph, the GhosttyKit pin) have no rebuild on a merge host, so they
-# never keep one side: cmux-export-v1 is a three-way merge (union of both
-# sides' insertions) or a conflict that names the file. Keeping this branch's
-# copy dropped base's settings rows on cmux#45928 and cmux#47525.
+# The exports only a Mac writes (the Swift action exports, the CI target
+# graph, the GhosttyKit pin) have no rebuild on a merge host, so they never
+# keep one side: cmux-export-v1 is a three-way merge (union of both sides'
+# insertions) or a conflict that names the file. Keeping this branch's copy
+# dropped base's settings rows on cmux#45928 and cmux#47525.
 plans/cmux-next/action-surfaces.json merge=cmux-export-v1
 plans/cmux-next/action-catalog.json merge=cmux-export-v1
-docs/mdm/cmux-example.mobileconfig merge=cmux-export-v1
 plans/cmux-next/actions.md merge=cmux-export-v1
 plans/cmux-next/links.json merge=cmux-export-v1
-schemas/settings/settings-schema.json merge=cmux-export-v1
-docs/mdm/com.manaflow.cmux.json merge=cmux-export-v1
-docs/mdm/com.manaflow.cmux.plist merge=cmux-export-v1
-docs/mdm/com.manaflow.cmux.intune.plist merge=cmux-export-v1
-docs/mdm/managed-preferences.md merge=cmux-export-v1
 Packages/macOS/CmuxNext/ci-target-graph.json merge=cmux-export-v1
+# The settings exports (scripts/cmux-next/settings-exports.txt) are rebuilt on
+# any host by export-settings-linux.sh (python3), so they merge like every other
+# rebuilt file: the generated catch-up rebuilds them at the merged result and
+# the land queue waits for it, instead of two settings PRs conflicting on them.
+docs/mdm/cmux-example.mobileconfig merge=cmux-generated-v1
+schemas/settings/settings-schema.json merge=cmux-generated-v1
+docs/mdm/com.manaflow.cmux.json merge=cmux-generated-v1
+docs/mdm/com.manaflow.cmux.plist merge=cmux-generated-v1
+docs/mdm/com.manaflow.cmux.intune.plist merge=cmux-generated-v1
+docs/mdm/managed-preferences.md merge=cmux-generated-v1
 # SDK wire layers (cmux-tui/bindings/codegen/generate.py): only the wholly
 # generated directories and files; go/raw and java mix in hand-written code.
 cmux-tui/bindings/go/raw/.cmux-sdk-manifest.json merge=cmux-generated-v1
@@ -253,3 +261,7 @@ webviews/scripts/design-tokens-baseline.jsonl merge=cmux-baseline-v1
 # SHA-256 in pinned-licenses/MANIFEST.json. Never rewrite their bytes.
 cmux-tui/build-support/notices/ghostty/pinned-licenses/** -text -whitespace
 cmux-tui/build-support/notices/texts/** -text -whitespace
+
+# Each workflow's ci-infra-overlay `if` is generated (tests/test_ci_infra_overlay_steps.py --write) from the jobs
+# that need the overlay; scripts/merge-workflow-overlay-if.py merges around it (scripts/install-git-hooks.sh).
+.github/workflows/*.yml merge=cmux-overlay-if-v1

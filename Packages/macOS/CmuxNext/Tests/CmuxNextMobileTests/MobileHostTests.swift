@@ -67,11 +67,6 @@ import Testing
         #expect(environment["CMUX_MOBILE_REFRESH_TOKEN"] == nil)
         #expect(environment.keys.allSatisfy { !$0.lowercased().contains("token") })
         #expect(environment["CMUX_MOBILE_AGENT_TAB_HOST"] == nil)
-        var withDeviceKind = launch
-        withDeviceKind.deviceKind = "macbook"
-        #expect(withDeviceKind.environment(inherited: [:])["CMUX_MOBILE_DEVICE_KIND"] == "macbook")
-        withDeviceKind.deviceKind = ""
-        #expect(withDeviceKind.environment(inherited: [:])["CMUX_MOBILE_DEVICE_KIND"] == nil)
         var withHost = launch
         withHost.agentTabHost = "install:mac-1"
         #expect(withHost.environment(inherited: [:])["CMUX_MOBILE_AGENT_TAB_HOST"] == "install:mac-1")
@@ -84,12 +79,6 @@ import Testing
         var chief = launch
         chief.chiefSession = "cmux-chief-c39c6f72"
         #expect(chief.environment(inherited: [:])["CMUX_MOBILE_CHIEF_SESSION"] == "cmux-chief-c39c6f72")
-        // The app's acpmux home, where hostd stats agent tabs' logs; never inherited.
-        #expect(environment["CMUX_MOBILE_ACPMUX_HOME"] == nil)
-        #expect(launch.environment(inherited: ["CMUX_MOBILE_ACPMUX_HOME": "/x"])["CMUX_MOBILE_ACPMUX_HOME"] == nil)
-        var withHome = launch
-        withHome.acpmuxHome = "/Users/me/.acpmux"
-        #expect(withHome.environment(inherited: [:])["CMUX_MOBILE_ACPMUX_HOME"] == "/Users/me/.acpmux")
     }
 
     /// Test rigs: several hidden tagged apps on one mini each set their own
@@ -127,9 +116,8 @@ import Testing
         #expect(mode?.intValue == 0o600)
     }
 
-    /// A stand-in hostd: reports online and one phone once it has a token,
-    /// asks for acpmux, and exits when stdin closes (as hostd does).
-    @Test(.timeLimit(.minutes(1))) func supervisorRunsHostdAndStops() async throws {
+    /// With two phones online, removing one leaves the other on the same hostd.
+    @Test(.timeLimit(.minutes(1))) func supervisorDropsOnlyTheRemovedPhoneAndThenStops() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-mobile-sup-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -137,11 +125,26 @@ import Testing
         try """
         #!/bin/sh
         echo '{"type":"connecting"}'
+        read folders
+        case "$folders" in *'"type":"folder_access"'*) ;; *) exit 3 ;; esac
         read token
         case "$token" in *'"type":"token"'*) ;; *) exit 3 ;; esac
         echo '{"type":"online","device_id":"d","team_id":"personal-u"}'
-        echo '{"type":"phone_up","session_id":"s","phone_device_id":"phone","transport":"wireguard","path":"relay"}'
-        while read line; do :; done
+        echo '{"type":"phone_up","session_id":"s1","phone_device_id":"first","transport":"wireguard","path":"relay"}'
+        echo '{"type":"phone_up","session_id":"s2","phone_device_id":"second","transport":"wireguard","path":"relay"}'
+        while IFS= read -r line; do
+          case "$line" in
+            '{"phone_device_id":"first","type":"drop_phone"}')
+              echo '{"type":"phone_down","session_id":"s1","reason":"removed"}'
+              ;;
+            '{"phone_device_id":"second","type":"drop_phone"}')
+              echo '{"type":"phone_down","session_id":"s2","reason":"removed"}'
+              ;;
+            *'"type":"session_exposure"'*)
+              echo '{"type":"session_exposure_state","available":true,"configured":true,"sessions":["chat"],"blocked_sessions":[]}'
+              ;;
+          esac
+        done
         """.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
 
@@ -149,13 +152,22 @@ import Testing
         let states = supervisor.states
         await supervisor.start(.init(launch: Self.launch(executable: script), accessToken: { _ in "h.e.s" },
                                      acpmux: { nil }, log: directory.appendingPathComponent("log")))
-        var reached = false
-        for await state in states where state.phase == .online && state.phones.count == 1 {
-            #expect(state.phones.first?.phoneDeviceID == "phone")
-            reached = true
+        for await state in states where state.phase == .online && state.phones.count == 2 {
             break
         }
-        #expect(reached)
+        let beforeRemoval = await supervisor.current
+        #expect(Set(beforeRemoval.phones.map(\.phoneDeviceID)) == ["first", "second"])
+        await supervisor.drop(phoneDeviceIDs: ["first"])
+        // This reply comes after any preceding phone-down events on the same pipe.
+        do {
+            try await supervisor.setSessionExposure(sessionID: "chat", allowed: true)
+        } catch {
+            await supervisor.stop()
+            throw error
+        }
+        let afterRemoval = await supervisor.current
+        #expect(afterRemoval.phase == .online)
+        #expect(afterRemoval.phones.map(\.phoneDeviceID) == ["second"])
         await supervisor.stop()
         #expect(await supervisor.current.phase == .off)
         #expect(await supervisor.current.phones.isEmpty)
@@ -401,7 +413,7 @@ import Testing
         let palette = (0..<16).map { String(format: "#%02x%02x%02x", $0, $0, $0) }
         let shown = MobileHostAppearance(
             background: "#1e1e2e", foreground: "#cdd6f4", palette: palette, selectionBackground: "#585b70",
-            accent: "magenta", backgroundOpacity: 0.9, backgroundBlur: -2, wallpaper: URL(fileURLWithPath: "/tmp/phone-wallpaper/a.jpg"),
+            accent: "magenta", backgroundOpacity: 0.9, wallpaper: URL(fileURLWithPath: "/tmp/phone-wallpaper/a.jpg"),
             wallpaperTintOpacity: 0.62)
         let line = MobileHostLaunch.appearanceLine(shown)
         #expect(line.last == 0x0A)
@@ -414,8 +426,6 @@ import Testing
         #expect(theme["cursor"] == nil)
         #expect(theme["accent"] as? String == "magenta")
         #expect(theme["background_opacity"] as? Double == 0.9)
-        // The window's resolved material, in Ghostty's `background-blur` encoding (-2: clear Liquid Glass).
-        #expect(theme["background_blur"] as? Int == -2)
         let wallpaper = try #require(object["wallpaper"] as? [String: Any])
         #expect(wallpaper["path"] as? String == "/tmp/phone-wallpaper/a.jpg")
         #expect(wallpaper["tint_opacity"] as? Double == 0.62)

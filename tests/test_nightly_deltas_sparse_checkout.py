@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """generate-nightly-deltas checks out only scripts/ of the build ref, and the reel's apt install retries.
 
-The deltas job holds the whole nightly mini. Run 42033609306 spent 96 s of that hold (14:11:49-14:13:25Z) on a
-full clone of the build ref, then read nothing from it outside scripts/ and the root .xcode-version that
-select-ci-xcode.sh reads (cone mode keeps root files). republish-nightly-deltas shares the step through its
-anchor and reads only .publish-tooling. Same shape as the signer's sparse controls checkout (#36162).
+The deltas jobs use a sparse build-ref checkout and read only scripts/ plus the root .xcode-version that
+select-ci-xcode.sh reads (cone mode keeps root files). republish-nightly-deltas reads only .publish-tooling.
+The generate job's workflow-ref tooling checkout also supplies the signing claim script and its helper.
 
 The same run's publish-nightly-reel timed out in "Install ffmpeg" at its 6 min limit on a slow apt mirror
 (14:15:28Z), so apt now retries with a per-request timeout under a 10 min step limit.
@@ -35,6 +34,14 @@ def checkout(job: str) -> dict:
 
 
 class DeltasSparseCheckoutTests(unittest.TestCase):
+    def test_publication_tooling_includes_the_signing_claim_and_its_helper(self) -> None:
+        tooling = next(step["with"] for step in jobs()["generate-nightly-deltas"]["steps"]
+                       if (step.get("with") or {}).get("path") == ".publish-tooling")
+        self.assertEqual(tooling["ref"], "${{ github.sha }}")
+        self.assertLessEqual({"scripts/ci/signing-runner-claim.sh",
+                              "scripts/ci/lib/signing-runtime-guard.sh"},
+                             set(tooling["sparse-checkout"].split()))
+
     def test_build_ref_checkout_is_sparse(self) -> None:
         for job in JOBS:
             with self.subTest(job=job):
@@ -45,10 +52,12 @@ class DeltasSparseCheckoutTests(unittest.TestCase):
                 self.assertNotIn("sparse-checkout-cone-mode", step)
 
     def test_every_path_the_job_reads_is_checked_out(self) -> None:
-        sparse = checkout("generate-nightly-deltas")["with"]["sparse-checkout"].split()
         for job in JOBS:
+            sparse = checkout(job)["with"]["sparse-checkout"].split()
             for step in jobs()[job]["steps"]:
-                for path in REPO_PATH.findall(step.get("run", "")):
+                commands = "\n".join(line for line in step.get("run", "").splitlines()
+                                     if not line.lstrip().startswith("#"))
+                for path in REPO_PATH.findall(commands):
                     with self.subTest(job=job, step=step.get("name"), path=path):
                         self.assertTrue(any(path.startswith(f"{d}/") for d in sparse), path)
                         self.assertTrue((ROOT / path).exists(), path)

@@ -30,36 +30,7 @@
 use crate::hub::*;
 use acpmux_book::index::residency::{IdlePolicy as WirePolicy, RESIDENCY_V, Residency};
 use std::collections::{HashSet, VecDeque};
-use std::time::{Duration, Instant};
-
-/// All row reads share one host scan per second; totals use one immutable snapshot throughout.
-/// A failed read retains the last evidence instead of making surviving detached hosts disappear.
-#[derive(Default)]
-pub(super) struct HostSnapshot {
-    read_at: Option<Instant>,
-    live: Arc<HashSet<String>>,
-}
-
-impl HostSnapshot {
-    pub(super) fn seed(&mut self, live: HashSet<String>) {
-        self.live = Arc::new(live);
-        self.read_at = Some(Instant::now());
-    }
-
-    fn read(
-        &mut self,
-        now: Instant,
-        read: impl FnOnce() -> Option<HashSet<String>>,
-    ) -> Arc<HashSet<String>> {
-        if self.read_at.is_none_or(|at| now.duration_since(at) >= Duration::from_secs(1)) {
-            if let Some(live) = read() {
-                self.live = Arc::new(live);
-            }
-            self.read_at = Some(now);
-        }
-        self.live.clone()
-    }
-}
+use std::time::Duration;
 
 /// How many of a chat's last gaps between turns its rhythm keeps.
 pub(super) const RHYTHM_GAPS: usize = 20;
@@ -239,12 +210,10 @@ impl Hub {
         self.residency_with_host(session, status, hosts.contains(&session.id))
     }
 
+    /// The chats whose agent host may run, from memory: a row build reads no file and waits
+    /// for no other row (`host_view.rs` says when the set is read again).
     fn residency_hosts(&self) -> Arc<HashSet<String>> {
-        self.store_load
-            .residency_hosts
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .read(Instant::now(), Self::read_live_host_sessions)
+        self.store_load.hosts.live()
     }
 
     fn residency_with_host(

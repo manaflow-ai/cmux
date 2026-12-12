@@ -26,6 +26,7 @@ use events::stream_events;
 use open::{OpenRequest, parse_open};
 #[cfg(test)]
 use open::{is_web_url, open_is_interactive, parse_open_with};
+use options::Options;
 use page::{SCREENSHOT_TIMEOUT, parse_page, save_screenshot, takes_caller};
 pub(super) use run::{
     action_run_params, insert_run_key, request_with_retry, request_with_retry_within,
@@ -34,7 +35,7 @@ pub(super) use run::{
 
 mod agent_open;
 mod batch;
-mod call;
+pub(super) mod call;
 mod chat_memory;
 mod chat_perf;
 mod classic;
@@ -48,10 +49,15 @@ mod launch_times;
 mod live;
 mod mac_screen_replay;
 mod machine_ports;
+mod move_wait;
 mod nightly;
 mod open;
 mod open_link;
+mod options;
 mod page;
+mod passkey;
+mod perf;
+mod perf_doctor;
 mod phone;
 mod published;
 mod record;
@@ -62,6 +68,7 @@ mod settings;
 mod skew;
 mod space;
 mod try_cmd;
+mod ui_goto;
 mod version;
 pub(super) mod wait;
 mod web_cas;
@@ -201,6 +208,9 @@ pub(super) enum AppCommand {
         params: Value,
         seconds: u64,
     },
+    /// `app perf doctor` (app/perf_doctor.rs): the perf probes, stalls, layout work and per-process
+    /// CPU and memory over one window; `app perf compare|ab|sim`, the loop around it (app/perf.rs).
+    Perf(perf::Command),
     /// `mac_screen.replay` + `.state` polls (app/mac_screen_replay.rs).
     MacScreenReplay(mac_screen_replay::Replay),
     /// `app chat memory`: `agent.chat.memory` pids, read here (app/chat_memory.rs).
@@ -213,6 +223,11 @@ pub(super) enum AppCommand {
     },
     /// Local settings completion/schema/validation (`app/settings.rs`).
     Settings(settings::Command),
+    /// `browser.page.passkey`, then its status until the person answers or `limit` passes (app/passkey.rs).
+    PasskeyWait {
+        params: Value,
+        limit: Duration,
+    },
     /// `browser.page.right`'s tab, then `then` (app/right.rs).
     Right {
         params: Value,
@@ -241,6 +256,8 @@ pub(super) enum AppCommand {
     WebPieces(web_pieces::Command),
     /// `cmux app web-cas fetch`: a web update by cas/1 Range GETs (app/web_cas.rs).
     WebCas(web_cas::Command),
+    /// `cmux ui goto <route>`, `cmux ui routes`, `cmux ui where` (app/ui_goto.rs).
+    Ui(ui_goto::Command),
 }
 
 /// Classic `cmux identify`, answered by the pane (pane_identify.rs).
@@ -291,6 +308,8 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
     match scope.as_str() {
         "nightly" => return nightly::parse(tail).map(|command| Some(AppCommand::Nightly(command))),
         "live" => return live::parse(tail).map(|command| Some(AppCommand::Live(command))),
+        // `cmux ui goto|routes|where`: put the app on one screen and state, and shoot it (app/ui_goto.rs).
+        "ui" => return ui_goto::parse(tail).map(|command| Some(AppCommand::Ui(command))),
         _ => {}
     }
     if let Some(command) = machine_ports::parse(args) {
@@ -348,6 +367,11 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         ("keybinding", _) => keybinding::parse(rest)?,
         ("app", Some("call")) => call::parse(rest)?,
         ("app", Some("try")) => AppCommand::Try(try_cmd::parse(rest.get(1..).unwrap_or_default())?),
+        // `app versions NAME` is a published app's versions (`cmux_apps`); with no NAME
+        // (`app versions [--limit N]`) it is the nightly builds. Both spellings are in `app --help`.
+        ("app", Some("versions")) if rest.get(1).is_some_and(|word| !word.starts_with('-')) => {
+            AppCommand::Published(published::parse(rest).map_err(UsageError::new)?)
+        }
         ("app", Some(verb @ ("versions" | "use"))) => {
             AppCommand::Nightly(nightly::parse_app(verb, rest.get(1..).unwrap_or_default())?)
         }
@@ -368,6 +392,7 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         ("app", Some("chat")) if rest.get(1).is_some_and(|verb| verb == "perf") => {
             chat_perf::parse(rest)?
         }
+        ("app", Some("perf")) => perf::parse_app(rest)?,
         // `mac_screen.replay`: a recording in a hostless tab, then Decode/Present.
         ("app", Some("mac-screen-replay")) => mac_screen_replay::parse(rest)?,
         ("app", Some("chat")) if rest.get(1).is_some_and(|verb| verb == "memory") => {
@@ -828,6 +853,22 @@ pub(super) fn run_action(
             }
         }
     }
+    // A flag the action does not take is a usage error here, with the action's usage, before any
+    // app is reached (cmux-power-mode FEEDBACK.md 2: `action run app.install --arg app=...` once
+    // ran with an argument it did not take). The app refuses it too, but only as `invalid_params`
+    // once connected. An action the catalog does not know (an extension's, a newer app's) goes as
+    // typed.
+    if let Some(key) =
+        arguments.keys().find(|key| super::action_hint::refuses_argument(action, key))
+    {
+        return Err(UsageError::new(
+            messages
+                .unknown_action_argument
+                .replace("{flag}", &format!("--{}", super::action_hint::flag_name(key)))
+                .replace("{action}", action)
+                .replace("{usage}", &super::app_action_help::usage_hint(action)),
+        ));
+    }
     if !arguments.is_empty() {
         params.insert("args".into(), Value::Object(arguments));
     }
@@ -896,7 +937,15 @@ pub(super) fn run_pane_record(global: &GlobalArgs, args: &[String]) -> Option<i3
 
 /// One `action.run` of a CLI action; `None` if no app/action (caller reports usage).
 pub(super) fn run_cli_action(global: &GlobalArgs, name: &str, args: &[String]) -> Option<i32> {
-    let command = run_action(name, args, ActionName::Cli).ok()?;
+    let command = match run_action(name, args, ActionName::Cli) {
+        Ok(command) => command,
+        // A cataloged verb's own usage error, never "unknown resource scope" (the caller's
+        // fallback once printed that for `apps install REF` with a stray word or flag).
+        Err(error) if super::action_hint::offered_app_action(name) => {
+            return Some(failure("usage.invalid", &format!("cmux: {}", error.0), global.output, 2));
+        }
+        Err(_) => return None,
+    };
     if let Some(refusal) = command_refusal(&command) {
         return Some(super::wire::print_operation_error(&refusal, global.output));
     }
@@ -958,6 +1007,7 @@ fn run_command(global: &GlobalArgs, command: AppCommand) -> Ran {
     match &command {
         AppCommand::Version => return Ran::Done(version::run(global)),
         AppCommand::Nightly(command) => return Ran::Done(nightly::run(global, command)),
+        AppCommand::Perf(cmd) if cmd.local() => return Ran::Done(perf::run(global, cmd)),
         AppCommand::Live(command) => {
             let command =
                 live::routed(command, global.socket.as_deref(), global.session.as_deref());
@@ -976,6 +1026,7 @@ fn run_command(global: &GlobalArgs, command: AppCommand) -> Ran {
             return Ran::Done(phone::run(global, device.as_deref(), then));
         }
         AppCommand::WebCas(command) => return Ran::Done(web_cas::run(global, command)),
+        AppCommand::Ui(command) => return Ran::Done(ui_goto::run(global, command)),
         _ => {}
     }
     let mut stream = match connect_command(global) {
@@ -1000,9 +1051,12 @@ pub(super) struct ConnectFailure {
 /// [`connect_command`] that says whether its failure may pass by waiting.
 pub(super) fn connect_command_or_wait(global: &GlobalArgs) -> Result<UnixStream, ConnectFailure> {
     let stream = connect_command_or_wait_unchecked(global)?;
-    // Warns, once, when the app on the other end is older than this installed CLI.
-    if let Ok(socket) = command_socket(global) {
-        super::stale_app::warn_if_stale(global, &socket.path);
+    // Warns, once, when the app on the other end is older than this installed CLI: the app the
+    // stream reached (a `--socket` daemon's app, not the daemon).
+    if let Some(path) =
+        stream.peer_addr().ok().and_then(|at| at.as_pathname().map(Path::to_path_buf))
+    {
+        super::stale_app::warn_if_stale(global, &path);
     }
     Ok(stream)
 }
@@ -1048,6 +1102,15 @@ fn connect_command_or_wait_unchecked(global: &GlobalArgs) -> Result<UnixStream, 
             Err(_) => false,
         };
         if !is_app {
+            // `--socket` names a session daemon: its app ([`socket_path`]) answers the app half,
+            // so one `--socket` serves a command that reads the daemon and then the app (`ext shot
+            // --no-reload`'s picture). Only a daemon no app owns is the wrong kind.
+            if let Ok(owner) = socket_path(global) {
+                return connect_for_uid(&owner, uid).map_err(|error| ConnectFailure {
+                    may_pass: socket_gone(&error),
+                    error: typed("app.unreachable", connect_message(&owner, &error), None),
+                });
+            }
             let message = messages.wrong_kind.replace("{path}", &path);
             return Err(fixed(typed("socket.wrong_kind", message, Some(&socket))));
         }
@@ -1104,6 +1167,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         AppCommand::ChatPerf { params, seconds } => {
             return Ran::Done(chat_perf::run(global, stream, params, seconds));
         }
+        AppCommand::Perf(command) => return Ran::Done(perf::run_on(global, stream, &command)),
         AppCommand::MacScreenReplay(replay) => {
             return Ran::Done(mac_screen_replay::run(global, stream, replay));
         }
@@ -1116,6 +1180,9 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         AppCommand::Record(request) => return Ran::Done(record::run(global, request)),
         AppCommand::Settings(command) => return Ran::Done(command.run(global)),
         AppCommand::Right { params, then } => return right::run(global, stream, params, *then),
+        AppCommand::PasskeyWait { params, limit } => {
+            return Ran::Done(passkey::run(global, stream, &params, limit));
+        }
         AppCommand::Version => return Ran::Done(version::run(global)),
         AppCommand::Nightly(command) => return Ran::Done(nightly::run(global, &command)),
         AppCommand::Live(command) => {
@@ -1136,6 +1203,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
             return Ran::Done(phone::run(global, device.as_deref(), &then));
         }
         AppCommand::WebCas(command) => return Ran::Done(web_cas::run(global, &command)),
+        AppCommand::Ui(command) => return Ran::Done(ui_goto::run(global, &command)),
         AppCommand::Open { requests, stop_on_failure } => {
             let mut status = 0;
             for request in requests {
@@ -1200,13 +1268,19 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
     {
         eprintln!("{note}");
     }
+    // A move says it started at once, not at its end (app/move_wait.rs).
+    if global.output == OutputMode::Human && move_wait::waits(method, &params) {
+        eprintln!("{}", move_wait::start_note(&params));
+    }
     // Tabs before the run, so the new one is the absent one (mac_screen_view).
     let mac_screens_before = super::mac_screen_view::opens_tab(method, &params)
         .then(|| super::mac_screen_view::request_state(stream, None).ok())
         .flatten()
         .map(|state| super::mac_screen_view::keys(&state));
+    let began = Instant::now();
     let response = match wait::request(global, stream, method, &params, timeout)
         .and_then(|response| join_change(global, stream, method, &params, timeout, response))
+        .and_then(|response| settle_move(global, stream, method, &params, timeout, began, response))
     {
         Ok(response) => response,
         Err(error) => {
@@ -1304,6 +1378,35 @@ fn join_change(
             insert_run_key(&mut again, None).map_err(|error| json!({ "message": error }))?;
             wait::request(global, stream, method, &again, timeout)
         },
+    )
+}
+
+/// A Move to Cloud or Bring Back Local still going when the app's 40 s wait ended: joined under
+/// its own key until it ends (app/move_wait.rs), never run again.
+fn settle_move(
+    global: &GlobalArgs,
+    stream: &mut UnixStream,
+    method: &str,
+    params: &Value,
+    timeout: Option<Duration>,
+    began: Instant,
+    response: Result<Value, Value>,
+) -> Result<Result<Value, Value>, Value> {
+    if !move_wait::waits(method, params) {
+        return Ok(response);
+    }
+    let again = move_wait::join_params(params);
+    move_wait::settle(
+        response,
+        move_wait::MOVE_LIMIT,
+        began,
+        Instant::now,
+        std::thread::sleep,
+        || match global.output {
+            OutputMode::Human => eprintln!("{}", move_wait::note(params)),
+            OutputMode::Json | OutputMode::JsonLines | OutputMode::Quiet => {}
+        },
+        || wait::request(global, stream, method, &again, timeout),
     )
 }
 
@@ -1433,9 +1536,17 @@ pub(super) fn socket_path(global: &GlobalArgs) -> Result<PathBuf, String> {
     let identity = AppIdentity::detect(|key| std::env::var(key).ok(), exe.as_deref());
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let Some(flag) = explicit_daemon_route(global) else {
-        // No app here (ssh, copied `cmux`): the sole answering NIGHTLY.
+        // No app here (ssh, copied `cmux`): the sole answering NIGHTLY. So too a `cmux` in no
+        // bundle whose environment names a NIGHTLY build whose socket is not there.
+        let bundled = AppIdentity::from_bundle(exe.as_deref()).is_some();
         return identity
-            .map(|identity| identity.control_socket(&home))
+            .map(|identity| {
+                let own = identity.control_socket(&home);
+                if fallback_socket::stands_in(&identity, bundled, &own) {
+                    return fallback_socket::nightly(&home).unwrap_or(own);
+                }
+                own
+            })
             .or_else(|| fallback_socket::nightly(&home))
             .ok_or_else(|| messages.no_app.to_owned());
     };
@@ -1444,8 +1555,33 @@ pub(super) fn socket_path(global: &GlobalArgs) -> Result<PathBuf, String> {
         .map_err(|error| super::wire::resolve_failure_message(&error))?;
     match identity {
         Some(identity) if app_owns_daemon(&identity, &daemon) => Ok(identity.control_socket(&home)),
-        _ => Err(no_app()),
+        // A `cmux` in no app (a copied binary, ssh in): the channel app whose daemon this is.
+        // A `cmux` of one app never takes another app's (per-build isolation S4, cx-is1kf.5).
+        None => channel_owner(&daemon).map(|owner| owner.control_socket(&home)).ok_or_else(no_app),
+        Some(_) => Err(no_app()),
     }
+}
+
+/// The untagged channel apps (release, NIGHTLY, RC, staging): one of them owns a daemon a `cmux`
+/// in no app names. A tagged DEV build's daemon is reached with `--app-socket`.
+const CHANNEL_BUNDLE_IDS: [&str; 4] = [
+    "com.cmuxterm.app",
+    "com.cmuxterm.app.nightly",
+    "com.cmuxterm.app.rc",
+    "com.cmuxterm.app.staging",
+];
+
+/// The channel app whose session daemon listens at `daemon`.
+fn channel_owner(daemon: &Path) -> Option<AppIdentity> {
+    CHANNEL_BUNDLE_IDS
+        .into_iter()
+        .map(|bundle_id| AppIdentity {
+            bundle_id: Some(bundle_id.to_owned()),
+            tag: None,
+            socket_override: None,
+            shipped_tag: None,
+        })
+        .find(|identity| app_owns_daemon(identity, daemon))
 }
 
 /// Daemon named, app not: `--socket`, `--session`, or `CMUX_TUI_SOCKET`/`CMUX_MUX_SOCKET`
@@ -1483,20 +1619,20 @@ pub(super) fn connect(socket: &Path) -> Result<UnixStream, String> {
         .map_err(|error| connect_message(socket, &error))
 }
 
-fn connect_message(socket: &Path, error: &std::io::Error) -> String {
+pub(super) fn connect_message(socket: &Path, error: &std::io::Error) -> String {
     let messages = &crate::localization::catalog().app_control;
     let template = if socket_gone(error) { messages.needs_app } else { messages.unreachable };
     template.replace("{path}", &socket.display().to_string()).replace("{error}", &error.to_string())
 }
 
 /// Restarting or quit app; permission/uid failures are persistent, not this.
-fn socket_gone(error: &std::io::Error) -> bool {
+pub(super) fn socket_gone(error: &std::io::Error) -> bool {
     matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused)
 }
 
 /// Uid-checks the peer before writing: a shared-dir socket can't pose
 /// as the app.
-fn connect_for_uid(socket: &Path, expected_uid: u32) -> std::io::Result<UnixStream> {
+pub(super) fn connect_for_uid(socket: &Path, expected_uid: u32) -> std::io::Result<UnixStream> {
     let stream = UnixStream::connect(socket)?;
     cmux_tui_core::platform::require_unix_peer_uid(&stream, expected_uid)?;
     Ok(stream)
@@ -1504,9 +1640,16 @@ fn connect_for_uid(socket: &Path, expected_uid: u32) -> std::io::Result<UnixStre
 
 /// Adds the read barrier (`after: "sync"`, one daemon round trip) so the
 /// app sees earlier `cmux` daemon writes (plans/cmux-next/state-ownership.md 4).
-/// Skipped for [`NO_DAEMON_STATE`]; a caller's own `after` wins (app_focus.rs).
+/// Skipped for [`NO_DAEMON_STATE`] and a `system.identify` with no caller (it reads
+/// the daemon's state only to place a caller); a caller's own `after` wins (app_focus.rs).
 fn with_read_barrier(method: &str, mut params: Value) -> Value {
     if NO_DAEMON_STATE.contains(&method) {
+        return params;
+    }
+    // Without `caller` the app answers identify from its own identity alone: the
+    // barrier there only waited on the daemon's start (signed canary, 2026-12-10:
+    // `app identify` killed at 20 s while `app ping` answered).
+    if method == "system.identify" && params.get("caller").is_none_or(Value::is_null) {
         return params;
     }
     if let Some(object) = params.as_object_mut() {
@@ -1867,59 +2010,6 @@ pub(super) fn failure(code: &str, message: &str, output: OutputMode, exit_code: 
         output,
         exit_code,
     )
-}
-
-/// `--key value` / `--key=value` options (repeatable) and boolean flags.
-struct Options {
-    values: Vec<(String, String)>,
-    flags: Vec<String>,
-}
-
-impl Options {
-    fn parse(args: &[String], valued: &[&str], flags: &[&str]) -> Result<Self, UsageError> {
-        let messages = &crate::localization::catalog().app_control;
-        let mut options = Options { values: Vec::new(), flags: Vec::new() };
-        let mut index = 0;
-        while index < args.len() {
-            let arg = args[index].as_str();
-            let Some(name) = arg.strip_prefix("--") else {
-                return Err(UsageError::new(messages.unexpected_argument.replace("{value}", arg)));
-            };
-            if let Some((name, value)) = name.split_once('=')
-                && valued.contains(&name)
-            {
-                options.values.push((name.into(), value.into()));
-            } else if valued.contains(&name) {
-                let value = args.get(index + 1).ok_or_else(|| {
-                    UsageError::new(messages.missing_value.replace("{flag}", arg))
-                })?;
-                options.values.push((name.into(), value.clone()));
-                index += 1;
-            } else if flags.contains(&name) {
-                options.flags.push(name.into());
-            } else {
-                return Err(UsageError::new(messages.unexpected_argument.replace("{value}", arg)));
-            }
-            index += 1;
-        }
-        Ok(options)
-    }
-
-    fn value(&self, key: &str) -> Option<&str> {
-        self.values.iter().rev().find(|(name, _)| name == key).map(|(_, value)| value.as_str())
-    }
-
-    fn values(&self, key: &str) -> Vec<&str> {
-        self.values
-            .iter()
-            .filter(|(name, _)| name == key)
-            .map(|(_, value)| value.as_str())
-            .collect()
-    }
-
-    fn flag(&self, key: &str) -> bool {
-        self.flags.iter().any(|flag| flag == key)
-    }
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@ fn the_version_line_names_the_wire_range_and_parses_back() {
 }
 
 #[test]
-fn a_holder_ends_terminals_no_daemon_linked_for_a_week() {
+fn a_holder_ends_terminals_no_daemon_linked_for_ten_minutes() {
     assert_eq!(orphan_grace_from(None), ABANDONED_GRACE);
     assert_eq!(orphan_grace_from(Some("0")), ABANDONED_GRACE);
     assert_eq!(orphan_grace_from(Some("600000")), std::time::Duration::from_secs(600));

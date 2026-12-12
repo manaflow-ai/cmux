@@ -19,9 +19,11 @@ struct AcpmuxInstallCanaryTests {
         #expect(AcpmuxInstallCanary.relayRefusal() == nil)
     }
 
-    /// The incident's shape: a field the relay does not accept refuses the very first frame.
+    /// The incident's shape: a field the relay does not accept refuses the very first frame. An unknown param or
+    /// `_meta.acpmux` opt-in is dropped, not refused, since #49717 and #49480 (a newer page keeps its chat), so the
+    /// field here is a `_meta` that is not an object, a forged shape the params rule still refuses.
     @Test func aFieldTheRelayDoesNotAcceptIsRefused() {
-        let frame = #"{"id":1,"jsonrpc":"2.0","method":"initialize","params":{"newField":true,"_meta":{"acpmux":{"peerRowBatches":true}},"clientCapabilities":{},"clientInfo":{"name":"cmux-react-agent-pane","version":"1"},"protocolVersion":1}}"#
+        let frame = #"{"id":1,"jsonrpc":"2.0","method":"initialize","params":{"_meta":"forged","clientCapabilities":{},"clientInfo":{"name":"cmux-react-agent-pane","version":"1"},"protocolVersion":1}}"#
         let snapshot = AgentPaneTransport.Snapshot(isFirst: true, localAppToken: nil, socketPath: nil, modeFields: nil,
                                                    sessions: AcpmuxPaneSessions(), options: AcpmuxPermissionOptions())
         guard case .refuse(.refuse(let error, _, _, _), _) = AgentPaneTransport.checkOne(frame, snapshot) else {

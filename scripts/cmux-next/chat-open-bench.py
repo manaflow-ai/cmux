@@ -14,7 +14,7 @@ to the first frame the pane shows the chat's content, with every surface the pan
              which opens the subagent's pane (`chat.subagentPane`)
   subagent_column  the third subagent clicked open from one chat: the first two (unmeasured) fill the right
              column (a split right, then one below it), so this one opens as a tab in the column's lower pane,
-             as most of a working chat's subagent clicks do (Leo, 2026-11-05: "things just don't fucking open
+             as most of a working chat's subagent clicks do (Leo, 2026-11-05: "things just don't open
              up fast enough on the right. links. subagents. all")
   big        a chat of --turns turns (thousands), never opened before
   bloated    a chat whose log is mostly repeated tool_call_update records (--bloat calls x

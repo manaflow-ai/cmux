@@ -67,3 +67,34 @@ test("the reported hat: four commands running and a finished subagent's line rea
     "4 background commands running, 1 subagent finished",
   );
 });
+
+test("cancelled and disconnected subagents read as stopped, never finished", () => {
+  const cancelled = finishedTrayItems(
+    [subagent("a", "cancelled"), subagent("b", "cancelled"), subagent("c", "disconnected")] as never,
+    [],
+  );
+  expect(trayHeadLine(translate, { items: [], finished: cancelled, waiting: none })).toBe("3 subagents stopped");
+
+  const one = finishedTrayItems([subagent("a", "cancelled")] as never, []);
+  expect(trayHeadLine(translate, { items: [], finished: one, waiting: none })).toBe("1 subagent stopped");
+});
+
+test("stopped background commands and mixed finished/stopped/failed subagents stay distinct", () => {
+  const stoppedCommands = [command("1", "stopped"), command("2", "stopped")].map((ended) => ({
+    kind: "command" as const,
+    id: ended.id,
+    command: ended,
+  }));
+  expect(trayHeadLine(translate, { items: [], finished: stoppedCommands, waiting: none })).toBe(
+    "2 background commands stopped",
+  );
+
+  const items = trayItems([subagent("run")] as never, [], [], true);
+  const finished = finishedTrayItems(
+    [subagent("done", "completed"), subagent("stop", "cancelled"), subagent("fail", "failed")] as never,
+    [],
+  );
+  expect(trayHeadLine(translate, { items, finished, waiting: none })).toBe(
+    "1 subagent working, 1 subagent finished, 1 subagent stopped, 1 failed",
+  );
+});

@@ -266,9 +266,9 @@ test("every change after the first three reads as the first three do, on the pop
   expect(card).not.toContain("…");
 });
 
-// Notes with screenshots (Leo 2026-10-19): a change's picture shows inline at the popover's width,
-// in the theme's scheme, and a click on it opens the notes, where it shows larger.
-test("a change's picture shows inline and a click on it opens the notes", async () => {
+// Notes with screenshots: the popover shows no picture (Lucas 2026-12-08: no pictures, clips or
+// before/after pairs anywhere in the changelog), and its items keep their text.
+test("a change's picture does not show in the popover", async () => {
   const { createRoot } = await import("react-dom/client");
   const { UpdateReadyHighlights } = await import("../src/pages/changelog/UpdateSurfaces");
   const { createStrings } = await import("../src/pages/shared/i18n");
@@ -315,13 +315,10 @@ test("a change's picture shows inline and a click on it opens the notes", async 
   );
   expect(host.querySelector(".wn-pop-title")?.textContent).toBe("nightly 3917159 → nightly 3932981");
   const pictures = [...host.querySelectorAll(".wn-pop-list li")].map((li) => li.querySelectorAll("img").length);
-  expect(pictures).toEqual([1, 0]);
-  expect(host.querySelectorAll(".wn-pop-media").length).toBe(1);
-  const button = host.querySelector<HTMLButtonElement>(".wn-pop-media")!;
-  expect(button.getAttribute("aria-label")).toBe("The sidebar with workspace groups");
-  expect(button.querySelector("img")?.getAttribute("src")).toBe(light);
-  await act(async () => button.click());
-  expect(opened).toBe(1);
+  expect(pictures).toEqual([0, 0]);
+  expect(host.querySelectorAll(".wn-pop-media").length).toBe(0);
+  expect(host.textContent).toContain("Workspace groups you can see at a glance");
+  expect(opened).toBe(0);
 });
 
 // Lawrence 2026-10-19 (msg 2371): hovering the Update Ready card must show at once what is going to

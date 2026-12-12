@@ -1,5 +1,5 @@
 {
-  "title": "A fresh profile's sidebar and Settings (Lawrence 2026-10-30: \"i dont want to see tabs expanded inside of sidebar\", \"wtf is cmux classic mode get rid of it\"): an empty cmux-next.json, two workspaces with three tabs each, then Settings at General > Tabs and Appearance > Sidebar. Record it with: cmux-ci capture SHA --state scripts/cmux-next/media/states/no-tabs-in-sidebar.json",
+  "title": "A fresh profile's sidebar and Settings (Lawrence 2026-10-30: \"i dont want to see tabs expanded inside of sidebar\", \"what is cmux classic mode get rid of it\"): an empty cmux-next.json, two workspaces with three tabs each, then Settings at General > Tabs and Appearance > Sidebar. Record it with: cmux-ci capture SHA --state scripts/cmux-next/media/states/no-tabs-in-sidebar.json",
   "settings": {},
   "steps": [
     {"title": "Launch on an empty cmux-next.json", "wait": 3},

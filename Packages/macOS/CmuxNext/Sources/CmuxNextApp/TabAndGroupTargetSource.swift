@@ -24,7 +24,7 @@ final class TabAndGroupTargetSource: PaletteTargetSource {
         case .tabGroup:
             services.machines.allWorkspaces.map(\.0).flatMap { workspace in
                 workspace.screens.flatMap(\.panes).flatMap(\.tabGroups).map { group in
-                    PaletteTargetOption(id: group.id.rawValue, title: Self.named(group.name), subtitle: workspace.displayName, symbol: "circle.fill")
+                    PaletteTargetOption(id: group.id.rawValue, title: ScreenStrings.groupName(group.name), subtitle: workspace.displayName, symbol: "circle.fill")
                 }
             }
         case .workspaceGroup:
@@ -44,12 +44,9 @@ final class TabAndGroupTargetSource: PaletteTargetSource {
         }
         guard kind == .tabGroup, action == "tabGroup.reopenSaved" || action == "tabGroup.deleteSaved" else { return targets(of: kind) }
         return services.activeDaemon.store.savedTabGroups.filter { action != "tabGroup.reopenSaved" || $0.openGroup == nil }.map { saved in
-            PaletteTargetOption(id: saved.id.rawValue, title: Self.named(saved.name), symbol: "bookmark")
+            PaletteTargetOption(id: saved.id.rawValue, title: ScreenStrings.groupName(saved.name), symbol: "bookmark")
         }
     }
-
-    /// A tab group's name, or the strip's label for an unnamed one.
-    private static func named(_ name: String) -> String { name.isEmpty ? ScreenStrings.untitledGroup : name }
 
     /// The name the strip or sidebar shows; nil for an untitled tab, whose
     /// "Terminal" label is not a name.

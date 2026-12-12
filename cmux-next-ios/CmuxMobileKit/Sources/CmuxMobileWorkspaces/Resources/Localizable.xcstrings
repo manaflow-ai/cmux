@@ -1,20 +1,1009 @@
 {
-  "sourceLanguage" : "en",
-  "strings" : {
-    "mobile.workspaces.allComputers" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : { "stringUnit" : { "state" : "translated", "value" : "كل أجهزة الكمبيوتر" } },
-        "de" : { "stringUnit" : { "state" : "translated", "value" : "Alle Computer" } },
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "All Computers" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Todos los ordenadores" } },
-        "fr" : { "stringUnit" : { "state" : "translated", "value" : "Tous les ordinateurs" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "すべてのコンピュータ" } },
-        "ko" : { "stringUnit" : { "state" : "translated", "value" : "모든 컴퓨터" } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "所有电脑" } },
-        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "所有電腦" } }
+  "sourceLanguage": "en",
+  "strings": {
+    "mobile.folders.newAgentChat": {
+      "comment": "Browse Folders… bottom bar: starts an agent chat in a new workspace in the folder on screen.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Agent Chat"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neuer Agent-Chat"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nouveau chat avec l’agent"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "محادثة وكيل جديدة"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nuevo chat con agente"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新增代理程式聊天"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建代理聊天"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새 에이전트 채팅"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新規エージェントチャット"
+          }
+        }
+      }
+    },
+    "mobile.folders.newTerminal": {
+      "comment": "Browse Folders… bottom bar: starts a terminal in a new workspace in the folder on screen.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Terminal"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neues Terminal"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nouveau terminal"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "طرفية جديدة"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nueva terminal"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新增終端機"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建终端"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새 터미널"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新規ターミナル"
+          }
+        }
+      }
+    },
+    "mobile.folders.newAgentChat.hint": {
+      "comment": "VoiceOver hint for New Agent Chat in Browse Folders…. The argument is the Mac's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starts an agent chat in a new workspace in this folder on %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Startet einen Agent-Chat in einem neuen Workspace in diesem Ordner auf %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Démarre un chat avec l’agent dans un nouvel espace de travail, dans ce dossier sur %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يبدأ محادثة وكيل في مساحة عمل جديدة في هذا المجلد على %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inicia un chat con agente en un nuevo espacio de trabajo en esta carpeta de %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 上的這個資料夾中，以新工作區開始代理程式聊天"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 上的此文件夹中，以新工作区开始代理聊天"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@의 이 폴더에서 새 작업 공간으로 에이전트 채팅을 시작합니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ のこのフォルダで、新しいワークスペースのエージェントチャットを開始します"
+          }
+        }
+      }
+    },
+    "mobile.folders.newTerminal.hint": {
+      "comment": "VoiceOver hint for New Terminal in Browse Folders…. The argument is the Mac's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starts a terminal in a new workspace in this folder on %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Startet ein Terminal in einem neuen Workspace in diesem Ordner auf %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Démarre un terminal dans un nouvel espace de travail, dans ce dossier sur %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يبدأ طرفية في مساحة عمل جديدة في هذا المجلد على %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inicia una terminal en un nuevo espacio de trabajo en esta carpeta de %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 上的這個資料夾中，以新工作區開始終端機"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 上的此文件夹中，以新工作区开始终端"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@의 이 폴더에서 새 작업 공간으로 터미널을 시작합니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ のこのフォルダで、新しいワークスペースのターミナルを開始します"
+          }
+        }
+      }
+    },
+    "mobile.workspaces.new.refusal.phoneOffline": {
+      "comment": "New Workspace's + tapped while this iPhone has no network.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This iPhone is offline. New workspaces open once it's back online."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses iPhone ist offline. Neue Workspaces lassen sich öffnen, sobald es wieder online ist."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cet iPhone est hors ligne. Vous pourrez ouvrir de nouveaux espaces de travail une fois la connexion rétablie."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "هذا الـ iPhone غير متصل بالإنترنت. يمكن فتح مساحات عمل جديدة بعد عودة الاتصال."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este iPhone no tiene conexión. Podrás abrir espacios de trabajo nuevos cuando vuelva a estar en línea."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 iPhone 目前離線。恢復連線後即可開啟新的工作區。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 iPhone 处于离线状态。恢复联网后即可打开新的工作区。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 iPhone이 오프라인 상태입니다. 다시 온라인이 되면 새 작업 공간을 열 수 있습니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このiPhoneはオフラインです。オンラインに戻ると新しいワークスペースを開けます。"
+          }
+        }
+      }
+    },
+    "mobile.workspaces.new.refusal.noMac": {
+      "comment": "New Workspace's + tapped with no Mac on the team.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Mac to make a workspace on. Open cmux on your Mac to connect it."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kein Mac für einen Workspace. Öffne cmux auf deinem Mac, um ihn zu verbinden."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucun Mac sur lequel créer un espace de travail. Ouvrez cmux sur votre Mac pour le connecter."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يوجد Mac لإنشاء مساحة عمل عليه. افتح cmux على جهاز Mac لتوصيله."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No hay ningún Mac donde crear un espacio de trabajo. Abre cmux en tu Mac para conectarlo."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有可建立工作區的 Mac。請在你的 Mac 上打開 cmux 以連線。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有可创建工作区的 Mac。请在你的 Mac 上打开 cmux 以连接。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 공간을 만들 Mac이 없습니다. 연결하려면 Mac에서 cmux를 여세요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペースを作成できるMacがありません。接続するにはMacでcmuxを開いてください。"
+          }
+        }
+      }
+    },
+    "mobile.workspaces.new.refusal.offline": {
+      "comment": "New Workspace's + tapped while the Mac is offline. Both arguments are the Mac's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ is offline. Open cmux on %2$@ to connect."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ist offline. Öffne cmux auf %2$@, um eine Verbindung herzustellen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ est hors ligne. Ouvrez cmux sur %2$@ pour vous connecter."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ غير متصل بالإنترنت. افتح cmux على %2$@ للاتصال."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no está conectado. Abre cmux en %2$@ para conectarte."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 目前離線。請在 %2$@ 上打開 cmux 以連線。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 处于离线状态。请在 %2$@ 上打开 cmux 以连接。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@이(가) 오프라인 상태입니다. 연결하려면 %2$@에서 cmux를 여세요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@はオフラインです。接続するには%2$@でcmuxを開いてください。"
+          }
+        }
+      }
+    },
+    "mobile.workspaces.new.refusal.notConnected": {
+      "comment": "New Workspace's + tapped with no link to the Mac and nothing dialing it. Both arguments are the Mac's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not connected to %1$@. Open cmux on %2$@ to connect."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Verbindung zu %1$@. Öffne cmux auf %2$@, um eine Verbindung herzustellen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non connecté à %1$@. Ouvrez cmux sur %2$@ pour vous connecter."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "غير متصل بـ %1$@. افتح cmux على %2$@ للاتصال."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No hay conexión con %1$@. Abre cmux en %2$@ para conectarte."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未連線到 %1$@。請在 %2$@ 上打開 cmux 以連線。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未连接到 %1$@。请在 %2$@ 上打开 cmux 以连接。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에 연결되어 있지 않습니다. 연결하려면 %2$@에서 cmux를 여세요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@に接続されていません。接続するには%2$@でcmuxを開いてください。"
+          }
+        }
+      }
+    },
+    "mobile.workspaces.new.refusal.reconnecting": {
+      "comment": "New Workspace's + tapped while the link to the Mac is being dialed again. The argument is the Mac's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not connected to %@. Reconnecting…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Verbindung zu %@. Verbindung wird wiederhergestellt …"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non connecté à %@. Reconnexion…"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "غير متصل بـ %@. جارٍ إعادة الاتصال…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No hay conexión con %@. Reconectando…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未連線到 %@。正在重新連線…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未连接到 %@。正在重新连接…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에 연결되어 있지 않습니다. 다시 연결하는 중…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@に接続されていません。再接続しています…"
+          }
+        }
+      }
+    },
+    "mobile.workspaces.new.refusal.notApproved": {
+      "comment": "New Workspace's + tapped while the Mac has not approved this iPhone. Both arguments are the Mac's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ hasn't approved this iPhone. Allow it on %2$@ to make workspaces."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ hat dieses iPhone noch nicht zugelassen. Erlaube es auf %2$@, um Workspaces zu erstellen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ n’a pas autorisé cet iPhone. Autorisez-le sur %2$@ pour créer des espaces de travail."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يوافق %1$@ على هذا الـ iPhone. اسمح به على %2$@ لإنشاء مساحات عمل."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no ha aprobado este iPhone. Permítelo en %2$@ para crear espacios de trabajo."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 尚未核准此 iPhone。請在 %2$@ 上允許它以建立工作區。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 尚未批准此 iPhone。请在 %2$@ 上允许它以创建工作区。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 이 iPhone을 아직 승인하지 않았습니다. 작업 공간을 만들려면 %2$@에서 허용하세요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@はこのiPhoneをまだ承認していません。ワークスペースを作成するには%2$@で許可してください。"
+          }
+        }
+      }
+    },
+    "mobile.workspaces.new.refusal.waitingForMac": {
+      "comment": "New Workspace's + tapped while cmux on the Mac has not answered for its list yet. The argument is the Mac's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for cmux on %@. New workspaces open once it answers."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warte auf cmux auf %@. Neue Workspaces lassen sich öffnen, sobald es antwortet."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En attente de cmux sur %@. Vous pourrez ouvrir de nouveaux espaces de travail dès qu’il répondra."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "في انتظار cmux على %@. يمكن فتح مساحات عمل جديدة بعد أن يستجيب."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esperando a cmux en %@. Podrás abrir espacios de trabajo nuevos cuando responda."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待 %@ 上的 cmux。它回應後即可開啟新的工作區。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待 %@ 上的 cmux。它响应后即可打开新的工作区。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@의 cmux를 기다리는 중입니다. 응답하면 새 작업 공간을 열 수 있습니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@のcmuxを待っています。応答すると新しいワークスペースを開けます。"
+          }
+        }
+      }
+    },
+    "mobile.workspaces.new.refusal.loading": {
+      "comment": "New Workspace's + tapped while the Mac's workspace list is still being read. The argument is the Mac's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is still loading its workspaces. New workspaces open once they're loaded."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ lädt seine Workspaces noch. Neue Workspaces lassen sich öffnen, sobald sie geladen sind."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ charge encore ses espaces de travail. Vous pourrez en ouvrir de nouveaux une fois le chargement terminé."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يزال %@ يحمّل مساحات العمل الخاصة به. يمكن فتح مساحات عمل جديدة بعد اكتمال التحميل."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ todavía está cargando sus espacios de trabajo. Podrás abrir otros nuevos cuando termine de cargar."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 仍在載入其工作區。載入完成後即可開啟新的工作區。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 仍在加载其工作区。加载完成后即可打开新的工作区。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 아직 작업 공간을 불러오는 중입니다. 불러오기가 끝나면 새 작업 공간을 열 수 있습니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@はまだワークスペースを読み込んでいます。読み込みが終わると新しいワークスペースを開けます。"
+          }
+        }
+      }
+    },
+    "mobile.tabs.newTab.refusal.notConnected": {
+      "comment": "(+) tapped with no link to the Mac and nothing dialing it. Both arguments are the Mac's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not connected to %1$@. Open cmux on %2$@ to connect."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Verbindung zu %1$@. Öffne cmux auf %2$@, um eine Verbindung herzustellen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non connecté à %1$@. Ouvrez cmux sur %2$@ pour vous connecter."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "غير متصل بـ %1$@. افتح cmux على %2$@ للاتصال."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No hay conexión con %1$@. Abre cmux en %2$@ para conectarte."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未連線到 %1$@。請在 %2$@ 上打開 cmux 以連線。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未连接到 %1$@。请在 %2$@ 上打开 cmux 以连接。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에 연결되어 있지 않습니다. 연결하려면 %2$@에서 cmux를 여세요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@に接続されていません。接続するには%2$@でcmuxを開いてください。"
+          }
+        }
+      }
+    },
+    "mobile.tabs.newTab.refusal.reconnecting": {
+      "comment": "(+) tapped while the link to the Mac is being redialed. The argument is the Mac's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not connected to %@. Reconnecting…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Verbindung zu %@. Verbindung wird wiederhergestellt …"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non connecté à %@. Reconnexion…"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "غير متصل بـ %@. جارٍ إعادة الاتصال…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No hay conexión con %@. Reconectando…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未連線到 %@。正在重新連線…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未连接到 %@。正在重新连接…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에 연결되어 있지 않습니다. 다시 연결하는 중…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@に接続されていません。再接続しています…"
+          }
+        }
+      }
+    },
+    "mobile.tabs.newTab.refusal.offline": {
+      "comment": "(+) tapped while the Mac is offline. Both arguments are the Mac's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ is offline. Open cmux on %2$@ to connect."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ist offline. Öffne cmux auf %2$@, um eine Verbindung herzustellen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ est hors ligne. Ouvrez cmux sur %2$@ pour vous connecter."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ غير متصل بالإنترنت. افتح cmux على %2$@ للاتصال."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no está conectado. Abre cmux en %2$@ para conectarte."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 目前離線。請在 %2$@ 上打開 cmux 以連線。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 处于离线状态。请在 %2$@ 上打开 cmux 以连接。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@이(가) 오프라인 상태입니다. 연결하려면 %2$@에서 cmux를 여세요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@はオフラインです。接続するには%2$@でcmuxを開いてください。"
+          }
+        }
+      }
+    },
+    "mobile.tabs.newTab.refusal.loading": {
+      "comment": "(+) tapped while the Mac has not served this workspace's tab list yet. The argument is the Mac's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is still loading this workspace. New tabs open once it's loaded."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ lädt diesen Workspace noch. Neue Tabs lassen sich öffnen, sobald er geladen ist."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ charge encore cet espace de travail. Vous pourrez ouvrir de nouveaux onglets une fois le chargement terminé."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يزال %@ يحمّل مساحة العمل هذه. يمكن فتح علامات تبويب جديدة بعد اكتمال التحميل."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ todavía está cargando este espacio de trabajo. Podrás abrir pestañas nuevas cuando termine de cargar."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 仍在載入此工作區。載入完成後即可開啟新分頁。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 仍在加载此工作区。加载完成后即可打开新标签页。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 아직 이 작업 공간을 불러오는 중입니다. 불러오기가 끝나면 새 탭을 열 수 있습니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@はまだこのワークスペースを読み込んでいます。読み込みが終わると新しいタブを開けます。"
+          }
+        }
+      }
+    },
+    "mobile.tabs.newTab.refusal.signedOut": {
+      "comment": "(+) tapped after the account's session was revoked. The argument is the Mac's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your session expired. Sign in again to open tabs on %@."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deine Sitzung ist abgelaufen. Melde dich erneut an, um Tabs auf %@ zu öffnen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Votre session a expiré. Reconnectez-vous pour ouvrir des onglets sur %@."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "انتهت صلاحية جلستك. سجّل الدخول مرة أخرى لفتح علامات تبويب على %@."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tu sesión caducó. Vuelve a iniciar sesión para abrir pestañas en %@."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的工作階段已過期。請重新登入以在 %@ 上開啟分頁。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的会话已过期。请重新登录以在 %@ 上打开标签页。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "세션이 만료되었습니다. %@에서 탭을 열려면 다시 로그인하세요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "セッションの有効期限が切れました。%@でタブを開くには、もう一度サインインしてください。"
+          }
+        }
       }
     }
   },
-  "version" : "1.0"
+  "version": "1.0"
 }

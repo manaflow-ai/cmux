@@ -31,7 +31,7 @@ const PALETTE_ONLY: &[(&str, &str, &[&str])] = &[
             "reloadConfiguration", "palette.openCmuxSettingsFile", "palette.openGhosttySettings",
             "palette.makeDefaultBrowser", "palette.makeDefaultTerminal", "settings.customizeMenus",
             "palette.applyUpdateIfAvailable", "palette.switchAppChannel", "updates.rollback",
-            "palette.pro.upgrade",
+            "palette.pro.upgrade", "customize.open", "home.showSetup",
         ],
     ),
     (
@@ -55,8 +55,8 @@ const PALETTE_ONLY: &[(&str, &str, &[&str])] = &[
             "browserPrint", "browser.importFromFiles", "openDiffViewer",
             "palette.openDirectoryDiffViewer", "openMarkdownFile", "palette.addHarness",
             "computerUseFocus", "computerUseFocusCallingTerminal", "computerUseStop",
-            "newCloudWorkspace", "newCloudMachine", "window.stash", "bookmark.import",
-            "bookmark.importFromBrowser", "bookmark.export",
+            "newCloudWorkspace", "newCloudMachine", "cloudMove", "cloudBringBack", "window.stash",
+            "bookmark.import", "bookmark.importFromBrowser", "bookmark.export",
         ],
     ),
     (
@@ -75,10 +75,10 @@ const PALETTE_ONLY: &[(&str, &str, &[&str])] = &[
             "newColumn", "newColumnLeft", "newRow", "newPaneAutoLayout",
             "equalizeSplits", "resizePaneLeft", "resizePaneRight", "resizePaneUp", "resizePaneDown",
             "toggleCanvasLayout", "canvasOverview", "canvasTidy", "canvasRevealFocusedPane",
-            "palette.newSimulatorPane", "home.switchView", "home.toggleChiefPet",
+            "palette.newSimulatorPane", "home.switchView",
             "home.previousConversation", "home.nextConversation", "toggleBrowserDeveloperTools",
             "showBrowserJavaScriptConsole", "inspectBrowserElement", "toggleBrowserFocusMode",
-            "toggleBrowserDesignMode", "toggleReactGrab", "splitBrowserRight", "splitBrowserDown",
+            "toggleBrowserDesignMode", "splitBrowserRight", "splitBrowserDown",
             "palette.browserOpenDefault", "saveFilePreview", "browser.extensions.menu",
             "browser.extensions.manage", "browser.extensions.webStore",
             "browser.extensions.loadUnpacked", "agentPaneZoomIn", "agentPaneZoomOut",
@@ -231,9 +231,10 @@ fn every_main_menu_placement_is_shown_or_palette_only_by_reason() {
     );
 }
 
-/// Screen Sharing is a File row beside Connect to Machine… and Add Device….
+/// Screen Sharing keeps its File item beside Connect to Machine… and Add Device…, hidden: it is palette-only
+/// (Lawrence 2026-12-07, `ActionID.isPaletteOnly`), and the hidden item holds Cmd-Shift-S in every window.
 #[test]
-fn screen_sharing_is_in_file_beside_the_device_rows() {
+fn screen_sharing_keeps_its_file_item_beside_the_device_rows() {
     let file = compact_rows(&main_menu_swift()).remove("file").expect("a File menu");
     let at = |id: &str| {
         file.iter()

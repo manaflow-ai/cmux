@@ -295,6 +295,7 @@ fn split_peers_with(
     let failures = crate::placement::reach::Failures::load();
     let now = crate::store::now_ms();
     let peer = |row: &Value| Candidate::peer_at(row, now, &failures);
+    let registry = crate::placement::load_registry();
     for row in rows {
         if outdated_ok && crate::placement::only_outdated(&row) {
             if let Some(c) = peer(&row) {
@@ -307,6 +308,13 @@ fn split_peers_with(
             None => peers.extend(peer(&row)),
             Some(why) => {
                 if let Some(name) = row.get("name").and_then(Value::as_str) {
+                    // A hands-off or held machine says so first: "not connected" alone reads as a
+                    // fault to fix, and hides the hold that refuses it when it is up
+                    // (`placement::registry_held`: `agent_sessions: false`, a hold, a reservation).
+                    let why = match crate::placement::registry_held(registry.as_ref(), name) {
+                        Some(held) => format!("{held} ({why})"),
+                        None => why,
+                    };
                     down.push((name.to_owned(), why));
                 }
             }
@@ -468,7 +476,24 @@ pub(super) async fn place_chat(params: &Value) -> Value {
         let level = crate::host_pressure::level_for(&reading, crate::host_pressure::Level::Normal);
         HereBudget { level, over: verdict.over }
     });
+    let params = &auto_targets_gated(params, crate::placement::labs_auto_cloud_on());
     with_fork(place_chat_decision(params, here), params, crate::fork_place::enabled())
+}
+
+/// The `labs.autoCloud` gate on `_acpmux/place_chat` (AutoCloud not ready for launch): with the
+/// flag off (`labs` false), Auto (`where` absent or `auto`) weighs no targets, so the chat stays
+/// here and the reply says there was nowhere else. A named place or `here` is the person's own
+/// pick and is kept.
+pub(super) fn auto_targets_gated(params: &Value, labs: bool) -> Value {
+    let auto = matches!(params.get("where").and_then(Value::as_str), None | Some("auto"));
+    let mut params = params.clone();
+    if auto
+        && !labs
+        && let Some(obj) = params.as_object_mut()
+    {
+        obj.remove("targets");
+    }
+    params
 }
 
 /// `reply` with fork placement's `fork` (`fork_place.rs`) when `cloud.autoCloud` is on: a chat

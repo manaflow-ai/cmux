@@ -6,15 +6,15 @@
 # Why: 2026-11-26 and -27 the nightly died for hours at "Build the web bundles (cmux-next)" on a duplicate
 # `layoutGeometry` import in VirtualTranscript.tsx: two pull requests each added the import, each was green
 # alone, and nothing built the merged tree's bundles before the nightly did. Seven lanes opened a fix.
-# Leo: "you guys can think of every possible way bundles can break and just run all that shit in parallel
-# or some shit on a couple cores".
+# Leo: "you guys can think of every possible way bundles can break and just run all that stuff in parallel
+# or some stuff on a couple cores".
 #
 # It is a build check of what ships, not a policy: it runs the nightly's own builders (every one
 # scripts/cmux-next/build-web-bundles.sh runs) into a scratch directory, and beside them the checks that
 # say a bundle will not build or will not load:
 #   bundle:agent-pane, bundle:pages, bundle:agent-activity, bundle:webviews-app   the four esbuild/Vite builds,
 #                       react-compiler plugin (a compile error fails the build) and CSS/asset resolution included
-#   inspector           the committed Chief memory inspector page equals a fresh build
+#   inspector           the Chief memory inspector page (build output, RFD 0048) builds from its sources
 #   typecheck           the type errors that redeclare a name in shipped code (scripts/ci/web_bundle_typecheck.py, from `vp check`);
 #                       the rest stays `bun run typecheck`'s
 #   lint-redeclare      oxlint no-redeclare on src/ (webviews/scripts/lint/bundle-breakers.json)
@@ -115,6 +115,10 @@ first_error() { # <log>: prints "file<TAB>line<TAB>message"
   # The message: the first line that is an error by form (Oxlint ` x rule`, esbuild `[ERROR]`, tsc/Babel/Vite `error`
   # and `has already been declared`), else the log's last line.
   msg="$(sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -E '^[[:space:]]*(x |[✘×] |error|Error|\[ERROR\]|.*\[ERROR\]|.*already been declared|.*error TS[0-9]+|.*TS[0-9]{4}:)' | head -n 1 | sed 's/^[[:space:]]*//' | cut -c1-300)"
+  # No error by form, and the host killed a tool: the message is the kill, never the log's last line. esbuild's
+  # service dumps its goroutines when a worker is killed, and its last line, a Go stack frame ("bundler.go:1630
+  # +0xd65"), read as the finding (2026-12-01, a lane VM under its memory cap).
+  if [ -z "$msg" ] && grep -qE '^[[:space:]]*Killed[[:space:]]*$|^fatal error: runtime: out of memory' "$log"; then msg="Killed"; fi
   [ -n "$msg" ] || msg="$(tail -n 1 "$log" | cut -c1-300)"
   printf '%s|%s|%s\n' "$file" "$line" "$msg"
 }
@@ -139,6 +143,14 @@ if ! prelude > "$OUT/logs/prelude.log" 2>&1 && ! prelude > "$OUT/logs/prelude.lo
   echo "::error file=${file},line=${line:-1},title=web bundle matrix (prelude)::$msg"
   exit 1
 fi
+
+# The prelude (or the caller, with --no-install) installed node_modules and wrote the page strings and protocol code.
+# The jobs run side by side on that one node_modules, so none may install it again: webviews_install
+# (scripts/cmux-next/lib/webviews-install.sh) forces `bun install --force` on a node_modules without its key, which
+# unlinks every package while it relinks them. The inspector and webviews-app jobs did that beside the pane build and
+# the type check, which then lost @babel's nested lru-cache ("new _lruCache" is not a constructor), happy-dom and
+# @milkdown/kit (fast gates runs 48438119883, 48447095653). build-web-bundles.sh tells its builders the same way.
+export CMUX_WEB_BUNDLES_PREPARED=1
 
 set -m # one process group per job, so the first red can stop the rest
 PIDS=(); RUNNING=(); NEXT=0; FAILED=""; TOTAL="${#JOB_NAMES[@]}"

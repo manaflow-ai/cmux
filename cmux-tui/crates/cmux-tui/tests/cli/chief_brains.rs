@@ -195,7 +195,7 @@ fn each_chief_gets_its_own_brain_that_the_daemon_starts_and_stops() {
                 "chief_title": "Chief", "acpmux_bin": acpmux},
     })
     .to_string();
-    let mut server = HeadlessServer::start_with_options(
+    let mut server = HeadlessServer::start_with_options_and_multiple_chiefs(
         "chief-brains",
         None,
         None,
@@ -344,7 +344,7 @@ fn each_chief_brain_is_titled_with_its_own_name() {
                 "mcp_command": "/opt/cmux-test/bin/cmux"},
     })
     .to_string();
-    let mut owned = HeadlessServer::start_with_options(
+    let mut owned = HeadlessServer::start_with_options_and_multiple_chiefs(
         "chief-brains-title",
         None,
         None,
@@ -413,7 +413,7 @@ fn a_chief_brain_finds_claude_on_the_persons_login_path() {
                 "path": login_path},
     })
     .to_string();
-    let mut owned = HeadlessServer::start_with_options(
+    let mut owned = HeadlessServer::start_with_options_and_multiple_chiefs(
         "chief-brains-path",
         None,
         None,
@@ -477,7 +477,7 @@ fn a_chief_brain_gets_the_accounts_home_like_the_default_chief() {
     })
     .to_string();
     let job_home_text = job_home.display().to_string();
-    let mut owned = HeadlessServer::start_with_options(
+    let mut owned = HeadlessServer::start_with_options_and_multiple_chiefs(
         "chief-brains-home",
         None,
         None,
@@ -523,7 +523,7 @@ fn a_daemon_with_agents_off_starts_no_brain_and_says_why() {
                 "chief_title": "Chief", "acpmux_bin": "/usr/bin/false"},
     })
     .to_string();
-    let mut owned = HeadlessServer::start_with_options(
+    let mut owned = HeadlessServer::start_with_options_and_multiple_chiefs(
         "chief-brains-deny",
         None,
         None,
@@ -637,7 +637,7 @@ fn chief_engine_and_stop_act_on_the_named_chief_only() {
                 "chief_title": "Chief", "acpmux_bin": "/usr/bin/false"},
     })
     .to_string();
-    let mut owned = HeadlessServer::start_with_options(
+    let mut owned = HeadlessServer::start_with_options_and_multiple_chiefs(
         "chief-brains-named",
         None,
         None,
@@ -788,7 +788,7 @@ fn a_chief_made_before_the_brain_supervisor_runs_reports_its_brain_started() {
                 "chief_title": "Chief", "acpmux_bin": "/usr/bin/false"},
     })
     .to_string();
-    let mut owned = HeadlessServer::start_with_options(
+    let mut owned = HeadlessServer::start_with_options_and_multiple_chiefs(
         "chief-brains-early",
         None,
         None,
@@ -860,7 +860,7 @@ fn a_chief_made_before_the_brain_supervisor_runs_reports_its_brain_started() {
 /// it, and an edit of another field changes no title.
 #[test]
 fn a_chief_rename_retitles_its_own_conversation_only() {
-    let server = HeadlessServer::start("chief-rename-title");
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-rename-title");
     let mut home = Conn::open(&server.socket);
     let scout = make_chief(&server, "Scout", "Researcher");
     let direct = dm(&mut home, "scout-dm", &scout, "Scout");
@@ -930,7 +930,7 @@ fn chief_engine_and_stop_cli_take_a_chief() {
                 "chief_title": "Chief", "acpmux_bin": "/usr/bin/false"},
     })
     .to_string();
-    let server = HeadlessServer::start_with_options(
+    let server = HeadlessServer::start_with_options_and_multiple_chiefs(
         "chief-brains-cli",
         None,
         None,
@@ -1007,7 +1007,7 @@ fn a_chiefs_engine_is_written_where_its_brain_reads_it() {
                 "chief_title": "Chief", "acpmux_bin": "/usr/bin/false"},
     })
     .to_string();
-    let mut owned = HeadlessServer::start_with_options(
+    let mut owned = HeadlessServer::start_with_options_and_multiple_chiefs(
         "chief-engine-mirror",
         None,
         None,

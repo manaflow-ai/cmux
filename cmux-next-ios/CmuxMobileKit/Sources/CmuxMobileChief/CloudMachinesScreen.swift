@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 
@@ -12,9 +13,6 @@ private let theme = CmuxMobileTheme.standard
 public struct CloudMachinesScreen: View {
     @State private var model: CloudMachinesModel
     @State private var creating = false
-    /// A failed load reads again on its own (Leo, 2026-11-22: "vacuous decisions like that should
-    /// be just done"): a spinner first, the failure with one quiet line past the quiet bound, no Try Again.
-    @State private var autoRetry = AutoRetry()
     /// Opens the Cloud chats through a paired Mac (the shell's Cloud Chats sheet); nil hides it.
     private let openChats: (() -> Void)?
 
@@ -34,37 +32,28 @@ public struct CloudMachinesScreen: View {
                         .accessibilityIdentifier("cloudMachines.new")
                 }
             }
-            .refreshable { await model.load(reportFailure: true) }
+            .cmuxRefreshable { await model.load() }
             .task { await model.load() }
-            .autoRetry(autoRetry, failing: loadFailed) { await model.load() }
             .sheet(isPresented: $creating) { NewCloudMachineSheet(model: model) }
             .modifier(CloudMachineAlerts(model: model, showsFailure: !model.showsDetail))
             .background(theme.colors.bgGrouped.color.ignoresSafeArea())
     }
 
-    /// The list failed to load for a signed-in account: a read to try again on its own.
-    private var loadFailed: Bool {
-        guard case .failed = model.phase else { return false }
-        return model.isSignedIn
-    }
-
     @ViewBuilder private var content: some View {
         switch model.phase {
-        case .failed(let message) where !loadFailed || autoRetry.isQuietLineShown:
+        case .loading:
+            CmuxSpinner(label: Text("Loading Cloud machines…"))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("cloudMachines.loading")
+        case .failed(let message):
             ContentUnavailableView {
                 Label("Couldn't load Cloud machines", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(message)
             } actions: {
-                AutoRetryQuietLine(autoRetry)
+                Button("Try Again") { Task { await model.load() } }.buttonStyle(.borderedProminent)
             }
             .accessibilityIdentifier("cloudMachines.failed")
-        case .loading, .failed:
-            // placeholder-ok: This personal Cloud list has never answered for this account.
-            CmuxSpinner(label: Text("Loading Cloud machines…"))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityIdentifier("cloudMachines.loading")
-                .placeholderBound("cloud.machines.loading", .milliseconds(2000))
         case .loaded:
             list
         }
@@ -94,9 +83,9 @@ public struct CloudMachinesScreen: View {
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             if machine.status == .running {
-                                Button("Pause", systemImage: "pause") { Task { await model.pause(machine) } }.tint(CmuxMobileTheme.standard.colors.needsYou.color).disabled(!model.canAct)
+                                Button("Pause", systemImage: "pause") { Task { await model.pause(machine) } }.tint(.orange).disabled(!model.canAct)
                             } else if machine.status == .paused {
-                                Button("Start", systemImage: "play") { Task { await model.start(machine) } }.tint(CmuxMobileTheme.standard.colors.success.color).disabled(!model.canAct)
+                                Button("Start", systemImage: "play") { Task { await model.start(machine) } }.tint(.green).disabled(!model.canAct)
                             }
                         }
                         .accessibilityIdentifier("cloudMachines.row.\(machine.id)")
@@ -264,6 +253,7 @@ struct NewCloudMachineSheet: View {
                 Section {
                     TextField("Name (optional)", text: $name)
                         .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                         .accessibilityIdentifier("cloudMachines.new.name")
                 }
                 Section {

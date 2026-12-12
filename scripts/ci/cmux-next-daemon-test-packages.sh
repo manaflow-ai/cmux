@@ -19,7 +19,7 @@
 # acpmux's ~300 included, and each window's run died "No space left on device"
 # on the pool: the feat-cmux-next channel stayed at 2b2b65097 (22:57Z).
 # Falls back to the members alone (all their test targets) when a match is in
-# a file it cannot place in one target, and to `--workspace` when a match is
+# a file it cannot place in one target (a tests/ file no target of its own names), and to `--workspace` when a match is
 # outside a member it can name.
 # Usage (from the repository root or cmux-tui/): scripts/ci/cmux-next-daemon-test-packages.sh [MEMBER_DIR]
 # MEMBER_DIR (a member's directory under cmux-tui/, e.g. crates/acpmux) prints that one member's package and
@@ -50,7 +50,7 @@ declared_test() {
       printf '%s\n' "$name"; return 0
     fi
     if [[ "$path" == tests/*/main.rs ]]; then gather="$name"; gathers=$((gathers + 1)); fi
-  done <<<"$entries"
+  done < <(printf '%s\n' "$entries")
   (( gathers == 1 )) && printf '%s\n' "$gather"
   return 0
 }
@@ -73,6 +73,20 @@ src_targets() {
     done
   fi
   if [[ -f "$dir/src/main.rs" || -d "$dir/src/bin" ]] || grep -q '^\[\[bin\]\]' "$dir/Cargo.toml"; then targets+=("--bins"); fi
+  return 0
+}
+# The test target that builds tests/... file REL as a `#[path = ".../REL-under-tests"]` module of one of its files, or
+# nothing. #77270 (acpmux tests: 368 -> 127 test binaries) dropped tests/harness_health.rs and pulls
+# tests/harness_health/*.rs into tests/stand_in_tests/harness_health.rs by #[path]; with no target to place them in,
+# acpmux and the whole gate fell back to every test target (cmux-next-acpmux, -tui-core, -tui and -idle-wakeups red on
+# feat-cmux-next, run 48235546958).
+path_target() {
+  local dir="$1" rel="$2" sub includer top
+  sub="${rel#tests/}"
+  includer="$(grep -rlE --include='*.rs' "#\[path *= *\"([^\"]*/)?${sub//./\\.}\"\]" "$dir/tests" 2>/dev/null | head -n 1 || true)"
+  [[ -n "$includer" ]] || return 0
+  top="${includer#"$dir"/tests/}"; top="${top%%/*}"; top="${top%.rs}"
+  if [[ -f "$dir/tests/$top.rs" || -f "$dir/tests/$top/main.rs" ]]; then printf '%s\n' "$top"; fi
   return 0
 }
 packages=()
@@ -116,7 +130,8 @@ while IFS= read -r file; do
       if [[ -f "$dir/tests/$test_name.rs" || -f "$dir/tests/$test_name/main.rs" ]]; then
         targets+=("--test" "$test_name")
       else
-        placed=0
+        test_name="$(path_target "$dir" "$rel")"
+        if [[ -n "$test_name" ]]; then targets+=("--test" "$test_name"); else placed=0; fi
       fi
       ;;
     *) placed=0 ;;

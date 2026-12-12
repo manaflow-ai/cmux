@@ -1,179 +1,181 @@
 #if os(iOS)
 import Foundation
-import CmuxMobileBrowserStream
 import Testing
 import WebKit
 @testable import CmuxMobileWorkspaces
 
-/// The phone side of Open on iPhone's sign-in hand-off (`site-data`, RFD 0089):
-/// the Mac's frame goes into the tab's web data store before the page loads.
-@MainActor
-struct SiteDataHandOffTests {
-    static let frame = Data("""
-    {"v":1,"site":"example.com","url":"https://app.example.com/","handed_at_ms":1800000000000,
-     "cookies":[
-       {"name":"sid","value":"abc","domain":".example.com","path":"/","expires_ms":1800086400000,
-        "secure":true,"http_only":true,"same_site":"lax"},
-       {"name":"theme","value":"dark","domain":"app.example.com","path":"/","secure":false,"http_only":false}
-     ],
-     "local_storage":[{"origin":"https://app.example.com","items":[["token","t1"]]}]}
-    """.utf8)
+/// The Mac's `site-data` frame as the phone reads it, and the bounds it checks again before it
+/// sets anything (hostd checks them first): the page's site only, each cookie with the Mac's own
+/// expiry, session cookies stay session cookies, HttpOnly / Secure / SameSite as the Mac had them,
+/// one frame of names and values, values never printed.
+@MainActor @Suite struct SiteDataHandOffTests {
+    typealias HandOff = SiteDataHandOff
+    typealias Cookie = SiteDataHandOff.Cookie
+
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    var nowMs: Int64 { Int64(now.timeIntervalSince1970 * 1000) }
+    let day: Int64 = 24 * 60 * 60 * 1000
 
     @Test func decodesTheMacsFrame() throws {
-        let handOff = try #require(SiteDataHandOff.decode(Self.frame))
-        #expect(handOff.site == "example.com")
-        let cookies = handOff.httpCookies
-        #expect(cookies.map(\.name) == ["sid", "theme"])
-        #expect(cookies[0].isSecure && cookies[0].isHTTPOnly)
-        #expect(cookies[0].expiresDate == Date(timeIntervalSince1970: 1_800_086_400))
-        #expect(cookies[1].isSessionOnly, "a session cookie stays one")
-        let script = try #require(handOff.storageScript)
-        #expect(script.contains("https://app.example.com") && script.contains("t1"))
+        let frame = Data("""
+        {"v":1,"site":"github.com","url":"https://github.com/x","handed_at_ms":1,
+         "cookies":[{"name":"user_session","value":"secret-value","domain":".github.com","path":"/",
+                     "expires_ms":1800000000000,"secure":true,"http_only":true,"same_site":"lax"},
+                    {"name":"pref","value":"1","domain":"github.com","path":"/","secure":false,"http_only":false}],
+         "local_storage":[{"origin":"https://github.com","items":[["k","v"]]}]}
+        """.utf8)
+        let handOff = try #require(HandOff.decode(frame))
+        #expect(handOff.site == "github.com")
+        #expect(handOff.cookies.count == 2)
+        #expect(handOff.cookies[0].httpOnly && handOff.cookies[0].secure && handOff.cookies[0].sameSite == "lax")
+        #expect(handOff.cookies[0].expiresMs == 1_800_000_000_000)
+        #expect(handOff.cookies[1].expiresMs == nil, "a session cookie")
+        #expect(handOff.localStorage == [HandOff.StorageArea(origin: "https://github.com", items: [["k", "v"]])])
     }
 
-    @Test func refusesAnUnknownVersion() {
-        #expect(SiteDataHandOff.decode(Data(#"{"v":2,"site":"a.com","cookies":[],"local_storage":[]}"#.utf8)) == nil)
-        #expect(SiteDataHandOff.decode(Data("not json".utf8)) == nil)
+    @Test func refusesAnotherVersionOrGarbage() {
+        #expect(HandOff.decode(Data(#"{"v":2,"site":"a.com","cookies":[]}"#.utf8)) == nil)
+        #expect(HandOff.decode(Data("not json".utf8)) == nil)
+        #expect(HandOff.decode(Data(count: HandOff.maxBytes * 2 + 1)) == nil, "far over the caps is not read")
     }
 
-    @Test func openOnIPhoneSetsTheCookiesBeforeTheLoad() async throws {
-        let tabs = NativeBrowserTabs(defaults: UserDefaults(suiteName: "site-data-\(UUID())")!)
-        var asked: [String] = []
-        tabs.macHandsSiteData = { $0 == "mac" }
-        tabs.siteData = { macID, tab, url in
-            asked.append("\(macID ?? "-") \(tab) \(url)")
-            return Self.frame
-        }
-        let handed = AsyncStream<Bool>.makeStream()
-        let model = tabs.open(tab: "s7", macID: "mac", at: URL(string: "https://app.example.com/")!) {
-            handed.continuation.yield($0)
-        }
-        var iterator = handed.stream.makeAsyncIterator()
-        #expect(await iterator.next() == true)
-        #expect(asked == ["mac s7 https://app.example.com/"])
-        let cookies = await model.webView.configuration.websiteDataStore.httpCookieStore.allCookies()
-        #expect(cookies.contains { $0.name == "sid" && $0.value == "abc" })
-        #expect(model.url == URL(string: "https://app.example.com/"))
+    @Test(arguments: [
+        ("github.com", "github.com", true), (".github.com", "github.com", true), ("api.github.com", "github.com", true),
+        ("GitHub.com", "github.com", true), ("notgithub.com", "github.com", false), ("github.com.evil.com", "github.com", false),
+        ("com", "github.com", false), ("", "github.com", false), ("github.com", "", false),
+    ])
+    func onlyTheSiteAndBelowIt(_ domain: String, _ site: String, _ on: Bool) {
+        #expect(HandOff.on(domain, site: site) == on, "\(domain) on \(site)")
     }
 
-    /// Each handoff owns a distinct cookie name and origin, even when tests share
-    /// the ordinary WebKit store. No network page load is needed to inspect these.
-    private func frame(for url: URL, marker: String, includesCookie: Bool = true) throws -> Data {
-        let host = try #require(url.host)
-        let origin = "\(url.scheme!)://\(host)" + (url.port.map { ":\($0)" } ?? "")
-        let cookies: [[String: Any]] = includesCookie ? [[
-            "name": marker, "value": "handed", "domain": host, "path": "/",
-            "secure": false, "http_only": false,
-        ]] : []
-        return try JSONSerialization.data(withJSONObject: [
-            "v": 1, "site": host, "cookies": cookies,
-            "local_storage": [["origin": origin, "items": [[marker, "stored"]]]],
+    @Test func nothingForAPageOffTheSite() throws {
+        let handOff = HandOff(site: "github.com", cookies: [Cookie(name: "s", value: "1", domain: "github.com")])
+        #expect(handOff.bounded(pageURL: try #require(URL(string: "https://evil.com/")), now: now) == nil)
+        #expect(handOff.bounded(pageURL: try #require(URL(string: "file:///Users/me/github.com")), now: now) == nil)
+        #expect(handOff.bounded(pageURL: try #require(URL(string: "https://gist.github.com/")), now: now) != nil)
+    }
+
+    @Test func keepsOnlyTheSitesCookies() throws {
+        let handOff = HandOff(site: "github.com", cookies: [
+            Cookie(name: "a", value: "1", domain: ".github.com"),
+            Cookie(name: "b", value: "2", domain: "api.github.com"),
+            Cookie(name: "c", value: "3", domain: "google.com"),
+            Cookie(name: "d", value: "4", domain: "notgithub.com"),
+            Cookie(name: "", value: "5", domain: "github.com"),
         ])
+        let page = try #require(URL(string: "https://github.com/"))
+        let bounded = try #require(handOff.bounded(pageURL: page, now: now))
+        #expect(bounded.cookies.map(\.name) == ["a", "b"])
     }
 
-    private func until(_ condition: () -> Bool) async {
-        for _ in 0..<2000 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    /// T45 (Aziz: "Everything should be allowed by default"): hostd hands each cookie with its own
+    /// expiry (cmux#75488), and the phone keeps it: no 24-hour cap of its own.
+    @Test func eachCookieKeepsTheMacsExpiryAndSessionCookiesStaySession() throws {
+        let handOff = HandOff(site: "example.com", cookies: [
+            Cookie(name: "month", value: "1", domain: "example.com", expiresMs: nowMs + 30 * day),
+            Cookie(name: "hour", value: "1", domain: "example.com", expiresMs: nowMs + day / 24),
+            Cookie(name: "session", value: "1", domain: "example.com"),
+            Cookie(name: "expired", value: "1", domain: "example.com", expiresMs: nowMs - 1),
+        ])
+        let page = try #require(URL(string: "https://example.com/"))
+        let bounded = try #require(handOff.bounded(pageURL: page, now: now))
+        let byName = Dictionary(uniqueKeysWithValues: bounded.cookies.map { ($0.name, $0) })
+        #expect(byName["month"]?.expiresMs == nowMs + 30 * day, "the Mac's 30 days, not cut to a day")
+        #expect(byName["hour"]?.expiresMs == nowMs + day / 24, "a shorter life is kept")
+        #expect(byName.keys.contains("session") && byName["session"]?.expiresMs == nil, "a session cookie stays one")
+        #expect(byName["expired"] == nil)
     }
 
-    @Test(arguments: [false, true])
-    func handoffFollowsTheDestinationStoreWhenCrossingOrdinaryAndPrivateViews(privateFirst: Bool) async throws {
-        let marker = "handoff-\(UUID().uuidString.lowercased())" // URL lowercases the host
-        let tabs = NativeBrowserTabs(defaults: UserDefaults(suiteName: marker)!)
-        let forwarder = LocalhostForwarder(openHost: { _, _, _ in
-            DevServerChannel(page: "<title>Handoff destination</title>")
-        })
-        tabs.forwarder = forwarder
-        tabs.macForwardsPrivateHost = { _ in true }
-        defer { forwarder.retain(proxies: []) }
-        let privateURL = try #require(URL(string: "http://\(marker).local:8080/page"))
-        let ordinaryURL = try #require(URL(string: "https://\(marker).example.test/page"))
-        let model = tabs.open(tab: "handoff", macID: "mac", at: nil)
-        let ordinary = model.webView
-        if privateFirst {
-            tabs.open(tab: "handoff", macID: "mac", at: privateURL)
-            await until { model.webView !== ordinary }
-            try #require(model.webView !== ordinary)
-        }
-        let previous = model.webView
-        let destinationURL = privateFirst ? ordinaryURL : privateURL
-        let payload = try frame(for: destinationURL, marker: marker)
-        tabs.macHandsSiteData = { _ in true }
-        tabs.siteData = { _, _, _ in payload }
-        var results: [Bool] = []
-        let reopened = tabs.open(tab: "handoff", macID: "mac", at: destinationURL) { results.append($0) }
-        #expect(reopened === model)
-        await until { !results.isEmpty }
-        #expect(results == [true])
-        let destination = model.webView
-        #expect(destination !== previous)
-        #expect((destination === ordinary) == privateFirst)
-        #expect(destination.configuration.websiteDataStore !== previous.configuration.websiteDataStore)
-        let destinationCookies = await destination.configuration.websiteDataStore.httpCookieStore.allCookies()
-        let previousCookies = await previous.configuration.websiteDataStore.httpCookieStore.allCookies()
-        #expect(destinationCookies.contains { $0.name == marker && $0.value == "handed" })
-        #expect(!previousCookies.contains { $0.name == marker }, "handoff must not write into the page being left")
-        #expect(destination.configuration.userContentController.userScripts.contains { $0.source.contains(marker) })
-        #expect(!previous.configuration.userContentController.userScripts.contains { $0.source.contains(marker) })
-        #expect(model.url == destinationURL)
-        // Remove only this test's cookie from the shared or isolated store.
-        for view in [destination, previous] {
-            for cookie in await view.configuration.websiteDataStore.httpCookieStore.allCookies() where cookie.name == marker {
-                await view.configuration.websiteDataStore.httpCookieStore.delete(cookie)
-            }
-        }
-        _ = tabs.close(tab: "handoff", macID: "mac")
+    @Test func keepsOnlyTheSitesWebStorage() throws {
+        let handOff = HandOff(site: "example.com", cookies: [], localStorage: [
+            .init(origin: "https://example.com", items: [["theme", "dark"], ["bad"]]),
+            .init(origin: "https://app.example.com", items: [["k", "v"]]),
+            .init(origin: "https://other.com", items: [["k", "v"]]),
+            .init(origin: "file:///example.com", items: [["k", "v"]]),
+        ])
+        let page = try #require(URL(string: "https://example.com/"))
+        let bounded = try #require(handOff.bounded(pageURL: page, now: now))
+        #expect(bounded.localStorage.map(\.origin) == ["https://example.com", "https://app.example.com"])
+        #expect(bounded.localStorage[0].items == [["theme", "dark"]], "only key-value pairs")
     }
 
-    @Test(arguments: ["navigation", "mirror", "mirror-reopen"])
-    func delayedSiteDataCannotReviveAnObsoleteOpenOnIPhone(action: String) async throws {
-        let marker = "stale-handoff-\(UUID().uuidString.lowercased())"
-        let tabs = NativeBrowserTabs(defaults: UserDefaults(suiteName: marker)!)
-        let obsolete = try #require(URL(string: "https://\(marker).example.test/obsolete"))
-        // No cookie-store await obscures the ordering under test: this valid
-        // handoff still installs a storage script and would report success.
-        let payload = try frame(for: obsolete, marker: marker, includesCookie: false)
-        var pending: CheckedContinuation<Data?, Never>?
-        var returned = false
-        var results: [Bool] = []
-        tabs.macHandsSiteData = { _ in true }
-        tabs.siteData = { _, _, _ in
-            let data = await withCheckedContinuation { pending = $0 }
-            returned = true
-            return data
-        }
-        let model = tabs.open(tab: "handoff", macID: "mac", at: obsolete) { results.append($0) }
-        await until { pending != nil }
-        let continuation = try #require(pending)
-        if action == "navigation" {
-            model.load(URL(string: "about:blank")!)
-        } else {
-            _ = tabs.close(tab: "handoff", macID: "mac")
-            if action == "mirror-reopen" {
-                tabs.macHandsSiteData = { _ in false }
-                tabs.open(tab: "handoff", macID: "mac", at: URL(string: "about:blank"))
-            }
-        }
-        let currentURL = model.url
-        let currentView = model.webView
-        continuation.resume(returning: payload)
-        await until { returned }
-        for _ in 0..<20 { await Task.yield() }
-        #expect(returned)
-        #expect(results.isEmpty, "an obsolete handoff cannot report success or failure for the new page")
-        #expect(model.url == currentURL)
-        #expect(model.webView === currentView)
-        #expect(!currentView.configuration.userContentController.userScripts.contains { $0.source.contains(marker) })
-        #expect(currentView.backForwardList.currentItem?.url != obsolete)
-        _ = tabs.close(tab: "handoff", macID: "mac")
+    /// T45: hostd keeps one limit, the frame (2 MiB of names and values), and dropped its counts
+    /// (cmux#75488). The phone keeps the same: any number of cookies and storage items within it.
+    @Test func anyNumberOfCookiesAndItemsWithinTheFrame() throws {
+        let page = try #require(URL(string: "https://example.com/"))
+        let many = (0..<1_000).map { Cookie(name: "c\($0)", value: "1", domain: "example.com") }
+        #expect(HandOff(site: "example.com", cookies: many).bounded(pageURL: page, now: now)?.cookies.count == 1_000)
+        let items = (0..<5_000).map { ["k\($0)", "v"] }
+        let storage = HandOff(site: "example.com", cookies: [], localStorage: [.init(origin: "https://example.com", items: items)])
+        #expect(storage.bounded(pageURL: page, now: now)?.localStorage.first?.items.count == 5_000)
     }
 
-    @Test func aMacThatHandsNothingOpensAsBefore() {
-        let tabs = NativeBrowserTabs(defaults: UserDefaults(suiteName: "site-data-\(UUID())")!)
-        var asked = false
-        tabs.siteData = { _, _, _ in asked = true; return nil }
-        let model = tabs.open(tab: "s7", macID: "mac", at: URL(string: "https://app.example.com/")!)
-        #expect(!asked, "the Mac does not list site-data-handoff-v1")
-        #expect(model.url == URL(string: "https://app.example.com/"))
+    @Test func overTheFrameOrEmptyIsNothing() throws {
+        let page = try #require(URL(string: "https://example.com/"))
+        let big = Cookie(name: "big", value: String(repeating: "x", count: HandOff.maxBytes + 1), domain: "example.com")
+        #expect(HandOff(site: "example.com", cookies: [big]).bounded(pageURL: page, now: now) == nil)
+        let half = String(repeating: "x", count: HandOff.maxBytes / 2)
+        #expect(HandOff(site: "example.com", cookies: [Cookie(name: "a", value: half, domain: "example.com")],
+                        localStorage: [.init(origin: "https://example.com", items: [["k", half]])])
+            .bounded(pageURL: page, now: now) == nil, "cookies and storage share the frame")
+        #expect(HandOff(site: "example.com", cookies: [Cookie(name: "c", value: "1", domain: "other.com")])
+            .bounded(pageURL: page, now: now) == nil, "nothing left")
+    }
+
+    @Test func webKitGetsTheMacsFlags() throws {
+        let handOff = HandOff(site: "example.com", cookies: [
+            Cookie(name: "strict", value: "1", domain: "example.com", expiresMs: nowMs + day, secure: true, httpOnly: true, sameSite: "strict"),
+            Cookie(name: "lax", value: "1", domain: "example.com", path: "/app", sameSite: "Lax"),
+            Cookie(name: "none", value: "1", domain: "example.com", secure: true, sameSite: "none"),
+        ])
+        let cookies = Dictionary(uniqueKeysWithValues: handOff.httpCookies.map { ($0.name, $0) })
+        let strict = try #require(cookies["strict"])
+        #expect(strict.isSecure && strict.isHTTPOnly && strict.sameSitePolicy == .sameSiteStrict)
+        #expect(strict.expiresDate == Date(timeIntervalSince1970: Double(nowMs + day) / 1000))
+        let lax = try #require(cookies["lax"])
+        #expect(!lax.isSecure && !lax.isHTTPOnly && lax.sameSitePolicy == .sameSiteLax && lax.path == "/app")
+        #expect(lax.isSessionOnly, "no expiry: a session cookie")
+        #expect(try #require(cookies["none"]).sameSitePolicy == nil)
+    }
+
+    @Test func neverPrintsAValue() throws {
+        let handOff = HandOff(site: "example.com", cookies: [Cookie(name: "session", value: "secret-value", domain: "example.com")],
+                              localStorage: [.init(origin: "https://example.com", items: [["token", "secret-token"]])])
+        var dumped = ""
+        dump(handOff, to: &dumped)
+        for text in [String(describing: handOff), String(reflecting: handOff), "\(handOff.cookies)",
+                     String(describing: handOff.localStorage), dumped] {
+            #expect(!text.contains("secret-value") && !text.contains("secret-token") && !text.contains("session="), "\(text)")
+        }
+    }
+
+    @Test func theStorageScriptFillsOnlyMissingKeysOncePerTab() throws {
+        let handOff = HandOff(site: "example.com", cookies: [],
+                              localStorage: [.init(origin: "https://example.com", items: [["theme", "dark"]])])
+        let script = try #require(handOff.storageScript)
+        #expect(script.contains(#""https://example.com":[["theme","dark"]]"#))
+        #expect(script.contains("localStorage.getItem(k) === null"))
+        #expect(script.contains("sessionStorage.getItem(\"__cmuxSiteData\")"))
+        #expect(HandOff(site: "example.com", cookies: []).storageScript == nil)
+    }
+
+    @Test func setsTheCookiesInTheWebViewsStore() async throws {
+        let store = WKWebsiteDataStore.nonPersistent()
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = store
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let handOff = HandOff(site: "example.com", cookies: [
+            Cookie(name: "session", value: "v", domain: "example.com", expiresMs: nowMs + day, secure: true, httpOnly: true, sameSite: "lax"),
+        ], localStorage: [.init(origin: "https://example.com", items: [["k", "v"]])])
+        await handOff.apply(to: webView)
+        let cookies = await store.httpCookieStore.allCookies()
+        #expect(cookies.map(\.name) == ["session"])
+        #expect(cookies.first?.isHTTPOnly == true)
+        #expect(webView.configuration.userContentController.userScripts.count == 1)
+
+        let other = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        await handOff.apply(to: other, isCurrent: { false })
+        #expect(other.configuration.userContentController.userScripts.isEmpty, "a load that moved on sets nothing")
     }
 }
 #endif

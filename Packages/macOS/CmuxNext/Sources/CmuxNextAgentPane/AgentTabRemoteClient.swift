@@ -78,8 +78,8 @@ public nonisolated struct AgentTabRemoteClient: AgentSessionRemoteClient {
 
     public func view(_ visible: Bool) async throws { _ = try await mapped { try await client.view(visible); return Data() } }
 
-    public func view(_ visible: Bool, attending: Bool?, seenSeq: UInt64?) async throws {
-        _ = try await mapped { try await client.view(visible, attending: attending, seenSeq: seenSeq); return Data() }
+    public func view(_ visible: Bool, attending: Bool?, seenSeq: UInt64?) async throws -> Data {
+        try await mapped { try await client.view(visible, attending: attending, seenSeq: seenSeq) }
     }
 
     public func setModel(_ modelId: String) async throws -> Data { try await mapped { try await client.setModel(modelId) } }
@@ -163,11 +163,22 @@ public nonisolated struct AgentTabRemoteClient: AgentSessionRemoteClient {
     }
 
     /// The daemon's refusal as the pane's error (its `agent_session.*` code reaches the page).
+    /// Transient link-down and timeout errors map to `native.not_connected` / `native.timed_out` so
+    /// the page keeps its drawn kept/saved tail instead of treating a paused machine as unsupported.
     public func mapped(_ work: () async throws -> Data) async throws -> Data {
         do {
             return try await work()
         } catch let error as AgentSessionAttachError {
             throw AgentSessionRemoteError(code: error.code, message: error.message)
+        } catch let error as DaemonError {
+            switch error {
+            case .notConnected, .connectionClosed, .daemonShutdown, .connectFailed:
+                throw AgentSessionRemoteError(code: "native.not_connected", message: error.description)
+            case .timedOut:
+                throw AgentSessionRemoteError(code: "native.timed_out", message: error.description)
+            default:
+                throw error
+            }
         }
     }
 }

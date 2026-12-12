@@ -156,6 +156,10 @@ public final class MessagesLabHomeView: NSView {
 
     // MARK: Host API
 
+    /// cmux: a person's drag of this pane's divider or edge began (true) or ended and landed (false): the transcript
+    /// follows it as it follows its window's live resize.
+    public func followPaneResize(_ active: Bool) { controller.host.followPaneResize(active) }
+
     /// The host's notice, the transcript's system row under the newest message (nil: none).
     public var notice: String? {
         get { projection.notice }
@@ -606,6 +610,33 @@ public final class MessagesLabHomeView: NSView {
         let now = window.firstResponder
         guard now == nil || now === window || (openKeyboardFrom != nil && now === openKeyboardFrom) else { return }
         window.makeFirstResponder(field)
+    }
+
+    /// cmux: hides the conversation's rows while the host shows its own messages in their place (Meet Chief); the
+    /// field stays. Showing them again brings the conversation back as it was.
+    public var rowsHidden = false {
+        didSet { if rowsHidden != oldValue { applyRowsHidden() } }
+    }
+
+    /// The rows draw in the transcript layer behind the scroll view (``HostView/install(_:)``), and hosted rows and
+    /// the text selection in its page followers: all hide, and the scroll view stops taking the wheel.
+    private func applyRowsHidden() {
+        controller.host.scrollView.isHidden = rowsHidden
+        guard let demo = controller.demo else {
+            controller.onInstalled.append { [weak self] _ in self?.applyRowsHidden() }
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in [demo.collection.layer] + demo.pageFollowers { layer.isHidden = rowsHidden }
+        CATransaction.commit()
+    }
+
+    /// cmux: a typed message the host answers itself (Meet Chief's steps) instead of sending; true takes it and
+    /// clears the field.
+    public var onTakeSend: ((String) -> Bool)? {
+        get { projection.onTakeSend }
+        set { projection.onTakeSend = newValue }
     }
 
     /// Puts text in the field (first-run suggestions).

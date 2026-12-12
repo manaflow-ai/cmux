@@ -213,7 +213,7 @@ struct AgentPaneComputerUseStateTests {
     /// fails here until someone classifies it: person-only (``AgentPaneOmnibar/Action/personOnly``) or page-safe below.
     @Test func everyComputerUseAndRemoteControlActionIsClassifiedForPages() {
         // Reviewed: these neither grant, turn control on, restart a helper, edit approvals nor drive a session.
-        let pageSafe: Set<String> = ["remote.showStatus", "remote.setQuality", "remote.stopScreenSession", "machine.viewScreen",
+        let pageSafe: Set<String> = ["remote.showStatus", "remote.setQuality", "machine.viewScreen",
                                      "macScreen.stopSharingThisMac"]
         let groups = ["CmuxRemoteActionCatalog", "ComputerUseApprovalActionCatalog"]
         let ids = groups.flatMap { ActionCatalog.descriptors(inGroup: $0) }.map(\.id.rawValue)

@@ -6,7 +6,7 @@ import CmuxNextDesign
 /// (`WorkspaceRowContent.drawnRollUp`). Only two states draw, each a dot in its color and a count, in a
 /// fixed order: waiting on you, failed. How many it hides, what runs and what finished unread draw nothing:
 /// Leo 2026-11-23, on a row reading "⚠ [1] [•1]": "this is weird and bad and unncessary"; 05:09Z: "state can
-/// fucking only be relevant when you may need to investigate/take action." The row's own unread dot stays the
+/// only be relevant when you may need to investigate/take action." The row's own unread dot stays the
 /// one unread mark. Hidden when nothing actionable is under the row; VoiceOver still names every count
 /// (`Strings.rollUp`).
 final class SidebarTreeRollUpView: NSView {

@@ -64,8 +64,6 @@ public final class CloudAuth {
     /// Who is signed in and in which team, nil signed out: a change means the account's data (its
     /// machines, its team's lists) belongs to someone else now. Observable (both halves are).
     public var accountKey: String? { isSignedIn ? "\(user?.id ?? "")|\(teamID ?? "")" : nil }
-    /// The account and team a sandboxed Run is sent under now (``CloudDaemon/runningAs(_:)``), nil signed out.
-    public var runAccount: CloudDaemon.RunAccount? { isSignedIn ? user.map { .init(user: $0.id, team: teamID) } : nil }
 
     /// How a launch signs in from the credentials it was given (Rust's `LaunchSignIn`, cmux-cloud-config `auth`).
     struct LaunchSignIn: Equatable, Codable {
@@ -106,7 +104,18 @@ public final class CloudAuth {
     /// What the launch's sign-in does (Rust's `LaunchLogin`).
     struct LaunchLogin: Decodable {
         struct Credentials: Decodable { var email: String, password: String }
+        /// The explicit file's session when it has no password (Rust's `LaunchSession`), adopted into the launch's
+        /// own token store when it is empty (``launchSessionStore(_:session:)``); never logged.
+        struct Session: Decodable, Sendable {
+            var accessToken: String?
+            var refreshToken: String
+            init(accessToken: String?, refreshToken: String) {
+                self.accessToken = accessToken
+                self.refreshToken = refreshToken
+            }
+        }
         var credentials: Credentials?
+        var session: Session?
         var replaceSession: Bool
         var allowsEnvironmentAutoLogin: Bool
         var refusalLog: String?
@@ -137,8 +146,8 @@ public final class CloudAuth {
         }
         let login = CloudStartCore().call("cloud_auth_launch_login", Request(signIn: signIn, reads: reads), as: LaunchLogin.self)
         if let reads, let explicit = reads.environment["CMUX_AUTH_CREDENTIALS_FILE"], !explicit.isEmpty,
-           reads.files[explicit] != nil, login?.credentials == nil, login?.refusalLog == nil {
-            fileLog.notice("credentials file sign-in off: no CMUX_DOGFOOD_STACK_ or CMUX_UITEST_STACK_ email and password pair in it")
+           reads.files[explicit] != nil, login?.credentials == nil, login?.session == nil, login?.refusalLog == nil {
+            fileLog.notice("credentials file sign-in off: no CMUX_DOGFOOD_STACK_ or CMUX_UITEST_STACK_ email and password pair, nor a CMUX_UITEST_STACK_REFRESH_TOKEN, in it")
         }
         return login
     }
@@ -198,6 +207,7 @@ public final class CloudAuth {
         let launch = useCaptureFixture ? (signIn: LaunchSignIn.noSignIn, paths: [String]())
             : Self.launchSignIn(configuration: configuration, environment: environment)
         let signIn = launch.signIn
+        let login = signIn.autoLogin ? Self.launchLogin(signIn, paths: launch.paths, environment: environment) : nil
         let tokenStore: any StackAuthTokenStoreProtocol
         let client: any AuthClient
         let authDefaults: any CMUXAuthKeyValueStore
@@ -209,8 +219,10 @@ public final class CloudAuth {
             // A capture must not inherit or persist this machine's auth state.
             authDefaults = CaptureFixtureKeyValueStore()
         } else {
-            let productionStore = Self.tokenStore(configuration: configuration, consentSession: consentSession,
-                                                  autoLogin: signIn.autoLogin, memoryOnly: signIn.memoryOnly)
+            let productionStore = Self.launchSessionStore(
+                Self.tokenStore(configuration: configuration, consentSession: consentSession,
+                                autoLogin: signIn.autoLogin, memoryOnly: signIn.memoryOnly),
+                session: login?.session)
             let fencedStore = CaptureFencedTokenStore(base: productionStore)
             captureTokenStore = fencedStore
             tokenStore = fencedStore
@@ -218,8 +230,10 @@ public final class CloudAuth {
             client = Self.stackClient(configuration: configuration, tokenStore: fencedStore)
         }
         #else
-        let productionStore = Self.tokenStore(configuration: configuration, consentSession: consentSession,
-                                              autoLogin: signIn.autoLogin, memoryOnly: signIn.memoryOnly)
+        let productionStore = Self.launchSessionStore(
+            Self.tokenStore(configuration: configuration, consentSession: consentSession,
+                            autoLogin: signIn.autoLogin, memoryOnly: signIn.memoryOnly),
+            session: login?.session)
         let fencedStore = CaptureFencedTokenStore(base: productionStore)
         captureTokenStore = fencedStore
         tokenStore = fencedStore
@@ -240,7 +254,6 @@ public final class CloudAuth {
         // The variables are read from the process environment, so pass them per launch with
         // `open --env`; an exported one would replace a production session signed in by browser.
         var launchEnvironment = environment
-        let login = signIn.autoLogin ? Self.launchLogin(signIn, paths: launch.paths, environment: environment) : nil
         if let refusal = login?.refusalLog {
             Logger(subsystem: "com.cmuxterm.app.next", category: "auth").notice("\(refusal, privacy: .public)")
         }
@@ -260,7 +273,15 @@ public final class CloudAuth {
                                       includesDevAuth: signIn.devAuth, replaceStoredSessionWithAutoLogin: login?.replaceSession ?? false,
                                       // A signed build signs in only from the file's resolved credentials, never raw launch keys.
                                       allowsEnvironmentAutoLogin: login?.allowsEnvironmentAutoLogin ?? signIn.devAuth),
-            isOnline: { !useCaptureFixture }
+            isOnline: { !useCaptureFixture },
+            // Every local sign-out leaves a line in this build's own folder (`sign-outs.jsonl`), with the build and
+            // its token store names, so a sign-out after an update can be traced past the os_log's retention.
+            signOutRecorder: (useCaptureFixture || signIn.memoryOnly) ? nil
+                : AuthSignOutLog(directory: configuration.credentialsDirectory, context: [
+                    "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-",
+                    "keychainService": configuration.keychainService,
+                    "sharedAccessGroup": configuration.sharedSession?.accessGroup ?? "-",
+                ]).append
         )
         activeTeam = ActiveTeam(source: coordinator)
         callbackRouter = AuthCallbackRouter(extraAllowedScheme: configuration.callbackScheme)
@@ -288,8 +309,29 @@ public final class CloudAuth {
             callbackRouter: callbackRouter,
             makeSignInURL: { configuration.signInURL(callbackState: $0) },
             callbackScheme: { configuration.callbackScheme },
-            openExternalURL: openExternalURL
+            openExternalURL: openExternalURL,
+            // The hosted page answers a PKCE challenge with a one-time code, redeemed over
+            // HTTPS at the same origin; no token ever rides in the callback URL.
+            // A capture fixture contacts no service, so it asks the origin nothing.
+            codeRedeemer: useCaptureFixture ? nil
+                : NativeSignInCodeRedeemer(authWebOrigin: configuration.authWebOrigin,
+                                           scheme: configuration.callbackScheme),
+            // An origin that once offered the code keeps it on every later launch.
+            codeExchangeMemory: HostBrowserCodeExchangeMemory(
+                keyValueStore: authDefaults,
+                key: configuration.authDefaultsKey("cmux.auth.codeExchangeOrigins")
+            )
         )
+    }
+
+    /// `store`, adopting the explicit file's session when it holds none (Rust's `LaunchSession` decides): the
+    /// coordinator then restores it like a stored session, with no password sign-in. It is this app's own, so a
+    /// sign-out revokes it.
+    nonisolated static func launchSessionStore(_ store: any StackAuthTokenStoreProtocol,
+                                               session: LaunchLogin.Session?) -> any StackAuthTokenStoreProtocol {
+        guard let pair = session.flatMap({ ImportedTokenPair(accessToken: $0.accessToken, refreshToken: $0.refreshToken) })
+        else { return store }
+        return ImportingTokenStore(primary: store, sources: [{ pair }], sharesSessions: false)
     }
 
     /// This build's own Keychain store with its file fallback; an empty legacy default adopts, once, a session

@@ -44,6 +44,33 @@ struct ReplyQuote: Hashable {
     /// The quoted message's own reply count: Messages labels the quote
     /// "N Replies" once it has one ("1 Reply").
     var replyCount: Int = 0
+
+    /// The one line the quote draws: the message's words with every line break and run of
+    /// spaces as one space, so the line is what the balloon is fitted to. Drawn and measured
+    /// from the same string: a message of several lines was measured whole (as wide as its
+    /// longest wrapped line, usually the widest balloon) while the label drew its first line
+    /// alone, which left the balloon mostly empty beside a short first line.
+    var line: String { Self.line(of: text) }
+
+    /// Far more than one line holds: the rest is never drawn.
+    private static let lineLimit = 400
+
+    static func line(of text: String) -> String {
+        var line = ""
+        var gap = false
+        for character in text.prefix(lineLimit) {
+            if character.isWhitespace {
+                gap = !line.isEmpty
+                continue
+            }
+            if gap {
+                line.append(" ")
+                gap = false
+            }
+            line.append(character)
+        }
+        return line.isEmpty ? text : line
+    }
 }
 
 enum MessageFooter: Hashable {
@@ -219,7 +246,7 @@ enum ConversationRowBuilder {
         rows.reserveCapacity(store.messages.count * 2 + 3)
         appendLeadingRows(store: store, hidesLoadingRow: hidesLoadingRow, into: &rows)
         let messages = store.messages
-        let context = Context(store: store, info: info, isGroup: info.kind == .group, meID: store.meID, typingIDs: store.typingParticipantIDs, translations: store.translations)
+        let context = Context(store: store, info: info, isGroup: info.kind == .group, meID: store.meID, typingIDs: store.transcriptTypingParticipantIDs, translations: store.translations)
         let plan = ConversationRunPlan(messages: messages, meID: context.meID, typingParticipantIDs: context.typingIDs, threadBlocks: true)
         var typingPlaced = context.typingIDs.isEmpty
         for (index, original) in messages.enumerated() {
@@ -271,7 +298,7 @@ enum ConversationRowBuilder {
         var rows: [ConversationRow] = []
         rows.reserveCapacity((boundary + 1) * 2 + 1 + previous.count - keepFrom)
         appendLeadingRows(store: store, hidesLoadingRow: false, into: &rows)
-        let context = Context(store: store, info: info, isGroup: info.kind == .group, meID: store.meID, typingIDs: store.typingParticipantIDs, translations: store.translations)
+        let context = Context(store: store, info: info, isGroup: info.kind == .group, meID: store.meID, typingIDs: store.transcriptTypingParticipantIDs, translations: store.translations)
         let plan = ConversationRunPlan(messages: messages, meID: context.meID, typingParticipantIDs: context.typingIDs, limit: boundary + 1, threadBlocks: true)
         var typingPlaced = true
         for index in 0...boundary {
@@ -356,7 +383,7 @@ enum ConversationRowBuilder {
         for id in ["typing", "unavailability"] {
             if let row = index(id), row < cut { return nil }
         }
-        let context = Context(store: store, info: info, isGroup: info.kind == .group, meID: store.meID, typingIDs: store.typingParticipantIDs, translations: store.translations)
+        let context = Context(store: store, info: info, isGroup: info.kind == .group, meID: store.meID, typingIDs: store.transcriptTypingParticipantIDs, translations: store.translations)
         let plan = ConversationRunPlan(messages: messages, meID: context.meID, typingParticipantIDs: context.typingIDs, range: start..<messages.count, threadBlocks: true)
         memo?.beginPass(info: info, meID: context.meID, messageCount: messages.count)
         var rows = Array(previous[..<cut])
@@ -442,7 +469,7 @@ enum ConversationRowBuilder {
         let presentation = context.translations.presentation(for: original)
         let inputs = ConversationRowMemo.Inputs(
             message: original, entry: entry, translation: presentation?.text, caption: presentation?.caption,
-            quoted: original.replyToID.flatMap { ConversationRunPlan.threadRoot(of: $0, message: context.store.message(id:)) }
+            quoted: original.replyToID.flatMap { ConversationRunPlan.threadRoot(of: $0, message: context.store.quoted(id:)) }
         )
         if let cached = memo.entries[original.rowID], cached.inputs == inputs {
             rows.append(contentsOf: cached.rows)
@@ -500,17 +527,15 @@ enum ConversationRowBuilder {
         let nextBreaksGroup = entry.isLastInRun
         let isOutgoing = message.senderID == meID
         let sender = info.participant(message.senderID)
-        var footer = footer(for: entry.status, isGroup: isGroup)
-        // A sending attachment says how far its upload got under its bubble.
-        if isOutgoing, message.delivery == .sending, let progress = message.uploadProgress {
-            footer = uploadingFooter(progress)
-        }
+        let footer = footer(for: entry.status, isGroup: isGroup)
         // Only a block's first reply quotes the thread's root (Messages): a
         // reply right under the message it answers, or one joining the block
         // above it, shows none.
-        let root = entry.replyThread == nil ? nil : message.replyToID.flatMap { ConversationRunPlan.threadRoot(of: $0, message: store.message(id:)) }
+        let root = entry.replyThread == nil ? nil : message.replyToID.flatMap { ConversationRunPlan.threadRoot(of: $0, message: store.quoted(id:)) }
         let quote: ReplyQuote? = entry.replyThread?.showsQuote != true ? nil : root.map {
-            ReplyQuote(text: $0.quoteText.isEmpty ? ($0.audioAttachment != nil ? AudioMessageStrings.audioMessage : String(localized: "conversation.quote.photo", defaultValue: "Photo", bundle: .module)) : $0.quoteText, isOutgoing: $0.senderID == meID, hasImage: !$0.attachments.isEmpty, replyCount: $0.replyCount)
+            ReplyQuote(text: $0.quoteText.isEmpty ? ($0.audioAttachment != nil ? AudioMessageStrings.audioMessage
+                        : $0.attachments.first?.kind == .video ? ConversationVideoStrings.videoQuote
+                        : String(localized: "conversation.quote.photo", defaultValue: "Photo", bundle: .module)) : $0.quoteText, isOutgoing: $0.senderID == meID, hasImage: !$0.attachments.isEmpty, replyCount: $0.replyCount)
         }
         rows.append(.message(PollRowModel.attach(to: MessageRowModel(
             rowID: message.rowID,
@@ -578,18 +603,14 @@ enum ConversationRowBuilder {
         info.participant(participantID)?.name.split(separator: " ").first.map(String.init) ?? ""
     }
 
-    /// "Uploading 42%" under a sending message whose attachments are uploading.
-    static func uploadingFooter(_ progress: Double) -> MessageFooter {
-        let percent = progress.formatted(.percent.precision(.fractionLength(0)))
-        return .status(String(format: String(localized: "conversation.status.uploading", defaultValue: "Uploading %@", bundle: .module), percent))
-    }
-
     static func footer(for status: ConversationRunPlan.Status, isGroup: Bool) -> MessageFooter {
         switch status {
         case .none:
             return .none
         case .notDelivered:
             return .notDelivered
+        case let .waiting(text):
+            return .status(text)
         case .delivered:
             return .status(String(localized: "conversation.status.delivered", defaultValue: "Delivered", bundle: .module))
         case .deliveredQuietly:

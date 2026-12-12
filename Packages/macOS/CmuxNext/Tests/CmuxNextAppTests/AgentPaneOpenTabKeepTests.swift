@@ -51,4 +51,16 @@ struct AgentPaneOpenTabKeepTests {
         #expect(opened.map(\.beside) == [false, true, true, false])
         #expect(opened.map(\.navigatesInPlace) == [true, false, false, false])
     }
+
+    /// A pick on a New Tab page beside a lone chat docks the chat, so the pick's pane is the column on the chat's right.
+    /// A navigation docks nothing (Lucas 2026-12-05: "it opens as a split to my 1st tab"): the address loads in the
+    /// page's tab. Option-Return asked for a new tab, so it keeps the rule of a pick, as a terminal does.
+    @Test func aNavigationDocksNoLoneChat() {
+        #expect(!AgentPaneOpenTab(kind: .browser, text: "example.com", picked: true).docksLoneChat)
+        #expect(!AgentPaneOpenTab(kind: .browser, text: "tides", search: true, picked: true).docksLoneChat)
+        #expect(AgentPaneOpenTab(kind: .browser, text: "example.com", picked: true, beside: true).docksLoneChat)
+        #expect(AgentPaneOpenTab(kind: .terminal, text: "ls").docksLoneChat)
+        #expect(!AgentPaneOpenTab(kind: .terminal, text: "", run: false, inPlace: true).docksLoneChat, "a create button")
+        #expect(!AgentPaneOpenTab(kind: .terminal, text: "claude login", keep: true).docksLoneChat, "a setup action")
+    }
 }

@@ -1,0 +1,662 @@
+name: cmux-next iPhone cmux TestFlight builder
+run-name: ${{ github.event_name == 'push' && 'cmux-next-ios cmux TestFlight builder branch moved' || format('cmux-next-ios cmux TestFlight {0}', inputs.sha) }}
+
+# Continuous TestFlight builds of cmux-next's iPhone app for the plain App Store Connect record "cmux"
+# (com.cmux.app, app 6783338052), built with the AppStore configuration: the bundle id, entitlements and
+# feature flags the App Store build ships. Aziz, 2026-12-05: "set up the `cmux` (plain, not INTERNAL) to now
+# receive cmux next builds in the same way that INTERNAL receives them. This will allow us to verify
+# everything works in the prod bundle id and entitlements etc."
+#
+# Same heads as cmux INTERNAL, however its build started (the trigger's plan, a person's or an agent's dispatch,
+# iPhone YOLO): every ios-internal-nightly.yml run starts this for its own sha and base as its first job
+# (`cmux-testflight`, scripts/ci/ios_internal_builder.py twin: INTERNAL's head rules on this workflow's runs),
+# never for App Review (`submittable`). Both run on the admin-only branch rc/cnx-ios-builder (the `release`
+# environment admits rc/**). Like INTERNAL, job for job: the same archive runs-on, which the fleet scheduler
+# places (its Linux job, the note, takes the overflow switch ahead of cmux-linux: INTERNAL's one difference), the archive
+# holds no secret, and the signer (INTERNAL's runs-on) signs with the App Store profiles ("cmux App Store CI",
+# the App Store lane's: asc_ensure_signing.py), validates, uploads, waits for processing, then hands the build
+# to the record's internal TestFlight group (vars.IOS_CMUX_TESTFLIGHT_GROUP, default "cmux-next continuous").
+# Internal testers only: nothing here adds an external group, asks for Beta App Review, attaches a build to an
+# App Store version or submits.
+#
+# Version and build number (scripts/ci/ios_cmux_testflight.py stamp): marketing version one patch above the
+# highest version anything else holds on the record (App Store versions, TestFlight trains of other lanes,
+# project.yml's AppStore and base MARKETING_VERSION): 1.2.1 above the retired app's train 1.2.0, so these
+# builds are the top of TestFlight and never in an App Store version's train; build number
+# <yyyymmddHHMMSS>.1, which the App Store lane's floor (all-digit builds only) never counts.
+#
+# Turn it off: repository variable IOS_CMUX_TESTFLIGHT=0 (INTERNAL's run then starts nothing).
+on:
+  # A push to rc/cnx-ios-builder (an admin fast-forward) only registers this dispatch-only workflow with
+  # GitHub, which refuses to dispatch a workflow it has never seen run; every job below skips on push.
+  push:
+    branches: [rc/cnx-ios-builder]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: feat-cmux-next commit (40 hex) to build
+        required: true
+        type: string
+      base:
+        description: the previous build's commit; "What to Test" lists base..sha
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+# One build runs, at most one waits, and a newer dispatch replaces the waiting one.
+concurrency:
+  group: cmux-mobile-cmux-testflight
+  cancel-in-progress: false
+
+# Every job loads the API call log (tests/test_ci_api_call_log_bootstrap.py); the value is ci.yml's.
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: ios-cmux-testflight
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
+  # Marketing version and build number, decided where the App Store Connect key may be (read only: the
+  # record's App Store versions and newest builds), before the archive, which holds no secret.
+  stamp:
+    name: Version and build number (App Store Connect, read only)
+    if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: read
+    outputs:
+      marketing: ${{ steps.stamp.outputs.marketing }}
+      build_number: ${{ steps.stamp.outputs.build_number }}
+    needs: ci-infra-overlay
+    steps:
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out the builder branch's scripts (host git mirror)
+        id: mirror-scripts
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          sparse: |
+            scripts/ci
+      - name: Checkout the builder branch (trusted script)
+        if: steps.mirror-scripts.outputs.served != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+            # The next step runs this local action again; this checkout replaces the copy brought above.
+            .github/actions/mirror-checkout/action.yml
+            /.gitmodules
+          sparse-checkout-cone-mode: false
+      # The built commit's project.yml, read as data: its AppStore MARKETING_VERSION is the version floor.
+      - name: Check out the built commit's project.yml (host git mirror)
+        id: mirror-project
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ inputs.sha }}
+          path: built
+          sparse: |
+            cmux-next-ios/project.yml
+      - name: Checkout the built commit's project.yml
+        if: steps.mirror-project.outputs.served != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.sha }}
+          path: built
+          persist-credentials: false
+          sparse-checkout: |
+            cmux-next-ios/project.yml
+            /.gitmodules
+            scripts/ci/deadline_http.py
+            scripts/ci/ios_cmux_testflight.py
+          sparse-checkout-cone-mode: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: built/scripts/ci
+      - name: Stamp
+        id: stamp
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be 40 lowercase hex" >&2; exit 1; }
+          key_dir="$RUNNER_TEMP/asc"; mkdir -p "$key_dir"; chmod 700 "$key_dir"
+          trap 'rm -rf "$key_dir"' EXIT
+          printf '%s' "$ASC_API_KEY_P8_BASE64" | base64 --decode > "$key_dir/AuthKey.p8"
+          chmod 600 "$key_dir/AuthKey.p8"
+          ASC_PRIVATE_KEY_PATH="$key_dir/AuthKey.p8" python3 -I scripts/ci/ios_cmux_testflight.py stamp \
+            --project-yml built/cmux-next-ios/project.yml
+
+  archive:
+    name: Archive AppStore configuration (unsigned, no secrets)
+    needs: [stamp]
+    if: "!cancelled() && needs.stamp.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"
+    # It holds no secret (the signer stamps the Sentry DSN and uploads the dSYMs), so it names no environment.
+    # cmux INTERNAL's archive runs-on, verbatim (see that job's notes).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","xcode-27.2"]') }}
+    timeout-minutes: 90
+    env:
+      SHA: ${{ inputs.sha }}
+      # ios-internal-nightly.yml's list (tests/test_ios_archive_inputs.py holds that one to testflight-build.sh).
+      ARCHIVE_PATHS: |
+        /.gitmodules
+        /.gitattributes
+        /.xcode-version
+        /scripts/select-ci-xcode.sh
+        /scripts/ci/xcode-pins.txt
+        /scripts/ci/fetch-xcodegen.sh
+        /scripts/ci/ios_internal_builder.py
+        /scripts/ci/fleet-compilation-cache.sh
+        /scripts/ci/lib/fleet-cache-fallback.sh
+        /scripts/cmux-next/check-app-store-rules.py
+        /cmux-next-ios/
+        !/cmux-next-ios/verify/**
+        /cmux-next-ios/verify/**/
+        /cmux-next-ios/verify/**/*.xcstrings
+        /Packages/
+        /vendor/stack-auth-swift-sdk-prerelease/
+        /AppIcon.icon/
+        /cmux-tui/
+        /schemas/
+        /backend/catalog/
+        /backend/packages/
+        /plans/cmux-next/
+        /skills/
+        /mux/
+        /samples/
+        /scripts/cmux-next/gen-device-glyph-swift.py
+        /webviews/src/ui/deviceGlyphKinds.json
+    steps:
+      - name: Check the commit
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be 40 lowercase hex" >&2; exit 1; }
+
+      # A plain bounded fetch of the one commit (testflight-build.sh reads only it), as INTERNAL's fallback.
+      - name: Checkout the commit
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/cmux-store-src"
+          rm -rf "$src"; mkdir -p "$src"; cd "$src"
+          git init -q .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git sparse-checkout set --no-cone --stdin <<< "$ARCHIVE_PATHS"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          fetched=""
+          for wait in 0 10 30 60 120; do
+            if [ "$wait" != 0 ]; then
+              echo "::warning::fetch of $SHA stalled or failed; asking again in $wait s"
+              sleep "$wait"
+            fi
+            if perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 600 git -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 \
+                 -c "http.https://github.com/.extraheader=$auth" \
+                 fetch --no-tags --prune --no-recurse-submodules --depth=1 --filter=blob:none origin "$SHA"; then
+              fetched=1
+              break
+            fi
+          done
+          [ -n "$fetched" ] || { echo "::error::could not fetch $SHA after 5 tries"; exit 1; }
+          git checkout -q --force --detach "$SHA"
+          git log -1 --format='checked out %H'
+          echo "SRC=$src" >> "$GITHUB_ENV"
+
+      - name: Select Xcode
+        env:
+          CMUX_CI_SKIP_XCODE_SELECT: '1'
+          CMUX_CI_DEVELOPER_DIR: ''
+          IOS_STORE_XCODE_APP: ${{ vars.IOS_STORE_XCODE_APP }}
+        run: |
+          set -euo pipefail
+          cd "$SRC"
+          python3 -I - ./scripts/select-ci-xcode.sh <<'PY'
+          import os, re, subprocess, sys
+          from pathlib import Path
+
+          apps = Path(os.environ.get("CMUX_XCODE_APPLICATIONS_DIR", "/Applications"))
+          preferred = [Path(value) for value in [os.environ.get("IOS_STORE_XCODE_APP")] if value]
+          preferred += [apps / "Xcode_27.2.app", apps / "Xcode_27.1.app", apps / "Xcode_27.1.0.app"]
+          prerelease = re.compile(r"beta|preview|release[ _-]*candidate|rc(?=[ _.0-9-]|$)", re.I)
+          usable = []
+          for app in dict.fromkeys(preferred + sorted(apps.glob("Xcode*.app"))):
+              dev = app / "Contents/Developer"
+              if not dev.is_dir() or any(prerelease.search(p.name) for p in (app, app.resolve())):
+                  continue
+              env = dict(os.environ, DEVELOPER_DIR=str(dev))
+              def probe(*args):
+                  return subprocess.check_output(args, env=env, text=True, timeout=20).strip()
+              try:
+                  version = re.fullmatch(r"Xcode (27(?:\.\d+)*)", probe("xcodebuild", "-version").split("\n")[0])
+                  if not version or not re.fullmatch(r"27(?:\.\d+)*", probe("xcrun", "--sdk", "iphoneos", "--show-sdk-version")):
+                      continue
+              except (OSError, subprocess.SubprocessError) as error:
+                  print(f"Skipping {app}: {error}")
+                  continue
+              usable.append((tuple(map(int, version[1].split("."))), str(app)))
+              if app in preferred:
+                  break
+          if not usable:
+              raise SystemExit("No released Xcode 27 with a working iOS 27 SDK [cmux-ci machine: xcode-pin-missing]")
+          pick = max(usable)[1]
+          print(f"App Store Connect Xcode: {pick}")
+          subprocess.run([sys.argv[1]], env=dict(os.environ, CMUX_CI_XCODE_APP=pick), check=True)
+          PY
+
+      # The pinned XcodeGen, never `brew install`: fleet Macs run CI as separate users, and a job's user may not own
+      # /opt/homebrew. scripts/ci/fetch-xcodegen.sh (in ARCHIVE_PATHS) takes the fleet tools copy or this user's cached, sha256-checked
+      # download; tests/test_ci_workflow_fleet_mac_brew.py keeps the pin equal to scripts/ci/cmux-next-ios-sim.sh's.
+      - name: Tools (xcodegen, Rust)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XCODEGEN_VERSION: 2.46.0
+          XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+        run: |
+          set -euo pipefail
+          export PATH="/opt/homebrew/bin:$HOME/.cargo/bin:$PATH"
+          xcodegen="$(bash "$SRC/scripts/ci/fetch-xcodegen.sh" "$XCODEGEN_VERSION" "$XCODEGEN_SHA256" "$RUNNER_TEMP/xcodegen")"
+          dirname "$xcodegen" >> "$GITHUB_PATH"
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          fi
+          { echo "/opt/homebrew/bin"; echo "$HOME/.cargo/bin"; } >> "$GITHUB_PATH"
+
+      - name: Archive (AppStore configuration, com.cmux.app)
+        timeout-minutes: 45
+        env:
+          CMUX_INTERNAL_SPARSE_ARCHIVE: '1'
+          CMUX_MOBILE_COMPILATION_CACHE: ${{ (vars.IOS_INTERNAL_COMPILATION_CACHE || '1') == '0' && '0' || '1' }}
+          MARKETING: ${{ needs.stamp.outputs.marketing }}
+          BUILD_NUMBER: ${{ needs.stamp.outputs.build_number }}
+          # No Sentry secret here: this job builds a dispatched sha's code on a shared Mac with no environment. The
+          # signer (upload, the release environment) stamps the DSN into the bundle and uploads the dSYMs.
+        run: |
+          set -euo pipefail
+          cd "$SRC"
+          root="$RUNNER_TEMP/cmux-mobile-builds"
+          export CMUX_MOBILE_BUILDS_ROOT="$root"
+          export CMUX_MOBILE_SPM_CACHE="$HOME/Library/Caches/cmux-mobile-internal/spm"
+          export CMUX_MOBILE_COMPILATION_CACHE_DIR="$HOME/Library/Caches/cmux-mobile-internal/compilation-cache"
+          cmux-next-ios/scripts/testflight-build.sh --config AppStore --bundle-id com.cmux.app --app-id 6783338052 \
+            --app-name cmux --ref "$SHA" --unsigned --no-asc --marketing-version "$MARKETING" --build-number "$BUILD_NUMBER"
+          out="$(find "$root" -maxdepth 1 -type d -name "*-${SHA:0:10}-testflight" -print0 | xargs -0 ls -td | head -1)"
+          app="$out/CmuxMobileApp.xcarchive/Products/Applications/CmuxMobileApp.app"
+          python3 -I scripts/cmux-next/check-app-store-rules.py --source .
+          python3 -I scripts/cmux-next/check-app-store-rules.py --app "$app"
+          sdk="$(/usr/libexec/PlistBuddy -c 'Print :DTSDKName' "$app/Info.plist")"
+          echo "Built with $sdk; bundle $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" | tee -a "$GITHUB_STEP_SUMMARY"
+          case "$sdk" in iphoneos27*) ;; *) echo "::error::The archive was built with $sdk; App Store Connect needs iphoneos27 or later (ITMS-90725)" >&2; exit 1 ;; esac
+          mkdir -p "$RUNNER_TEMP/handoff"
+          ditto -c -k --keepParent "$out/CmuxMobileApp.xcarchive" "$RUNNER_TEMP/handoff/CmuxMobileApp.xcarchive.zip"
+          cp "$out/MANIFEST.md" "$RUNNER_TEMP/handoff/"
+          cat "$out/MANIFEST.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # The artifact names are INTERNAL's: the signer's wait (scripts/ci/ios_internal_wait_handoff.py) reads
+      # this run's artifacts by them.
+      - name: Hand the archive to the signer
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cmux-mobile-internal-archive-${{ github.run_id }}
+          path: ${{ runner.temp }}/handoff/
+          retention-days: 2  # retention-class: rerun
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Tell the signer no archive is coming
+        if: failure() || cancelled()
+        run: echo "failed" > "$RUNNER_TEMP/archive-failed.txt"
+
+      - name: Hand the failure to the signer
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cnx-ios-internal-archive-failed-${{ github.run_id }}
+          path: ${{ runner.temp }}/archive-failed.txt
+          retention-days: 3  # retention-class: report
+
+      - name: Clear the hand-off and the build
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/handoff" "$RUNNER_TEMP/cmux-mobile-builds" "$RUNNER_TEMP/cmux-store-src"
+
+  # "What to Test": the same note INTERNAL's builder writes for base..sha (no secrets).
+  notes:
+    name: What to Test (no secrets)
+    if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
+    # The overflow switch ahead of cmux-linux, so the note is not 45 minutes behind the archive.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 30
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    env:
+      SHA: ${{ inputs.sha }}
+      BASE: ${{ inputs.base }}
+    needs: ci-infra-overlay
+    steps:
+      - name: Checkout the builder branch (trusted script)
+        timeout-minutes: 12
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Write the note
+        timeout-minutes: 10
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be 40 lowercase hex" >&2; exit 1; }
+          scripts/ci/fetch_branch_history.sh feat-cmux-next
+          git fetch --no-recurse-submodules -q --no-tags --filter=blob:none origin "$SHA"
+          mkdir -p "$RUNNER_TEMP/notes"
+          python3 -I scripts/ci/ios_internal_notes.py notes --sha "$SHA" --base "$BASE" --asc-ref "" \
+            --out "$RUNNER_TEMP/notes/what-to-test.txt"
+          sed 's/^/    /' "$RUNNER_TEMP/notes/what-to-test.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Hand the note to the signer
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cnx-ios-internal-notes-${{ github.run_id }}
+          path: ${{ runner.temp }}/notes/what-to-test.txt
+          retention-days: 3  # retention-class: report
+          if-no-files-found: ignore
+
+      - name: Tell the signer no note is coming
+        if: failure() || cancelled()
+        timeout-minutes: 1
+        continue-on-error: true
+        run: echo "failed" > "$RUNNER_TEMP/note-failed.txt"
+
+      - name: Hand the failure to the signer
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cnx-ios-internal-notes-failed-${{ github.run_id }}
+          path: ${{ runner.temp }}/note-failed.txt
+          retention-days: 3  # retention-class: report
+
+  # The signer starts once the archive job has handed off (needs: archive), not with the run. Started with the
+  # run, it held a paid Mac idle through the whole archive build: "Wait for the archive" took 528 s and 656 s
+  # (jobs 146323554333, 146342343518, 2026-12-07) against ~35 s of setup and a 0.4-2 min queue it overlapped.
+  # The wait step stays for the What to Test note's grace and returns at once on the archive. Signing still
+  # happens only here, on the ephemeral signer with the release environment; the archive job holds no secret.
+  upload:
+    name: Sign, validate, upload to cmux, hand to the internal group
+    needs: [stamp, archive]
+    if: ${{ !cancelled() && needs.stamp.result == 'success' && needs.archive.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'cmux-mac' }} # ephemeral signer (Blacksmith is trusted like hosted); the signing key stays off owned machines
+    timeout-minutes: 55  # its own work, processing included; it starts after the archive job
+    environment: release
+    permissions:
+      contents: read
+    env:
+      SHA: ${{ inputs.sha }}
+      ASC_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+      ASC_APP_ID: '6783338052'
+      GROUP: ${{ vars.IOS_CMUX_TESTFLIGHT_GROUP || 'cmux-next continuous' }}
+      # The App Store lane's profiles for CI's certificate (asc_ensure_signing.py keeps them).
+      CMUX_MOBILE_PROFILE_NAME: cmux App Store CI
+      CMUX_MOBILE_CONTENT_EXTENSION_PROFILE_NAME: cmux App Store CI Notification Content
+      CMUX_MOBILE_SERVICE_EXTENSION_PROFILE_NAME: cmux App Store CI Notification Service
+    steps:
+      - name: Checkout the builder branch (trusted signing script)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            /*
+            !/*/
+            /scripts/
+            /cmux-next-ios/
+            !/cmux-next-ios/verify/
+          sparse-checkout-cone-mode: false
+
+      - name: Fetch the built commit
+        run: |
+          set -euo pipefail
+          git fetch --no-recurse-submodules --no-tags --depth=1 origin "$SHA"
+          git cat-file -e "$SHA^{commit}"
+
+      - name: Select Xcode
+        run: |
+          set -euo pipefail
+          best="" best_v=""
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app/Contents/Developer" ] || continue
+            v="$(DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version 2>/dev/null | awk 'NR==1{print $2}')"
+            case "$v" in 27|27.*) ;; *) continue ;; esac
+            case "$app" in *[Bb]eta*|*RC*|*[Pp]review*) continue ;; esac
+            if [ -z "$best_v" ] || [ "$(printf '%s\n%s\n' "$best_v" "$v" | sort -V | tail -1)" = "$v" ]; then
+              best="$app" best_v="$v"
+            fi
+          done
+          [ -n "$best" ] || { echo "::error::no released Xcode 27 on this runner"; exit 1; }
+          CMUX_CI_DEVELOPER_DIR="$best/Contents/Developer" ./scripts/select-ci-xcode.sh
+
+      # The pinned asc CLI for this runner user, never `brew install`: fleet Macs run CI as separate users, and a
+      # job's user may not own /opt/homebrew. The sha256-checked release binary, cached in the user's own Library.
+      - name: Install asc
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASC_VERSION: 7.16.1
+          ASC_SHA256_ARM64: 2092ec94b3cd36fd9ac08713f8495be6ba8a5654b5308997767bb917d8537574
+          ASC_SHA256_AMD64: 4d8b7a60e028e7dce6b3ac35eecfb6e9650d3f813567613218ef035435853fb6
+        run: |
+          set -euo pipefail
+          arch=arm64; want="$ASC_SHA256_ARM64"
+          [[ "$(uname -m)" == arm64 ]] || { arch=amd64; want="$ASC_SHA256_AMD64"; }
+          dir="$HOME/Library/Caches/cmux-ci/asc/$ASC_VERSION-$arch"; bin="$dir/asc"
+          if [[ ! -x "$bin" || "$(shasum -a 256 "$bin" | awk '{ print $1 }')" != "$want" ]]; then
+            mkdir -p "$dir"; tmp="$(mktemp "$dir/asc.XXXXXX")"
+            curl -fsSL --retry 3 --retry-delay 2 -H "Authorization: Bearer $GH_TOKEN" -o "$tmp" \
+              "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/$ASC_VERSION/asc_${ASC_VERSION}_macOS_$arch"
+            got="$(shasum -a 256 "$tmp" | awk '{ print $1 }')"
+            [[ "$got" == "$want" ]] || { rm -f "$tmp"; echo "::error::asc $ASC_VERSION $arch has sha256 $got, expected $want"; exit 1; }
+            chmod 755 "$tmp"; mv -f "$tmp" "$bin"
+          fi
+          echo "$dir" >> "$GITHUB_PATH"
+          "$bin" --version
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Wait for the archive
+        timeout-minutes: 5  # the archive is already handed off: the note's 90 s grace and the list's lag
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const run = require('child_process').spawnSync('python3', ['-I', 'scripts/ci/ios_internal_wait_handoff.py', '--deadline-minutes', '4'], {stdio: 'inherit'})
+            if (run.status !== 0) core.setFailed(`ios_internal_wait_handoff.py exited ${run.status ?? run.signal}`)
+
+      - name: Download the archive
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-mobile-internal-archive-${{ github.run_id }}
+          path: ${{ runner.temp }}/handoff
+
+      - name: Materialize App Store Connect API key
+        env:
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+        run: |
+          set -euo pipefail
+          [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ] && [ -n "${ASC_API_KEY_P8_BASE64:-}" ] \
+            || { echo "Missing ASC_API_KEY_ID / ASC_API_ISSUER_ID / ASC_API_KEY_P8_BASE64 in the release environment" >&2; exit 1; }
+          key_dir="$RUNNER_TEMP/asc"; mkdir -p "$key_dir"; chmod 700 "$key_dir"
+          printf '%s' "$ASC_API_KEY_P8_BASE64" | base64 --decode > "$key_dir/AuthKey_${ASC_KEY_ID}.p8"
+          chmod 600 "$key_dir/AuthKey_${ASC_KEY_ID}.p8"
+          echo "ASC_PRIVATE_KEY_PATH=$key_dir/AuthKey_${ASC_KEY_ID}.p8" >> "$GITHUB_ENV"
+
+      - name: Import iOS distribution certificate
+        env:
+          IOS_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
+          IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ -n "${IOS_DISTRIBUTION_CERTIFICATE_BASE64:-}" ] && [ -n "${IOS_DISTRIBUTION_CERTIFICATE_PASSWORD:-}" ] \
+            || { echo "Missing IOS_DISTRIBUTION_CERTIFICATE_BASE64 / _PASSWORD in the release environment" >&2; exit 1; }
+          keychain=cmux-mobile-store-tf.keychain
+          password="$(uuidgen)"
+          cert="$RUNNER_TEMP/ios-distribution.p12"
+          printf '%s' "$IOS_DISTRIBUTION_CERTIFICATE_BASE64" | base64 --decode > "$cert"
+          security delete-keychain "$keychain" >/dev/null 2>&1 || true
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3300 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$cert" -k "$keychain" -P "$IOS_DISTRIBUTION_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          rm -f "$cert"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain"
+          identity="$(security find-identity -v -p codesigning "$keychain" |
+            sed -n 's/^ *[0-9][0-9]*) \([0-9A-F]\{40\}\) "Apple Distribution: .* (7WLXT3NR37)"$/\1/p' | head -n 1)"
+          [ -n "$identity" ] || { echo "::error::no Apple Distribution identity for team 7WLXT3NR37 in the certificate" >&2; exit 1; }
+          echo "CMUX_MOBILE_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+
+      # The App Store lane's ensure step: com.cmux.app and its two extensions, their capabilities, and the
+      # "cmux App Store CI" profiles listing CI's certificate (reused when right, made when missing).
+      - name: App Store profiles (asc_ensure_signing.py)
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/asc/profiles"
+          python3 -I cmux-next-ios/scripts/asc_ensure_signing.py --bundle-id com.cmux.app \
+            --app-profile "$CMUX_MOBILE_PROFILE_NAME" \
+            --content-profile "$CMUX_MOBILE_CONTENT_EXTENSION_PROFILE_NAME" \
+            --service-profile "$CMUX_MOBILE_SERVICE_EXTENSION_PROFILE_NAME" \
+            --certificate-sha1 "$CMUX_MOBILE_SIGN_IDENTITY" --out-dir "$dir"
+          {
+            echo "CMUX_MOBILE_PROFILE_PATH=$dir/app.mobileprovision"
+            echo "CMUX_MOBILE_CONTENT_EXTENSION_PROFILE_PATH=$dir/content.mobileprovision"
+            echo "CMUX_MOBILE_SERVICE_EXTENSION_PROFILE_PATH=$dir/service.mobileprovision"
+          } >> "$GITHUB_ENV"
+
+      - name: Download the What to Test note
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cnx-ios-internal-notes-${{ github.run_id }}
+          path: ${{ runner.temp }}/notes
+
+      - name: What to Test
+        run: |
+          set -euo pipefail
+          note="$RUNNER_TEMP/notes/what-to-test.txt"
+          if [ ! -s "$note" ]; then
+            mkdir -p "$RUNNER_TEMP/notes"
+            printf 'cmux-next iPhone, feat-cmux-next %s. Internal testers only.\n' "${SHA:0:12}" > "$note"
+          fi
+          # App Store Connect takes 4,000 characters; the INTERNAL note may already use them all.
+          python3 -I -c 'import sys; t="App Store build of cmux (com.cmux.app, AppStore configuration).\n" + open(sys.argv[1]).read(); open(sys.argv[2], "w").write(t[:4000])' \
+            "$note" "$RUNNER_TEMP/what-to-test.txt"
+          cat "$RUNNER_TEMP/what-to-test.txt"
+
+      # --config AppStore validates with Apple before the upload, then waits for processing.
+      - name: Sign, validate, upload
+        id: upload
+        env:
+          CMUX_MOBILE_CI_ASC: "1"
+          # Sentry (cmux-next-ios/docs/OBSERVABILITY.md, "Sentry"): testflight-build.sh --from-archive stamps the
+          # iPhone project's DSN into the unsigned bundle before it signs, and uploads the archive's dSYMs. Unset
+          # secrets are empty: the app then ships with Sentry off and no dSYMs are uploaded.
+          CMUX_SENTRY_DSN: ${{ secrets.CMUX_IOS_SENTRY_DSN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.CMUX_IOS_SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.CMUX_IOS_SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.CMUX_IOS_SENTRY_PROJECT }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/archive"
+          ditto -x -k "$RUNNER_TEMP/handoff/CmuxMobileApp.xcarchive.zip" "$RUNNER_TEMP/archive"
+          CMUX_MOBILE_BUILDS_ROOT="$RUNNER_TEMP/cmux-mobile-builds" cmux-next-ios/scripts/testflight-build.sh \
+            --config AppStore --ref "$SHA" --app-id "$ASC_APP_ID" --bundle-id com.cmux.app --app-name cmux \
+            --from-archive "$RUNNER_TEMP/archive/CmuxMobileApp.xcarchive" --upload \
+            --what-to-test "$(cat "$RUNNER_TEMP/what-to-test.txt")"
+          out="$(find "$RUNNER_TEMP/cmux-mobile-builds" -maxdepth 1 -type d -name "*-testflight" | head -1)"
+          cat "$out/MANIFEST.md" >> "$GITHUB_STEP_SUMMARY"
+          app="$RUNNER_TEMP/archive/CmuxMobileApp.xcarchive/Products/Applications/CmuxMobileApp.app"
+          echo "build_number=$(plutil -extract CFBundleVersion raw "$app/Info.plist")" >> "$GITHUB_OUTPUT"
+          # The signed app's entitlements, for the record (testflight-build.sh already checked them exactly).
+          rm -rf "$RUNNER_TEMP/ipa" && mkdir -p "$RUNNER_TEMP/ipa" && ditto -x -k "$out/CmuxMobileApp.ipa" "$RUNNER_TEMP/ipa"
+          { echo '### Signed entitlements'; echo '```'; codesign -d --entitlements - --xml "$RUNNER_TEMP/ipa/Payload/CmuxMobileApp.app" 2>/dev/null |
+            plutil -convert json -o - - | python3 -I -c 'import json,sys; [print(k, "=", json.dumps(v)) for k,v in sorted(json.load(sys.stdin).items())]'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Delete signing material
+        if: always()
+        run: |
+          security delete-keychain cmux-mobile-store-tf.keychain >/dev/null 2>&1 || true
+          rm -rf "$RUNNER_TEMP/archive" "$RUNNER_TEMP/handoff" "$RUNNER_TEMP/ipa" "$RUNNER_TEMP/asc/profiles"
+
+      # Export compliance (usesNonExemptEncryption false) and the internal group, both read back. Never an
+      # external group, Beta App Review or an App Store version.
+      - name: Export compliance and the internal TestFlight group
+        env:
+          BUILD_NUMBER: ${{ steps.upload.outputs.build_number }}
+        run: python3 -I scripts/ci/ios_cmux_testflight.py distribute --build-number "$BUILD_NUMBER" --group "$GROUP"
+
+      - name: Keep the manifest and logs
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cmux-store-testflight-${{ github.run_id }}
+          retention-days: 3  # retention-class: report
+          path: |
+            ${{ runner.temp }}/cmux-mobile-builds/*-testflight/MANIFEST.md
+            ${{ runner.temp }}/cmux-mobile-builds/*-testflight/logs/
+          if-no-files-found: ignore
+
+      - name: Delete the key and the build
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc" "$RUNNER_TEMP/cmux-mobile-builds"

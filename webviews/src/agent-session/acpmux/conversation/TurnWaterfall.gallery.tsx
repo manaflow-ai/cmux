@@ -11,8 +11,8 @@
 // The turn's time outside every call and thought (Leo, 2026-11-05: "im not sure what the total thing
 // is meant to represent. the total time of a turn?") in three arms: a striped last row with its sum
 // (chosen), the gaps shaded in every track, and nothing (before). `one-call` is his screenshot: one
-// 2.7s read in a 14.1s turn. `leo-turn` is his 2026-11-22 screenshot ("IF THIS IS THE CASE, THEN
-// DON'T FUCKING DISPLAY THIS BULLSHIT LIKE THIS"): a 1m 40s turn of a 551ms thought, one 24.5s call
+// 2.7s read in a 14.1s turn. `leo-turn` is his 2026-11-22 screenshot ("If this is the case, then
+// don't display this nonsense like this"): a 1m 40s turn of a 551ms thought, one 24.5s call
 // and 1m 15s of model time, now plain lines; `leo-turn-chart` is how it drew before. `leo-1127` is his
 // 2026-11-27 screenshot, "2 calls · 2.8s": a command and a sent message, the message the slowest. Its
 // message's bar drew in the fixed merged purple whatever the theme (he asked why it was purple if

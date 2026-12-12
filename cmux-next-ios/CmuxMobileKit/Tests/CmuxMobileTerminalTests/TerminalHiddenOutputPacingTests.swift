@@ -6,8 +6,8 @@ import Testing
 import UIKit
 @testable import CmuxMobileTerminal
 
-/// Leo, 2026-11-14: "this is just such a f***ing hog of CPU and f***ing
-/// battery and f***ing RAM as well". Up to `GhosttyTerminalTabContent.warmLimit`
+/// Leo, 2026-11-14: "this is just such a hog of CPU and
+/// battery and RAM as well". Up to `GhosttyTerminalTabContent.warmLimit`
 /// warm tabs stay attached and keep receiving their Mac's output. A tab out of
 /// its window drew nothing (`TerminalSurfaceOcclusionTests`), but its screen
 /// still ran a display link at the terminal's 80-120 Hz for as long as output

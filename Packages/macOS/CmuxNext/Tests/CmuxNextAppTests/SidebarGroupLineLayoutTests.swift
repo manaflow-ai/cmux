@@ -4,8 +4,8 @@ import AppKit
 import CmuxNextTestSupport
 import Testing
 
-/// Leo 2026-10-23, on his sidebar's group line: "THE FUCKING THHIN PURPLE LIINE IS THE GROUP!!!! THE POINT IS WHY
-/// DID IT GET SO OVFF FUCKING CENTER ... PLUS THE SHAPING ON IT... WTF HAPPENED TO IT BEING PUSHED TO THE LEFT!?"
+/// Leo 2026-10-23, on his sidebar's group line: "The thhin purple liine is the group!!!! The point is why
+/// did it get so ovff center ... Plus the shaping on it... What happened to it being pushed to the left!?"
 /// The header's rail reach (Lawrence's ab905adeadd0) puts the line at the header bar's left edge; on it, Leo's
 /// 2026-10-19 Chrome reference: one color for bar and line, a small cut (about 6 pt) under the header, a 2 pt line,
 /// flat ends, and an option that joins the line to the header as one L. Every `sidebar.groupLineLayout` is pinned here.
@@ -88,9 +88,9 @@ import Testing
                 "the cut shape covers the old presentation height during a shrink")
     }
 
-    /// The line keeps the rail's x (its members' less `groupRailReach`) in every layout; the header's bar starts there
-    /// or, `inside`, further left. Its cut (joined: none), 2 pt width, flat ends, end at the last member's bottom, its
-    /// color (the bar's), and that no member's fill covers it and no member moves.
+    /// The line sits `groupRailOffset` in from the pill edge its header and members share, in every layout. Its cut
+    /// (joined: none), 2 pt width, flat ends, end at the last member's bottom, its color (the bar's), that it draws over
+    /// its members' fills (no fill covers it) and that no member moves.
     @Test(arguments: SidebarGroupLineLayout.allCases)
     func theLineSitsWhereItsLayoutPutsIt(_ layout: SidebarGroupLineLayout) throws {
         try Self.withLayout(layout) {
@@ -112,20 +112,19 @@ import Testing
             #expect(view.railShape.frame.width == 2 && view.railShape.frame.height >= 4096,
                     "\(layout): the cut shape covers a rail during its bounds spring")
 
-            let railPadding = layout == .inside ? 0 : SidebarStyle.groupEdgePadding
-            let laneInset = layout == .edge ? SidebarStyle.groupRailInset : 0
-            #expect(line.minX == max(loose.frame.minX - SidebarStyle.groupRailReach, railPadding) + laneInset, "\(layout): the line left the rail, at \(line.minX)")
+            #expect(line.minX == loose.frame.minX + SidebarStyle.groupRailOffset(layout), "\(layout): the line left the rail, at \(line.minX)")
             #expect(header.pill.frame.minX == 0 && header.pill.frame.width == head.width, "\(layout): the bar spans \(header.pill.frame)")
             switch layout {
             case .edge:
-                // Centred in its lane (Lawrence 2026-11-17: "slight padding on left as well").
-                #expect(head.minX + SidebarStyle.groupRailInset == line.minX, "\(layout): the bar starts at \(head.minX), the line at \(line.minX)")
+                // Centred in its lane, left of the bar's edge (Lawrence 2026-11-17: "slight padding on left as well").
+                #expect(head.minX - SidebarStyle.groupRailReach + SidebarStyle.groupRailInset == line.minX,
+                        "\(layout): the bar starts at \(head.minX), the line at \(line.minX)")
+                #expect(line.maxX + SidebarStyle.groupRailInset == head.minX, "\(layout): the line ends at \(line.maxX), the bar starts at \(head.minX)")
             case .joined:
                 #expect(head.minX == line.minX, "\(layout): the bar starts at \(head.minX), the line at \(line.minX)")
             case .inside:
-                // Inside keeps the corner overhang until the list edge; its rail stays clear of member fills.
-                #expect(head.minX == max(0, line.minX - SidebarStyle.groupLineCornerInset) && head.minX <= line.minX,
-                        "inside: the bar starts at \(head.minX), the line at \(line.minX)")
+                // Chrome's corner: the line sits under the bar's rounded corner.
+                #expect(head.minX + SidebarStyle.groupLineCornerInset == line.minX, "inside: the bar starts at \(head.minX), the line at \(line.minX)")
             }
             #expect(head.minX >= 0, "\(layout): the bar runs off the list at \(head.minX)")
             let cut = line.minY - head.maxY
@@ -136,11 +135,16 @@ import Testing
             let last = try #require(list.rowViews[.workspace(Self.members[2])])
             #expect(line.maxY == last.frame.maxY, "\(layout): the line ends at \(line.maxY), the last member at \(last.frame.maxY)")
 
-            // The members keep the ungrouped rows' left edge, and no member's fill covers the line.
+            // The members keep the ungrouped rows' left edge, their header's too, and no member's fill covers the line:
+            // the line view sits above every member's view.
+            #expect(head.minX == loose.frame.minX, "\(layout): the bar starts at \(head.minX), the rows at \(loose.frame.minX)")
+            let order = list.subviews
+            let lineIndex = try #require(order.firstIndex { $0 === view })
             for id in Self.members {
                 let member = try #require(list.rowViews[.workspace(id)])
                 #expect(member.frame.minX == loose.frame.minX, "\(layout): \(id.rawValue) starts at \(member.frame.minX)")
-                #expect(line.maxX <= member.frame.minX, "\(layout): \(id.rawValue)'s fill covers the line")
+                let memberIndex = try #require(order.firstIndex { $0 === member })
+                #expect(memberIndex < lineIndex, "\(layout): \(id.rawValue)'s fill covers the line")
             }
 
             // One color: the line is the solid bar's rest color (on glass it is the pane's vivid tint, `GroupHeaderGlassTests`).
@@ -207,8 +211,8 @@ import Testing
         }
     }
 
-    /// Nested groups: in every layout a parent's line runs left of every row beside it, a subgroup's header included,
-    /// and each line keeps its own group's rail.
+    /// Nested groups: in every layout a parent's line runs inside its own members' pill edge and left of every deeper
+    /// row beside it, a subgroup's header included, and each line keeps its own group's rail.
     @Test(arguments: SidebarGroupLineLayout.allCases)
     func aParentsLineNeverRunsUnderARow(_ layout: SidebarGroupLineLayout) throws {
         try Self.withLayout(layout) {
@@ -221,16 +225,15 @@ import Testing
                     if case .workspace = row.key { return true }
                     return false
                 }
+                let header = try #require(list.displayed.row(for: .group(line.group)))
+                let edge = list.frame(for: header).minX
                 if let member { // a group of subgroups only has no own member to measure the rail from
-                    // A top-level rail keeps `groupEdgePadding` from the list's edge (b5400e7e342f4).
-                    let railPadding = layout == .inside ? 0 : SidebarStyle.groupEdgePadding
-                    let rail = max(list.frame(for: member).minX - SidebarStyle.groupRailReach, railPadding)
-                        + (layout == .edge ? SidebarStyle.groupRailInset : 0)
-                    #expect(line.frame.minX == rail, "\(layout): \(line.group.rawValue) left its rail")
+                    #expect(list.frame(for: member).minX == edge, "\(layout): \(line.group.rawValue)'s members left its header's edge")
                 }
+                #expect(line.frame.minX == edge + SidebarStyle.groupRailOffset(layout), "\(layout): \(line.group.rawValue) left its rail")
                 for row in list.displayed.rows {
                     let frame = list.frame(for: row)
-                    guard frame.minY < line.frame.maxY, frame.maxY > line.frame.minY else { continue } // beside the line
+                    guard frame.minY < line.frame.maxY, frame.maxY > line.frame.minY, frame.minX > edge else { continue } // deeper, beside the line
                     #expect(line.frame.maxX <= frame.minX, "\(layout): \(line.group.rawValue)'s line runs under \(row.key)")
                 }
             }
@@ -253,7 +256,7 @@ import Testing
             let parentRow = try #require(list.displayed.row(for: .group(parent.id)))
             let line = try #require(list.groupLines(list.displayed).first { $0.group == parent.id })
             let header = list.frame(for: parentRow)
-            #expect(line.frame.minX == header.minX + SidebarStyle.groupHeaderOverhang,
+            #expect(line.frame.minX == header.minX + SidebarStyle.groupLineCornerInset,
                     "a parent rail without direct members stays inside its header corner")
         }
     }

@@ -66,14 +66,15 @@ def test_every_script_the_bench_runs_is_checked_out() -> None:
     assert not outside, f"the bench job's sparse checkout leaves out: {outside}"
 
 
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
 if __name__ == "__main__":
-    failures = 0
-    for name, test in list(globals().items()):
-        if name.startswith("test_") and callable(test):
-            try:
-                test()
-                print(f"ok {name}")
-            except AssertionError as error:
-                failures += 1
-                print(f"FAIL {name}: {error}")
-    sys.exit(1 if failures else 0)
+    import unittest
+
+    unittest.main()

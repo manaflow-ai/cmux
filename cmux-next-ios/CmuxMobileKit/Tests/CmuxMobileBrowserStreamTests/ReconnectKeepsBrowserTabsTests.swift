@@ -5,7 +5,7 @@ import Testing
 
 /// A reconnect can publish a workspace with a tab missing for a moment: its streamed page
 /// (select-menu sheet, JS alert) must survive that, and still go once the tab stays gone.
-@MainActor @Suite struct ReconnectKeepsBrowserTabsTests {
+@MainActor @Suite(.timeLimit(.minutes(2))) struct ReconnectKeepsBrowserTabsTests {
     private func until(_ check: () -> Bool) async {
         for _ in 0..<400 where !check() { try? await Task.sleep(for: .milliseconds(5)) }
     }

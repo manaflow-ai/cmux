@@ -285,7 +285,7 @@ def run_promotions(requests: list[dict], dispatch_runs: list[dict], *,
         env={**os.environ, "SCENARIO": json.dumps(scenario), "GITHUB_WORKSPACE": str(ROOT)},
         check=False,
         capture_output=True,
-        text=True,
+        text=True, stdin=subprocess.DEVNULL
     )
     if result.returncode:
         raise RuntimeError(result.stderr)
@@ -394,5 +394,16 @@ def main() -> None:
         test()
     print(f"PASS: nightly-next promotion queue ({len(tests)} cases)")
 
+
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
 if __name__ == "__main__":
-    main()
+    import unittest
+
+    unittest.main()

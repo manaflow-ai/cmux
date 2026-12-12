@@ -1,7 +1,7 @@
 // Session Info makes the chat's summary (sessionSummary.ts) again on every call's start and end, since
 // either one moves the transcript's summary version. It read every finished call's whole output for
 // links each time, so a chat of 28,408 background shells paid for all of them on every call (Leo,
-// 2026-11-19: "dam this is slow as shit on the sesion info"). A past call's output is now read once,
+// 2026-11-19: "dam this is really slow on the sesion info"). A past call's output is now read once,
 // when its row first shows, never again for a later call.
 //
 // A chat of N past turns, each a reply and a finished shell whose output counts its reads and holds a

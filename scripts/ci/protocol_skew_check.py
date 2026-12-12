@@ -11,7 +11,8 @@ fix/repair/prevent these in the future".
 This gate judges the pull request's merge (HEAD) against each OLD ref: the base, and every Mac build still
 shipped, each item of the NEXT NIGHTLY and stable feeds (an app that has not relaunched into the newest NIGHTLY
 runs the one before it), when that commit is reachable. A missing ref is reported and skipped, never a pass that
-judged nothing: the base is always there.
+judged nothing: the base is always there. Under --channel-base a shipped build whose commit can't be resolved or
+fetched is a refusal instead: the channel holds rather than move unjudged against an app people run.
 
   1. new page, old relay: a method the page sends to open a chat (OPEN_PATH) that the old relay's
      policy.json does not list. The old relay refuses it and the chat never opens.
@@ -24,6 +25,12 @@ judged nothing: the base is always there.
      unknown fields (`deny_unknown_fields`, `additionalProperties: false`, zod `.strict()`), and a resource
      operation the spec newly marks `"unknown_params": "refuse"` (`"extra": false` alone drops the field). Keep one strict on purpose (a token, a signature,
      a local config file) with `skew: strict <why>` on the line or the line above.
+  5. new version-equality gates (cmuxterm-hq RFD 0246 rule 2): a line the pull request adds, in any Rust, TypeScript
+     or Swift source, that compares a peer's number to a protocol constant with ==, !=, === or !==
+     (`hello.version != PROTOCOL_VERSION`). One equality means an older and a newer peer cannot talk at all. Accept
+     a range (`MIN..=MAX`) and gate the feature on a capability instead. A peer that is a child process of the same
+     app build says `compat: same-build <why>` on the line or the line above; the gates already on the base
+     (RFD 0246's measured list) are not judged, so the list only shrinks.
 
   protocol_skew_check.py --base SHA [--old SHA ...] [--nightly-feed URL] [--stable-feed URL] [--head REF]
   protocol_skew_check.py --channel-base URL ...
@@ -59,6 +66,11 @@ SOURCE_COMMIT = re.compile(r"<cmux:sourceCommit[^>]*>\s*([0-9a-f]{40})\s*</cmux:
 STRICT = re.compile(r"deny_unknown_fields|additionalProperties\"?\s*:\s*false|\.strict\(\)")
 STRICT_PATHS = re.compile(r"^(cmux-tui/.*\.rs|webviews/src/.*\.(ts|tsx)|cmux-tui/spec/.*\.json)$")
 ESCAPE = "skew: strict"
+# RFD 0246 rule 2: `x != PROTOCOL_VERSION`, `PROTOCOL == y`, `!== CONTROL_PROTOCOL_VERSION`, `proto::PROTOCOL`.
+_PROTO = r"(?:[A-Za-z_][A-Za-z0-9_]*(?:::|\.))*[A-Z0-9_]*PROTO(?:COL)?(?:_VERSION)?\b"
+EQUALITY = re.compile(rf"(?:[!=]==?\s*{_PROTO})|(?:\b{_PROTO}\s*[!=]==?(?!=))")
+EQUALITY_PATHS = re.compile(r"\.(rs|ts|tsx|swift)$")
+EQUALITY_ESCAPE = "compat:"
 # A test or bench file decodes nothing a peer sends: its fixtures and detectors (cmux-api-compat's
 # tolerant_readers.rs) name `deny_unknown_fields` as text. Same set that ratchet skips.
 TEST_PATH = re.compile(r"(_tests\.rs|/tests\.rs|\.test\.tsx?|\.spec\.tsx?)$|/(tests|benches|__tests__)/")
@@ -146,27 +158,38 @@ def notes_head(notes_url: str, build: str) -> str | None:
     return head if isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head) else None
 
 
-def shipped_commits(feed_url: str, notes_url: str | None = None) -> list[str] | None:
-    """Every build the feed still serves, highest first (None: the feed could not be read).
-
-    An item without sourceCommit falls back to notes_url's "head" when given."""
+def shipped_builds(feed_url: str, notes_url: str | None = None) -> list[tuple[int, str | None]] | None:
+    """Every build the feed still serves as (build, commit), highest first, one per commit (None: the feed could not
+    be read). An item without sourceCommit falls back to notes_url's "head" when given; one neither names is
+    (build, None): a shipped app whose commit is unknown, which --channel-base refuses to call judged."""
     feed = fetch(feed_url)
     if feed is None:
         return None
-    builds: list[tuple[int, str]] = []
+    builds: list[tuple[int, str | None]] = []
     for item in re.findall(r"<item>.*?</item>", feed, re.S):
         version = re.search(r"<sparkle:version>\s*(\d+)\s*</sparkle:version>", item)
+        if not version:
+            continue
         commit = SOURCE_COMMIT.search(item)
         sha = commit.group(1) if commit else None
-        if version and sha is None and notes_url:
+        if sha is None and notes_url:
             sha = notes_head(notes_url, version.group(1))
-        if version and sha:
-            builds.append((int(version.group(1)), sha))
-    out: list[str] = []
-    for _, sha in sorted(builds, reverse=True):
-        if sha not in out:
-            out.append(sha)
+        builds.append((int(version.group(1)), sha))
+    out: list[tuple[int, str | None]] = []
+    seen: set[str] = set()
+    for build, sha in sorted(builds, key=lambda b: b[0], reverse=True):
+        if sha is not None and sha in seen:
+            continue
+        if sha is not None:
+            seen.add(sha)
+        out.append((build, sha))
     return out
+
+
+def shipped_commits(feed_url: str, notes_url: str | None = None) -> list[str] | None:
+    """Every resolved commit the feed still serves, highest first (None: the feed could not be read)."""
+    builds = shipped_builds(feed_url, notes_url)
+    return None if builds is None else [sha for _, sha in builds if sha]
 
 
 def nightly_commit(feed_url: str) -> str | None:
@@ -223,9 +246,10 @@ def judge_relay(head: str, old: str, label: str) -> tuple[list[str], list[str]]:
     return fail, warn
 
 
-def added_lines(base: str, head: str) -> list[tuple[str, int, str, str]]:
-    """(path, line, text, the line above) for every line HEAD adds over BASE in STRICT_PATHS."""
-    diff = git("diff", "--unified=1", "--no-color", f"{base}...{head}", "--", "cmux-tui", "webviews/src").stdout
+def added_lines(base: str, head: str, roots: tuple[str, ...] = ("cmux-tui", "webviews/src"),
+                paths: re.Pattern = STRICT_PATHS) -> list[tuple[str, int, str, str]]:
+    """(path, line, text, the line above) for every line HEAD adds over BASE under ROOTS matching PATHS."""
+    diff = git("diff", "--unified=1", "--no-color", f"{base}...{head}", "--", *roots).stdout
     out: list[tuple[str, int, str, str]] = []
     path, number, previous = "", 0, ""
     for raw in diff.splitlines():
@@ -236,7 +260,7 @@ def added_lines(base: str, head: str) -> list[tuple[str, int, str, str]]:
             previous = ""
         elif raw.startswith("+") and path:
             number += 1
-            if STRICT_PATHS.match(path):
+            if paths.search(path):
                 out.append((path, number, raw[1:], previous))
             previous = raw[1:]
         elif raw.startswith(" "):
@@ -266,6 +290,19 @@ def judge_decoders(base: str, head: str) -> list[str]:
         if flipped:
             fail.append(f"{RESOURCE_SPEC}: {len(flipped)} more operation(s) refuse unknown params "
                         f"(\"unknown_params\": \"refuse\"): {', '.join(flipped[:5])}")
+    return fail
+
+
+def judge_equality(base: str, head: str) -> list[str]:
+    """RFD 0246 rule 2: no new `==`/`!=` between a peer's version and a protocol constant."""
+    fail = []
+    for path, number, text, above in added_lines(base, head, (".",), EQUALITY_PATHS):
+        if COMMENT.match(text) or TEST_PATH.search(path) or "assert" in text:
+            continue
+        if EQUALITY.search(text) and EQUALITY_ESCAPE not in text and EQUALITY_ESCAPE not in above:
+            fail.append(f"{path}:{number}: a new equality gate on a protocol version ({text.strip()[:80]}); "
+                        f"an older or newer peer is refused outright. Accept a range and gate the feature on a "
+                        f"capability (cmuxterm-hq RFD 0246 rule 2), or say `compat: same-build <why>` beside it")
     return fail
 
 
@@ -311,20 +348,28 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     olds = [(args.base, "base")] + [(sha, f"old {sha[:11]}") for sha in args.old]
     seen = {sha for sha, _ in olds}
+    # A shipped build the gate cannot judge (its commit unknown or not fetchable). Before a channel moves that is a
+    # refusal, not a pass: the hold must not mean "judged every build but the ones it could not find" (RFD 0247: a
+    # missing cell is red). A PR's gate only notes it: one unfetchable NIGHTLY must not red every pull request.
+    unjudged: list[str] = []
     for name, feed, notes in (("nightly", args.nightly_feed, None), ("stable", args.stable_feed, args.stable_notes)):
         if not feed:
             continue
-        commits = shipped_commits(feed, notes)
-        if not commits:
+        builds = shipped_builds(feed, notes)
+        if not builds:
             print(f"protocol skew: no {name} build could be read from {feed}")
-        for sha in commits or []:
+        for build, sha in builds or []:
+            if sha is None:
+                unjudged.append(f"{name} build {build}: its commit could not be resolved (no sourceCommit, no "
+                                f"notes head), so it was not judged")
+                continue
             if sha in seen:
                 continue
             seen.add(sha)
             if reachable(sha):
                 olds.append((sha, f"{name} {sha[:11]}"))
             else:
-                print(f"protocol skew: the {name} build {sha[:11]} was not reachable; not judged")
+                unjudged.append(f"{name} {sha[:11]}: build {build}'s commit was not reachable, so it was not judged")
     failures: list[str] = []
     for ref, label in olds:
         fail, warn = judge_relay(args.head, ref, label)
@@ -335,6 +380,12 @@ def main(argv: list[str] | None = None) -> int:
         for line in warn + [f"{line} (already on the base)" for line in fail if line in on_base]:
             print(f"::warning::protocol skew: {line}")
     failures += judge_decoders(args.base, args.head)
+    failures += judge_equality(args.base, args.head)
+    if args.channel_base:
+        failures += unjudged
+    else:
+        for line in unjudged:
+            print(f"protocol skew: {line}")
     for line in failures:
         print(f"::error::protocol skew: {line}")
     judged = ", ".join(label for _, label in olds)

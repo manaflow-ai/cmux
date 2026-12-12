@@ -2,7 +2,7 @@
 // and the reply's first lines under it in regular weight, as wide as its words up to the arm's widest
 // (card.experiment.ts). The pointer moving from the rail into the card opens it to more of the reply
 // (Leo, 2026-11-07: "if you, you know, you're in the rail, and then you hover over to the right,
-// perhaps you can expand"). Both rails (ThreadMinimap.tsx, ScrollMap.tsx) draw it.
+// perhaps you can expand"). The rail (ThreadMinimap.tsx) draws it.
 //
 // The card draws in the transcript scroller's parent, not in the rail. The scroller masks its soft
 // edges (conversation.css), and a masked ancestor is the card's backdrop root: inside it the blur
@@ -196,26 +196,41 @@ export const PreviewCard = React.forwardRef<
   const at = useRef({ x, center, viewportHeight, layer, side });
   at.current = { x, center, viewportHeight, layer, side };
   /// Where the card's row is: the rail's origin in the card's containing block (none without a
-  /// layer). Reads only: the anchor and the layer, never the card's own size, so it shares one layout
-  /// with the fit's reads.
+  /// layer). Reads only: the anchor and the layer, never the card's own size.
+  ///
+  /// Read once and kept (`originAt`) while nothing can move it. The rail's root is sticky at the
+  /// top of the transcript scroller, its first child, so the transcript's own scroll leaves it where
+  /// it is in the layer, and its shift (the `translate` here) is taken out. Only a resize of the
+  /// layer, the scroller, the rail or the containing block, or a scroll of something holding the
+  /// layer, moves it: those drop it (the effect below). Read on each place, it forced the streaming
+  /// transcript's style and layout from the frame's callbacks or the task after its paint (49
+  /// recalcs, 32 ms in a 1000-turn run under load).
+  const originAt = useRef<{ x: number; y: number; layer: HTMLElement; side: "left" | "right" } | null>(null);
   const origin = useCallback((node: HTMLElement) => {
     const into = at.current.layer;
     const from = anchor.current;
     if (!into || !from) return { x: 0, y: 0 };
+    const kept = originAt.current;
+    if (kept && kept.layer === into && kept.side === at.current.side) return kept;
     const base = node.offsetParent instanceof HTMLElement ? node.offsetParent : into;
     const mark = from.getBoundingClientRect();
     const frame = base.getBoundingClientRect();
     const shiftX =
       Number.parseFloat(from.ownerDocument.defaultView?.getComputedStyle(from.parentElement!).translate ?? "") || 0;
-    return {
+    const read = {
       x: mark.left - shiftX - frame.left - base.clientLeft + base.scrollLeft,
       y: mark.top - frame.top - base.clientTop + base.scrollTop,
+      layer: into,
+      side: at.current.side,
     };
+    originAt.current = read;
+    return read;
   }, []);
   /// The card's top as `move` last wrote it, and where an open card keeps its top (`open`): it grows
   /// down from where it was, under the pointer, never re-centering on its row, and moves up only as
   /// far as the view's foot makes it. A card for another row centers again.
   const lastTop = useRef(0);
+  const lastCenter = useRef(center);
   const openTop = useRef<number | undefined>(undefined);
   /// Writes the card's transform: `from` (the rail's origin, `origin`) plus `x`, and its `height`
   /// centered on `center` inside the viewport. Writes only.
@@ -251,14 +266,21 @@ export const PreviewCard = React.forwardRef<
   /// origin and the card's height, one layout) and writes the transform: the measuring passes the
   /// three-line prompt needed, which shared its lines with the reply, are gone (Leo, 2026-11-04:
   /// "hovering across the session rail gets a bit laggy ... it needs to get faster").
-  const place = useCallback(() => {
-    const node = self.current;
-    if (!node) return;
-    const from = origin(node);
-    const height = node.offsetHeight;
-    move(node, from, height);
-    placedHeight.current = height;
-  }, [origin, move]);
+  ///
+  /// The height is the card's resize notification's (`measured`), or the one last placed: a card
+  /// whose content changes size is placed again by that notification, after layout and before paint.
+  /// Only the card's first place reads it.
+  const place = useCallback(
+    (measured?: number) => {
+      const node = self.current;
+      if (!node) return;
+      const from = origin(node);
+      const height = measured ?? (placedHeight.current >= 0 ? placedHeight.current : node.offsetHeight);
+      move(node, from, height);
+      placedHeight.current = height;
+    },
+    [origin, move],
+  );
   /// The pointer moved from the rail into the card: it opens to more of the reply (`more`), growing
   /// down from where it is (`openTop`). It closes again when the pointer leaves, and a card for another
   /// row starts closed.
@@ -316,13 +338,33 @@ export const PreviewCard = React.forwardRef<
     // each page the transcript loads. It is the arm's few clamped lines, cheap to compare.
     const now = [metadata?.failure, metadata?.failed, prompt, from, JSON.stringify(reply), row];
     const opening = placedFor.current.length === 0;
-    if (!opening && now.every((value, index) => Object.is(value, placedFor.current[index]))) {
+    const sameRow = !opening && Object.is(placedFor.current[5], row);
+    const sameContent = !opening && now.every((value, index) => Object.is(value, placedFor.current[index]));
+    const centerMoved = !opening && lastCenter.current !== center;
+    lastCenter.current = center;
+    if (!open && centerMoved) openTop.current = undefined;
+    if (!sameContent) {
+      // Another row centers again; content arriving for the same row grows from its current top.
+      placedFor.current = now;
+      openTop.current = sameRow && (open || !centerMoved) ? (openTop.current ?? lastTop.current) : undefined;
+    }
+    // Cached origins and known heights need no layout read. Move in this commit so a rapid sweep
+    // keeps the preview card attached to its row instead of trailing a frame behind React.
+    const cachedOrigin = !layer
+      ? { x: 0, y: 0 }
+      : originAt.current && originAt.current.layer === layer && originAt.current.side === side
+        ? originAt.current
+        : null;
+    if (!opening && cachedOrigin && placedHeight.current >= 0) {
+      if (placeLater.current.token !== 0) cancelAnimationFrame(placeLater.current.frame);
+      placeLater.current = { token: 0, frame: 0, beforePaint: false };
+      move(node, cachedOrigin, placedHeight.current);
+      return;
+    }
+    if (sameContent) {
       placeSoon(false);
       return;
     }
-    // Another turn centers again on its row.
-    placedFor.current = now;
-    openTop.current = undefined;
     if (!opening) {
       placeSoon(true);
       return;
@@ -349,13 +391,60 @@ export const PreviewCard = React.forwardRef<
   useLayoutEffect(() => {
     const node = self.current;
     if (!node || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      if (node.offsetHeight === placedHeight.current) return;
-      place();
+    // The notification's own size, not a read: it comes after layout, and the box it gives is the
+    // one `offsetHeight` reads (the transform does not change it).
+    const observer = new ResizeObserver((entries) => {
+      const box = entries[entries.length - 1]?.borderBoxSize?.[0];
+      const height = box ? Math.round(box.blockSize) : node.offsetHeight;
+      if (height === placedHeight.current) return;
+      place(height);
     });
     observer.observe(node);
     return () => observer.disconnect();
   }, [place]);
+  // What moves the rail's origin in the layer drops the kept one (`originAt`): a resize of the layer,
+  // the scroller, the rail or the card's containing block places the card again from the
+  // notification, where the reads are free; a scroll of anything holding the layer, or of the
+  // containing block, drops it for the next place. The transcript's own scroll does not (its rail
+  // is sticky).
+  useLayoutEffect(() => {
+    const node = self.current;
+    const rail = anchor.current?.parentElement;
+    if (!node || !layer || !scroller || typeof ResizeObserver === "undefined") return;
+    const doc = layer.ownerDocument;
+    const seen = new WeakSet<Element>();
+    const observer = new ResizeObserver((entries) => {
+      let changed = false;
+      for (const entry of entries) {
+        // Each target's first notification is its observing, not a change.
+        if (seen.has(entry.target)) changed = true;
+        else seen.add(entry.target);
+      }
+      if (!changed) return;
+      originAt.current = null;
+      place();
+    });
+    const base = node.offsetParent;
+    for (const target of new Set([layer, scroller, rail, base]))
+      if (target instanceof Element) observer.observe(target);
+    const scrolled = (event: Event) => {
+      const target = event.target;
+      if (target === scroller) return;
+      if (target === doc || (target instanceof Node && (target === base || target.contains(layer))))
+        originAt.current = null;
+    };
+    const resized = () => {
+      originAt.current = null;
+    };
+    doc.addEventListener("scroll", scrolled, { capture: true, passive: true });
+    doc.defaultView?.addEventListener("resize", resized);
+    return () => {
+      observer.disconnect();
+      doc.removeEventListener("scroll", scrolled, { capture: true });
+      doc.defaultView?.removeEventListener("resize", resized);
+      originAt.current = null;
+    };
+  }, [layer, scroller, place]);
   const promptCard = prompt !== undefined && !pending;
   const canOpen = promptCard && reply.length > 0;
   const openCard = () => {

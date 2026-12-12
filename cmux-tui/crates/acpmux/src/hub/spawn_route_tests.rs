@@ -50,7 +50,7 @@ async fn chatgpt_plan_default_rpcs_require_codex_app_server() {
 
     // The family contains an app-server and an adapter. A shared default reaches both.
     let mut adapter = profile;
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     adapter.argv = vec!["python3".into(), fake.into()];
     hub.config.write().await.harnesses.insert("codex-acp".into(), adapter);
     let requests = [
@@ -92,9 +92,9 @@ async fn chatgpt_plan_default_rpcs_require_codex_app_server() {
 }
 
 fn fixture_for(root: &Path, family: &str, kind: &str, id: &str) -> (Arc<Hub>, HarnessProfile) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let (argv, env) = if kind == "chatgpt-plan" {
-        let app_server = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_codex_app_server.py");
+        let app_server = crate::manifest_path("/tests/fake_codex_app_server.py");
         let codex = root.join("codex");
         crate::test_exec::write_executable(
             &codex,
@@ -858,30 +858,35 @@ async fn an_old_grok_caller_cannot_read_the_new_binding() {
     hub.shutdown_all().await;
 }
 
-#[tokio::test]
-async fn delivered_endpoints_do_not_launch_without_a_destination_guard() {
-    let root = tempfile::tempdir().unwrap();
-    let (hub, profile) = fixture_for(root.path(), "opencode", "direct-subscription", "ordinary");
-    let session = hub
-        .new_session(NewRequest { cwd: Some(root.path().to_owned()), ..NewRequest::default() })
-        .await
-        .unwrap();
-    // A public IP passes the previous preflight without requiring DNS or network access.
-    let payload = json!({
-        "env": {crate::byo_endpoint::OPENAI_KEY_ENV: "fixture-endpoint-key"},
-        "endpoint": {"kind": "openai", "baseUrl": "https://8.8.8.8/v1", "models": ["model"]},
-    });
-    let error =
-        crate::agent_credentials::requested(Some(&json!({"credentials": payload}))).err().unwrap();
-    assert_eq!(error.data.unwrap()["reason"], "credentials.endpoint_unavailable");
-
-    // A recovered grant can bypass wire parsing. It must also be refused at spawn.
-    let credential = AgentCredential::parse(&payload).unwrap();
-    let result = hub
-        .spawn_profile_with(&session.meta(), &profile, &Default::default(), Some(&credential))
-        .await;
-    assert_eq!(result.err().unwrap().data.unwrap()["reason"], "credentials.endpoint_unavailable");
-    hub.shutdown_all().await;
+#[test]
+fn delivered_endpoints_launch_only_to_a_public_https_destination() {
+    // #69330 moved the destination guard into `LaunchEndpoint::checked`, which `parse` (the only
+    // way to build a credential, so a recovered grant too) applies: a public HTTPS host is taken,
+    // a private, loopback or plain-HTTP one is refused before any launch.
+    let payload = |base_url: &str| {
+        json!({
+            "env": {crate::byo_endpoint::OPENAI_KEY_ENV: "fixture-endpoint-key"},
+            "endpoint": {"kind": "openai", "baseUrl": base_url, "models": ["model"]},
+        })
+    };
+    // A public IP passes without requiring DNS or network access.
+    let public = payload("https://8.8.8.8/v1");
+    assert!(
+        crate::agent_credentials::requested(Some(&json!({"credentials": public})))
+            .unwrap()
+            .is_some()
+    );
+    for base_url in
+        ["https://10.0.0.1/v1", "https://127.0.0.1/v1", "https://localhost/v1", "http://8.8.8.8/v1"]
+    {
+        let payload = payload(base_url);
+        let error = crate::agent_credentials::requested(Some(&json!({"credentials": payload})))
+            .err()
+            .unwrap_or_else(|| panic!("{base_url} was accepted"));
+        assert_eq!(error.data.unwrap()["reason"], "credentials.invalid", "{base_url}");
+        let error = AgentCredential::parse(&payload).err().unwrap();
+        assert_eq!(error.data.unwrap()["reason"], "credentials.invalid", "{base_url}");
+    }
 }
 
 #[cfg(unix)]
@@ -986,4 +991,37 @@ printf '%s\n' "$grant"
             );
         }
     }
+}
+
+#[tokio::test]
+async fn set_chat_route_rejects_disabled_routes() {
+    let root = tempfile::tempdir().unwrap();
+    let (hub, _) = fixture_for(root.path(), "claude", "direct-subscription", "active-sub");
+    let (dir, state) = routes::places(&*hub.config.read().await);
+    let mut disabled_file: routes::RouteFile = serde_json::from_value(json!({
+        "kind": "direct-subscription",
+        "families": ["claude"],
+        "disabled": true,
+    }))
+    .unwrap();
+    routes::add(dir.as_deref(), "disabled-route", &disabled_file, false).unwrap();
+
+    let session = hub
+        .new_session(NewRequest { cwd: Some(root.path().to_owned()), ..NewRequest::default() })
+        .await
+        .unwrap();
+    let err = hub.set_chat_route(&session, Some("disabled-route".into()), false).await.unwrap_err();
+    assert_eq!(err.data.unwrap()["reason"], "route.invalid");
+    assert!(err.message.contains("turned off"), "{}", err.message);
+    assert!(!routes::bindings(&state).chats.contains_key(&session.id));
+
+    // Re-enabling the route allows binding the chat to it.
+    disabled_file.disabled = false;
+    routes::add(dir.as_deref(), "disabled-route", &disabled_file, true).unwrap();
+    hub.set_chat_route(&session, Some("disabled-route".into()), false).await.unwrap();
+    assert_eq!(
+        routes::bindings(&state).chats.get(&session.id).map(String::as_str),
+        Some("disabled-route")
+    );
+    hub.shutdown_all().await;
 }

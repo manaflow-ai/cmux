@@ -1,7 +1,7 @@
 // A New Tab whose extension (`tabs.newTabApp`, cmux.newtab/1) hangs or throws keeps cmux's own
 // composer: it draws from the first frame, takes typing and sends, before, while and after the
 // extension's slot gives up. Leo, 2026-11-16, of an extension that replaced the page and then took
-// the pane down with it: "it's also unusable, and it also fucks up the app, it just doesn't do
+// the pane down with it: "it's also unusable, and it also messes up the app, it just doesn't do
 // anything". The extension only ever has its slot over the composer (newtab/NewTabAppSlot.tsx).
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";

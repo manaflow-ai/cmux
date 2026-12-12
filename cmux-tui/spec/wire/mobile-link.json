@@ -350,6 +350,36 @@
       "param:file-preview#path",
       "service:file-preview"
     ],
+    "folders-switch-v1": [
+      "control:file-preview.scope/folders-grant",
+      "control:version.capabilities/folders-switch-v1"
+    ],
+    "folders-v1": [
+      "control:close/not_a_folder",
+      "control:close/not_granted",
+      "control:close/off",
+      "control:close/privacy",
+      "control:close/unreadable",
+      "control:folders.op/grant",
+      "control:folders.op/list",
+      "control:folders.op/revoke",
+      "control:folders.op/status",
+      "control:folders.trigger/allowed_on_iphone",
+      "control:folders.trigger/allowed_up_front",
+      "field:folders#entries",
+      "field:folders#full_disk",
+      "field:folders#granted",
+      "field:folders#home",
+      "field:folders#parent",
+      "field:folders#path",
+      "field:folders#truncated",
+      "param:folders#hidden",
+      "param:folders#name",
+      "param:folders#op",
+      "param:folders#path",
+      "param:folders#trigger",
+      "service:folders"
+    ],
     "liveness": [
       "control:liveness/ping=1",
       "control:liveness/pong=2"
@@ -433,6 +463,10 @@
     "site-data-handoff-v1": [
       "service:site-data"
     ],
+    "site-data-switch-v1": [
+      "control:site-data.trigger/allowed_on_iphone",
+      "control:version.capabilities/site-data-switch-v1"
+    ],
     "surface-stream-v1": [
       "param:surface#tab",
       "param:surface#video",
@@ -442,14 +476,21 @@
     "tab-snapshots-v1": [
       "service:tabs"
     ],
+    "tailnet-v1": [
+      "control:worker-forward/tailnet-init",
+      "control:worker-forward/tailnet-resp",
+      "event:tailnet-init",
+      "event:tailnet-resp",
+      "field:tailnet-init#lanes",
+      "field:tailnet-init#token",
+      "field:tailnet-resp#endpoints",
+      "field:tailnet-resp#lanes"
+    ],
     "terminal-full-screen-frames-v1": [
       "control:set-client-info.capabilities/terminal-full-screen-frames-v1"
     ],
     "terminal-shell-lines-v1": [
       "control:set-client-info.capabilities/terminal-shell-lines-v1"
-    ],
-    "try-pr-v1": [
-      "service:try-pr"
     ],
     "webrtc-media": [
       "field:webrtc-offer#mediaFor"
@@ -480,5 +521,8 @@
       2,
       3
     ]
+  },
+  "retired": {
+    "try-pr-v1": "2026-12-08: the try-pr service (cmux Dev's Try a pull request picker, cmux-next-ios/scripts/try.sh) is removed; an iPhone dev build to hand over is cmux-next-ios/scripts/review.sh --tag. An older phone that asks gets unknown_service."
   }
 }

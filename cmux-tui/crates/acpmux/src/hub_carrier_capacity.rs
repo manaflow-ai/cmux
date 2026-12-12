@@ -54,24 +54,18 @@ impl HubCarrier {
     }
 }
 
-/// How a relay words a circuit it refused for the far machine's slot capacity. Both relays: the
-/// Cloudflare relay's slot circuit quota or allocation rate (`slot-circuit-capacity`) and busy slot
-/// (`slot-busy`), and every code the self-hosted `cmux-relay` sends through `RelayError::capacity`
-/// (close 1013, retryable): its slot, control, active, pending and rate limits. A lease, a pending
-/// join or the second's window frees room within seconds. Before, only the Cloudflare two counted,
-/// so a move through `cmux-relay` failed on its first `slot-allocation-rate-limit` (the
-/// 2026-11-30 13:14Z session-move-gcp run: "transfer.unreachable: link transport failed: relay
-/// allocation is temporarily unavailable"). `every_relay_capacity_code_counts` reads both relays'
-/// sources so a new capacity code cannot be missed again.
-pub(crate) const CAPACITY_CODES: [&str; 7] = [
-    "(relay code slot-circuit-capacity)",
-    "(relay code slot-busy)",
-    "(relay code slot-limit)",
-    "(relay code slot-control-limit)",
-    "(relay code slot-active-circuit-limit)",
-    "(relay code slot-pending-circuit-limit)",
-    "(relay code slot-allocation-rate-limit)",
-];
+/// How a relay words a circuit refusal it marked retryable (cmux-remote `read_until_allocation`:
+/// a `retryable` relay Error is "relay allocation is temporarily unavailable (relay code CODE)").
+/// Every such refusal is waited out, not only the slot's circuit quota or allocation rate
+/// (`slot-circuit-capacity`) and a busy slot (`slot-busy`): the production relay worker
+/// (cmux-platform `workers/cmux-remote-relay`) also marks `standby-capacity`, `daemon-offline`
+/// (the far daemon is between registrations) and `internal-error` retryable, and the self-hosted
+/// relay (`cmux-relay`) its slot, circuit and queue limits. Before, those failed a move at the
+/// first refusal (session-move-gcp probe, 2026-11-30 13:14Z: "relay allocation is temporarily
+/// unavailable" after the 503 fix). A relay's refusal of its ticket (`credential-unavailable`)
+/// is not waited out: no redial renews it, and the link reports it as its offline reason.
+const RETRYABLE_ALLOCATION: &str = "relay allocation is temporarily unavailable";
+const NOT_CAPACITY: [&str; 1] = ["credential-unavailable"];
 
 /// The waits between a dial's tries while the relay answers with a capacity refusal: about 16 s in
 /// all, inside a move's own wait (`hub/transfer_pull.rs` `MOVE_WAIT`). Before, the first refusal
@@ -87,9 +81,10 @@ pub(crate) const CAPACITY_WAITS: [Duration; 6] = [
     Duration::from_secs(8),
 ];
 
-/// Whether `error` is the relay's capacity refusal ([`CAPACITY_CODES`]).
+/// Whether `error` is a relay refusal it marked retryable ([`RETRYABLE_ALLOCATION`]), other than
+/// one [`NOT_CAPACITY`] names.
 pub(crate) fn capacity_refusal(error: &str) -> bool {
-    CAPACITY_CODES.iter().any(|code| error.contains(code))
+    error.contains(RETRYABLE_ALLOCATION) && !NOT_CAPACITY.iter().any(|code| error.contains(code))
 }
 
 /// `dial`, and on a capacity refusal ([`capacity_refusal`]): first `kept`, a stream on a kept

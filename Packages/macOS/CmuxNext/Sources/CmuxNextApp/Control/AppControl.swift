@@ -8,6 +8,7 @@ public import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextErrorJournal
+import CmuxNextFeedback
 import CmuxNextMacScreen
 import CmuxNextNotifications
 import CmuxNextPages
@@ -36,7 +37,7 @@ final class AppControl {
     private lazy var perfProbes = PerfProbes(
         watchdog: watchdog,
         frames: PerfProbes.foundation { [probe = DebugFrameProbe()] in probe.handle(action: $0["action"] as? String, raw: $0["raw"] as? Bool == true) },
-        layoutCounters: { DebugLayoutCounters.handle($0) },
+        layoutCounters: { DebugLayoutCounters.handle($0).addingCounters(DaemonReaderStats.snapshot()) },
         tabSwitch: { DebugTabSwitch.timer.handle($0, key: "switches") },
         workspaceSwitch: { DebugWorkspaceSwitch.timer.handle($0, key: "switches") },
         inputLatency: PerfProbes.foundation { [probe = PerfInputLatencyProbe()] in probe.handle($0) }, driveScroll: PerfProbes.foundation { [driver = PerfScrollDriver()] in driver.handle($0) },
@@ -96,11 +97,10 @@ final class AppControl {
         service.router.register(FeedControl.methods(services: services))
         service.router.register(ServerReachControl.methods(services: services))
         service.router.register(KeybindingControl.methods(services: services))
-        // `video.frames`: a video's numbers and frames for the agent tools `video_info` and `video_frames`.
-        service.router.register(VideoControl().methods())
-        // `agent.acpmux`: the acpmux this app's chat tabs use (`cmux agents chat new`, #23026).
-        let build = services.environment.build
-        service.router.register([.agentAcpmux {
+        // `video.frames` (agent tools `video_info`, `video_frames`); `feedback.submit` (`cmux feedback --email --body`).
+        service.router.register(VideoControl().methods() + FeedbackControl().methods())
+        let build = services.environment.build // `agent.acpmux`: the acpmux chat tabs use (`cmux agents chat new`, #23026)
+        service.router.register([.agentAcpmux(daemonLink: services.daemon.cloudAPILink) {
             let bin = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)
             return AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: bin, environment: ProcessInfo.processInfo.environment)
                 .map { ($0.socketPath, $0.home.path) }
@@ -115,7 +115,6 @@ final class AppControl {
         service.router.register(PermissionsControl.methods(services: services))
         service.router.register(ControlMethod.notifications(services: services))
         service.router.register(SessionTransferControl.methods(services: services))
-        service.router.register([CloudMachineStreamControl.method { [weak services] machine in try? await (await MainActor.run { services?.machines.session(machine)?.daemon.remoteEndpoint })?().socketPath }, CloudPlaceControl.method { [weak services] in services?.cloud.place.moveView(of: $0) }])
         // The error journal (`cmux errors`): app log, page consoles, acpmux, Chief, crash reports.
         let errors = ErrorJournalService.make(environment: services.environment)
         errorJournal = errors
@@ -141,8 +140,8 @@ final class AppControl {
             // `browser.import_offer`: where the Chrome import card stands, read-only (a NIGHTLY read-back; BrowserImportOfferReadout).
             .mainActor("browser.import_offer") { [weak services] _ in .value(services?.onboarding.browserImportOffer.readout() ?? .null) },
             .mainActor("themes.reloads") { [weak services] _ in .value(.object(["reload": services?.settings?.reloadTimeline.report ?? .array([])])) }, // ThemeReloadTimeline, read-only, NIGHTLY too (debug.themes is DEV only)
-            // `apps.views`: each open extension view and the words it shows now (read-only).
-            .mainActor("apps.views") { [weak services] call in .value(services?.apps.client.viewsReport(app: call.params["app"]?.stringValue) ?? .null) },
+            .mainActor("docks.state") { [weak services] _ in .value(services.map { DebugDockColumns.handle([:], services: $0) } ?? .null) }, // debug.dock's report, read-only, NIGHTLY too (debug.dock is DEV only; feature-flows dock-in-app)
+            .mainActor("apps.views") { [weak services] call in .value(services?.apps.client.viewsReport(app: call.params["app"]?.stringValue) ?? .null) }, // each open extension view and the words it shows now (read-only)
             // Ghostty config keys and keybind actions cmux does not apply (R92).
             GhosttyDiagnosticsControl().method,
             // `cmux app chat perf`: a chat page's frames and record-to-paint times, read-only; finds the page, never shows it.
@@ -151,7 +150,7 @@ final class AppControl {
                 guard tab.agentSession != nil else { return .notAgentChat }
                 return services.madeAgentTabs.map { tabs in let key = tabs.tabKey(of: tab); return tabs.views[key].map { .page($0) } ?? tabs.pageStampBook.log("\(key)").map { .notLoadedStamped($0) } ?? .notLoaded } ?? .notLoaded
             }.controlMethod(sources: { [weak services] in services?.madeAgentTabs?.retirer.sources }, pages: { [weak services] in services?.madeAgentTabs.map { .init(views: $0.views.count, newTab: $0.views.marked.count, frozen: services?.cache.hibernation?.agentPages?.pages.frozen.count ?? 0, released: services?.cache.hibernation?.agentPages?.pages.releasedCount ?? 0) } }),
-            AgentChatMemoryControl(chats: { [weak services] in services?.madeAgentTabs.map { store in store.views.entries.map { ($0.key.machine, $0.key.key, $0.value, store.views.marked.contains($0.key)) } } ?? [] }, daemonPid: { [weak services] in services?.machines.local.identity?.pid }).controlMethod, ClickTraceControl.method(), // `cmux app chat memory` (pids only; Rust reads the footprints) and `cmux app clicks` (where the last presses went, every build)
+            AgentChatMemoryControl(chats: { [weak services] in services?.madeAgentTabs.map { store in store.views.entries.map { ($0.key.machine, $0.key.key, $0.value, store.views.marked.contains($0.key)) } } ?? [] }, daemonPid: { [weak services] in services?.machines.local.identity?.pid }).controlMethod, ClickTraceControl.method(), ChildLaunchesControl.method(), // `cmux app chat memory` (pids only; Rust reads the footprints), `cmux app clicks` (where the last presses went, every build) and `children.launches` (child processes by kind)
         ])
         // Frames, hangs, layout counters and switch times in Release too, off by default (PerfProbes):
         // `perf.probes.enable {"on": true}` opens them for `cmux perf profile --frames`.
@@ -162,9 +161,9 @@ final class AppControl {
         // Diagnostics for tagged DEV builds; a release build registers none (ControlRouter drops them: Configuration.allowsDebugMethods).
         #if DEBUG || CMUX_BENCH_HOOKS
         // The newest action runs and the over-budget counters (zero-latency.md, the budget contract).
-        service.router.register([budget.method(registry: registry)])
-        service.router.register(DebugHibernationControl.methods(services) + [services.computerUsePreviews.floatingPreviewDebugMethod(menu: services.menuBarExtra)])  // + the CU floating preview for ui-proof looks
-        service.router.register([services.chiefPetMini.debugMethod(), services.personInput.actAsMe.debugMethod()])  // debug.chief_pet, debug.act_as_me: captures
+        service.router.register([budget.method(registry: registry), .mainActor("debug.input_dispatch") { [weak services] _ in .value(services.flatMap(DebugNativeInput.report) ?? .null) }])  // + debug.input_dispatch: which input reached the app's dispatch
+        service.router.register(DebugHibernationControl.methods(services) + [.debugPerf { [weak services] in services?.cache.cef.trackerStats.reportFields ?? [:] }, services.computerUsePreviews.floatingPreviewDebugMethod(menu: services.menuBarExtra)])  // + debug.perf, and the CU floating preview for ui-proof looks
+        service.router.register([services.personInput.actAsMe.debugMethod()])  // debug.act_as_me: captures
         service.router.register(DebugWindowsControl.methods(services) + [services.daemon.debugControlMethod { [weak services] in services?.windows.controllers.map { (id: $0.state.id, shows: $0.recoveryShows) } ?? [] }, services.daemon.debugRequestLatencyMethod()] + services.daemon.creationHold.methods + services.daemon.closeReadHold.methods)
         terminalDisplayProbe.terminals = { [weak services] in services?.cache.terminals.map { ($0.key, $0.value.session) } ?? [] }
         service.router.register([
@@ -246,7 +245,7 @@ final class AppControl {
                 guard let services else { return .value(.null) }
                 return .value(DebugHome.delivery(services: services))
             },
-            // Room, workspace and terminal theme scopes.
+            // Room, workspace and terminal theme scopes (a terminal's follows its workspace).
             .mainActor("debug.themes") { [weak services] _ in
                 guard let services else { return .value(.null) }
                 return .value(DebugThemes.report(services: services))
@@ -408,6 +407,10 @@ final class AppControl {
             .mainActor("debug.app_activation") { call in
                 .value(DebugAppActivation.send(call.params))
             },
+            // The main window off the screen and back without activating, its page layers sampled (CEFPageRevealProbe).
+            .mainActor("debug.page_reveal") { [probe = CEFPageRevealProbe()] call in
+                .value(CmuxNextSettings.JSONValue(foundation: probe.run(action: call.params["action"]?.stringValue ?? "samples")) ?? .null)
+            },
             .mainActor("debug.palette.capture") { [weak services] call in
                 guard let services else { return .value(.null) }
                 return .value(DebugPaletteCapture.capture(call.params, services: services))
@@ -482,6 +485,7 @@ final class AppControl {
             },
             .mainActor("debug.sidebar_filter") { [weak services] call in .value(services.map { DebugSidebarFilter.run(call.params, $0) } ?? .null) },
             .mainActor("debug.sidebar_rows") { [weak services] call in .value(services.map { DebugSidebarRows.report(call.params, services: $0) } ?? .null) },
+            .mainActor("debug.sidebar_conformance") { [weak services] call in .value(services.map { DebugSidebarConformance.handle(call.params, services: $0) } ?? .null) }, // the shown sidebar against a full rebuild (sidebar_conformance.py)
             .mainActor("debug.sidebar_wheel") { [weak services] call in .value(services.map { DebugSidebarWheel.post(call.params, services: $0) } ?? .null) },
             .mainActor("debug.text_field") { [weak services] call in .value(DebugFieldEditor.run(call.params, window: services?.windows.active?.window)) },
             .mainActor("debug.sidebar_rename") { [weak services] call in
@@ -513,7 +517,7 @@ final class AppControl {
             // Instant new tab: spares, opening times, the field (new-tab.md 2.3); new terminal stages (cx-6so.58).
             .async("debug.new_tab") { [weak services] call in
                 await DebugNewTab.handle(call.params, services)
-            }.withDeadline(.fixed(.seconds(15))), DebugNewTerminalTrace.method(services),
+            }.withDeadline(.fixed(.seconds(15))), DebugNewTerminalTrace.method(services), DebugNewTab.stagesMethod(services),
             // Agent chat open: stages and the pane's surface per frame (Leo 2026-10-22, the black gap).
             DebugChatOpenTrace.method(services),
             // R131: hover card retarget timing across the focused strip's tabs.
@@ -693,6 +697,11 @@ final class AppControl {
             .mainActor("debug.sidebar_group_drag") { [weak services] call in
                 guard let services else { return .value(.null) }
                 return .value(DebugSidebarGroupDrag.run(call.params, services: services))
+            },
+            // `debug.views_at {x, y}`: every view of the main window over a window point, with its layer's moves and masks.
+            .mainActor("debug.views_at") { [weak services] call in
+                guard let window = services?.windows.controllers.first?.window else { return .value(.object(["error": .string("no window")])) }
+                return .value(CmuxNextSettings.JSONValue(foundation: ViewsAtReport.report(in: window, x: call.params["x"]?.doubleValue ?? 0, y: call.params["y"]?.doubleValue ?? 0)) ?? .null)
             },
             // `debug.view_key {view, key, modifiers?, window?}`: a real key-down/up into a
             // named view made first responder; `debug.focus_ring`: the sidebar's ring (cx-tupd).

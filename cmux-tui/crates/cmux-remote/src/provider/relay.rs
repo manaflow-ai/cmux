@@ -113,6 +113,8 @@ mod dial_standby;
 mod registration_loop;
 #[path = "relay_registration_state.rs"]
 mod registration_state;
+#[path = "relay_pausing_mark.rs"]
+mod relay_pausing_mark;
 #[path = "relay_standby.rs"]
 mod standby;
 use crate::link::{FrameLink, LinkError};
@@ -124,6 +126,7 @@ use crate::provider::{
 use liveness::{
     CHECK_INTERVAL, CLOCK_JUMP, Check, ClockWatch, Ended, Liveness, Retry, random_unit,
 };
+pub use registration_loop::announce_registrations_pausing;
 use registration_loop::*;
 pub use registration_state::RegistrationState;
 #[cfg(test)]
@@ -145,7 +148,6 @@ const MAX_RELAY_CONTROL_MESSAGE_BYTES: usize = 16 * 1024;
 /// parks on the relay until the daemon restarts (65 s in one measured cold
 /// start). Past this, the open fails as a retryable transport error.
 pub(crate) const RELAY_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const DEFAULT_CREDENTIAL_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 /// The bound on one callback credential fetch ([`RelayCredentialSource::callback`]). A
 /// callback asks a platform for a ticket (the hub carrier's `POST /v1/mesh/carrier`, itself
 /// bounded at 30 s); one that never answers (a mint that stalls) would hold a registration in
@@ -158,6 +160,13 @@ pub const CREDENTIAL_CALLBACK_TIMEOUT: Duration = Duration::from_secs(35);
 /// this leaves it 5 s more to start and exit, so a slow answer that still
 /// comes is used, not killed at 10 s and asked for again.
 pub const DAEMON_TICKET_COMMAND_TIMEOUT: Duration = Duration::from_secs(35);
+/// A client's relay ticket command's timeout ([`RelayCredentialSource::command`]).
+/// It was 10 s, a fixed ceiling on the command: one that asks a service for
+/// its ticket, as a daemon's does, answers slower on a busy machine, and one
+/// killed at 10 s is asked again from scratch, so a slow answer never came.
+/// The same bound as a daemon's: a slow answer is used, a hung command still
+/// ends.
+const DEFAULT_CREDENTIAL_COMMAND_TIMEOUT: Duration = DAEMON_TICKET_COMMAND_TIMEOUT;
 /// How much of a failed credential command's stderr its error keeps: the
 /// last bytes, where the reason usually is.
 const CREDENTIAL_COMMAND_STDERR_TAIL_BYTES: usize = 2 * 1024;
@@ -747,6 +756,8 @@ struct RelayCircuitLink {
     receiver: Mutex<RelayCircuitReceiver>,
     terminal: watch::Sender<Option<LinkError>>,
     closed: AtomicBool,
+    /// Who ended the circuit and why, from the relay's Close frame ([`FrameLink::closed_by`]).
+    closed_by: std::sync::Mutex<Option<String>>,
 }
 
 enum RelayCircuitSender {
@@ -766,6 +777,25 @@ enum RelayCircuitCommand {
     Frame(Bytes),
     Message(Message),
     Close(oneshot::Sender<Result<(), LinkError>>),
+}
+
+/// A relay circuit's Close frame in words: the relay's code and its reason (cmux-platform
+/// `workers/cmux-remote-relay/src/slot.rs`: 1011 `circuit peer disconnected` when the far
+/// machine's end dropped, `circuit pairing failed`, 1008 policy, 1013 overloaded), so a handshake
+/// that ends on it names who ended it instead of a bare EOF. The reason is the relay's own short
+/// line, cut to 120 characters of printable text.
+pub(crate) fn relay_close_words(
+    frame: Option<&tokio_tungstenite::tungstenite::protocol::CloseFrame>,
+) -> String {
+    let Some(frame) = frame else {
+        return "the relay closed the circuit with no close code".into();
+    };
+    let reason: String = frame.reason.chars().filter(|c| !c.is_control()).take(120).collect();
+    if reason.is_empty() {
+        format!("the relay closed the circuit (close {})", u16::from(frame.code))
+    } else {
+        format!("the relay closed the circuit (close {}: {reason})", u16::from(frame.code))
+    }
 }
 
 impl RelayCircuitLink {
@@ -797,6 +827,7 @@ impl RelayCircuitLink {
             }),
             terminal,
             closed: AtomicBool::new(false),
+            closed_by: std::sync::Mutex::new(None),
         }
     }
 
@@ -975,6 +1006,10 @@ impl FrameLink for RelayCircuitLink {
         self.maximum
     }
 
+    fn closed_by(&self) -> Option<String> {
+        self.closed_by.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
         ensure_relay_frame_size(frame.len(), self.maximum)?;
         self.send_message(RelayCircuitCommand::Frame(frame)).await
@@ -1043,17 +1078,20 @@ impl FrameLink for RelayCircuitLink {
                             self.publish_terminal(error.clone());
                             return Err(error);
                         }
-                        Ok(RelayControl::Error { retryable: true, .. }) => {
-                            return Err(LinkError::Transport(
-                                "relay circuit became unavailable".into(),
-                            ));
+                        Ok(RelayControl::Error { code, retryable: true, .. }) => {
+                            // The relay's code (circuit-timeout, peer-disconnected, ...) says why, so a
+                            // reader can tell an idle close from a dropped peer.
+                            return Err(LinkError::Transport(format!(
+                                "relay circuit became unavailable ({})",
+                                sanitize_relay_code(&code)
+                            )));
                         }
                         Ok(RelayControl::Error { retryable: false, .. }) => {
                             return Err(LinkError::Protocol(
                                 "relay circuit was rejected after establishment".into(),
                             ));
                         }
-                        Ok(RelayControl::Ping { nonce }) => {
+                        Ok(RelayControl::Ping { nonce, .. }) => {
                             self.send_control(&RelayControl::Pong { nonce }).await?;
                         }
                         Ok(RelayControl::Pong { .. }) => {}
@@ -1073,7 +1111,13 @@ impl FrameLink for RelayCircuitLink {
                     self.send_message(RelayCircuitCommand::Message(Message::Pong(payload))).await?;
                 }
                 Some(Ok(Message::Pong(_))) => {}
-                Some(Ok(Message::Close(_))) | None => {
+                Some(Ok(Message::Close(frame))) => {
+                    *self.closed_by.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(relay_close_words(frame.as_ref()));
+                    self.publish_terminal(LinkError::Closed);
+                    return Ok(None);
+                }
+                None => {
                     self.publish_terminal(LinkError::Closed);
                     return Ok(None);
                 }
@@ -1207,71 +1251,51 @@ impl LinkGroup for RelayLinkGroup {
                 self.allocated.store(true, Ordering::Release);
                 return Ok(self.inline_link_awaiting(control, lane, request.generation));
             }
-            match request_allocation(
-                &mut control,
-                &self.config,
-                &self.credentials,
-                allocation_wait(wait_until, self.config.control_timeout),
-                &lane,
-                request.generation,
-            )
-            .await
-            {
-                Ok(Allocation::Inline(_circuit)) => {
-                    self.allocated.store(true, Ordering::Release);
-                    return Ok(self.inline_link(control));
-                }
-                Ok(Allocation::Circuit(circuit, ticket)) => {
-                    *stored_control = Some(control);
-                    self.allocated.store(true, Ordering::Release);
-                    (circuit, ticket)
-                }
-                Err(AllocationError::Terminal(error)) => {
-                    *stored_control = Some(control);
-                    return Err(error);
-                }
-                Err(
-                    error @ (AllocationError::Reconnect(_) | AllocationError::Authentication(_)),
-                ) => {
-                    let control_error = error.into_provider_error();
-                    drop(control);
-                    if self.closed.load(Ordering::Acquire) {
-                        return Err(ProviderError::Transport(
-                            "relay connection group is closed".into(),
-                        ));
+            let mut reconnected = false;
+            loop {
+                match request_allocation(
+                    &mut control,
+                    &self.config,
+                    &self.credentials,
+                    allocation_wait(wait_until, self.config.control_timeout),
+                    &lane,
+                    request.generation,
+                )
+                .await
+                {
+                    Ok(Allocation::Inline(_circuit)) => {
+                        self.allocated.store(true, Ordering::Release);
+                        return Ok(self.inline_link(control));
                     }
-                    let mut replacement = connect_provider_control(
-                        &self.endpoint,
-                        &self.credentials,
-                        limit,
-                        &self.tls,
-                    )
-                    .await
-                    .map_err(|error| relay_reconnect_error(&control_error, error))?;
-                    match request_allocation(
-                        &mut replacement,
-                        &self.config,
-                        &self.credentials,
-                        allocation_wait(wait_until, self.config.control_timeout),
-                        &lane,
-                        request.generation,
-                    )
-                    .await
-                    {
-                        Ok(Allocation::Inline(_circuit)) => {
-                            self.allocated.store(true, Ordering::Release);
-                            return Ok(self.inline_link(replacement));
+                    Ok(Allocation::Circuit(circuit, ticket)) => {
+                        *stored_control = Some(control);
+                        self.allocated.store(true, Ordering::Release);
+                        break (circuit, ticket);
+                    }
+                    Err(AllocationError::Terminal(error)) => {
+                        *stored_control = Some(control);
+                        return Err(error);
+                    }
+                    Err(error) => {
+                        let control_error = error.into_provider_error();
+                        if reconnected {
+                            return Err(control_error);
                         }
-                        Ok(Allocation::Circuit(circuit, ticket)) => {
-                            *stored_control = Some(replacement);
-                            self.allocated.store(true, Ordering::Release);
-                            (circuit, ticket)
+                        drop(control);
+                        if self.closed.load(Ordering::Acquire) {
+                            return Err(ProviderError::Transport(
+                                "relay connection group is closed".into(),
+                            ));
                         }
-                        Err(AllocationError::Terminal(error)) => {
-                            *stored_control = Some(replacement);
-                            return Err(error);
-                        }
-                        Err(error) => return Err(error.into_provider_error()),
+                        control = connect_provider_control(
+                            &self.endpoint,
+                            &self.credentials,
+                            limit,
+                            &self.tls,
+                        )
+                        .await
+                        .map_err(|error| relay_reconnect_error(&control_error, error))?;
+                        reconnected = true;
                     }
                 }
             }
@@ -1386,6 +1410,7 @@ async fn send_connect(
             generation,
             // `read_until_allocation` reads past `Parked` to the answer.
             accepts_parked: true,
+            wake: false,
             grant: grant.as_deref().map(ToOwned::to_owned),
             inline: standby::inline_wanted(),
         },
@@ -1429,7 +1454,7 @@ async fn read_until_allocation(
                     AllocationError::Terminal(relay_rejection(&code))
                 });
             }
-            RelayControl::Ping { nonce } => {
+            RelayControl::Ping { nonce, .. } => {
                 send_control(socket, &RelayControl::Pong { nonce })
                     .await
                     .map_err(AllocationError::Reconnect)?;
@@ -1944,17 +1969,13 @@ struct DaemonControl {
     /// The ticket this registered with, for its Standby sockets (relay_standby.rs).
     ticket: standby::StandbyTicket,
     /// When to register again with a fresh ticket, before this one expires:
-    /// [`RENEW_AT_LIFETIME_FRACTION`] of the ticket's lifetime after it was
+    /// [`cmux_deadline::RENEW_AT_LIFE`] of the ticket's lifetime after it was
     /// fetched (on this machine's monotonic clock, so a skewed wall clock does
     /// not move it). None when the source cannot give a new ticket or the
     /// ticket's lifetime is not readable: such a registration lasts as before.
     renew_at: Option<Instant>,
 }
 
-/// A registration renews when this share of its ticket's lifetime has passed
-/// (200 s of a platform ticket's 300 s), which leaves a third of it for a
-/// renewal that fails to be retried before the relay ends the registration.
-const RENEW_AT_LIFETIME_FRACTION: (u32, u32) = (2, 3);
 /// The wait before trying a failed renewal again.
 const RENEWAL_RETRY: Duration = Duration::from_secs(5);
 
@@ -1966,9 +1987,9 @@ fn renewal_time(
     if !credentials.renews() {
         return None;
     }
-    let (numerator, denominator) = RENEW_AT_LIFETIME_FRACTION;
-    let lifetime = credential.lifetime()?;
-    Some(fetched_at + lifetime * numerator / denominator)
+    // 200 s of a platform ticket's 300 s: a third is left for a renewal that fails to be
+    // retried before the relay ends the registration.
+    Some(cmux_deadline::renew_point(fetched_at, credential.lifetime()?))
 }
 
 async fn authenticate_daemon_control(

@@ -40,6 +40,7 @@ fn hub(home: &std::path::Path) -> Arc<Hub> {
     hub.set_harness_homes(crate::adopt::HarnessHomes {
         claude: home.to_owned(),
         codex: home.join("no-codex"),
+        antigravity: home.join("antigravity"),
     });
     hub
 }
@@ -114,8 +115,11 @@ fn the_open_plan_counts_a_claude_sr2_profile_as_a_claude_store() {
     let home = home("open");
     let mut cfg = config(&home);
     cfg.harnesses.remove("claude");
-    let homes =
-        crate::adopt::HarnessHomes { claude: home.join("default"), codex: home.join("codex") };
+    let homes = crate::adopt::HarnessHomes {
+        claude: home.join("default"),
+        codex: home.join("codex"),
+        antigravity: home.join("antigravity"),
+    };
     let profiles = crate::chats::store_profiles(&cfg, &homes);
     let sr2 = profiles.iter().find(|p| p.name == "claude-sr2").expect("claude-sr2 adopts");
     assert_eq!(sr2.family, "claude");

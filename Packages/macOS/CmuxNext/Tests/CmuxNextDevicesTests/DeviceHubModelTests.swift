@@ -11,6 +11,19 @@ import Testing
         DeviceHub(client: makeClient(stub, identity: me), secrets: secrets, deviceName: "Studio", now: fixedNow)
     }
 
+    @Test func cloudScreenHostsAreNotPersonalDevices() async throws {
+        let devices: [HubDevice] = [
+            .init(id: "vm", name: "Build", platform: .linux, kind: "linux-desktop", online: true),
+            .init(id: "old", name: "Offline", platform: .linux, kind: "cloud"),
+            .init(id: "desk", name: "Cloud", platform: .linux, kind: "linux-desktop", online: true),
+        ]
+        let response = try JSONEncoder().encode(["devices": devices])
+        let hub = makeHub(StubHub.routes(["GET /v1/devices": (200, String(decoding: response, as: UTF8.self))]))
+        await hub.refreshDevices()
+        #expect(hub.otherDevices(excludingCloud: ["vm"]).map(\.id) == ["desk"])
+        #expect(hub.otherDevices.count == 3)
+    }
+
     @Test func aDevicesPushRefetchesTheDevices() async {
         let me = self.me, phone = self.phone
         let listed = Locked([(me, "Studio")])
@@ -287,7 +300,8 @@ import Testing
         await hub.start()
         #expect(hub.status == .ready)
         #expect(hub.identity.id == fresh.id)
-        let registrations = stub.requests.filter { $0.url.path == "/v1/devices" }
+        // Registrations only: since #52315 start() also reads the list (a GET of the same path) once registered.
+        let registrations = stub.requests.filter { $0.method == "POST" && $0.url.path == "/v1/devices" }
         #expect(registrations.map { $0.header("X-Device-Id") } == [me.id, fresh.id])
         #expect(registrations.last?.jsonBody?["signingKey"] as? String == fresh.signingKey)
         hub.stop()

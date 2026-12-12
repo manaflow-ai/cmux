@@ -658,7 +658,14 @@ impl App {
                     .collect()
             })
             .unwrap_or_default();
-        for cand in ["reasoning_effort", "effort", "thought_level", "thinking", "reasoning"] {
+        for cand in [
+            "reasoning_effort",
+            "effort",
+            "thought_level",
+            "thinking_level",
+            "thinking",
+            "reasoning",
+        ] {
             if ids.iter().any(|i| i == cand) {
                 self.open_config_picker(cand);
                 return;
@@ -764,9 +771,8 @@ impl App {
             })
             .collect();
         let title = match config_id {
-            "effort" | "reasoning_effort" | "thought_level" | "thinking" | "reasoning" => {
-                "Effort".to_owned()
-            }
+            "effort" | "reasoning_effort" | "thought_level" | "thinking_level" | "thinking"
+            | "reasoning" => "Effort".to_owned(),
             "model" => "Model".to_owned(),
             "mode" => "Mode".to_owned(),
             other => {

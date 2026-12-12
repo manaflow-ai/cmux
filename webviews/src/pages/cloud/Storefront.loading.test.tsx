@@ -1,6 +1,6 @@
 // The storefront's plan read says nothing while it is quick: its "Loading…" shows only once the read
 // has lasted LOADING_SHOWN_MS, as the page's own first read does (Leo, 2026-11-14: "i also want all our
-// connectivity stuff to shut the fuck up").
+// connectivity stuff to be quiet").
 import { act } from "react";
 import { afterAll, expect, jest, test } from "bun:test";
 import { JSDOM } from "jsdom";

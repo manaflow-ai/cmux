@@ -46,9 +46,11 @@ public struct RowCommands: Sendable {
     }
 
     /// Every row height of `column` (`set-row-heights`).
-    public func setRowHeights(column: ColumnID, heights: [RowHeightValue], fit: Bool, transaction: UInt64? = nil) async throws {
+    public func setRowHeights(column: ColumnID, heights: [RowHeightValue], fit: Bool, transaction: UInt64? = nil,
+                              expectedLayoutRevision: UInt64? = nil) async throws {
         try await requireRows()
-        _ = try await connection.request(SetRowHeightsRequest(column: column, heights: heights, fit: fit, transaction: transaction))
+        _ = try await ExtraWire.send(SetRowHeightsRequest(column: column, heights: heights, fit: fit, transaction: transaction),
+                                     expectedLayoutRevision: expectedLayoutRevision, on: connection)
     }
 
     private func requireRows() async throws {

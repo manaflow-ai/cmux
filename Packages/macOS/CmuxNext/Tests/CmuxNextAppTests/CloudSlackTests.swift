@@ -6,7 +6,7 @@ import Testing
 /// sends the route or the Chief, the credential and the team, and passes back the body the daemon answers.
 @Suite(.serialized)
 struct CloudSlackTests {
-    typealias FakeDaemon = CloudDaemonRunTests.FakeDaemon
+    typealias FakeDaemon = CloudAPIFakeDaemon
 
     private func client(_ daemon: FakeDaemon) throws -> CloudDaemon {
         var client = CloudDaemon.workerMachines(baseURL: try #require(URL(string: "https://platform.standin.invalid")),

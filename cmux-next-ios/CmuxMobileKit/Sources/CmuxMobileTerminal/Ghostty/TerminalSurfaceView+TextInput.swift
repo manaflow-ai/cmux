@@ -33,10 +33,9 @@ extension TerminalSurfaceView: UITextInput {
         } else {
             withTextChange { perform(input.insertText(text)) }
         }
-        keyboardContextStale = false
-        #if DEBUG
-        NotificationCenter.default.post(name: TerminalModel.debugKeyAccepted, object: self)
-        #endif
+        // Keys held behind this text went out with it (Return after a typed burst): the
+        // keyboard did not type those.
+        keyboardContextStale = input.releasedHeldKeys
     }
 
     public func deleteBackward() {

@@ -15,6 +15,7 @@ use super::Mux;
 use crate::conversation_store::attachments::{
     DerivedDeclaration, MAX_CHUNK_BYTES, Piece, UploadDeclaration,
 };
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// Attachment uploads, reads and download links on an authenticated
 /// WebSocket connection (a page that presented the daemon's credential or
@@ -91,10 +92,7 @@ pub(super) fn piece(value: Option<String>, field: &str) -> anyhow::Result<Piece>
     }
 }
 
-pub(super) fn derived(
-    value: Option<Value>,
-    field: &str,
-) -> anyhow::Result<Option<DerivedDeclaration>> {
+fn derived(value: Option<Value>, field: &str) -> anyhow::Result<Option<DerivedDeclaration>> {
     value
         .filter(|value| !value.is_null())
         .map(|value| super::conversations::decode(value, field))
@@ -125,29 +123,30 @@ fn require_owner_client(mux: &Mux, client: u64) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `conversation-attachment-upload`, one step per call.
-pub(super) fn put(mux: &Mux, client: u64, params: UploadParams) -> anyhow::Result<Value> {
-    require_owner_client(mux, client)?;
-    let actor = mux.conversation_principal(client);
+impl UploadParams {
+    pub(super) fn declaration(self) -> anyhow::Result<(String, UploadDeclaration)> {
+        let conversation = required(self.conversation, "conversation")?;
+        let declaration = UploadDeclaration {
+            sha256: required(self.sha256, "sha256")?,
+            byte_count: required(self.byte_count, "byte_count")?,
+            mime_type: required(self.mime_type, "mime_type")?,
+            name: required(self.name, "name")?,
+            width: self.width,
+            height: self.height,
+            duration_ms: self.duration_ms,
+            poster: derived(self.poster, "poster")?,
+            preview: derived(self.preview, "preview")?,
+        };
+        Ok((conversation, declaration))
+    }
+}
+
+pub(super) fn upload_chunk_or_cancel(
+    mux: &Mux,
+    client: u64,
+    params: UploadParams,
+) -> anyhow::Result<Value> {
     match params.op.as_str() {
-        "begin" => {
-            let conversation = required(params.conversation, "conversation")?;
-            let declaration = UploadDeclaration {
-                sha256: required(params.sha256, "sha256")?,
-                byte_count: required(params.byte_count, "byte_count")?,
-                mime_type: required(params.mime_type, "mime_type")?,
-                name: required(params.name, "name")?,
-                width: params.width,
-                height: params.height,
-                duration_ms: params.duration_ms,
-                poster: derived(params.poster, "poster")?,
-                preview: derived(params.preview, "preview")?,
-            };
-            let reply = mux.with_conversations(|store| {
-                store.attachment_begin(client, &actor, &conversation, &declaration)
-            })?;
-            Ok(serde_json::to_value(reply)?)
-        }
         "chunk" => {
             let upload = required(params.upload, "upload")?;
             let piece = piece(params.piece, "piece")?;
@@ -166,12 +165,6 @@ pub(super) fn put(mux: &Mux, client: u64, params: UploadParams) -> anyhow::Resul
             })?;
             Ok(json!({"received": received}))
         }
-        "commit" => {
-            let upload = required(params.upload, "upload")?;
-            let stored =
-                mux.with_conversations(|store| store.attachment_commit(client, &upload))?;
-            Ok(json!({"stored": stored}))
-        }
         "cancel" => {
             let upload = required(params.upload, "upload")?;
             mux.with_conversations(|store| store.attachment_cancel(client, &upload))?;
@@ -180,6 +173,28 @@ pub(super) fn put(mux: &Mux, client: u64, params: UploadParams) -> anyhow::Resul
         other => {
             anyhow::bail!("bad request: op must be begin, chunk, commit or cancel, not {other:?}")
         }
+    }
+}
+
+/// `conversation-attachment-upload`, one step per call.
+pub(super) fn put(mux: &Mux, client: u64, params: UploadParams) -> anyhow::Result<Value> {
+    require_owner_client(mux, client)?;
+    let actor = mux.conversation_principal(client);
+    match params.op.as_str() {
+        "begin" => {
+            let (conversation, declaration) = params.declaration()?;
+            let reply = mux.with_conversations(|store| {
+                store.attachment_begin(client, &actor, &conversation, &declaration)
+            })?;
+            Ok(serde_json::to_value(reply)?)
+        }
+        "commit" => {
+            let upload = required(params.upload, "upload")?;
+            let stored =
+                mux.with_conversations(|store| store.attachment_commit(client, &upload))?;
+            Ok(json!({"stored": stored}))
+        }
+        _ => upload_chunk_or_cancel(mux, client, params),
     }
 }
 

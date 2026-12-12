@@ -223,7 +223,30 @@ pub fn enter(role: Role) {
 /// the thread back: blocking-pool threads are reused for other work.
 pub fn background<T>(work: impl FnOnce() -> T) -> T {
     let _guard = enabled().then(imp::ThreadBackground::enter);
+    let was = IN_BACKGROUND.with(|b| b.replace(true));
+    let _back = Restore(was);
     work()
+}
+
+thread_local! {
+    /// Whether this thread runs [`background`] work now, whatever the tier policy says.
+    static IN_BACKGROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Puts [`IN_BACKGROUND`] back as [`background`] found it, a panic too.
+struct Restore(bool);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        IN_BACKGROUND.with(|b| b.set(self.0));
+    }
+}
+
+/// Whether this thread runs [`background`] work now: a lock that a foreground request waits on
+/// can tell a background holder, whose hold may last a cold scan, from a request's own short one
+/// (`worker_lock::RwLock::write_unless`).
+pub fn in_background() -> bool {
+    IN_BACKGROUND.with(std::cell::Cell::get)
 }
 
 /// Run `work`, a request's blocking read (a chat's log page, its prompt index), without holding a
@@ -466,3 +489,43 @@ mod journal_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "qos_tests.rs"]
 mod tests;
+
+/// A blocking read's last result, reused for `keep` after it was read: a reply that a client asks
+/// many times a second (`status`, on every pane's handshake) waits on no blocking thread while
+/// the read is recent. `K`: what the read depends on; another key reads again.
+pub struct Recent<K, T> {
+    slot: std::sync::Mutex<Option<(std::time::Instant, K, T)>>,
+    keep: std::time::Duration,
+}
+
+impl<K: PartialEq + Send + 'static, T: Clone + Send + 'static> Recent<K, T> {
+    pub const fn new(keep: std::time::Duration) -> Self {
+        Self { slot: std::sync::Mutex::new(None), keep }
+    }
+
+    /// The last read for `key` while it is under `keep` old; else `read`, run on the blocking
+    /// pool (never on a runtime worker) and kept. `None` when the blocking task did not end.
+    pub async fn get(
+        &'static self,
+        key: K,
+        read: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<T> {
+        if let Some(v) = self.fresh(&key) {
+            return Some(v);
+        }
+        let v = tokio::task::spawn_blocking(read).await.ok()?;
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        *slot = Some((std::time::Instant::now(), key, v.clone()));
+        Some(v)
+    }
+
+    fn fresh(&self, key: &K) -> Option<T> {
+        let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        let (at, k, v) = slot.as_ref()?;
+        (k == key && at.elapsed() < self.keep).then(|| v.clone())
+    }
+}
+
+/// How long a status read ([`Recent`]) is reused: what it shows (disk space, the update marker,
+/// the agents' use, itself sampled every 3 s) moves slower than a second.
+pub const STATUS_READ_KEEP: std::time::Duration = std::time::Duration::from_secs(1);

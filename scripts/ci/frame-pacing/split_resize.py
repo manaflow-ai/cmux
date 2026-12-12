@@ -78,7 +78,10 @@ import shlex
 import time
 from pathlib import Path
 
-import browser_resize
+import sys  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # this script's siblings, under `python3 -I` too
+import browser_resize  # noqa: E402
 
 # The divider's drags (points), each from where the divider is then. 60, not 160: a split beside a docked chat leaves
 # the divider about 75 points each way before a pane's minimum width, and on 2026-11-19 a 160-point drag stopped at
@@ -211,9 +214,10 @@ def _cef_counters(reply) -> dict[str, float]:
 
 def _cef_engine(reply) -> dict[str, float]:
     """The engine's fork API (`fork_api`) and each shown page window's hosting (`hosted.<tab id>`: 1 hosted in the
-    window's layer tree, 0 a page window of its own) wherever they sit in a `debug.cef` reply. A resize fence joins
-    only a hosted page on an engine at `CEFLayerHosting.resizeFenceForkAPI` or later, so a gesture whose `cef.fences`
-    stayed 0 says here which of the two it lacked."""
+    window's layer tree, 0 a page window of its own) wherever they sit in a `debug.cef` reply. A resize fence is off by
+    default (`CMUX_CEF_RESIZE_FENCE=1` turns it on), and joins only a hosted page on an engine at
+    `CEFLayerHosting.resizeFenceForkAPI` or later, so a gesture whose `cef.fences` stayed 0 with the fence on says here
+    which of the two it lacked."""
     found: dict[str, float] = {}
     stack = [reply]
     while stack:

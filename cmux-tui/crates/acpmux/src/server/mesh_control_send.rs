@@ -100,7 +100,7 @@ pub(super) fn start_error(e: HubError, asked: &Asked) -> RpcError {
     // the same `new` again leaves `host` out of the pick, so it is retryable. Before, it read
     // `retryable: false` with `candidates: null`, and a caller that trusted it stopped while
     // naming any idle listed machine worked (2026-11-29 10:14Z, fs-agent-lane-59).
-    let unlisted = code == crate::cli::place::HUB_UNLISTED;
+    let unlisted = code == crate::place::HUB_UNLISTED;
     let retryable = unlisted || crate::mesh_retry::transient(&e, false);
     // A failure that passes (a 5xx, a 429, no answer) is the hub's: `host` was never asked, and
     // every machine reached only through the hub fails the same way until it answers.
@@ -178,7 +178,8 @@ fn local_only(hub: &Hub, conn: &Conn) -> Result<(), RpcError> {
 pub(super) fn hub_start_admits(origin: Origin, auth: ConnAuth, params: &Value) -> bool {
     match origin {
         Origin::Local => auth == ConnAuth::LocalSocket && !super::trust_gate::gated(origin, params),
-        Origin::LocalApp => auth == ConnAuth::LocalApp,
+        // The app's pane, or a paired phone with Full access on (`pairing.rs` `origin_of`).
+        Origin::LocalApp => matches!(auth, ConnAuth::LocalApp | ConnAuth::Device),
         Origin::Web | Origin::Peer => false,
     }
 }

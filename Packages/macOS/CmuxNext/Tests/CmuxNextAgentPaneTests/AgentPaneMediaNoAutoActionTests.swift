@@ -243,10 +243,6 @@ struct AgentPaneMediaNoAutoActionTests {
         #expect(pane.images.all.isEmpty, "\(pane.images.all)")
         // `auto` is a boolean or absent; anything else breaks the contract.
         #expect(AgentPaneReplyRequest(method: "image.load", params: ["src": "https://raw.githubusercontent.com/a.png", "auto": "yes"]) == nil)
-        // A web video from GitHub is unchanged: it still waits for a click.
-        let video = await Self.ask(pane, "media.load", ["src": "https://raw.githubusercontent.com/o/r/main/\(UUID().uuidString).mp4"])
-        #expect(Self.errorCode(video) == AgentPaneReplyError.gestureRequired.rawValue)
-        #expect(pane.media.all.isEmpty)
     }
 
     @Test func underNeverAPRMediaImageIsRefusedAndUnderAlwaysItIsNotHeldToItsSite() async throws {

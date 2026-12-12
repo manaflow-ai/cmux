@@ -39,6 +39,7 @@ import Testing
     static func options(active: String? = nil) -> SidebarLayoutOptions {
         var o = SidebarLayoutOptions()
         o.foldsDone = true
+        o.archiveSection = true // off by default since `sinksArchived` (SidebarArchivedAtGroupEndTests); these pin it on
         o.activeWorkspaceID = active.map(WorkspaceID.init)
         return o
     }

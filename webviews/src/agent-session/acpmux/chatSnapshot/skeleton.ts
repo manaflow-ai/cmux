@@ -90,9 +90,13 @@ export function drawSkeleton(doc: Document, copy: ParentNode, prompt: HTMLElemen
   const label = prompt.getAttribute("aria-label") ?? placeholder?.textContent?.trim();
   if (label) field.setAttribute("aria-label", label);
   const copied = COPIED.map((name) => `${name}:${style.getPropertyValue(name)}`).join(";");
+  // The prompt's size, never more: the copy's composer box is a picture and never grows, so a field that grew down
+  // from the prompt's line as its text wrapped drew its second line under the box, over the footer's controls,
+  // until the live composer came (seconds in a busy app). Its text scrolls inside, the caret's line in view, as the
+  // live prompt's does at its cap; the live composer grows to all of it at the handover.
   field.style.cssText =
     `${copied};position:fixed;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;` +
-    `min-height:${rect.height}px;max-height:${Math.max(rect.height, view.innerHeight / 3)}px;` +
+    `height:${rect.height}px;max-height:${rect.height}px;` +
     "box-sizing:border-box;margin:0;border:0;outline:none;background:transparent;overflow:auto;" +
     "white-space:pre-wrap;overflow-wrap:anywhere;z-index:var(--layer-debug, 2147483000);";
   // Each edit hides or shows both placeholders under it: the copy's, and the live prompt's (through the
@@ -105,9 +109,25 @@ export function drawSkeleton(doc: Document, copy: ParentNode, prompt: HTMLElemen
     if (placeholder) placeholder.style.visibility = typed ? "hidden" : "";
     doc.documentElement.toggleAttribute(SNAPSHOT_TYPED_ATTRIBUTE, typed);
   });
+  // Track IME composition so `handOverSkeleton` never unmounts this field mid-composition.
+  let composing = false;
+  field.addEventListener("compositionstart", () => {
+    composing = true;
+    field.dataset.cmuxComposing = "1";
+  });
+  field.addEventListener("compositionupdate", () => {
+    composing = true;
+    field.dataset.cmuxComposing = "1";
+  });
+  field.addEventListener("compositionend", () => {
+    composing = false;
+    delete field.dataset.cmuxComposing;
+  });
   // It never sends: Enter is held, a line only with Shift. The live composer sends once it is up.
   field.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) event.preventDefault();
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !composing) {
+      event.preventDefault();
+    }
   });
   doc.body.appendChild(field);
   const active = doc.activeElement;

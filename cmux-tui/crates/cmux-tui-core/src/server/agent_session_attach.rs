@@ -12,6 +12,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::Duration;
 
+use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
+use crate::server::agent_session_attach::member::MuxAgentSessionMemberExt;
+use crate::server::native_owner::MuxNativeOwnerExt;
+use crate::server::owner_phone::MuxOwnerPhoneExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -36,7 +41,7 @@ pub(super) mod agent_session_start;
 #[cfg(all(test, unix))]
 pub(crate) use agent_session_start::ENDPOINT_HARNESS_CAPABILITIES;
 #[path = "agent_session_trust.rs"]
-mod agent_session_trust;
+pub(super) mod agent_session_trust;
 #[path = "agent_session_bad_field.rs"]
 mod bad_field;
 #[path = "agent_session_context.rs"]
@@ -46,6 +51,7 @@ mod inventory_socket;
 #[path = "agent_session_refusal.rs"]
 mod refusal;
 pub(crate) use refusal::Refusal;
+use refusal::Refused;
 #[path = "agent_session_side.rs"]
 mod side;
 #[path = "agent_session_side_known.rs"]
@@ -57,7 +63,7 @@ use super::{MessageWriter, OutboundStream, Response, SurfaceId, send_response};
 use crate::mux::Mux;
 use crate::state::conversation_tabs_store::ConversationTabRecord;
 pub use agent_session_folders::AGENT_SESSION_FOLDERS_CAPABILITY;
-use agent_session_link::{AcpmuxLink, Inbound, LinkError};
+use agent_session_link::{AcpmuxLink, AcpmuxSocket, Inbound, LinkError};
 pub(crate) use agent_session_start::chat_folder_prewarm_on;
 pub use agent_session_start::{
     AGENT_SESSION_PREWARM_CAPABILITY, AGENT_SESSION_PREWARM_CHAT_FOLDER_CAPABILITY,
@@ -159,7 +165,8 @@ const MAX_PERMISSIONS: usize = 64;
 /// Record kinds or categories one page may ask for: the agent pane asks for all
 /// the kinds it draws (9 since prompt bookmarks, cx-kpd0v), with room to grow.
 const MAX_KINDS: usize = 32;
-/// Worker calls (pages, prompts, permission answers) per attachment.
+/// Worker calls (pages, prompts, permission answers) per attachment; a share relay keeps its own
+/// calls under it (`agent_session_share_relay.rs`).
 const MAX_CALLS: usize = 8;
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a prompt waits for acpmux's `prompt_accepted`. acpmux accepts before it starts the
@@ -177,6 +184,11 @@ pub(crate) const MAX_PAGE_BYTES: usize = 8 << 20;
 /// Bytes of notifications held while the attach call waits.
 const MAX_EARLY_BYTES: usize = 16 << 20;
 const THREAD_STACK_BYTES: usize = 256 * 1024;
+/// The stack of a request's worker (an attach, a call, a login): it lives for one request, so its
+/// size costs address space, not memory, and it runs the list reads (`agent_session_list_source.rs`)
+/// whose tokio `block_on` frames ran past [`THREAD_STACK_BYTES`] and aborted the daemon at every
+/// attach of a chat with kin (cmux#74023). The long-lived link readers keep the smaller stack.
+const WORKER_STACK_BYTES: usize = 1024 * 1024;
 
 // MARK: State
 
@@ -1023,7 +1035,7 @@ pub(super) fn try_handle(
         if params.key.is_some() || !settings_login_step(&params) {
             return Some(refuse(writer, id, Refusal::BadRequest));
         }
-        let Some(socket) = mux.control_clients().agent_sessions.socket() else {
+        let Some(socket) = AcpmuxSocket::of_client(mux, client) else {
             return Some(refuse(writer, id, Refusal::Unavailable));
         };
         return Some(run_machine_login(mux, id, socket, params, true, writer));
@@ -1050,7 +1062,7 @@ pub(super) fn try_handle(
         }
     }
     let sessions = &mux.control_clients().agent_sessions;
-    let Some(socket) = sessions.socket() else {
+    let Some(socket) = AcpmuxSocket::of_client(mux, client) else {
         return Some(refuse(writer, id, Refusal::Unavailable));
     };
     Some(match command {
@@ -1097,7 +1109,7 @@ fn machine_login(
     mux: &Arc<Mux>,
     client: u64,
     id: Option<Value>,
-    socket: PathBuf,
+    socket: AcpmuxSocket,
     teammate: bool,
     params: LoginParams,
     writer: &MessageWriter,
@@ -1144,7 +1156,7 @@ fn settings_login_step(params: &LoginParams) -> bool {
 fn run_machine_login(
     mux: &Arc<Mux>,
     id: Option<Value>,
-    socket: PathBuf,
+    socket: AcpmuxSocket,
     params: LoginParams,
     from_settings: bool,
     writer: &MessageWriter,
@@ -1155,14 +1167,14 @@ fn run_machine_login(
         return refuse(writer, id, Refusal::BadRequest);
     };
     if let Some(reuse) = reuse_existing {
-        body["reuseExisting"] = json!(reuse);
+        body.insert("reuseExisting", json!(reuse));
     }
     let worker_mux = mux.clone();
     let worker_writer = writer.clone();
     let worker_id = id.clone();
     let spawned = std::thread::Builder::new()
         .name("mux-agent-login".into())
-        .stack_size(THREAD_STACK_BYTES)
+        .stack_size(WORKER_STACK_BYTES)
         .spawn(move || {
             let answer = agent_session_start::connect(&worker_mux, &socket).and_then(|link| {
                 let answer = login_answer(link.call(&method, body, timeout));
@@ -1217,7 +1229,7 @@ fn start(
     if !mux.agent_carrier_allowed(client) {
         return refuse(writer, id, Refusal::NotTrusted);
     }
-    let Some(socket) = mux.control_clients().agent_sessions.socket() else {
+    let Some(socket) = AcpmuxSocket::of_client(mux, client) else {
         return refuse(writer, id, Refusal::Unavailable);
     };
     agent_session_start::start(mux, client, id, socket, params, writer)
@@ -1288,9 +1300,9 @@ fn credentials(
         return refuse(writer, id, Refusal::UnknownTab);
     };
     let mut params = credential.as_ref().map_or_else(|| json!({}), |c| c.wire());
-    params["sessionId"] = json!(session);
+    params.insert("sessionId", json!(session));
     if legacy_refresh {
-        params["legacyRefresh"] = json!(true);
+        params.insert("legacyRefresh", json!(true));
     }
     forward_credential_update(mux, id, writer, Some(surface), params)
 }
@@ -1334,7 +1346,7 @@ fn forward_credential_update(
     surface: Option<SurfaceId>,
     mut params: Value,
 ) -> bool {
-    let Some(socket) = mux.control_clients().agent_sessions.socket() else {
+    let Some(socket) = AcpmuxSocket::own(mux) else {
         return refuse(writer, id, Refusal::Unavailable);
     };
     let (worker_mux, worker_writer, worker_id) = (mux.clone(), writer.clone(), id.clone());
@@ -1345,7 +1357,7 @@ fn forward_credential_update(
                 let mut reply =
                     link.call("agent/credentials.update", params.clone(), CREDENTIALS_TIMEOUT);
                 // The merge-base acpmux only accepted sessionId and env and had no bound chats.
-                if params["legacyRefresh"] == true
+                if params.field("legacyRefresh") == true
                     && matches!(&reply, Err(LinkError::Rpc(message, _))
                         if message == "agent/credentials.update takes sessionId and env")
                 {
@@ -1392,7 +1404,7 @@ fn trust(
     if !mux.agent_carrier_allowed(client) {
         return refuse(writer, id, Refusal::NotTrusted);
     }
-    let Some(socket) = mux.control_clients().agent_sessions.socket() else {
+    let Some(socket) = AcpmuxSocket::of_client(mux, client) else {
         return refuse(writer, id, Refusal::Unavailable);
     };
     agent_session_trust::trust(mux, client, id, socket, params, writer)
@@ -1539,7 +1551,7 @@ fn attach(
     mux: &Arc<Mux>,
     client: u64,
     id: Option<Value>,
-    socket: PathBuf,
+    socket: AcpmuxSocket,
     params: PageParams,
     read_only: bool,
     author: Option<Value>,
@@ -1597,7 +1609,7 @@ fn attach(
     let surface = params.surface;
     let spawned = std::thread::Builder::new()
         .name("mux-agent-attach".into())
-        .stack_size(THREAD_STACK_BYTES)
+        .stack_size(WORKER_STACK_BYTES)
         .spawn(move || {
             connect_and_attach(
                 worker_mux,
@@ -1815,7 +1827,7 @@ fn run_on_worker(
     let worker = attachment.clone();
     let spawned = std::thread::Builder::new()
         .name("mux-agent-call".into())
-        .stack_size(THREAD_STACK_BYTES)
+        .stack_size(WORKER_STACK_BYTES)
         .spawn(move || {
             let result = call(&worker, command);
             worker.calls.fetch_sub(1, Ordering::AcqRel);
@@ -1842,12 +1854,12 @@ fn setting(
     valid: bool,
     method: &str,
     mut params: Value,
-) -> Result<Value, Refusal> {
+) -> Result<Value, Refused> {
     if !valid {
-        return Err(Refusal::BadRequest);
+        return Err(Refusal::BadRequest.into());
     }
     params.insert("sessionId", json!(attachment.session));
-    attachment.link.call(method, attachment.stamp(params), CALL_TIMEOUT).map_err(Refusal::of)
+    attachment.link.call(method, attachment.stamp(params), CALL_TIMEOUT).map_err(Refused::of_link)
 }
 
 /// Only content fields, never ACP routing or provenance. Preserve the ordered blocks verbatim.
@@ -2015,54 +2027,8 @@ fn submit_steering_prompt(
                 .unwrap_or_else(|| attachment.author.as_ref().is_some_and(|author|
                     proxy::is_guest(author) && author.get("role").and_then(Value::as_str) != Some("drive"))),
         })),
-        Ok(Err(error)) => Err(Refused::of_prompt(error)),
+        Ok(Err(error)) => Err(Refused::of_link(error)),
         Err(_) => Err(Refusal::Timeout.into()),
-    }
-}
-
-/// A prompt's refusal, with acpmux's reason code when it gave one (`data.reason`, such as
-/// `remote.local_claude_session`), so the client can say why acpmux did not take the prompt.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Refused {
-    pub(super) refusal: Refusal,
-    pub(super) reason: Option<String>,
-}
-
-impl From<Refusal> for Refused {
-    fn from(refusal: Refusal) -> Self {
-        Self { refusal, reason: None }
-    }
-}
-
-impl Refused {
-    /// The `session/prompt` reply's error. Only a short code of acpmux's is passed on, never
-    /// its message text.
-    fn of_prompt(error: LinkError) -> Self {
-        let reason = match &error {
-            LinkError::Rpc(_, data) => data.get("reason").and_then(Value::as_str).filter(|code| {
-                (1..=64).contains(&code.len())
-                    && code.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-            }),
-            _ => None,
-        };
-        Self { reason: reason.map(str::to_owned), refusal: Refusal::of(error) }
-    }
-
-    /// The refusal as the reply to request `id`: its code, its text with acpmux's reason, and
-    /// that reason as `data.reason`.
-    fn send(self, writer: &MessageWriter, id: Option<Value>) -> bool {
-        let Some(reason) = self.reason else { return refuse(writer, id, self.refusal) };
-        send_response(
-            writer,
-            Response {
-                id,
-                ok: false,
-                data: Some(json!({"reason": reason})),
-                error: Some(format!("{} ({reason})", self.refusal.message())),
-                error_code: Some(self.refusal.code().to_string()),
-                error_delivery: None,
-            },
-        )
     }
 }
 
@@ -2081,6 +2047,9 @@ fn ok(writer: &MessageWriter, id: Option<Value>, data: Value) -> bool {
 }
 
 fn refuse(writer: &MessageWriter, id: Option<Value>, refusal: Refusal) -> bool {
+    if let Some(data) = refusal.data() {
+        return refuse_with_data(writer, id, refusal, data);
+    }
     send_response(
         writer,
         Response {
@@ -2141,53 +2110,64 @@ fn refusal_text(refusal: Refusal, data: &Value) -> String {
     }
 }
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub trait MuxAgentSessionAttachExt {
     /// This machine's acpmux unix socket (the binary resolves it at start
     /// like `cmux acp`). Without one the daemon does not advertise
     /// `agent-session-attach-v1` and refuses the verbs.
-    pub fn set_acpmux_socket(&self, socket: Option<PathBuf>) {
-        self.control_clients().agent_sessions.set_socket(socket);
-    }
-
+    fn set_acpmux_socket(&self, socket: Option<PathBuf>);
     /// True when the daemon resolved an acpmux socket path at start. The
     /// capability says the verbs exist; an attach while nothing listens there
     /// answers `agent_session.unavailable` (acpmux starts and stops on its own
     /// schedule, so the socket's presence at `identify` time proves nothing).
-    pub(crate) fn serves_agent_session_attach(&self) -> bool {
-        self.control_clients().agent_sessions.socket().is_some()
-    }
-
+    fn serves_agent_session_attach(&self) -> bool;
     /// How this daemon starts its machine's acpmux when an
     /// `agent-session-start` finds nothing on the socket (the binary's
     /// `cmux acp daemon start`). Without one a start answers
     /// `agent_session.acpmux_unavailable` while acpmux is down.
-    pub fn set_acpmux_starter(&self, starter: Option<AcpmuxStarter>) {
-        self.control_clients().agent_sessions.starts.set_starter(starter);
-    }
-
+    fn set_acpmux_starter(&self, starter: Option<AcpmuxStarter>);
     /// How the binary reads this machine's kind from its own identity (at
     /// each `agent-session-start`). Until it is set, the verb refuses
     /// (`agent_session.host_unverified`).
-    pub fn set_agent_start_host(&self, host: AgentStartHostSource) {
-        self.control_clients().agent_sessions.starts.set_host(host);
-    }
-
+    fn set_agent_start_host(&self, host: AgentStartHostSource);
     /// True when the daemon serves `agent-session-start` (as attach: an
     /// acpmux socket path; without a starter a start needs acpmux running).
-    pub(crate) fn serves_agent_session_start(&self) -> bool {
-        self.serves_agent_session_attach()
-    }
-
-    pub(super) fn endpoint_start_harnesses(&self) -> &[&'static str] {
-        self.control_clients().agent_sessions.starts.endpoint_harnesses()
-    }
-
+    fn serves_agent_session_start(&self) -> bool;
+    fn endpoint_start_harnesses(&self) -> &[&'static str];
     /// True when `agent-session-start` starts any agent here on the
     /// caller's owner word: this machine reads as a Cloud VM with no team
     /// evidence. A Mac, an SSH host and a team VM never advertise
     /// `agent-session-start-owner-cloud-v1`, so the app never lets a Codex
     /// or opencode chat send to a session there.
-    pub(crate) fn serves_owner_cloud_start(&self) -> bool {
+    fn serves_owner_cloud_start(&self) -> bool;
+}
+
+impl MuxAgentSessionAttachExt for Mux {
+    fn set_acpmux_socket(&self, socket: Option<PathBuf>) {
+        self.control_clients().agent_sessions.set_socket(socket);
+    }
+
+    fn serves_agent_session_attach(&self) -> bool {
+        self.control_clients().agent_sessions.socket().is_some()
+    }
+
+    fn set_acpmux_starter(&self, starter: Option<AcpmuxStarter>) {
+        self.control_clients().agent_sessions.starts.set_starter(starter);
+    }
+
+    fn set_agent_start_host(&self, host: AgentStartHostSource) {
+        self.control_clients().agent_sessions.starts.set_host(host);
+    }
+
+    fn serves_agent_session_start(&self) -> bool {
+        self.serves_agent_session_attach()
+    }
+
+    fn endpoint_start_harnesses(&self) -> &[&'static str] {
+        self.control_clients().agent_sessions.starts.endpoint_harnesses()
+    }
+
+    fn serves_owner_cloud_start(&self) -> bool {
         self.serves_agent_session_start()
             && self.control_clients().agent_sessions.starts.owner_cloud(true)
     }

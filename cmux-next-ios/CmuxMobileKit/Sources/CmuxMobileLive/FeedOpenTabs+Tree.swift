@@ -14,7 +14,7 @@ extension FeedOpenTabs {
         var tabs: [String: Set<String>] = [:]
         tabs.reserveCapacity(workspaces.count)
         for workspace in workspaces {
-            tabs[workspace.id, default: []].formUnion(workspace.tabs.lazy.map(\.id))
+            tabs[workspace.id, default: []].formUnion(workspace.tabStubs.lazy.map(\.id))
         }
         self.init(tabsByWorkspace: tabs, complete: complete)
     }

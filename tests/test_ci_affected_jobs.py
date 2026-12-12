@@ -1,5 +1,6 @@
 """scripts/ci/affected_jobs.py: pull-request jobs route by the cmux-tui crate graph, never skip an input, and run
 everything on a push, the full-ci label, a router change or a path the graph cannot place."""
+import os
 import importlib.util
 import json
 import posixpath
@@ -7,13 +8,18 @@ import re
 import sys
 import unittest
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
-spec = importlib.util.spec_from_file_location("affected_jobs", ROOT / "scripts/ci/affected_jobs.py")
-jobs = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = jobs  # @dataclass reads its module from sys.modules (Python 3.12 raises without it)
-spec.loader.exec_module(jobs)
+sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/affected_jobs.py")))
+import affected_jobs as jobs  # by name: one module object per file (tests/test_script_module_loads.py)
 git_tree = jobs.git_tree
 verdict = jobs.cargo_test_verdict
 
@@ -820,7 +826,10 @@ class TheRepository(unittest.TestCase):
             self.assertFalse(any(result.run.values()), result.lines())
         self.assertTrue(jobs.gate(ROOT, outside, workflow, event="push", map_text=map_text)[0])
         self.assertTrue(jobs.gate(ROOT, outside, workflow, labels=[jobs.FULL_LABEL], map_text=map_text)[0])
-        tooling = ["scripts/ci/x.py", "tests/test_x.py", ".github/workflows/other.yml", "docs/x.md"]
+        # scripts/ci/ is an input of every routed job here (each runs a script from it), so a scripts/ci change is
+        # on a routed path even under full-ci; tools/ is tooling no routed job reads.
+        self.assertTrue(jobs.gate(ROOT, ["scripts/ci/x.py"], workflow, labels=[jobs.FULL_LABEL], map_text=map_text)[0])
+        tooling = ["tools/x.py", "tests/test_x.py", ".github/workflows/other.yml", "docs/x.md"]
         self.assertFalse(jobs.gate(ROOT, tooling, workflow, labels=[jobs.FULL_LABEL], map_text=map_text)[0])
         self.assertTrue(jobs.gate(ROOT, tooling + [workflow], workflow, labels=[jobs.FULL_LABEL], map_text=map_text)[0])
         self.assertTrue(jobs.gate(ROOT, tooling + ["webviews/x.ts"], workflow, labels=[jobs.FULL_LABEL],
@@ -932,5 +941,38 @@ class ReplayOwnCrateTests(unittest.TestCase):
         self.assertEqual(self.replay.own_crate_changes(jobs, self.job(False), changed), changed)
 
 
+
+
+class StepNameAndPathLinesAreNotRunFiles(unittest.TestCase):
+    """A step's `name:` and an action's `path:` name no file the job runs (#78543's ci-stable overlay step put
+    `path: scripts/ci` in every cmux-tui job and made each read as running the whole scripts/ci tree)."""
+
+    BLOCK = "\n".join([
+        "    steps:",
+        "      - name: Lay ci-stable scripts/ci (RFD 0284)",
+        "        uses: actions/checkout@v4",
+        "        with:",
+        "          path: scripts/ci",
+        "      - path: tests/fixtures",
+        "      - name: Build",
+        "        run: bash scripts/ci/apt-retry.sh install foo && python3 tests/run_it.py",
+    ])
+
+    def test_only_run_lines_name_files(self):
+        self.assertEqual(sorted(set(jobs.JOB_REFERENCE.findall(jobs.command_lines(self.BLOCK)))),
+                         ["scripts/ci/apt-retry.sh", "tests/run_it.py"])
+
+    def test_every_name_and_path_line_is_dropped(self):
+        for line in ("name: scripts/ci", "  - name: x scripts/a.sh", "    path: scripts/ci", "- path: tests"):
+            with self.subTest(line=line):
+                self.assertEqual(jobs.command_lines(line), "")
+
+
 if __name__ == "__main__":
-    unittest.main()
+    # `--shard I/N` (tests/unittest_shard.py): the lane runner fans this file out under --jobs > 1; whole it took
+    # 635 s of python-tests-reading-changes' 900 s (cmux#75666 land-gates 0b3d3ed2, 2026-12-08). It stays the file's
+    # last statement: a test class defined below it would not exist yet when it runs.
+    _shard_spec = importlib.util.spec_from_file_location("unittest_shard", Path(__file__).resolve().parent / "unittest_shard.py")
+    unittest_shard = importlib.util.module_from_spec(_shard_spec)
+    _shard_spec.loader.exec_module(unittest_shard)
+    unittest_shard.main()

@@ -38,10 +38,6 @@ import Testing
         while !done(), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(1)) } // test: polls the condition
     }
 
-    func drain() async {
-        for _ in 0..<50 { try? await Task.sleep(for: .milliseconds(2)) }
-    }
-
     /// Two builds on one computer (Stable and NIGHTLY) are two Macs: Workspaces and the Feed
     /// show both, and the phone links both, as it would two computers.
     @Test func twoBuildsOnOneMacAreBothLinked() async {

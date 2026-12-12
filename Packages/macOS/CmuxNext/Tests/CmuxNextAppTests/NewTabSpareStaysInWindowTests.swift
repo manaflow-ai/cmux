@@ -219,4 +219,61 @@ struct NewTabSpareStaysInWindowTests {
         let outside = presses.filter { !$0.inWindow || !$0.inParking }.count
         #expect(outside == 0, "\(outside) of \(pairs) presses took a spare that was not in the parking view of the window")
     }
+
+    /// Passive New Tab boot reads (`git.status`, `githubRepository`) do not mark a page as touched by the user,
+    /// and tearing down a closing pane (`detachContent(keepsClosed: true)`) leaves an untouched New Tab page in
+    /// the window so the spare pool can recycle it instead of refusing with "touched by git" or "not in the window".
+    @Test(.timeLimit(.minutes(2)))
+    func passiveGitBootReadsAndPaneCloseRecycleInWindow() async throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        AppActions.bind(services)
+        services.windows.ordersWindowsIn = false
+        let store = services.machines.local.store
+        let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-local","generation":"g1"}"#.utf8))
+        store.noteHandshake(identity)
+        store.connectionState = .connected(identity)
+        store.apply(snapshot: Self.tree())
+        let controller = try #require(services.windows.openWindow(workspaces: ["spare-window-ws"], frame: CGRect(x: 200, y: 200, width: 1100, height: 720)))
+        let folder = FileManager.default.temporaryDirectory.appending(path: "spare-git-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let pool = services.newTabSpares
+        var pages: [AgentPaneView] = []
+        defer {
+            pool.makeSpare = nil
+            pool.dropAll()
+            pages.forEach { $0.close() }
+            controller.teardown()
+            controller.window?.close()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        for _ in 0..<200 where controller.workspaceContent?.panes.count != 1 { try await Task.sleep(for: .milliseconds(10)) }
+        let content = try #require(controller.workspaceContent)
+        content.contentView.layoutSubtreeIfNeeded()
+        let window = try #require(controller.window)
+        let pane = try #require(content.panes.values.first)
+
+        let html = folder.appending(path: "index.html")
+        try Data("<html><body>New Tab git boot fixture</body></html>".utf8).write(to: html)
+        let model = AgentPaneModel(host: services.agentTabs.host, newTab: NewTabPage.sparePage(services))
+        let view = try #require(AgentPaneView(model: model, source: .bundled(html)))
+        pages.append(view)
+        model.hasHandshake = true
+        model.markPainted()
+        view.redraw.nextFrameOverride = { body in body() }
+
+        pool.dropAll()
+        pool.capacity = 2
+        pool.retarget(window)
+        pane.view.install(view)
+
+        _ = await model.respond(to: .git(.status(cwd: folder.path)))
+        _ = await model.respond(to: .githubRepository(cwd: folder.path))
+        #expect(!model.userTouched, "Passive boot git/githubRepository reads must not mark New Tab userTouched")
+
+        // Pane close teardown keeps untouched New Tab views in-window until release offers them to the pool.
+        pane.view.detachContent(keepsClosed: true)
+        #expect(view.window === window, "detachContent(keepsClosed: true) must keep untouched New Tab in window")
+        #expect(pool.recycle(view), "Pool refused recycling untouched New Tab after git boot reads and pane close: \(pool.lastRecycleRefusal ?? "nil")")
+    }
 }

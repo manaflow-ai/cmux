@@ -64,15 +64,11 @@ public struct DiscoveredMac: Hashable, Sendable {
     public var ownerUserID: String?
     /// The computer it runs on (``MacDevice/machineID``).
     public var machineID: String?
-    /// The service's heartbeat age (``MacDevice/quietMs``).
-    public var quietMs: Int?
-    /// The device kind used by the shared glyph table (nil from older Workers).
-    public var deviceKind: String?
+    /// Why it is offline, as it said (``MacDevice/offlineReason``).
+    public var offlineReason: MacOfflineReason?
 
     public init(id: String, name: String, isOnline: Bool, lastSeenAt: Date? = nil, teamID: String,
-                ownerUserID: String? = nil, machineID: String? = nil, quietMs: Int? = nil, deviceKind: String? = nil) {
-        self.quietMs = quietMs
-        self.deviceKind = deviceKind
+                ownerUserID: String? = nil, machineID: String? = nil, offlineReason: MacOfflineReason? = nil) {
         self.id = id
         self.name = name
         self.isOnline = isOnline
@@ -80,14 +76,16 @@ public struct DiscoveredMac: Hashable, Sendable {
         self.teamID = teamID
         self.ownerUserID = ownerUserID
         self.machineID = machineID
+        self.offlineReason = offlineReason
     }
 
     /// The Mac as the team lists it; what this look does not say (an older Worker's
-    /// missing machine id) is kept from `known`.
+    /// missing machine id) is kept from `known`. The offline reason is this look's own: a reason
+    /// the look does not carry is gone (the Mac came back, or went away without saying).
     func device(keeping known: MacDevice?) -> MacDevice {
         MacDevice(id: id, name: name, isOnline: isOnline, lastSeenAt: lastSeenAt,
                   ownerUserID: ownerUserID ?? known?.ownerUserID, machineID: machineID ?? known?.machineID,
-                  quietMs: quietMs, deviceKind: deviceKind ?? known?.deviceKind)
+                  offlineReason: offlineReason)
     }
 
     /// The Mac in its team: a Mac that moves to another team is a new arrival there.
@@ -114,7 +112,6 @@ extension AppStore {
                     next.append(mac.device(keeping: nil))
                 }
             }
-            next = linkMarked(next)
             if next != teams[index].macs { teams[index].macs = next }
         }
     }
@@ -156,6 +153,8 @@ extension AppStore {
     /// Preference keys that belong to the signed-in account (its teams, Macs,
     /// workspaces and setup), removed on sign-out so the next account starts
     /// clean. Device preferences (appearance, terminal, developer) stay.
+    /// `cmuxMobile.lastTabByWorkspace` is here for what an older build left: the last tabs are
+    /// rows of the workspace memory database now (`TabMemory`).
     public nonisolated static func isAccountPreference(_ key: String) -> Bool {
         let exact: Set<String> = ["cmuxMobile.lastTeamID", "cmuxMobile.setupComplete", "cmuxMobile.lastTabByWorkspace", "cmuxMobile.workspaces.newMac", "cmuxMobile.auth.selectedTeam"]
         let prefixes = ["cmuxMobile.teamAppearance.", "cmuxMobile.live.mac.", "cmuxMobile.workspaces.recentDirectories.", "cmuxMobile.workspaces.macFilter."]
@@ -169,6 +168,9 @@ extension AppStore {
         activeTeamID = ""
         workspaces = []
         lastActiveTabByWorkspace = [:]
+        // The account's rows stay under it (`TabMemory`), for its next sign-in; rows of no account go.
+        lastTabByWorkspace = [:]
+        tabMemory.forget(account: "")
         macLinkStatus = [:]
         macLinkDiagnostics = [:]
         macData = [:]

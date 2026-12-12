@@ -112,6 +112,10 @@ impl Incoming {
     /// A circuit from the relay or a direct connection (`peer`): the Noise handshake against
     /// the admitted keys, then the service its first record names.
     pub(super) async fn accept(self: Arc<Self>, link: Box<dyn FrameLink>, peer: NetworkPeer) {
+        // Where the circuit came from, as its link names it ("hub carrier direct from ADDR"):
+        // every refused, timed-out or admitted circuit's line carries it. Fire 62, 2026-12-06:
+        // about a thousand scanner connections to *:47791 were refused, and no log said from where.
+        let via = link.description().to_owned();
         let keys = PeerKeys { carrier: self.carrier.clone(), proved: Mutex::new(None) };
         let identity = self.carrier.identity();
         let accepted = tokio::time::timeout(
@@ -121,17 +125,43 @@ impl Incoming {
         .await;
         let accepted = match accepted {
             Ok(Ok(accepted)) => accepted,
+            // Both are said at info: the dialer sees only "link closed during handshake", so
+            // this line is the one place a refused move's real reason shows (session-move-gcp,
+            // 2026-11-30 19:09Z).
             Ok(Err(e)) => {
-                tracing::debug!("hub carrier: a circuit was refused: {e}");
+                tracing::info!(peer = ?peer, via = %via, "hub carrier: a circuit was refused: {e}");
+                if matches!(peer, NetworkPeer::Relay)
+                    && super::slot_faults::is_slot_fault(&e.to_string())
+                {
+                    self.carrier.slot_faults.fault(&via);
+                }
                 return;
             }
-            Err(_) => return,
+            Err(_) => {
+                tracing::info!(
+                    peer = ?peer,
+                    via = %via,
+                    "hub carrier: a circuit's handshake took over {} ms; dropped",
+                    self.carrier.timings.handshake.as_millis()
+                );
+                return;
+            }
         };
         // The dialer's key as the handshake proved it (its grant names the key's fingerprint).
         let proved = *keys.proved.lock().unwrap_or_else(|e| e.into_inner());
         let from = proved
             .filter(|key| public_key_fingerprint(key) == accepted.grant.device_id)
             .map(|key| base64::engine::general_purpose::STANDARD.encode(key));
+        if peer != NetworkPeer::Relay {
+            // A direct (TCP or iroh) circuit is rare next to the relay's: say each one admitted,
+            // with the machine key that proved itself, beside the refused ones above.
+            tracing::info!(
+                peer = ?peer,
+                via = %via,
+                key = %accepted.grant.device_id,
+                "hub carrier: a circuit was admitted"
+            );
+        }
         let link = accepted.link;
         // The acpmux listener is reached at once, as before services were named: a circuit with
         // no hello may send nothing for a while, and its listener counts it from the start. A

@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import CmuxConversationCore
+import CmuxConversationGeometry
 import UIKit
 
 /// The details' Info page (Messages' DetailsInfoTabView): inset cards on
@@ -67,10 +68,12 @@ final class ConversationDetailsInfoPage: NSObject, UITableViewDataSource, UITabl
         info.participants.filter { !$0.isMe && $0.id != meID }
     }
 
-    /// The cards' distance from the screen edges, the header's side margin.
-    func setSideMargin(_ margin: CGFloat) {
-        guard table.layoutMargins.left != margin || table.layoutMargins.right != margin else { return }
-        table.layoutMargins = UIEdgeInsets(top: 0, left: margin, bottom: 0, right: margin)
+    /// The cards' distance from each screen edge, that side's own header
+    /// margin (it includes a Duo's vertical system bar on that side), so the
+    /// cards and the switches at their trailing ends stay clear of it.
+    func setSideMargins(_ margins: ConversationSideInsets) {
+        guard table.layoutMargins.left != margins.left || table.layoutMargins.right != margins.right else { return }
+        table.layoutMargins = UIEdgeInsets(top: 0, left: margins.left, bottom: 0, right: margins.right)
     }
 
     /// Where the cards start: under the header at rest.
@@ -166,7 +169,11 @@ final class ConversationDetailsInfoPage: NSObject, UITableViewDataSource, UITabl
         }
     }
 
-    private var photoGridWidth: CGFloat { max(0, table.bounds.width - 32 - 2 * ConversationDetailsPhotoGridCell.padding) }
+    /// The photo card's inner width; a side safe-area inset (a Duo's vertical
+    /// system bar, 0 on a regular iPhone in portrait) narrows the card too.
+    private var photoGridWidth: CGFloat {
+        max(0, table.bounds.width - table.safeAreaInsets.left - table.safeAreaInsets.right - 32 - 2 * ConversationDetailsPhotoGridCell.padding)
+    }
 
     func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
         if sections[indexPath.section] == .members {
@@ -499,14 +506,18 @@ final class ConversationDetailsBackgroundsPage: NSObject, UIScrollViewDelegate {
         }
     }
 
-    func setHeaderHeight(_ height: CGFloat, bottomInset: CGFloat) {
+    /// `sides`: the details view's side safe-area insets (a Duo's vertical
+    /// system bar on one side): the four columns share the safe band, 20 pt in
+    /// from each of its edges.
+    func setHeaderHeight(_ height: CGFloat, bottomInset: CGFloat, sides: ConversationSideInsets = .zero) {
         headerHeight = height
         let width = scroll.bounds.width
-        let pitch = (width - 40) / CGFloat(Self.columns)
+        let pitch = (width - sides.left - sides.right - 40) / CGFloat(Self.columns)
         var maxY: CGFloat = height
         for (index, tile) in tiles.enumerated() {
             let column = CGFloat(index % Self.columns), row = CGFloat(index / Self.columns)
-            let x = 20 + pitch * column + (pitch - Self.circle) / 2
+            let columnX: CGFloat = sides.left + 20 + pitch * column
+            let x = columnX + (pitch - Self.circle) / 2
             let y = height + row * (Self.circle + 46)
             tile.art.frame = CGRect(x: x, y: y, width: Self.circle, height: Self.circle)
             tile.art.layer.cornerRadius = Self.circle / 2

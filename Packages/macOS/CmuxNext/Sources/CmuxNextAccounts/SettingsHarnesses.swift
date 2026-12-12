@@ -1,5 +1,6 @@
 public import CmuxNextAgentPane
 import CmuxNextAgentUpdates
+import CmuxNextCompat
 import CmuxNextDaemonService
 public import CmuxNextPages
 public import CmuxNextSettings
@@ -111,7 +112,12 @@ public final class SettingsHarnesses {
             "problem": problem.map(JSONValue.string) ?? .null,
             "jobs": updateState(),
             "accounts": accountsState,
-            "harnesses": .array(rows.map { row -> JSONValue in
+            // Usage read for sign-ins that are no listed account (Antigravity's own login), by id.
+            "nativeUsage": .object(Dictionary(uniqueKeysWithValues: Self.nativeUsageIds.compactMap { id in
+                accountUsage[id].map { (id, $0) }
+            })),
+            // The Cloud bridge is no harness a person set up (``AcpmuxHarnessRow/isCloudBridge``).
+            "harnesses": .array(rows.filter { !$0.isCloudBridge }.map { row -> JSONValue in
                 let health = health[row.id]
                 let update = health?["update"].flatMap { plan -> JSONValue? in
                     guard let command = plan["command"]?.stringValue else { return nil }
@@ -119,13 +125,15 @@ public final class SettingsHarnesses {
                 }
                 return [
                     "id": .string(row.id), "name": row.name.map(JSONValue.string) ?? .null, "kind": .string(row.kind),
-                    "source": .string(row.source), "problem": row.problem.map(JSONValue.string) ?? .null,
+                    "source": .string(row.source), "problem": Self.problem(row, health).map(JSONValue.string) ?? .null,
                     "version": health?["version"]?.stringValue.map(JSONValue.string) ?? .null,
                     "latest": health?["latest"]?.stringValue.map(JSONValue.string) ?? .null,
                     // Which install it is: two profiles of one binary get one update card.
                     "path": health?["path"]?.stringValue.map(JSONValue.string) ?? .null,
                     "package": health?["package"]?.stringValue.map(JSONValue.string) ?? .null,
                     "outdated": .bool(health?["outdated"]?.boolValue ?? false),
+                    // Below the floor cmux runs (acpmux `minimum.rs`): the only Update prompt a Connect dialog shows.
+                    "updateNeeded": .bool(health?["updateNeeded"]?.boolValue ?? false),
                     "auth": .string(health?["auth"]?.stringValue ?? "unknown"),
                     "update": update ?? .null,
                     // The update owner runs only npm, Bun and native installations; others show no Update.
@@ -214,9 +222,31 @@ public final class SettingsHarnesses {
 
     static let antigravity = "antigravity"
 
+    /// The longest line typed as is. A terminal's input line holds at most 1024 bytes (macOS
+    /// MAX_CANON) while the shell is still starting, and the rest is dropped: Install and Connect
+    /// for Antigravity typed 1377 bytes on a NIGHTLY (acpmux's environment, twice) and ran nothing.
+    static let typedLineLimit = 900
+
     /// `line` in a new terminal tab on this Mac; fails when none opened (no local pane, no daemon).
+    /// A line over `typedLineLimit` goes into a script only this user can read, and the tab types
+    /// the short line that runs it (the script removes itself first).
     func typeLine(_ line: String) async throws {
-        guard await openTerminal(line) else { throw PageError.unavailable("no terminal tab could be opened on this Mac") }
+        let typed = line.utf8.count > Self.typedLineLimit ? try await Self.scriptLine(for: line) : line
+        guard await openTerminal(typed) else { throw PageError.unavailable("no terminal tab could be opened on this Mac") }
+    }
+
+    /// `/bin/sh 'PATH'` for a 0700 script in this user's temporary folder that runs `line`, written
+    /// off the main actor. The lines are acpmux's single-quoted words (`AcpmuxEnvironment.shellLine`),
+    /// which sh reads as bash and zsh do; the short line runs in fish too.
+    nonisolated static func scriptLine(for line: String, folder: URL = FileManager.default.temporaryDirectory) async throws -> String {
+        let script = folder.appending(path: "cmux-sign-in-\(UUID().uuidString.lowercased()).sh", directoryHint: .notDirectory)
+        guard !script.path.contains("'") else { throw PageError.invalidParams("this sign-in cannot be typed into a shell") }
+        let body = "#!/bin/sh\nrm -f \"$0\"\n" + line + "\n"
+        guard FileManager.checked.createFile(atPath: script.path, contents: Data(body.utf8),
+                                             attributes: [.posixPermissions: 0o700]) else {
+            throw PageError.unavailable("the sign-in script could not be written")
+        }
+        return "/bin/sh '\(script.path)'"
     }
 
     /// One page gesture (`cmux.settings.harnesses.run`): `refresh` (`recheck`: the daemon checks

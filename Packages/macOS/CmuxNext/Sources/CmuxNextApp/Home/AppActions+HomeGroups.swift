@@ -13,7 +13,7 @@ import Foundation
 extension AppActions {
     static func bindHomeGroups(_ services: AppServices) {
         let registry = services.registry
-        registry.bind("home.conversationInfo", invoke: { invocation in
+        registry.bind("home.conversationInfo", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let id = conversation(invocation, services) else { return }
             guard services.home.dock.isClassic else {
                 return withDock(services) { dock in
@@ -23,22 +23,22 @@ extension AppActions {
             }
             homePage(services)?.presentGroupInfo(id)
         })
-        registry.bind("home.renameConversation", invoke: { invocation in
+        registry.bind("home.renameConversation", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let id = conversation(invocation, services) else { return }
             let title = invocation["title"]?.stringValue ?? ""
             runGroup(services) { await $0.rename(id, to: title) }
         })
-        registry.bind("home.addMembers", invoke: { invocation in
+        registry.bind("home.addMembers", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let id = conversation(invocation, services) else { return }
             let people = invocation["people"]?.stringValue ?? ""
             runGroup(services) { await $0.add(named: people, to: id) }
         })
-        registry.bind("home.removeMember", invoke: { invocation in
+        registry.bind("home.removeMember", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let id = conversation(invocation, services) else { return }
             let person = invocation["person"]?.stringValue ?? ""
             runGroup(services) { await $0.remove(named: person, from: id) }
         })
-        registry.bind("home.leaveConversation", invoke: { invocation in
+        registry.bind("home.leaveConversation", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let id = conversation(invocation, services) else { return }
             // The page showing it moves to its neighbor once the owner took the leave.
             let page = shownPage(services)
@@ -58,7 +58,7 @@ extension AppActions {
         }
         // Group chats with Chiefs (chief-group-chats-DESIGN.md): the CLI and MCP get the new
         // group's id back; a person's run (palette) also shows it on the Home page.
-        registry.bind("home.createGroup", invoke: { invocation in
+        registry.bind("home.createGroup", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             let members = invocation["members"]?.stringValue ?? ""
             let title = invocation["title"]?.stringValue ?? ""
             var replies: ChiefReplyPolicy?
@@ -83,7 +83,7 @@ extension AppActions {
                 }
             })
         })
-        registry.bind("home.setChiefReplies", invoke: { invocation in
+        registry.bind("home.setChiefReplies", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let id = conversation(invocation, services) else { return }
             guard let policy = invocation["replies"]?.stringValue.flatMap(ChiefReplyPolicy.init(argument:)) else {
                 return registry.refuse(HomeGroupOutcome.refused("").message ?? "")
@@ -104,7 +104,7 @@ extension AppActions {
             return .done
         })
         registry.bind("home.sendMessage", invoke: { invocation in
-            guard let id = conversation(invocation, services) else { return }
+            guard let id = conversation(invocation, services) else { return }; guard ChiefProfilePagePolicy.allowsConversation(id, rows: services.home.homeStore.rows, visible: services.home.visibleHomeRows(services.home.homeStore.rows)) else { return registry.refuse(HomeMessagingPolicy.peopleMessagingDisabledMessage) }
             let text = invocation["text"]?.stringValue ?? ""
             runGroup(services) { await $0.send(text, to: id) }
         })

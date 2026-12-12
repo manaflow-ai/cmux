@@ -106,12 +106,18 @@ fn the_vm_api_keeps_its_options_and_its_verbs_without_a_signed_in_app() {
     assert!(pause.api_verb && !status.api_verb);
     let out = json!({"account": {"signed_in": false}, "machines": []});
     let gone = json!({"code": "app.unreachable", "message": "no app"});
-    assert_eq!(app_list(&pause, Ok(out.clone())), Err(None));
-    assert_eq!(app_list(&pause, Err(gone.clone())), Err(None));
-    let Err(Some(refused)) = app_list(&status, Ok(out)) else { panic!("refused") };
+    // With a VM API key, a verb the VM API has goes there when the app cannot list.
+    assert_eq!(app_list(&pause, Ok(out.clone()), true), Err(None));
+    assert_eq!(app_list(&pause, Err(gone.clone()), true), Err(None));
+    let Err(Some(refused)) = app_list(&status, Ok(out.clone()), true) else { panic!("refused") };
     assert_eq!(refused.get("code"), Some(&json!("cloud.signed_out")));
-    assert_eq!(app_list(&status, Err(gone.clone())), Err(Some(gone)));
-    assert_eq!(app_list(&pause, Ok(listed())), Ok(listed()));
+    assert_eq!(app_list(&status, Err(gone.clone()), true), Err(Some(gone.clone())));
+    assert_eq!(app_list(&pause, Ok(listed()), true), Ok(listed()));
+    // With none, it says the app's own error (2026-12-06: "no API key" hid "Couldn't reach cmux Cloud").
+    assert_eq!(app_list(&pause, Err(gone.clone()), false), Err(Some(gone)));
+    let Err(Some(signed_out)) = app_list(&pause, Ok(out), false) else { panic!("signed out") };
+    assert_eq!(signed_out.get("code"), Some(&json!("cloud.signed_out")));
+    assert_eq!(app_list(&pause, Ok(listed()), false), Ok(listed()));
 }
 
 /// #37470's review at 4942a86a (F1): an app that has not loaded its VMs, or is still making
@@ -401,4 +407,50 @@ fn pause_all_refuses_other_words() {
     let refused = check(&["vm", "pause", "--all", "--minutes", "15"]).expect("refused");
     assert!(refused.contains("--minutes"), "{refused}");
     assert_eq!(check(&["vm", "pause", "box"]), None);
+}
+
+/// Lifecycle p4 R2: a VM named while it is being made is a retry, and one whose create failed
+/// says why; neither reads as "no Cloud VM of yours has the name".
+#[test]
+fn a_vm_named_while_it_is_made_is_a_retry_and_a_failed_one_says_why() {
+    let making = json!({"machines": [{"machine_id": "vm_a1", "title": "old"}],
+        "creating": [{"creation_id": "c-1", "name": "dev", "status": "creating"}]});
+    let Resolved::Refused(error) = resolve(Some("dev"), &making) else { panic!("making") };
+    assert_eq!(error["code"], "cloud.vm_starting");
+    assert_eq!(error["retryable"], true);
+    assert!(error["message"].as_str().unwrap().contains("dev"));
+    let failed = json!({"machines": [], "creating": [
+        {"creation_id": "c-1", "name": "dev", "status": "failed", "reason": "plan limit reached"}]});
+    let Resolved::Refused(error) = resolve(Some("dev"), &failed) else { panic!("failed") };
+    assert_eq!(error["code"], "cloud.create_failed");
+    assert_eq!(error["retryable"], false);
+    assert!(error["message"].as_str().unwrap().contains("plan limit reached"), "{error}");
+    assert_eq!(error["details"]["next"], "cmux vm new");
+    // A listed VM of the same name wins; another name is still unknown.
+    let both = json!({"machines": [{"machine_id": "vm_a1", "title": "dev"}],
+        "creating": [{"creation_id": "c-1", "name": "dev", "status": "creating"}]});
+    assert!(matches!(resolve(Some("dev"), &both), Resolved::Id(id) if id == "vm_a1"));
+    let Resolved::Refused(error) = resolve(Some("nope"), &making) else { panic!("nope") };
+    assert_eq!(error["code"], "cloud.unknown_machine");
+}
+
+/// Lifecycle p4 R3: `vm ls` says why a change or a create failed, under the table.
+#[test]
+fn ls_says_why_a_vm_failed() {
+    let listed = json!({"machines": [
+        {"machine_id": "vm_a1", "title": "dev", "status": "running",
+         "error": {"code": "cloud.provider", "message": "pause did not land"}},
+        {"machine_id": "vm_b2", "title": "", "status": "paused",
+         "pending_error": {"code": "cloud.quota.exceeded", "message": "your plan allows 2 running VMs"}},
+        {"machine_id": "vm_c3", "title": "ok", "status": "running"},
+    ], "creating": [{"name": "big", "status": "failed", "reason": "no capacity\u{1b}[2J"}]});
+    let text = table(&listed);
+    assert!(text.contains("dev: last change failed: pause did not land"), "{text}");
+    assert!(text.contains("vm:vm_b2: your plan allows 2 running VMs"), "{text}");
+    assert!(text.contains("big: create failed: no capacity"), "{text}");
+    assert!(!text.contains('\u{1b}'), "{text:?}");
+    assert!(!text.contains("ok:"), "{text}");
+    let clean =
+        table(&json!({"machines": [{"machine_id": "vm_c3", "title": "ok", "status": "running"}]}));
+    assert_eq!(clean.lines().count(), 2, "{clean}");
 }

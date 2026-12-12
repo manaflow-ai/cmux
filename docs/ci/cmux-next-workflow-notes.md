@@ -24,7 +24,7 @@ fleet's app compile (app-compile-placement, app-compile-fleet). Leo, 2026-11-08,
 3 to 8 Linux runner-minutes before the newer push cancels its run (41% of runs).
 Since 2026-11-21 the wait is macos-placement's first step, not a job of its own (cmuxterm-hq#16094: the job was
 1.64% of pull request runner-minutes over 11-13..19 and never red; Leo, 2026-11-21: "id rather we simply cut
-shit now and revisit later"). Only a run that places Mac jobs sleeps, on macos-placement's Linux pool runner, and
+stuff now and revisit later"). Only a run that places Mac jobs sleeps, on macos-placement's Linux pool runner, and
 the routing before it counts toward the window; a fork pull request, or a run with vars.CI_PR_POOL_OWNED unset,
 has no macos-placement and so no wait. The job it replaced slept on the linux_2 pool. Neither is
 on hosted Ubuntu: the org runs at most 20 hosted jobs at once, and on 2026-11-07 its
@@ -134,9 +134,9 @@ when it names our own runner, as portable-placement does), else a 2 vCPU Blacksm
 only reports that job's verdict: every other step is off (CMUX_FAST_TIER_FLEET, or it reads a
 step that is). fast_runner is empty then: placement lists only a tier no idle runner took.
 When the client hands the tier back (verdict `queued`: a fleet step still queued past its wait),
-the tier runs in full, with 60 minutes (note-39), where fast-tier-handback-placement's fresh reading sends it
-(an idle owned Mac, else Blacksmith 6 vCPU unless excluded, else the owned route), else on
-Blacksmith 6 vCPU.
+the tier runs in full, with 60 minutes (note-39), on its own run's grant label `cmux-<run_id>-<attempt>-mac`
+while the owned pools are on (the controller sizes it by the job name and picks the Mac;
+2026-12-05-fast-tier-grant-label.md), else on Blacksmith 6 vCPU.
 
 ## note-6
 
@@ -408,8 +408,7 @@ glaeda-side-std-xcode-26.6 through three re-runs of failed jobs: 2 h, 15 h and 1
 rescue bot attempt, placed afresh (next_macos_cascade.bot_rerun()); a person's re-run past attempt 1 carries
 attempt 1's reading and never takes an owned label. Run 43716323834's attempt 5 (#43733, 2026-11-15) queued
 on glaeda-side-std-xcode-26.6 while glaeda-gui-std-xcode-26.6 had nothing queued, because placement then ran only
-up to the bot's attempt 3; fast-tier-handback-placement's
-reading is gated on its own placed_attempt the same way.
+up to the bot's attempt 3. The fast tier's hand-back names this attempt's own grant label, so it carries nothing.
 
 ## note-20
 
@@ -625,18 +624,6 @@ jobs, so a warm mini can answer in roughly 1-2 minutes. It deliberately
 excludes the app host, package manifest, resources and toolchain inputs.
 When swift-canary-fleet passed, the job keeps its name and conclusion but
 runs on a 2 vCPU Linux runner and only reports that verdict.
-
-## note-37
-
-Above `fast-tier-handback-placement` in `.github/workflows/cmux-next.yml`.
-
-the tier back (verdict `queued`: a fleet step still queued after the client's 20-minute wait),
-macos-placement's reading is from the start of the run. This job reads the runners and Blacksmith's health
-now: the tier takes its own idle label, an idle owned side runner (a warm build), Blacksmith 6 vCPU while
-it is not full, under a declared outage, dead or stalled, and otherwise waits on the owned route. #38627's
-review: an unconditional Blacksmith 6 vCPU queued on an excluded label with no verdict.
-Fails open: an unread placement or a base script that predates it writes nothing, and the tier takes
-Blacksmith 6 vCPU as #38627 sends it.
 
 ## note-38
 
@@ -1228,8 +1215,13 @@ autoland re-runs once as infrastructure. The fleet's app compile (app-compile-fl
 the same outage.
 
 `tests/test_ci_cmux_next_compile_status.py` serves 530 from a local HTTP server to the real step and real curl.
-Its `UnboundedRetryDetector` fails on any `curl --retry-all-errors` in this workflow without a fixed bound, and on
-one that reads our own service (a cmux.com host) with a bound over 5 minutes.
+Its `UnboundedRetryDetector` fails on any retrying curl (any `--retry` but a literal 0) in this workflow, or in a
+scripts/cmux-next script it names, without a total bound, and on one that reads our own service (a cmux.com host)
+with a bound over 5 minutes. A total bound is `--retry-max-time N` with `--max-time M` (curl sleeps for no retry that
+would pass N, Retry-After included, and each attempt stops at M: at most N + M), or an outer `timeout N` or perl's
+alarm. A retry count with `--retry-delay` is none: a Retry-After header overrides the delay (a 503 with
+`Retry-After: 8` kept `--retry 2 --retry-delay 1 --max-time 1` busy 16 s). `RetryAfterBound` checks each shape
+against real curl and a local 503.
 
 ## note-83
 
@@ -1525,6 +1517,10 @@ Above `macos-placement: GUI_LAST_RESORT` in `.github/workflows/cmux-next.yml`.
 
 The GUI jobs' last resort when the placement names neither a GUI route nor a GUI overflow (the shell
 below). Fork branch first, as every runs-on here: a fork never names a Blacksmith label.
+
+swift-test and daemon-test take `mac-std` as that last resort, not `mac-gui`: they need no display, and
+they are among the largest disk writers. On a failed placement they fell to `mac-gui`, landed on a mini's only GUI
+listener, were refused there for disk, and the refusal held that listener off while GUI jobs queued (cmux#79844).
 
 ## note-124
 
@@ -1976,36 +1972,12 @@ Above `swift-canary: Keep Swift package builds on this owned Mac` in `.github/wo
 Checkout removes .build. Link the owned Mac's kept build after Xcode
 selection so its fingerprint uses the compiler that runs this job.
 
-## note-186
-
-Above `fast-tier-rerun-placement: timeout-minutes` in `.github/workflows/cmux-next.yml`.
-
-Checkout (1m), two bounded token mints (2m), the reads (2m), plus runner setup.
-
-## note-187
-
-Above `fast-tier-rerun-placement: actions` in `.github/workflows/cmux-next.yml`.
-
-This attempt's jobs: whether the fast tier runs again.
-
-## note-188
-
-Above `fast-tier-rerun-placement: Check out the trusted placement` in `.github/workflows/cmux-next.yml`.
-
-The placement code from the base branch, as macos-placement's.
-
-## note-189
-
-Above `fast-tier-rerun-placement: Place the fast tier's re-run` in `.github/workflows/cmux-next.yml`.
-
-Fails open: an unread status, a failed read or a base script that predates the re-run placement
-writes nothing, and the tier keeps its route.
-
 ## note-190
 
 Above `fast-tier-fleet: runs-on` in `.github/workflows/cmux-next.yml`.
 
-This attempt's re-run reading first (fast-tier-rerun-placement), else macos-placement's.
+No picker: the job asks for the frozen mac-gateway label, which the controller places on every attempt
+(2026-12-05-fast-tier-grant-label.md).
 
 ## note-191
 
@@ -2026,18 +1998,6 @@ swift-canary-fleet), so a head that breaks against the current base is still cau
 Above `fast-tier-fleet: HOME_RENDER_SUITES` in `.github/workflows/cmux-next.yml`.
 
 fast-tier.json's swift entries, by package (FastTierFleetClient keeps them equal).
-
-## note-194
-
-Above `fast-tier-handback-placement: timeout-minutes` in `.github/workflows/cmux-next.yml`.
-
-Checkout (1m), three bounded token mints (3m), the reads (2m), plus runner setup.
-
-## note-195
-
-Above `fast-tier-handback-placement: Check out the trusted placement` in `.github/workflows/cmux-next.yml`.
-
-The placement code from the base branch, as macos-placement's.
 
 ## note-196
 
@@ -2136,6 +2096,15 @@ POOL_LABELS), no Freestyle VM does (no sch_netem on its 6.1 kernel), and freesty
 job that asks for it out of Freestyle demand, so it is neither queue nor overflow there. hq's screenshare-bench Linux host
 asks for the same pair for the same reason. The "Stop on a Freestyle runner whose link cannot finish this job" step
 stays as a backstop. The timeout stays 30 min: Leo, "fix that today, not in a writeup".
+
+2026-12-08: few runners carry `cmux-has-netem` now, and a pull request's fast tier queued for hours waiting on
+them (cmux#76218). The job uses no tc netem, so it asks for `cmux-owned-build-x64`: a label only our own hosts
+serve, one runner per job, never an overflow runner. Leo, 2026-12-07: "or just use ANY OF THE
+M6 OR M4 BASE MAC MINIS?????" (ask-e403e68776: use the capacity we own).
+
+2026-12-09: backend.yml deploy-staging landed on the offline cmux-has-netem pool and failed before its first step (run 48259939249, The self-hosted runner lost communication with the server). It uses Docker Buildx but no traffic shaping, so it now takes the live ephemeral Namespace Docker label nscloud-ubuntu-24.04-amd64-8x32.
+
+2026-12-10: reverted to owned `cmux-linux` + `cmux-has-netem` (cmux#78697). It is a `# frozen-label` credentialed job (CLOUDFLARE_API_TOKEN, preview JWK, environment cmux-next-preview-deploy), and credentialed jobs never run on overflow; the netem pool serves again (floor fix live on both hosts). tests/test_ci_overflow_holds_no_secret.py now counts a literal nscloud-/namespace-profile-/blacksmith- label as overflow and refuses one on any `# frozen-label` runs-on; it also moved cmux-tui-artifacts.yml's R2 publish off 'blacksmith-8vcpu-ubuntu-2404' to `cmux-linux`.
 
 ## note-207
 
@@ -3553,20 +3522,6 @@ idle, so that fallback takes a free slot rather than the queue PR #24155's compi
 It does not wait for the PR quiet period: its runner only hands the head to the build fleet's
 Linux compile, and the run's group cancels it on a newer push, as does its own group below.
 
-## note-372
-
-Above `jobs.fast-tier-rerun-placement` in `.github/workflows/cmux-next.yml`.
-
-A person's re-run of the fast tier, placed again (side_lane_placement.rerun_fleet()). Re-running
-failed jobs carries attempt 1's macos-placement and its outputs, so the tier took vars.MACOS_RUNNER_26
-and fast-tier-fleet skipped the stale gateway reading: #38130's attempt 2 ran out its 20 minutes on the
-same cold Blacksmith build as attempt 1. This job is skipped on attempt 1 and on the rescue's re-run
-(macos-placement places those), so a person's re-run evaluates it again. It reads the runners now and,
-while the fast tier runs again in this attempt and a gateway runner is idle for its client, lists the
-tier for fast-tier-fleet with this attempt's gateway reading; otherwise the tier keeps its route. A
-later re-run carries this job's reading too, which fast-tier-fleet then skips as an earlier attempt's.
-With owned pools off (vars.CI_PR_POOL_OWNED), as for macos-placement, it places nothing.
-
 ## note-373
 
 Above `jobs.swift-test` in `.github/workflows/cmux-next.yml`.
@@ -4061,11 +4016,12 @@ its range.
 
 ## note-412
 
-Above `types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]` in `.github/workflows/cmux-next.yml`.
+Above `types: [opened, synchronize, reopened, ready_for_review, labeled]` in `.github/workflows/cmux-next.yml`.
 
-labeled/unlabeled: adding full-ci re-runs the tiers a feat-cmux-next pull request skips without it
+labeled: adding full-ci re-runs the tiers a feat-cmux-next pull request skips without it
 (scripts/ci/affected_jobs.py PR_SKIP_IF); any other label event skips every job in a group of its own
 (tests/test_ci_label_events_skip_full_ci.py).
+No unlabeled (RFD 0272 phase 0): every job skipped on it, so each label removal was a run with zero jobs.
 ready_for_review: a draft head runs only the Linux tiers (scripts/ci/head_tier.py); marking it ready
 runs the rest on the same head.
 
@@ -4400,7 +4356,7 @@ Above `checks: Connection notices` in `.github/workflows/cmux-next.yml` (its lin
 
 A connection state the person can do nothing about (reconnecting, retrying, restoring, handshaking, "Getting
 access", offline, disconnected) shows nothing until it has lasted the shared bound, unless it carries one action
-(Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up and load faster/percievably load
+(Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load faster/percievably load
 faster / whatever it takes / desktop gui, ios, remote, cloud, etc"). check-connection-notices.py finds the units of
 the web pages, the Mac app and the iOS apps that draw one with no time gate and no action; the bound is
 schemas/notice-timing/notice-timing.json (10 s), copied as CONNECTION_QUIET_MS / useConnectionQuiet,
@@ -5047,15 +5003,15 @@ spill off; unset or any other value leaves it on.
 
 ## note-556
 
-Above the `if:` of `swift-canary-fleet`, `swift-canary`, `fast-tier-rerun-placement`, `fast-tier-fleet` and `fast-tier` in `.github/workflows/cmux-next.yml`.
+Above the `if:` of `swift-canary-fleet`, `swift-canary`, `fast-tier-fleet` and `fast-tier` in `.github/workflows/cmux-next.yml`.
 
 CI v2 step 11 (Leo, 2026-11-24: "how about finishing up our borg/ci v2? did we finish all 27+ things?"): a
 feat-cmux-next pull request runs the fast tier's Swift suites and the Swift canary as the `mac-fast-tier` and
 `mac-swift-canary` steps of ci/steps.toml, in pr-pipeline.yml's `mac` job, which pr-router.yml starts only when
 the change routes a `mac` step and the head is in the full tier (scripts/ci/pr_router.py FULL_TIER_JOBS). Each
 step asks scripts/ci/mac_tiers.py, which reads cmux_next_route.py over the same merge-commit diff, whether its
-tier is routed. So fast-tier, fast-tier-fleet, fast-tier-rerun-placement, swift-canary and swift-canary-fleet
-lost their pull request clause here (fast-tier-handback-placement follows fast-tier-fleet), and
+tier is routed. So fast-tier, fast-tier-fleet, swift-canary and swift-canary-fleet
+lost their pull request clause here, and
 macos-placement no longer places them for a pull request. A push to feat-cmux-next and a dispatch still run
 them here, unchanged.
 
@@ -5137,10 +5093,10 @@ Above `push-head-preflight` in `.github/workflows/cmux-next.yml` (moved here to 
 
 Its Linux control jobs (this one, the placements, release-compile-fast-admission, dev-landing-place) take
 cmux-linux, the persistent runner pool, on a push's or same-repo PR's attempt 1 (cmuxterm-hq decisions/junctions.md:
-one label for every own-branch Linux job). They took cmux-gcp-pr-control-jit-x64, one-job JIT VMs, until that label
+one label for every own-branch Linux job). They took cmux-need-gate-control, one-job JIT VMs, until that label
 queued 1,860 jobs (oldest about 2 h, 2026-11-21) while the pool had about 300 runners idle. compile-status and its
 handoff stay on that label: each holds a statuses write App token (# ephemeral-required on its runs-on).
-Not cmux-gcp-nightly-jit-x64: on 2026-11-20 these jobs filled it (333 queued) and the nightly's own
+Not cmux-need-secret-nightly: on 2026-11-20 these jobs filled it (333 queued) and the nightly's own
 pick-nightly-app-runner waited behind them; that label serves nightly runs only. A re-run falls through to the pools.
 
 ## note-affected-set-replay
@@ -5257,7 +5213,7 @@ Above the `cmux-scheme-compile-fleet` job, the `CMUX_SCHEME_FLEET_JOB` env, and 
 built" and "Compare the fleet app with this compile" steps of `cmux-scheme-compile` in `.github/workflows/cmux-next.yml`.
 
 Leo, 2026-11-25: "can't we nearly 100x reduce the amount we need to wait on mac fleet?" and "i need us to be defo
-making sure it runs on our scheduler ... having our mac fleet be able to like... exist as fallbacks if we fucked up
+making sure it runs on our scheduler ... having our mac fleet be able to like... exist as fallbacks if we messed up
 logic ... is still fine. but if like... it works ... and is at least as fast if not faster, then we ought to just go
 ahead."
 
@@ -5397,3 +5353,42 @@ A generated request carries its schema capability and the app refuses to send it
 leaves it out. A test's stand-in daemon that answered `set-viewport-pane-width` without `viewport-column-resize-v1`
 kept the daemon tests red on feat-cmux-next (#56679 generated the request, #69977 fixed the stand-in);
 check-daemon-capabilities.sh checks only the real daemon, so this checks the stand-ins.
+
+## note-561
+
+Above the action exports (Mac) job's `Keep Swift package builds on this owned Mac` step in `.github/workflows/cmux-next-pr-autofix.yml`.
+
+The PR autofix's Mac job built CmuxNext cold on every run: the job's last step wipes the workspace's `.git`
+(disk, #23674, not security: it is kept), the checkout cleans the workspace, and a slot's own `.build` is tied
+to its path. 19 jobs on 2026-11-22 02:02-04:02Z took 463 runner-min, 9.9 per merged pull request, with
+cold builds of about 11 min. On an owned mini the job now takes a shared root (`owned_spm_scratch.py lease`,
+no seed: the seed root is the fast tier's and generated files'), as generated files does (note-410). The
+root sits in STORE/spm-scratch, inside glaeda's disk accounting (scratch_cap, LRU, `evict`, the glaeda-disk
+pressure pass); its fingerprint holds Xcode, Swift, the path and the bonsplit commit, and the mirror keeps
+only the time of a file whose content is unchanged, so SwiftPM rebuilds what differs and a stale root is
+rebuilt, never trusted. Bun, the web bundles and both regenerators run in the root (its mirror holds `.git`,
+which `git rev-parse --show-toplevel` and the base's scripts read). They build plain (`CMUX_NEXT_JOB_BUILT:
+plain`), the shared roots' build, only when a root was taken; off an owned mini nothing changes. Only this
+repository's pull requests reach an owned mini (a fork's take Blacksmith), the same writers note-410 trusts.
+Leo: "id rather we simply cut stuff now and revisit later."
+
+## note-same-tree-refill
+
+Above `same-tree-refill:` in `.github/workflows/cmux-next.yml`.
+
+DEFERRED_TREE_HAS_A_FILLER (cmux#51086). A pull request's daemon and scheme tiers wait on the publisher of
+their cmux-tui tree (the wait marker). On 2026-11-22 cmux#50471 (0d0b49cc, tree ca63fe36) deferred to run
+45060021944 while the rate limit hid its state; that run hung in a download, was cancelled, and its failed
+notify was refused on the spent quota, so nothing filled the pull request's `(same-tree)` status, and every
+re-run of the pull request's run deferred to it again. When the probe could not read the publisher
+(rate-limited) or read that it ended without publishing, it writes `tree_refill=1`, and this job of the pull
+request's own run takes the tier: it waits out the rate limit (up to an hour, on Linux), then starts the
+tree jobs (published), leaves a live publisher to finish, re-runs a publisher that ended unpublished once
+(attempt 3 is its last), or reports the tiers red. `scripts/ci/cmux_next_tree_refill.py`.
+
+## note-pool-token-pick
+
+The pool tokens (quota-goblin-9008/9009, leo-workspace gh-app-roles.json push.actions_secrets) are each their own installation
+hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it unseen (2026-11-29 20:40Z:
+932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or expired, is passed over; none left mints the routing
+App as before (scripts/ci/pool-token-pick.sh).

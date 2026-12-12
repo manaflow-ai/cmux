@@ -185,6 +185,20 @@ fn the_warm_home_op_sends_the_persons_recent_shapes() {
     assert_eq!(with["setupFiles"], json!([".claude/CLAUDE.md"]));
     let command = with["command"].as_str().unwrap();
     assert!(command.find(" sh -c ").unwrap() < command.find("warm-home").unwrap(), "{command}");
+    let cmd = call(c"cloud_warm_home", &json!({"claudeAuth": "team"})).1;
+    let cmd = cmd["command"].as_str().unwrap();
+    assert!(
+        cmd.contains("warm-home --wait --claude-team-route 2>/dev/null; rc=$?; [ \"$rc\" = 2 ] &&"),
+        "{cmd}"
+    );
+    let cmd = call(c"cloud_warm_home", &json!({"claudeAuth": "own"})).1;
+    let cmd = cmd["command"].as_str().unwrap();
+    assert!(
+        cmd.contains(
+            "warm-home --wait --claude-machine-login 2>/dev/null; rc=$?; [ \"$rc\" = 2 ] &&"
+        ),
+        "{cmd}"
+    );
     std::fs::remove_dir_all(&home).unwrap();
 }
 
@@ -210,17 +224,4 @@ fn the_capability_ops_answer() {
         call(c"cloud_capability_header", &json!({"team": "team-a", "nowMs": 1.0e12 + 2000.0})).1;
     assert_eq!(after, json!({"header": null, "fetch": true}));
     call(c"cloud_capability_drop", &json!({}));
-}
-
-#[test]
-fn a_cloud_start_in_place_keeps_its_page() {
-    let shown = |kill: Option<&str>| {
-        call(
-            c"cloud_one_pane",
-            &json!({"inPlace": true, "pageLive": true, "cloudPageFree": true, "killSwitch": kill}),
-        )
-        .1
-    };
-    assert_eq!(shown(None), json!({"shown": "rehome"}));
-    assert_eq!(shown(Some("0")), json!({"shown": "swap"}));
 }

@@ -74,7 +74,7 @@ export function mountDiffSurface(rootElement: HTMLElement): Promise<void> {
         applyDiffViewerAppearance(resolveDiffViewerAppearance(config.payload?.appearance)),
       );
       installSolidBackdrop();
-      return empty.pickDiffConfig(rootElement, page, { labels: config.payload?.labels });
+      return empty.pickDiffConfig(rootElement, page, { labels: config.payload?.labels, lost: empty.parseDiffLost(config) });
     },
   ).then(() => undefined);
 }

@@ -1,31 +1,70 @@
 # Live runs-on label set (tests/test_ci_runs_on_live_set.py). A workflow runs-on may name only these.
-# Leo, 2026-11-29: "generally don't keep teh bullshit labels around anymore anywhere". No blacksmith-*, no probe labels.
-# Adding a label here needs a live runner (cmux-ci workers) or the controller's JIT grant behind it.
+# Adding a label here needs a live runner behind it.
 cmux-fleet-linux-x64
-cmux-gcp-build-jit-x64
-cmux-gcp-deploy-jit-x64
-cmux-gcp-gate-jit-x64
-cmux-gcp-lane-build-x64
-cmux-gcp-nightly-jit-x64
-cmux-gcp-nightly-x64
-cmux-gcp-perf-jit-x64
-cmux-gcp-pr-control-jit-x64
-cmux-gcp-queue-jit-x64
-cmux-gcp-repair-jit-x64
-cmux-gcp-secret-jit-x64
+cmux-need-build-l
+cmux-need-secret-deploy
+cmux-need-gate
+cmux-need-l
+cmux-need-secret-nightly
+cmux-need-xl
+cmux-need-quiet-m
+cmux-need-gate-control
+cmux-need-gate-queue
+cmux-need-secret-repair
+cmux-need-secret
 cmux-has-netem
+cmux-lane-host-linux
+cmux-lawrence-2
 cmux-linux
+cmux-linux-nightly
+# Size word l (.github/runner-vocabulary.json): cmux-ci owned_elastic_runners.py serves every size word (TIER_LABELS in
+# its REQUIRED_LABELS, cmux-ci #532) as one JIT runner per queued job.
+cmux-l
+# Size word m, same server (compile-ts asks cmux-linux+cmux-m since #80216).
+cmux-m
 cmux-mac
+# The CI controller's own Linux runner slots (#78308; cmux-ci tools/owned-runners, "runners on controllers").
+# GitHub runners API, 2026-12-11: nine online runners carry it.
+cmux-ctl-linux-x64
+# The CI controller's GUI-session grant on a Mac, always beside cmux-mac (tests/test_ci_session_label_routing.py
+# GUI_GRANT). GitHub runners API, 2026-12-11: a granted runner carrying cmux-mac,cmux-gui-ready was online.
+cmux-gui-ready
+cmux-macos-vm-1
+cmux-macos-vm-2
+cmux-macos-vm-3
+cmux-macos-vm-4
+cmux-macos-vm-5
+cmux-owned-build-x64
 glaeda-nightly-only-m4pro
+# The nightly's xl Mac builders (GitHub runners API, 2026-12-11: glaeda-runner-ultra2-nightly-only-xl-1..3 online).
+glaeda-nightly-only-xl-builder
 glaeda-trusted-next-compile-guest
 glaeda-trusted-next-signing
 mac-gateway
 mac-gui
 mac-nightly
 mac-std
+# Xcode word of the Mac grant (cmuxterm-hq build-fleet internal/sched grant.go xcodeRE: a granted runner carries cmux-mac
+# plus the job's xcode-<v>); online runners carry it too (GitHub runners API, 2026-12-11: xcode-27.2 on 10).
+xcode-27.2
+# Size words of the Mac grant (cmuxterm-hq build-fleet internal/sched grant.go grantLabels: sizeCoresRE cmux-size-<N>c,
+# sizeMemRE cmux-mem-<N>g, sizeSimRE cmux-sim-<N>): a granted runner carries each one the job asks, so GitHub's match fits.
+cmux-sim-1
+cmux-size-6c
+cmux-mem-16g
+# Namespace's managed Linux shapes that cmux-need-secret / rerun-fallback jobs use (cmux#80167, runner-vocabulary.json).
+nscloud-ubuntu-24.04-amd64-2x4
+nscloud-ubuntu-24.04-amd64-4x16
+nscloud-ubuntu-24.04-amd64-16x32
 macos-15
 macos-26
 ubuntu-24.04
 ubuntu-24.04-arm
 ubuntu-latest
 windows-2025
+# Mac and Docker trait labels base workflows name; online runners carry each (GitHub runners API, 2026-12-11: cmux-mem-16g 2,
+# cmux-sim-1 1, cmux-size-6c 1, cmux-has-docker 5).
+cmux-has-docker
+cmux-mem-16g
+cmux-sim-1
+cmux-size-6c

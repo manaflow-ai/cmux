@@ -19,7 +19,8 @@
 //!
 //! `state` reads `_acpmux/info` (status, pending permissions, queued turns,
 //! harness, model, mode). `interrupt` cancels the running turn
-//! (`session/cancel`). `continue` is `send` with a default text. All three
+//! (`session/cancel`). The setting commands update a live chat over ACP. `continue` is `send` with a default text. All
+//! these commands
 //! reach only chats of this cmux session, as `send` and `read` do.
 
 use serde_json::{Map, Value, json};
@@ -675,6 +676,10 @@ fn session_meta(chat: &NewChat, workspace_key: &str) -> Map<String, Value> {
     }
     if chat.peer.is_none() {
         meta.insert("env".into(), json!({"CMUX_WORKSPACE_ID": uuid_form(workspace_key)}));
+        // It opens as one of the person's chats, the one New Agent Chat makes, so it starts as
+        // theirs does: a warm spare, prompt suggestions, the person's class at the gateway
+        // (acpmux `hub/host_level.rs`, cmux#74099). Its creator stays the caller.
+        meta.insert("openedForPerson".into(), json!(true));
     } else if chat.name.is_some() {
         // On another machine it keeps its name: a taken one gets a `-N` suffix there, never the
         // agent's name (acpmux `NewRequest::suffix_taken_name`).
@@ -701,7 +706,14 @@ pub(in crate::cli) fn new(
     let attachments = checked_attachments(&chat.attach)?;
     // The app's own acpmux when the caller's is another one (a Chief turn): the chat is one
     // of the app's ordinary chats, as New Agent Chat makes, not a subagent of the caller's.
-    let app_socket = chat::app_acpmux(global);
+    let route = chat::ChatRoute::resolve(
+        global,
+        chat::ChatTarget::NewChat {
+            in_existing_workspace: chat.workspace.is_some() || chat.pane.is_some(),
+        },
+    )?;
+    let global = &route.global;
+    let app_socket = &route.acpmux;
     let socket = app_socket.as_deref();
     let place = place(global, chat)?;
     // A chat here runs in the caller's folder when none is named; on a peer, the peer picks
@@ -899,6 +911,104 @@ pub(in crate::cli) fn interrupt(
         "origin": origin,
         "result": {"chat": chat, "state": "cancel_requested"},
     }))
+}
+
+fn set_chat_setting(
+    global: &GlobalArgs,
+    target: &str,
+    action: &str,
+    setting: &str,
+    value: &str,
+    apply: impl FnOnce(&str, Option<&std::path::Path>) -> Result<Value, String>,
+    origin: &str,
+) -> Result<Value, CallFailure> {
+    let found = chat::scoped_chat(global, target)?;
+    let chat = &found.id;
+    chat::refuse_own_chat(chat, target)?;
+    let answer = apply(chat, found.socket()).map_err(|error| {
+        not_run("chat.unavailable", format!("cannot set {setting} for chat {chat}: {error}"))
+    })?;
+    let mut result = json!({"chat": chat, "response": answer});
+    result.set(setting, json!(value));
+    Ok(json!({
+        "schema_version": 1,
+        "action": action,
+        "origin": origin,
+        "result": result,
+    }))
+}
+
+/// `chat set-model <chat> <model>` changes a live chat's model.
+pub(in crate::cli) fn set_model(
+    global: &GlobalArgs,
+    target: &str,
+    model: &str,
+    origin: &str,
+) -> Result<Value, CallFailure> {
+    set_chat_setting(
+        global,
+        target,
+        "chat.set_model",
+        "model",
+        model,
+        |chat, socket| chat::acp::set_model(chat, model, socket),
+        origin,
+    )
+}
+
+/// `chat set-mode <chat> <mode>` changes a live chat's mode.
+pub(in crate::cli) fn set_mode(
+    global: &GlobalArgs,
+    target: &str,
+    mode: &str,
+    origin: &str,
+) -> Result<Value, CallFailure> {
+    set_chat_setting(
+        global,
+        target,
+        "chat.set_mode",
+        "mode",
+        mode,
+        |chat, socket| chat::acp::set_mode(chat, mode, socket),
+        origin,
+    )
+}
+
+/// `chat set-effort <chat> <effort>` changes a live chat's effort config option.
+pub(in crate::cli) fn set_effort(
+    global: &GlobalArgs,
+    target: &str,
+    effort: &str,
+    origin: &str,
+) -> Result<Value, CallFailure> {
+    set_chat_setting(
+        global,
+        target,
+        "chat.set_effort",
+        "effort",
+        effort,
+        |chat, socket| chat::acp::set_config_option(chat, "effort", effort, socket),
+        origin,
+    )
+}
+
+/// `chat set-config <chat> <config> <value>` changes a live ACP config option.
+pub(in crate::cli) fn set_config(
+    global: &GlobalArgs,
+    target: &str,
+    config: &str,
+    value: &str,
+    origin: &str,
+) -> Result<Value, CallFailure> {
+    set_chat_setting(
+        global,
+        target,
+        "chat.set_config",
+        config,
+        value,
+        |chat, socket| chat::acp::set_config_option(chat, config, value, socket),
+        origin,
+    )
 }
 
 #[cfg(test)]

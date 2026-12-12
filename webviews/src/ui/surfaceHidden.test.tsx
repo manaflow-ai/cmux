@@ -8,6 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../test/support/domTeardown";
 import { importWithDom } from "../../test/support/importWithDom";
+import { actTurn, until } from "../../test/support/until";
 
 const { Popover } = await importWithDom(() => import("./Popover"));
 const { Menu, MenuButton, MenuItem, MenuPopup } = await importWithDom(() => import("./Menu"));
@@ -76,8 +77,6 @@ afterEach(async () => {
   dom = undefined;
 });
 
-const flush = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 20)));
-
 /// The pane's shape: New Tab in an Activity the Harnesses page hides, with `SurfaceHidden` beside it.
 function Page({ covered, children }: { covered: boolean; children: React.ReactNode }) {
   return (
@@ -115,17 +114,15 @@ test("an open popover on a page another covers disappears with it and comes back
     );
   }
   await act(async () => root!.render(<Harness />));
-  await flush();
-  expect(doc.getElementById("menu-body") !== null).toBe(true);
+  await until(() => doc.getElementById("menu-body") !== null, actTurn);
 
   // Install… opens the Harnesses page: the page hides, and so does its popover.
   await act(async () => setCovered(true));
-  await flush();
-  expect(doc.getElementById("menu-body") !== null).toBe(false);
+  await until(() => doc.getElementById("menu-body") === null, actTurn);
 
   // Back on New Tab, the menu stays closed: the popover reported its close.
   await act(async () => setCovered(false));
-  await flush();
+  await settleReact();
   expect(closes).toEqual([false]);
   expect(doc.getElementById("menu-body") !== null).toBe(false);
 });
@@ -153,15 +150,13 @@ test("an open menu on a page another covers disappears with it and comes back cl
     );
   }
   await act(async () => root!.render(<Harness />));
-  await flush();
-  expect(doc.getElementById("menu-row") !== null).toBe(true);
+  await until(() => doc.getElementById("menu-row") !== null, actTurn);
 
   await act(async () => setCovered(true));
-  await flush();
-  expect(doc.getElementById("menu-row") !== null).toBe(false);
+  await until(() => doc.getElementById("menu-row") === null, actTurn);
 
   await act(async () => setCovered(false));
-  await flush();
+  await settleReact();
   expect(menuOpen).toBe(false);
   expect(doc.getElementById("menu-row") !== null).toBe(false);
 });

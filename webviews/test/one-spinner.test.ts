@@ -1,6 +1,6 @@
-// ONE SPINNER (Leo 2026-11-02: "WHY THE F*** IS THE SPINNER ON THE RUNNING SO F***ING FAST SLOW IT DOWN
-// AND WHY THE F*** ARE YOU GUYS POSSIBLY DIFFERING THE F***ING SPINNERS ACROSS THE SIDEBAR AND THE
-// F***ING RUNNING", and "JUST DO THE CHATGPT SPINNER"). Every spinner is one component: on the web `Spinner`
+// ONE SPINNER (Leo 2026-11-02: "Why is the spinner on the running so fast slow it down
+// and why are you guys possibly differing the spinners across the sidebar and the
+// RUNNING", and "Just do the chatgpt spinner"). Every spinner is one component: on the web `Spinner`
 // (agent-session/acpmux/conversation/Spinner.tsx, `cv-spinner`, turned by spinner.css), natively
 // `StatusIndicatorView` / `StatusIndicatorLayer` (CmuxNextDesign/StatusIndicator), and both draw the same thin
 // 3/4 arc (StatusIndicatorPlan.workingGlyph; Leo 2026-11-03 on the original arc: "we can keep that"). The

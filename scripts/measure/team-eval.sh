@@ -230,7 +230,7 @@ if [[ -d "$repo/webviews" ]]; then
       (cd "$repo/webviews" && { "$BUN" x playwright install webkit && "$repo/scripts/ci/ensure-system-chrome.sh" --optional; } > "$work/out/playwright-install.log" 2>&1) || true
     fi
     hidden_rc=0
-    IFS=, read -ra files <<< "$hidden"
+    IFS=, read -ra files < <(printf '%s\n' "$hidden")
     names=()
     for f in "${files[@]}"; do
       name="${f%.test.ts}.hidden.test.ts"

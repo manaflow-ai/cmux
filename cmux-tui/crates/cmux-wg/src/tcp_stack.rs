@@ -88,8 +88,8 @@ const LISTENER_BACKLOG: usize = 16;
 /// being reset, and each is refilled the moment it leaves LISTEN so a retransmit
 /// of an in-progress SYN matches the existing half-open rather than a spare.
 pub(crate) const LISTEN_SPARES: usize = 8;
-/// Connections with no ACK for this long are aborted; link connections use
-/// [`LINK_TCP_TIMEOUT`] instead.
+/// Connections with no ACK for this long are aborted; link connections
+/// ([`LINK_PORTS`]) use [`LINK_TCP_TIMEOUT`] instead.
 pub(crate) const TCP_TIMEOUT: Duration = Duration::from_secs(60);
 /// Probe each idle TCP connection before its receive timeout. WireGuard
 /// keepalives and application heartbeats on another lane do not elicit its ACKs.
@@ -129,6 +129,13 @@ pub(crate) const FIRST_EPHEMERAL_PORT: u16 = 49_152;
 const EPHEMERAL_PORT_COUNT: u16 = u16::MAX - FIRST_EPHEMERAL_PORT;
 /// The overlay port of `cmux link` connections (transport.md 12a).
 pub(crate) const LINK_PORT: u16 = 4100;
+/// Overlay ports whose connections are links that must outlive a silent
+/// peer ([`LINK_TCP_TIMEOUT`]): `cmux link` (4100), and the phone link's main
+/// stream (7420, relayed and LAN) and LAN input lane (7422), which
+/// cmux-mobile-link checks against its own constants. A phone port missing
+/// here gave every phone link the 60 s timeout: an iPhone the OS suspended
+/// for a minute lost its link although the Mac had parked it for 10.
+pub const LINK_PORTS: [u16; 3] = [LINK_PORT, 7420, 7422];
 /// A link connection survives a silent peer this long (a phone in the
 /// background, a laptop lid closed briefly); its streams then resume
 /// without a reconnect.
@@ -167,7 +174,7 @@ type FlowKey = (SocketAddr, SocketAddr);
 
 /// The TCP user timeout for a connection to or on `port`.
 pub(crate) fn user_timeout(port: u16) -> Duration {
-    if port == LINK_PORT { LINK_TCP_TIMEOUT } else { TCP_TIMEOUT }
+    if LINK_PORTS.contains(&port) { LINK_TCP_TIMEOUT } else { TCP_TIMEOUT }
 }
 
 fn random_ephemeral_port() -> u16 {
@@ -399,11 +406,27 @@ impl TcpStack {
         self.iface.poll(now, &mut self.device, &mut self.sockets);
     }
 
-    /// The tunnel moved to another route: every connection with data in
-    /// flight resends it at once, with its RTO back at the RTT estimate.
-    pub(crate) fn path_changed(&mut self) {
+    /// Test support: the retransmission timeout of the first connection.
+    #[cfg(test)]
+    pub(crate) fn first_rto_for_test(&self) -> Option<Duration> {
+        let socket = self.sockets.get::<tcp::Socket>(self.conns.first()?.handle);
+        Some(Duration::from_millis(socket.retransmission_timeout().total_millis()))
+    }
+
+    /// The path carries traffic again after a silence, or (`route`) the
+    /// tunnel moved to another route: every connection with data in flight
+    /// resends it at once, with its RTO back at the RTT estimate. On another
+    /// route each connection also forgets what the old one taught it (its
+    /// RTT estimate and its congestion controller's model of the path); a
+    /// silence that ended on the same route keeps both.
+    pub(crate) fn path_changed(&mut self, route: bool) {
         for conn in &self.conns {
-            self.sockets.get_mut::<tcp::Socket>(conn.handle).path_changed();
+            let socket = self.sockets.get_mut::<tcp::Socket>(conn.handle);
+            if route {
+                socket.route_changed();
+            } else {
+                socket.path_changed();
+            }
         }
     }
 

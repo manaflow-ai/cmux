@@ -1608,7 +1608,7 @@ fn busy(id: &str) -> SessionMeta {
         "categories": (0..60)
             .map(|i| json!({"name": format!("category {i}"), "tokens": i * 1_000, "detail": "x".repeat(40)}))
             .collect::<Vec<_>>(),
-    }));
+    }).into());
     m.config_options = Some(
         serde_json::from_value(json!((0..30)
             .map(|i| json!({"id": format!("option-{i}"), "name": format!("Option {i}"), "description": "y".repeat(60), "options": ["a", "b", "c"]}))

@@ -445,6 +445,10 @@ pub(crate) struct TerminalNotification {
     /// `Info` for OSC 9, 777 and 99 and an OSC 7501 record that finished; one
     /// that waits on the user is a `Warning`, one that failed an `Error`.
     pub level: crate::NotificationLevel,
+    /// An OSC 7501 record that finished (`... is done`): an agent CLI's own
+    /// report of its turn's end, which its hooks report too
+    /// (`Mux::post_terminal_notifications` posts one of the two).
+    pub program_done: bool,
 }
 
 impl TerminalNotification {
@@ -458,7 +462,7 @@ impl TerminalNotification {
             title = body.chars().take(MAX_NOTIFICATION_TITLE_CHARS).collect();
             body = String::new();
         }
-        Some(Self { title, body, level: crate::NotificationLevel::Info })
+        Some(Self { title, body, level: crate::NotificationLevel::Info, program_done: false })
     }
 
     /// The notification an OSC 7501 record asks for.
@@ -472,6 +476,7 @@ impl TerminalNotification {
             title: alert.title.chars().take(MAX_NOTIFICATION_TITLE_CHARS).collect(),
             body: alert.body.chars().take(MAX_NOTIFICATION_BODY_CHARS).collect(),
             level,
+            program_done: alert.state == ghostty_vt::ProgramStatusState::Done,
         }
     }
 }
@@ -661,6 +666,12 @@ pub(crate) struct TerminalMetadata {
     program_status: crate::program_status::SharedProgramStatus,
     /// The running shell command (`terminal-activity-v1`).
     pub(crate) activity: crate::terminal_activity::ShellActivity,
+    /// OSC 7577 report bodies (after `7577;`) since the last take, raw: only
+    /// the daemon, which holds the pane's token, can check them.
+    program_resume: crate::program_resume::PendingReports,
+    /// The stream carried an OSC 133 mark: the shell's own state, newer than any a holder
+    /// prologue hands on ([`Self::restore_handed_shell_state`]).
+    shell_marks_seen: bool,
 }
 
 impl TerminalMetadata {
@@ -702,6 +713,8 @@ impl TerminalMetadata {
             notifications: &mut self.notifications,
             shell_marks: &mut self.shell_marks,
             activity: &mut self.activity,
+            program_resume: &mut self.program_resume,
+            shell_marks_seen: &mut self.shell_marks_seen,
         };
         (&mut self.osc, sink)
     }
@@ -714,6 +727,8 @@ struct OscBodySink<'m> {
     notifications: &'m mut Vec<TerminalNotification>,
     shell_marks: &'m mut Vec<crate::shell_history::ShellMark>,
     activity: &'m mut crate::terminal_activity::ShellActivity,
+    program_resume: &'m mut crate::program_resume::PendingReports,
+    shell_marks_seen: &'m mut bool,
 }
 
 impl OscBodySink<'_> {
@@ -744,8 +759,24 @@ impl OscBodySink<'_> {
                 TerminalNotification::new(&rest[..title_end], &rest[title_end + 1..])
             }
             b"99" => observe_kitty_notification(kitty, data),
+            b"7577" => {
+                self.program_resume.push(data);
+                None
+            }
             b"133" => {
                 if let Some(mark) = crate::shell_history::ShellMark::parse(data) {
+                    *self.shell_marks_seen = true;
+                    match mark {
+                        crate::shell_history::ShellMark::PromptStart => {
+                            self.program_resume.prompt_after_command |=
+                                self.program_resume.command_started;
+                            self.program_resume.prompt_started = true;
+                        }
+                        crate::shell_history::ShellMark::CommandStart => {
+                            self.program_resume.command_started = true;
+                        }
+                        _ => {}
+                    }
                     let now_ms = crate::workspace_registry::unix_epoch_ms().unwrap_or(0);
                     if activity.observe(mark, now_ms) {
                         progress.clear();
@@ -769,6 +800,19 @@ impl OscBodySink<'_> {
 }
 
 impl TerminalMetadata {
+    /// Takes the shell state a holder prologue handed on (`HolderSink::take_handed_shell_state`),
+    /// unless this stream already carried the shell's own OSC 133 marks, which are newer.
+    pub(crate) fn restore_handed_shell_state(
+        &mut self,
+        state: crate::terminal_activity::ShellActivitySnapshot,
+    ) -> bool {
+        if self.shell_marks_seen {
+            return false;
+        }
+        self.activity.restore(state);
+        true
+    }
+
     /// Metadata that keeps feeding `program_status` (a reconnect replaces the
     /// rest).
     #[cfg_attr(not(unix), allow(dead_code))]
@@ -792,6 +836,17 @@ impl TerminalMetadata {
     /// The OSC 7501 records this metadata publishes.
     pub(crate) fn program_status(&self) -> crate::program_status::SharedProgramStatus {
         self.program_status.clone()
+    }
+
+    /// OSC 7577 bodies and whether a prompt started, since the last call.
+    pub(crate) fn take_program_resume(&mut self) -> crate::program_resume::PendingReports {
+        std::mem::take(&mut self.program_resume)
+    }
+
+    /// The program word of a command that just started, for the next
+    /// [`Self::take_program_resume`] (mux/agent_resume_offer.rs).
+    pub(crate) fn note_started_program(&mut self, program: String) {
+        self.program_resume.started_program = Some(program);
     }
 
     /// OSC 133 marks parsed since the last call, oldest first.
@@ -820,6 +875,11 @@ impl TerminalMetadata {
     /// The OSC 7501 `alerts` that pass this terminal's rate limit (the same
     /// one as OSC 9, 777 and 99: the specification asks terminals to
     /// rate-limit anything a record causes outside the terminal).
+    ///
+    /// A finish is not counted here: the mux drops it while the terminal's
+    /// agent reports that turn through hooks, and a dropped finish must not
+    /// take the slot of the alert after it (a sign-in it asks for in the same
+    /// second). The mux counts a finish it posts (`admit_program_finish`).
     pub(crate) fn admit_program_status_alerts(
         &mut self,
         alerts: Vec<crate::program_status::ProgramStatusAlert>,
@@ -828,8 +888,24 @@ impl TerminalMetadata {
         alerts
             .into_iter()
             .map(TerminalNotification::from_program_status)
-            .filter(|notification| self.gate.admit(notification, now))
+            .filter(|notification| notification.program_done || self.gate.admit(notification, now))
             .collect()
+    }
+
+    /// Clears this terminal's rate limit, as a second without a notification would.
+    #[cfg(test)]
+    pub(crate) fn forget_rate_limit_for_test(&mut self) {
+        self.gate = NotificationGate::default();
+    }
+
+    /// Whether an OSC 7501 finish the mux will post passes this terminal's
+    /// rate limit; records it when it does.
+    pub(crate) fn admit_program_finish(
+        &mut self,
+        notification: &TerminalNotification,
+        now: Instant,
+    ) -> bool {
+        self.gate.admit(notification, now)
     }
 
     pub(crate) fn osc_progress(&self) -> &str {

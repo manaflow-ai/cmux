@@ -15,56 +15,58 @@ pub mod pins;
 pub mod teleport_chip;
 pub mod tree;
 
+use crate::ops::Cost::{Constant, Derived};
 use crate::ops::{self, OpError};
+use crate::ops::{Op, op};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tree::{Pane, Screen, Tab, Workspace};
 
-pub const OPS: &[&str] = &[
-    "page_tab",
-    "page_is_docked",
-    "is_chief_tab",
-    "keeps_tab",
-    "is_placeholder_shell",
-    "placeholder_shell",
-    "ensure_plan",
-    "pin_plan",
-    "allow_tabs_plan",
-    "ids_ready",
-    "placeholder_plan",
-    "reveal_when_docked",
-    "opens_link",
+pub const OPS: &[Op] = &[
+    op("page_tab", Derived),
+    op("page_is_docked", Derived),
+    op("is_chief_tab", Constant),
+    op("keeps_tab", Derived),
+    op("is_placeholder_shell", Constant),
+    op("placeholder_shell", Derived),
+    op("ensure_plan", Derived),
+    op("pin_plan", Derived),
+    op("allow_tabs_plan", Derived),
+    op("ids_ready", Derived),
+    op("placeholder_plan", Derived),
+    op("reveal_when_docked", Derived),
+    op("opens_link", Constant),
     // ChiefSidebar.swift
-    "chief_sidebar_menu_removals",
-    "chief_sidebar_is_unread",
-    "chief_sidebar_home_dot",
-    "chief_sidebar_link_plan",
-    "chief_tab_open",
-    "chief_tab_key_step",
-    "chief_action_plan",
-    "launch_cache_fingerprint",
-    "launch_cache_path",
-    "launch_cache_inbox_key",
-    "launch_cache_load_accepts",
-    "launch_cache_step",
-    "pin_migration_run",
-    "pin_migration_adopted",
-    "pin_drop",
-    "sidebar_shows",
-    "sidebar_hide",
-    "sidebar_owner_of",
-    "sidebar_place",
-    "sidebar_mark_unread",
-    "move_targets",
-    "move_plan",
-    "move_rollback",
-    "move_target_home",
-    "teleport_chip",
-    "chief_dm_key",
-    "chief_dm_request",
-    "chief_dm_records",
-    "chief_dm_missing",
+    op("chief_sidebar_menu_removals", Constant),
+    op("chief_sidebar_is_unread", Derived),
+    op("chief_sidebar_home_dot", Constant),
+    op("chief_sidebar_link_plan", Derived),
+    op("chief_tab_open", Derived),
+    op("chief_tab_key_step", Constant),
+    op("chief_action_plan", Derived),
+    op("launch_cache_fingerprint", Constant),
+    op("launch_cache_path", Constant),
+    op("launch_cache_inbox_key", Derived),
+    op("launch_cache_load_accepts", Constant),
+    op("launch_cache_step", Derived),
+    op("pin_migration_run", Derived),
+    op("pin_migration_adopted", Derived),
+    op("pin_drop", Derived),
+    op("sidebar_shows", Derived),
+    op("sidebar_hide", Derived),
+    op("sidebar_owner_of", Derived),
+    op("sidebar_place", Derived),
+    op("sidebar_mark_unread", Derived),
+    op("move_targets", Derived),
+    op("move_plan", Constant),
+    op("move_rollback", Constant),
+    op("move_target_home", Constant),
+    op("teleport_chip", Derived),
+    op("chief_dm_key", Constant),
+    op("chief_dm_request", Derived),
+    op("chief_dm_records", Derived),
+    op("chief_dm_missing", Derived),
 ];
 
 #[derive(Deserialize)]
@@ -128,22 +130,6 @@ struct PageTabReply<'a> {
     #[serde(rename = "screenResourceID")]
     screen_resource_id: Option<&'a String>,
     docked: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ChiefOpenReq {
-    chief: String,
-    #[serde(default)]
-    workspaces: Vec<Workspace>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct KeyStepReq {
-    #[serde(default)]
-    state: chief_tab_key::KeyState,
-    event: chief_tab_key::KeyEvent,
 }
 
 #[derive(Deserialize)]
@@ -448,11 +434,11 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             ops::reply(&home_dock::opens_link(req.scheme.as_deref()))
         }
         "chief_tab_open" => {
-            let req: ChiefOpenReq = ops::parse(request)?;
+            let req: chief_tab_key::OpenRequest = ops::parse(request)?;
             ops::reply(&chief_tab_key::is_open(&req.chief, &req.workspaces))
         }
         "chief_tab_key_step" => {
-            let req: KeyStepReq = ops::parse(request)?;
+            let req: chief_tab_key::StepRequest = ops::parse(request)?;
             ops::reply(&chief_tab_key::step(req.state, req.event))
         }
         "chief_action_plan" => {

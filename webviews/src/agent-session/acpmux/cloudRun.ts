@@ -5,14 +5,14 @@
 /// or environment. The host toasts progress and failure; the chat shows them under the message
 /// (CloudStartView, cloudStartProgress.ts). The prompt stays in the composer until the chat opens.
 
-import { keepCloudLanding, takeCloudLanding, type AutoLanding } from "./autoWhereModel";
+import { type AutoLanding } from "./autoWhereModel";
 import { shownChatFolder } from "./folderlessCloud";
 import { isCloneFolder } from "./githubRepos";
 import { isAgentHome } from "./sessionList";
 import { pickFolder } from "./startFolderModel";
 import type { ComposerAttachment } from "./attachments";
-import { currentCloudPlan } from "./cloudMachines";
 import type { CloudSize } from "./cloudPlans";
+import type { CloudEnvVar } from "./cloudOptions/types";
 
 /// What the page hands the host. `home`: the chat has no project folder on this Mac, so nothing is
 /// copied and it starts in the machine's home (cloudStartFolder).
@@ -35,7 +35,6 @@ export type CloudStart = {
   account?: string;
   environment?: string;
   machine?: string;
-  reservationKey?: string;
   /** Native gesture ticket reserved before waiting for a Cloud machine lease. */
   gestureTicket?: string;
   /** Resend after `cloud.signIn`: the host's kept click authorizes it (cloudSignIn.ts startAfterSignIn). */
@@ -48,7 +47,21 @@ export type CloudStart = {
   /** Largest size the plan gives; none: the plan last read (`cloudMachine.list`), when active. The host
    *  asks it, disk grown, for a folder past it that the plan's disk holds (AgentPaneCloudStart `planMax`). */
   planMax?: CloudSize;
+  /** The Cloud options' machine size (cloudOptions/); none: Settings > Cloud > Default Machine Size. */
+  size?: CloudSize;
+  /** The Cloud options' snapshot id the machine boots from; none: a fresh machine. */
+  snapshot?: string;
+  /** The Cloud options' variables, each for the folder or its dependencies (a value or a vault secret's name). */
+  envVars?: CloudEnvVar[];
+  /** The Cloud options' hosted MCP server ids; none: every server the account has. */
+  mcpServers?: string[];
 };
+
+/// The variables as the app's `cloud.startChat` takes them: without the page's own `secret` note (types.ts), so
+/// what the app is sent, and a start's key, are what they were before the note existed.
+export function appEnvVars(vars: readonly CloudEnvVar[]): Omit<CloudEnvVar, "secret">[] {
+  return vars.map(({ secret: _secret, ...rest }) => rest);
+}
 
 /// Folder a Cloud chat starts in: the chat's Mac project, copied over, else the machine's home with
 /// nothing copied (no project, or a folder that is home or above, never copied). Leo, 2026-10-31:
@@ -150,36 +163,6 @@ export function cloudFolderGrants(waitMs: number = CLOUD_FOLDER_GRANT_WAIT_MS) {
 
 export type CloudFolderGrants = ReturnType<typeof cloudFolderGrants>;
 
-/// The pane's Cloud start (App.tsx `startCloud`): one at a time (oneCloudStart); the host call goes
-/// once its folder's grant settled or the wait ran out (cloudFolderGrants).
-export function grantedCloudStart(
-  callNative: (method: string, params?: Record<string, unknown>) => Promise<unknown>,
-  grants: CloudFolderGrants,
-): (start: CloudStart, key?: string) => Promise<CloudStartAnswer> | undefined {
-  return oneCloudStart((method, params) =>
-    grants.settled(typeof params.cwd === "string" ? params.cwd : undefined).then(() => callNative(method, params)),
-  );
-}
-
-/// Max wait for the local start a pick began (``pickedChatCloudCall``); well under the Send gesture's
-/// 30 s life, then the start goes as is.
-export const PICK_SESSION_WAIT_MS = 8000;
-
-/// Cloud start from a new chat holding an agent or model pick (GPT-6.1 Sol on a Claude page): the pick
-/// started an unseen local session that the host counts as a chat in this tab. The start waits for it
-/// (`pickSession`, bounded) and names it as the chat it replaces, avoiding "A chat is already starting
-/// in this tab" (cmux#45946). A start already naming one, or with no pick, goes as is.
-export function pickedChatCloudCall(
-  call: (method: string, params?: Record<string, unknown>) => Promise<unknown>,
-  pickSession: (timeoutMs: number) => Promise<string | undefined>,
-): (method: string, params?: Record<string, unknown>) => Promise<unknown> {
-  return async (method, params = {}) => {
-    if (method !== "cloud.startChat" || typeof params.replacesChat === "string") return call(method, params);
-    const picked = await pickSession(PICK_SESSION_WAIT_MS);
-    return call(method, picked ? { ...params, replacesChat: picked } : params);
-  };
-}
-
 /// A new chat whose only start is an agent or model pick (harness switch, no chat yet) still runs in
 /// Cloud: the pick goes with the start (`heldPick`) and its local session is the one replaced
 /// (``pickedChatCloudCall``).
@@ -256,6 +239,34 @@ export function pageOnOtherMachine(page: {
   );
 }
 
+/** What the pane shows: its chat, and which New Tab page (`newTabGeneration`) it shows. */
+export type CloudIdentityView = { session?: string; generation: number };
+
+/**
+ * Whether the Cloud identity the last handshake gave still names this pane's chat. A send from a
+ * fresh draft adopts its new session and keeps it; another chat or New Tab page drops it until that
+ * page's own handshake.
+ */
+export function cloudIdentityKept(previous: CloudIdentityView, next: CloudIdentityView): boolean {
+  return (
+    previous.generation === next.generation && (previous.session === undefined || previous.session === next.session)
+  );
+}
+
+/**
+ * Whether the pane still shows the same new chat after its session changed: an empty chat whose
+ * agent or model pick opened another session here (`emptyLocalChat`), on the same New Tab page.
+ */
+export function sameNewChat(
+  shown: CloudIdentityView,
+  next: CloudIdentityView,
+  emptyLocalChat: boolean,
+  switching: boolean,
+): boolean {
+  if (!emptyLocalChat || next.session === undefined || shown.generation !== next.generation) return false;
+  return shown.session === undefined || switching;
+}
+
 /// Why Cloud can't start from this tab yet, before anything goes to the host:
 /// - `cloud_checking`: the host hasn't said what this tab holds (`sandbox.checked`: the `sandbox.state`
 ///   read is out or took over 15 s). The send waits and then goes itself (``cloudSendAfterCheck``).
@@ -323,76 +334,6 @@ export function composerAgentLocal(chatLocal: boolean, runMode: string | undefin
   return chatLocal && !(runMode === "cloud" && !sessionId);
 }
 
-/// Sends `start` to the host; resolves to its answer, never rejects. The host answers once the chat
-/// opens on the machine (a new one boots in minutes), or says why not.
-export async function startCloudChat(
-  call: (method: string, params: Record<string, unknown>) => Promise<unknown>,
-  start: CloudStart,
-  key: string = crypto.randomUUID(),
-): Promise<CloudStartAnswer> {
-  const params: Record<string, unknown> = { task: start.task, key };
-  if (start.attachments?.length) params.attachments = start.attachments;
-  if (start.cwd) params.cwd = start.cwd;
-  else if (start.home) params.home = true;
-  if (start.harness) params.harness = start.harness;
-  if (start.model) params.model = start.model;
-  if (start.cloudOnly) params.cloudOnly = true;
-  // Mode picked for this start (cloudModePick.ts); the host starts the chat in it (AgentPaneCloudStart `mode`).
-  if (start.mode) params.mode = start.mode;
-  if (start.effort) params.effort = start.effort;
-  if (start.account) params.account = start.account;
-  if (start.environment) params.environment = start.environment;
-  if (start.machine) params.machine = start.machine;
-  if (start.reservationKey) params.reservationKey = start.reservationKey;
-  if (start.gestureTicket) params.gestureTicket = start.gestureTicket;
-  if (start.signedIn) params.signedIn = true;
-  if (start.team) params.team = start.team;
-  if (start.replacesChat) params.replacesChat = start.replacesChat;
-  const plan = currentCloudPlan();
-  const planMax = start.planMax ?? (plan.state === "active" ? plan.maxSize : null);
-  if (planMax) params.planMax = planMax;
-  if (start.autoLanding) {
-    keepCloudLanding(start.autoLanding, key);
-    params.autoPlaced = true;
-  }
-  try {
-    await call("cloud.startChat", params);
-    return { ok: true };
-  } catch (error) {
-    if (start.autoLanding) takeCloudLanding(key);
-    const { code, message, userMessage, retryable, details } = (error ?? {}) as {
-      code?: unknown;
-      message?: unknown;
-      userMessage?: unknown;
-      retryable?: unknown;
-      details?: unknown;
-    };
-    const words = typeof userMessage === "string" ? userMessage : typeof message === "string" ? message : undefined;
-    return {
-      ok: false,
-      code: typeof code === "string" && code ? code : "unavailable",
-      ...(words ? { message: words } : {}),
-      ...(retryable === true ? { retryable: true } : {}),
-      ...(details !== undefined && details !== null ? { details } : {}),
-    };
-  }
-}
-
-/// One start at a time per page: while one waits on the host (new machines boot in minutes), another
-/// Return does nothing instead of a second start the host refuses.
-export function oneCloudStart(
-  call: (method: string, params: Record<string, unknown>) => Promise<unknown>,
-): (start: CloudStart, key?: string) => Promise<CloudStartAnswer> | undefined {
-  let waiting = false;
-  return (start, key) => {
-    if (waiting) return undefined;
-    waiting = true;
-    return startCloudChat(call, start, key).finally(() => {
-      waiting = false;
-    });
-  };
-}
-
 /// Where a Cloud start's key is kept between sends: the page's `localStorage`. The agent panes share
 /// one in-memory web data store (AgentPaneView+Warmup): survives reload or tab close, not relaunch.
 export type CloudStartKeyStore = {
@@ -423,6 +364,11 @@ export function cloudStartFingerprint(start: CloudStart): string {
     ...(start.mode ? [`mode:${start.mode}`] : []),
     // Same for effort and account: naming neither keeps the key.
     ...(start.effort || start.account ? [start.effort ?? null, start.account ?? null] : []),
+    // The Cloud options: another size, snapshot, variables or servers is another start; none keeps the key.
+    ...(start.size ? [`size:${start.size}`] : []),
+    ...(start.snapshot ? [`snapshot:${start.snapshot}`] : []),
+    ...(start.envVars?.length ? [`env:${JSON.stringify(appEnvVars(start.envVars))}`] : []),
+    ...(start.mcpServers ? [`mcp:${start.mcpServers.join(",")}`] : []),
   ]);
   // FNV-1a over two 32-bit lanes: a short stable name for the entry, never the prompt.
   let a = 0x811c9dc5;

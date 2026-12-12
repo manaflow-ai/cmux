@@ -108,3 +108,34 @@ for (const arm of [undefined, "split", "in-order", "nested", "nested-open", "hea
       expect(folds(half).length).toBeLessThanOrEqual(1);
       expect(folds(half).length).toBeGreaterThan(0);
     });
+
+// A person's turn that only replied keeps its "Worked for 19s" so the reply doesn't move up at the end
+// (turns.ts `holdsHeader`), but the line holds nothing: words alone, no chevron over nothing (`foldEmpty`).
+for (const family of ["codex", "claude"]) {
+  test(`a ${family} turn that only replied draws its Worked for with no chevron`, () => {
+    at = 0;
+    const drawn = turnView([prompt(), reply("r1"), summary("completed")], new Set(), { agentFamily: family }).filter(
+      (entry) => entry.kind === WORKED,
+    );
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0]).toMatchObject({ id: "worked-prompt", foldEmpty: true });
+  });
+
+  test(`a ${family} turn that ran something before its reply keeps its chevron`, () => {
+    at = 0;
+    const drawn = turnView([prompt(), run("run"), reply("r1"), summary("completed")], new Set(), {
+      agentFamily: family,
+    }).filter((entry) => entry.kind === WORKED);
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0]!.foldEmpty).toBeUndefined();
+  });
+
+  test(`a ${family} turn that replied twice keeps its chevron over the earlier reply`, () => {
+    at = 0;
+    const drawn = turnView([prompt(), reply("r0"), reply("r1"), summary("completed")], new Set(), {
+      agentFamily: family,
+    }).filter((entry) => entry.kind === WORKED);
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0]!.foldEmpty).toBeUndefined();
+  });
+}

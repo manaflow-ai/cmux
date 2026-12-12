@@ -34,6 +34,8 @@ fn a_popup_that_keeps_its_opener_is_driven_like_any_tab() {
     let socket = dir.join("host.sock");
     // The test's own host: stopped (exact PID) when the test ends, also on failure.
     let _host = HostGuard::start(&socket, &chrome);
+    // A self-closing popup can detach its CDP session before the mouse-up reply.
+    // In either ordering, the close event must arrive for the test to pass.
     let out = eval_in(
         &socket,
         &dir,
@@ -47,7 +49,8 @@ fn a_popup_that_keeps_its_opener_is_driven_like_any_tab() {
                const popup = await opened; await popup.waitForLoadState(); \
                console.log(button + '=' + await popup.locator('#opener').innerText({{timeout: 5000}})); \
                const closed = new Promise((resolve) => popup.once('close', () => resolve(true))); \
-               await popup.locator('#close').click({{timeout: 5000}}); \
+               try {{ await popup.locator('#close').click({{timeout: 5000}}); }} \
+               catch (error) {{ if (error.code !== 'closed') throw error; }} \
                console.log(button + ' closed=' + await Promise.race([closed, new Promise((r) => setTimeout(() => r(false), 3000))])); \
              }}"
         ),

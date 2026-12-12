@@ -321,3 +321,108 @@ test("a new chat's first prompt row carries its paste and its attachments", () =
   expect(row.pasted?.length).toBe(1);
   expect(row.retryAttachments).toEqual([paste]);
 });
+
+// Leo, 2026-11-30: "there are these weird two step processes like it sends a queued message then
+// steers afterwards instead of just sending the steered thing from the satart". A prompt waiting in
+// the pane behind one acpmux has not taken yet showed as a queued row with Steer, and Steer did
+// nothing: the row stayed queued, went later, and sat in the queue beside its own sent bubble. Steer
+// is one step now: the row leaves the queue for its sent row in the same snapshot, the prompt goes
+// once, as a steer, under that row's id, and nothing is sent before it as a queued prompt.
+test("Steer on a waiting row sends it once as a steer, the queue empty, with no queued send first", async () => {
+  const h = harness();
+  const calls: { text: string; steer?: boolean; id?: string }[] = [];
+  const go = (text: string, _attachments: unknown, _gesture?: unknown, steered?: () => boolean, id?: string) => {
+    calls.push({ text, steer: steered?.(), id });
+    return h.go(text);
+  };
+  // The turn runs and an earlier send is still on its way: these wait in the pane, queued.
+  h.sends.add("THE COMPILES", [], go);
+  h.sends.add("ALL THAT STUFF", [], go);
+  h.sends.add("WHAT", [], go);
+  await h.settle();
+  const [, , last] = h.sends.rows;
+  const running = { ...emptySnapshot(), rows: [{ id: "u0", version: 1, at: 0, kind: "user" as const, text: "go" }] };
+  const queueOf = () => {
+    const drawn = withStartingPrompt(running, h.sends.rows);
+    return { rows: drawn.rows, queue: queuedStartingSends(h.sends.rows, drawn.rows).map((send) => send.text) };
+  };
+  expect(queueOf().queue).toEqual(["THE COMPILES", "ALL THAT STUFF", "WHAT"]);
+
+  // Steer on the last row: in the same snapshot it leaves the queue and is a sent row in the transcript.
+  expect(h.sends.steer(last!.id)).toBe(true);
+  const after = queueOf();
+  expect(after.queue).toEqual(["THE COMPILES", "ALL THAT STUFF"]);
+  const sentRows = after.rows.filter((row) => row.kind === "user" && row.text === "WHAT");
+  expect(sentRows.map((row) => row.id)).toEqual([`local-${last!.id}`]);
+  // A second press sends nothing again.
+  expect(h.sends.steer(last!.id)).toBe(false);
+
+  // The ones before it go in order; it goes once, as a steer, under its row's id.
+  h.gates.get("THE COMPILES")!.take();
+  await h.settle();
+  h.gates.get("ALL THAT STUFF")!.take();
+  await h.settle();
+  h.gates.get("WHAT")!.take();
+  await h.settle();
+  const steered = calls.filter((call) => call.text === "WHAT");
+  expect(steered).toEqual([{ text: "WHAT", steer: true, id: last!.id }]);
+  // No queued (non-steer) send of it went first.
+  expect(calls.filter((call) => call.text === "WHAT" && !call.steer)).toEqual([]);
+  expect(calls.map((call) => call.text)).toEqual(["THE COMPILES", "ALL THAT STUFF", "WHAT"]);
+  expect(h.sends.rows).toEqual([]);
+  expect(queueOf().queue).toEqual([]);
+});
+
+test("a steer sent while an earlier send is on its way is its sent row from the send, never a queued row", async () => {
+  const h = harness();
+  h.sends.add("first", [], h.go);
+  h.sends.add("steer me", [], h.go, undefined, "s-2", { steer: true });
+  await h.settle();
+  const running = { ...emptySnapshot(), rows: [{ id: "u0", version: 1, at: 0, kind: "user" as const, text: "go" }] };
+  const drawn = withStartingPrompt(running, h.sends.rows);
+  expect(drawn.rows.map((row) => row.id)).toEqual(["u0", "local-s-2"]);
+  expect(queuedStartingSends(h.sends.rows, drawn.rows).map((send) => send.text)).toEqual(["first"]);
+  // Once the client draws its row (the same id) nothing more is added for it.
+  const client = {
+    ...running,
+    rows: [...running.rows, { id: "local-s-2", version: 1, at: 1, kind: "user" as const, text: "steer me" }],
+  };
+  expect(withStartingPrompt(client, h.sends.rows).rows.filter((row) => row.text === "steer me")).toHaveLength(1);
+});
+
+// Leo's own case (session interim-coord-2, 2026-11-30 20:33Z): the row's send already started and
+// waits inside it for acpmux to take the send before it. Steer then still makes it one steer, read at
+// the moment it goes; never a queued send that steers afterwards.
+test("Steer on a row whose send waits for an earlier one still goes once, as a steer", async () => {
+  const h = harness();
+  const calls: { text: string; steer?: boolean }[] = [];
+  let earlier!: () => void;
+  const taken = new Promise<void>((resolve) => (earlier = resolve));
+  // As PaneComposer's `sendInTurn`: the send waits for acpmux to take the one before it, then goes.
+  h.sends.add("WHAT", [], async (text, _attachments, _gesture, steered) => {
+    await taken;
+    calls.push({ text, steer: steered?.() });
+  });
+  await h.settle();
+  const [row] = h.sends.rows;
+  expect(h.sends.steer(row!.id)).toBe(true);
+  earlier();
+  await h.settle();
+  expect(calls).toEqual([{ text: "WHAT", steer: true }]);
+  expect(h.sends.rows).toEqual([]);
+});
+
+test("a row whose send already went cannot be steered here again", async () => {
+  const h = harness();
+  h.sends.add("first", [], (text, _attachments, _gesture, steered) => {
+    steered?.();
+    return h.go(text);
+  });
+  // One the host already took (its `go` only waits for acpmux): its Steer is acpmux's.
+  h.sends.add("held", [], () => new Promise(() => undefined), undefined, "p-held", { sent: true });
+  await h.settle();
+  const [first] = h.sends.rows;
+  expect(h.sends.steer(first!.id)).toBe(false);
+  expect(h.sends.steer("p-held")).toBe(false);
+  expect(h.sends.steer("acpmux-prompt")).toBe(false);
+});

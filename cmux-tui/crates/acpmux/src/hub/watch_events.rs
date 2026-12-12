@@ -35,6 +35,8 @@ type Filter<'a> = Option<(&'a str, MatchIn)>;
 #[serde(default)]
 pub struct Cursor {
     pub seq: u64,
+    /// The first read already moved `seq` to the chat's newest turn (`WATCH_JUMP_MIN`).
+    pub jumped: bool,
     pub initial: Option<Value>,
     pub reply: String,
     pub tail: String,
@@ -101,6 +103,8 @@ pub const WATCH_KINDS: &[&str] = &[
     "permission_reissued",
     "permission_decision",
     "turn_result",
+    "auto_resume_exhausted",
+    "auto_resume_settled",
     "harness_sandbox_failed",
     "remote_sandbox",
     "status",
@@ -119,12 +123,41 @@ pub fn remote_page(id: &str, after: u64, pattern: Option<&str>) -> Value {
         "maxBytes": WATCH_PAGE_BYTES, "recordMaxBytes": WATCH_PAGE_BYTES, "match": pattern})
 }
 
+/// A chat with more records than this at arming is not read from its first record: the first
+/// read starts at its newest turn. A turn start resets every fold the read keeps (`reply`, `tail`,
+/// `matched`, `turn_mark`), so the older records are nothing the watch reads. A watch armed on a
+/// chat of millions of records walked all of it in 64 KB pages, each a scan through cold segments
+/// that timed out and began again, and kept the daemon so busy that delivery stalled.
+pub const WATCH_JUMP_MIN: u64 = 256;
+
+/// The `_acpmux/events` ask for a chat's newest turn start.
+fn newest_turn_page(id: &str) -> Value {
+    json!({"sessionId": id, "beforeSeq": u64::MAX, "limit": 1, "kinds": ["turn_started"]})
+}
+
+/// The seq of the first record of a page of events.
+fn page_seq(page: &Value) -> Option<u64> {
+    page.get("events")?.as_array()?.first()?.get("seq")?.as_u64()
+}
+
 pub fn seed(hub: &Hub, key: &str, _pattern: Option<&str>) -> Cursor {
     let s = summary(hub, key);
     let await_fresh =
         s.get_bool("stale") == Some(true) || s.get_str("status") == Some("unreachable");
     Cursor { initial: Some(s), await_fresh, ..Default::default() }
 }
+/// The state a watch wakes with when its session's turn failed. Before it, a watch with a
+/// `match` never woke for one: the turn had no reply to match, so its watcher waited on, told
+/// nothing. On one lane host on 2026-11-29, 49 of its 50 live watches had a `match` (a final
+/// report's first word), and two lanes' turns that failed on a refused model route woke none.
+/// A turn the hub retries by itself wakes only once its retries are over.
+pub(crate) const FAILED: &str = "failed";
+
+/// Whether a watch waits for a turn's end (`ready` or `done`), so a failed turn wakes it.
+fn ends_turns(until: &[String]) -> bool {
+    until.iter().any(|u| u == "ready" || u == "done")
+}
+
 fn selected(until: &[String], s: &Value) -> Option<&'static str> {
     if s.get_bool("stale") == Some(true) || s.get_str("status") == Some("unreachable") {
         return None;
@@ -153,6 +186,54 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
     let mut end = None;
     let mut more = false;
     let mut through = None;
+    // The first read of a long chat starts at its newest turn, not at its first record.
+    if c.seq == 0
+        && !c.jumped
+        && c.initial
+            .as_ref()
+            .and_then(|i| i["lastSeq"].as_u64())
+            .is_some_and(|l| l > WATCH_JUMP_MIN)
+    {
+        let newest: Option<Option<u64>> = if let Ok(local) = hub.resolve(key) {
+            crate::hub::EventFilter::parse(Some(&json!(["turn_started"])))
+                .ok()
+                .and_then(|f| hub.events_page(&local.id, 0, Some(u64::MAX), 1, None, true, &f).ok())
+                .map(|p| p.events.first().map(|e| e.seq))
+        } else if let Some((peer, id)) = &linked {
+            match tokio::time::timeout(
+                std::time::Duration::from_millis(250),
+                peer.request(method::MUX_EVENTS, newest_turn_page(id)),
+            )
+            .await
+            {
+                Ok(Ok(page)) => Some(page_seq(&page)),
+                _ => None,
+            }
+        } else if let Some(row) = hub.mesh_book_row(key)
+            && let Some(mesh) = hub.mesh.get()
+            && hub.mesh_may_route(key)
+        {
+            crate::server::mesh_relay::read::read(
+                mesh.as_ref(),
+                &row.peer,
+                &row.receipt.mux_session_id,
+                method::MUX_EVENTS,
+                &newest_turn_page(&row.receipt.mux_session_id),
+            )
+            .await
+            .ok()
+            .map(|page| page_seq(&page))
+        } else {
+            None
+        };
+        // No answer (a timeout) leaves the read from the start to be asked again on the next one.
+        if let Some(turn) = newest {
+            c.jumped = true;
+            if let Some(turn) = turn {
+                c.seq = turn.saturating_sub(1);
+            }
+        }
+    }
     {
         let events: Vec<crate::store::EventRecord> = if let Ok(local) = hub.resolve(key) {
             hub.events(&local.id, c.seq, 256).map_err(|e| RpcError::internal(e.to_string()))?
@@ -297,6 +378,24 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
                         }
                         candidates.push(("blocked", c.turn_mark.clone()));
                     }
+                    // A failed turn wakes a watch that waits for a turn's end, `match` or not
+                    // (`FAILED`), once nothing retries it: at once, or when its retries end.
+                    let error =
+                        (!blocked && e.msg.get_str("status") == Some("failed")).then(|| {
+                            e.msg
+                                .get_str("errorText")
+                                .or_else(|| e.msg.get_str("error"))
+                                .unwrap_or("")
+                        });
+                    let failed = error.is_some_and(|error| {
+                        c.reply =
+                            if error.is_empty() { "the turn failed" } else { error }.to_owned();
+                        ends_turns(&w.until)
+                            && crate::turn_errors::resume_cause(error, error).is_none()
+                    });
+                    if failed {
+                        candidates.push((FAILED, c.turn_mark.clone()));
+                    }
                     let status = if e.msg.get_u64("pendingPermissions").unwrap_or(0) > 0 {
                         "waiting"
                     } else {
@@ -306,10 +405,23 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
                         selected(&w.until, &json!({"status": status, "unread": c.unread}))
                     {
                         // Permission wakes have their own journal identity.
-                        if state != "permission" && !blocked {
+                        if state != "permission" && !blocked && !failed {
                             candidates.push((state, c.turn_mark.clone()));
                         }
                     }
+                }
+                // The retries of a failed turn are over and it stays failed (`hub/auto_resume.rs`).
+                // A person's Stop ends them too: that is no failure to tell anyone of.
+                ("mux", "auto_resume_exhausted" | "auto_resume_settled")
+                    if ends_turns(&w.until) && e.msg.get_str("why") != Some("stopped") =>
+                {
+                    let attempts = e
+                        .msg
+                        .get_u64("attempts")
+                        .map_or(String::new(), |n| format!(" after {n} tries"));
+                    c.reply = format!("Its retries gave up{attempts}. Last error: {}", c.reply);
+                    let turn = e.msg.get("turnId").unwrap_or(&Value::Null);
+                    candidates.push((FAILED, format!("retries:{turn}")));
                 }
                 ("mux", "status") if e.msg.get_str("status") == Some("closed") => {
                     if let Some(state) = selected(&w.until, &json!({"status": "closed"})) {
@@ -400,7 +512,7 @@ fn emit(
         if c.initial.is_some() {
             continue;
         }
-        if c.last_resolve == mark || !c.hit(filter) {
+        if c.last_resolve == mark || (state != FAILED && !c.hit(filter)) {
             continue;
         }
         if state == "permission" && !c.permission_wakes.insert(mark.clone()) {

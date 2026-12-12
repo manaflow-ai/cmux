@@ -58,13 +58,25 @@ struct LivePatchCopyTests {
 /// Whose patches an app loads (cmux#13742): a team-signed app only its team's, an app with no team any
 /// validly signed one.
 struct PatchSignatureTests {
-    /// An ad hoc signed Mach-O: a copy of this test binary, which the linker signed ad hoc.
+    /// An ad hoc signed Mach-O, standing alone as a patch does: a copy of this test binary, signed ad hoc
+    /// again where it lies. The copy's own signature is not enough where the `.xctest` bundle is signed
+    /// as a bundle (the fleet's Macs, Xcode 27.2): that signature seals the bundle's Info.plist, and a
+    /// copy outside the bundle fails validation with errSecCSInfoPlistFailed (-67030) for every app, which turned
+    /// anAppWithNoTeamLoadsAnAdHocPatch red on the fleet's Macs (step eebef366, 2026-12-05).
     private func adHocPatch() throws -> URL {
         var info = Dl_info()
         #expect(dladdr(#dsohandle, &info) != 0)
         let image = URL(fileURLWithPath: String(cString: info.dli_fname))
         let copy = FileManager.default.temporaryDirectory.appendingPathComponent("adhoc-\(UUID().uuidString).dylib")
         try FileManager.default.copyItem(at: image, to: copy)
+        let sign = Process()
+        sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        sign.arguments = ["--force", "--sign", "-", copy.path]
+        sign.standardOutput = FileHandle.nullDevice
+        sign.standardError = FileHandle.nullDevice
+        try sign.run()
+        sign.waitUntilExit()
+        #expect(sign.terminationStatus == 0, "codesign --sign - \(copy.path) exited \(sign.terminationStatus)")
         return copy
     }
 

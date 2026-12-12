@@ -15,7 +15,7 @@ public import Foundation
 /// memory of its own, and only shows that line as a toast whose Review button opens Settings at
 /// the doctor card. `customize.doctorNotice` off: it runs nothing (so nothing is marked seen).
 /// Off is the default (Leo 2026-11-25: "make it stop showing the customization not
-/// applied/reviewd and shit popup tosts"): the doctor card in Settings shows the findings inline;
+/// applied/reviewd and stuff popup tosts"): the doctor card in Settings shows the findings inline;
 /// the toast pops only for someone who turns Customization notices on.
 /// At most one run is in flight; loads during a run make one more run after it.
 @MainActor
@@ -91,7 +91,8 @@ public final class CustomizeDoctorNotice {
         await untilWindow()
         guard isOn(), let binary = await cli() else { return }
         let environment = SettingsCustomizeLibrary.environment(ProcessInfo.processInfo.environment, settingsFile: settingsFile())
-        guard let result = try? await runCLI(binary, Self.arguments, environment), result.0 == 0,
+        let arguments = Self.arguments
+        guard let result = try? await awaitConcurrently({ try await runCLI(binary, arguments, environment) }), result.0 == 0,
               let answer = try? JSONValue.parse(result.1),
               let line = Self.announcement(answer, isOn: isOn()) else { return }
         present(line)

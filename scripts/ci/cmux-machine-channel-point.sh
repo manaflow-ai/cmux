@@ -56,10 +56,10 @@ case "${3:-}" in
 esac
 ptr=scripts/cmux-next/web-ota-pointer.py
 keys=Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json
-read -r purpose channel commit release_tree < <(python3 -c '
+read -r purpose channel commit release_tree configuration < <(python3 -c '
 import json, sys
 p = json.load(open(sys.argv[1]))
-print(p["purpose"], p.get("channel") or "-", p["commit"], p.get("tree_key") or "-")' "$payload")
+print(p["purpose"], p.get("channel") or "-", p["commit"], p.get("tree_key") or "-", p.get("configuration") or "-")' "$payload")
 [[ "$channel" == - ]] && channel=""
 [[ "$release_tree" == - ]] && release_tree=""
 if [[ -n "$release_tree" && ( ( "$purpose" != cmux-linux-release && "$purpose" != cmux-mac-live-update ) \
@@ -77,7 +77,12 @@ case "$purpose" in
   cmux-mac-live-update) object=cmux-tui/channels/mac-live.json label="Mac live update channel"
     once="cmux-tui/$commit/mac-live.json" once_label="Mac live update file" ;;
   cmux-mac-app-build) object="" label="Mac app build file" commit_only=1
-    once="cmux-tui/$commit/mac-app.json" once_label="Mac app build file" ;;
+    # A PR head's DEV try build (configuration debug, pr-try-publish.yml) has its own file beside the Release one.
+    if [[ "$configuration" == debug ]]; then
+      once="cmux-tui/$commit/mac-app-dev.json" once_label="Mac DEV try build file"
+    else
+      once="cmux-tui/$commit/mac-app.json" once_label="Mac app build file"
+    fi ;;
   *) echo "::error::$payload has the unknown purpose $purpose"; exit 1 ;;
 esac
 if [[ -n "$same_tree" && "$purpose" != cmux-cloud-machine-update ]]; then
@@ -116,13 +121,22 @@ fi
 # the running machines already have only warns). A refusal holds the channel; a check that could not run (exit 2,
 # a crash) warns and lets it move, so the gate never stalls updates on its own failure.
 # CLOUD_CHANNEL_SKEW_OVERRIDE="why" moves it anyway (a fix forward or a rollback), logged.
+# CLOUD_CHANNEL_SKEW_RESULT: a verdict file cmux-machine-channel-skew.sh wrote for this commit (the workflow's own
+# step, which also writes the job summary); its first line "commit <sha> rc <exit>". Any other commit's is ignored.
 skew_gate() {
-  local out rc=0
-  out="$(scripts/ci/timeout.sh 600 python3 scripts/ci/protocol_skew_check.py \
-    --channel-base "${CLOUD_CHANNEL_URL:-https://files.cmux.com/cmux-tui/channels/cloud-machine.json}" \
-    --head "$commit" 2>&1)" || rc=$?
-  printf '%s\n' "$out"
-  if [[ $rc == 1 ]] && grep -qE '^protocol skew: [1-9][0-9]* refusal\(s\) against' <<<"$out"; then
+  local out rc=0 result="${CLOUD_CHANNEL_SKEW_RESULT:-}"
+  if [[ -n "$result" && -f "$result" ]] && [[ "$(head -n1 "$result")" =~ ^commit\ ([0-9a-f]{40})\ rc\ ([0-9]+)$ ]] \
+      && [[ "${BASH_REMATCH[1]}" == "$commit" ]]; then
+    rc=${BASH_REMATCH[2]}
+    out="$(tail -n +2 "$result")"
+    echo "shipped-app skew: the verdict of the skew step ($result)"
+  else
+    out="$(scripts/ci/timeout.sh 600 python3 scripts/ci/protocol_skew_check.py \
+      --channel-base "${CLOUD_CHANNEL_URL:-https://files.cmux.com/cmux-tui/channels/cloud-machine.json}" \
+      --head "$commit" 2>&1)" || rc=$?
+    printf '%s\n' "$out"
+  fi
+  if [[ $rc == 1 ]] && grep -qE '^protocol skew: [1-9][0-9]* refusal\(s\) against' < <(printf '%s\n' "$out"); then
     if [[ -n "${CLOUD_CHANNEL_SKEW_OVERRIDE:-}" ]]; then
       echo "::warning::the $label moves past a shipped-app skew: CLOUD_CHANNEL_SKEW_OVERRIDE=$CLOUD_CHANNEL_SKEW_OVERRIDE"
       return 0

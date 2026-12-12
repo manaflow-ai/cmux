@@ -178,6 +178,19 @@ fn default_names_the_model_and_effort_it_runs() {
     let titles = op("engineTitles", json!({ "snapshot": snapshot }));
     assert_eq!(titles["defaultModel"], json!("Default (Opus 5.5)"));
     assert_eq!(titles["defaultEffort"], json!("Default (Medium)"));
+    // The pickers show the row Default runs, not a Default row.
+    // Claude Code lists Opus 5.5 under its alias row "opus": that row stands for the default.
+    assert_eq!(titles["standingModel"], json!("opus"));
+    let standing =
+        titles["models"].as_array().unwrap().iter().find(|pick| pick["value"] == "opus").unwrap();
+    assert_eq!(standing["title"], json!("Opus 5.5"));
+    assert_eq!(titles["standingEffort"], json!("medium"));
+    let mut chosen = snapshot.clone();
+    chosen["model"] = json!("claude-sonnet-5-5");
+    chosen["effort"] = json!("high");
+    let titles = op("engineTitles", json!({ "snapshot": chosen }));
+    assert_eq!(titles.get("standingModel"), None, "a chosen model has no standing row");
+    assert_eq!(titles.get("standingEffort"), None, "a chosen effort has no standing level");
     let efforts = |model: &str| {
         let mut snapshot = snapshot.clone();
         snapshot["model"] = json!(model);
@@ -191,6 +204,104 @@ fn default_names_the_model_and_effort_it_runs() {
     assert_eq!(efforts("claude-opus-4-5"), ["low", "medium", "high"]);
     assert_eq!(efforts("opus"), ["low", "medium", "high", "xhigh", "max"]);
     assert_eq!(efforts("opusplan"), ["minimal", "low", "medium", "high", "xhigh", "max"]);
+}
+
+/// Claude Code's live list has no "default" row: Default on it showed every level acpmux maps,
+/// Minimal too, which no Claude model takes. It shows the efforts of the menu's first model.
+#[test]
+fn default_on_a_list_with_no_default_row_takes_the_first_models_efforts() {
+    let models: Vec<Value> = claude_models()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|model| model["id"] != "default")
+        .cloned()
+        .collect();
+    let snapshot = json!({
+        "models": models,
+        "efforts": ["minimal", "low", "medium", "high", "xhigh", "max"],
+        "speeds": ["default"],
+        "effective": { "harness": "claude", "effort": "medium" }
+    });
+    let titles = op("engineTitles", json!({ "snapshot": snapshot }));
+    let efforts: Vec<&str> = titles["efforts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pick| pick["value"].as_str().unwrap())
+        .collect();
+    assert_eq!(efforts, ["low", "medium", "high", "xhigh", "max"]);
+    assert_eq!(titles["defaultModel"], json!("Default"));
+    assert_eq!(titles["defaultEffort"], json!("Default (Medium)"));
+    // Default runs a model nobody named: the pickers show the menu's first row.
+    let first = titles["models"][0]["value"].clone();
+    assert_eq!(titles["standingModel"], first);
+    assert_eq!(titles["standingEffort"], json!("medium"));
+    // A model the brain runs but the list lacks keeps the brain's list.
+    let mut unknown = snapshot;
+    unknown["effective"]["model"] = json!("x-unknown");
+    let titles = op("engineTitles", json!({ "snapshot": unknown }));
+    assert_eq!(titles["efforts"].as_array().unwrap().len(), 6);
+}
+
+/// The brain runs a model the menu lists under an alias: the standing row is that release's row.
+#[test]
+fn the_standing_model_is_the_row_of_the_release_the_brain_runs() {
+    let snapshot = json!({
+        "models": claude_models(),
+        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "speeds": ["default"],
+        "effective": { "harness": "claude", "model": "claude-sonnet-5-5" }
+    });
+    let titles = op("engineTitles", json!({ "snapshot": snapshot }));
+    let values: Vec<&str> = titles["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pick| pick["value"].as_str().unwrap())
+        .collect();
+    let standing = titles["standingModel"].as_str().unwrap();
+    assert!(values.contains(&standing), "{standing} is a row of {values:?}");
+    assert!(standing == "claude-sonnet-5-5" || standing == "sonnet", "{standing}");
+    // A level the model does not take falls back to Medium.
+    let mut odd = snapshot;
+    odd["effective"]["effort"] = json!("minimal");
+    let titles = op("engineTitles", json!({ "snapshot": odd }));
+    assert_eq!(titles["standingEffort"], json!("medium"));
+}
+
+/// Right after a switch to Codex (no model chosen, acpmux's probe of it not back yet) the brain
+/// offers the catalog's list, whose Healthcare variants are the newest of their families, so they
+/// lead the menu. Default was its first row, "GPT-6.1 Sol Healthcare"; it is the row of the model
+/// Codex runs, which the brain names in a `default` row (the catalog's `defaultModel`).
+#[test]
+fn default_on_a_fresh_codex_is_the_model_codex_runs_not_the_first_row() {
+    let model = |id: &str, name: &str, family: &str, date: &str| {
+        json!({ "id": id, "name": name, "family": family, "releaseDate": date })
+    };
+    let mut models = vec![
+        model("gpt-6.1-sol-healthcare", "GPT-6.1 Sol Healthcare", "Sol", "2026-11-24"),
+        model("gpt-6.2-sol-healthcare", "GPT-6.2 Sol Healthcare", "Sol", "2026-11-24"),
+        model("gpt-6.2-sol", "GPT-6.2 Sol", "Sol", "2026-11-17"),
+        model("gpt-6.1-sol", "GPT-6.1 Sol", "Sol", "2026-09-29"),
+        model("gpt-6.2-astra", "GPT-6.2 Astra", "Astra", "2026-11-17"),
+        model("gpt-6-luna", "GPT-6 Luna", "Luna", "2026-09-22"),
+        model("gpt-5.5", "GPT-5.5", "GPT", "2026-04-23"),
+    ];
+    let titles = |models: &[Value]| {
+        let snapshot = json!({ "harness": "codex", "models": models, "speeds": ["default", "fast"] });
+        op("engineTitles", json!({ "snapshot": snapshot }))
+    };
+    let before = titles(&models);
+    assert_eq!(before["models"][0]["value"], json!("gpt-6.1-sol-healthcare"), "{before}");
+    assert_eq!(before["standingModel"], json!("gpt-6.1-sol-healthcare"), "the bug: the first row");
+    models.push(json!({ "id": "default", "name": "default", "resolvedModel": "gpt-6.2-sol" }));
+    let after = titles(&models);
+    assert_eq!(after["standingModel"], json!("gpt-6.2-sol"));
+    assert_eq!(after["defaultModel"], json!("Default (GPT-6.2 Sol)"));
+    let values: Vec<&str> =
+        after["models"].as_array().unwrap().iter().filter_map(|pick| pick["value"].as_str()).collect();
+    assert!(!values.contains(&"default"), "the default row is no menu row: {values:?}");
 }
 
 // MARK: engine

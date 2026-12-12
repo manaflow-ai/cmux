@@ -70,6 +70,8 @@ import Testing
     /// change to what a theme switch does to a person who turned the blur off.
     static let translucentThemes: Set<String> = [
         "harbor", "lily-pond", "miku", "teal",
+        // The flagship themes (#47278) set their own window opacity and blur.
+        "earthly-delights", "frutiger-aero-2027", "sakura", "sakura-yoru", "sumi",
         "recipe-apps-lamina-mist-theme", "recipe-apps-lamina-mist-theme-light", "recipe-apps-lamina-theme",
         "recipe-apps-lamina-theme-light", "recipe-apps-lamina-tide-theme", "recipe-apps-lamina-tide-theme-light",
         "recipe-looks-aero-sky-theme", "recipe-looks-aurora-night-theme", "recipe-looks-deep-currents-theme",

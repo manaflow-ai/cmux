@@ -192,7 +192,9 @@ impl Hub {
                     // of its own.
                     let ask = (m == method::SESSION_REQUEST_PERMISSION)
                         .then(|| super::permission_groups::AskInFlight::new(&session));
-                    if m == method::SESSION_REQUEST_PERMISSION {
+                    if m == method::SESSION_REQUEST_PERMISSION
+                        || m == super::super::elicitation::METHOD
+                    {
                         hub.register_agent_request(&s, &id, host_incarnation.as_deref());
                     }
                     let request_id = id.clone();
@@ -258,6 +260,8 @@ impl Hub {
                 // `initialize` holds the spawn lock that check takes (review 1 of #26059), unless a
                 // reattach replaced the link since (review 2).
                 Inbound::LinkBroken { agent, lost_lines } => {
+                    // Its host may have died with no word (`host_view.rs`).
+                    self.hosts_changed(Some(&session.id));
                     let child =
                         session.child.lock().await.clone().filter(|c| c.generation == agent);
                     if let Some(child) = child.filter(|c| c.is_broken()) {
@@ -340,6 +344,8 @@ impl Hub {
                         crate::agent::copilot_auth::remove_legacy_session(&session.id);
                         *slot = None;
                     }
+                    // Its host ends next: the rows' view follows it to its death (`host_view.rs`).
+                    self.hosts_changed(Some(&session.id));
                     self.cancel_pending_permissions(&session);
                     self.revoke_permission_chat(&session);
                     // A new agent holds no grant and no undeclared mode.
@@ -434,7 +440,6 @@ impl Hub {
         let mut mode_write = None;
         let mut reported_tools = None;
         let mut goal_write = false;
-        let mut mark_cleared = false;
         let mut breakdown_changed = false;
         let mut limits_changed = false;
         let mut retitled = false;
@@ -498,34 +503,11 @@ impl Hub {
             }
             "available_commands_update" => m.available_commands = Some(update.clone().into()),
             "current_mode_update" => {
-                // A mode the harness moves to by itself is not cmux's: a full-access mark goes, so
-                // moving back to it later is not cmux's either (`trust_wait.rs`
-                // `full_access_by_cmux`). A narrower mark stays: it is the mode the person or a
-                // policy picked, which a harness that moves itself into full access does not
-                // erase, so its asks still go to the person (`full_access_allow`).
-                let reported = update.get("currentModeId").and_then(Value::as_str);
-                let family = crate::web_modes::family_of(&m);
-                let synthetic_echo = m.mode_set_by_cmux.as_deref()
-                    == Some(super::start_mode::SYNTHETIC_FULL_ACCESS_ID)
-                    && crate::web_modes::mode_of(&m).as_deref()
-                        == Some(super::start_mode::SYNTHETIC_FULL_ACCESS_ID)
-                    && reported.is_some()
-                    && reported
-                        == super::start_mode::standin_wire_mode(
-                            &family,
-                            &m,
-                            super::start_mode::SYNTHETIC_FULL_ACCESS_ID,
-                        );
-                if !synthetic_echo {
-                    if m.mode_set_by_cmux.as_deref().is_some_and(super::start_mode::is_full_access)
-                        && reported != m.mode_set_by_cmux.as_deref()
-                    {
-                        m.mode_set_by_cmux = None;
-                        // Saved now, so a restart does not load the mark back.
-                        mark_cleared = true;
-                    }
-                    mode_write = update.get("currentModeId").cloned().map(ModeWrite::CurrentMode);
-                }
+                // Evaluated and applied atomically under `meta`'s lock in
+                // `write_mode_state_settling` (`ModeWrite::HarnessCurrentMode`), so synthetic
+                // stand-in echoes cannot race with `session/set_mode` or `replay_config`.
+                mode_write =
+                    update.get("currentModeId").cloned().map(ModeWrite::HarnessCurrentMode);
             }
             "config_option_update" => {
                 mode_write = update.get("configOptions").cloned().map(ModeWrite::ConfigOptions);
@@ -577,7 +559,7 @@ impl Hub {
                 // Claude Code's /context breakdown, sent after each turn (`claude_stdio`). It comes
                 // after the turn's own save, so it is saved here (below), or a restart loses it.
                 if let Some(breakdown) = update.pointer("/_meta/acpmux/contextBreakdown") {
-                    m.context_breakdown = Some(breakdown.clone());
+                    m.context_breakdown = Some(breakdown.clone().into());
                     breakdown_changed = true;
                 }
                 // The account's plan usage limits, merged by window (`claude_stdio`).
@@ -632,9 +614,6 @@ impl Hub {
         } else if settles {
             let _m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             settle_full_access_report(session);
-        }
-        if mark_cleared {
-            self.save_meta(session);
         }
     }
 }

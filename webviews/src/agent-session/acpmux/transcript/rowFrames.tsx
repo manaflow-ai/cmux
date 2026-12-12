@@ -1,3 +1,4 @@
+import { HOOK_RUN } from "../conversation/hookRun";
 import React from "react";
 import { rowMark, MARK_PROMPT, MARK_INDICATOR, ownMessagesJoin } from "../transcriptGrid";
 import { LoadFadeWindow } from "../../shared/loadFade";
@@ -38,7 +39,7 @@ import { shelvedHeight } from "../conversation/shelvedRows";
 import { rowInsetPxOn } from "./RowInsetPx";
 
 /// A row drawn as tool rows: tool calls and thoughts, a background task's or a subagent's end, a
-/// compaction, a failover, a policy the harness cannot keep, and the one-line
+/// compaction, a failover, a policy the harness cannot keep, a hook's run, and the one-line
 /// rows drawn on the tool rows' line (model.ts `isLineRow`: another agent's message, a notice, an
 /// inbox notice, a report batch's or the waiting group's head), so they all sit one line apart.
 const isStepRow = (row: AcpmuxRow | undefined) =>
@@ -52,6 +53,7 @@ const isStepRow = (row: AcpmuxRow | undefined) =>
     row.kind === "compaction" ||
     row.kind === "failover" ||
     row.kind === "policyUnenforced" ||
+    row.kind === HOOK_RUN ||
     row.kind === "agentPair" ||
     row.kind === BACKGROUND_TURN ||
     (row.kind === "activity" && !isEditRow(row)));
@@ -111,6 +113,9 @@ type RowFramesView = {
   /// (conversation/offscreenRows.ts). `viewHeight` 0 skips none.
   viewTop: number;
   viewHeight: number;
+  /// The view's height for an arrival out of view (`entersUnseen`), where that is not `viewHeight`: a
+  /// list that skips no row's contents still draws an arrival under a scrolled-up view in place.
+  enterViewHeight?: number;
   /// Rows that end above this offset (the geometry's) are shelved (conversation/shelvedRows.ts);
   /// -Infinity shelves none.
   shelfAbove: number;
@@ -120,6 +125,7 @@ type RowFramesView = {
   rowWidth: number;
   expanded: Folds;
   observer: ResizeObserver | undefined;
+  measureRef?: (node: HTMLElement | null) => void;
   queueDrawn: QueueDrawn;
   sentPromptIds: ReadonlySet<string>;
   /// Rows may enter (`RowFrameSources.entering`): not while a session switch loads.
@@ -145,6 +151,17 @@ type RowFramesView = {
   scopeAt: (index: number) => ReferenceScope | undefined;
 };
 
+/// A key no other mounted row has this render: `preferred`, else the row's id, else the id numbered.
+/// Two rows sharing a React key (a frame adopted twice, a row listed twice) make React keep the
+/// wrong element or leave an orphaned one drawn over the transcript, so a clash never reaches React.
+export function uniqueRowKey(used: Set<string>, preferred: string, id: string): string {
+  let key = preferred;
+  if (used.has(key)) key = id;
+  for (let n = 1; used.has(key); n += 1) key = `${id}#${n}`;
+  used.add(key);
+  return key;
+}
+
 /// The stand-ins' elements (conversation/standIns.ts): no class and no children, only the row's box.
 export function standInElements(
   rows: readonly AcpmuxRow[],
@@ -154,11 +171,12 @@ export function standInElements(
 ): React.ReactElement[] {
   const out: React.ReactElement[] = [];
   const insetPx = rowInsetPxOn();
+  const used = new Set<string>();
   for (const { first, last } of ranges)
     for (let index = first; index < last && index < rows.length; index += 1)
       out.push(
         <div
-          key={`${frameKey}:${rows[index]!.id}`}
+          key={`${frameKey}:${uniqueRowKey(used, rows[index]!.id, rows[index]!.id)}`}
           style={{
             position: "absolute",
             // The column's insets on the stand-ins' layer once (RowInsetPx.ts, off by default); else on each.
@@ -192,6 +210,7 @@ export function drawRowFrames(
     view.registry,
     view.rowWidth,
     view.observer,
+    view.measureRef,
     view.queueDrawn,
     view.onEntered,
     view.onLoadFaded,
@@ -205,11 +224,12 @@ export function drawRowFrames(
     view.sessionId,
   ]);
   const rowFrames: React.ReactElement[] = [];
+  const used = new Set<string>();
   for (const { first, last } of view.mountedRanges)
     for (let absoluteIndex = first; absoluteIndex < last && absoluteIndex < rows.length; absoluteIndex += 1) {
       const row = rows[absoluteIndex]!;
       const isExpanded = row.foldOpen ?? view.expanded.has(row.id);
-      const frameId = rowFrameKey(row);
+      const frameId = uniqueRowKey(used, rowFrameKey(row), row.id);
       const inputs = cache.scratch;
       inputs.index = absoluteIndex;
       inputs.top = geometry.topAt(absoluteIndex);
@@ -275,6 +295,7 @@ export function drawRowFrames(
           rowWidth={view.rowWidth}
           expanded={isExpanded}
           observer={view.observer}
+          measureRef={view.measureRef}
           queueDrawn={view.queueDrawn}
           sendThinking={inputs.sendThinking}
           enter={inputs.enter}
@@ -304,7 +325,13 @@ export function drawRowFrames(
           placedHeight={geometry.heightAt(absoluteIndex)}
           // An arrival out of view draws in place (read on the first mount only, like `offscreen`).
           enterUnseen={
-            inputs.enter && entersUnseen(inputs.top, geometry.heightAt(absoluteIndex), view.viewTop, view.viewHeight)
+            inputs.enter &&
+            entersUnseen(
+              inputs.top,
+              geometry.heightAt(absoluteIndex),
+              view.viewTop,
+              view.enterViewHeight ?? view.viewHeight,
+            )
           }
         >
           <RowContent

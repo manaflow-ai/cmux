@@ -255,7 +255,9 @@ impl RequestAdmission {
 }
 
 /// The terminal-host versions a remote renderer offers in its hello.
+#[cfg(unix)]
 const RENDERER_HELLO_MIN_VERSION: u16 = PROTOCOL_VERSION;
+#[cfg(unix)]
 const RENDERER_HELLO_MAX_VERSION: u16 = PROTOCOL_VERSION;
 
 #[derive(Clone)]
@@ -1661,7 +1663,9 @@ where
     let (control_tx, control_rx) = mpsc::channel(MAX_BUFFERED_MUX_MESSAGES_PER_LANE);
     let (bulk_tx, bulk_rx) = mpsc::channel(MAX_BUFFERED_MUX_MESSAGES_PER_LANE);
 
-    let tracker = Arc::new(crate::mux_lanes::MuxLaneTracker::default());
+    let tracker = Arc::new(crate::mux_lanes::MuxLaneTracker::with_snapshot_resume(
+        crate::client::snapshot_resume_from_env(),
+    ));
     let upload = {
         let remote = remote.clone();
         let tracker = tracker.clone();
@@ -1689,8 +1693,12 @@ where
             crate::mux_codec::MuxLineAssembler::<Option<StreamBudget>>::with_maximum(
                 crate::mux_codec::MAX_MUX_UPLOAD_LINE_BYTES,
             );
+        let mut saw_unterminated_line = false;
         while let Some(mut chunk) = remote.receive().await? {
             if !chunk.payload.is_empty() {
+                if saw_unterminated_line {
+                    return Err(crate::mux_codec::MuxCodecError::InvalidPacket.into());
+                }
                 if let Some(input) = crate::mux_input::decode_packet(&chunk.payload)? {
                     tracker.suppress_response(input.request);
                     local_writer.write_all(&input.into_local_line()?).await?;
@@ -1699,8 +1707,12 @@ where
                     if let Some(line) =
                         assembler.push_retaining(chunk.lane, chunk.payload, budget)?
                     {
-                        tracker.observe_request(line.payload(), line.lane());
-                        local_writer.write_all(line.payload()).await?;
+                        let payload =
+                            tracker.prepare_and_observe_request(line.payload(), line.lane());
+                        if !payload.ends_with(b"\n") {
+                            saw_unterminated_line = true;
+                        }
+                        local_writer.write_all(&payload).await?;
                     }
                 }
             }
@@ -1881,6 +1893,10 @@ mod acpmux_service_tests;
 #[cfg(all(test, unix))]
 #[path = "mux_control_role_tests.rs"]
 mod mux_control_role_tests;
+
+#[cfg(test)]
+#[path = "mux_control_attach_frames_tests.rs"]
+mod mux_control_attach_frames_tests;
 
 #[cfg(test)]
 #[path = "services_tests.rs"]

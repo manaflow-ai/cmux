@@ -1,4 +1,5 @@
 import { isDefaultChoice } from "./defaultChoice";
+import { isEffortOption } from "./heldOptions";
 import { FEED_PROVIDERS } from "./feedHarnesses";
 import { isModelRouterKind } from "./routerKinds";
 import { CLAUDE_STDIO_KIND } from "./modelPickerModel";
@@ -9,6 +10,7 @@ import type { AcpmuxSnapshot } from "./model";
 import { replacedFrom } from "./sessionIndex";
 import { agentKey } from "../shared/agentKey";
 import { agentBrand } from "../shared/agentBrands.generated";
+import type { SearchWords } from "./modelQuery";
 
 // The composer's model catalog as data (decision M2; contract .cmux-scratch/nx-model-catalog/
 // CONTRACT.md). Three layers meet here: the cmux catalog (the server's projection of the public
@@ -75,6 +77,9 @@ export type ModelCatalog = {
   harnesses: CatalogHarness[];
   models: Record<string, ModelInfo>;
   providers: Record<string, { name: string }>;
+  /** Words the picker's search reads besides model names (modelQuery.ts `SearchWords`): the server
+   *  adds a spelling without an app release. Absent from an older server's catalog. */
+  searchWords?: SearchWords;
   diagnostics?: { path: string; message: string }[];
 };
 
@@ -157,7 +162,8 @@ export type PickerHarness = {
   models: PickerModel[];
 };
 
-export type PickerCatalog = { harnesses: PickerHarness[]; provisional: boolean };
+/** `searchWords`: the catalog's search words, with each catalog model's `aliases` as its other names. */
+export type PickerCatalog = { harnesses: PickerHarness[]; provisional: boolean; searchWords?: SearchWords };
 
 type AcpmuxCatalog = AcpmuxSnapshot["catalog"];
 type AcpmuxHarness = AcpmuxCatalog[number];
@@ -236,7 +242,50 @@ export function readModelCatalog(value: unknown): ModelCatalog | undefined {
   if (!isRecord(value) || value.schemaVersion !== 1 || !Array.isArray(value.harnesses)) return undefined;
   if (!isRecord(value.models) || !isRecord(value.providers)) return undefined;
   const harnesses = (value.harnesses as unknown[]).filter(isCatalogHarness).map(withoutDisabled);
-  return { ...(value as ModelCatalog), harnesses: withProviderHarnesses(harnesses) };
+  const { searchWords: rawWords, ...rest } = value as ModelCatalog;
+  const searchWords = readSearchWords(rawWords);
+  return { ...rest, ...(searchWords ? { searchWords } : {}), harnesses: withProviderHarnesses(harnesses) };
+}
+
+/** A catalog's `searchWords` with only well-formed tables kept (string lists by id); a malformed one
+ *  is left out, never the catalog: the built-in words still stand. */
+function readSearchWords(value: unknown): SearchWords | undefined {
+  if (!isRecord(value)) return undefined;
+  const table = (raw: unknown) => {
+    if (!isRecord(raw)) return undefined;
+    const out: Record<string, string[]> = {};
+    for (const [id, words] of Object.entries(raw))
+      if (Array.isArray(words)) {
+        const kept = words.filter((word): word is string => typeof word === "string" && word.length <= 64);
+        if (kept.length > 0) out[id] = kept;
+      }
+    return Object.keys(out).length > 0 ? out : undefined;
+  };
+  const efforts = table(value.efforts);
+  const modes = table(value.modes);
+  const models = table(value.models);
+  if (!efforts && !modes && !models) return undefined;
+  return { ...(efforts ? { efforts } : {}), ...(modes ? { modes } : {}), ...(models ? { models } : {}) };
+}
+
+/** The picker's search words: the catalog's, with each catalog model's `aliases` added to its names.
+ *  One value per catalog, so a picker catalog built again for the same catalog keeps its search index. */
+const searchWordsOf = new WeakMap<ModelCatalog, { words: SearchWords | undefined }>();
+function pickerSearchWords(catalog: ModelCatalog): SearchWords | undefined {
+  let kept = searchWordsOf.get(catalog);
+  if (!kept) searchWordsOf.set(catalog, (kept = { words: catalogSearchWords(catalog) }));
+  return kept.words;
+}
+
+function catalogSearchWords(catalog: ModelCatalog): SearchWords | undefined {
+  const models: Record<string, string[]> = {};
+  for (const [id, words] of Object.entries(catalog.searchWords?.models ?? {})) models[id] = [...words];
+  for (const harness of catalog.harnesses)
+    for (const model of harness.models)
+      if (model.aliases?.length) models[model.id] = [...new Set([...(models[model.id] ?? []), ...model.aliases])];
+  const hasModels = Object.keys(models).length > 0;
+  if (!catalog.searchWords && !hasModels) return undefined;
+  return { ...catalog.searchWords, ...(hasModels ? { models } : {}) };
 }
 
 /** Drops the models the catalog disabled, and a default model that is one of them. */
@@ -437,7 +486,9 @@ export function buildPickerCatalog({
   const harnesses = layered.harnesses.flatMap((harness) => {
     const members = acpmux.filter((entry) => !entry.endpoint && harness.families.includes(familyOf(entry)));
     for (const member of members) covered.add(member.id);
-    if (hiddenProfiles.has(harness.id) && !members.some(entryPickable)) return [];
+    // The remote feed's `cmux` entry is the model router's list, never a CLI a person installs on this Mac:
+    // drop it unless acpmux actually serves an installed, pickable `cmux` harness (avoids "Cmux not installed").
+    if ((harness.id === "cmux" || hiddenProfiles.has(harness.id)) && !members.some(entryPickable)) return [];
     return [catalogHarness(harness, members, join)];
   });
   // A profile whose family a hidden catalog harness covers stays hidden with it.
@@ -448,7 +499,8 @@ export function buildPickerCatalog({
   for (const entry of acpmux) {
     if (!covered.has(entry.id) && !hidden.has(entry.id)) harnesses.push(uncataloguedHarness(entry, join));
   }
-  return { harnesses, provisional };
+  const searchWords = pickerSearchWords(catalog);
+  return { harnesses, provisional, ...(searchWords ? { searchWords } : {}) };
 }
 
 type Join = {
@@ -562,7 +614,7 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
     if (hiddenReleases.has(probe.id)) continue;
     models.push(probedModel(probe, harness.id, join));
   }
-  addSessionModels(models, live, harness.id, listed, join, probed, runs, hiddenReleases);
+  addSessionModels(sessionMenu(live, chosen, runs), harness.id, listed, join, probed, runs, hiddenReleases, models);
   const releases = models.filter((model) => listed.some((pinned) => pinned.id === model.id));
   const offered = foldAliases(models, releases, runs, reported, join, (release, alias) =>
     aliasRow(listed, release, alias, harness.id, probed, join),
@@ -632,7 +684,17 @@ function uncataloguedHarness(entry: AcpmuxHarness, join: Join): PickerHarness {
       continue;
     if (!models.some((row) => row.id === model.id)) models.push(listedModel(model, entry.id, entry.models, join));
   }
-  addSessionModels(models, live, entry.id, listed, join, entry.models, runs, hiddenReleases, kin?.id);
+  addSessionModels(
+    sessionMenu(live, entry, runs),
+    entry.id,
+    listed,
+    join,
+    entry.models,
+    runs,
+    hiddenReleases,
+    models,
+    kin?.id,
+  );
   const releases = listed.map((model) => listedModel(model, entry.id, entry.models, join));
   const offered = kin
     ? foldAliases(models, releases, runs, reported, join, (release, alias) =>
@@ -673,9 +735,15 @@ function menuModels(
   return [
     ...new Set(
       ids.flatMap((id) => {
+        // A 1M option of a release whose own context is 1M (Fable 5.2) is that release's row once
+        // `foldAliases` folds it into the release a session runs.
+        const wide = id.endsWith("[1m]") ? id.slice(0, -4) : undefined;
         const model =
           models.find((choice) => choice.id === id || choice.release === id) ??
-          models.find((choice) => namesRelease(reported.get(id), { ...choice, id: choice.release ?? choice.id }, join));
+          models.find((choice) =>
+            namesRelease(reported.get(id), { ...choice, id: choice.release ?? choice.id }, join),
+          ) ??
+          models.find((choice) => wide !== undefined && choice.id === wide && choice.contextWindow === 1_000_000);
         return model && !isDefaultChoice(model) ? [model.id] : [];
       }),
     ),
@@ -842,18 +910,44 @@ function aliasRow(
 }
 
 /**
+ * The session's options whose model menu the picker merges. Claude Code's session (acpmux's
+ * claude-stdio translator) lists a fixed menu, the one it offers until Claude Code's own list
+ * answers: its aliases ("Opus", "Opus · 1M context", "Opus plan · Sonnet execute") and every catalog
+ * release. Once that list answered (`topModels`: acpmux probed Claude Code's `list_models`), it is
+ * the menu, so a started chat lists what a New Tab's composer lists for the same harness, not that
+ * fallback too (the composer's four models turned into twenty-two once the chat started). Keeping
+ * only the choice matching the running model preserves its friendly name (e.g. `opusplan`) when a
+ * session already runs one of those aliases.
+ */
+function sessionMenu(
+  options: ConfigOptions | undefined,
+  entry: AcpmuxHarness | undefined,
+  current: string | undefined,
+): ConfigOptions | undefined {
+  if (!options || entry?.kind !== CLAUDE_STDIO_KIND || entry.topModels === undefined) return options;
+  return options.map((option) =>
+    option.category === "model" || option.id === "model"
+      ? {
+          ...option,
+          options: current ? (option.options ?? []).filter((choice) => choice.value === current) : [],
+        }
+      : option,
+  );
+}
+
+/**
  * The harness is the authority: every model the running session's own model option lists (and the
  * one it runs) is offered, also when neither the catalog nor acpmux's model list has it.
  */
 function addSessionModels(
-  models: PickerModel[],
   options: ConfigOptions | undefined,
   harnessId: string,
   listed: HarnessModel[],
   join: Join,
   probed: AcpmuxModel[],
   current: string | undefined,
-  hiddenReleases: Set<string> = new Set(),
+  hiddenReleases: Set<string>,
+  models: PickerModel[],
   identityHarnessId = harnessId,
 ): void {
   const option = options?.find((candidate) => candidate.category === "model" || candidate.id === "model");
@@ -1043,9 +1137,7 @@ function isIconFile(icon: string): boolean {
 
 /** The session's own effort and fast options are the truth for the model it runs. */
 function withLiveOptions(model: PickerModel, options: ConfigOptions): PickerModel {
-  const effort = options.find(
-    (option) => option.category === "thought_level" || option.id === "effort" || option.id === "reasoning_effort",
-  );
+  const effort = options.find(isEffortOption);
   const offered = effort?.options
     ?.map((choice) => choice.value)
     .filter((value): value is EffortValue => EFFORT_ORDER.includes(value as EffortValue));

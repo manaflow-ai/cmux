@@ -1,0 +1,68 @@
+{
+  "title": "Chief pane: a PR clip shows its first frame and length; a video elsewhere is a Load Video card",
+  "settings": {
+    "appearance": {
+      "theme": "light:Soft Blue Light,dark:Soft Blue"
+    }
+  },
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2,
+      "shot": false
+    },
+    {
+      "title": "The Home fixture conversation",
+      "rpc": {
+        "method": "debug.home_native_fixture.open",
+        "params": {}
+      },
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "The Chief links a PR clip in a sentence, and a video on another site on a line of its own",
+      "rpc": {
+        "method": "debug.home.drive",
+        "params": {
+          "action": "stream",
+          "text": "Here is the [clip](https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74162/before-after.mp4) from the PR. Can you check what broke?\n\nThe same flow from the docs site:\n\nhttps://media.example.com/recordings/login-flow.mp4",
+          "done": true
+        }
+      },
+      "wait": 8,
+      "shot": false
+    },
+    {
+      "title": "Light",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "light"
+        }
+      },
+      "wait": 3
+    },
+    {
+      "title": "Dark",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "dark"
+        }
+      },
+      "wait": 3
+    },
+    {
+      "title": "Back to the system appearance",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "system"
+        }
+      },
+      "wait": 2,
+      "shot": false
+    }
+  ]
+}

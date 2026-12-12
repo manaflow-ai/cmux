@@ -59,6 +59,9 @@ export function sendRetriesItself(
   if (cause !== "other") return false;
   const code = text(fields?.code);
   const reason = text(fields?.reason);
+  // acpmux ran out of its answer bound while it prepared the prompt (rpc.rs `deadline_exceeded`,
+  // `retryable`): the same prompt goes on the next try (Leo, 2026-11-30: "and this doesnt disappear").
+  if (reason === "deadline_exceeded") return true;
   if (code === "timeout" || code === "transport.closed" || code?.startsWith("native.")) return true;
   if (peerLinkFailure({ reason, message: text(fields?.error) ?? "" })) return true;
   if ([code, reason].some((value) => value !== undefined && BUSY_CODE.test(value))) return true;
@@ -144,7 +147,7 @@ export function failedSendText(
 /// going) says nothing there: its words are back in the composer, the pane's own host line says
 /// the service is away, and acpmux may well have the prompt already (its journal sends a lost one
 /// again under the same id), so "Not sent yet" was wrong as often as right (Leo, 2026-11-12:
-/// "STOP FUCKING SHOWING THESE FUCKING MESSAGES"). A failed row keeps its sentence and Retry.
+/// "Stop showing these messages"). A failed row keeps its sentence and Retry.
 export function heldSendNotice(error: unknown, attachments: readonly ComposerAttachment[] = []): string | undefined {
   const fields = error && typeof error === "object" ? (error as { code?: unknown; reason?: unknown }) : undefined;
   if (sendCause(fields) === "host-away") return undefined;

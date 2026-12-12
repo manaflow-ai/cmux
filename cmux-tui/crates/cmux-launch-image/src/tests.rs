@@ -109,3 +109,34 @@ fn a_concurrent_publish_never_prunes_a_path_before_it_is_returned() {
     });
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Idle disk (goal idle-gpu-disk): an idle window recaptured with the same pixels links its newest
+/// file under the new generation (recency and naming as before) and writes no image data: the new
+/// name is the same file. Other bytes still write a new file.
+#[test]
+fn a_publish_of_the_newest_bytes_writes_no_image_data() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = std::env::temp_dir()
+        .join(format!("cmux-launch-image-unit-{}-same-bytes", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let store = Store::new(&dir, Caps::default());
+    let png = |fill: u8| {
+        let mut bytes = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+        bytes.extend_from_slice(&13_u32.to_be_bytes());
+        bytes.extend_from_slice(b"IHDR");
+        bytes.extend_from_slice(&2_u32.to_be_bytes());
+        bytes.extend_from_slice(&1_u32.to_be_bytes());
+        bytes.resize(40, fill);
+        bytes
+    };
+    let first = store.publish_at("win", &png(7), 10).unwrap();
+    let inode = fs::metadata(&first.path).unwrap().ino();
+    let again = store.publish_at("win", &png(7), 20).unwrap();
+    assert_eq!(again.generation, 20);
+    assert_eq!(fs::metadata(&again.path).unwrap().ino(), inode, "the same file, no new data");
+    assert_eq!(store.current("win"), Some(again));
+    let changed = store.publish_at("win", &png(8), 30).unwrap();
+    assert_ne!(fs::metadata(&changed.path).unwrap().ino(), inode);
+    assert_eq!(fs::read(&changed.path).unwrap(), png(8));
+    let _ = fs::remove_dir_all(&dir);
+}

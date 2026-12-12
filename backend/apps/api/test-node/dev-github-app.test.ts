@@ -44,9 +44,12 @@ describe("the cmux-cloud-dev App manifest", () => {
     expect(m.request_oauth_on_install).toBe(true)
   })
 
-  it("grants every permission the token route mints, at the level the clients ask", () => {
-    for (const name of GITHUB_TOKEN_PERMISSIONS) expect(m.default_permissions).toHaveProperty(name)
-    for (const name of ["contents", "pull_requests", "issues", "workflows"] as const) expect(m.default_permissions[name]).toBe("write")
+  it("grants every default permission the token route mints, excluding workflows:write", () => {
+    for (const name of GITHUB_TOKEN_PERMISSIONS) {
+      if (name === "workflows") expect(m.default_permissions).not.toHaveProperty(name)
+      else expect(m.default_permissions).toHaveProperty(name)
+    }
+    for (const name of ["contents", "pull_requests", "issues"] as const) expect(m.default_permissions[name]).toBe("write")
     // requireOrgAdmin reads the linking person's org membership.
     expect(m.default_permissions.members).toBe("read")
   })

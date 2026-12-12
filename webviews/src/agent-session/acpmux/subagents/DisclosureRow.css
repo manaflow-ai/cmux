@@ -4,7 +4,7 @@
    container's gap gives the room, as the layout grid has it) and their regular weight, as the
    received-message line it sits among does (conversation.css .cv-received): consecutive rows of the
    family stack with no extra gap and none of them is bold (Leo, 2026-10-29: "why is one of these
-   bold? And why is there space, a fucking gap in between them?"). */
+   bold? And why is there space, a gap in between them?"). */
 .cv-disclosure {
   margin: 0;
   display: flex;
@@ -165,7 +165,7 @@
   padding-inline-start: 0;
 }
 /* Opened, the line's state reads whole (a lane's error, what it waits on): the panel under it does
-   not repeat it (Leo, ask-486cb2cec3: "why the fuck did you guys ffucking ellipsis EVERYTHING WITH NO
+   not repeat it (Leo, ask-486cb2cec3: "why did you guys ellipsis everything with no
    WAY TO EXPAND WHAT WAS SAID TO SEE"). */
 .cv-disclosure[data-open] .cv-disclosure__status {
   flex: 0 1 auto;

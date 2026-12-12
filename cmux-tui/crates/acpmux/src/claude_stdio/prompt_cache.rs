@@ -63,12 +63,14 @@ pub(super) struct CacheClock {
     ran_with: StdMutex<Option<(String, String)>>,
     /// A compaction since the last call.
     compacted_since: AtomicBool,
+    /// A compaction the context ring has not shown yet (`result_ring_window`).
+    ring_due: AtomicBool,
     /// This turn's misses, for RFD 0158 §1's alarm (`take_turn_misses`).
     turn_misses: StdMutex<TurnMisses>,
     /// Every main-loop call's cache fault class so far (RFD 0182 B6, `cache_faults.rs`).
     faults: StdMutex<super::cache_faults::FaultCounts>,
     /// This turn's calls that wrote again a context they could have read (`hub/cache_rebuild.rs`).
-    turn_rebuilds: StdMutex<crate::hub::cache_rebuild::CallRebuilds>,
+    turn_rebuilds: StdMutex<crate::cache_rebuild::CallRebuilds>,
 }
 
 /// One turn's main-loop calls that missed the cache, by cause (RFD 0158 §1). A miss with no
@@ -249,7 +251,7 @@ impl CacheClock {
     }
 
     /// This turn's per-call cache rebuilds, and the next turn counts its own.
-    pub(super) fn take_turn_rebuilds(&self) -> crate::hub::cache_rebuild::CallRebuilds {
+    pub(super) fn take_turn_rebuilds(&self) -> crate::cache_rebuild::CallRebuilds {
         std::mem::take(&mut *self.turn_rebuilds.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
@@ -261,10 +263,37 @@ impl CacheClock {
     pub(super) fn compacted(&self) {
         self.expires_at_ms.store(0, Ordering::SeqCst);
         self.compacted_since.store(true, Ordering::SeqCst);
+        self.ring_due.store(true, Ordering::SeqCst);
     }
 }
 
 impl Translator {
+    /// The window the context ring reads a result's count against (cx-ncc.79), kept for the
+    /// next calls. A /compact's result names none (no model turn, so no `modelUsage`): the main
+    /// loop's first result after a boundary reads the last window, so the ring drops at once
+    /// rather than wait for the next message. Once per boundary; None before any window.
+    pub(super) async fn result_ring_window(&self, line: &Value, main: bool) -> Option<u64> {
+        let compacted = main && self.cache.ring_due.swap(false, Ordering::SeqCst);
+        if let Some(window) = self.result_context_window(line).await {
+            self.context_window.store(window, Ordering::SeqCst);
+            return Some(window);
+        }
+        compacted.then(|| self.context_window.load(Ordering::SeqCst)).filter(|w| *w > 0)
+    }
+
+    /// A result's context window for the chat's model (`modelUsage`, keyed by
+    /// model id and cumulative over the session): the entry of the model the
+    /// main loop last ran, else of the configured one. None keeps the last
+    /// window: another entry may be a subagent's or an earlier model's.
+    async fn result_context_window(&self, line: &Value) -> Option<u64> {
+        let usage = line.get("modelUsage")?.as_object()?;
+        let window =
+            |entry: &Value| entry.get("contextWindow").and_then(Value::as_u64).filter(|w| *w > 0);
+        let looped = self.loop_model.lock().await.clone();
+        let configured = self.model.lock().await.clone();
+        usage.get(&looped).and_then(window).or_else(|| usage.get(&configured).and_then(window))
+    }
+
     /// A main-loop call started (its `message_start`, on `model`): the cache it read or wrote
     /// lives from now.
     pub(super) async fn call_started(&self, usage: Option<&Value>, model: Option<&str>) {

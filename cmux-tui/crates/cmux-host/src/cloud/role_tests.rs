@@ -124,13 +124,6 @@ fn github_token_asks_get_one_reply_line() {
         "{\"github_token\": {\"repo\": \"no-slash\", \"permissions\": {\"contents\": \"read\"}}}\n",
     );
     assert_eq!(invalid["error"]["code"], "request.invalid");
-    // A hand-off report (acpmux, `daemon/cloud_handoff.rs`) is answered the same way.
-    let report =
-        ask("{\"handoff_report\": {\"session\": \"s1\", \"turn\": 1, \"status\": \"running\"}}\n");
-    assert_eq!(report["error"]["code"], "vm.unbound");
-    let bad =
-        ask("{\"handoff_report\": {\"session\": \"s1\", \"turn\": 0, \"status\": \"running\"}}\n");
-    assert_eq!(bad["error"]["code"], "request.invalid");
     let mut control = ours;
     control.write_all(b"stop\n").unwrap();
     let result = thread.join();
@@ -387,8 +380,24 @@ fn an_identify_without_subscribe_activity_is_asked_again_and_subscribes_once_ser
     );
     let session = super::Session::new("vm_m0000000000000000004", daemon, 3_600_000);
     let http = super::PosterHttp(cmux_server::cloud_http::JsonPoster::new().unwrap());
-    worker.live =
-        Some(super::Live { client: crate::cloud::auto_session_tests::client(http), session });
+    let bound = crate::cloud::wire::Bound {
+        machine: "vm_m0000000000000000004".to_owned(),
+        team: "team_t0000000000000000001".to_owned(),
+        host: "host_h0000000000000000004".to_owned(),
+        epoch: 1,
+        install: "inst_v0000000000000000004".to_owned(),
+        user: "user_u0000000000000000001".to_owned(),
+        grant: "grant_v000000000000000004".to_owned(),
+        env: crate::cloud::wire::Env::Dev,
+        api_origin: "https://cmux-api-development.debussy.workers.dev".to_owned(),
+        keyset: serde_json::Value::Null,
+        bound_at: 1_790_000_000_000,
+    };
+    let key = cmux_server_core::install_key::InstallKey::generate(
+        &cmux_server_core::install_key::SystemRandom::new(),
+    )
+    .unwrap();
+    worker.live = Some(super::Live { client: super::CloudClient::new(http, bound, key), session });
     let session_ptr = |w: &Worker| std::ptr::from_ref(&w.live.as_ref().unwrap().session);
     let bound_session = session_ptr(&worker);
 
@@ -421,4 +430,16 @@ fn an_identify_without_subscribe_activity_is_asked_again_and_subscribes_once_ser
         assert!(Instant::now() < deadline, "the host never saw subscribe-activity");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+#[test]
+fn the_auto_mode_pre_pause_hook_quiets_every_cloud_pool() {
+    // The pause notice's hook must be the gate that closes idle pools and holds new requests until the resume
+    // (`cloud_http::pausing_now`, end to end in cmux-server `tests/pause_gate.rs`), not `network_changed`, which
+    // fails only the requests in flight and leaves the idle keep-alives open for the far end to wake the VM on.
+    assert!(std::ptr::fn_addr_eq(super::PAUSE_HOOK, cmux_server::cloud_http::pausing_now as fn()));
+    assert!(!std::ptr::fn_addr_eq(
+        super::PAUSE_HOOK,
+        cmux_server::cloud_http::network_changed as fn()
+    ));
 }

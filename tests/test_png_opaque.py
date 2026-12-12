@@ -70,7 +70,7 @@ class PngOpaqueTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "shot.png"
             path.write_bytes(data)
-            p = subprocess.run([sys.executable, "-I", str(HELPER), str(path)], capture_output=True, text=True)
+            p = subprocess.run([sys.executable, "-I", str(HELPER), str(path)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             return p, path.read_bytes()
 
     def test_opaque_rgba_becomes_rgb_with_the_same_pixels_under_every_filter(self):

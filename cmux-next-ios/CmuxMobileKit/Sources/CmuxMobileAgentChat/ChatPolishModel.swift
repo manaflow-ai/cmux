@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 // The data the chat polish rows read (cmux#25834, parity with the Mac's
 // AgentChatCopyActionCatalog, Session Info, AgentTranscriptActionCatalog, the
@@ -46,7 +47,8 @@ public struct AgentSessionDetails: Hashable, Sendable {
 
 /// The chat's lasting grant (`_acpmux/permission_groups` `chatAllowance`).
 public struct AgentChatPermissions: Hashable, Sendable {
-    /// An Allow for This Chat is in force (made on the Mac: a phone can't make one).
+    /// An Allow for This Chat is in force (acpmux's grouped permission card gives it; the phone
+    /// answers each ask on its own, Always allow included, and shows no grouped card yet).
     public var allowedForChat: Bool
     /// Permission groups still waiting on an answer.
     public var openGroups: Int
@@ -72,15 +74,44 @@ public struct AgentInspectorEvent: Identifiable, Hashable, Sendable {
     public let update: String?
     /// The record as it came (encoded only when a person reads it).
     public let record: JSONValue
-    /// The record as one compact JSON line, encoded once (filter, export, the byte budget).
-    public let line: String
+    /// The record's size as one compact JSON line, never less than the line's own bytes (the byte
+    /// budget): counted from the value (``JSONValue/jsonLineBytes``), with nothing encoded.
+    public let size: Int
+    private let encoded: Line
+    /// The record as one compact JSON line (filter, export), encoded when first read and kept.
+    /// It was encoded as each record came in, on the main actor: every record of a chat's
+    /// catch-up and every streamed chunk, for an inspector few people open (an iPhone 16 Plus,
+    /// 2026-12-07: a 91 ms stall in this initializer while a chat caught up).
+    public var line: String { encoded.text(record) }
+
+    /// An event's line, encoded once by whoever reads it first. Every box is equal to every
+    /// other: an event is its record, and its line follows from that.
+    private final class Line: Hashable, @unchecked Sendable {
+        private let made: OSAllocatedUnfairLock<String?>
+        init(_ known: String? = nil) { made = OSAllocatedUnfairLock(initialState: known) }
+        func text(_ record: JSONValue) -> String {
+            made.withLock { kept in
+                if let kept { return kept }
+                let line = AgentInspectorEvent.encode(record)
+                kept = line
+                return line
+            }
+        }
+        static func == (_: Line, _: Line) -> Bool { true }
+        func hash(into _: inout Hasher) {}
+    }
+
+    private static func encode(_ record: JSONValue) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(record)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    }
 
     public init(id: Int, record: JSONValue) {
         self.id = id
         self.record = record
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        line = (try? encoder.encode(record)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        size = record.jsonLineBytes
+        encoded = Line()
         seq = Int(record["seq"]?.numberValue ?? 0)
         at = record["at"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) } ?? Date()
         dir = record["dir"]?.stringValue ?? ""
@@ -99,7 +130,8 @@ public struct AgentInspectorEvent: Identifiable, Hashable, Sendable {
         self.method = method
         self.update = update
         self.record = record
-        self.line = line
+        size = line.utf8.count
+        encoded = Line(line)
     }
 
     /// Why a dropped record's body is gone (its detail shows this, as a cut record's shows its cut).
@@ -113,11 +145,8 @@ public struct AgentInspectorEvent: Identifiable, Hashable, Sendable {
         if let method { kept["method"] = .string(method) }
         if let update { kept["sessionUpdate"] = .string(update) }
         let record = JSONValue.object(kept)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let line = (try? encoder.encode(record)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
         return AgentInspectorEvent(id: id, seq: seq, at: at, dir: dir, kind: kind, method: method, update: update,
-                                   record: record, line: line)
+                                   record: record, line: Self.encode(record))
     }
 
     /// Whether this is a dropped record's row (`stub`).
@@ -241,18 +270,18 @@ public final class AgentEventJournal {
 
     public func record(_ record: JSONValue) {
         var event = AgentInspectorEvent(id: next, record: record)
-        if event.line.utf8.count > Self.maxRecordBytes {
-            let size = event.line.utf8.count
+        if event.size > Self.maxRecordBytes {
+            let size = event.size
             var kept: [String: JSONValue] = ["cut": .string("\(size) bytes; only its kind and seq are kept on iPhone")]
             for key in ["seq", "at", "dir", "kind", "sessionId"] { if let value = record[key] { kept[key] = value } }
             event = AgentInspectorEvent(id: next, record: .object(kept))
         }
         storage.append(event)
-        bytes += event.line.utf8.count
+        bytes += event.size
         next += 1
         // The oldest go first, past the row limit or the byte budget (the newest always stays).
         while storage.count - start > 1, storage.count - start > Self.limit || bytes > Self.maxBytes {
-            bytes -= storage[start].line.utf8.count
+            bytes -= storage[start].size
             storage[start] = Self.emptied
             start += 1
             droppedCount += 1
@@ -359,7 +388,7 @@ final class EventInspectorRows {
     var heldStorage: Int { held.count }
     /// The bytes of the records `held` still keeps (tests: at most the journal's). Emptied slots
     /// hold the one shared placeholder (`AgentEventJournal.emptied`), no body of their own.
-    var heldBytes: Int { held.reduce(0) { $0 + ($1.id < 0 ? 0 : $1.line.utf8.count) } }
+    var heldBytes: Int { held.reduce(0) { $0 + ($1.id < 0 ? 0 : $1.size) } }
     /// Slots of `held` that are not the shared placeholder but are before the journal's first
     /// kept record (tests: none; a dropped record's body is let go at once).
     func heldDroppedBodies(_ journal: AgentEventJournal) -> Int {

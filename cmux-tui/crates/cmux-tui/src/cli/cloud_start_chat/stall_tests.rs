@@ -4,7 +4,7 @@ use super::*;
 
 /// A start that stalls in one step says each step as it begins (the last one said is where it stalled, for a caller
 /// that kills it), and its deadline names that step (`details.stopped_at`, the message), never only that time ran
-/// out (Leo: "WE CANNOT AFFORD TO BE UNRELIABLE WHEN STARTING FUCKING WORK").
+/// out (Leo: "We cannot afford to be unreliable when starting work").
 #[test]
 fn a_start_that_stalls_names_the_step_it_stalled_in() {
     // A fresh name, no `--wait`: the explicit `--timeout` bounds it all the same, so past the deadline nothing more runs.

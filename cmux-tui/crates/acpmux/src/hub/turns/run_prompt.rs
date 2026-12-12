@@ -28,37 +28,6 @@ impl Hub {
         result
     }
 
-    pub(super) async fn finish_cloud_execution(
-        cloud_exec: &mut Option<(
-            crate::cloud_rewind::CloudTurnClient,
-            crate::cloud_rewind::TurnScope,
-        )>,
-        session: &Session,
-        turn_id: &str,
-    ) {
-        if let Some((cloud, scope)) = cloud_exec.take() {
-            let session_id = session.id.clone();
-            let turn_id = turn_id.to_owned();
-            tokio::spawn(async move {
-                let mut delay = Duration::from_millis(100);
-                let mut attempts = 0u64;
-                loop {
-                    match cloud.finish_execution(&scope).await {
-                        Ok(_) => break,
-                        Err(error) => {
-                            attempts += 1;
-                            if attempts == 1 || attempts.is_power_of_two() {
-                                tracing::warn!(session = %session_id, turn = %turn_id, attempts, "cloud turn finish pending: {error}");
-                            }
-                            tokio::time::sleep(delay).await;
-                            delay = (delay * 2).min(Duration::from_secs(30));
-                        }
-                    }
-                }
-            });
-        }
-    }
-
     /// A prompt's setup up to its acceptance, bounded (`prompt_admission.rs`): it waits for admission
     /// and holds it a bounded time, and a prompt someone waits on that has no answer by its due
     /// time goes into the queue durably, accepted as queued, its setup dropped. A prompt the

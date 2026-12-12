@@ -7,6 +7,8 @@ use std::io;
 const TEXT_CHARS: usize = 160;
 /// Applies to each summary list, including names, URLs, warnings and tag ids.
 const LIST_ITEMS: usize = 8;
+/// The summary extra's count of a row's `heldMessages` (absent at 0).
+pub(crate) const HELD_COUNT: &str = "heldCount";
 const EXTRA_KEYS: &[&str] = &[
     "name",
     "handle",
@@ -32,6 +34,9 @@ const EXTRA_KEYS: &[&str] = &[
     "usageWarnings",
     "lastMessage",
     "lane",
+    // An ephemeral one-shot (`server/ephemeral.rs`): a lane recomputed from this row still
+    // requires an open (`views::sidebar_requires_open`), and a client can count background work.
+    "ephemeral",
     "turn",
     "tags",
     "effort",
@@ -129,10 +134,6 @@ fn implied_extra(row: &Map<String, Value>, key: &str, value: &Value) -> bool {
     match key {
         "handle" => derived_handle(row, value),
         "icon" => value.get("kind").and_then(Value::as_str) == Some("image"),
-        // Every chat's row carries `autoSession` (#54159), Auto off on almost all; the
-        // off default is what a reader assumes when it is absent, and its ~90 bytes in
-        // both forms push a full row past MAX_SUMMARY_BYTES. Nulls say the same as a missing key.
-        "autoSession" => *value == crate::auto_session::record::AutoRecord::row_of(None),
         _ => false,
     }
 }
@@ -180,6 +181,12 @@ fn selected_extra(row: &Map<String, Value>, state: &str) -> Value {
         for warning in warnings {
             retain(Some(warning), &["text"]);
         }
+    }
+    // How many other sessions' messages its Claude Code holds (`native_messaging.rs`), not the
+    // messages: `acpmux pending` fetches only the rows whose summary counts some, or a permission.
+    if let Some(held) = row.get("heldMessages").and_then(Value::as_array).filter(|h| !h.is_empty())
+    {
+        values.insert(HELD_COUNT.into(), Value::from(held.len()));
     }
     // A retain can leave an object empty (tags that held only unlisted keys).
     values.retain(|_, value| !said_nothing(value));

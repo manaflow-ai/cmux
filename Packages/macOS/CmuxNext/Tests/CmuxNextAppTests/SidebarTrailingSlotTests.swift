@@ -4,7 +4,7 @@ import AppKit
 import Testing
 
 /// Leo 2026-10-29, on the sidebar's right edge (a hovered row's ⋮ ⌄ ✕ over rows with a red ⓘ and blue unread dots): "I SAID
-/// THE SHIT WAS MISALIGNED LAST FUCCKING NIGHT". Every trailing mark sits on one column and every trailing control on one
+/// the stuff was misaligned last night". Every trailing mark sits on one column and every trailing control on one
 /// slot grid: slot 0 is the column (the dot, the status, a hovered row's ✕, a header's chevron), and each slot left of it
 /// steps one `trailingSlotPitch`. A hovered row stepped 22 pt to its chevron and 20 pt to its menu; a row badge floored
 /// its x to whole points, so at a fractional sidebar width its dot sat up to a point left of the ✕ above it. The widths

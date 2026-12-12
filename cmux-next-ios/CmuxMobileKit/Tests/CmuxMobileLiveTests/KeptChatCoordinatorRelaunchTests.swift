@@ -115,10 +115,9 @@ private struct NeverAnsweringDialer: MacLinkDialer {
             if let png = image.pngData() { Attachment.record(png, named: "relaunch-chat-\(name).png") }
             return chat.isLoadingHistory && !chat.hasTurns || chat.awaitsFirstPrompt
         }
-        // The store applies the source's restored batch on its own task; a suite running beside this
-        // one on the main actor can delay that task past the first frame, so the first frame itself
-        // is `KeptChatFirstFrameReadBackTests`'s (run on its own). Here: still no link, the screen
-        // shows the head's turns, not "Loading chat…".
+        // The store applies the source's restored batch in its own init (`openEvents`), so the first
+        // frame draws it; the first frame itself is `KeptChatFirstFrameReadBackTests`'s. Here: still
+        // no link, the screen shows the head's turns, not "Loading chat…".
         await Long.waitUntil { chat.hasTurns }
         let keptSpinner = shot("1-kept-turns-no-link")
         #expect(!keptSpinner, "the kept turns, not \"Loading chat…\"")
@@ -135,7 +134,7 @@ private struct NeverAnsweringDialer: MacLinkDialer {
         let attaches = requests.all.filter { $0.method == "_acpmux/attach" }
         #expect(attaches.count == 1)
         #expect((attaches.first?.params["afterSeq"] as? NSNumber)?.intValue == 600, "the attach reads after the head's newest seq")
-        #expect(attaches.first?.params["maxBytes"] == nil, "a forward read from the kept copy, not a first open")
+        #expect(attaches.first?.params["beforeSeq"] != nil, "a read after the kept copy (tail-first, capped as an open), not a first open")
         Kept.expectInOrderThroughNewest(chat)
         #expect(chat.turns.count == headTurns + 3)
 

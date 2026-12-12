@@ -44,6 +44,14 @@ use super::contract::{Failure, Step, Vmk};
 /// resume lease, so a burst of uploads or file asks rides one session.
 pub(super) const DEFAULT_IDLE: Duration = Duration::from_secs(120);
 
+/// How long a new stream waits on an already-held session before failing fast.
+/// Above [`super::client::RESUME_DEADLINE`] (10 s) so a short resume blip still
+/// rides the existing session, and well below the 180 s dial deadline so a
+/// blackholed machine does not hang every attach for three minutes. Timing out
+/// never retires the held session: existing streams stay open and the session
+/// keeps resuming in the background.
+pub(super) const HELD_OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// The held session and how many connections it carries.
 pub(super) struct Held {
     connection: Arc<ClientConnection>,
@@ -103,6 +111,7 @@ pub(super) type IdentityNow = Arc<dyn Fn() -> Option<Identity> + Send + Sync>;
 pub(super) struct Slot {
     held: Shared,
     idle: Duration,
+    open_timeout: Duration,
     identity: IdentityNow,
 }
 
@@ -149,7 +158,12 @@ pub(super) struct Stream {
 
 impl Slot {
     pub(super) fn new(idle: Duration, identity: IdentityNow) -> Self {
-        Self { held: Arc::new(Mutex::new(None)), idle, identity }
+        Self { held: Arc::new(Mutex::new(None)), idle, open_timeout: HELD_OPEN_TIMEOUT, identity }
+    }
+
+    #[cfg(test)]
+    fn with_open_timeout(idle: Duration, open_timeout: Duration, identity: IdentityNow) -> Self {
+        Self { held: Arc::new(Mutex::new(None)), idle, open_timeout, identity }
     }
 
     fn lease(&self, held: &Arc<Held>) -> Lease {
@@ -190,7 +204,7 @@ impl Slot {
                     let lease = self.lease(&held);
                     drop(guard);
                     let opening = Instant::now();
-                    match on_held(&held, lease, deadline, &self.identity).await {
+                    match on_held(&held, lease, deadline, self.open_timeout, &self.identity).await {
                         Ok(stream) => return Ok(Stream { opened: opening.elapsed(), ..stream }),
                         Err(Some(failure)) => {
                             return Err(Refused {
@@ -265,6 +279,10 @@ impl Slot {
     }
 }
 
+fn held_open_deadline(deadline: Instant, now: Instant, open_timeout: Duration) -> Instant {
+    now.checked_add(open_timeout).map_or(deadline, |bound| deadline.min(bound))
+}
+
 /// A stream on a held session. `Err(None)`: the session is gone or was
 /// retired meanwhile (the caller dials); `Err(Some(_))`: this connection's
 /// failure.
@@ -272,9 +290,11 @@ async fn on_held(
     held: &Arc<Held>,
     lease: Lease,
     deadline: Instant,
+    open_timeout: Duration,
     identity: &IdentityNow,
 ) -> Result<Stream, Option<Failure>> {
-    match tokio::time::timeout_at(deadline, OpenedMuxControl::open(&held.multiplexer)).await {
+    let open_deadline = held_open_deadline(deadline, Instant::now(), open_timeout);
+    match tokio::time::timeout_at(open_deadline, OpenedMuxControl::open(&held.multiplexer)).await {
         // Retired, or another person's credential arrived, while the stream
         // opened: not handed out; the caller dials with the current one.
         Ok(Ok(mux)) if held.retired() || !held.serves(identity().as_ref()) => {
@@ -285,16 +305,17 @@ async fn on_held(
         Ok(Ok(mux)) => {
             Ok(Stream { mux, vmk: held.vmk, lease, dialed: false, opened: Duration::ZERO })
         }
-        // The session is gone (the daemon lost it) or gave up resuming
-        // (`client::resume_window`): it takes no new stream, and the
-        // caller dials a fresh session for this one.
+        // The session is gone (the daemon lost it) or its reader failed for
+        // good: it takes no new stream, and the caller dials a fresh session.
         Ok(Err(_)) => {
             held.retired.store(true, Ordering::Release);
             lease.end().await;
             Err(None)
         }
         // The session is resuming (the relay or the machine is away) and did
-        // not come back before this connection's deadline.
+        // not answer within `open_timeout` (or this connection's deadline).
+        // Fail fast without retiring the held session so existing streams stay
+        // open and the session keeps resuming in the background.
         Err(_) => {
             lease.end().await;
             Err(Some(Failure::deadline(Step::Relay)))
@@ -330,5 +351,127 @@ impl Lease {
             drop(guard);
             held.close().await;
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn held_open_timeout_exceeds_resume_deadline() {
+        assert!(HELD_OPEN_TIMEOUT > super::super::client::RESUME_DEADLINE);
+    }
+
+    #[test]
+    fn held_open_deadline_caps_long_dial_deadline_at_open_timeout() {
+        let now = Instant::now();
+        let long_deadline = now + Duration::from_secs(180);
+        assert_eq!(
+            held_open_deadline(long_deadline, now, HELD_OPEN_TIMEOUT),
+            now + HELD_OPEN_TIMEOUT
+        );
+    }
+
+    #[test]
+    fn held_open_deadline_preserves_shorter_caller_deadline() {
+        let now = Instant::now();
+        let short_deadline = now + Duration::from_secs(3);
+        assert_eq!(held_open_deadline(short_deadline, now, HELD_OPEN_TIMEOUT), short_deadline);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn on_held_fails_fast_at_open_timeout_without_retiring_the_held_session() {
+        use std::collections::BTreeMap;
+
+        use cmux_remote::connection::{ClientConnectionConfig, ReconnectPolicy};
+        use cmux_remote::crypto::{ClientAuthMode, StaticIdentity};
+        use cmux_remote::daemon::{RemoteDaemon, serve_unix};
+        use cmux_remote::identity::AuthDatabase;
+        use cmux_remote::provider::{ConnectRequest, TransportProvider, UnixProvider};
+        use cmux_remote::service::EndpointRole;
+        use cmux_remote::session::SessionLimits;
+        use cmux_remote_protocol::{LanePolicy, SessionId};
+        use url::Url;
+
+        let dir = tempfile::tempdir().unwrap();
+        let auth = AuthDatabase::load_or_create(dir.path(), "held-open-timeout", false).unwrap();
+        let expected = auth.identity().public_key();
+        let (daemon, mut accepted) = RemoteDaemon::new(auth, SessionLimits::default());
+        // Answer heartbeats so the session stays alive, but never answer MuxControl opens
+        // (matching a silent/blackholed relay link).
+        tokio::spawn(async move {
+            while let Some(conn) = accepted.recv().await {
+                tokio::spawn(async move { while let Ok(Some(_)) = conn.receive().await {} });
+            }
+        });
+        let sock = dir.path().join("daemon.sock");
+        let server = serve_unix(daemon, &sock, 65_535).await.unwrap();
+        let group = UnixProvider::new(65_535)
+            .connect(ConnectRequest {
+                endpoint: Url::from_file_path(&sock).unwrap(),
+                session: SessionId([9; 16]),
+                lane_policy: LanePolicy::Single,
+                routing: BTreeMap::new(),
+            })
+            .await
+            .unwrap();
+        let connection = ClientConnection::connect(
+            group,
+            ClientConnectionConfig {
+                identity: StaticIdentity::generate().unwrap(),
+                expected_daemon: Some(expected),
+                auth: ClientAuthMode::Carrier,
+                device_name: "held-open-timeout".into(),
+                session: SessionId([9; 16]),
+                lane_policy: LanePolicy::Single,
+                limits: SessionLimits::default(),
+                reconnect: ReconnectPolicy::default(),
+            },
+        )
+        .await
+        .unwrap();
+        let multiplexer = ServiceMultiplexer::new(connection.clone(), EndpointRole::Client);
+
+        let identity: IdentityNow = Arc::new(|| Some("user-a".to_owned()));
+        let slot = Slot::with_open_timeout(DEFAULT_IDLE, HELD_OPEN_TIMEOUT, identity);
+        let held = Arc::new(Held {
+            connection,
+            multiplexer,
+            vmk: None,
+            streams: AtomicUsize::new(0),
+            epoch: AtomicU64::new(0),
+            retired: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
+            identity: Some("user-a".to_owned()),
+        });
+        *slot.held.lock().await = Some(held.clone());
+
+        let deadline = Instant::now() + Duration::from_secs(180);
+        let err = match slot
+            .stream(deadline, || async {
+                panic!("a timed-out held stream open must not retire or re-dial the session")
+            })
+            .await
+        {
+            Ok(_) => panic!("silent held session unexpectedly opened a stream"),
+            Err(err) => err,
+        };
+
+        assert!(!err.dialed);
+        assert_eq!(err.failure.step, Step::Relay);
+        assert!(err.opened >= HELD_OPEN_TIMEOUT, "opened too early: {:?}", err.opened);
+        assert!(
+            err.opened < Duration::from_secs(30),
+            "hung near the 180 s dial deadline instead of failing fast: {:?}",
+            err.opened
+        );
+        assert!(!held.retired(), "timing out must not retire the held session");
+        assert!(held.alive(), "held session must stay alive to keep resuming");
+        assert_eq!(held.streams.load(Ordering::Acquire), 0, "lease was not released");
+
+        slot.close().await;
+        server.shutdown().await.unwrap();
     }
 }

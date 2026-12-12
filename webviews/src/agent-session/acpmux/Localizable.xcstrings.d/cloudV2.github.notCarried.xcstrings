@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudV2.github.notCarried" : {
+      "comment" : "Composer, Add project, GitHub repository with Cloud v2: the setting Use my GitHub login (Settings, Cloud) is off",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "محادثات Cloud مضبوطة على عدم استخدام تسجيل دخول GitHub لهذا الـ Mac. فعّل «استخدام تسجيل دخولي إلى GitHub» في الإعدادات، ثم افتح هذا مرة أخرى."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cloud razgovori su podešeni da ne koriste GitHub prijavu ovog Maca. Uključite „Koristi moju GitHub prijavu” u Postavkama, pa ovo otvorite ponovo."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cloud-chats er indstillet til ikke at bruge denne Macs GitHub-login. Slå Brug mit GitHub-login til i Indstillinger, og åbn så dette igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cloud-Chats sind so eingestellt, dass sie die GitHub-Anmeldung dieses Mac nicht verwenden. Aktiviere in den Einstellungen „Meine GitHub-Anmeldung verwenden“ und öffne dies dann erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud chats are set not to use this Mac's GitHub login. Turn on Use my GitHub login in Settings, then open this again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Los chats de Cloud están configurados para no usar el inicio de sesión de GitHub de este Mac. Activa Usar mi inicio de sesión de GitHub en Ajustes y vuelve a abrir esto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Les chats Cloud sont réglés pour ne pas utiliser la connexion GitHub de ce Mac. Activez Utiliser ma connexion GitHub dans les Réglages, puis rouvrez ceci."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Le chat Cloud sono impostate per non usare l'accesso GitHub di questo Mac. Attiva Usa il mio accesso GitHub nelle Impostazioni, poi riapri questo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cloud チャットはこの Mac の GitHub ログインを使わない設定になっています。設定で「自分の GitHub ログインを使用」をオンにしてから、もう一度開いてください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ការជជែក Cloud ត្រូវបានកំណត់មិនឱ្យប្រើការចូល GitHub របស់ Mac នេះទេ។ បើក «ប្រើការចូល GitHub របស់ខ្ញុំ» ក្នុងការកំណត់ រួចបើកវាម្តងទៀត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cloud 채팅이 이 Mac의 GitHub 로그인을 사용하지 않도록 설정되어 있습니다. 설정에서 '내 GitHub 로그인 사용'을 켠 다음 다시 여세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cloud-chatter er satt til ikke å bruke denne Macens GitHub-innlogging. Slå på Bruk min GitHub-innlogging i Innstillinger, og åpne dette igjen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Czaty Cloud są ustawione tak, aby nie używać logowania GitHub tego Maca. Włącz „Używaj mojego logowania GitHub” w Ustawieniach, a potem otwórz to ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Os chats do Cloud estão configurados para não usar o login do GitHub deste Mac. Ative Usar meu login do GitHub nos Ajustes e abra isto de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Чаты Cloud настроены не использовать вход GitHub этого Mac. Включите «Использовать мой вход GitHub» в Настройках, затем откройте это снова."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "แชต Cloud ถูกตั้งค่าไม่ให้ใช้การเข้าสู่ระบบ GitHub ของ Mac เครื่องนี้ เปิด “ใช้การเข้าสู่ระบบ GitHub ของฉัน” ในการตั้งค่า แล้วเปิดส่วนนี้อีกครั้ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cloud sohbetleri bu Mac'in GitHub oturumunu kullanmayacak şekilde ayarlı. Ayarlar'da GitHub oturumumu kullan seçeneğini açın, sonra bunu yeniden açın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Чати Cloud налаштовано не використовувати вхід GitHub цього Mac. Увімкніть «Використовувати мій вхід GitHub» у Налаштуваннях, потім відкрийте це знову."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Các cuộc trò chuyện Cloud được đặt không dùng đăng nhập GitHub của máy Mac này. Bật Dùng đăng nhập GitHub của tôi trong Cài đặt, rồi mở lại mục này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cloud 聊天已设置为不使用这台 Mac 的 GitHub 登录。请在设置中打开“使用我的 GitHub 登录”，然后重新打开此处。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cloud 聊天已設定為不使用這台 Mac 的 GitHub 登入。請在設定中打開「使用我的 GitHub 登入」，然後重新打開此處。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

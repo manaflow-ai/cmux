@@ -9,14 +9,18 @@
 // on screen, the read is over only once acpmux's attach answered (`chatAttached`): an empty chat is
 // then really empty. A peer copy whose machine does not answer has no attach coming, so it never
 // spins for one.
+//
+// A subagent's view (`child`) loads while the pane reads its own records with none of its rows on
+// screen (subagents/subagentOwnLog.ts): the same mark in the view's middle, not a blank pane.
 import type { AcpmuxSnapshot } from "../model";
 
 export function transcriptLoading(
   snapshot: Pick<AcpmuxSnapshot, "sessionId" | "chatRead" | "chatAttached" | "peerCopy">,
   rowCount: number,
-  childRows: boolean,
+  child: { reading: boolean } | undefined,
 ): boolean {
-  if (childRows || snapshot.sessionId === undefined) return false;
+  if (child) return child.reading && rowCount === 0;
+  if (snapshot.sessionId === undefined) return false;
   if (snapshot.chatRead !== true) return true;
   return rowCount === 0 && snapshot.chatAttached !== true && snapshot.peerCopy?.offline !== true;
 }

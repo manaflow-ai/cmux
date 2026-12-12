@@ -110,7 +110,7 @@ pub(crate) fn verdict_stdin() -> anyhow::Result<()> {
         anyhow::bail!("machine verdict: stdin is over {} MiB", MAX_VERDICT_INPUT >> 20);
     }
     let out = verdicts_for(&text, crate::store::now_ms())?;
-    crate::cli::output::print_json(&out);
+    crate::output::print_json(&out);
     Ok(())
 }
 

@@ -23,7 +23,9 @@ Rules (grep level, by name; the scope tracking and masking are check-main-actor-
    bridge request. Send only the keys the rule reads.
 
 A name declared AMBIGUOUS_AT times or more, or one the standard library also declares (NOT_FOLLOWED), is not followed, so a common name does not
-spread reach to every caller; such a call is missed, not flagged.
+spread reach to every caller; such a call is missed, not flagged. Nor is an unqualified call to a parameter of the
+declaration that makes it, or of one it nests in (a closure argument such as `limits: (Int) -> Bool`), followed or
+flagged: it calls what the caller passed.
 
 A reviewed exception carries `// bridge-ok: <reason>` on the line or in the comment block directly above.
 The check is a ratchet like check-main-actor-work.py: scripts/cmux-next/bridge-on-main-baseline.json holds the
@@ -132,9 +134,12 @@ ROW_CLOSURE = re.compile(r"\b(chiefAvatar|rowSource|row|rows|cell|avatar)\s*:\s*
 BODY_VAR = re.compile(r"(?<![\w.])var\s+body\s*:\s*some\s+View\b")
 FOR_EACH = re.compile(r"\bForEach\s*\(")
 # A view's event handlers: they run once per tap, key or submit, not per frame or row, so a bridge call in one
-# inside `body` or `ForEach` is not counted (`Button(...) { ... }`, `.onTapGesture(count: 2) { ... }`, `action: { ... }`).
+# inside row, frame or body code is not counted (`Button(...) { ... }`, `.onTapGesture(count: 2) { ... }`,
+# `action: { ... }`, and an AppKit view's handler property `row.onPress = { ... }`, which a row builder sets once and
+# the view calls per press).
 ACTION_CALL = re.compile(r"(?<![\w.])Button\b|\.(onTapGesture|onLongPressGesture|onSubmit|onKeyPress|onDelete|onMove|onCommand)\b"
-                         r"|\b(action|primaryAction)\s*:\s*(?=\{)")
+                         r"|\b(action|primaryAction)\s*:\s*(?=\{)"
+                         r"|\.on(Press|Click|Tap|Activate)\s*=\s*(?=\{)")
 FILE_ROOT = re.compile(r"\bfileRoot\b(?!\s*[?!]?\s*(\[|\.value\b|\.objectValue\b))")
 AMBIGUOUS_AT = 3
 NOT_FOLLOWED = {"body", "init", "call", "callData", "description", "id", "value", "hash", "encode", "decode", "map", "flatMap",
@@ -179,7 +184,8 @@ def _params(signature: str) -> list:
         c = signature[k]
         if c in "([<":
             depth += 1
-        elif c in ")]>":
+        # A closure type's `->` closes nothing: counted, it cut the list at the first closure parameter.
+        elif c in ")]>" and not (c == ">" and signature[k - 1] == "-"):
             depth -= 1
             if depth == 0 and c == ")":
                 parts = [signature[segment:k]]
@@ -331,13 +337,33 @@ def _unqualified(masked: str, offset: int) -> bool:
     return k < 0 or masked[k] != "."
 
 
+def param_spans(s: Source) -> dict[str, list[tuple[int, int]]]:
+    """{local parameter name: [(open, end) of the body of each declaration in S that takes a parameter so named]}."""
+    spans: dict[str, list[tuple[int, int]]] = {}
+    for d in s.decls:
+        for _, local_name, _ in d.params:
+            spans.setdefault(local_name, []).append((d.open, d.end))
+    return spans
+
+
+def param_call(s: Source, spans: dict[str, list[tuple[int, int]]], offset: int, name: str) -> bool:
+    """Whether the call to NAME at OFFSET in S calls a parameter: unqualified, inside the body of a declaration (or
+    of one it nests in) that takes a parameter of that local name. Swift resolves it to the closure the caller
+    passed, never to a declaration elsewhere of that name: SidebarLayout.foldingDone's `limits` closure is not
+    ChiefAvatarUploads.limits (a Rust call), which once made every sidebar layout a bridge caller."""
+    return (name in spans and s.masked[offset] != "." and _unqualified(s.masked, offset)
+            and any(a < offset < b for a, b in spans[name]))
+
+
 def _local_clean(s: Source, toks: dict[str, tuple], via: dict[str, str]) -> set[str]:
     """Names S declares whose every declaration in S makes no bridge call and calls nothing in VIA: an unqualified
-    call to one in S is that local declaration (HostsSidebar's pure `holdsConnect`, not CloudMachineRules')."""
+    call to one in S is that local declaration (a local pure `holdsConnect`, not CloudMachineRules')."""
     out: dict[str, bool] = {}
+    spans = param_spans(s)
     for d in s.decls:
         clean = not SEED.search(s.masked, d.open, d.end) and not any(
-            n in via and n != d.name for _, n in _slice(toks[s.path], d.open, d.end))
+            n in via and n != d.name and not param_call(s, spans, o, n)
+            for o, n in _slice(toks[s.path], d.open, d.end))
         out[d.name] = out.get(d.name, True) and clean
     return {n for n, clean in out.items() if clean}
 
@@ -364,12 +390,14 @@ def _reach(sources: list[Source], toks: dict[str, tuple], local: dict[str, set[s
     via: dict[str, str] = {}
     callers: dict[str, set[str]] = {}
     for s in sources:
+        spans = param_spans(s)
         for d in s.decls:
             if not followed(d.name):
                 continue
             for o, n in _slice(toks[s.path], d.open, d.end):
-                if not local_call(s, o, n, local):
-                    callers.setdefault(n, set()).add(d.name)
+                if local_call(s, o, n, local) or param_call(s, spans, o, n):
+                    continue
+                callers.setdefault(n, set()).add(d.name)
         for m in SEED.finditer(s.masked):
             d = _innermost(s.decls, m.start())
             if d is not None and followed(d.name) and d.name not in via:
@@ -437,12 +465,14 @@ def row_hits(sources: list[Source], via: dict[str, str], toks: dict[str, tuple])
         seen_lines: set[int] = set()
         actions = _action_spans(s)
         local = {s.path: _local_clean(s, toks, via)}
+        spans = param_spans(s)
         for start, end, region in _row_regions(s):
             found = [(m.start(), SEED_NAME) for m in SEED.finditer(s.masked, start, end)]
             found += [(o, chain(n, via)) for o, n in _slice(toks[s.path], start, end)
-                      if n in via and not (n in local.get(s.path, ()) and _unqualified(s.masked, o))]
+                      if n in via and not (n in local.get(s.path, ()) and _unqualified(s.masked, o))
+                      and not param_call(s, spans, o, n)]
             for offset, what in sorted(found):
-                if region in ("var body", "ForEach") and any(a < offset < b for a, b in actions):
+                if any(a < offset < b for a, b in actions):
                     continue
                 line = _line_of(s.masked, offset)
                 if line in seen_lines or allowed(s.lines, line - 1):

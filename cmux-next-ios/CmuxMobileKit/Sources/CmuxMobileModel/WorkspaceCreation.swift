@@ -34,14 +34,20 @@ public struct NewWorkspaceRequest: Hashable, Sendable {
     public var placement: NewWorkspacePlacement?
     /// New Task: the first message the agent gets, and the model it runs (an `.agent` start only).
     public var task: AgentTask?
+    /// This creation's own key, a lowercase UUID: the new workspace's key on the Mac and the
+    /// name of its create, so every send of it (a resend over a link that came back, Retry)
+    /// is answered with the one workspace the first that arrived made, never a second.
+    public var creationKey: String
 
     public init(macID: String, directory: String? = nil, start: NewWorkspaceStart = .terminal,
-                placement: NewWorkspacePlacement? = nil, task: AgentTask? = nil) {
+                placement: NewWorkspacePlacement? = nil, task: AgentTask? = nil,
+                creationKey: String = UUID().uuidString.lowercased()) {
         self.macID = macID
         self.directory = directory
         self.start = start
         self.placement = placement
         self.task = task
+        self.creationKey = creationKey
     }
 }
 
@@ -96,14 +102,18 @@ public struct WorkspaceCreationOptions: Hashable, Sendable {
     public var cloneFromGit: Bool
     /// A plain tap reuses the last directory used here (else the Mac's default folder).
     public var tapUsesLastDirectory: Bool
+    /// An agent chat may start in any folder of the Mac (the Mac's daemon judges it at the first
+    /// send), not only in one of its workspace folders: Browse Folders… offers New Agent Chat.
+    public var agentsInAnyFolder: Bool
 
     public init(directories: Bool = false, agents: [String] = [], browser: Bool = false, cloneFromGit: Bool = false,
-                tapUsesLastDirectory: Bool = true) {
+                tapUsesLastDirectory: Bool = true, agentsInAnyFolder: Bool = false) {
         self.directories = directories
         self.agents = agents
         self.browser = browser
         self.cloneFromGit = cloneFromGit
         self.tapUsesLastDirectory = tapUsesLastDirectory
+        self.agentsInAnyFolder = agentsInAnyFolder
     }
 
     /// Only the default (a terminal in the Mac's home).
@@ -119,12 +129,123 @@ public struct WorkspaceCreationError: Error, Hashable, Sendable, LocalizedError 
     /// New Task in a terminal: the agent's command may already run on the Mac (it was typed,
     /// or its reply was lost), so the task is never handed back to be started again.
     public var mayHaveStarted: Bool
-    public init(_ message: String, isForPerson: Bool = false, mayHaveStarted: Bool = false) {
+    /// What kind of failure the phone knows this is, when it says it in its own words
+    /// (``WorkspaceCreationNotice``); nil for the Mac's own refusal.
+    public var kind: Kind?
+    /// Trying the same creation again can't make a second workspace: it is keyed (the Mac
+    /// answers a repeat with the workspace the first one made), or nothing reached the Mac.
+    public var retrySafe: Bool
+    /// The Mac refused the chat's start for its folder's trust: the question the person can answer
+    /// here (``WorkspaceCreator/askingTrust(_:)``), as the Mac's pane asks it.
+    public var trustAsk: FolderTrustAsk?
+
+    public enum Kind: String, Hashable, Sendable {
+        /// The link to the Mac dropped, or its answer never came, and didn't come back in time.
+        case lostConnection
+        /// No link to the Mac when the creation started, and none came in time.
+        case notConnected
+        /// The Mac was busy (its workspace list was locked, or this iPhone's requests were queued).
+        case macBusy
+    }
+
+    public init(_ message: String, isForPerson: Bool = false, mayHaveStarted: Bool = false,
+                kind: Kind? = nil, retrySafe: Bool = false, trustAsk: FolderTrustAsk? = nil) {
         self.message = message
         self.isForPerson = isForPerson
         self.mayHaveStarted = mayHaveStarted
+        self.kind = kind
+        self.retrySafe = retrySafe
+        self.trustAsk = trustAsk
     }
     public var errorDescription: String? { message }
+}
+
+/// What the person reads when a new workspace fails, and whether Retry is offered: one pure
+/// mapping from the failure, so the toast, its tests and the logs agree (ShellModel shows it).
+public struct WorkspaceCreationNotice: Hashable, Sendable {
+    /// The first line: what didn't happen, on which Mac.
+    public var title: String
+    /// The second line: why, in plain words, or what to do; nil when the title says it all.
+    public var detail: String?
+    /// Retry is offered: trying again can work and can't make a second workspace.
+    public var offersRetry: Bool
+
+    public init(title: String, detail: String? = nil, offersRetry: Bool = false) {
+        self.title = title
+        self.detail = detail
+        self.offersRetry = offersRetry
+    }
+
+    /// The Mac's own words that mean it was busy (the daemon's registry lock, hostd's queue).
+    static let busyMarkers = ["database is locked", "database is busy", "too many pending"]
+
+    /// The notice for a failed new workspace on `mac` (its name). `error` is what the creation
+    /// threw, `message` the person's words for it (``UserFacingError``), `taskPlace` where a
+    /// refused New Task went.
+    public static func make(mac: String, message: String, error: WorkspaceCreationError?,
+                            taskPlace: WorkspaceCreator.RefusedTaskPlace?) -> WorkspaceCreationNotice {
+        switch taskPlace {
+        case .composer:
+            return WorkspaceCreationNotice(title: String(localized: "mobile.workspaceCreation.task.composer",
+                defaultValue: "Couldn't start the task on \(mac). It's back in New Task.", bundle: .module))
+        case .drafts:
+            return WorkspaceCreationNotice(title: String(localized: "mobile.workspaceCreation.task.drafts",
+                defaultValue: "Couldn't start the task on \(mac). It's saved in Drafts.", bundle: .module))
+        case .mayHaveStarted:
+            return WorkspaceCreationNotice(title: String(localized: "mobile.workspaceCreation.task.mayHaveStarted",
+                defaultValue: "The task may have started on \(mac). Check its workspaces before starting it again.", bundle: .module))
+        case nil: break
+        }
+        let title = failedTitle(mac: mac)
+        let retrySafe = error?.retrySafe == true
+        let lowered = message.lowercased()
+        let kind = error?.kind ?? (busyMarkers.contains { lowered.contains($0) } ? .macBusy : nil)
+        switch kind {
+        case .lostConnection:
+            return WorkspaceCreationNotice(title: title, detail: String(localized: "mobile.workspaceCreation.lostConnection",
+                defaultValue: "The connection to \(mac) dropped before it answered.", bundle: .module), offersRetry: retrySafe)
+        case .notConnected:
+            return WorkspaceCreationNotice(title: title, detail: String(localized: "mobile.workspaceCreation.notConnected",
+                defaultValue: "This iPhone isn't connected to \(mac) right now.", bundle: .module), offersRetry: retrySafe)
+        case .macBusy:
+            return WorkspaceCreationNotice(title: title, detail: String(localized: "mobile.workspaceCreation.macBusy",
+                defaultValue: "\(mac) was busy and didn't make it.", bundle: .module), offersRetry: retrySafe)
+        case nil:
+            break
+        }
+        // The Mac's own words: written for the person, said as is; else said only when they read
+        // as a sentence (never a code or a dump).
+        let said = String(localized: "mobile.workspaceCreation.macSaid", defaultValue: "\(mac) said: \(message)", bundle: .module)
+        let reason = error?.isForPerson == true ? message : (UserFacingError.isProse(message) ? said : nil)
+        return WorkspaceCreationNotice(title: title, detail: reason, offersRetry: false)
+    }
+
+    /// The first line of every failed new workspace on `mac` (its name).
+    public static func failedTitle(mac: String) -> String {
+        String(localized: "mobile.workspaceCreation.failed", defaultValue: "Couldn't create a workspace on \(mac)", bundle: .module)
+    }
+
+    /// Retry tapped, but the creation it would send again is gone (the Mac isn't linked now).
+    public static var retryUnavailable: String {
+        String(localized: "mobile.workspaceCreation.retryUnavailable",
+               defaultValue: "Couldn't retry: the Mac isn't connected", bundle: .module)
+    }
+}
+
+/// Why a new tab can't be made on a Mac right now: only what the phone physically can't do (no
+/// link, the workspace not listed yet), never a phone-only rule. The strip's (+) stays shown and
+/// a tap says this instead of making a tab.
+public enum NewTabBlock: Hashable, Sendable {
+    /// No link to the Mac and nothing dialing it.
+    case notConnected
+    /// The link is down and being redialed.
+    case reconnecting
+    /// The Mac's presence says it is offline.
+    case offline
+    /// The link is up but the Mac's list for this workspace isn't served yet.
+    case loading
+    /// The account's session was revoked; nothing redials until sign-in.
+    case signedOut
 }
 
 /// A tab the phone can open in a workspace on its Mac.
@@ -332,7 +453,10 @@ public protocol WorkspaceCreationBackend: AnyObject {
     /// Tab kinds the phone shows but can't open on `macID` now, each with why (an
     /// older Mac without browser streaming, agents not connected yet).
     func unavailableTabKinds(on macID: String) -> [(kind: NewTabKind, reason: String)]
-    /// The Mac's agents and models for a new agent chat, with what a phone can't start.
+    /// Why no new tab can be made on `macID` now (nil: it can). Asked when (+) is tapped with
+    /// no kind to offer; a link left idle is redialed by the asking.
+    func newTabBlock(on macID: String) -> NewTabBlock?
+    /// The Mac's agents and models for a new agent chat, with what the Mac can't run now.
     func agentCatalog(on macID: String) async throws -> AgentCatalog
     /// Opens a tab on the Mac and returns it once the Mac lists it.
     func createTab(_ kind: NewTabKind, in workspace: Workspace) async throws -> WorkspaceTab
@@ -440,6 +564,7 @@ extension WorkspaceCreationBackend {
     }
     public func tabKinds(on macID: String) -> [NewTabKind] { [] }
     public func unavailableTabKinds(on macID: String) -> [(kind: NewTabKind, reason: String)] { [] }
+    public func newTabBlock(on macID: String) -> NewTabBlock? { canManage(on: macID) ? nil : .notConnected }
     public func agentCatalog(on macID: String) async throws -> AgentCatalog {
         throw WorkspaceCreationError("Not connected to this Mac")
     }
@@ -532,9 +657,10 @@ public struct RecentDirectories: @unchecked Sendable {
         defaults.stringArray(forKey: key(macID)) ?? []
     }
 
-    /// Puts `directory` first (Rust's `workspace_recents_noted`).
     public func note(_ directory: String, macID: String) {
-        defaults.set(WorkspaceCreationRules.noted(directory, in: load(macID: macID)), forKey: key(macID))
+        var list = load(macID: macID).filter { $0 != directory }
+        list.insert(directory, at: 0)
+        defaults.set(Array(list.prefix(Self.limit)), forKey: key(macID))
     }
 }
 
@@ -557,11 +683,18 @@ public final class WorkspaceCreator {
     /// Bumped when a group with no workspace is made or deleted from here: the list reads it, since
     /// such a change leaves the workspaces as they were (an empty group shows as its own header).
     public internal(set) var groupsRevision = 0
-    public var backend: any WorkspaceCreationBackend
+    public var backend: any WorkspaceCreationBackend {
+        didSet { folders.backend = backend as? any MacFolderBackend }
+    }
+    /// Browse Folders…: the first-use ask and the browser of a Mac's folders (MacFolderBrowsing.swift).
+    public let folders: MacFolderBrowsing
     /// The Mac the next workspace goes to, when it can take one.
     public private(set) var preferredMacID: String?
     /// A creation the Mac refused: the removed placeholder and the reason.
     @ObservationIgnored public var onFailure: (@MainActor (Workspace, String) -> Void)?
+    /// Asks the person the Mac's folder trust question for a start it refused (``FolderTrustAsk``).
+    /// nil: the refusal shows as it comes (``askingTrust(_:)``).
+    @ObservationIgnored public var askTrust: (@MainActor (FolderTrustAsk) async -> FolderTrustAnswer)?
     /// New Task's workspace stands, but its task didn't reach the chat: the workspace, the
     /// task (the shell puts it in that chat's composer) and why.
     @ObservationIgnored public var onTaskNotDelivered: (@MainActor (Workspace, AgentTask, TaskDeliveryFailure) -> Void)?
@@ -575,6 +708,8 @@ public final class WorkspaceCreator {
     /// A group change with no workspace to name (New Workspace Group, an empty group's Delete
     /// Group) the Mac refused: its Mac, what failed and the reason.
     @ObservationIgnored public var onGroupFailure: (@MainActor (String, String, String) -> Void)?
+    /// New Workspace was tapped while no Mac can take one: why, in the person's words (the app's toast).
+    @ObservationIgnored public var onNewWorkspaceUnavailable: (@MainActor (String) -> Void)?
     @ObservationIgnored let store: AppStore
     @ObservationIgnored private let recents: RecentDirectories
     /// A Mac's workspace folders by activity, kept until the workspaces change
@@ -583,10 +718,25 @@ public final class WorkspaceCreator {
 
     /// The Mac's distinct workspace folders, most recent activity first (at
     /// most `limit`): one pass over the workspaces, then a sort of the folders.
+    /// A list of this many workspaces reads its recent folders at most once every `seenInterval`
+    /// seconds (`seenDirectories`).
+    static let seenPacedRows = 1_000
+    static let seenInterval: TimeInterval = 1
+    @ObservationIgnored private var seenReadAt: TimeInterval = 0
+
     private func seenDirectories(on macID: String, limit: Int) -> [String] {
         let workspaces = store.workspaces
         let (revision, pending) = (store.workspacesRevision, store.pendingWorkspaceIDs)
-        if let cache = seenCache, cache.macID == macID, cache.revision == revision, cache.pending == pending { return cache.directories }
+        if let cache = seenCache, cache.macID == macID, cache.pending == pending {
+            if cache.revision == revision { return cache.directories }
+            // A long list on a busy Mac changes every frame (a title, an agent's state), and each
+            // change read every row again for a menu's few folders. They are read at most once
+            // an interval there; a short list is read on every change, as before.
+            if workspaces.count >= Self.seenPacedRows, ProcessInfo.processInfo.systemUptime - seenReadAt < Self.seenInterval {
+                return cache.directories
+            }
+        }
+        seenReadAt = ProcessInfo.processInfo.systemUptime
         var newest: [String: Date] = [:]
         for ws in workspaces where ws.macID == macID && !ws.directory.isEmpty && !pending.contains(ws.id) {
             if let known = newest[ws.directory], known >= ws.lastActivityAt { continue }
@@ -605,17 +755,21 @@ public final class WorkspaceCreator {
     @ObservationIgnored var taskOrigins: [String: TaskDraft] = [:]
     /// Why the Mac refused the task whose draft came back; New Task shows it until the next Start.
     public var taskRefusal: String?
-    /// The Cloud machines New Task can run on (``refreshCloudTaskTargets()``), beside the Macs.
-    public var cloudTaskTargets: [CloudTaskTarget] = []
-    /// Reads the Cloud machines the connected Macs list; nil when the read failed. Nil: no Cloud.
-    @ObservationIgnored public var loadCloudTaskTargets: (@MainActor () async -> [CloudTaskTarget]?)?
-    /// Where ``loadCloudTaskTargets`` reads from now (the live link and its focused Mac). Read in
-    /// a view body it is observed, so New Task reads the machines again when it changes.
-    @ObservationIgnored public var cloudTaskTargetsSource: (@MainActor () -> String?)?
-    /// Opens a started Cloud task: its machine and the first message.
-    @ObservationIgnored public var openCloudTask: (@MainActor (CloudTaskTarget, String) -> Void)?
     /// Placeholders of refused tasks and where their task went (the failure toast says so).
     @ObservationIgnored var refusedTasks: [String: RefusedTaskPlace] = [:]
+    /// The folder trust questions being asked, by Mac and folder (FolderTrustAsk.swift): every
+    /// start refused for the same folder waits on the one answer.
+    @ObservationIgnored var openTrustAsks: [String: [CheckedContinuation<FolderTrustAnswer, Never>]] = [:]
+    /// New Task drafts kept on the drafts list while their start waits on a trust answer, by
+    /// placeholder id (FolderTrustAsk.swift).
+    @ObservationIgnored var trustParked: [String: TaskDraft] = [:]
+    /// Parked drafts a refusal of one of their agents gave back meanwhile: the list or the
+    /// composer keeps them, so they stay when the last agent's wait ends.
+    @ObservationIgnored var trustKept: Set<UUID> = []
+    /// Each failed creation, by placeholder id, until it is retried: what was asked, the
+    /// placeholder it showed as, and what failed (``failureNotice(_:macName:)``, ``retry(_:)``).
+    @ObservationIgnored var failures: [String: (request: NewWorkspaceRequest, placeholder: Workspace,
+                                                 error: WorkspaceCreationError?, message: String)] = [:]
     /// The saved New Task drafts (the drafts list).
     public let taskDrafts: TaskDraftStore
     /// The task (without its agents) whose draft the composer was given back, while it holds it.
@@ -630,6 +784,7 @@ public final class WorkspaceCreator {
         self.taskDrafts = taskDrafts
         self.store = store
         self.backend = backend
+        folders = MacFolderBrowsing(access: .shared, backend: backend as? any MacFolderBackend)
         self.defaults = defaults
         recents = RecentDirectories(defaults: defaults)
         preferredMacID = defaults.string(forKey: Self.preferredMacKey)
@@ -639,6 +794,8 @@ public final class WorkspaceCreator {
             for key in [Self.taskSetupKey, Self.taskLaunchKey, Self.agentSettingsKey] { defaults.removeObject(forKey: key) }
         }
         #endif
+        // Settings > Folders on Macs takes grants back from the account's Macs.
+        folders.knownMacs = { [weak store] in store?.teams.flatMap(\.macs).map(\.id) ?? [] }
         // New Task starts as it was last left: its agents, Mac, folder and Chat or Terminal (a
         // terminal until a chat is chosen); each agent's settings are kept per agent.
         restoreTaskSetup()
@@ -670,40 +827,58 @@ public final class WorkspaceCreator {
     /// phone, then the Mac's workspaces by activity. Empty when the backend
     /// cannot choose a directory.
     public func recentDirectories(on macID: String) -> [String] {
-        let options = options(on: macID)
-        guard options.directories else { return [] }
+        guard options(on: macID).directories else { return [] }
         let used = recents.load(macID: macID)
         let seen = seenDirectories(on: macID, limit: RecentDirectories.limit + used.count)
-        return WorkspaceCreationRules.recentDirectories(options, used: used, seen: seen)
+        var result: [String] = []
+        for directory in used + seen where !result.contains(directory) {
+            result.append(directory)
+        }
+        return Array(result.prefix(RecentDirectories.limit))
     }
 
     /// What a plain tap on New Workspace makes on a Mac (Aziz, 2026-11-17: an agent chat,
     /// not a terminal): a chat with the Mac's default agent (`""`, else the first agent it
     /// offers) in its most recent project folder that is open on the Mac now, the same start
-    /// as New Agent Chat › that folder. A terminal at the default folder when the Mac can't
-    /// start an agent from a phone now, or has no such folder (a chat never starts in the
-    /// home folder, and the Mac refuses a folder it has no workspace in).
-    /// The rules are Rust's `workspace_tap_start`; this reads the folders it chooses from.
+    /// as New Agent Chat › that folder. A terminal at the default folder when the Mac's agents
+    /// aren't connected now, or it has no such folder. Only the default: New Agent Chat › any
+    /// folder, the home folder too, starts there (T45: the phone refuses no folder).
     public func tapStart(on macID: String) -> NewWorkspaceTap {
         let options = options(on: macID)
-        guard options.directories, !options.agents.isEmpty else {
-            return NewWorkspaceTap(start: .terminal, directory: nil)
-        }
+        let terminal = NewWorkspaceTap(start: .terminal, directory: nil)
+        guard let harness = options.agents.contains("") ? "" : options.agents.first else { return terminal }
+        // The folders used from this phone first, then the Mac's by activity; only one open on the
+        // Mac now counts, so a closed recent folder never hides an open one.
         let used = recents.load(macID: macID)
         let seen = seenDirectories(on: macID, limit: RecentDirectories.limit + used.count)
-        return WorkspaceCreationRules.tapStart(options, used: used, seen: seen)
+        let open = Set(seen)
+        guard options.directories,
+              let folder = (used + seen).first(where: { open.contains($0) && Self.isProjectFolder($0) }) else {
+            return terminal
+        }
+        return NewWorkspaceTap(start: .agent(harness), directory: folder)
     }
 
-    /// Whether an agent chat may start in `path`: not the home folder or above it
-    /// (`~`, `/`, `/Users/<name>`, `/var/root`), as the Mac's own guard says.
+    /// Whether `path` is a project folder, not the home folder or above it (`~`, `/`,
+    /// `/Users/<name>`, `/var/root`): what a default start (a plain tap, a new task) picks first.
+    /// Never a refusal; a chat the person starts in the home folder gets the Mac's own question.
     nonisolated public static func isProjectFolder(_ path: String) -> Bool {
-        WorkspaceCreationRules.isProjectFolder(path)
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = trimmed.split(separator: "/").map(String.init)
+        if parts.isEmpty || parts == ["~"] { return false }
+        if trimmed.hasPrefix("/") {
+            if parts == ["var"] || parts == ["var", "root"] { return false }
+            if parts.first == "Users", parts.count <= 2, parts.last != "Shared" { return false }
+        }
+        return true
     }
 
     /// The directory a plain tap uses: the last one used on that Mac, else
     /// its home. Nil when the Mac picks (the backend cannot choose).
     public func defaultDirectory(on macID: String) -> String? {
-        WorkspaceCreationRules.defaultDirectory(options(on: macID), used: recents.load(macID: macID))
+        let options = options(on: macID)
+        guard options.directories, options.tapUsesLastDirectory else { return nil }
+        return recents.load(macID: macID).first ?? "~"
     }
 
     /// Starts creating a workspace and returns its optimistic placeholder,
@@ -714,7 +889,11 @@ public final class WorkspaceCreator {
                        placement: NewWorkspacePlacement? = nil) -> Workspace? {
         guard let mac = macID.flatMap({ id in availableMacs.first { $0.id == id } }) ?? targetMac else { return nil }
         let options = options(on: mac.id)
-        guard WorkspaceCreationRules.offers(start, options) else { return nil }
+        switch start {
+        case .terminal: break
+        case .agent(let harness): guard options.agents.contains(harness) else { return nil }
+        case .browser: guard options.browser else { return nil }
+        }
         let dir = options.directories ? (directory ?? defaultDirectory(on: mac.id)) : nil
         let request = NewWorkspaceRequest(macID: mac.id, directory: dir, start: start, placement: placement)
         let placeholder = Self.placeholder(for: request, existing: store.workspaces.filter { $0.macID == mac.id }.map(\.title))
@@ -834,6 +1013,13 @@ public final class WorkspaceCreator {
         }
     }
 
+    /// A New Task whose draft couldn't leave the drafts list on disk: never started, since a draft
+    /// still there after a relaunch would start it a second time.
+    static var draftsNotUpdated: String {
+        String(localized: "mobile.workspaceCreation.task.draftsNotUpdated",
+               defaultValue: "Couldn't update this iPhone's saved drafts, so the task wasn't started.", bundle: .module)
+    }
+
     private func run(_ request: NewWorkspaceRequest, placeholder: Workspace) async {
         defer { tasks[placeholder.id] = nil }
         do {
@@ -841,14 +1027,9 @@ public final class WorkspaceCreator {
                 // Off the drafts list on disk before anything reaches the Mac: a draft still
                 // there after a relaunch would start the task a second time.
                 await taskDrafts.flush()
-                if taskDrafts.lastWriteFailed {
-                    // retry-prompt-ok: starting the task is the person's action, refused before it
-                    // reached the Mac so it never runs twice; the person decides whether to send it again.
-                    throw WorkspaceCreationError("Couldn't update this iPhone's saved drafts, so the task wasn't started. Try again.",
-                                                 isForPerson: true)
-                }
+                if taskDrafts.lastWriteFailed { throw WorkspaceCreationError(Self.draftsNotUpdated, isForPerson: true) }
             }
-            let real = try await backend.create(request, placeholder: placeholder)
+            let real = try await askingTrust(parking: placeholder.id) { try await self.backend.create(request, placeholder: placeholder) }
             store.resolvePending(placeholder.id, with: real)
             if let tab = Self.openingTab(of: real, for: request.start) {
                 if request.start == .browser, let first = Self.openingTab(of: placeholder, for: request.start), first.id != tab.id {
@@ -870,6 +1051,7 @@ public final class WorkspaceCreator {
             // The Mac's own words, as the person's reason: written for them, said as is; else
             // quoted as the Mac's ("Authentication required" from the agent's start).
             let refusal = error as? WorkspaceCreationError
+            failures[placeholder.id] = (request, placeholder, refusal, message)
             if refusal?.mayHaveStarted == true {
                 // The agent may be running it: never handed back (a second Start runs it twice).
                 taskOrigins[placeholder.id] = nil
@@ -877,8 +1059,36 @@ public final class WorkspaceCreator {
             } else {
                 restoreTaskDraft(after: placeholder.id, reason: refusal?.isForPerson == true ? message : "The Mac said: \(message)")
             }
+            // A task kept on the drafts list while a trust answer was awaited: given back above,
+            // it stays where that put it; else its copy goes.
+            unparkTask(placeholder.id, kept: wasRefusedTask(placeholder.id))
             onFailure?(placeholder, message)
         }
+    }
+
+    /// What the person reads for `placeholderID`'s failed creation on the Mac named `macName`,
+    /// and whether Retry is offered; nil when it didn't fail (or was retried since).
+    public func failureNotice(_ placeholderID: String, macName: String) -> WorkspaceCreationNotice? {
+        guard let failure = failures[placeholderID] else { return nil }
+        var notice = WorkspaceCreationNotice.make(mac: macName, message: failure.message, error: failure.error,
+                                                  taskPlace: refusedTasks[placeholderID])
+        // A New Task is handed back to its composer or drafts, never started again from here.
+        if failure.request.task != nil { notice.offersRetry = false }
+        return notice
+    }
+
+    /// Retry of a failed creation that offers it: the same request under the same placeholder,
+    /// so a keyed create reaches the Mac with the keys of the first try and the Mac answers with
+    /// the workspace that one made, if it made one. Returns the placeholder, back in the list, to
+    /// push; nil when there is nothing to retry or its Mac can't take it now.
+    @discardableResult
+    public func retry(_ placeholderID: String) -> Workspace? {
+        guard let failure = failures[placeholderID], failure.request.task == nil,
+              failure.error?.retrySafe == true,
+              availableMacs.contains(where: { $0.id == failure.request.macID }) else { return nil }
+        failures[placeholderID] = nil
+        begin(failure.request, placeholder: failure.placeholder, focus: true)
+        return failure.placeholder
     }
 
     /// The tab the new workspace opens on: the first one of the requested kind.
@@ -896,21 +1106,32 @@ public final class WorkspaceCreator {
     public static func placeholder(for request: NewWorkspaceRequest, existing titles: [String], now: Date = Date()) -> Workspace {
         let id = "new-\(UUID().uuidString.prefix(8).lowercased())"
         let directory = request.directory ?? "~"
+        let base = Self.title(for: request.directory)
         let tabID = "\(id)-t1"
         let tab = switch request.start {
         case .terminal: WorkspaceTab(id: tabID, kind: .terminal, title: "zsh", subtitle: directory)
         case .agent(let harness):
-            WorkspaceTab(id: tabID, kind: .agent, title: WorkspaceCreationRules.agentTabTitle(harness),
+            WorkspaceTab(id: tabID, kind: .agent, title: harness.isEmpty ? "Agent Chat" : harness == "codex" ? "Codex" : harness == "claude" ? "Claude" : harness.capitalized,
                          subtitle: "New session", harness: harness)
         case .browser: WorkspaceTab(id: tabID, kind: .browser, title: "New Tab")
         }
-        return Workspace(id: id, macID: request.macID, title: WorkspaceCreationRules.placeholderTitle(directory: request.directory, existing: titles), directory: directory,
+        return Workspace(id: id, macID: request.macID, title: uniqueTitle(base, existing: titles), directory: directory,
                          tabs: [tab], lastActivityAt: now)
     }
 
-    /// "cmux", then "cmux 2", "cmux 3", … (Rust's `workspace_unique_title`).
+    static func title(for directory: String?) -> String {
+        guard let directory, directory != "~", directory != "/" else { return "New Workspace" }
+        let last = (directory as NSString).lastPathComponent
+        return last.isEmpty || last == "~" ? "New Workspace" : last
+    }
+
+    /// "cmux", then "cmux 2", "cmux 3", …
     public static func uniqueTitle(_ base: String, existing: [String]) -> String {
-        WorkspaceCreationRules.uniqueTitle(base, existing: existing)
+        let taken = Set(existing)
+        guard taken.contains(base) else { return base }
+        var n = 2
+        while taken.contains("\(base) \(n)") { n += 1 }
+        return "\(base) \(n)"
     }
 }
 
@@ -935,8 +1156,15 @@ public final class UnavailableWorkspaceCreationBackend: WorkspaceCreationBackend
 @MainActor
 public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     public var failNext: String?
+    /// The Macs' folders as the mock store lists them (MockMacFolders.swift).
+    public let folderHost = MockMacFolderHost()
+    /// The workspace groups each Mac lists (`WorkspaceGroupBackend.groups(on:)`), by Mac id: none
+    /// unless a mock fixture sets them (`CMUX_MOBILE_MOCK_EMPTY_GROUPS=1`).
+    public var listedGroups: [String: [MacWorkspaceGroup]] = [:]
     /// The refusal is the Mac's words for the person (a live chat refusal), shown as they are.
     public var failNextForPerson = false
+    /// The next tab create is refused with these words (a workspace create is not).
+    public var failNextTab: String?
     /// What Jump to Latest Unread and Jump to Last Prompt find (`TabAttentionBackend`).
     public var attention: (unread: TabAttentionPlace?, prompt: TabAttentionPlace?) = (nil, nil)
     /// Where Toggle Terminal and Chat's pairings and faces are kept (the shell's; none keeps nothing).
@@ -949,7 +1177,19 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
         self.latency = latency
     }
 
-    public func canCreate(on macID: String) -> Bool { true }
+    public func canCreate(on macID: String) -> Bool { !links.down.contains(macID) }
+
+    /// Macs whose link is down, as a live Mac connecting again (the `updating-workspaces-unlinked`
+    /// demo): nothing is made on them. Observed, as a live link's phase is, so New Workspace follows.
+    public var linkDown: Set<String> {
+        get { links.down }
+        set { links.down = newValue }
+    }
+    private let links = MockLinks()
+
+    @Observable @MainActor final class MockLinks {
+        var down: Set<String> = []
+    }
 
     /// Agents can start from the phone (off: no agent entries, so no New Task).
     public var offersAgents = true
@@ -959,11 +1199,15 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     public func options(on macID: String) -> WorkspaceCreationOptions {
         let agents = offersAgents ? (offersAgentChats ? ["", "claude", "codex"] : ["claude", "codex"]) : []
-        return WorkspaceCreationOptions(directories: true, agents: agents, browser: true, cloneFromGit: false)
+        // A Mac that starts agent chats starts them in any of its folders (a live Mac with the app
+        // tab start): Browse Folders… offers New Agent Chat there.
+        return WorkspaceCreationOptions(directories: true, agents: agents, browser: true, cloneFromGit: false,
+                                        agentsInAnyFolder: offersAgents && offersAgentChats)
     }
 
     public func create(_ request: NewWorkspaceRequest, placeholder: Workspace) async throws -> Workspace {
         try await settle()
+        if case .agent(let harness) = request.start { try checkTrust(request.directory, on: request.macID, agent: harness) }
         var created = placeholder
         if let task = request.task, task.launch == .terminal {
             // What the Mac's shell would run (Mock mode records it; nothing runs).
@@ -1014,21 +1258,39 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     /// The kinds it shows but can't open, with why (an older Mac, agents not up).
     public var unavailable: [(kind: NewTabKind, reason: String)] = []
 
-    public func tabKinds(on macID: String) -> [NewTabKind] { kinds }
+    /// A link state that makes no tab (`CMUX_MOBILE_MOCK_LINK`, `MockStripMac`'s `link-*`
+    /// actions): the Mac then offers no kind, as a live Mac without a link does. Observed, as a
+    /// live link's phase is, so (+)'s menu follows it.
+    public var blocked: NewTabBlock? {
+        get { link.blocked }
+        set { link.blocked = newValue }
+    }
+    private let link = MockLink()
 
-    public func unavailableTabKinds(on macID: String) -> [(kind: NewTabKind, reason: String)] { unavailable }
+    @Observable @MainActor final class MockLink {
+        var blocked: NewTabBlock?
+    }
+
+    public func tabKinds(on macID: String) -> [NewTabKind] { blocked == nil ? kinds : [] }
+
+    public func unavailableTabKinds(on macID: String) -> [(kind: NewTabKind, reason: String)] { blocked == nil ? unavailable : [] }
+
+    public func newTabBlock(on macID: String) -> NewTabBlock? { blocked }
 
     /// What `agentCatalog` answers: the catalog, none (`empty`), a refusal (`failed`), or the
     /// catalog after `catalogDelay` (`slow`, the loading state).
     public enum CatalogMode: String, Sendable { case normal, empty, failed, slow, many }
     public var catalogMode: CatalogMode = .normal
     public var catalogDelay: Duration = .seconds(30)
+    /// A real Mac's catalog to answer with (`CMUX_MOBILE_DEMO_MAC_CATALOG`); nil: ``catalogMode``'s.
+    public var catalogOverride: AgentCatalog?
 
     public func agentCatalog(on macID: String) async throws -> AgentCatalog {
+        if let catalogOverride { return catalogOverride }
         switch catalogMode {
         case .normal: break
         case .empty: return AgentCatalog(harnesses: [])
-        case .failed: throw WorkspaceCreationError("Agents on this Mac aren't connected.", isForPerson: true)
+        case .failed: throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true)
         case .slow: try await clock.sleep(for: catalogDelay)
         case .many:
             // More agents than a task takes (agentLimit), and a model the account can't use.
@@ -1041,14 +1303,20 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
                 AgentHarnessChoice(id: "claude-work", name: "Claude Code (work)", family: "claude"),
                 AgentHarnessChoice(id: "claude-review", name: "Claude Code (review)", family: "claude"),
                 AgentHarnessChoice(id: "claude-docs", name: "Claude Code (docs)", family: "claude"),
-                AgentHarnessChoice(id: "codex", name: "Codex", family: "codex", unavailableReason: AgentCatalog.refusedReason),
+                // A launcher the Mac can't run: the Mac's own reason, not a phone rule.
+                AgentHarnessChoice(id: "codex", name: "Codex", family: "codex", unavailableReason: "codex isn't installed on this Mac"),
             ])
         }
-        // As a Mac's acpmux lists them: each model's efforts, the modes a phone may start, and
-        // what the agent's chats reported (mode names). No Fast mode: a phone may not set it.
+        // As a Mac's acpmux lists them: each model's efforts and every mode the agent's chats
+        // reported, by the Mac's names. The phone offers all of them (T45).
         let claudeEfforts = ["low", "medium", "high", "xhigh", "max"]
         let modes = [AgentSettingChoice(id: "default", name: "Manual", detail: "Always ask before making changes"),
-                     AgentSettingChoice(id: "plan", name: "Plan", detail: "Create a plan before making changes")]
+                     AgentSettingChoice(id: "acceptEdits", name: "Accept edits", detail: "Automatically accept all file edits"),
+                     AgentSettingChoice(id: "plan", name: "Plan", detail: "Create a plan before making changes"),
+                     AgentSettingChoice(id: "bypassPermissions", name: "Bypass permissions", detail: "Accepts all permissions")]
+        let codexModes = [AgentSettingChoice(id: "ask", name: "Ask", detail: "Asks before every command and every edit"),
+                          AgentSettingChoice(id: "agent", name: "Agent", detail: "Edits and runs commands in the workspace; asks to go outside it"),
+                          AgentSettingChoice(id: "agent-full-access", name: "Agent (full access)", detail: "Edits and runs anything without asking")]
         return AgentCatalog(harnesses: [
             AgentHarnessChoice(id: "claude", name: "Claude Code", family: "claude", isDefault: true,
                                models: [AgentModelChoice(id: "claude-opus-5-5", name: "Claude Opus 5.5", efforts: claudeEfforts, defaultEffort: "high",
@@ -1060,18 +1328,26 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
                                                          shortName: "Opus 5", isCurrent: false),
                                         AgentModelChoice(id: "claude-opus-4-8", name: "Claude Opus 4.8", efforts: ["low", "medium", "high"],
                                                          defaultEffort: "high", shortName: "Opus 4.8", isCurrent: false)],
-                               defaultModel: "opus", askingModes: ["default", "plan"], reportedModes: modes),
+                               defaultModel: "opus", reportedModes: modes),
             AgentHarnessChoice(id: "claude-cr", name: "Claude Code Router", family: "claude",
                                models: [AgentModelChoice(id: "gpt-5.5", name: "GPT-5.5", efforts: ["low", "medium", "high"], defaultEffort: "medium"),
                                         AgentModelChoice(id: "kimi-k2", name: "Kimi K2")],
-                               defaultModel: "gpt-5.5", askingModes: ["default", "plan"], reportedModes: modes),
-            AgentHarnessChoice(id: "codex", name: "Codex", family: "codex", unavailableReason: AgentCatalog.refusedReason),
+                               defaultModel: "gpt-5.5", reportedModes: modes),
+            AgentHarnessChoice(id: "codex", name: "Codex", family: "codex",
+                               models: [AgentModelChoice(id: "gpt-6-astra", name: "GPT-6 Astra", efforts: ["low", "medium", "high"], defaultEffort: "medium")],
+                               defaultModel: "gpt-6-astra", reportedModes: codexModes),
         ])
     }
 
     /// Mock mode only: the tab exists in the mock store alone.
     public func createTab(_ kind: NewTabKind, in workspace: Workspace) async throws -> WorkspaceTab {
+        if blocked != nil { throw WorkspaceCreationError("Not connected to this Mac") }
         try await settle()
+        if case .agent(let start) = kind { try checkTrust(workspace.directory, on: workspace.macID, agent: start.harness) }
+        if let message = failNextTab {
+            failNextTab = nil
+            throw WorkspaceCreationError(message, isForPerson: true)
+        }
         let id = "t-\(UUID().uuidString.prefix(8).lowercased())"
         return switch kind {
         case .agent(let start):
@@ -1104,6 +1380,7 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     public func newTab(besides tab: WorkspaceTab, at position: NewTabPosition, in workspace: Workspace) async throws -> WorkspaceTab {
         try await settle()
+        if tab.kind == .agent { try checkTrust(workspace.directory, on: workspace.macID, agent: tab.harness) }
         newTabs.append((tab.id, position))
         let id = "t-\(UUID().uuidString.prefix(8).lowercased())"
         return switch tab.kind {
@@ -1148,10 +1425,13 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     /// Tabs Restart Shell Here was sent for, in order (tests).
     public private(set) var restartedShells: [String] = []
+    /// Mock mode: the Mac started a tab's shell again (a demo sends its tree with the shell running).
+    public var onRestartShell: (@MainActor (WorkspaceTab, Workspace) -> Void)?
 
     public func restartShell(_ tab: WorkspaceTab, in workspace: Workspace) async throws {
         try await settle()
         restartedShells.append(tab.id)
+        onRestartShell?(tab, workspace)
     }
 
     /// Every edit the mock received, in order (tests).
@@ -1230,8 +1510,15 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
         screenEdits.append("close \(screen.id)")
     }
 
+    /// The next fork is refused with these words, as acpmux refuses one (a Claude chat the Mac started).
+    public var failNextFork: String?
+
     public func forkAgentChat(_ tab: WorkspaceTab, in workspace: Workspace) async throws -> WorkspaceTab {
         try await settle()
+        if let message = failNextFork {
+            failNextFork = nil
+            throw WorkspaceCreationError(message, isForPerson: true)
+        }
         return WorkspaceTab(id: "t-\(UUID().uuidString.prefix(8).lowercased())", kind: .agent, title: tab.title, subtitle: "Fork",
                             harness: tab.harness)
     }
@@ -1249,6 +1536,51 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
             failNext = nil
             throw WorkspaceCreationError(message, isForPerson: failNextForPerson)
         }
+        if let kind = failNextKind {
+            failNextKind = nil
+            let message = switch kind {
+            case .macBusy: "The Mac was busy and didn't make it."
+            case .notConnected: "This iPhone isn't connected to the Mac right now."
+            case .lostConnection: "The connection to the Mac dropped before it answered."
+            }
+            throw WorkspaceCreationError(message, isForPerson: true, kind: kind, retrySafe: true)
+        }
+    }
+
+    /// The next creation fails this way, as a live Mac's keyed create does after its retries
+    /// (`-cmux-mobile-lose-next-create`: the link dropped; Retry then makes it;
+    /// `-cmux-mobile-busy-next-create`, `-cmux-mobile-unreachable-next-create` likewise).
+    public var failNextKind: WorkspaceCreationError.Kind?
+
+    /// The Mac's acpmux has no trust answer for any folder yet (`-cmux-mobile-mock-trust-pending`):
+    /// an agent chat's start is refused for its folder's trust (`trust.pending`), as a live Mac's
+    /// is, until the phone's Trust Folder records one (``FolderTrustRecording``).
+    public var refusesUntrustedFolders = false
+    /// Every agent start goes to the Mac's home folder (``MockMacFolderHost/home``,
+    /// `-cmux-mobile-mock-trust-home`), so its trust question asks to start there first ("Start in
+    /// this home folder?").
+    public var startsInHomeFolder = false
+    /// The folders Trust Folder was recorded for, in order (tests).
+    public private(set) var trustedFolders: [String] = []
+    /// Whether each of ``trustedFolders`` came with the person's choice of the home folder.
+    public private(set) var trustedHomeConfirmed: [Bool] = []
+
+    /// An agent start in `folder` on `macID`: refused for trust while ``refusesUntrustedFolders``
+    /// and nobody trusted it.
+    func checkTrust(_ folder: String?, on macID: String, agent: String?) throws {
+        let folder = startsInHomeFolder ? MockMacFolderHost.home : folder ?? "~"
+        guard refusesUntrustedFolders, !trustedFolders.contains(folder) else { return }
+        let name = agent == "codex" ? "Codex" : "Claude"
+        let ask = FolderTrustAsk(macID: macID, folder: folder, agent: name, marked: false, home: startsInHomeFolder)
+        throw WorkspaceCreationError("\(name) isn't trusted in \(ask.folderName) yet, so it didn't start.",
+                                     isForPerson: true, retrySafe: true, trustAsk: ask)
+    }
+}
+
+extension MockWorkspaceCreationBackend: FolderTrustRecording {
+    public func trustFolder(_ folder: String, on macID: String, homeConfirmed: Bool) async throws {
+        trustedFolders.append(folder)
+        trustedHomeConfirmed.append(homeConfirmed)
     }
 }
 
@@ -1275,34 +1607,6 @@ extension MockWorkspaceCreationBackend: TerminalChatBackend {
     }
     public var keptTerminalChatsLoaded: Bool { keeping?.keptTerminalChatsLoaded ?? true }
     public func loadKeptTerminalChats() async { await keeping?.loadKeptTerminalChats() }
-}
-
-/// The Panes page on mock data (`CMUX_MOBILE_MOCK_PANES=1` lists a workspace laid out in two
-/// panes): moving a tab between panes is accepted after the mock latency; the layout actions
-/// that need the Mac's tree answer that mock mode has none.
-extension MockWorkspaceCreationBackend: WorkspacePaneBackend {
-    private static var noLayout: WorkspaceCreationError { WorkspaceCreationError("Mock mode has no Mac to lay out panes on.", isForPerson: true) }
-
-    public func canEditPanes(on macID: String) -> Bool { true }
-    public func split(_ pane: Int, _ direction: PaneSplit, in workspace: Workspace) async throws -> WorkspaceTab { throw Self.noLayout }
-    public func newPane(from pane: Int, column: Bool, in workspace: Workspace) async throws -> WorkspaceTab { throw Self.noLayout }
-    public func toggleZoom(_ pane: Int, in workspace: Workspace) async throws { throw Self.noLayout }
-    public func swap(_ pane: Int, _ direction: PaneSwap, in workspace: Workspace) async throws { throw Self.noLayout }
-    public func renamePane(_ pane: Int, to name: String, in workspace: Workspace) async throws { throw Self.noLayout }
-    public func closePane(_ pane: Int, in workspace: Workspace) async throws { throw Self.noLayout }
-    public func equalizeSplits(in workspace: Workspace) async throws -> Int { throw Self.noLayout }
-    public func undoLayout(in workspace: Workspace, confirming confirmation: LayoutUndoConfirmation?) async throws -> LayoutUndoOutcome {
-        throw Self.noLayout
-    }
-    public func moveTab(_ tab: WorkspaceTab, toNewSplit edge: TabSplitEdge, in workspace: Workspace) async throws { throw Self.noLayout }
-    public func moveTabToNewColumn(_ tab: WorkspaceTab, in workspace: Workspace) async throws { throw Self.noLayout }
-    public func moveTab(_ tab: WorkspaceTab, toPane pane: Int, in workspace: Workspace) async throws { try await settle() }
-    public func moveTab(_ tab: WorkspaceTab, toPane pane: Int, before anchor: WorkspaceTab?, in workspace: Workspace) async throws {
-        try await settle()
-    }
-    public func forkAgentChat(_ tab: WorkspaceTab, to destination: ChatForkDestination, in workspace: Workspace) async throws -> WorkspaceTab {
-        throw Self.noLayout
-    }
 }
 #endif
 
@@ -1336,6 +1640,24 @@ public enum NewTabPosition: String, Hashable, Sendable, CaseIterable {
     /// daemon reads the index as an insertion point in the current list, one past for a
     /// forward move.
     public func moveIndex(from: Int, anchor: Int, pinned: [Bool], groups: [String?] = []) -> Int? {
-        WorkspaceCreationRules.moveIndex(self, from: from, anchor: anchor, pinned: pinned, groups: groups)
+        let count = pinned.count
+        guard count > 1, pinned.indices.contains(from), pinned.indices.contains(anchor), anchor != from else { return nil }
+        // The places without the new tab, where the final index is counted.
+        let others = pinned.indices.filter { $0 != from }
+        let pinnedCount = others.prefix { pinned[$0] }.count
+        let final: Int
+        switch self {
+        case .sameKind, .afterCurrent:
+            guard var at = others.firstIndex(of: anchor) else { return nil }
+            if groups.indices.contains(anchor), let group = groups[anchor] {
+                while at + 1 < others.count, groups.indices.contains(others[at + 1]), groups[others[at + 1]] == group { at += 1 }
+            }
+            final = max(at + 1, pinnedCount)
+        case .start: final = pinnedCount
+        case .end: final = count - 1
+        }
+        let clamped = min(max(final, 0), count - 1)
+        guard clamped != from else { return nil }
+        return clamped > from ? clamped + 1 : clamped
     }
 }

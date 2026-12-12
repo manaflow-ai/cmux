@@ -1,5 +1,6 @@
 import AppKit
 import CmuxAgentBrands
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextIcons
 import Observation
@@ -67,6 +68,7 @@ class SidebarItemRowView: NSView {
 
     private(set) var info = SidebarItemInfo(title: "", symbol: "circle")
     private(set) var style = Style.builtIn
+    var lastBusyUnreadMark = SidebarBusyUnreadMark.blueDot
     /// The row's fill (internal so tests can read its frame and radius).
     let pill = CALayer()
     let chip = CALayer()
@@ -93,6 +95,9 @@ class SidebarItemRowView: NSView {
     /// coordinates; `.zero` for a text-only row or a look without a leading column (tests).
     private(set) var leadingColumnFrame: CGRect = .zero
     let title = ChromeLabel(labelWithString: "")
+    /// Draws ``title`` as a workspace row draws its name: a clipped end fades, and a hover scrolls the rest into view
+    /// (`SidebarMarqueeTitle`); ``title`` stays the layout's source. A tile's centered caption keeps ``title``.
+    let titleMarquee = SidebarMarqueeTitle()
     let badge = UnreadBadgeView()
     /// The blue unread dot of a workspace row (`info.unreadDot`, Home's unread): a row draws it on
     /// the trailing column, as a workspace row does; an icon look dots its glyph with `badge`.
@@ -111,11 +116,15 @@ class SidebarItemRowView: NSView {
             guard isHovered != oldValue else { return }
             if !isHovered { isPressed = false }
             pointerChanged()
-            // A workspace tile's close and more button show on hover.
-            if info.workspace != nil { needsLayout = true }
+            // A workspace tile's close and more button show on hover, and a clipped title scrolls: both in `layout()`.
+            // Not for rows passing under a still pointer in a scroll, as a workspace row's title.
+            let list = enclosingSidebarList
+            let scrolling = list?.hoverFollowsScroll == true || list?.suppressHoverEffects == true
+            titleMarquee.hoverChanged(isHovered && !isRenaming && !scrolling)
+            needsLayout = true
         }
     }
-    private var pointerHover: PointerHover?
+    private(set) var pointerHover: PointerHover?
     private(set) var isPressed = false { didSet { if isPressed != oldValue { pointerChanged() } } }
     /// A menu opened from this row is open. The profile control's (the whole pill is that control): the pill holds
     /// the selected step (between hover and pressed) until the menu closes. A workspace tile's hover more button's: the
@@ -148,6 +157,7 @@ class SidebarItemRowView: NSView {
         title.lineBreakMode = .byTruncatingTail
         title.maximumNumberOfLines = 1
         [pin, icon, title, badge, rowBadge, avatarView, activity].forEach(addSubview)
+        titleMarquee.install(over: title, in: self)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         // Keyboard focus is the fill's next tonal step (`fill`), never the system's blue ring.
@@ -172,8 +182,9 @@ class SidebarItemRowView: NSView {
     private var didDrag = false
     /// The press's modifiers, which the release acts with (Option opens a workspace).
     private var pressModifiers: NSEvent.ModifierFlags = []
-    /// One observation of the Notifications glyph look is registered at a time.
-    private var observesNotificationIcon = false
+    /// The one registration of the Notifications glyph look: armed again by the layout after it fired, cancelled when the
+    /// row is released.
+    private var notificationIconTracking: CancellableTracking.Held?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -188,7 +199,9 @@ class SidebarItemRowView: NSView {
     }
 
     func configure(_ info: SidebarItemInfo, style: Style) {
-        guard info != self.info || style != self.style else { return }
+        let busyUnread = SidebarBusyUnreadMark.tunable.value
+        guard info != self.info || style != self.style || busyUnread != lastBusyUnreadMark else { return }
+        lastBusyUnreadMark = busyUnread
         // A selection change paints at once (SIDEBAR-SELECTION-NO-TRAVEL-ANIMATION).
         if info.isActive != self.info.isActive || info.isSecondarySelected != self.info.isSecondarySelected { fadesNextFill = false }
         self.info = info
@@ -197,11 +210,8 @@ class SidebarItemRowView: NSView {
         title.isHidden = style.isIconOnly || isRenaming
         pin.image = info.leadingPin ? NSImage.icon(.statePinned, size: SidebarStyle.pinGlyphSide, style: .solid) : nil
         title.alignment = style == .favorite ? .center : .natural
-        let trailingDot = info.unreadDot && !style.isIconOnly && style != .favorite
-        rowBadge.configure(trailingDot ? [.success] : [], look: .plain)
-        badge.notificationDot = info.unreadDot
-        badge.configure(trailingDot ? .none : unreadState)
-        activity.configure(info.activity, style: info.activityStyle)
+        SidebarBusyUnreadMark.applyBandItem(info, style: style, unreadState: unreadState,
+                                            rowBadge: rowBadge, badge: badge, activity: activity, mark: busyUnread)
         // VoiceOver hears the count even where no badge draws (icons).
         let unread = info.unreadDot ? Strings.unreadDot : info.badge.map { String($0) }
         setAccessibilityValue(unread)
@@ -232,6 +242,7 @@ class SidebarItemRowView: NSView {
             chip.backgroundColor = showsSwatchDot ? info.color.map(SidebarStyle.color)?.cgColor
                 : wells ? ((info.favicon == nil ? info.color.map(SidebarStyle.color) : nil) ?? rest).cgColor : nil
             title.textColor = SidebarStyle.titleInk
+            titleMarquee.syncInk(from: title)
             icon.alphaValue = SidebarStyle.glyphOpacity
             pinToggle?.markRestAlpha = SidebarStyle.glyphOpacity
             pin.alphaValue = pinToggle?.markAlpha ?? SidebarStyle.glyphOpacity
@@ -273,10 +284,35 @@ class SidebarItemRowView: NSView {
                 return info.isActive || style == .tile ? Palette.pressedFill : Palette.selectionFill
             }
             // In the multi-selection (Shift- or Cmd-click), as a selected list row draws.
-            if info.isSecondarySelected, !isPressed { return Palette.secondarySelectionFill }
+            if let fill = !isPressed && info.isSecondarySelected ? Palette.secondarySelectionFill : renameFill { return fill }
             guard style == .tile else { return ChromeHover.fillColor(state) }
             return ChromeHover.fillColor(state, rest: Palette.hoverFill)
         }
+    }
+
+    /// Runs `body` (a drag card's picture) with no pointer on the row: no hover or press fill and no hover buttons, as a
+    /// lifted workspace row's card (`SidebarListLift.rowView`). The card stands on its own glass, so a fill from the
+    /// pointer drew a second shape in it. The selection fill stays. The pointer's state comes back after.
+    func atRest<T>(_ body: () -> T) -> T {
+        let (hovered, pressed) = (isHovered, isPressed)
+        guard hovered || pressed else { return body() }
+        Motion.withoutAnimation {
+            isHovered = false
+            isPressed = false
+            fadesNextFill = false // the picture takes the rest fill now, not a fade's start
+            layoutSubtreeIfNeeded()
+            displayIfNeeded()
+        }
+        defer {
+            Motion.withoutAnimation {
+                isHovered = hovered
+                isPressed = pressed
+                fadesNextFill = false
+                layoutSubtreeIfNeeded()
+                displayIfNeeded()
+            }
+        }
+        return body()
     }
 
     private func pointerChanged() {
@@ -293,6 +329,8 @@ class SidebarItemRowView: NSView {
         activity.dotDiameter = SidebarStyle.statusDotSize // one diameter for every status dot (Lawrence msg 19696)
         let b = bounds
         layoutEditing()
+        // Runs last of all, after the hover controls and the activity mark took their room from the title.
+        defer { titleMarquee.sync(to: title, fadeStart: titleFadeStart, enabled: style != .favorite) }
         if style == .favorite { return layoutFavorite(b) }
         // Runs after the activity mark (defers run last first): the controls take the trailing end.
         defer { layoutHoverActions(in: b) }
@@ -338,12 +376,12 @@ class SidebarItemRowView: NSView {
             : bare && !showsSwatchDot ? .zero : iconFrame
         pin.isHidden = !showsPin
         pin.frame = pinFrame
-        layoutPinToggle(over: pinFrame, shows: showsPin)
+        layoutPinToggle(over: pinFrame, shows: showsPin && !isRenaming)
         // Icon-only items keep their pill around the glyph (a full-width fill reads
         // as a selected row); the profile avatar's pill and click fill its square.
         let pillFrame = style.isIconOnly ? (showsAvatar ? b : iconFrame)
             : style == .chip ? b
-            : NSRect(x: inset, y: 0, width: max(0, b.width - inset * 2), height: b.height)
+            : Self.fillFrame(of: b, insets: true) // a drag card and its slots take this frame (`fillFrame`)
         pill.frame = pillFrame
         pill.cornerRadius = isRailButton ? SidebarStyle.railTileCornerRadius : SidebarStyle.rowCornerRadius
         pill.cornerCurve = isRailButton ? .continuous : Metrics.tabCornerCurve // one curve with the tabs
@@ -588,16 +626,14 @@ class SidebarItemRowView: NSView {
     /// Reads the Notifications glyph look and lays the row out again once
     /// when Debug Settings changes it (no polling).
     private func observedNotificationIcon() -> NotificationIconLook {
-        guard !observesNotificationIcon else { return NotificationIconLook.tunable.value }
-        observesNotificationIcon = true
-        return withObservationTracking {
+        if let notificationIconTracking, !notificationIconTracking.registration.isEnded { return NotificationIconLook.tunable.value }
+        let (look, registration) = CancellableTracking.track {
             NotificationIconLook.tunable.value
         } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.observesNotificationIcon = false
-                self?.needsLayout = true
-            }
+            Task { @MainActor [weak self] in self?.needsLayout = true }
         }
+        notificationIconTracking = registration.held
+        return look
     }
 
     /// An icon-only item's glyph (the footer's avatar and gear): drawn so its
@@ -627,40 +663,6 @@ class SidebarItemRowView: NSView {
         let snap = { (value: CGFloat) in (value * scale).rounded() / scale }
         return NSRect(x: snap(box.midX - side / 2), y: snap(box.midY - side / 2), width: side, height: side)
     }
-
-    /// A `side` square whose drawn ink, not its square, sits in the icon column `column` and on the column's center line,
-    /// on the device pixel grid: the ink centers in the rows' one optical glyph square (`SidebarOpticalGlyph`, #42431), so
-    /// a wide glyph starts on the column's leading edge and a narrow one centers under it. Without measurable ink, the square itself takes the rule.
-    private func inkColumnGlyphFrame(side: CGFloat, column: NSRect) -> NSRect {
-        let scale = window?.backingScaleFactor ?? 2
-        if let image = icon.image, let ink = SidebarGlyphInk.shared.box(of: image, glyph: glyphKey),
-           let frame = SidebarStyle.rowGlyphOptics.frame(imageSize: image.size, ink: ink, leading: column.minX,
-                                                         centerY: column.midY, flipped: isFlipped, scale: scale) {
-            return frame
-        }
-        let snap = { (value: CGFloat) in (value * scale).rounded() / scale }
-        let ink = icon.image.flatMap { SidebarGlyphInk.shared.box(of: $0, glyph: glyphKey) } ?? CGRect(x: 0, y: 0, width: side, height: side)
-        let x = SidebarStyle.bandGlyphX(leading: column.minX, ink: ink)
-        return NSRect(x: snap(x), y: snap(column.midY - ink.midY),
-                      width: side, height: side)
-    }
-
-    /// `ink` (top-left origin, in `image`'s points) as an image view of `frame` draws it, scaled to the frame.
-    static func drawnInk(_ ink: CGRect, image: NSImage, in frame: CGRect) -> CGRect {
-        let k = image.size.width > 0 ? frame.width / image.size.width : 1
-        return CGRect(x: frame.minX + ink.minX * k, y: frame.minY + ink.minY * k, width: ink.width * k, height: ink.height * k)
-    }
-
-    /// The glyph drawn now (tests).
-    var glyphImage: NSImage? { icon.image }
-    /// Where the caption's text draws (tests): its alignment rect, without the label cell's 2 pt side
-    /// padding, so it compares with a workspace title (a marquee label, which draws at its frame's edge).
-    var titleFrame: CGRect {
-        guard !title.isHidden else { return .zero }
-        return title.frame.width > 0 ? title.alignmentRect(forFrame: title.frame) : title.frame
-    }
-    /// The drawn title or caption (tests).
-    var titleText: String { title.stringValue }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()

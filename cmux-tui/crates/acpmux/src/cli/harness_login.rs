@@ -29,9 +29,8 @@ use std::time::Duration;
 use anyhow::{Result, anyhow, bail};
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, BufReader};
 
-use super::harness::wire::{TempFolder, Wire};
+use crate::cli::harness::wire::{TempFolder, Wire};
 use crate::config::profiles;
 use crate::config::{Config, HarnessKind, HarnessProfile};
 
@@ -94,9 +93,9 @@ pub fn auth_methods(init: &Value) -> Vec<AuthMethod> {
         .collect()
 }
 
-/// `methods` as profile `id` offers them on this machine ([`super::harness_login_cloud`]).
-fn offered(cfg: &Config, id: &str, methods: Vec<AuthMethod>) -> Vec<AuthMethod> {
-    super::harness_login_cloud::offered(methods, super::harness_login_cloud::key_only_here(cfg, id))
+/// `methods` offered for profile `id`.
+fn offered(_cfg: &Config, _id: &str, methods: Vec<AuthMethod>) -> Vec<AuthMethod> {
+    methods
 }
 
 /// Whether a harness is signed in.
@@ -163,13 +162,8 @@ async fn start(id: &str, profile: &HarnessProfile, timeout: Duration) -> Result<
     let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         bail!("no stdio pipes");
     };
-    let wire = Wire {
-        stdin,
-        lines: BufReader::new(stdout).lines(),
-        next: 1,
-        reply: String::new(),
-        noise: 0,
-    };
+    // A Codex app-server profile signs in through the codex CLI (`codex_bridge`), never here.
+    let wire = Wire::new(stdin, stdout, None).await.map_err(|e| anyhow!(e))?;
     let mut started = Started { child, wire, folder, init: Value::Null };
     let init = json!({
         "protocolVersion": 1,
@@ -272,10 +266,11 @@ fn codex_cli_at(
     let layered = resolved(&layered)?;
     let (command, args) =
         layered.argv.split_first().ok_or_else(|| anyhow!("{id} has an empty argv"))?;
+    // A gateway launcher (`sr2 codex app-server`) runs its own codex: `CODEX_PATH` never replaces it.
     let program = layered
         .env
         .get("CODEX_PATH")
-        .filter(|p| !p.is_empty())
+        .filter(|p| !p.is_empty() && !crate::codex_app_server::is_profile_launcher(&layered.argv))
         .cloned()
         .unwrap_or_else(|| command.clone());
     Ok(CodexCli { program, globals: codex_config_args(args), env: layered.env })
@@ -314,9 +309,11 @@ pub(crate) fn catalog_launch(
 
 /// The global options before `app-server` in a bridge launch's args, read
 /// the way `codex_app_server::is_launch` reads them: `--flag=value` is one
-/// word, `-c value` and `--flag value` are two.
+/// word, `-c value` and `--flag value` are two. A gateway launcher's `codex`
+/// word (`sr2 codex -c x app-server`) comes first, kept: its program runs
+/// codex only with it. A bridge launch's args start with `codex` only then.
 pub(crate) fn codex_globals(args: &[String]) -> &[String] {
-    let mut i = 0;
+    let mut i = usize::from(args.first().is_some_and(|a| a == "codex"));
     while let Some(a) = args.get(i) {
         if a == "app-server" || !a.starts_with('-') {
             return &args[..i];
@@ -429,6 +426,21 @@ pub async fn login(
         }
         _ => bail!("{}", not_acp(id, profile).unwrap_or_default()),
     }
+    if method.is_none()
+        && let Some(argv) = crate::registry::copilot_login_argv(id, &profile.argv)
+    {
+        let code = terminal(&argv, &resolved(profile)?.env)?;
+        if code != 0 {
+            bail!("Copilot login stopped before it finished (exit {code})");
+        }
+        // Reconnect to the actual profile. An exit code alone cannot tell us
+        // whether a fresh ACP chat can use the login.
+        let mut started = start(id, profile, timeout).await?;
+        if let Err(reason) = session_new(&mut started, timeout).await? {
+            bail!("{id}: still not signed in after Copilot login: {reason}");
+        }
+        return Ok(format!("{id}: signed in"));
+    }
     if codex_bridge(profile) {
         if let Some(m) = method {
             bail!("{id} signs in with `codex login`; it has no sign-in method {m:?}");
@@ -441,25 +453,13 @@ pub async fn login(
             Err(anyhow!("`codex login` exited {code}"))
         };
     }
-    let key_only = super::harness_login_cloud::key_only_here(cfg, id);
     let mut started = start(id, profile, timeout).await?;
     let methods = offered(cfg, id, auth_methods(&started.init));
     let chosen = match method {
         Some(m) => methods.iter().find(|x| x.id == m).ok_or_else(|| {
             let ids: Vec<&str> = methods.iter().map(|x| x.id.as_str()).collect();
-            let line = if key_only {
-                format!("{}; ", super::harness_login_cloud::CLOUD_LINE)
-            } else {
-                String::new()
-            };
-            anyhow!("{line}{id} has no sign-in method {m:?}; it offers: {}", ids.join(", "))
+            anyhow!("{id} has no sign-in method {m:?}; it offers: {}", ids.join(", "))
         })?,
-        // A key-only Cloud machine starts no sign-in by itself: the person picks the key.
-        None if key_only => bail!(
-            "{}: `cmux harness login {id} --method gemini-api-key` (it reads GEMINI_API_KEY); \
-             see `cmux harness login {id} --list`",
-            super::harness_login_cloud::CLOUD_LINE
-        ),
         None => methods
             .iter()
             .find(|x| x.kind == "agent")
@@ -497,7 +497,7 @@ pub async fn login(
             drop(started);
             let code = terminal(&argv, &env)?;
             if code != 0 {
-                bail!("{} exited {code}", chosen.name);
+                bail!("{} stopped before it finished (exit {code})", chosen.name);
             }
             Ok(format!("{id}: signed in with {}", chosen.name))
         }
@@ -539,9 +539,6 @@ pub async fn run_cmd(
                 println!("{id}: {}", if signed { "signed in" } else { "sign-in required" });
                 for m in methods {
                     println!("  {:<24} {:<9} {}", m.id, m.kind, m.name);
-                }
-                if super::harness_login_cloud::key_only_here(&cfg, id) {
-                    println!("{}", super::harness_login_cloud::CLOUD_LINE);
                 }
             }
         }

@@ -61,7 +61,12 @@ env:
 jobs:
   eval:
     if: github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (#54437)
+    permissions:
+      contents: read
+      actions: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # The job's clock is the fleet queue wait, then the step. The queue wait is bounded by the step's
     # own --queue-timeout (QUEUE_TIMEOUT below): finished steps waited 23 to 144 min for their
     # exclusive host, the pinned worker's lease ran 2.5 h on 2026-11-22 and past 300 min on 2026-11-23
@@ -73,7 +78,10 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: refs/heads/feat-cmux-next
+          # The dispatched commit: the daily run is dispatched on feat-cmux-next, so this is its tip; a
+          # run dispatched on a lane branch measures that branch. Pinned to feat-cmux-next, run
+          # 47182594794 (dispatched on #73813's head fd489ccd) measured feat-cmux-next's cff3b798 instead.
+          ref: ${{ github.sha }}
           fetch-depth: 1
           submodules: false
           # A thin client on the gateway runner (glaeda GATEWAY_JOBS): only the summary script it runs
@@ -163,11 +171,16 @@ jobs:
           # offline or lacks the eval grants holds the step in the queue until QUEUE_TIMEOUT: runs
           # 46137161090 and 46137162688 (2026-11-28) sat 8 h pinned to cmux-austin-mini-0 (offline), and
           # iphone-sim runs pinned to cmux18 (no simulator label, no Xcode.app) failed their build. Keep the
-          # named worker only while it is online and carries the labels this run needs; else resolve
+          # named worker only while it is online, not paused and carries the labels this run needs; else resolve
           # one below, as an empty worker does. A worker in an owner pool (fleet.json owner_only_hosts:
           # cmux11 is the Slack bot's own Mac, pool slack-bot) carries the grant labels too, but the
           # controller refuses any other owner's step there (HTTP 409, run 46196062879), so neither
-          # path takes a worker that names a pool.
+          # path takes a worker that names a pool. A named worker whose claims stay paused is dropped too, and
+          # the resolver ranks unpaused, then least-loaded (load1 per core) workers first: the default pin,
+          # cmux-austin-mini-0, sat paused on its own steps at load 26 on 10 cores (2026-12-01), so iphone-sim
+          # run 46402737591 waited out QUEUE_TIMEOUT, and the runs it did measure read encode p50 8.11 ms over the
+          # 8 ms budget (46369404573; cmuxs-Mac-mini 8.13 to 8.26 ms in 46319256889) where the unloaded cmux14
+          # and cmux17 read 6.7 to 7.3 ms (46351114530, 46402733816).
           if [ -n "$WORKER" ]; then
             named="$WORKER"
             WORKER=$("$client" workers --online --label gui-session-v1 2>/dev/null | python3 -I -c '
@@ -178,13 +191,14 @@ jobs:
               sys.exit(0)
           iphone = ",iphone-sim," in "," + sys.argv[2] + ","
           w = rows.get(sys.argv[1])
-          if w and w.get("state", "online") == "online" and not w.get("pool"):
+          if (w and w.get("state", "online") == "online" and not w.get("pool")
+                  and not w.get("claim_paused")):
               labels = w.get("labels", [])
-              if ("measure" in labels and "screen-eval-granted" in labels
+              if ("measure" in labels and "screen-eval-granted" in labels and "cores-12" in labels
                       and (not iphone or "simulator" in labels)):
                   print(sys.argv[1])
           ' "$named" "$TARGETS" || true)
-            [ -n "$WORKER" ] || echo "::warning title=screen stream eval::named worker $named is offline or lacks the labels for targets $TARGETS; resolving a granted worker instead"
+            [ -n "$WORKER" ] || echo "::warning title=screen stream eval::named worker $named is offline, paused or lacks the labels for targets $TARGETS; resolving a granted worker instead"
           fi
           if [ -z "$WORKER" ]; then
             WORKER=$("$client" workers --online --label gui-session-v1 2>/dev/null | python3 -I -c '
@@ -197,10 +211,16 @@ jobs:
           def ok(w):
               labels = w.get("labels", [])
               return (w.get("state", "online") == "online" and not w.get("pool")
-                      and "measure" in labels and "screen-eval-granted" in labels
+                      and "measure" in labels and "screen-eval-granted" in labels and "cores-12" in labels
                       and (not iphone or "simulator" in labels))
+          def load(w):
+              t = w.get("telemetry") or {}
+              try:
+                  return float(t.get("load1") or 0) / max(1, int(t.get("cpu_cores") or 1))
+              except (TypeError, ValueError):
+                  return 0.0
           names = sorted((n for n, w in rows.items() if ok(w)),
-                         key=lambda n: (n != "cmux20-bench", bool(rows[n].get("claim_paused")), n))
+                         key=lambda n: (n != "cmux20-bench", bool(rows[n].get("claim_paused")), load(rows[n]), n))
           print(names[0] if names else "")
           ' "$TARGETS" || true)
             [ -n "$WORKER" ] || WORKER=cmux20-bench
@@ -224,6 +244,11 @@ jobs:
           # screen-eval-granted. After the controller's pin_fallback_after (10 min) the step moves to
           # another worker with these labels.
           target+=(--label screen-eval-granted)
+          # The encode budget was set on 12 or more cores: the one 10-core granted Mac read encode p50
+          # 8.11 ms (46369404573) and, reached by two pin fallbacks, 8.086 ms over its 8 ms budget (run
+          # 48535175239), where 12-core Macs read 6.7 to 7.3 ms (46351114530, 48214408405). So the step
+          # and both resolvers ask for cores-12, and a moved pin stays in the class the budget was set on
+          # (--label cores-12 below; tests/test_screen_stream_eval_host_class.py).
           [[ ",${TARGETS// /}," == *",iphone-sim,"* ]] && target+=(--label simulator)
           # A queue wait past its bound ends the client with 75 and leaves the step queued; the step is
           # then cancelled below, so a paused or drained worker never holds this runner without end.
@@ -244,7 +269,7 @@ jobs:
             python3 "$gate_py" follow "$log" --out "$out/gate.json" --stop-file "$RUNNER_TEMP/gate.stop" &
             follower=$!
           fi
-          "$client" run --class exclusive --measurement --label measure --label gui-session-v1 ${target[@]+"${target[@]}"} \
+          "$client" run --class exclusive --measurement --label measure --label gui-session-v1 --label cores-12 ${target[@]+"${target[@]}"} \
             --script scripts/measure/screen-stream-eval.sh --ref "$sha" --timeout 7200 \
             --artifact artifacts/screen-stream-eval/results.json \
             --arg="targets=$TARGETS" --arg="samples=$SAMPLES" --arg="repeats=$REPEATS" 2>&1 | tee -a "$log" || status=${PIPESTATUS[0]}
@@ -340,7 +365,7 @@ jobs:
   gate-fallback:
     needs: eval
     if: ${{ !cancelled() && needs.eval.result != 'skipped' && needs.eval.result != 'success' && contains(format(',{0},', inputs.targets || 'rd,webrtc,iphone-sim'), ',rd,') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     steps:
       - name: the eval job's artifact
@@ -357,7 +382,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.kept.outputs.artifacts == '0'
         with:
-          ref: refs/heads/feat-cmux-next
+          ref: ${{ github.sha }}
           fetch-depth: 1
           submodules: false
           filter: blob:none

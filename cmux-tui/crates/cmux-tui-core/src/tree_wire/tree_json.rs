@@ -332,13 +332,16 @@ pub(crate) fn workspaces_json_at(
     indices: &[usize],
     total: usize,
     budget: usize,
+    shape: RowShape,
 ) -> (Value, usize) {
     let short_ids = ShortIds::of(state);
     let mut rows = Vec::new();
     let mut bytes = 0usize;
     for index in indices {
         let Some(workspace) = state.workspaces.get(*index) else { continue };
-        let row = workspace_json(state, workspace, *index, &short_ids, notifications);
+        let mut row = workspace_json(state, workspace, *index, &short_ids, notifications);
+        // Before it is measured: a page of smaller rows holds more of them.
+        shape.apply(&mut row);
         let size = serde_json::to_vec(&row).map_or(0, |line| line.len()) + 1;
         if !rows.is_empty() && bytes + size > budget {
             break;
@@ -355,6 +358,144 @@ pub(crate) fn workspaces_json_at(
     });
     value.insert("workspaces", Value::Array(rows));
     (value, taken)
+}
+
+/// The shape of the `list-workspaces` rows a connection reads (server/list_workspaces_page.rs):
+/// the whole row, the row without its empty fields (`list-workspaces-omit-empty-v1`), or the slim
+/// row (`list-workspaces-slim-v1`): without its empty fields and without the fields no phone
+/// reads (`slim_fields`). Tree deltas are always the whole shape.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RowShape {
+    #[default]
+    Full,
+    OmitEmpty,
+    Slim,
+}
+
+impl RowShape {
+    pub(crate) fn apply(self, workspace: &mut Value) {
+        match self {
+            Self::Full => {}
+            Self::OmitEmpty => omit_empty_fields(workspace),
+            Self::Slim => {
+                slim_fields(workspace);
+                omit_empty_fields(workspace);
+            }
+        }
+    }
+}
+
+/// The fields a slim row keeps at each level: what the phone's list row, its swipe actions and
+/// context menu, opening a workspace and switching its tabs read (cmux-next-ios
+/// `DaemonTree.init(reply:)`, `WorkspaceProjection`; audited 2026-12-08, the PR lists each
+/// reader), plus each tab's `short_id` and `content_resource_id` (the id a tab's content
+/// stream names). Every tab stays. Nested values (`layout`, `columns`, `conversation`,
+/// `notification`, `relaunch`, `tab_groups` entries) stay whole.
+const SLIM_WORKSPACE: &[&str] = &[
+    "id",
+    "key",
+    "resource_id",
+    "name",
+    "title",
+    "color",
+    "icon",
+    "group",
+    "pinned",
+    "unread_count",
+    "marked_unread",
+    "kind",
+    "screens",
+];
+const SLIM_SCREEN: &[&str] =
+    &["id", "name", "active", "active_pane", "zoomed_pane", "layout", "columns", "panes"];
+const SLIM_PANE: &[&str] =
+    &["id", "resource_id", "name", "dead", "active_tab", "focused_at", "tab_groups", "tabs"];
+const SLIM_TAB: &[&str] = &[
+    "surface",
+    "kind",
+    "short_id",
+    "name",
+    "title",
+    "dead",
+    "relaunch",
+    "pinned",
+    "group",
+    "cwd",
+    "git_branch",
+    "url",
+    "conversation",
+    "notification",
+    "tab_resource_id",
+    "content_resource_id",
+    "terminal_id",
+    "terminal_incarnation",
+    "terminal_resource_id",
+];
+
+/// Leaves only the slim row's fields (`SLIM_*`) at each level of a `list-workspaces` row.
+pub(crate) fn slim_fields(workspace: &mut Value) {
+    fn keep(object: &mut serde_json::Map<String, Value>, fields: &[&str]) {
+        object.retain(|key, _| fields.contains(&key.as_str()));
+    }
+    let Some(workspace) = workspace.as_object_mut() else { return };
+    keep(workspace, SLIM_WORKSPACE);
+    for screen in row_children(workspace, "screens") {
+        keep(screen, SLIM_SCREEN);
+        for pane in row_children(screen, "panes") {
+            keep(pane, SLIM_PANE);
+            for tab in row_children(pane, "tabs") {
+                keep(tab, SLIM_TAB);
+            }
+        }
+    }
+}
+
+/// The objects of `object[key]`, an array (a row's screens, a screen's panes, a pane's tabs).
+fn row_children<'a>(
+    object: &'a mut serde_json::Map<String, Value>,
+    key: &'static str,
+) -> impl Iterator<Item = &'a mut serde_json::Map<String, Value>> {
+    object
+        .get_mut(key)
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object_mut)
+}
+
+/// The fields of a `list-workspaces` row that may be left out when empty
+/// (`list-workspaces-omit-empty-v1`, server/list_workspaces_page.rs): every field of the
+/// workspace, its screens, their panes and their tabs whose value is null, false, [] or {},
+/// except `screens`, `panes` and `tabs` (the phone's tree deltas need each to patch it). A
+/// client that asked reads a missing field as null, false, [] or {}. Empty strings stay: in
+/// the phone's reading `""` and a missing field differ (a workspace's `name`, a tab group's
+/// `color`, a chat's `session`), and a real row holds almost none. Nested values (`layout`,
+/// `columns`, `conversation`, `notification`, `relaunch`, `size`, `tab_groups` entries) are
+/// left as they are.
+pub(crate) fn omit_empty_fields(workspace: &mut Value) {
+    fn strip(object: &mut serde_json::Map<String, Value>) {
+        object.retain(|key, value| {
+            matches!(key.as_str(), "screens" | "panes" | "tabs")
+                || !match value {
+                    Value::Null => true,
+                    Value::Bool(flag) => !*flag,
+                    Value::Array(items) => items.is_empty(),
+                    Value::Object(fields) => fields.is_empty(),
+                    _ => false,
+                }
+        });
+    }
+    let Some(workspace) = workspace.as_object_mut() else { return };
+    strip(workspace);
+    for screen in row_children(workspace, "screens") {
+        strip(screen);
+        for pane in row_children(screen, "panes") {
+            strip(pane);
+            for tab in row_children(pane, "tabs") {
+                strip(tab);
+            }
+        }
+    }
 }
 
 pub(crate) fn tree_short_ids(state: &State) -> HashMap<u64, String> {
@@ -443,11 +584,12 @@ fn screen_in_tree(state: &State, id: u64) -> Option<(&Workspace, usize, &crate::
         .and_then(|workspace| state.workspace_index(*workspace))
         .and_then(|index| state.workspaces.get(index))
         && let Some(index) = found(workspace)
+        && let Some(screen) = workspace.screens.get(index)
     {
-        return Some((workspace, index, &workspace.screens[index]));
+        return Some((workspace, index, screen));
     }
     state.workspaces.iter().find_map(|workspace| {
-        found(workspace).map(|index| (workspace, index, &workspace.screens[index]))
+        found(workspace).and_then(|index| Some((workspace, index, workspace.screens.get(index)?)))
     })
 }
 

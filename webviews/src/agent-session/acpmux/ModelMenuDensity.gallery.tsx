@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures (sample models), not shipped UI.
-// The compact model menu's density versions (Leo 2026-10-28: "AND I THINK IT'S ALL SO STUPIDLY
-// SPACED AND STYLED IT'S FUCKING TONKA TOYS"), each open on its list and on its Effort submenu.
+// The compact model menu's density versions (Leo 2026-10-28: "And I think it's all so stupidly
+// spaced and styled it's tonka toys"), each open on its list and on its Effort submenu.
 // `native` ships; `before` is the menu as it was. A menu with a harness rail opens the columns
 // (QuickModelColumns), so these run on a started chat's menu, the list menu with no rail.
 import { componentEntry } from "../../gallery/format";

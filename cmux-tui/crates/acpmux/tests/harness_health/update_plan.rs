@@ -71,6 +71,8 @@ impl Fixture {
             sources: Some(Sources {
                 npm: format!("http://127.0.0.1:{port}/npm"),
                 brew: format!("http://127.0.0.1:{port}/brew"),
+                antigravity: format!("http://127.0.0.1:{port}/antigravity"),
+                claude: format!("http://127.0.0.1:{port}/claude"),
             }),
             ..Settings::default()
         });

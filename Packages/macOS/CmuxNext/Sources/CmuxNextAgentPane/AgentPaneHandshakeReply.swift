@@ -35,33 +35,7 @@ enum AgentPaneHandshakeReply {
             step("host")
             // Each await of the page's handshake, for the relaunch bench (bench_relaunch_reconnect.py PHASES).
             AgentPaneLaunchTimings.shared.mark("agent_pane.handshake_endpoint")
-            // Only a chat without a session yet starts from the seed.
-            if model.sessionId == nil, let seed = await model.seed?.take() {
-                handshake.cwd = seed.cwd
-                handshake.draft = seed.draft
-                handshake.prompt = seed.prompt
-                handshake.promptAttachments = seed.promptAttachments
-                // A prompt a person's own action seeded goes out by itself with a single-use
-                // ticket bound to its promptId (cx-k21v gap 4, chief: person only). The seed hands
-                // its prompt out once, so a reload gets neither the prompt nor a ticket again.
-                if (seed.prompt?.isEmpty == false || seed.promptAttachments?.isEmpty == false), seed.promptBy.sendsBySelf {
-                    let issued = model.transport.gestures.issueSeedTicket()
-                    handshake.promptTicket = AgentPaneHandshake.PromptTicket(promptId: issued.promptId, ticket: issued.ticket)
-                } else if seed.prompt?.isEmpty == false || seed.promptAttachments?.isEmpty == false {
-                    // A CLI, MCP or script seed waits in the composer for the person's own Send.
-                    model.transport.gestures.holdAutomationSeed()
-                }
-                handshake.harness = seed.harness
-                handshake.model = seed.model
-                handshake.effort = seed.effort
-                handshake.peer = seed.host
-                if let peer = seed.host { handshake.machineName = peer }
-                if seed.showsHarnesses { handshake.harnesses = true }
-                if seed.picksCloud { handshake.pickCloud = true }
-                handshake.cloudStartHandoff = seed.cloudStartHandoff
-                handshake.autoCloudStartKey = seed.autoCloudStartKey
-                (handshake.adopt, handshake.pastTurns) = (seed.adopt, await AgentPanePastTurn.turns(of: seed.pastChat))
-            }
+            await takeSeed(into: &handshake, in: model)
             // The surface holds after the chat has a session (a reload
             // of the quick panel stays compact).
             handshake.surface = model.seed?.surface
@@ -79,8 +53,6 @@ enum AgentPaneHandshakeReply {
                 if handshake.cwd == nil { handshake.cwd = model.tabsNewTabFolder }
             }
             if model.sessionId == nil, let folderNeeded = model.seed?.folderNeeded { handshake.folderNeeded = AgentPaneHandshake.FolderNeeded(reason: folderNeeded.reason) }
-            // A start the last page sent and never saw end: this page shows it (AgentPaneCloudStartResume).
-            if request == .ready { handshake.cloudStartResume = model.cloudStartResumeForPage() }
             handshake.linkScheme = model.linkScheme
             handshake.tab = model.tabKey()
             // A chat on another machine names that machine (its host set it), never this Mac.
@@ -118,8 +90,16 @@ enum AgentPaneHandshakeReply {
             if request == .ready { handshake.subagentPane = model.shownSubagent?.subagent(of: chat) }
             handshake.revealTurn = model.pendingRevealTurn
             model.pendingRevealTurn = nil
+            if let chat,
+               let toneSubagent = AgentPaneShownSubagent(reveal: handshake.revealTurn, session: chat)?.subagent ?? handshake.subagentPane {
+                handshake.subagentTone = SubagentTabTitles.shared.tone(of: toneSubagent, of: chat)
+            }
             // Only a fresh page reads it; a reconnect keeps it for the page's own ready.
             if request == .ready {
+                // Where this tab left the chat rides on the reply, as on an adopt event
+                // (AgentPaneView+SessionAdopt): the page asked for it before it connected to acpmux.
+                // The tab's key as it is now, which is what the page's own ask would be answered by.
+                handshake.place = AgentPaneHandshake.Place(session: handshake.sessionId, tab: model.tabKey(), in: AgentPaneScrollAnchors.shared)
                 // At launch the last quit's state may still be read (AgentPaneRelaunchWake.hand): wait for it here.
                 if model.pendingWake == nil, let source = model.wakeSource { model.pendingWake = await source() }
                 AgentPaneLaunchTimings.shared.mark("agent_pane.handshake_wake")
@@ -130,6 +110,9 @@ enum AgentPaneHandshakeReply {
                 if AgentPaneShownSubagent(reveal: handshake.revealTurn, session: chat) == nil,
                    let woken = AgentPaneShownSubagent(subagent: model.pendingWake?.subagentPane, session: chat) {
                     model.shownSubagent = woken
+                    if handshake.subagentTone == nil {
+                        handshake.subagentTone = SubagentTabTitles.shared.tone(of: woken.subagent, of: woken.session)
+                    }
                 }
                 (model.handedWake, model.pendingWake) = (model.pendingWake, nil)
                 model.openWaits.ran(.handshake)
@@ -169,6 +152,57 @@ enum AgentPaneHandshakeReply {
             }
             return reply
         }
+    }
+
+    /// The seed's part of a handshake: only a chat without a session yet starts from its seed. The seed hands its
+    /// draft and prompt out once (``AgentPaneSeedSource/take()``), here.
+    static func takeSeed(into handshake: inout AgentPaneHandshake, in model: AgentPaneModel) async {
+        // Only a chat without a session yet starts from the seed.
+        guard model.sessionId == nil, let seed = await model.seed?.take() else { return }
+        if let hold = model.seed?.firstPromptHold { model.seed?.firstPromptHold = nil; model.transport.firstPromptHold = hold }
+        handshake.cwd = seed.cwd
+        handshake.draft = seed.draft
+        handshake.prompt = seed.prompt
+        handshake.promptAttachments = seed.promptAttachments
+        // A prompt a person's own action seeded goes out by itself with a single-use
+        // ticket bound to its promptId (cx-k21v gap 4, chief: person only). The seed hands
+        // its prompt out once, so a reload gets neither the prompt nor a ticket again.
+        if (seed.prompt?.isEmpty == false || seed.promptAttachments?.isEmpty == false), seed.promptBy.sendsBySelf {
+            let issued = model.transport.gestures.issueSeedTicket()
+            handshake.promptTicket = AgentPaneHandshake.PromptTicket(promptId: issued.promptId, ticket: issued.ticket)
+        } else if seed.prompt?.isEmpty == false || seed.promptAttachments?.isEmpty == false {
+            // A CLI, MCP or script seed waits in the composer for the person's own Send.
+            model.transport.gestures.holdAutomationSeed()
+        }
+        handshake.harness = seed.harness
+        handshake.model = seed.model
+        handshake.effort = seed.effort
+        handshake.peer = seed.host
+        if let peer = seed.host { handshake.machineName = peer }
+        if seed.showsHarnesses { handshake.harnesses = true }
+        if seed.picksCloud { handshake.pickCloud = true }
+        handshake.cloudStartHandoff = seed.cloudStartHandoff
+        handshake.autoCloudStartKey = seed.autoCloudStartKey
+        (handshake.adopt, handshake.pastTurns) = (seed.adopt, await AgentPanePastTurn.turns(of: seed.pastChat))
+        model.transport.endsTerminal = seed.adopt.flatMap { $0.endsTerminal == nil ? nil : $0 } // the host's, for the relay: the page never has it
+    }
+
+    /// What a new chat's seed hands a page that answered its handshake before the chat's tab existed (a prewarmed
+    /// spare the tab adopted, ``AgentPaneSeedAdopter``): the seed, the chat's start folder and its GitHub repository,
+    /// each as that chat's own `ready` reply carries it. The page takes it from its `acpmux-seed-adopt` event
+    /// (webviews newtab/seedAdoption.ts) as it takes those fields from a handshake.
+    static func seedAdoption(in model: AgentPaneModel) async -> AgentPaneHandshake {
+        var handshake = AgentPaneHandshake(transport: .acpmuxBridge, newSession: true)
+        await takeSeed(into: &handshake, in: model)
+        let filled = await model.startFolders.apply(to: &handshake, ready: true, model: model)
+        handshake.githubRepository = await AgentPaneGitHubRepository.read(at: handshake.cwd)
+        if let repository = handshake.githubRepository, let cwd = handshake.cwd {
+            AgentReplyPullRequests.shared.noteFolder(cwd, of: repository)
+        }
+        // A filled-in folder stays the workspace's, no root of its own (cx-9aps).
+        if let cwd = handshake.cwd, !filled { model.handshakeCwd = cwd }
+        handshake.tab = model.tabKey()
+        return handshake
     }
 
     /// `acpmux.restart`: the person's Restart acpmux on a refusal that named another binary on this

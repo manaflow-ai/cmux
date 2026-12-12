@@ -57,8 +57,7 @@ public import AppKit
             case .chat(let chat):
                 let row = commands?.item(.openChat(chat.id), title: chat.title)
                     ?? NSMenuItem(title: chat.title, action: nil, keyEquivalent: "")
-                row.image = chatImage(chat)
-                row.toolTip = chat.title // tooltip-native-allow: an NSMenuItem (commands.item returns one), native to menus
+                Self.show(chat, on: row, image: chatImage(chat))
                 menu.addItem(row)
             case .command(let command, let title, let symbol):
                 let row = commands?.item(command, title: title) ?? NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -100,6 +99,14 @@ public import AppKit
                 menu.addItem(row)
             }
         }
+    }
+
+    /// Words `row` for `chat`: its name and workspace (Rust's ``MenuBarMenuState/Chat/title``),
+    /// the full chat name as its tooltip.
+    static func show(_ chat: MenuBarMenuState.Chat, on row: NSMenuItem, image: NSImage?) {
+        row.title = chat.title
+        row.image = image
+        row.toolTip = chat.name.flatMap { $0.isEmpty ? nil : $0 } ?? chat.title // tooltip-native-allow: an NSMenuItem (commands.item returns one), native to menus
     }
 
     /// Open cmux shows Show/Hide All Windows' system-wide key, as Raycast's Open Raycast shows ⌥Space.
@@ -152,7 +159,8 @@ public import AppKit
 }
 
 /// Runs the menu bar's per-session rows (``MenuBarMenuSpec/Command``): a chat to open, a Computer
-/// Use session to resume or whose cursor to show. The menu's owner keeps it (a row's target is weak).
+/// Use session to resume or whose cursor to show, in the cmux item's menu and in the Computer Use
+/// item's, so the two run one path. The menu's owner keeps it (a row's target is weak).
 @MainActor public final class MenuBarCommandTarget: NSObject {
     private let run: @MainActor (MenuBarMenuSpec.Command) -> Void
 
@@ -160,7 +168,8 @@ public import AppKit
         self.run = run
     }
 
-    func item(_ command: MenuBarMenuSpec.Command, title: String) -> NSMenuItem {
+    /// A row that runs `command` (titled `title`) through this target.
+    public func item(_ command: MenuBarMenuSpec.Command, title: String) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: #selector(runCommand(_:)), keyEquivalent: "")
         item.target = self
         item.representedObject = command

@@ -629,7 +629,7 @@ await requireBrowserLane("subagent-tray-columns.test.ts", async () => {
   }
 
   // One tray line's anatomy (design/chat-transcript.md "Subagent row anatomy"; Leo, 2026-10-31:
-  // "why is this still so ass in latest nightly", and earlier "eg a lot of these subtitles are
+  // "why is this still so bad in latest nightly", and earlier "eg a lot of these subtitles are
   // bad"): one leading glyph, the title at least --ds-space-2 after it, no agent-type subtitle, no
   // redundant type word, a fixed status track after the time, and no card around
   // a tray with nothing running.

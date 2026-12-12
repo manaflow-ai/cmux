@@ -1,11 +1,12 @@
 use super::*;
 
 #[tokio::test]
-async fn antigravity_chat_accepts_its_gemini_login_and_invalidates_old_failure() {
+async fn antigravity_chat_accepts_its_own_login_and_invalidates_old_failure() {
     let home = tempfile::tempdir().unwrap();
+    let agy_store = home.path().join(".gemini");
     let cfg: Config = serde_json::from_value(json!({
         "harnesses": {"antigravity": {"argv": ["agy", "acp"],
-            "env": {"GEMINI_CLI_HOME": home.path()}}},
+            "env": {"GEMINI_HOME": agy_store}}},
         "store": {"mode": "memory"}
     }))
     .unwrap();
@@ -21,11 +22,12 @@ async fn antigravity_chat_accepts_its_gemini_login_and_invalidates_old_failure()
     .unwrap();
     hub.install_stored_session(meta, false, false, true);
     let session = hub.resolve("agy-login").unwrap();
-    let (profile, route) = hub.login_profile(&session, "gemini").await.unwrap();
-    let store = home.path().join(".gemini");
-    assert_eq!(account_home("gemini", &profile.env), Some(store.clone()));
+    // #69330: Antigravity signs in as itself, to its own store (`GEMINI_HOME`), not as Gemini.
+    let (profile, route) = hub.login_profile(&session, "antigravity").await.unwrap();
+    assert_eq!(account_home("antigravity", &profile.env), Some(agy_store.clone()));
+    assert!(hub.login_profile(&session, "gemini").await.is_err());
     assert!(hub.login_profile(&session, "codex").await.is_err());
-    hub.login_changed("gemini", &store, route.as_deref()).await.unwrap();
+    hub.login_changed("antigravity", &agy_store, route.as_deref()).await.unwrap();
     assert!(session.meta().auth_change.is_some());
     assert_eq!(session_evidence(&session.meta()).unwrap().state, State::Unknown);
 }
@@ -308,5 +310,79 @@ fn a_chat_in_its_own_account_home_signs_in_there() {
     assert_eq!(
         route_account::login_command(Some("codex login".into()), None),
         Some("codex login".into())
+    );
+}
+
+#[test]
+fn copilot_login_clears_only_a_prior_sign_out_in_its_own_home() {
+    let tmp = tempfile::tempdir().unwrap();
+    let env = BTreeMap::from([("COPILOT_HOME".into(), tmp.path().display().to_string())]);
+    let config = tmp.path().join("config.json");
+    for family in ["copilot", "github-copilot-cli"] {
+        let changed =
+            |after, state| credential_file_changed(family, &env, None, after, state, None);
+        std::fs::write(&config, r#"{"lastLoggedInUser":{}}"#).unwrap();
+        assert_eq!(changed(1, State::SignedOut), None);
+        std::fs::write(&config, r#"{"loggedInUsers":[{"login":"alice"}]}"#).unwrap();
+        let at = changed(1, State::SignedOut).unwrap();
+        assert_eq!(changed(at, State::SignedOut), None);
+        assert_eq!(changed(1, State::Expired), None);
+    }
+}
+
+#[test]
+fn claude_config_oauth_account_clears_stale_sign_out_on_macos() {
+    let tmp = tempfile::tempdir().unwrap();
+    let env = BTreeMap::from([("HOME".into(), tmp.path().display().to_string())]);
+    let config = tmp.path().join(".claude.json");
+
+    // Unrelated write or empty oauthAccount must not clear a prior auth failure.
+    for empty in [
+        r#"{"theme":"dark"}"#,
+        r#"{"oauthAccount":null}"#,
+        r#"{"oauthAccount":{}}"#,
+        r#"{"oauthAccount":{"emailAddress":"   ","accountUuid":""}}"#,
+    ] {
+        std::fs::write(&config, empty).unwrap();
+        assert_eq!(
+            credential_file_changed("claude", &env, None, 1, State::SignedOut, None),
+            None,
+            "{empty}"
+        );
+    }
+
+    // Writing a valid oauthAccount (emailAddress or accountUuid) clears State::SignedOut.
+    std::fs::write(&config, r#"{"oauthAccount":{"emailAddress":"dev@cmux.dev"}}"#).unwrap();
+    assert!(credential_file_changed("claude", &env, None, 1, State::SignedOut, None).is_some());
+    // An empty home path falls back to HOME rather than looking up a relative `.claude.json`.
+    assert!(
+        credential_file_changed("claude", &env, Some(Path::new("")), 1, State::SignedOut, None)
+            .is_some()
+    );
+
+    // Routine .claude.json writes must NOT clear State::Expired unless identity actually changed.
+    let same = ClaudeConfigIdentity { email: Some("dev@cmux.dev".into()), account_uuid: None };
+    assert_eq!(credential_file_changed("claude", &env, None, 1, State::Expired, None), None);
+    assert_eq!(credential_file_changed("claude", &env, None, 1, State::Expired, Some(&same)), None);
+    let prior = ClaudeConfigIdentity { email: Some("old@cmux.dev".into()), account_uuid: None };
+    assert!(
+        credential_file_changed("claude", &env, None, 1, State::Expired, Some(&prior)).is_some()
+    );
+
+    // Oversized .claude.json files (> MAX_CLAUDE_CONFIG_BYTES) are skipped safely.
+    let big = format!(
+        r#"{{"oauthAccount":{{"accountUuid":"uuid-1"}},"pad":"{}"}}"#,
+        "x".repeat((MAX_CLAUDE_CONFIG_BYTES as usize) + 64)
+    );
+    std::fs::write(&config, big).unwrap();
+    assert_eq!(credential_file_changed("claude", &env, None, 1, State::SignedOut, None), None);
+
+    // Custom CLAUDE_CONFIG_DIR keeps its own .claude.json inside that directory.
+    let alt = tmp.path().join("alt-claude");
+    std::fs::create_dir_all(&alt).unwrap();
+    std::fs::write(alt.join(".claude.json"), r#"{"oauthAccount":{"accountUuid":"acct-alt"}}"#)
+        .unwrap();
+    assert!(
+        credential_file_changed("claude", &env, Some(&alt), 1, State::SignedOut, None).is_some()
     );
 }

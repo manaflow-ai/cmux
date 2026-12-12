@@ -262,7 +262,7 @@ test("scrolled up, a static button above the composer jumps to the latest messag
 });
 
 test("once shown, the button stays shown back inside its distance and hides only at the latest message", async () => {
-  // Leo 2026-10-28: "I don't want to see that fucking, like, jump to bottom button be jumping around
+  // Leo 2026-10-28: "I don't want to see that like, jump to bottom button be jumping around
   // jittering and flickering like that." A gesture that turns back across the distance it shows at
   // turned it off and on again; it now hides only once the view is back at the latest message.
   const root = createRoot(dom.window.document.getElementById("root")!);

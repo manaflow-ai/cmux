@@ -1,0 +1,23 @@
+{
+  "id": "terminal-key-row-edges",
+  "title": "The terminal key row's two scroll edges are mirror images: keys fade over classic's 24 pt band into the pinned compose key on the left and into Customize Keys on the right, by the same strength for the same distance past each edge, with 4 pt gaps beside both pinned keys, at rest, mid-scroll, at the end and under real drags, keyboard up and down, light and dark",
+  "source": [
+    "regression:75360",
+    "aziz:2026-12-04"
+  ],
+  "kit": [
+    "CmuxMobileTerminalTests/KeyRowFadeTests",
+    "CmuxMobileTerminalTests/KeyRowDebugOffsetTests"
+  ],
+  "ui": [
+    "TerminalKeyRowEdgesUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/KeyRowEdges.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/KeyBar/TerminalKeyBar.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/KeyBar/KeyBarClipping.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/UITests/TerminalKeyRowEdgesUITests.swift",
+    "cmux-next-ios/UITests/TerminalKeyRowEdgesCaptureUITests.swift"
+  ]
+}

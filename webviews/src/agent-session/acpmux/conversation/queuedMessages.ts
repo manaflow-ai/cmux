@@ -2,8 +2,8 @@
 // 2026-10-25: "I don't know why these things are queued up. It's kind of strange."). It never
 // draws as a composer-queue row: the transcript shows it at once as the message it is (its
 // received line, IncomingMessageCard.tsx), in the one group of messages that wait
-// (pendingMessages.ts), never under a "Read after this turn" (Leo, 2026-10-29: "why the fuck do you
-// guys keep doing this fucking bullshit with the red after this turn?"). Its ⋯ menu is a message's,
+// (pendingMessages.ts), never under a "Read after this turn" (Leo, 2026-10-29: "why do you
+// guys keep doing this nonsense with the red after this turn?"). Its ⋯ menu is a message's,
 // not the person's queue row's: Deliver now, Copy, Dismiss (QueuedMessageCard.tsx). Once acpmux
 // starts it, the queue drops it and the prompt's own row is its card, delivered. The composer's queue, its fold and its count, are the person's own
 // prompts alone (ComposerQueue.tsx).
@@ -16,7 +16,8 @@
 // draws here as a message from that person, held with Approve and Decline while it waits for the
 // owner (acpmux `awaitingOwner`), then with the queue's label once approved.
 import { TRANSIENT_SHOW_MS, useSettledItems } from "../afterDelay";
-import type { ComposerAttachment } from "../attachments";
+import { inlineToken, withoutAttachedFileNotes, type ComposerAttachment } from "../attachments";
+import { attachmentPath } from "../fileAttachmentModel";
 import { isGuest } from "../multiplayer/participants";
 import { inboxText } from "./inboxNotice";
 import { QUEUED_MESSAGE, type AcpmuxRow, type AcpmuxSnapshot, type QueuedPromptImage } from "../model";
@@ -159,4 +160,124 @@ export function queuedAttachments(
 /// the prompt into the composer then would lose it, so Edit message leaves it in the queue.
 export function lacksImageBytes(attachments: readonly ComposerAttachment[]): boolean {
   return attachments.some((attachment) => attachment.kind === "image" && !attachment.data);
+}
+
+/// Restores a queued prompt's text and attachments (both inline base64 images and linked images /
+/// file attachments from `inlineParts`) for Edit (cancel-edit) and ArrowUp (pull-all).
+export async function queuedPromptRestore(
+  entry: Pick<QueuedEntry, "id" | "prompt" | "images" | "inlineParts">,
+  readImage?: (id: string) => Promise<string | undefined>,
+): Promise<{ text: string; attachments: ComposerAttachment[]; unavailable?: string }> {
+  const parts = entry.inlineParts;
+  if (!parts?.length) {
+    return {
+      text: withoutAttachedFileNotes(entry.prompt),
+      attachments: await queuedAttachments(entry.images, readImage),
+    };
+  }
+  const byId = new Map((entry.images ?? []).map((image) => [image.id, image]));
+  const usedImageIds = new Set<string>();
+  const attachments: ComposerAttachment[] = [];
+  let text = "";
+  let sawTextPart = false;
+  let sawPlaced = false;
+  for (const [index, part] of parts.entries()) {
+    if (part.kind === "text") {
+      sawTextPart = true;
+      text += withoutAttachedFileNotes(part.text);
+      continue;
+    }
+    if (part.kind === "file" && part.text && !part.uri) {
+      // A strip-mode attachment summary can contain a file's text but no typed text.
+      // The queue's prompt already holds the question and the file in this case.
+      sawPlaced ||= part.placed === true;
+      text += part.text;
+      continue;
+    }
+    if (
+      part.kind === "file" &&
+      part.companionOf !== undefined &&
+      parts.some((image) => image.kind === "image" && image.blockIndex === part.companionOf)
+    ) {
+      continue;
+    }
+    if (part.kind === "image") {
+      usedImageIds.add(part.id);
+      const known = byId.get(part.id);
+      const src = part.src ?? known?.src ?? (readImage ? await readImage(part.id) : undefined);
+      const companion =
+        part.blockIndex === undefined
+          ? undefined
+          : parts.find((file) => file.kind === "file" && file.companionOf === part.blockIndex);
+      const id = part.attachmentId ?? part.id;
+      const placed = part.placed === true;
+      const companionPath = companion?.kind === "file" && companion.uri ? attachmentPath(companion.uri) : undefined;
+      const companionName = companion?.kind === "file" ? companion.name : undefined;
+      attachments.push({
+        id,
+        kind: "image",
+        ...(placed ? { inline: true } : {}),
+        name: part.name ?? known?.name ?? "image",
+        mimeType: part.mimeType,
+        size: 0,
+        ...(src?.startsWith("data:") ? { data: src.slice(src.indexOf(",") + 1) } : {}),
+        ...(companionPath ? { originalPath: companionPath, originalName: companionName } : {}),
+        ...((part.source ?? known?.source) ? { source: part.source ?? known?.source } : {}),
+      });
+      if (placed) {
+        sawPlaced = true;
+        text += inlineToken(id);
+      }
+      continue;
+    }
+    if (part.kind === "file" && part.uri) {
+      const path = attachmentPath(part.uri);
+      if (!path) return { text: entry.prompt, attachments: [], unavailable: part.name };
+      const id = part.attachmentId ?? `queued-${entry.id}-${index}`;
+      const placed = part.placed === true;
+      attachments.push({
+        id,
+        kind: "link",
+        ...(placed ? { inline: true } : {}),
+        name: part.name,
+        mimeType: part.mimeType ?? "",
+        size: part.size ?? 0,
+        path,
+        ...(part.video ? { video: part.video } : {}),
+        ...(part.source ? { source: part.source } : {}),
+      });
+      if (placed) {
+        sawPlaced = true;
+        text += inlineToken(id);
+      }
+      continue;
+    }
+    if (part.kind === "pasted" && part.text) {
+      const id = part.attachmentId ?? `queued-${entry.id}-${index}`;
+      const placed = part.placed === true;
+      attachments.push({
+        id,
+        kind: "pasted",
+        ...(placed ? { inline: true } : {}),
+        name: part.name,
+        mimeType: "text/plain",
+        size: part.text.length,
+        text: part.text,
+      });
+      if (placed) {
+        sawPlaced = true;
+        text += inlineToken(id);
+      }
+      continue;
+    }
+    // A summary of a document or audio block contains no original bytes. Never
+    // report a partial draft as safe to dequeue (also covers unknown file parts).
+    return { text: entry.prompt, attachments: [], unavailable: part.name };
+  }
+  const extraImages = (entry.images ?? []).filter((image) => !usedImageIds.has(image.id));
+  if (extraImages.length) {
+    attachments.unshift(...(await queuedAttachments(extraImages, readImage)));
+  }
+  const finalText = sawTextPart || sawPlaced ? text : withoutAttachedFileNotes(entry.prompt) || text;
+  return { text: finalText, attachments };
 }

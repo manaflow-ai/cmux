@@ -19,9 +19,9 @@ extension AgentPaneView {
     /// View points per CSS pixel for the page currently drawing this pane.
     public var uiPointerPageZoom: Double {
         guard let page else { return webView.pageZoom * webView.magnification }
-        return page.showsChromium
+        return page.showsChromium || page.webKitViewIfLoaded == nil
             ? Double(DesignSettings.shared.uiScale) * page.additionalZoom
-            : page.webKitView.pageZoom * page.webKitView.magnification
+            : (page.webKitViewIfLoaded.map { $0.pageZoom * $0.magnification } ?? page.pageZoom)
     }
 
     // The picker itself is the page's own (webviews acpmux/uiPointer/picker.ts, installed at mount):

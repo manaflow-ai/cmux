@@ -122,7 +122,7 @@ pub(super) async fn route(
     sender_token: Option<crate::sender_token::Presented>,
 ) -> Result<Value, RpcError> {
     // A read-only paired machine reads, nothing else (`pairing.rs`), before any dispatcher.
-    let params = super::pairing::gate(conn, m, params)?;
+    let params = super::pairing::gate(hub, conn, m, params)?;
     // So does a teammate through the Cloud carrier, to its verbs (`carrier.rs`).
     let params = super::carrier::gate(hub, conn, m, params)?;
     if m == crate::rpc::method::MUX_SHUTDOWN {
@@ -158,6 +158,9 @@ pub(super) async fn route(
         return reply;
     }
     if let Some(reply) = super::consent_grant::dispatch(hub, conn, m, &params).await {
+        return reply;
+    }
+    if let Some(reply) = super::read_grant::dispatch(conn, m, &params).await {
         return reply;
     }
     // Agent byte channels: listen, unlisten, open (`channels.rs`).
@@ -257,9 +260,6 @@ pub(super) async fn route(
     if let Some(reply) = heap(|| super::memory_inbox::dispatch(hub, conn, m, &params)).await {
         return reply;
     }
-    if let Some(reply) = heap(|| super::prompt_coach::dispatch(hub, conn, m, &params)).await {
-        return reply;
-    }
     if let Some(reply) = heap(|| super::pull_request_actions::dispatch(hub, conn, m, &params)).await
     {
         return reply;
@@ -335,8 +335,7 @@ pub(super) async fn route(
         m,
         crate::rpc::method::MUX_CHAT_ROUTE_SET
             | crate::rpc::method::MUX_CHAT_MOVE
-            | "_acpmux/chat_place"
-            | "_acpmux/chat_place_set"
+            | crate::rpc::method::MUX_CHAT_SELECT
     );
     if !m.starts_with(PREFIX) || of_a_session {
         return heap(|| super::requests::handle_request(hub, conn, m, params, sender_token)).await;
@@ -779,17 +778,45 @@ pub(super) fn push_activity(hub: &Hub, conn: &Conn, ev: &HubEvent) {
     }
 }
 
-/// `_acpmux/watch_take_over {sessionId, ifLive?}`: the watched chat runs the conversation itself
-/// (`hub/watch.rs`).
-pub(super) async fn watch_take_over(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
+/// `_acpmux/watch_take_over {sessionId, ifLive?, waitWhileLive?, endsTerminal?, endsOwner?, stopsWork?}`: the watched chat
+/// runs the conversation itself (`hub/watch.rs`). `endsTerminal` is the terminal process that runs
+/// the conversation now, which ends first where only one process may run it
+/// (`hub/terminal_owner.rs`). `endsOwner: true` names that process as acpmux itself recorded it
+/// when the chat handed the conversation over (`Watching::owner`), for a caller that has the chat
+/// and not its terminal. Both are read only from this machine's own connections, never from a
+/// remote one, which ends no process here.
+pub(super) async fn watch_take_over(
+    hub: &Arc<Hub>,
+    params: &Value,
+    origin: super::Origin,
+) -> Result<Value, RpcError> {
     let s = hub.resolve(super::session_key(params)?)?;
     let if_live = crate::adopt::IfLive::parse(super::str_param(params, "ifLive"))
         .map_err(RpcError::invalid_params)?;
-    hub.watch_take_over(&s, if_live).await
+    let ends_terminal = crate::adopt::EndsTerminal::parse(params.get("endsTerminal"))
+        .map_err(RpcError::invalid_params)?
+        .filter(|_| !origin.web_class());
+    let ends_owner =
+        params.get("endsOwner").and_then(Value::as_bool).unwrap_or(false) && !origin.web_class();
+    // `stopsWork` beside `endsOwner`: the person agreed that work the recorded agent runs ends.
+    let stops_work = params.get("stopsWork").and_then(Value::as_bool).unwrap_or(false);
+    let ends_terminal = ends_terminal.or_else(|| {
+        let owner = ends_owner.then(|| Hub::recorded_owner(&s)).flatten()?;
+        Some(crate::adopt::EndsTerminal { stops_work, ..owner })
+    });
+    // `waitWhileLive`: a reply's take over waits while another app runs the conversation
+    // (`hub/take_over_wait.rs`), instead of the `adopt.live` choice. Only with `ifLive` refuse.
+    let wait = params.get("waitWhileLive").and_then(Value::as_bool).unwrap_or(false);
+    if wait && if_live == crate::adopt::IfLive::Refuse {
+        return hub.watch_take_over_when_free(&s, ends_terminal).await;
+    }
+    hub.watch_take_over(&s, if_live, ends_terminal).await
 }
 
-/// `_acpmux/release_to_watch {sessionId, terminalPid?}`: once idle, the chat's harness stops and
-/// the chat watches its own transcript, which a terminal now runs (`hub/release_to_watch.rs`).
+/// `_acpmux/release_to_watch {sessionId, terminalPid?, stopsBackground?}`: once idle, the chat's
+/// harness stops and the chat watches its own transcript, which a terminal now runs
+/// (`hub/release_to_watch.rs`). `stopsBackground`: work the agent runs in the background does not
+/// hold the release; it ends with the agent.
 /// `terminalPid` is the process that runs the conversation next (`acpmux resume-here`, which
 /// becomes the harness): the chat's prompts go into it. It binds only when it is the caller itself
 /// over this machine's unix socket, by the pid the kernel gave at accept. Any other `terminalPid`
@@ -804,10 +831,7 @@ pub(super) async fn release_to_watch(
 ) -> Result<Value, RpcError> {
     use crate::sender_harness::SocketPeer;
     let s = hub.resolve(super::session_key(params)?)?;
-    // Write to a chat a terminal runs off (the default): `terminalPid` is not read at all, and the
-    // chat becomes a View Only watch as before.
-    let named = params.get("terminalPid").filter(|v| !v.is_null() && hub.terminal_chat_writable());
-    let terminal = match named {
+    let terminal = match params.get("terminalPid").filter(|v| !v.is_null()) {
         None => None,
         Some(named) => {
             let named = named.as_u64().and_then(|p| u32::try_from(p).ok());
@@ -815,11 +839,19 @@ pub(super) async fn release_to_watch(
                 (Some(named), super::Origin::Local, SocketPeer::Pid(pid)) if named == pid => {
                     Some(pid)
                 }
-                _ => return Err(terminal_unverified()),
+                // Write to a chat a terminal runs on: the chat's prompts would go into the named
+                // process, so one that is not proven refuses the whole release.
+                _ if hub.terminal_chat_writable() => return Err(terminal_unverified()),
+                // Off (the default): an unproven process binds nothing, and the chat becomes a
+                // View Only watch as before.
+                _ => None,
             }
         }
     };
-    hub.release_to_watch(&s, terminal).await
+    // The caller's word that work the agent runs in the background may end with it; without it
+    // the release waits for that work.
+    let stops_background = params.get("stopsBackground").and_then(Value::as_bool).unwrap_or(false);
+    hub.release_to_watch(&s, terminal, stops_background).await
 }
 
 /// A `terminalPid` the daemon cannot prove is its caller's own (`release_to_watch`).

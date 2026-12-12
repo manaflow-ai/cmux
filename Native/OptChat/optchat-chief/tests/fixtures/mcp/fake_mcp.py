@@ -11,8 +11,13 @@
                  (session era; --token T makes it answer 401 without it;
                  --revoke-on-call then revokes T at the first tools/call, mid-session,
                  and the refresh grant hands out its successor).
+--once FILE      start only once: a second start finds FILE, says why on stderr and exits 1
+                 (a server that cannot come back after it dropped).
+--no-tools       tools/list answers an empty list (a server that serves no tools).
+echo "__exit__"  the process exits mid-call (a server that drops mid-session).
 """
-import json, sys, threading, time, uuid
+import json, os, sys, threading, time, uuid
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 ERA = "stateless" if "--era" in sys.argv and sys.argv[sys.argv.index("--era") + 1] == "stateless" else "session"
 lock = threading.Lock()
@@ -26,6 +31,13 @@ counter = {"n": 0}
 # then the token.
 DEVICE = sys.argv[sys.argv.index("--device") + 1] if "--device" in sys.argv else None
 device_polls = {"n": 0}
+
+if "--once" in sys.argv:
+    ONCE = sys.argv[sys.argv.index("--once") + 1]
+    if os.path.exists(ONCE):
+        print("ERROR: another copy holds the lock " + ONCE, file=sys.stderr, flush=True)
+        sys.exit(1)
+    open(ONCE, "w").close()
 
 TOOLS = [
     {"name": "echo", "description": "Echo the text back.", "annotations": {"readOnlyHint": True},
@@ -101,7 +113,7 @@ def handle(msg):
         if meta.get("io.modelcontextprotocol/protocolVersion") != "2026-07-28":
             return err(-32022, "send the protocol version in _meta")
     if method == "tools/list":
-        return ok({"tools": TOOLS})
+        return ok({"tools": [] if "--no-tools" in sys.argv else TOOLS})
     if method == "prompts/list":
         return ok({"prompts": PROMPTS})
     if method == "prompts/get":
@@ -126,6 +138,8 @@ def handle(msg):
         name = p.get("name")
         args = p.get("arguments") or {}
         if name == "echo":
+            if args.get("text") == "__exit__":
+                os._exit(1)
             return ok(text(args.get("text", "")))
         if name == "touch":
             counter["n"] += 1

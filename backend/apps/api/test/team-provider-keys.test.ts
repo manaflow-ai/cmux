@@ -1,8 +1,10 @@
 import { env } from "cloudflare:workers"
 import { runInDurableObject } from "cloudflare:test"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import type { Env } from "../src/env.ts"
-import { withProviderKey } from "../src/hand-providers.ts"
+import { handProviders, withProviderKey } from "../src/hand-providers.ts"
+import { fakeProviderPlatform } from "./machine-providers-fake.ts"
+import { setTestProviderPlatform } from "../src/machine-providers.ts"
 import { pickSandboxProvider } from "../src/hand-sandbox.ts"
 import { providerKeyProblem, resolveTeamProviderKey } from "../src/team-provider-keys.ts"
 import { deliver, call } from "./team-stack-support.ts"
@@ -91,7 +93,8 @@ describe("team sandbox provider keys (bring your own key)", { timeout: 60_000 },
 
   it("a team's sandbox runs on the team's key ahead of the deployment's, and falls back without one", async () => {
     const t = await rolesTeam()
-    const base = { ...testEnv, HAND_E2B_API_KEY: "deployment-e2b-key", HAND_DAYTONA_API_KEY: "deployment-daytona-key" } as Env
+    const { platform } = fakeProviderPlatform()
+    const base = { ...testEnv, PLATFORM: platform, HAND_E2B_API_KEY: "deployment-e2b-key", HAND_DAYTONA_API_KEY: "deployment-daytona-key" } as Env
     const caller = { kind: "owner", user: t.creator.user } as never
 
     const none = await pickSandboxProvider(base, caller, "e2b", t.team)
@@ -105,24 +108,37 @@ describe("team sandbox provider keys (bring your own key)", { timeout: 60_000 },
     // The other provider still uses the deployment's key.
     expect((await pickSandboxProvider(base, caller, "daytona", t.team))!.env.HAND_DAYTONA_API_KEY).toBe("deployment-daytona-key")
     // No provider named: the one the team has a key for goes first, even on a deployment with no key of its own.
-    const bare = { ...testEnv, HAND_E2B_API_KEY: undefined, HAND_DAYTONA_API_KEY: undefined, HAND_FREESTYLE_API_KEY: undefined } as unknown as Env
+    const bare = { ...testEnv, PLATFORM: platform, HAND_E2B_API_KEY: undefined, HAND_DAYTONA_API_KEY: undefined, HAND_FREESTYLE_API_KEY: undefined } as unknown as Env
     expect(await pickSandboxProvider(bare, caller, undefined, t.team)).toMatchObject({ provider: { id: "e2b" }, keyTeam: t.team })
     // No team: the deployment's key.
     expect((await pickSandboxProvider(base, caller, "e2b", undefined))!.env.HAND_E2B_API_KEY).toBe("deployment-e2b-key")
+  })
+
+  it("a deployment with only a provider key's neutral name (catalog aliases) is ready and sends it", async () => {
+    const t = await rolesTeam()
+    const { platform, calls } = fakeProviderPlatform()
+    const neutral = { ...testEnv, PLATFORM: platform, HAND_FREESTYLE_API_KEY: undefined, HAND_VM_API_KEY: "deployment-neutral-key", HAND_SANDBOX_SNAPSHOT: "snap" } as unknown as Env
+    setTestProviderPlatform(platform)
+    onTestFinished(() => setTestProviderPlatform(null))
+    const picked = await pickSandboxProvider(neutral, { kind: "owner", user: t.creator.user } as never, "freestyle", undefined)
+    expect(picked?.provider.ready(picked.env)).toBe(true)
+    await picked!.provider.pause(picked!.env, "vm-1")
+    expect(calls.at(-1)?.env).toMatchObject({ HAND_VM_API_KEY: "deployment-neutral-key" })
+    expect(calls.at(-1)?.env).not.toHaveProperty("HAND_FREESTYLE_API_KEY")
   })
 
   it("test makes one read with the team's key and never echoes it", async () => {
     const t = await rolesTeam()
     expect((await op(t.creator.token, "team.provider_key.test", { provider: "e2b" }, t.team)).body.value).toMatchObject({ ok: false, status: null, message: "no key is set for this provider" })
     expect((await op(t.creator.token, "team.provider_key.set", { provider: "e2b", secret: KEY }, t.team)).body.ok).toBe(true)
-    const keys: Array<string | null> = []
-    const real = globalThis.fetch
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const req = new Request(input, init)
-      if (new URL(req.url).hostname !== "api.e2b.dev") return real(input, init)
-      keys.push(req.headers.get("x-api-key"))
-      return keys.length === 1 ? Response.json([]) : Response.json({ message: "Invalid API key" }, { status: 401 })
+    const keys: Array<string | undefined> = []
+    const fake = fakeProviderPlatform((c) => {
+      if (c.kind !== "hand" || c.method !== "probe" || c.provider !== "e2b") return { ok: false, error: { code: "unexpected", message: "unexpected", final: true } }
+      keys.push(c.env.HAND_E2B_API_KEY)
+      return { ok: true, value: keys.length === 1 ? { ok: true, status: 200 } : { ok: false, status: 401 } }
     })
+    setTestProviderPlatform(fake.platform)
+    onTestFinished(() => setTestProviderPlatform(null))
     const ok = await op(t.creator.token, "team.provider_key.test", { provider: "e2b" }, t.team)
     expect(ok.body.value).toEqual({ provider: "e2b", ok: true, status: 200, message: "the provider accepted the key" })
     const refused = await op(t.creator.token, "team.provider_key.test", { provider: "e2b" }, t.team)
@@ -137,8 +153,9 @@ describe("team sandbox provider keys (bring your own key)", { timeout: 60_000 },
     expect(codeOf(await op(t.creator.token, "team.provider_key.set", { provider: "modal", secret: KEY }, t.team))).toBe("validation.invalid")
     expect(codeOf(await op(t.creator.token, "team.provider_key.set", { provider: "e2b", secret: "short" }, t.team))).toBe("validation.invalid")
     expect(providerKeyProblem(KEY)).toBeUndefined()
-    const e = { HAND_E2B_API_KEY: "a", HAND_DAYTONA_API_KEY: "b" } as unknown as Env
-    expect(withProviderKey(e, "daytona", "c")).toMatchObject({ HAND_E2B_API_KEY: "a", HAND_DAYTONA_API_KEY: "c" })
-    expect(withProviderKey(e, "unknown", "c")).toBe(e)
+    const e = { HAND_E2B_API_KEY: "a", HAND_DAYTONA_API_KEY: "b", PLATFORM: fakeProviderPlatform().platform } as unknown as Env
+    const all = await handProviders(e)
+    expect(withProviderKey(e, all.daytona, "c")).toMatchObject({ HAND_E2B_API_KEY: "a", HAND_DAYTONA_API_KEY: "c" })
+    expect(withProviderKey(e, all.unknown, "c")).toBe(e)
   })
 })

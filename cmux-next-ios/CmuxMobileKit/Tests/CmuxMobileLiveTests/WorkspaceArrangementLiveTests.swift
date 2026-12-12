@@ -59,16 +59,17 @@ import Testing
         #expect(LiveWorkspaceCreationBackend.unreadSurfaces(of: ws, in: quiet).isEmpty)
     }
 
-    /// The trust question stays on the Mac: the phone says what to do, step by step.
-    @Test func trustStepsSayWhatToDo() {
-        let text = LiveWorkspaceCreationBackend.trustSteps(folder: "proj")
-        #expect(text.hasPrefix("Claude isn't trusted in proj."))
-        #expect(text.contains("1. On the Mac, open this workspace in cmux and choose Trust when it asks."))
-        #expect(text.contains("2. Here, open this workspace's terminal, type claude, press Return"))
-        #expect(text.hasSuffix("Then start the chat again."))
-        // Another agent's chat names that agent, and has no claude step.
-        let codex = LiveWorkspaceCreationBackend.trustSteps(folder: "proj", agent: "Codex", family: "codex")
-        #expect(codex == "Codex isn't trusted in proj. On the Mac, open this workspace in cmux and choose Trust when it asks, then start the chat again.")
+    /// T45 (Aziz: "Everything should be allowed by default."): the phone asks the trust question
+    /// itself when a start is refused for it (``FolderTrustStartTests``); these words show only after
+    /// Not Now, and point at that question, never at the Mac.
+    @Test func notTrustedYetPointsAtThePhonesOwnTrustQuestion() {
+        let text = LiveWorkspaceCreationBackend.notTrustedYet(folder: "proj")
+        #expect(text == "Claude isn't trusted in proj yet, so it didn't start. Choose Trust Folder when it asks to start there.")
+        #expect(!text.contains("On the Mac"))
+        let codex = LiveWorkspaceCreationBackend.notTrustedYet(folder: "proj", agent: "Codex")
+        #expect(codex.hasPrefix("Codex isn't trusted in proj yet,"))
+        let marked = LiveWorkspaceCreationBackend.markedUntrusted(folder: "proj")
+        #expect(marked == "You marked proj Don't Trust, so agents can't start there. Choose Trust Folder when it asks to start there.")
     }
 
     /// The cmux model service down on the Mac (`route.unavailable`): a plain sentence, never
@@ -108,15 +109,18 @@ import Testing
         #expect(tree.workspaces[0].icon == "hammer")
     }
 
-    /// A chat workspace starts only in one of the Mac's workspace folders (acpmux's
-    /// remote guard takes those), given as the phone shows it or absolute.
-    @Test func chatFolderIsAMacWorkspaceFolder() {
+    /// A chat workspace starts in any folder on the Mac (T45), the home folder too: one of its
+    /// workspace folders as the phone shows it, an absolute folder, or `~/…` under the Mac's home.
+    @Test func aChatWorkspaceStartsInAnyFolderOnTheMac() {
         let known: Set<String> = ["/Users/me/code/app", "/Users/me/notes"]
         #expect(LiveWorkspaceCreationBackend.chatFolder("~/code/app", known: known) == "/Users/me/code/app")
-        #expect(LiveWorkspaceCreationBackend.chatFolder("/Users/me/notes", known: known) == "/Users/me/notes")
-        #expect(LiveWorkspaceCreationBackend.chatFolder("~/elsewhere", known: known) == nil)
-        #expect(LiveWorkspaceCreationBackend.chatFolder(nil, known: known) == nil)
-        #expect(LiveWorkspaceCreationBackend.chatFolderRefusal.contains("Open Folder…"))
+        #expect(LiveWorkspaceCreationBackend.macFolder("/Users/me/notes", known: known) == "/Users/me/notes")
+        #expect(LiveWorkspaceCreationBackend.macFolder("~/elsewhere", known: known) == "/Users/me/elsewhere")
+        #expect(LiveWorkspaceCreationBackend.macFolder("~", known: known) == "/Users/me")
+        #expect(LiveWorkspaceCreationBackend.macFolder("/", known: known) == "/")
+        // Only a folder the phone can't place is not sent, and the sentence says how to pick it.
+        #expect(LiveWorkspaceCreationBackend.macFolder(nil, known: known) == nil)
+        #expect(LiveWorkspaceCreationBackend.unknownFolder.contains("Browse Folders"))
     }
 
     @Test func queueRecordsMapToTheChat() throws {
@@ -147,8 +151,6 @@ import Testing
         #expect(LiveWorkspaceCreationBackend.createdGroupID(["ok": true]) == nil)
     }
 
-    // The group order is Rust's (cmux-mobile-link-ffi `workspace_groups`): only the iOS build links it.
-    #if os(iOS)
     /// The tree takes the Mac's groups from `list-personal`.
     @Test func treeCarriesGroups() throws {
         var tree = try DaemonTree(reply: WorkspaceArrangementLiveTests.reply, macID: "m")
@@ -158,5 +160,57 @@ import Testing
         #expect(tree.workspaces.map { $0.group?.id } == ["grp_1", nil, nil])
         #expect(tree.workspaces.map(\.sidebarIndex) == [2, 0, 1])
     }
-    #endif
+}
+
+/// T45 (Aziz: "Everything should be allowed by default."): the lines a phone sends to order the
+/// Mac's Pinned section, as the Mac's own sidebar orders it.
+@Suite struct PinnedTileMoveLiveTests {
+    private func pinned(_ id: String, item: String?, resource: String) -> Workspace {
+        var ws = Workspace(id: id, macID: "m", title: id, directory: "~", tabs: [], lastActivityAt: Date())
+        (ws.isPinned, ws.pinItemID, ws.resourceID) = (true, item, resource)
+        return ws
+    }
+
+    private let pins = [SidebarArrangement.Pin(itemID: "itm_a", value: "reg:ws_a"), .init(itemID: "itm_b", value: "reg:ws_b"),
+                        .init(itemID: "itm_c", value: "reg:ws_c")]
+
+    @Test func withTheSidebarDocumentATileGoesBeforeOrAfterItsAnchor() throws {
+        let arrangement = SidebarArrangement(pins: pins, documentItems: ["reg:ws_a": "itm_a"])
+        let (a, c) = (pinned("a", item: "itm_a", resource: "ws_a"), pinned("c", item: "itm_c", resource: "ws_c"))
+        let below = try #require(LiveWorkspaceCreationBackend.pinMove(a, next: c, after: true, in: arrangement, registryID: "reg"))
+        #expect(below.operation == "sidebar.move")
+        #expect(below.params["items"] as? [String] == ["itm_a"])
+        #expect(below.params["to"] as? [String: String] == ["section": "sec_pinned", "after": "itm_c"])
+        let above = try #require(LiveWorkspaceCreationBackend.pinMove(c, next: a, after: false, in: arrangement, registryID: "reg"))
+        #expect(above.params["to"] as? [String: String] == ["section": "sec_pinned", "before": "itm_a"])
+    }
+
+    @Test func withoutTheDocumentTheLayoutMovesItToTheAnchorsIndex() throws {
+        let arrangement = SidebarArrangement(pins: pins)
+        let (a, b, c) = (pinned("a", item: "itm_a", resource: "ws_a"), pinned("b", item: "itm_b", resource: "ws_b"),
+                         pinned("c", item: "itm_c", resource: "ws_c"))
+        func op(_ move: (operation: String, params: [String: Any])?) -> [String: String] {
+            #expect(move?.operation == "sidebar_layout.update")
+            let op = move?.params["op"] as? [String: Any] ?? [:]
+            return op.mapValues { "\($0)" }
+        }
+        // Counted without the moved tile: a after c is index 2 of [b, c].
+        #expect(op(LiveWorkspaceCreationBackend.pinMove(a, next: c, after: true, in: arrangement, registryID: "reg"))
+                == ["kind": "item.move", "id": "itm_a", "section": "sec_pinned", "index": "2"])
+        #expect(op(LiveWorkspaceCreationBackend.pinMove(c, next: a, after: false, in: arrangement, registryID: "reg"))["index"] == "0")
+        #expect(op(LiveWorkspaceCreationBackend.pinMove(b, next: a, after: false, in: arrangement, registryID: "reg"))["index"] == "0")
+    }
+
+    /// A workspace pinned a moment ago (New Workspace Above a pinned row) has no tile id on its
+    /// row yet: its ref finds its tile. A workspace with no tile, or no pins at all, has no move.
+    @Test func aJustPinnedWorkspaceIsFoundByItsRef() throws {
+        let arrangement = SidebarArrangement(pins: pins)
+        let fresh = pinned("b", item: nil, resource: "ws_b")
+        let move = try #require(LiveWorkspaceCreationBackend.pinMove(fresh, next: pinned("a", item: "itm_a", resource: "ws_a"), after: false,
+                                                                    in: arrangement, registryID: "reg"))
+        #expect((move.params["op"] as? [String: Any])?["id"] as? String == "itm_b")
+        let stranger = pinned("x", item: nil, resource: "ws_x")
+        #expect(LiveWorkspaceCreationBackend.pinMove(stranger, next: fresh, after: true, in: arrangement, registryID: "reg")?.operation == nil)
+        #expect(LiveWorkspaceCreationBackend.pinMove(fresh, next: stranger, after: true, in: SidebarArrangement(), registryID: "reg")?.operation == nil)
+    }
 }

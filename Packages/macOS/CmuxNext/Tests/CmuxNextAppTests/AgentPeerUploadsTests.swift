@@ -35,7 +35,7 @@ import Testing
 
     /// A chat of this Mac's own acpmux never streams a file through the acpmux socket: its files are
     /// on this disk already, staged where the composer wrote them and renamed into place (Leo,
-    /// 2026-11-22: "IT'S ON FUCKING DISK WE DONT NEED TO MOVE AND RE-RENDER A FUCKING SCREENSHARED
+    /// 2026-11-22: "It's on disk we dont need to move and re-render a screenshared
     /// VIDEO"; a 188 MB recording took 128 s through `_acpmux/file_put_chunk`). Only a peer's chat
     /// goes to its machine.
     @Test func aLocalChatWithASessionNeverStreamsThroughAcpmux() {

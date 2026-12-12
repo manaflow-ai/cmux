@@ -1,5 +1,5 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
-// Host glass (hostGlass.ts; Leo, 2026-11-06: "why the f*** is this not glass? Like the way the native
+// Host glass (hostGlass.ts; Leo, 2026-11-06: "why is this not glass? Like the way the native
 // menus are"): a floating surface in a see-through Chromium page, before (the page's own glass, which
 // lays the theme surface under its tint because its blur never reaches the window glass) and with the
 // App's glass under it. The gallery runs no AppKit, so a stand-in draws the App's part: the wallpaper
@@ -303,7 +303,7 @@ export default componentEntry<Props>({
   load: async () => HostGlassGallery,
   variants: {
     before: {
-      note: "Before: the page's own glass in a see-through Chromium page. Its blur never reaches the window glass, so it lays the theme surface under its tint and reads as a flat box (Leo: 'why the f*** is this not glass?').",
+      note: "Before: the page's own glass in a see-through Chromium page. Its blur never reaches the window glass, so it lays the theme surface under its tint and reads as a flat box (Leo: 'why is this not glass?').",
       props: { look: "before", scheme: "dark" },
     },
     clear: {

@@ -54,8 +54,9 @@ import Testing
     /// A Mac from before the paged list (it ignores `limit`) answers the first page's watch with
     /// its whole list, uncompressed, in the link's 16 KiB frames, and it may all arrive before
     /// this phone's check of the Mac passed. That answer to the phone's own request is kept
-    /// whole: the hub is ready with every chat once the check passes. Before, the budget meant
-    /// for notifications cut the list off part way (at about 4 MiB) and dropped it silently.
+    /// whole: the hub is ready with every chat read once the check passes (and holds the newest
+    /// of them up to its cap, ``AcpmuxSessionCap``). Before, the budget meant for notifications
+    /// cut the list off part way (at about 4 MiB) and dropped it silently.
     @Test func anOlderMacsWholeListBeforePairingArrivesWhole() async throws {
         let rows = 4000
         let channel = OlderMacChannel(rows: rows)
@@ -70,7 +71,8 @@ import Testing
         await bind.value
         #expect(channel.listBytes > AcpmuxConnection.MessageJoiner.chunk * 512, "the list is \(channel.listBytes) bytes")
         #expect(hub.isReady, "the hub was not ready after a \(channel.listBytes)-byte list: \(hub.lastError ?? "")")
-        #expect(hub.sessions.count == rows)
+        #expect(hub.sessions.count + hub.evictedCount == rows, "\(hub.sessions.count) held, \(hub.evictedCount) let go of \(rows)")
+        #expect(hub.sessions.count <= AcpmuxSessionCap.limit)
         #expect(!channel.closed)
         await hub.bind(nil)
     }

@@ -76,10 +76,10 @@ public final class CEFEngine: BrowserEngine {
         return .available
     }
 
-    /// Why Chromium cannot open a tab now, nil when it can (or may still
-    /// start: idle or loading).
+    /// Why Chromium cannot open a tab now, nil when it can (or may still start: idle or loading). A second copy
+    /// (`CEFSecondCopy`) says `.profileInUse` first, never "downloading", which would open its tabs in WebKit.
     public var unavailableReason: CEFUnavailableReason? {
-        if let pending = runtimeSource.unavailableReason { return pending }
+        if let pending = CEFRuntime.shared.refusedAsSecondCopy ? .profileInUse : runtimeSource.unavailableReason { return pending }
         switch CEFRuntime.shared.state {
         case .failed(let message): return .startFailed(message)
         case .shutDown: return .shutDown
@@ -340,6 +340,9 @@ public final class CEFEngine: BrowserEngine {
 
     /// Asks the person for files when a page's chooser reaches the app with no agent offer for its tab
     /// (`CEFRuntime+FileDialogs`): the App's made-ahead panel.
+    /// Page file choosers that reached the app (`debug.cef` `file_dialogs`).
+    public var fileDialogReport: [String: String] { CEFRuntime.shared.fileDialogTrace.reportFields }
+
     public var fileInput: (any WebFileInputAnswering)? {
         get { CEFRuntime.shared.fileInput }
         set { CEFRuntime.shared.fileInput = newValue }
@@ -432,7 +435,7 @@ public final class CEFEngine: BrowserEngine {
            shim.navigationRestoreSupported() == 1, shim.forkAPIVersion() >= CEFTab.navigationRestoreForkAPI {
             tab.pendingRestore = state
         }
-        if let url = configuration.initialURL { tab.load(url) }
+        if let url = configuration.initialURL { tab.load(url) }; if configuration.startsInBackground { CEFBackgroundLoad.start(tab) }
         return tab
     }
 

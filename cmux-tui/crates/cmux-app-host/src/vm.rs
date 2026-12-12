@@ -12,6 +12,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem::ManuallyDrop;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -22,6 +23,8 @@ use rquickjs::{CatchResultExt, Context, Ctx, Function, Object, Runtime};
 use serde_json::{Value, json};
 
 use crate::protocol::{AppInfo, FatalReason, FromHost};
+
+mod streams;
 
 /// The engine-neutral runtime, built from `js/src` by `js/build.ts`.
 pub static RUNTIME_JS: cmux_embed::PackedStr =
@@ -144,6 +147,8 @@ struct Shared {
     subscriptions: BTreeSet<u64>,
     /// Live watches of the daemon's signals cache (`watch`), under the same cap.
     watches: BTreeSet<u64>,
+    /// Open streams (`openStream`, [`streams`]), under the same cap.
+    streams: BTreeSet<u64>,
     outbox_bytes: usize,
     /// The VM produced more messages, timers or subscriptions than allowed.
     flooded: bool,
@@ -365,10 +370,12 @@ unsafe impl Allocator for CountingAllocator {
 }
 
 /// One app's VM.
+///
+/// The engine is freed on drop only while no limit ever stopped it: see [`AppVm::engine_poisoned`].
 pub struct AppVm {
-    // Field order matters: the context must drop before the runtime.
-    context: Context,
-    runtime: Runtime,
+    // Dropped by hand in `Drop`, the context before the runtime.
+    context: ManuallyDrop<Context>,
+    runtime: ManuallyDrop<Runtime>,
     shared: Rc<RefCell<Shared>>,
     /// The VM clock (`base`, plus `skipped`: nanoseconds it is ahead of `base.elapsed()`,
     /// [`AppVm::advance_clock`]), the entry deadline and the stop flags.
@@ -416,8 +423,8 @@ impl AppVm {
             ..Shared::default()
         }));
         let mut vm = Self {
-            context,
-            runtime,
+            context: ManuallyDrop::new(context),
+            runtime: ManuallyDrop::new(runtime),
             shared,
             gate,
             cpu: limits.cpu.map(CpuWindow::new),
@@ -541,8 +548,14 @@ impl AppVm {
     }
 
     pub fn event(&mut self, sub: u64, body: &Value) -> Result<(), VmError> {
+        let item = streams::before_event(&mut self.shared.borrow_mut(), sub, body);
         let args = (sub as f64, body.to_string());
-        self.entry_unit("event", move |ctx| call_global::<_, ()>(ctx, "__cmuxAppEvent", args))
+        let outcome =
+            self.entry_unit("event", move |ctx| call_global::<_, ()>(ctx, "__cmuxAppEvent", args));
+        if item && outcome.is_ok() {
+            streams::after_item(&mut self.shared.borrow_mut(), sub);
+        }
+        outcome
     }
 
     /// A daemon signals cache state for watch `watch` (`__cmuxAppWatch`).
@@ -644,6 +657,24 @@ impl AppVm {
     /// Why the VM died, if it did. A dead VM refuses every entry.
     pub fn dead(&self) -> Option<FatalReason> {
         self.dead
+    }
+
+    /// True once a limit (the deadline, memory, the outbox) stopped the engine, possibly in the
+    /// middle of a builtin. QuickJS's error paths there are not all sound: an interrupt inside
+    /// `Array.prototype.find` frees the element it already freed (fixed upstream in quickjs-ng
+    /// e22ce4de4, after the release rquickjs ships), so the heap can hold an object that
+    /// is referenced more times than it is counted. Freeing that runtime walks the heap and
+    /// aborts the process (`gc_decref_child: JS_REF_COUNT(p) > 0`, cmuxterm-hq#15405), or
+    /// reads freed memory with assertions off. Such an engine is never freed: [`Drop`]
+    /// leaks it, bounded by the VM's memory limit.
+    pub fn engine_poisoned(&self) -> bool {
+        self.gate.stopping.load(Ordering::Relaxed)
+    }
+
+    /// Ends the VM without freeing its engine, for a process about to exit: the OS takes the
+    /// memory back, and no engine bug can abort the exit (cmuxterm-hq#15405).
+    pub fn leak(self) {
+        std::mem::forget(self);
     }
 
     /// Evaluates source in the VM (tests and diagnostics); returns its JSON.
@@ -782,6 +813,21 @@ impl AppVm {
     }
 }
 
+impl Drop for AppVm {
+    fn drop(&mut self) {
+        if self.engine_poisoned() {
+            // Leaked: see `engine_poisoned`.
+            return;
+        }
+        // SAFETY: each field is dropped once, here, and `self` is not used afterwards; the
+        // context goes before the runtime it belongs to.
+        unsafe {
+            ManuallyDrop::drop(&mut self.context);
+            ManuallyDrop::drop(&mut self.runtime);
+        }
+    }
+}
+
 /// The VM clock: nanoseconds since `base`, plus any time skipped by [`AppVm::advance_clock`].
 fn clock(base: Instant, skipped: &AtomicU64) -> u64 {
     (base.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64)
@@ -884,8 +930,9 @@ fn install_native<'js>(
                 return;
             }
             let mut shared = s.borrow_mut();
-            if shared.subscriptions.remove(&(sub as u64)) {
-                shared.push(FromHost::Unsubscribe { sub: sub as u64 }, 16);
+            let sub = sub as u64;
+            if shared.subscriptions.remove(&sub) || shared.streams.remove(&sub) {
+                shared.push(FromHost::Unsubscribe { sub }, 16);
             }
         })?,
     )?;
@@ -1062,6 +1109,7 @@ fn install_native<'js>(
             Ok(zone_json(&text(&name)?, at))
         })?,
     )?;
+    streams::install(ctx, &native, shared, gate)?;
     ctx.globals().set("__cmuxAppNative", native)?;
     Ok(())
 }

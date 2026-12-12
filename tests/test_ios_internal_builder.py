@@ -28,6 +28,8 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import runs_on_labels  # noqa: E402  (the one Linux label, with or without the overflow switch read)
 SPEC = importlib.util.spec_from_file_location("ios_internal_builder", ROOT / "scripts/ci/ios_internal_builder.py")
 ib = importlib.util.module_from_spec(SPEC)
 sys.modules["ios_internal_builder"] = ib
@@ -100,30 +102,213 @@ class MarketingVersionTests(unittest.TestCase):
             ib.marketing_version("    MARKETING_VERSION: $(VERSION)\n")
 
 
-class RelevantPathTests(unittest.TestCase):
+# The files 42ae21f876a9..9ed01ae57b09 changed under the app's old prefixes or the macOS app: the range of INTERNAL
+# build 20261130213252 (run 46517648767), which uploaded and told testers "No app changes since the last build
+# (42ae21f876a9)". Leo, 2026-11-30: "why did i get a testflight build with "no new app changes since last update"
+# why would it say that if it's true why would it even build".
+# The range also moved inline tests out of crates the app links (#70036, "no code change"): those src/*.rs files
+# change on disk, not in a release build, so the plan compares them without their #[cfg(test)] modules
+# (release_changes; RustReleaseCodeTests below).
+NO_APP_CHANGE_RANGE = [
+    "Packages/macOS/CmuxNext/Package.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Toast/CmuxToastOverlayHost.swift",
+    "Packages/macOS/CmuxNext/app-ffi-pin.json",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/tests/host.rs",
+    "cmux-tui/crates/acpmux/src/peer.rs",
+    "cmux-tui/crates/cmux-design-core/tests/toast.rs",
+    "cmux-tui/crates/cmux-rd-proto/src/rd_doc_tests.rs",
+    "cmux-tui/crates/cmux-rd-screen/src/stream/paste_tests.rs",
+    ".github/workflows/cmux-next-fast-gates.yml",
+]
+MOVED_TESTS_BEFORE = """use serde::Serialize;
+
+pub fn paste(text: &str) -> String {
+    text.replace('\\r', "")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips() {
+        assert_eq!(paste("a\\rb {"), "ab {");
+    }
+}
+"""
+MOVED_TESTS_AFTER = """use serde::Serialize;
+
+pub fn paste(text: &str) -> String {
+    text.replace('\\r', "")
+}
+
+#[cfg(test)]
+#[path = "paste_tests.rs"]
+mod tests;
+"""
+# A slice of shipped_prefixes() at 9ed01ae57b09: the app, two Swift packages, a plugin input, the FFI's crates.
+SHIPPED = (*ib.STATIC_PREFIXES, "cmux-next-ios/CmuxMobileKit/", "Packages/iOS/CmuxTabsKit/",
+           "Packages/Shared/CmuxDeviceHub/", "webviews/src/ui/deviceGlyphKinds.json",
+           "cmux-next-ios/rust/crates/cmux-mobile-link/", "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/",
+           "cmux-tui/crates/cmux-wg/", "cmux-tui/crates/cmux-transport/", "cmux-next-ios/rust/Cargo.lock")
+
+
+class ShippedPathTests(unittest.TestCase):
     def test_package_paths_come_from_cmux_mobile_kit(self):
         self.assertEqual(
             ib.package_paths(PACKAGE_SWIFT),
             ["Packages/Shared/CmuxGhosttyKit/", "Packages/iOS/CmuxTabsKit/", "vendor/stack-auth-swift-sdk-prerelease/"],
         )
 
-    def test_ios_changes_are_relevant(self):
-        prefixes = ib.relevant_prefixes(PACKAGE_SWIFT)
-        for path in ("cmux-next-ios/App/RootView.swift", "Packages/iOS/CmuxTabsKit/Sources/X.swift",
-                     "cmux-tui/crates/cmux-wg/src/lib.rs", ".github/workflows/ios-internal-nightly.yml",
-                     "scripts/ci/ios_internal_builder.py", "Packages/Shared/CmuxGhosttyKit/Package.swift"):
-            self.assertTrue(ib.touches_ios([path], prefixes), path)
+    def test_what_ships_in_the_app(self):
+        for path in ("cmux-next-ios/App/RootView.swift", "cmux-next-ios/project.yml", "AppIcon.icon/icon.json",
+                     "Packages/iOS/CmuxTabsKit/Sources/X.swift", "Packages/iOS/CmuxTabsKit/Package.swift",
+                     "Packages/iOS/CmuxTabsKit/Sources/X/Resources/help.md", "webviews/src/ui/deviceGlyphKinds.json",
+                     "cmux-tui/crates/cmux-wg/src/lib.rs", "cmux-next-ios/rust/crates/cmux-mobile-link/src/link.rs",
+                     "cmux-next-ios/rust/Cargo.lock", "cmux-next-ios/scripts/testflight-build.sh", ".xcode-version"):
+            self.assertTrue(ib.ships(path, SHIPPED), path)
 
-    def test_mac_only_changes_are_not(self):
-        prefixes = ib.relevant_prefixes(PACKAGE_SWIFT)
-        self.assertFalse(ib.touches_ios(["Sources/App/AppDelegate.swift", "cmux-tui/src/cli.rs",
-                                         "Packages/macOS/CmuxSettings/x.swift", "ios/cmux/Old.swift"], prefixes))
+    def test_tests_docs_builder_scripts_and_the_mac_app_do_not_ship(self):
+        for path in ("Sources/App/AppDelegate.swift", "cmux-tui/src/cli.rs", "Packages/macOS/CmuxSettings/x.swift",
+                     "ios/cmux/Old.swift", "cmux-next-ios/rust/crates/cmux-mobile-host/src/host.rs",
+                     "cmux-next-ios/rust/crates/cmux-mobile-link/tests/https_relay.rs",
+                     "Packages/iOS/CmuxTabsKit/Tests/CmuxTabsKitTests/T.swift", "cmux-next-ios/UITests/Flow.swift",
+                     "cmux-next-ios/verify/plan.md", "cmux-next-ios/FlowSuite/flows.json", "cmux-next-ios/PLAN.md",
+                     "cmux-next-ios/scripts/review.sh", "cmux-next-ios/backend/src/link-relay.ts",
+                     ".github/workflows/ios-internal-nightly.yml", "scripts/ci/ios_internal_builder.py"):
+            self.assertFalse(ib.ships(path, SHIPPED), path)
+
+    def test_the_no_change_build_range_ships_nothing(self):
+        self.assertEqual(ib.shipped_changes(NO_APP_CHANGE_RANGE, SHIPPED), [])
+
+    def test_swift_packages_walk_project_yml_and_package_swift(self):
+        files = {
+            "cmux-next-ios/project.yml": "packages:\n  CmuxMobileKit:\n    path: CmuxMobileKit\n"
+                                         "  CmuxConversation:\n    path: ../Packages/iOS/CmuxConversation\n"
+                                         "    path: App/Info.plist\n",
+            "cmux-next-ios/CmuxMobileKit/Package.swift": PACKAGE_SWIFT,
+            "Packages/iOS/CmuxConversation/Package.swift": 'x\n.package(path: "../../Shared/CmuxTheme")\n',
+            "Packages/Shared/CmuxTheme/Package.swift": "",
+            "Packages/iOS/CmuxTabsKit/Package.swift": "",
+            "Packages/Shared/CmuxGhosttyKit/Package.swift": "",
+            "vendor/stack-auth-swift-sdk-prerelease/Package.swift": "",
+        }
+        self.assertEqual(ib.swift_packages(files.get), [
+            "Packages/Shared/CmuxGhosttyKit/", "Packages/Shared/CmuxTheme/", "Packages/iOS/CmuxConversation/",
+            "Packages/iOS/CmuxTabsKit/", "cmux-next-ios/CmuxMobileKit/", "vendor/stack-auth-swift-sdk-prerelease/"])
+
+    def test_plugin_inputs_are_repo_relative(self):
+        plugin = 'let repo = root.appending("../../../")\nlet kinds = repo.appending("webviews/src/ui/k.json")\n'
+        self.assertEqual(ib.plugin_inputs("Packages/Shared/CmuxDeviceHub", {"P.swift": plugin}),
+                         ["webviews/src/ui/k.json"])
+
+
+class RustReleaseCodeTests(unittest.TestCase):
+    def test_moving_inline_tests_to_a_sibling_changes_no_release_code(self):
+        self.assertTrue(ib.only_tests_moved(MOVED_TESTS_BEFORE, MOVED_TESTS_AFTER))
+
+    def test_a_code_change_beside_the_move_is_a_change(self):
+        after = MOVED_TESTS_AFTER.replace("text.replace('\\r', \"\")", "text.replace('\\n', \"\")")
+        self.assertNotEqual(after, MOVED_TESTS_AFTER)
+        self.assertFalse(ib.only_tests_moved(MOVED_TESTS_BEFORE, after))
+
+    def test_a_new_or_deleted_file_is_a_change(self):
+        self.assertFalse(ib.only_tests_moved(None, MOVED_TESTS_AFTER))
+        self.assertFalse(ib.only_tests_moved(MOVED_TESTS_BEFORE, None))
+
+    def test_only_a_module_closed_at_its_own_indentation_is_stripped(self):
+        unclosed = "#[cfg(test)]\nmod tests {\n    fn a() {}\n    }\npub fn real() {}\n"
+        self.assertIn("pub fn real", ib.without_test_modules(unclosed))
+
+    def test_unit_test_siblings_never_ship(self):
+        for path in ("cmux-tui/crates/cmux-rd-proto/src/rd_doc_tests.rs", "cmux-next-ios/rust/crates/x/src/tests.rs"):
+            self.assertFalse(ib.ships(path, ("cmux-tui/", "cmux-next-ios/rust/crates/x/")), path)
+
+
+class ShippedPrefixesRepoTests(unittest.TestCase):
+    """shipped_prefixes() on a real git history: a crate the FFI links ships, a crate beside it does not."""
+
+    def setUp(self):
+        if ib._ffi_key_module().tomllib is None:
+            self.skipTest("needs Python 3.11+ (tomllib)")
+        self.tmp = __import__("tempfile").TemporaryDirectory()
+        self.repo = self.tmp.name
+        self.git = lambda *a: subprocess.run(["git", "-C", self.repo, *a], check=True, capture_output=True,
+                                             text=True).stdout.strip()
+        git_fixture_env.init_repo(self.repo)
+        self.git("config", "user.email", "t@example.com")
+        self.git("config", "user.name", "t")
+        files = {
+            "cmux-next-ios/project.yml": "packages:\n  CmuxMobileKit:\n    path: CmuxMobileKit\n",
+            "cmux-next-ios/CmuxMobileKit/Package.swift": '.package(path: "../../Packages/iOS/CmuxTabsKit"),\n',
+            "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift": "",
+            "Packages/iOS/CmuxTabsKit/Package.swift": "",
+            "cmux-next-ios/rust/Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n[workspace.dependencies]\n'
+                                             'cmux-wg = { path = "../../cmux-tui/crates/cmux-wg" }\n',
+            "cmux-next-ios/rust/Cargo.lock": "",
+            "cmux-next-ios/rust/scripts/build-xcframework.sh": "",
+            "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml":
+                '[package]\nname = "f"\n[dependencies]\ncmux-wg.workspace = true\n',
+            "cmux-next-ios/rust/crates/cmux-mobile-host/Cargo.toml": '[package]\nname = "h"\n',
+            "cmux-tui/Cargo.toml": "[workspace]\n",
+            "cmux-tui/rust-toolchain.toml": "",
+            "cmux-tui/crates/cmux-wg/Cargo.toml": '[package]\nname = "cmux-wg"\n',
+            "cmux-tui/crates/acpmux/Cargo.toml": '[package]\nname = "acpmux"\n',
+        }
+        for path, text in files.items():
+            Path(self.repo, path).parent.mkdir(parents=True, exist_ok=True)
+            Path(self.repo, path).write_text(text)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "init")
+        self.head = self.git("rev-parse", "HEAD")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_the_ffi_closure_ships_and_its_neighbours_do_not(self):
+        prefixes = ib.shipped_prefixes(self.repo, self.head)
+        self.assertIn("Packages/iOS/CmuxTabsKit/", prefixes)
+        for path in ("cmux-tui/crates/cmux-wg/src/lib.rs", "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/lib.rs",
+                     "cmux-next-ios/rust/Cargo.lock", "Packages/iOS/CmuxTabsKit/Sources/A.swift"):
+            self.assertTrue(ib.ships(path, prefixes), path)
+        for path in ("cmux-tui/crates/acpmux/src/peer.rs", "cmux-next-ios/rust/crates/cmux-mobile-host/src/a.rs",
+                     "Packages/macOS/CmuxNext/Sources/A.swift"):
+            self.assertFalse(ib.ships(path, prefixes), path)
+
+    def test_release_changes_drop_a_test_move_in_a_linked_crate(self):
+        lib = "cmux-tui/crates/cmux-wg/src/lib.rs"
+        Path(self.repo, lib).parent.mkdir(parents=True, exist_ok=True)
+        Path(self.repo, lib).write_text(MOVED_TESTS_BEFORE)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "inline tests")
+        base = self.git("rev-parse", "HEAD")
+        Path(self.repo, lib).write_text(MOVED_TESTS_AFTER)
+        Path(self.repo, "cmux-tui/crates/cmux-wg/src/paste_tests.rs").write_text("use super::*;\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "move tests (no code change)")
+        head = self.git("rev-parse", "HEAD")
+        prefixes = ib.shipped_prefixes(self.repo, head)
+        changed = ib.changed_files(self.repo, base, head)
+        self.assertEqual(ib.shipped_changes(ib.release_changes(self.repo, base, head, changed, prefixes), prefixes), [])
+        Path(self.repo, lib).write_text(MOVED_TESTS_AFTER.replace("pub fn paste", "pub fn paste_all"))
+        self.git("commit", "-q", "-am", "rename")
+        renamed = self.git("rev-parse", "HEAD")
+        changed = ib.changed_files(self.repo, base, renamed)
+        self.assertEqual(ib.shipped_changes(ib.release_changes(self.repo, base, renamed, changed, prefixes), prefixes),
+                         [lib])
+
+    def test_an_unreadable_rust_closure_counts_every_crate(self):
+        Path(self.repo, "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml").write_text("not [toml")
+        self.git("commit", "-q", "-am", "broken manifest")
+        with contextlib.redirect_stderr(io.StringIO()):
+            prefixes = ib.shipped_prefixes(self.repo, self.git("rev-parse", "HEAD"))
+        self.assertTrue(ib.ships("cmux-tui/crates/acpmux/src/peer.rs", prefixes))
 
 
 class PlanTests(unittest.TestCase):
     def plan(self, **kw):
         args = dict(head=C, runs=[run(A)], changed=["cmux-next-ios/App/A.swift"], has_cmux_next_ios=True, now=NOW,
-                    prefixes=ib.relevant_prefixes(PACKAGE_SWIFT))
+                    prefixes=SHIPPED)
         args.update(kw)
         return ib.plan(**args)
 
@@ -156,10 +341,19 @@ class PlanTests(unittest.TestCase):
         decision = self.plan(changed=["Sources/App/AppDelegate.swift"], runs=[run(A, minutes_ago=60)])
         self.assertFalse(decision.build)
 
-    def test_periodic_fallback_ships_any_change_after_twelve_hours(self):
-        decision = self.plan(changed=["Sources/App/AppDelegate.swift"], runs=[run(A, minutes_ago=12 * 60 + 1)])
+    def test_no_upload_without_an_app_change_however_old_the_last_one(self):
+        """Build 20261130213252 (9ed01ae57b09) uploaded with nothing new in the app; a 12 h fallback also uploaded
+        any change at all. Neither ships now."""
+        for minutes_ago in (60, 12 * 60 + 1, 3 * 24 * 60):
+            decision = self.plan(changed=NO_APP_CHANGE_RANGE, runs=[run(A, minutes_ago=minutes_ago)], prefixes=SHIPPED)
+            self.assertFalse(decision.build, decision.reason)
+            self.assertIn("nothing that ships in the app changed", decision.reason)
+
+    def test_an_app_change_builds_and_names_the_file(self):
+        decision = self.plan(changed=[*NO_APP_CHANGE_RANGE, "cmux-next-ios/rust/crates/cmux-mobile-link/src/link.rs"],
+                             prefixes=SHIPPED)
         self.assertTrue(decision.build, decision.reason)
-        self.assertIn("fallback", decision.reason)
+        self.assertIn("cmux-mobile-link/src/link.rs", decision.reason)
 
     def test_unknown_diff_fails_open(self):
         decision = self.plan(changed=None)
@@ -352,6 +546,47 @@ class FailureBackoffTests(unittest.TestCase):
         self.assertFalse(self.plan(runs=runs, since_failure=self.IOS).build)
 
 
+class StallAlarmTests(unittest.TestCase):
+    """2026-12-03: seven INTERNAL builds failed in a row for 15 hours behind green decide runs; nobody saw it."""
+
+    def test_two_failures_stay_quiet(self):
+        self.assertIsNone(ib.stall_alarm(failing(2)))
+
+    def test_three_failures_in_a_row_raise_the_alarm(self):
+        alarm = ib.stall_alarm(failing(3))
+        self.assertIsNotNone(alarm)
+        self.assertIn("3 builds failed in a row", alarm)
+        self.assertIn("actions/runs/100", alarm)
+        self.assertIn("since run 1", alarm)
+
+    def test_a_success_clears_it(self):
+        runs = [run(B, minutes_ago=5, run_id=200)] + failing(5)
+        self.assertIsNone(ib.stall_alarm(runs))
+
+    def test_yolo_and_cancelled_runs_do_not_count(self):
+        runs = failing(2)
+        runs.insert(0, dict(run(C, conclusion="failure", minutes_ago=1, run_id=300), yolo=True))
+        runs.insert(0, run(C, conclusion="cancelled", minutes_ago=0, run_id=301))
+        self.assertIsNone(ib.stall_alarm(runs))
+
+    def test_the_output_and_annotation(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            import tempfile
+            with tempfile.NamedTemporaryFile("r", suffix=".out") as out:
+                os.environ["GITHUB_OUTPUT"] = out.name
+                os.environ.pop("GITHUB_STEP_SUMMARY", None)
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    ib._write_stall("cmux INTERNAL is not shipping: x")
+                    ib._write_stall(None)
+                self.assertEqual(out.read(), "stalled=true\nstalled=false\n")
+                self.assertIn("::error title=cmux INTERNAL stalled::", buf.getvalue())
+
+    def test_the_trigger_fails_on_it(self):
+        workflow = (ROOT / ".github/workflows/ios-internal-nightly-trigger.yml").read_text()
+        self.assertIn("if: steps.plan.outputs.stalled == 'true'", workflow)
+
+
 class BuilderScriptProbeTests(unittest.TestCase):
     """builder_has_script reads the signing branch with git; the contents API is only the fallback."""
 
@@ -461,6 +696,16 @@ class AdmitTests(unittest.TestCase):
                        {"GITHUB_REF": "refs/heads/feat-cmux-next"}):
             ok, _ = ib.admit(self.env(**change), 100 * 1024 ** 3)
             self.assertFalse(ok, change)
+
+    def test_admits_the_cmux_testflight_twins_archive(self):
+        """The twin's archive takes cmux INTERNAL's runs-on, the dedicated minis included."""
+        ok, reason = ib.admit(self.env(GITHUB_WORKFLOW_REF="manaflow-ai/cmux/.github/workflows/ios-cmux-testflight.yml"
+                                                         "@refs/heads/rc/cnx-ios-builder"), 100 * 1024 ** 3)
+        self.assertTrue(ok, reason)
+        self.assertIn("cmux TestFlight", reason)
+        ok, _ = ib.admit(self.env(GITHUB_WORKFLOW_REF="manaflow-ai/cmux/.github/workflows/ios-cmux-testflight.yml"
+                                                     "@refs/heads/rc/cnx-ios-builder", GITHUB_JOB="upload"), 100 * 1024 ** 3)
+        self.assertFalse(ok)
 
     def test_refuses_on_low_disk(self):
         ok, reason = ib.admit(self.env(), 10 * 1024 ** 3)
@@ -783,6 +1028,67 @@ class GitHubApiTests(CapturedOutput):
         self.assertEqual(ib.cmd_dispatch(A, B, runner=gh, sleep=clock.sleep, clock=clock), 0)
         self.assertFalse(any("submittable" in a for a in gh.argvs[-1]))
 
+    def test_cmux_testflight_dispatch_names_its_own_builder_on_the_same_branch(self):
+        clock = FakeClock()
+        gh = RoutedGh((0, "", ""), clock=clock)
+        code = ib.cmd_dispatch(A, B, runner=gh, sleep=clock.sleep, clock=clock, workflow=ib.CMUX_TESTFLIGHT_WORKFLOW)
+        self.assertEqual(code, 0)
+        post = gh.argvs[-1]
+        self.assertEqual(post[:5], ["gh", "api", "-X", "POST",
+                                    "repos/manaflow-ai/cmux/actions/workflows/ios-cmux-testflight.yml/dispatches"])
+        self.assertIn("ref=rc/cnx-ios-builder", post)
+        self.assertIn(f"inputs[sha]={A}", post)
+        self.assertIn(f"inputs[base]={B}", post)
+        self.assertFalse(any("submittable" in a for a in post))
+        self.assertIn(f"dispatched cmux-next-ios cmux (com.cmux.app) {A} (base {B})", self.out.getvalue())
+
+    def test_dispatch_refuses_an_unknown_workflow_or_a_submittable_cmux_build(self):
+        clock = FakeClock()
+        gh = RoutedGh((0, "", ""), clock=clock)
+        with self.assertRaises(ValueError):
+            ib.cmd_dispatch(A, B, runner=gh, sleep=clock.sleep, clock=clock, workflow=".github/workflows/nightly.yml")
+        with self.assertRaises(ValueError):
+            ib.cmd_dispatch(A, B, runner=gh, sleep=clock.sleep, clock=clock, submittable=True,
+                            workflow=ib.CMUX_TESTFLIGHT_WORKFLOW)
+        self.assertEqual(gh.argvs, [])
+
+    def twin_runs(self, *runs):
+        return json.dumps({"workflow_runs": [
+            {"id": i, "display_title": f"cmux-next-ios cmux TestFlight {sha}", "status": status, "conclusion": conclusion,
+             "created_at": created, "head_sha": "f" * 40} for i, (sha, status, conclusion, created) in enumerate(runs, 1)]})
+
+    def test_twin_starts_the_cmux_build_of_internals_commit(self):
+        clock = FakeClock()
+        gh = RoutedGh((0, self.twin_runs((B, "completed", "success", "2026-12-05T04:00:00Z")), ""), (0, "", ""), clock=clock)
+        now = dt.datetime(2026, 12, 5, 6, 0, tzinfo=dt.timezone.utc)
+        with mock.patch.object(ib.time, "time", clock):
+            self.assertEqual(ib.cmd_twin(A, B, runner=gh, sleep=clock.sleep, now=now), 0)
+        self.assertIn("repos/manaflow-ai/cmux/actions/workflows/ios-cmux-testflight.yml/runs?per_page=50", gh.argvs[0])
+        self.assertIn("repos/manaflow-ai/cmux/actions/workflows/ios-cmux-testflight.yml/dispatches", gh.argvs[-1])
+        self.assertIn(f"inputs[sha]={A}", gh.argvs[-1])
+
+    def test_twin_keeps_internals_head_rules(self):
+        now = dt.datetime(2026, 12, 5, 6, 0, tzinfo=dt.timezone.utc)
+        run = lambda sha, status, conclusion, at: {"id": 1, "sha": sha, "status": status, "conclusion": conclusion,  # noqa: E731
+                                                   "created_at": at}
+        self.assertTrue(ib.twin(A, [], now).build)
+        self.assertIn("already in cmux", ib.twin(A, [run(A, "completed", "success", "2026-12-05T01:00:00Z")], now).reason)
+        self.assertIn("queued or running", ib.twin(A, [run(A, "queued", None, "2026-12-05T05:59:00Z")], now).reason)
+        self.assertIn("retries after", ib.twin(A, [run(A, "completed", "failure", "2026-12-05T05:00:00Z")], now).reason)
+        self.assertTrue(ib.twin(A, [run(A, "completed", "failure", "2026-12-04T20:00:00Z")], now).build)
+        self.assertTrue(ib.twin(A, [run(A, "completed", "cancelled", "2026-12-05T05:59:00Z")], now).build)
+        failing = [run(B, "completed", "failure", "2026-12-05T05:50:00Z"), run("c" * 40, "completed", "failure",
+                                                                             "2026-12-05T05:00:00Z")]
+        self.assertIn("BLOCKED: 2 cmux builds failed in a row", ib.twin(A, failing, now).reason)
+
+    def test_twin_skips_without_dispatching(self):
+        clock = FakeClock()
+        gh = RoutedGh((0, self.twin_runs((A, "in_progress", None, "2026-12-05T05:59:00Z")), ""), clock=clock)
+        now = dt.datetime(2026, 12, 5, 6, 0, tzinfo=dt.timezone.utc)
+        self.assertEqual(ib.cmd_twin(A, B, runner=gh, sleep=clock.sleep, now=now), 0)
+        self.assertFalse(any("dispatches" in " ".join(a) for a in gh.argvs))
+        self.assertIn("skip: a cmux build of", self.out.getvalue())
+
     def test_dispatch_that_never_gets_through_is_red(self):
         clock = FakeClock()
         code = ib.cmd_dispatch(A, "", runner=RoutedGh(RATE_LIMITED, clock=clock), sleep=clock.sleep, clock=clock)
@@ -912,7 +1218,7 @@ class TriggerRunnerTests(unittest.TestCase):
         self.assertNotIn("vars.LINUX_RUNNER", runs_on)
         # The one cmux-linux label (cmux#48644), never a pool variable.
         self.assertNotIn("fromJSON(vars.RUNNER_POOLS).linux)", runs_on)
-        self.assertTrue(runs_on.endswith("|| 'cmux-linux' }}"), runs_on)
+        self.assertTrue(runs_on_labels.is_one_linux_label(runs_on), runs_on)
 
     def test_a_persons_dispatch_is_not_replaced_by_the_next_push(self):
         """Run 44328490608: a person's dispatch waited behind a running decide and the next push replaced it."""

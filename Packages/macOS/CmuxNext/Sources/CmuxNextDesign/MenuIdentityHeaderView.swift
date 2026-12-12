@@ -99,6 +99,12 @@ public final class MenuNameField: NSTextField, NSTextFieldDelegate {
     private let onRename: (String) -> Void
     private var done = false
 
+    /// Edits with a ``MenuFieldEditor``: ⌘A, ⌘C, ⌘V, ⌘X and ⌘Z work in the open menu (#71459).
+    public override class var cellClass: AnyClass? {
+        get { MenuEditingTextFieldCell.self }
+        set {}
+    }
+
     public init(name: String, placeholder: String, onRename: @escaping (String) -> Void) {
         original = name
         self.onRename = onRename

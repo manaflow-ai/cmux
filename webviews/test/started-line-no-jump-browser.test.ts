@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixtures.
-// Leo, 2026-11-24, on a "started working" line that read "Unfuck sideba…" in a lit, outlined chip,
-// then "Unfuck sidebar group lo… and Analyze Lucas's Claude bottlene…" a moment later: "this is
+// Leo, 2026-11-24, on a "started working" line that read "Fix sideba…" in a lit, outlined chip,
+// then "Fix sidebar group lo… and Analyze Lucas's Claude bottlene…" a moment later: "this is
 // pretty weird? it was collasped then expanded? idk". A name already on the line keeps its width when
 // a second subagent joins it, a lone name is not cut while the row has room, the later names give way
 // first when it runs short, and a chip drawn under a resting pointer is not lit. Real Chromium on the

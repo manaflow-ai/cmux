@@ -4,10 +4,12 @@
 // not on a new reading of the clock (visible-only rules 1 and 2).
 import { act } from "react";
 import { afterAll, afterEach, expect, setSystemTime, test } from "bun:test";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { installDom } from "./testDom";
 import type { Rendered } from "./testing";
 import { installVirtualSizes } from "../../../test/support/virtualSizes";
 import {
+  BILLING_MEMBER_HEIGHT,
   installCardRects,
   KEY_HEIGHT,
   LIBRARY_HEIGHT,
@@ -17,16 +19,31 @@ import {
 import { rowPropsRenders } from "../../../test/support/rowPropsRenders";
 
 const restore = installDom();
-afterAll(() => {
+afterAll(async () => {
   setSystemTime();
-  restore();
+  await restore();
 });
 installVirtualSizes({ HTMLElement: globalThis.window.HTMLElement }, settingsCardSizes);
 installCardRects({ HTMLElement: globalThis.window.HTMLElement });
-const { renderPage, settle, click } = await import("./testing");
+const { renderCard, renderPage, settle, click } = await import("./testing");
+const { useStore } = await import("./context");
+const { CustomizeLibraryCard } = await import("./components/CustomizeLibraryCard");
 const { manyKeys, manyShares } = await import("../../../test/support/settingsCardFixtures");
 const { SHARES_KEY, KEYS_KEY, LIBRARY_KEY } = await import("./sectionQueries");
 const { mockLongLibrary, runLibrary } = await import("./mockLibrary");
+const { BillingCard } = await import("./components/BillingCard");
+const { mockBilling } = await import("./mockBilling");
+
+function StandaloneLibrary() {
+  const store = useStore();
+  return (
+    <QueryClientProvider client={store.queryClient}>
+      <main className="content">
+        <CustomizeLibraryCard />
+      </main>
+    </QueryClientProvider>
+  );
+}
 
 // 10:00 local time: a minute later is the same day.
 const NOW = new Date(2026, 10, 18, 10, 0).getTime();
@@ -44,7 +61,7 @@ const bound = (height: number) => Math.ceil(800 / height) + 2 * 12 + 1;
 const cards = [
   {
     name: "Shared Links",
-    path: "/settings/privacy",
+    render: (setup: (provider: Rendered["provider"]) => void) => renderPage({ path: "/settings/privacy", setup }),
     rows: () => page!.container.querySelectorAll('[data-card="sharedLinks"] [data-shared-link]'),
     height: SHARED_LINK_HEIGHT,
     key: SHARES_KEY,
@@ -63,7 +80,7 @@ const cards = [
   },
   {
     name: "Keys",
-    path: "/settings/keys",
+    render: (setup: (provider: Rendered["provider"]) => void) => renderPage({ path: "/settings/keys", setup }),
     rows: () => page!.container.querySelectorAll('[data-card="keys"] [data-key]'),
     height: KEY_HEIGHT,
     key: KEYS_KEY,
@@ -82,7 +99,7 @@ const cards = [
     // The engine holds at most 500 entries (cmux-customize library.rs MAX_ENTRIES), past the 100 a
     // list may draw whole; the window is checked here at any length.
     name: "Customization Library",
-    path: "/settings/personalization",
+    render: (setup: (provider: Rendered["provider"]) => void) => renderCard(<StandaloneLibrary />, { setup }),
     rows: () => page!.container.querySelectorAll('[data-card="customizeLibrary"] [data-library-entry]'),
     height: LIBRARY_HEIGHT,
     key: LIBRARY_KEY,
@@ -102,7 +119,7 @@ for (const card of cards) {
     const mounted: number[] = [];
     const setSizes: (string | null)[] = [];
     for (const count of [1_000, 10_000]) {
-      page = await renderPage({ path: card.path, setup: card.fill(count) });
+      page = await card.render(card.fill(count));
       await settle();
       mounted.push(card.rows().length);
       setSizes.push(card.rows()[0]?.getAttribute("aria-setsize") ?? null);
@@ -117,7 +134,7 @@ for (const card of cards) {
   });
 
   test(`${card.name}: one changed row, a scroll step and a later clock draw no other row again`, async () => {
-    page = await renderPage({ path: card.path, setup: card.fill(1_000) });
+    page = await card.render(card.fill(1_000));
     await settle();
     const renders = rowPropsRenders(card.rows);
     const scroller = page.container.querySelector<HTMLElement>("main.content")!;
@@ -148,8 +165,7 @@ for (const card of cards) {
 }
 
 test("Customization Library: a toggle draws its own row again and no other, while the change runs and after", async () => {
-  page = await renderPage({
-    path: "/settings/personalization",
+  page = await renderCard(<StandaloneLibrary />, {
     setup: (provider) => (provider.library = mockLongLibrary(1_000)),
   });
   await settle();
@@ -192,4 +208,48 @@ test("Shared Links: a revoke in flight disables every Revoke and draws no row ag
   await settle();
   expect(buttons().some((button) => button.matches(":disabled"))).toBe(false);
   expect(renders.since()).toBe(0);
+});
+
+// A team admin's Billing card lists each member's model usage (BillingInference). A team has as many
+// members as it has seats, with no cap, so the rows window like the cards above.
+test("Billing members: 1,000 and 10,000 team members mount the same few rows near the viewport", async () => {
+  const withMembers = (count: number) => {
+    const billing = structuredClone(mockBilling.teamAdmin);
+    const usage = billing.account_usage!;
+    const own = usage.bars.filter((bar) => !bar.member);
+    const members = Array.from({ length: count }, (_, index) => ({
+      kind: "inference_zdr" as const,
+      scope: "person" as const,
+      unit: "usd" as const,
+      used: index % 8,
+      limit: 8,
+      resets_at: usage.bars[0]!.resets_at,
+      member: { id: `u_${index}`, name: `Member ${index}` },
+    }));
+    usage.bars = [...own, ...members];
+    return billing;
+  };
+  const rows = () => page!.container.querySelectorAll<HTMLElement>("[data-billing-member]");
+  const mounted: number[] = [];
+  for (const count of [1_000, 10_000]) {
+    page = await renderCard(
+      <main className="content">
+        <BillingCard />
+      </main>,
+      { setup: (provider) => void (provider.billing = withMembers(count)) },
+    );
+    await settle();
+    // The members are under Details.
+    await act(async () => page!.container.querySelector<HTMLElement>("[data-billing-details] button")!.click());
+    await settle();
+    mounted.push(rows().length);
+    // The first member draws first, with its own usage; the last stays mounted for Shift-Tab.
+    expect(rows()[0]!.textContent).toBe("Member 0ZDR 0%");
+    expect(rows()[rows().length - 1]!.dataset.billingMember).toBe(`u_${count - 1}`);
+    page.unmount();
+    page = null;
+  }
+  expect(mounted[0]).toBeGreaterThan(1);
+  expect(mounted[0]).toBeLessThanOrEqual(bound(BILLING_MEMBER_HEIGHT));
+  expect(mounted[1]).toBe(mounted[0]);
 });

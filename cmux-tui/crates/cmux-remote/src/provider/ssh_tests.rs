@@ -1,4 +1,9 @@
 use super::*;
+// Scripts are written by a child `sh`: a write descriptor held here would
+// leak into a sibling test's fork and fail its exec with ETXTBSY.
+#[cfg(unix)]
+use crate::ssh_control::tests::write_executable;
+use url::Url;
 
 #[cfg(unix)]
 #[tokio::test]
@@ -32,18 +37,16 @@ async fn close_lets_the_remote_command_observe_eof_before_reaping_ssh() {
 /// `args`, says `stderr` on its stderr and exits.
 #[cfg(unix)]
 fn fake_ssh(directory: &std::path::Path, stderr: &str) -> (String, std::path::PathBuf) {
-    use std::os::unix::fs::PermissionsExt as _;
     let args = directory.join("args");
     let script = directory.join("ssh");
-    std::fs::write(
+    write_executable(
         &script,
         format!(
             "#!/bin/sh\necho \"$*\" >> '{}'\nprintf '%s\\n' '{stderr}' >&2\nexit 255\n",
             args.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        )
+        .as_bytes(),
+    );
     (script.to_str().unwrap().to_owned(), args)
 }
 
@@ -66,12 +69,7 @@ async fn group_capturing(
     })
     .unwrap();
     provider
-        .connect(ConnectRequest {
-            endpoint: url::Url::parse("ssh://host.example").unwrap(),
-            session: cmux_remote_protocol::SessionId::ZERO,
-            lane_policy: cmux_remote_protocol::LanePolicy::Single,
-            routing: std::collections::BTreeMap::new(),
-        })
+        .connect(ConnectRequest::for_test(Url::parse("ssh://host.example").unwrap()))
         .await
         .unwrap()
 }
@@ -133,6 +131,40 @@ async fn a_redial_gives_up_on_a_dead_network_within_three_seconds() {
     );
 }
 
+/// reconnect-production run 46272711310: a link reconnect after a drop failed
+/// with `opening lane interactive on ssh://walk-remote did not finish within
+/// 15 s`. With connection sharing on, the open first starts the shared
+/// master, and that master dialed with the caller's 15 s ConnectTimeout while
+/// the link's own ssh got the redial's 3 s. A redial's master gets the 3 s too.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_redial_that_opens_the_shared_master_gives_it_the_redial_timeout() {
+    let directory = tempfile::tempdir().unwrap();
+    let (ssh, args) = fake_ssh(directory.path(), "ssh: connect to host: Operation timed out");
+    let provider = SshProvider::new(SshProviderConfig {
+        ssh_binary: ssh,
+        extra_args: vec!["-oBatchMode=yes".into(), "-oConnectTimeout=15".into()],
+        connection_share: SshConnectionShare::new(),
+        ..SshProviderConfig::default()
+    })
+    .unwrap();
+    let group = provider
+        .connect(ConnectRequest::for_test(Url::parse("ssh://host.example").unwrap()))
+        .await
+        .unwrap();
+    let open = |generation| {
+        group.open(LinkRequest { lane: cmux_remote_protocol::Lane::Interactive, generation })
+    };
+
+    // The fake ssh exits at once, so each master fails to start and the open says so.
+    assert!(open(0).await.is_err());
+    assert!(open(1).await.is_err());
+
+    let runs = std::fs::read_to_string(&args).unwrap();
+    assert!(runs.lines().all(|run| run.contains("ControlMaster=yes")), "{runs}");
+    assert_eq!(connect_timeouts(&args), ["ConnectTimeout=15", "ConnectTimeout=3"]);
+}
+
 /// A host slow to send its banner is not a dead network: once ssh says
 /// so, redials keep the caller's timeout, as acpmux's peer does.
 #[cfg(unix)]
@@ -157,11 +189,9 @@ async fn a_banner_timeout_gives_later_redials_the_callers_timeout() {
 #[cfg(unix)]
 #[tokio::test]
 async fn another_lane_of_the_same_redial_does_not_wait_for_a_live_stderr() {
-    use std::os::unix::fs::PermissionsExt as _;
     let directory = tempfile::tempdir().unwrap();
     let script = directory.path().join("ssh");
-    std::fs::write(&script, "#!/bin/sh\nexec sleep 30\n").unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&script, b"#!/bin/sh\nexec sleep 30\n");
     let group = group_with(script.to_str().unwrap().to_owned(), &[]).await;
     let request = || LinkRequest { lane: cmux_remote_protocol::Lane::Interactive, generation: 1 };
 
@@ -185,10 +215,8 @@ fn a_callers_shorter_connect_timeout_stays() {
 /// A fake `ssh` that says nothing and exits `code`.
 #[cfg(unix)]
 fn quiet_ssh(directory: &std::path::Path, code: u8) -> String {
-    use std::os::unix::fs::PermissionsExt as _;
     let script = directory.join(format!("ssh-{code}"));
-    std::fs::write(&script, format!("#!/bin/sh\nexit {code}\n")).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&script, format!("#!/bin/sh\nexit {code}\n").as_bytes());
     script.to_str().unwrap().to_owned()
 }
 

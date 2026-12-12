@@ -1,8 +1,9 @@
 // l10n-allow-file: benchmark output, not shipped UI.
 // Settings search on Chromium, a production build (React Compiler, minified) of
 // test/browser/settings-cards-visible-only.html (`card=search`): the real page over the in-memory
-// mock host. Search keeps a collapsing slot per setting mounted (the schema's size, not the
-// person's data), so the numbers are per keystroke:
+// mock host. Search keeps a slot per setting mounted, hidden while it does not match (the schema's
+// size, not the person's data), so the numbers are per keystroke (typing whole searches, with the
+// first key of each and a budget: bench/search-field-keystroke.bench.ts):
 //   slots, nodes   result slots mounted and DOM nodes under the results;
 //   open           slots open before and after the keystroke ("fon" -> "font");
 //   drawnPerKey    slots drawn again by that keystroke (the open ones redraw: their highlight follows

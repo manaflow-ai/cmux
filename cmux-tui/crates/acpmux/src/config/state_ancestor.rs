@@ -52,7 +52,7 @@ pub(crate) fn owner_trusted_in(uid: u32, owner: u32, mode: u32, ns: UserNs) -> b
         || (Some(owner) == ns.overflow_uid && !ns.root_mapped && mode & 0o022 == 0)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::{UserNs, owner_trusted_in, uid_map_maps_root};
 

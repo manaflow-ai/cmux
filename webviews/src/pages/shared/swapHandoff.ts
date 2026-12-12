@@ -34,6 +34,12 @@ export const REVEAL_CAP_MS = 1500;
 const QUIET_MS = 90;
 /** How often the restore looks again (also while hidden, where no animation frame runs). */
 const POLL_MS = 16;
+/**
+ * On a form or field whose text never goes into the hand-off: a Cloud environment's variables and secrets
+ * (cmux#66912). Its fields are not put back after a swap, as a password's is not.
+ */
+export const SWAP_SENSITIVE_ATTRIBUTE = "data-cmux-sensitive";
+const sensitive = (element: Element) => element.closest(`[${SWAP_SENSITIVE_ATTRIBUTE}]`) !== null;
 /** Attributes whose elements' boxes a swap keeps: the composer, the focus owners. */
 const LANDMARKS = "[data-cmux-swap-kept], [data-cmux-swap-focus]";
 
@@ -115,6 +121,14 @@ export function swapRestored(): Promise<SwapProbe | null> {
   return restored;
 }
 
+/** Runs `report` once a swapped-in document shows again, at once when none is restoring. A host that drops
+ * its picture of the page on a paint report (the agent chat's reload cover) must not hear of a frame drawn
+ * while the document is still invisible (`html[data-cmux-swap-restoring]`, opacity 0): it would show a blank page. */
+export function afterSwapRestored(report: () => void, doc: Document = document): void {
+  if (!doc.documentElement.hasAttribute(SWAP_RESTORING_ATTRIBUTE)) return report();
+  void restored.then(report, report);
+}
+
 const isTextField = (element: Element | null): element is HTMLInputElement | HTMLTextAreaElement =>
   !!element &&
   (element.localName === "textarea" ||
@@ -164,8 +178,8 @@ function textPoint(root: Node, at: number): [Node, number] {
 function captureCaret(doc: Document): Caret | null {
   const active = doc.activeElement;
   if (isTextField(active)) {
-    // A password's value never leaves the page, and email/number have no caret to carry.
-    if (active.type === "password" || !hasSelection(active)) return null;
+    // A password's (or a sensitive form's) value never leaves the page, and email/number have no caret to carry.
+    if (active.type === "password" || sensitive(active) || !hasSelection(active)) return null;
     const path = elementPath(active);
     if (!path) return null;
     return {
@@ -178,7 +192,8 @@ function captureCaret(doc: Document): Caret | null {
   }
   const root = editableRoot(active);
   const selection = doc.getSelection();
-  if (!root || !selection || !selection.anchorNode || !root.contains(selection.anchorNode)) return null;
+  if (!root || sensitive(root) || !selection || !selection.anchorNode || !root.contains(selection.anchorNode))
+    return null;
   const path = elementPath(root);
   if (!path) return null;
   const anchor = textOffset(root, selection.anchorNode, selection.anchorOffset);
@@ -217,7 +232,8 @@ export function captureHandoff(doc: Document = document): SwapHandoff {
   }
   const fields: SwapHandoff["fields"] = [];
   for (const field of doc.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) {
-    if (!isTextField(field) || field.closest("[data-cmux-swap-kept]") || field.type === "password") continue;
+    if (!isTextField(field) || field.closest("[data-cmux-swap-kept]") || field.type === "password" || sensitive(field))
+      continue;
     if (field.value === field.defaultValue) continue;
     const path = elementPath(field);
     if (path) fields.push({ path, value: field.value });

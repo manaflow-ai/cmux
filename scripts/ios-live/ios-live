@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # ios-live: the always-on cmux NEXT iOS simulator, from any checkout (README.md beside this file).
 #
+#   ios-live pair                    THE DEFAULT: a Mac and an iPhone, paired and signed in (yours, else a free pair):
+#                                    both screenshots to ./ios-live-pair/. `ios-live pair help` for swap, up, tap, video
+#   ios-live signin HOST             HOST gets the staging agent account's session (no password on HOST; needs gh)
 #   ios-live status                  what runs: base, patch, owner, last timings; who holds the lease
 #   ios-live shot [OUT.png]          screenshot of the live sim (default ./ios-live.png)
 #   ios-live lease take [MIN]        become the one driver (default 20 min, at most 120); beat to extend
@@ -8,10 +11,11 @@
 #   ios-live swift                   your Swift edits, live in ~2 s: no build, no relaunch (lease)
 #   ios-live swap                    your whole change (anything): warm rebuild + relaunch (lease)
 #   ios-live up [REF]                rebuild at REF (default origin/feat-cmux-next), no patch (lease)
-#   ios-live test [--ref SHA] [MODE ARG...]  cmux-next-ios-sim.sh MODE (test, shots, build) on your slot's host:
-#                                    warm DerivedData, no fleet queue; evidence to ./artifacts/ios-live-test/ID (lease)
+#   ios-live test [--ref SHA] [--runtime BUILD] [MODE ARG...]  cmux-next-ios-sim.sh MODE (test, shots, build) on your
+#                                    slot's host: warm DerivedData, no fleet queue; evidence to ./artifacts/ios-live-test/ID
+#                                    (lease). --runtime 23F77: on iOS 26.5 instead of the newest runtime
 #   ios-live undo [--all]            take back the newest live Swift patch (or all of them) (lease)
-#   ios-live relaunch [ARG...] | tap X Y | type TEXT | tree | log [N]
+#   ios-live relaunch [ARG...] | tap X Y | tap --label TEXT | tap --id ID | type TEXT | tree | log [N]
 #   ios-live window                  open the Simulator app (Xcode 27: Device Hub) on the live device, in the background
 #   ios-live phone build             the slot's base as a live code build for a real iPhone, built on the slot's Mac
 #                                    and pulled here (lease); nothing builds on this Mac
@@ -26,7 +30,15 @@
 # cmux11s-mac-mini first, then the reserved ios pool aws-m4pro-7,cmux25-33; IOS_LIVE_PREVIEW_HOSTS=0: the pool alone). `lease take` holds any
 # free slot and prints HOST/SLOT; every other command then drives that slot. `lease release [--erase]`
 # puts it back at origin/feat-cmux-next (erasing the device first with --erase) and frees it.
-# IOS_LIVE_AT=HOST/SLOT looks at a slot you do not hold.
+# IOS_LIVE_AT=HOST/SLOT looks at a slot you do not hold. A host with less than IOS_LIVE_MIN_FREE_GIB (default 40) free
+# on its Data volume takes no new slot (a take goes on to the next host; yours still renews) and starts no test run.
+# With less than the floor plus a cold slot (35 GiB) free it hands out only built slots, and its supervisor holds the
+# others and trims finished runs and free slots' build products (scripts/ios-live/README.md, "Disk cap").
+# A host runs at most IOS_LIVE_BUILD_SLOTS builds at once (default a quarter of its cores): an FFI or app build, or a
+# test run's compile, waits for a build slot, says so once, and a test counts the wait in its "waited" time. Every FFI
+# restore and build uses the host's FFI cache (its fleet worker's, else ~/ios-live/cache), read from the fleet's store.
+# `ios-live test` runs on an iPhone 17 Pro unless you pass device=NAME, on the newest runtime that has it unless you pass
+# --runtime BUILD, and prints the device and runtime first.
 #
 # Person slots: one person's own iPhone, which they and their agents share and which nobody else
 # gets. It never lapses and is never reset; a supervisor on its host keeps it booted with the app
@@ -78,6 +90,21 @@ remote_root='~/ios-live'
 
 die() { echo "ios-live: $*" >&2; exit 1; }
 
+# reach_bin: the one reach every host call runs (on PATH, else where ws-sync deploys it, else a leo-workspace checkout).
+# need_reach stops a host command at once when there is none: without it every host call failed with "reach: command
+# not found", which `pair list` read as a pair that gave no answer and `pair take` as every pair held.
+reach_bin=""
+need_reach() {
+  local r
+  # A caller's own reach function (a wrapper that adds a jump host) is the reach.
+  if [[ "$(type -t reach 2>/dev/null)" == function ]]; then reach_bin=reach; return 0; fi
+  for r in "$(command -v reach 2>/dev/null || true)" "$HOME/.local/share/ws-sync/deploy/tools/reach" \
+           "$HOME/Projects/leo-workspace/tools/reach"; do
+    [[ -n "$r" && -x "$r" ]] && { reach_bin="$r"; return 0; }
+  done
+  die "no reach on this machine (not on PATH, ~/.local/share/ws-sync/deploy/tools/reach or ~/Projects/leo-workspace/tools/reach), and every host call goes through it. It comes from leo-workspace (ws-sync deploys it); scripts/ci/ios-sim-run runs a step on the fleet without it"
+}
+
 slot=""
 if [[ -z "${IOS_LIVE_HOSTS:-}" && -n "${IOS_LIVE_HOST:-}" ]]; then
   slot_mode=0
@@ -91,7 +118,7 @@ else
   pool_hosts="aws-m4pro-7,cmux25,cmux26,cmux27,cmux28,cmux29,cmux30,cmux31,cmux32,cmux33"
   default_hosts="$preview_hosts,$pool_hosts"
   [[ "${IOS_LIVE_PREVIEW_HOSTS:-1}" != 0 ]] || default_hosts="aws-m4pro-1,$pool_hosts"
-  IFS=', ' read -r -a hosts <<<"${IOS_LIVE_HOSTS:-$default_hosts}"
+  IFS=', ' read -r -a hosts < <(printf '%s\n' "${IOS_LIVE_HOSTS:-$default_hosts}")
   [[ ${#hosts[@]} -gt 0 ]] || die "IOS_LIVE_HOSTS names no host"
   # IOS_LIVE_SLOTS_PER_HOST: N for every host, or HOST=N,...[,*=N] per host. Unnamed: 6 on a preview host
   # (measured headroom on a 48 GB mini), 3 elsewhere. host_sh passes the host's own count to host.sh.
@@ -112,14 +139,28 @@ else
     echo "$n"
   }
   for h in "${hosts[@]}"; do slots_for "$h" >/dev/null || exit 1; done
-  # host_env HOST: the counts host.sh gets for HOST. A preview host keeps every slot warm at the tip (the keeper
-  # builds a free, stale slot at most every 10 min; a held slot is never touched), so a take finds a warm phone.
+  [[ "${IOS_LIVE_WARM_SLOTS:-0}" =~ ^[0-9]{1,3}$ && "${IOS_LIVE_WARM_EVERY:-0}" =~ ^[0-9]{1,7}$ ]] \
+    || die "bad IOS_LIVE_WARM_SLOTS ${IOS_LIVE_WARM_SLOTS:-} or IOS_LIVE_WARM_EVERY ${IOS_LIVE_WARM_EVERY:-} (whole numbers)"
+  # host_env HOST: the counts host.sh gets for HOST. A preview host keeps its first two slots warm at the tip (the
+  # keeper builds a free, stale one at most every 30 min; a held slot is never touched), so a take finds a warm phone.
+  # Two, not every slot: six warm builds every 10 min held aws-m4pro-1 (14 cores) at load 600-1000 (2026-12-04).
+  # IOS_LIVE_WARM_SLOTS and IOS_LIVE_WARM_EVERY may lower the count and lengthen the interval, never more than 2 slots or
+  # less than 1800 s: the host's supervisor (supervisor_version 6 on) keeps to those whatever host.conf says, so the client
+  # sends what will happen, and host.conf says so too.
   host_env() {
-    local n; n="$(slots_for "$1")"
+    local n w e; n="$(slots_for "$1")"; w=$(( n < 2 ? n : 2 ))
     printf 'IOS_LIVE_SLOTS_PER_HOST=%s ' "$n"
     if [[ "${IOS_LIVE_PREVIEW_HOSTS:-1}" != 0 && ",$preview_hosts," == *",$1,"* ]]; then
-      printf 'IOS_LIVE_WARM_SLOTS=%s IOS_LIVE_WARM_EVERY=%s ' "${IOS_LIVE_WARM_SLOTS:-$n}" "${IOS_LIVE_WARM_EVERY:-600}"
+      w=$((10#${IOS_LIVE_WARM_SLOTS:-$w})); e=$((10#${IOS_LIVE_WARM_EVERY:-1800}))
+      (( w <= 2 )) || w=2
+      (( e >= 1800 )) || e=1800
+      printf 'IOS_LIVE_WARM_SLOTS=%s IOS_LIVE_WARM_EVERY=%s ' "$w" "$e"
     fi
+    # Builds at once on the host (host.sh default: a quarter of its cores); sent only when you set it.
+    [[ -z "${IOS_LIVE_BUILD_SLOTS:-}" ]] || printf 'IOS_LIVE_BUILD_SLOTS=%q ' "$IOS_LIVE_BUILD_SLOTS"
+    # The Data floor in GiB (default 40): a host with less free takes no new slot or test run. Always sent, so another
+    # caller's floor in the host's host.conf never decides yours.
+    printf 'IOS_LIVE_MIN_FREE_GIB=%q ' "${IOS_LIVE_MIN_FREE_GIB:-40}"
   }
   # The slot you hold: HOST SLOT, in a file named for you (one per owner, so sessions never share).
   held_file="${XDG_CACHE_HOME:-$HOME/.cache}/ios-live/held-$(printf '%s' "$owner" | tr -c 'A-Za-z0-9._-' '_')"
@@ -167,7 +208,7 @@ list_people() {
   for h in "${hosts[@]}"; do
     host="$h"; person=""
     out="$(host_sh people)" || { echo "$h unreachable" >&2; continue; }
-    grep . <<<"$out" | sed "s|^|$h/|" || true
+    grep . < <(printf '%s\n' "$out") | sed "s|^|$h/|" || true
   done
   person="$p"
 }
@@ -176,12 +217,24 @@ need_slot() { [[ -n "$host" && -n "$slot" ]] || die "you hold no slot: ios-live 
 quiet() { grep -v -e '^mux_client_request_session' -e '^ControlSocket .* already exists' >&2 || true; }
 # REACH_AUTO_LEASE=0: a slot command needs no whole-host fleet lease (the slot lease in host.sh admits it; the lane-gh
 # broker relays the host_sh form on an ios pool host without one), so reach must never take the host to run it.
-on_host() { REACH_AUTO_LEASE=0 reach "$host" "$@" 2> >(quiet); }
+# A preview host is held for this work (pool tip-preview): reach runs it there when the call names the pool
+# (leo-workspace reach --for-pool); a reach without the flag refuses a held host as before.
+pool_flag() {
+  [[ ",${preview_hosts:-aws-m4pro-1,cmux10s-mac-mini,cmux11s-mac-mini}," == *",$host,"* ]] || return 0
+  grep -q -- '"--for-pool"' "$reach_bin" 2>/dev/null && echo "--for-pool tip-preview"
+  return 0
+}
+on_host() { local f; f="$(pool_flag)"; REACH_AUTO_LEASE=0 "$reach_bin" $f "$host" "$@" 2> >(quiet); }
+# reach_rsh: rsync's -e for a pull from $host: the same reach, flags and REACH_AUTO_LEASE=0 as on_host (rsync splits
+# -e on spaces and keeps quoted words, so a reach path with a space still works).
+reach_rsh() { printf "env REACH_AUTO_LEASE=0 '%s' %s" "$reach_bin" "$(pool_flag)"; }
 
 # The lane-gh broker relay a lane VM reaches the slot Macs through takes a command of at most 16384 bytes and carries
 # no stdin. So the command never carries host.sh: it names a commit on origin, and the host reads host.sh at that
 # commit from its own git (cached as bin/SHA/host.sh, so the common case is one round trip and no fetch).
-cmd_max=16384
+# IOS_LIVE_CMD_MAX raises it for a caller whose reach is plain ssh (no relay in between).
+cmd_max="${IOS_LIVE_CMD_MAX:-16384}"
+[[ "$cmd_max" =~ ^[1-9][0-9]{3,6}$ ]] || { echo "ios-live: bad IOS_LIVE_CMD_MAX $cmd_max (bytes)" >&2; exit 1; }
 repo_url="${IOS_LIVE_REPO_URL:-https://github.com/manaflow-ai/cmux.git}"
 
 # host_ref_pick: sets host_ref, a commit on origin whose scripts/ios-live/host.sh is the one beside this script: HEAD
@@ -230,6 +283,31 @@ fi
 BOOT
 }
 
+# pull_file REMOTE OUT: a shot or a test's evidence.zip, by rsync, else over host_sh in 190000-byte parts (host.sh
+# pull-part). The lane-gh broker relay a lane VM reaches the slot Macs through carries no stdin, so `rsync -e reach` is
+# refused there ("the broker relay carries no stdin", c-7ad32b0e51), and it keeps 262144 bytes of stdout, so one part is
+# 190000 bytes (253336 in base64). A fleet origin's reach takes rsync and never gets to the parts.
+pull_file() {
+  rm -f "$2"  # a failed pull never leaves an earlier copy to read as this one
+  rsync -q -e "$(reach_rsh)" "$host:$1" "$2" 2> >(quiet) && [[ -s "$2" ]] && return 0
+  pull_parts "$1" "$2"
+}
+pull_parts() {
+  local remote="$1" out="$2" tmp="$2.part" off=0 size=-1 got part b64
+  : >"$tmp" || return 1
+  while (( size < 0 || off < size )); do
+    part="$(host_sh pull-part "$remote" "$off")" || { rm -f "$tmp"; return 1; }
+    b64="$(sed -n 1p < <(printf '%s\n' "$part"))"; size="$(sed -n 2p < <(printf '%s\n' "$part"))"
+    [[ "$size" =~ ^[0-9]+$ && -n "$b64" ]] || { rm -f "$tmp"; return 1; }
+    printf %s "$b64" | perl -MMIME::Base64 -0777 -ne 'print decode_base64($_)' >>"$tmp" || { rm -f "$tmp"; return 1; }
+    got="$(wc -c <"$tmp" | tr -d ' ')"
+    (( got > off )) || { rm -f "$tmp"; return 1; }
+    off="$got"
+  done
+  (( off == size )) || { rm -f "$tmp"; return 1; }
+  mv "$tmp" "$out"
+}
+
 # host_sh [--patch FILE] ARGS...: one round trip, a command of at most $cmd_max bytes. The host runs host.sh at
 # $host_ref with ARGS; a patch rides in the command, base64'd. reach does not always pass the remote exit status
 # back (the hop through cmux-lawrence answers 0), so the host prints it as the last line.
@@ -246,6 +324,9 @@ host_sh() {
   fi
   local env=""
   [[ "$slot_mode" == 0 ]] || env="$(host_env "$host")${slot:+IOS_LIVE_SLOT=$slot }${person:+IOS_LIVE_PERSON=$person }"
+  [[ -z "${pair:-}" ]] || env="${pair:+IOS_LIVE_PAIR=$pair }"
+  # host_sh_env: more NAME=VALUE words for this one call (test's --runtime), set by the caller as `host_sh_env=... host_sh`.
+  env+="${host_sh_env:-}"
   script="$pre$(host_boot)
 ${env}bash \$f $(printf '%q ' "$@"); r=\$?; echo; echo __ios_live_rc=\$r"
   # bash on the host whatever its login shell; single-quoted, so the command is barely longer than the script.
@@ -257,8 +338,8 @@ ${env}bash \$f $(printf '%q ' "$@"); r=\$?; echo; echo __ios_live_rc=\$r"
     die "the host command would be $bytes bytes; the broker relay takes at most $cmd_max"
   fi
   out="$(on_host "$cmd" </dev/null)" || true
-  rc="$(sed -n 's/^__ios_live_rc=\([0-9]*\)$/\1/p' <<<"$out" | tail -n 1)"
-  grep -v '^__ios_live_rc=' <<<"$out" || true
+  rc="$(sed -n 's/^__ios_live_rc=\([0-9]*\)$/\1/p' < <(printf '%s\n' "$out") | tail -n 1)"
+  grep -v '^__ios_live_rc=' < <(printf '%s\n' "$out") || true
   return "${rc:-70}"
 }
 
@@ -269,6 +350,9 @@ ${env}bash \$f $(printf '%q ' "$@"); r=\$?; echo; echo __ios_live_rc=\$r"
 make_patch() {
   local out="$1" top base="${2:-}" idx
   top="$(git rev-parse --show-toplevel)" || die "run from a cmux checkout"
+  # IOS_LIVE_BASE: a commit on origin to send the change against instead (a pushed head of a long branch, so the
+  # patch is only what is not pushed yet and fits the command).
+  [[ -n "$base" || -z "${IOS_LIVE_BASE:-}" ]] || base="$(git -C "$top" rev-parse -q --verify "${IOS_LIVE_BASE}^{commit}")" || die "IOS_LIVE_BASE ${IOS_LIVE_BASE} is no commit here"
   [[ -n "$base" ]] || base="$(git -C "$top" merge-base HEAD origin/feat-cmux-next)" || die "no merge base with origin/feat-cmux-next"
   idx="$(mktemp)"
   cp "$(git -C "$top" rev-parse --path-format=absolute --git-path index)" "$idx"
@@ -282,9 +366,13 @@ now() { perl -MTime::HiRes=time -e 'printf "%.3f\n", time'; }
 # since T0: seconds since T0 (now's format), in perl as now is: bc is not on every client (a Linux host has none).
 since() { perl -MTime::HiRes=time -e 'printf "%.2f\n", time - $ARGV[0]' "$1"; }
 
+# floor_said OUT: host.sh's Data floor refusal in OUT ("Data N GiB free, under the M GiB floor; ..."), or its disk cap's
+# ("Data N GiB free, under the M GiB a cold slot needs (...); no new cold slot here"), else nothing.
+floor_said() { grep -m 1 -o -E 'Data [0-9]* GiB free, under the [0-9]* GiB .*|signing_only: .*' < <(printf '%s\n' "$1") || true; }
+
 # lease take, slot mode: your own slot first (a renewal), then the first free slot on any host.
 slot_take() {
-  local minutes="${1:-20}" h n rc order=()
+  local minutes="${1:-20}" h n rc out floor order=()
   [[ -n "$host" ]] && order+=("$host")
   for h in "${hosts[@]}"; do [[ "$h" == "$host" ]] || order+=("$h"); done
   # Two passes: a slot that is already built (warm: a swap in ~16 s) on any host, then any free slot.
@@ -292,15 +380,17 @@ slot_take() {
   for pass in built any; do
     for h in "${order[@]}"; do
       host="$h"; slot=""; rc=0
-      n="$(host_sh slot-take "$owner" "$minutes" "${pass/any/}")" || rc=$?
-      n="$(grep . <<<"$n" | tail -n 1 | tr -d '[:space:]' || true)"
+      out="$(host_sh slot-take "$owner" "$minutes" "${pass/any/}")" || rc=$?
+      n="$(grep . < <(printf '%s\n' "$out") | tail -n 1 | tr -d '[:space:]' || true)"
       if [[ "$rc" == 0 && "$n" =~ ^[0-9]+$ ]]; then
         mkdir -p "$(dirname "$held_file")"
         echo "$h $n" >"$held_file"
         echo "$h/$n"; return 0
       fi
       [[ "$pass" == built && "$rc" == 3 ]] && continue
-      [[ "$rc" == 3 ]] && echo "ios-live: $h: every slot is held" >&2 || echo "ios-live: $h did not answer (rc $rc)" >&2
+      # Exit 3 is every slot held, or the host under its Data floor (IOS_LIVE_MIN_FREE_GIB), which host.sh says on stdout.
+      floor="$(floor_said "$out")"
+      if [[ "$rc" == 3 ]]; then echo "ios-live: $h: ${floor:-every slot is held}" >&2; else echo "ios-live: $h did not answer (rc $rc)" >&2; fi
     done
   done
   die "no free slot on ${hosts[*]} (ios-live slots)"
@@ -319,21 +409,170 @@ slot_release() {
 }
 
 list_slots() {
-  local h free=0 total=0 line
+  local h free=0 total=0 reported=0 line out
   for h in "${hosts[@]}"; do
     host="$h"; slot=""
+    if out="$(host_sh slots)"; then
+      reported=$((reported + 1))
+    else
+      echo "ios-live: $h did not report slots (exit $?)" >&2
+      [[ -z "$out" ]] || printf '%s\n' "$out" >&2
+      continue
+    fi
     while IFS= read -r line; do
       [[ "$line" =~ ^[0-9]+$'\t' ]] || continue
       total=$((total + 1)); [[ "$line" == *$'\t'free ]] && free=$((free + 1))
       echo "$h/$line"
-    done < <(host_sh slots || echo "$h unreachable" >&2)
+    done < <(printf '%s\n' "$out")
   done
+  if (( reported == 0 )); then
+    echo "free: unknown (no host reported slots)"
+    return 1
+  fi
+  if (( reported < ${#hosts[@]} )); then
+    echo "free: unknown ($free of $total on $reported of ${#hosts[@]} hosts)"
+    return 1
+  fi
   echo "free: $free of $total"
+}
+
+# --- sign-in: the agent account's session on a host, with no password on the host or here --------------------------
+# signin HOST: the host makes an RSA key; cloud-chat-proof.yml's signin job (the staging agent account's pair lives
+# only in that GitHub environment) mints a new session and seals it to the key; the host opens it. Needs `gh` here.
+signin_host() {
+  host="${1:?ios-live signin HOST}"; slot=""; person=""; pair=""
+  command -v gh >/dev/null || die "signin needs gh (a host that can dispatch cmux workflows)"
+  local pub req run_id work t0 bound
+  t0="$(now)"
+  pub="$(host_sh signin-key | grep -E '^[A-Za-z0-9+/=]{200,}$' | tail -n 1)" || true
+  [[ -n "$pub" ]] || die "$host made no sign-in key"
+  req="ios-live-$host-$(od -An -N4 -tx1 /dev/urandom | tr -dc '0-9a-f')"
+  run_id="$(gh api -X POST repos/manaflow-ai/cmux/actions/workflows/cloud-chat-proof.yml/dispatches -f ref=feat-cmux-next \
+    -f "inputs[signin_pubkey]=$pub" -f "inputs[request_id]=$req" -F return_run_details=true --jq .workflow_run_id)" \
+    || die "the sign-in dispatch failed"
+  echo "ios-live: minting $host's agent session: https://github.com/manaflow-ai/cmux/actions/runs/$run_id" >&2
+  bound=$(( $(date +%s) + 900 ))
+  until [[ "$(gh run view "$run_id" -R manaflow-ai/cmux --json status --jq .status 2>/dev/null)" == completed ]]; do
+    (( $(date +%s) < bound )) || die "the sign-in run $run_id did not finish in 15 min"
+    sleep 5
+  done
+  [[ "$(gh run view "$run_id" -R manaflow-ai/cmux --json conclusion --jq .conclusion)" == success ]] || die "the sign-in run $run_id failed"
+  work="$(mktemp -d)"
+  gh run download "$run_id" -R manaflow-ai/cmux -n dev-signin-session -D "$work" >/dev/null || die "could not download run $run_id's sealed session"
+  host_sh signin-put "$(base64 <"$work/key.enc" | tr -d '\n')" "$(base64 <"$work/session.enc" | tr -d '\n')"; local rc=$?
+  find "$work" -type f -delete; rmdir "$work"
+  [[ "$rc" == 0 ]] || die "$host could not open the session"
+  echo "ios-live: $host signed in, $(since "$t0") s"
+}
+
+# --- pairs: an always-on Mac and iPhone, paired and signed in -------------------------------------------------------
+# IOS_LIVE_PAIRS (default below): HOST/N, the pairs in the order a take tries them. Each is one GUI user's pair.
+pairs_default="aws-m4pro-7/1,cmux10s-mac-mini/1,cmux11s-mac-mini/1"
+pair=""
+pair_held_file="${XDG_CACHE_HOME:-$HOME/.cache}/ios-live/pair-held-$(printf '%s' "$owner" | tr -c 'A-Za-z0-9._-' '_')"
+pair_list() { IFS=', ' read -r -a pairs < <(printf '%s\n' "${IOS_LIVE_PAIRS:-$pairs_default}"); }
+pair_at() { host="${1%/*}"; pair="${1##*/}"; slot=""; person=""; [[ "$pair" =~ ^[1-9]$ ]] || die "bad pair $1 (HOST/N)"; }
+# pair_take [MIN]: yours again (a renewal), else the first free pair; every pair busy: wait in turn, up to
+# IOS_LIVE_PAIR_WAIT seconds (default 900), retrying every 10 s, oldest waiter first (each waiter retries at the
+# same pace, so none overtakes another for long). Prints HOST/N.
+pair_take() {
+  local minutes="${1:-15}" p order=() rc deadline err
+  pair_list
+  err="$(mktemp)"  # the last refusal, shown when the wait runs out
+  if [[ -s "$pair_held_file" ]]; then order+=("$(cat "$pair_held_file")"); fi
+  for p in "${pairs[@]}"; do [[ " ${order[*]-} " == *" $p "* ]] || order+=("$p"); done
+  deadline=$(( $(date +%s) + ${IOS_LIVE_PAIR_WAIT:-900} ))
+  while :; do
+    for p in "${order[@]}"; do
+      pair_at "$p"; rc=0
+      host_sh pair-take "$owner" "$minutes" >/dev/null 2>"$err" || rc=$?
+      if [[ "$rc" == 0 ]]; then
+        mkdir -p "$(dirname "$pair_held_file")"; echo "$p" >"$pair_held_file"; rm -f "$err"
+        echo "$p"; return 0
+      fi
+    done
+    (( $(date +%s) < deadline )) || { cat "$err" >&2; rm -f "$err"; die "every pair is held (ios-live pair list); waited ${IOS_LIVE_PAIR_WAIT:-900} s"; }
+    echo "ios-live: every pair is held; waiting your turn" >&2
+    sleep 10
+  done
+}
+pair_need() {
+  if [[ -n "${IOS_LIVE_AT_PAIR:-}" ]]; then pair_at "$IOS_LIVE_AT_PAIR"; return; fi
+  [[ -s "$pair_held_file" ]] || pair_take >/dev/null
+  pair_at "$(cat "$pair_held_file")"
+}
+# pair_shot DIR: both sides' screenshots into DIR (phone.png, mac.png)
+pair_shot() {
+  local dir="${1:-ios-live-pair}" t0 rp rm_
+  t0="$(now)"; mkdir -p "$dir"
+  rp="ios-live/pairs/$pair/shot.png"; rm_="ios-live/pairs/$pair/mac-shot.png"
+  host_sh shot "$rp" >/dev/null && host_sh pair-mac-shot "$rm_" >/dev/null || die "the pair on $host/$pair did not answer (ios-live pair list)"
+  pull_file "$rp" "$dir/phone.png" || die "could not copy the phone's screenshot"
+  pull_file "$rm_" "$dir/mac.png" || die "could not copy the Mac's screenshot"
+  echo "$dir/phone.png"; echo "$dir/mac.png"
+  echo "ios-live: both screenshots in $(since "$t0") s" >&2
+}
+pair_main() {
+  local sub="${1:-}"; shift || true
+  case "$sub" in
+    ""|shot)  # the default: hold a pair (yours, else a free one) and show both screens
+      local t0; t0="$(now)"; pair_need
+      echo "ios-live: pair $host/$pair" >&2
+      pair_shot "${1:-ios-live-pair}"
+      echo "ios-live: lease to screenshots $(since "$t0") s" >&2 ;;
+    take|lease) pair_take "${1:-15}" ;;
+    beat) pair_need; host_sh lease beat "$owner" "${1:-15}" ;;
+    release)  # free it; the pair goes back to the tip with no holder (detached on its host)
+      pair_need; host_sh lease release "$owner" >/dev/null; rm -f "$pair_held_file"
+      [[ "${1:-}" == --keep ]] || host_sh pair-reset >/dev/null || true
+      echo "released $host/$pair" ;;
+    list|status)
+      local p; pair_list
+      local err why
+      for p in "${pairs[@]}"; do
+        pair_at "$p"
+        err="$(mktemp)"
+        if host_sh pair-status 2>"$err" | grep '^{'; then rm -f "$err"; continue; fi
+        # The host's own last word (an ssh refusal, host.sh's error), printable ASCII and JSON-quoted, else
+        # "no answer"; the same fields as host.sh's line.
+        why="$(grep . "$err" | tail -n 1 | LC_ALL=C tr -cd '\040-\176' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')" || true
+        rm -f "$err"
+        echo "{\"pair\": $pair, \"host\": \"$host\", \"up\": false, \"error\": \"${why:-no answer}\"}"
+      done ;;
+    swap)  # your change into the phone app: warm rebuild, reinstall, relaunch, still paired (~16 s)
+      pair_need; local tmp base t0; t0="$(now)"; tmp="$(mktemp)"; base="$(make_patch "$tmp")"
+      host_sh --patch "$tmp" swap "$owner" "$base"; local rc=$?; rm -f "$tmp"; [[ "$rc" == 0 ]] || exit "$rc"
+      echo "ios-live: pair swap end to end: $(since "$t0") s" ;;
+    up)  # up [REF]: your change into both apps (phone and Mac, incremental), then they pair again
+      pair_need; local tmp base; tmp="$(mktemp)"; base="$(make_patch "$tmp" "${1:-}")"
+      host_sh --patch "$tmp" pair-up "$owner" "$base"; local rc=$?; rm -f "$tmp"; exit "$rc" ;;
+    tap) pair_need; [[ $# -gt 0 ]] || die "ios-live pair tap X Y | --label TEXT | --id ID"; host_sh tap "$owner" "$@" ;;
+    type) pair_need; host_sh type "$owner" "${1:?text}" ;;
+    tree) pair_need; host_sh tree ;;
+    video)  # video [SECONDS] [OUT.mp4]: the phone's screen for SECONDS (default 10)
+      pair_need; local rv="ios-live/pairs/$pair/video.mp4"
+      host_sh video "${1:-10}" "$rv" >/dev/null || die "no video"
+      pull_file "$rv" "${2:-ios-live-pair/phone.mp4}" && echo "${2:-ios-live-pair/phone.mp4}" ;;
+    grid)  # both terminals' grids as text, and whether they match (needs the grid probe in the pair's build)
+      pair_need; host_sh pair-grid ;;
+    reserve) pair_at "${1:?pair reserve HOST/N NAME [IDLE_H] | --clear}"; shift; host_sh pair-reserve "$@" ;;
+    setup)  # setup HOST/N: sign the host in (when it is not), build the pair at the tip and start it
+      pair_at "${1:?pair setup HOST/N}"
+      host_sh signin-status >/dev/null 2>&1 || signin_host "$host"
+      # Detached on the host (a cold build of both apps runs past reach's command bound); `pair list` says when it is up.
+      pair_at "$1"; host_sh pair-start ;;
+    *) die "ios-live pair [shot|take|beat|release|list|swap|up|tap|type|tree|video|grid|reserve|setup]" ;;
+  esac
 }
 
 cmd="${1:-status}"; shift || true
 # One pick per run (host_sh also runs in subshells, which could not keep it), so its warning prints once.
 case "$cmd" in whoami|ffi-sync|-h|--help|help) ;; *) host_ref_pick ;; esac
+case "$cmd:${1:-}" in whoami:*|-h:*|--help:*|help:*|phone:run|phone:|pair:help|pair:-h|pair:--help) ;; *) need_reach ;; esac
+case "$cmd" in
+  signin) signin_host "$@"; exit ;;
+  pair) slot_mode=1; pair_main "$@"; exit ;;
+esac
 if [[ "$slot_mode" == 1 ]]; then
   case "$cmd" in
     person) [[ "${1:-}" == create ]] || die "ios-live person create NAME [HOST]"; shift; person_create "$@"; exit ;;
@@ -366,8 +605,10 @@ case "$cmd" in
     remote_shot="ios-live/shot.png"
     [[ -z "$slot" ]] || remote_shot="ios-live/slots/$slot/shot.png"
     [[ -z "$person" ]] || remote_shot="ios-live/people/$person/shot.png"
-    host_sh shot "$remote_shot" >/dev/null
-    rsync -q -e reach "$host:$remote_shot" "$out" 2> >(quiet)
+    # Under set -e a bare failing host_sh exited here with no word (c-7ad32b0e51): say the host's answer and its rc.
+    shot_out="$(host_sh shot "$remote_shot")" \
+      || { rc=$?; die "the shot failed on $host/${slot:-$person} (rc $rc): $(grep . < <(printf '%s\n' "$shot_out") | tail -n 3 | tr '\n' ' ')"; }
+    pull_file "$remote_shot" "$out" || die "could not copy $host:$remote_shot here (rsync and the base64 pull both failed)"
     echo "$out" ;;
   slots) die "slots are off: IOS_LIVE_HOST is set and IOS_LIVE_HOSTS is not" ;;
   lease)
@@ -385,7 +626,20 @@ case "$cmd" in
     # test [--ref SHA] MODE [ARG...]: cmux-next-ios-sim.sh MODE ARGS on your slot's host, warm, no fleet queue.
     # The ref: --ref (exactly that commit), else HEAD when it is pushed plus what is not committed as a patch, else
     # the merge base plus your whole change as a patch.
-    ref=""; [[ "${1:-}" == --ref ]] && { ref="${2:?--ref SHA}"; shift 2; }
+    # --runtime BUILD: the iOS simulator runtime build (simctl buildversion, 23F77 = iOS 26.5) the run boots, sent as
+    # CMUX_CI_IOS_SIM_RUNTIME; a host without it starts no run and names the ones it has. Default: the newest runtime
+    # with the device. Before, the client sent no runtime, so a run got iOS 26.5 only from host.sh called by hand.
+    ref=""; runtime=""
+    while [[ "${1:-}" == --ref || "${1:-}" == --runtime ]]; do
+      case "$1" in
+        --ref) ref="${2:?--ref SHA}" ;;
+        --runtime)
+          runtime="${2:?--runtime BUILD (a simulator runtime build, e.g. 23F77)}"
+          [[ "$runtime" =~ ^[0-9]{2}[A-Z][0-9]{1,5}[a-z]?$ ]] \
+            || die "--runtime wants a simulator runtime build such as 23F77 (xcrun simctl list runtimes), got '$runtime'" ;;
+      esac
+      shift 2
+    done
     [[ $# -gt 0 ]] || set -- test
     t0="$(now)"; tmp=""
     top="$(git rev-parse --show-toplevel)" || die "run from a cmux checkout"
@@ -397,27 +651,48 @@ case "$cmd" in
       fi
       tmp="$(mktemp)"; ref="$(make_patch "$tmp" "$pushed")"; [[ -s "$tmp" ]] || { rm -f "$tmp"; tmp=""; }
     fi
-    id="$(host_sh ${tmp:+--patch "$tmp"} test-start "$owner" "$ref" "$@" | grep . | tail -n 1 | tr -d '[:space:]')" \
-      || { rm -f "${tmp:-/nonexistent}"; die "test-start failed on $host/${slot:-$person}"; }
+    rc=0; out="$(host_sh_env="${runtime:+CMUX_CI_IOS_SIM_RUNTIME=$runtime }" host_sh ${tmp:+--patch "$tmp"} test-start "$owner" "$ref" "$@")" || rc=$?
     rm -f "${tmp:-/nonexistent}"
+    # Exit 3: the host is under its Data floor (host.sh says so on stdout); the slot cannot run a test now.
+    floor="$(floor_said "$out")"
+    if [[ "$rc" == 3 && -n "$floor" ]]; then echo "ios-live: $host: $floor" >&2; exit 3; fi
+    [[ "$rc" == 0 ]] || die "test-start failed on $host/${slot:-$person}"
+    id="$(grep . < <(printf '%s\n' "$out") | tail -n 1 | tr -d '[:space:]' || true)"
     [[ "$id" =~ ^[0-9TZ-]+$ ]] || die "test-start gave no run id ($id)"
+    # The device first (host.sh test_device unless you name one with device=NAME).
+    dev="$(sed -n 's/^device: //p' < <(printf '%s\n' "$out") | tail -n 1)"
+    [[ -z "$dev" ]] || echo "ios-live: device $dev"
     echo "ios-live: test $id on $host/${slot:-$person} at ${ref:0:12}${tmp:+ + your change}: $*"
+    said_wait=""
     while :; do
       sleep "${IOS_LIVE_TEST_POLL:-20}"
       st="$(host_sh test-status "$id" | grep . | tail -n 1)" || st="unreachable"
-      case "$st" in done*) break ;; esac
+      case "$st" in
+        done*) break ;;
+        # The run ended with no exit code from its step and none will come (host.sh test-status): it died before the
+        # step (a checkout that failed), or could not write its result (aws-m4pro-1, 2026-12-04: a full disk, and this
+        # loop polled for 30-60 min), or was killed. Exit 3, as for a host under its Data floor: no verdict on the
+        # change, and `cmux ios verify` sends the shard to the fleet.
+        died*)
+          host_sh test-summary "$id" || true
+          echo "ios-live: the test run on $host/${slot:-$person} died without a result (${st#died }); run $id, no verdict" >&2
+          exit 3 ;;
+      esac
+      if [[ -z "$said_wait" && "$st" == *"waiting for a build slot"* ]]; then
+        said_wait=1; echo "ios-live: test $id waits for a build slot on $host (IOS_LIVE_BUILD_SLOTS builds at once there)"
+      fi
       # Hold the slot for as long as the run takes.
       host_sh lease beat "$owner" 30 >/dev/null 2>&1 || true
     done
-    read -r _ trc wait_s run_s <<<"$st"
+    read -r _ trc wait_s run_s < <(printf '%s\n' "$st")
     host_sh test-summary "$id" || true
     dest="artifacts/ios-live-test/$id"; mkdir -p "$dest"
     rroot="ios-live"; [[ -z "$slot" ]] || rroot="ios-live/slots/$slot"; [[ -z "$person" ]] || rroot="ios-live/people/$person"
-    rsync -q -e reach "$host:$rroot/tests/$id/evidence.zip" "$dest/" 2> >(quiet) || true
+    pull_file "$rroot/tests/$id/evidence.zip" "$dest/evidence.zip" || echo "ios-live: no evidence.zip came back from $host:$rroot/tests/$id" >&2
     echo "ios-live: test $id exit $trc; waited ${wait_s} s for the slot, ran ${run_s} s; end to end $(since "$t0") s; evidence: $dest"
     exit "$trc" ;;
   undo|relaunch) host_sh "$cmd" "$owner" "$@" ;;
-  tap) host_sh tap "$owner" "${1:?x}" "${2:?y}" ;;
+  tap) [[ $# -gt 0 ]] || die "ios-live tap X Y | --label TEXT | --id ID"; host_sh tap "$owner" "$@" ;;
   type) host_sh type "$owner" "${1:?text}" ;;
   phone)  # the phone's own Mac runs this: the slot's Mac builds and compiles, this Mac signs, installs and serves
     phone_out="${IOS_LIVE_PHONE_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/ios-live/phone}"
@@ -427,12 +702,12 @@ case "$cmd" in
         t0="$(now)"
         out="$(host_sh phone-build "$owner")" || { rc=$?; echo "$out"; exit "$rc"; }
         echo "$out"
-        app="$(sed -n 's/^phone-app //p' <<<"$out" | tail -n 1)"
+        app="$(sed -n 's/^phone-app //p' < <(printf '%s\n' "$out") | tail -n 1)"
         [[ "$app" == *-iphoneos/CmuxMobileApp.app ]] || die "the slot's Mac printed no phone app"
         mkdir -p "$phone_out/fleet/Demo-iphoneos"
-        rsync -a --delete -e reach "$host:$app/" "$phone_out/fleet/Demo-iphoneos/CmuxMobileApp.app/" 2> >(quiet)
+        rsync -a --delete -e "$(reach_rsh)" "$host:$app/" "$phone_out/fleet/Demo-iphoneos/CmuxMobileApp.app/" 2> >(quiet)
         echo "$phone_out/fleet/Demo-iphoneos/CmuxMobileApp.app" >"$phone_out/app-path"
-        sed -n 's/^phone-base //p' <<<"$out" | tail -n 1 >"$phone_out/base"
+        sed -n 's/^phone-base //p' < <(printf '%s\n' "$out") | tail -n 1 >"$phone_out/base"
         echo "ios-live: phone build (slot's Mac build + pull): $(since "$t0") s; next: ios-live phone run UDID" ;;
       run) shift; bash "$device_sh" run "$phone_out" "$@" ;;
       patch)
@@ -442,10 +717,10 @@ case "$cmd" in
         out="$(host_sh --patch "$tmp" phone-patch "$owner" "$base")" || { rc=$?; rm -f "$tmp"; echo "$out"; exit "$rc"; }
         rm -f "$tmp"
         echo "$out"
-        dylib="$(sed -n 's/^patch.py: \([^ ]*\.dylib\) .*/\1/p' <<<"$out" | tail -n 1)"
+        dylib="$(sed -n 's/^patch.py: \([^ ]*\.dylib\) .*/\1/p' < <(printf '%s\n' "$out") | tail -n 1)"
         [[ -n "$dylib" ]] || die "the slot's Mac printed no patch"
         pulled="$(mktemp -d)"
-        rsync -a -e reach "$host:$dylib" "$host:${dylib%.dylib}.json" "$pulled/" 2> >(quiet) \
+        rsync -a -e "$(reach_rsh)" "$host:$dylib" "$host:${dylib%.dylib}.json" "$pulled/" 2> >(quiet) \
           || die "could not pull $(basename "$dylib") from $host"
         rc=0; bash "$device_sh" place "$phone_out" "$pulled/$(basename "$dylib")" || rc=$?
         rm -rf "$pulled"
@@ -459,8 +734,8 @@ case "$cmd" in
     targets=("$host")
     [[ "$slot_mode" == 0 ]] || targets=("${hosts[@]}")
     for to in "${targets[@]}"; do
-      reach "$from" "tar -C ~/ios-live/src/$rel -cf - Frameworks/CmuxMobileLinkFFI.xcframework Sources/CmuxMobileLinkFFI" 2> >(quiet) \
-        | reach "$to" "rm -rf ~/ios-live/ffi && mkdir -p ~/ios-live/ffi && tar -C ~/ios-live/ffi -xf - && echo $from > ~/ios-live/ffi/synced" 2> >(quiet)
+      REACH_AUTO_LEASE=0 "$reach_bin" "$from" "tar -C ~/ios-live/src/$rel -cf - Frameworks/CmuxMobileLinkFFI.xcframework Sources/CmuxMobileLinkFFI" 2> >(quiet) \
+        | REACH_AUTO_LEASE=0 "$reach_bin" "$to" "rm -rf ~/ios-live/ffi && mkdir -p ~/ios-live/ffi && tar -C ~/ios-live/ffi -xf - && echo $from > ~/ios-live/ffi/synced" 2> >(quiet)
       echo "ios-live: FFI copied from $from to $to"
     done ;;
   measure)  # measure [HOST] [MAX_PHONES] [MAC_COPIES] [SAMPLE_S] [--keep]: how many warm phones HOST holds (measure-slots.py)
@@ -476,7 +751,7 @@ case "$cmd" in
       out="$(host_sh measure-status "$id")" || true
       st="$(python3 -c 'import json,sys
 try: print(json.loads(sys.stdin.read()).get("state", "?"))
-except Exception: print("?")' <<<"$out")"
+except Exception: print("?")' < <(printf '%s\n' "$out"))"
       case "$st" in done|failed) echo "$out"; [[ "$st" == done ]]; exit ;; esac
       sleep "${IOS_LIVE_MEASURE_POLL:-30}"
     done ;;

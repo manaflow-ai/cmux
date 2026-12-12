@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A dev build served as the base build's bundle plus this commit's web and daemon layers.
 #
-# Leo, 2026-11-24: "if byte for byte you'd literally just get the same shit with the copy. then just do that.
+# Leo, 2026-11-24: "if byte for byte you'd literally just get the same stuff with the copy. then just do that.
 # don't even bother telling them".
 #
 #   swap-assemble-step.sh BASE_JOB SHA TAG

@@ -18,6 +18,8 @@ import unittest.mock
 import urllib.error
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("publisher", ROOT / "scripts/ci/publish-release-assets.py")
@@ -86,15 +88,16 @@ class FakeClient:
                 raise publisher.RequestError("HTTP 401", status=401)
             if mode == "timeout":
                 raise publisher.RequestError("curl timeout")
-            if mode == "starter":
-                self.stored[name] = {**remote(asset), "state": "starter", "size": 0, "digest": None}
-                raise publisher.RequestError("HTTP 502", status=502)
-            self.stored[name] = remote(asset, len(self.stored) + 1)
-            if mode == "committed_timeout":
-                raise publisher.RequestError("response lost")
-            if mode == "corrupt":
-                self.stored[name]["digest"] = "sha256:wrong"
-            return self.stored[name]
+            with self.lock:
+                if mode == "starter":
+                    self.stored[name] = {**remote(asset), "state": "starter", "size": 0, "digest": None}
+                    raise publisher.RequestError("HTTP 502", status=502)
+                self.stored[name] = remote(asset, len(self.stored) + 1)
+                if mode == "committed_timeout":
+                    raise publisher.RequestError("response lost")
+                if mode == "corrupt":
+                    self.stored[name]["digest"] = "sha256:wrong"
+                return self.stored[name]
         finally:
             with self.lock:
                 self.active -= 1
@@ -147,6 +150,33 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual([event[1] for event in self.client.events if event[0] == "rename"], [asset.path.name for asset in feeds])
         # One upload at a time: parallel uploads from one token burst into GitHub's secondary limit.
         self.assertEqual(self.client.peak, 1)
+
+    def test_large_payloads_stream_concurrently_before_feeds(self):
+        payloads = [self.asset(f"large-{index}.dmg") for index in range(3)]
+        feeds = [self.asset("appcast.xml", True)]
+        self.client.overlap_event = threading.Event()
+        with patch.object(publisher, "LARGE_ASSET_BYTES", 1), patch.object(publisher, "LARGE_UPLOAD_WORKERS", 3):
+            self.publish(payloads, feeds)
+        self.assertGreaterEqual(self.client.peak, 2)
+        upload_indices = [i for i, e in enumerate(self.client.events) if e[0] == "upload" and e[1].startswith("large-")]
+        feed_indices = [i for i, e in enumerate(self.client.events) if e[1] == "appcast.xml"]
+        self.assertLess(max(upload_indices), min(feed_indices))
+
+    def test_plan_deduplicates_sha256_for_hardlinked_aliases(self):
+        canonical = self.root / "cmux-rc-macos-universal-123.dmg"
+        canonical.write_bytes(b"identical-dmg-bytes")
+        alias = self.root / "cmux-rc-macos-universal.dmg"
+        os.link(canonical, alias)
+        legacy = self.root / "cmux-rc-macos.dmg"
+        os.link(canonical, legacy)
+        with patch.object(publisher.Asset, "read", wraps=publisher.Asset.read) as read_spy:
+            phases = publisher.plan([str(canonical)], [], [str(alias), str(legacy)], [])
+        self.assertEqual(read_spy.call_count, 1)
+        self.assertEqual(phases[0][0].digest, phases[1][0].digest)
+        self.assertEqual(phases[0][0].digest, phases[1][1].digest)
+        self.assertFalse(phases[0][0].replace)
+        self.assertTrue(phases[1][0].replace)
+        self.assertTrue(phases[1][1].replace)
 
     def test_rerun_reuses_verified_payloads_and_feeds(self):
         payload, feed = self.asset("build.dmg"), self.asset("appcast.xml", True)
@@ -583,7 +613,7 @@ class TransportTests(unittest.TestCase):
         out = subprocess.run([sys.executable, "-c", f"import runpy; m = runpy.run_path({str(script)!r}, run_name='x'); "
                               "print(m['RATE_LIMIT_BUDGET_SECONDS'])"],
                              env={**os.environ, "CMUX_RELEASE_RATE_LIMIT_SECONDS": "1800"},
-                             capture_output=True, text=True, check=True)
+                             capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
         self.assertEqual(out.stdout.strip(), "1800")
 
     def test_rate_limit_403_named_only_in_the_body_is_retried(self):

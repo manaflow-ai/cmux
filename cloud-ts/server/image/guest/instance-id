@@ -1,0 +1,7 @@
+#!/bin/sh
+# Prints this VM's provider id, from the link-local metadata service. A memory clone shares
+# everything with its source except this. Short timeouts: a request in flight when a pause or
+# snapshot is taken hangs until its timeout after the resume.
+M=http://169.254.169.254/latest
+T=$(curl -sf -m 0.25 -X PUT "$M/api/token" -H 'X-metadata-token-ttl-seconds: 60') || T=$(curl -sf -m 0.5 -X PUT "$M/api/token" -H 'X-metadata-token-ttl-seconds: 60') || exit 1
+curl -sf -m 0.25 -H "X-aws-ec2-metadata-token: $T" "$M/meta-data/instance-id" || curl -sf -m 0.5 -H "X-aws-ec2-metadata-token: $T" "$M/meta-data/instance-id"

@@ -31,9 +31,13 @@ pub static ACTIONS: &[Action] = &[
         category: "sidebar",
         symbol: "slider.horizontal.3",
         surfaces: PALETTE | KEYBOARD | MENU,
-        // The sidebar background menu's one door to Settings > Sidebar: its Customize… row
-        // (`customize.open`) is an agent chat and hidden from right-click menus by default.
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("sidebarBackground", "view", 103)], ..SurfacePlan::DEFAULT },
+        // The sidebar's door to Settings > Sidebar, on the background menu and on every section
+        // header's menu: the Menu Redesign (Wave 0, Cut 4) took the header's nine layout rows (Look,
+        // List/Inline/Grid, Alignment, Spacing, Columns, Title, Space Scope, Max Rows) out of the
+        // menu into this one row ("→ single Customize Sidebar…"); the per-section tweaks stay in
+        // the palette's Sidebar Section: Layout… family. The Customize… row (`customize.open`) is
+        // an agent chat and off right-click menus.
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("sidebarBackground", "view", 103), Placement::at("sidebarSection", "view", 330)], ..SurfacePlan::DEFAULT },
         cli_name: "sidebar customize",
         ..Action::DEFAULT
     },

@@ -327,7 +327,7 @@ fn the_default_machine_trims_its_name() {
 fn a_plain_create_sends_its_size_and_name() {
     let params =
         create_params(&CreateInput { name: Some(" box ".into()), ..CreateInput::default() });
-    assert_eq!(params.op, "cloud.machine.place");
+    assert_eq!(params.op, "cloud.machine.create");
     assert_eq!(
         params.args,
         json!({ "name": "box", "size": { "cpu": 2, "memory_mb": 4096, "disk_mb": 20480 } })
@@ -485,4 +485,45 @@ fn a_late_refusal_or_approval_for_an_older_key_leaves_the_current_key_alone() {
 fn a_restart_goes_back_to_its_phase() {
     assert_eq!(restart_phase(false), "requesting");
     assert_eq!(restart_phase(true), "created");
+}
+
+/// Every size's exact shape (cmux-platform Sizes.ts MACHINE_SIZES; `lgx` too, which a resize reaches and an exact
+/// create may name) goes to the platform as it was asked, with its name when one was given, never the default
+/// machine's shape in its place. Only a 2 vCPU / 4 GiB ask with a disk of at most 20 GiB may be handed a warm spare
+/// (cmux-platform MachineSizes.ts `spareServes`); every other size is made cold.
+#[test]
+fn every_size_reaches_the_create_as_asked() {
+    let ladder: [(&str, i64, i64, i64); 6] = [
+        ("sm", 2, 4, 16),
+        ("md", 4, 8, 32),
+        ("lg", 8, 16, 64),
+        ("lgx", 12, 24, 96),
+        ("xl", 16, 32, 128),
+        ("2xl", 32, 64, 128),
+    ];
+    for (name, cpu, memory_gib, disk_gib) in ladder {
+        for disk_mb in [disk_gib * 1024, (disk_gib + 4) * 1024] {
+            let input = CreateInput {
+                cpu: Some(cpu),
+                memory_mb: Some(memory_gib * 1024),
+                disk_mb: Some(disk_mb),
+                size_name: Some(name.into()),
+                ..CreateInput::default()
+            };
+            let params = create_params(&input);
+            let size = &params.args["size"];
+            assert_eq!(size["cpu"], cpu, "{name}");
+            assert_eq!(size["memory_mb"], memory_gib * 1024, "{name}");
+            assert_eq!(size["disk_mb"], disk_mb, "{name}");
+            assert_eq!(params.options["size_name"], name, "{name}");
+            assert_eq!(params.options["size"], params.args["size"], "{name}");
+        }
+    }
+    // No size asked: the default machine, the warm spare's own shape.
+    let params = create_params(&CreateInput::default());
+    assert_eq!(
+        params.args["size"],
+        serde_json::json!({"cpu": DEFAULT_CPU, "memory_mb": DEFAULT_MEMORY_MB, "disk_mb": DEFAULT_DISK_MB})
+    );
+    assert_eq!((DEFAULT_CPU, DEFAULT_MEMORY_MB, DEFAULT_DISK_MB), (2, 4096, 20480));
 }

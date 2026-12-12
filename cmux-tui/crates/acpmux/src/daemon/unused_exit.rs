@@ -1,6 +1,6 @@
 //! A daemon nobody uses stops. Leo's Mac, 2026-10-30: daemons of tagged builds and of
 //! temporary homes ran for days beside the app's own, each with nothing attached, while the Mac
-//! sat at load 150-230 and swapped ("JUST FUCKING REMOVE THE FUCKING OLD DAMEMONS"). A daemon
+//! sat at load 150-230 and swapped ("Just remove the old damemons"). A daemon
 //! whose home, socket or lock is gone already stops (`home_watch.rs`); this is the one whose
 //! home still exists but that no app, command or agent uses any more.
 //!
@@ -174,7 +174,8 @@ async fn unused_following(
     if super::managed_by_acpmux_unit() {
         return std::future::pending().await;
     }
-    let own_home = !super::uses_shared_home();
+    // A shared-looking home under a scratch `$HOME` (a script's or test's daemon) is its own.
+    let own_home = !super::uses_shared_home() || !super::home_is_accounts();
     let grace = grace().filter(|_| own_home);
     #[cfg(unix)]
     let retirable = grace.is_some() && !memory_store && super::prune::enabled();

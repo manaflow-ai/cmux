@@ -16,8 +16,8 @@
 //! 1. compacts every closed chat's log as the retention pass does (raw harness lines and long
 //!    tool output go; every message stays, `store/compact.rs`), with the same holds: an agent,
 //!    a client, a turn, a queue, a move or an import keep a chat whole;
-//! 2. while still under pressure, cold-archives closed chats oldest first (`store/cold.rs`: one
-//!    zstd file, rehydrated byte for byte on the next read), with the cold archive's own holds.
+//! 2. when pressure rises, cold-archives closed chats oldest first (`store/cold.rs`: one zstd
+//!    file, rehydrated byte for byte on the next read), with a cooldown between attempts.
 //!
 //! Nothing is deleted: every chat still opens, lists and resumes. Open and idle chats are never
 //! touched. It stops when the store is back under [`RELIEF`] of its cap and the disk has the
@@ -25,15 +25,24 @@
 //! to take. One log line per pass, with the bytes before and after.
 
 use super::*;
+use std::time::{Duration, Instant};
 
 /// How often the worker measures the store when nothing woke it.
 pub(super) const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// The least time between two measurements a wake (a chat closed) asks for.
+pub(super) const WAKE_GAP: std::time::Duration = std::time::Duration::from_secs(60);
 /// A pass ends once the store is under this fraction of its cap (numerator over 10).
 const RELIEF: u64 = 9;
 /// A pass ends once the disk has this many percent more free than the floor.
 const MARGIN_PERCENT: u64 = 5;
 /// The cold archive pass measures the disk again after this many chats.
 const MEASURE_EVERY_CHATS: u64 = 16;
+/// The longest a store stuck over its limits waits between passes ([`PressureClock`]).
+pub(super) const STUCK_CHECK_MAX: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+/// Ignore small disk and store fluctuations between cold archive passes.
+const ARCHIVE_RISE_MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// A losing or failed archive can already have scanned the whole log for its preview.
+const ARCHIVE_RETRY_GAP: Duration = Duration::from_secs(15 * 60);
 
 /// The store's size and its disk's room, measured once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,11 +60,17 @@ impl Pressure {
         self.floor_percent.map(|p| self.total / 100 * (u64::from(p) + extra_percent))
     }
 
+    fn store_excess(&self) -> u64 {
+        self.store_bytes.zip(self.cap).map_or(0, |(bytes, cap)| bytes.saturating_sub(cap))
+    }
+
+    fn disk_deficit(&self) -> u64 {
+        self.floor_bytes(0).unwrap_or(0).saturating_sub(self.free)
+    }
+
     /// Over the cap, or under the free floor.
     pub(super) fn over(&self) -> bool {
-        let over_cap = matches!((self.store_bytes, self.cap), (Some(b), Some(c)) if b > c);
-        let under_floor = self.floor_bytes(0).is_some_and(|floor| self.free < floor);
-        over_cap || under_floor
+        self.store_excess() > 0 || self.disk_deficit() > 0
     }
 
     /// Back with room to spare: a pass may stop.
@@ -79,6 +94,168 @@ impl Pressure {
         json!({"freeBytes": self.free, "totalBytes": self.total, "storeBytes": self.store_bytes,
                "capBytes": self.cap, "minFreePercent": self.floor_percent})
     }
+}
+
+/// The pressure left by the last cold archive pass and the chats it recently tried.
+#[derive(Default)]
+pub(super) struct ArchivePressure {
+    store_excess: u64,
+    disk_deficit: u64,
+    attempts: std::collections::HashMap<String, Instant>,
+}
+
+impl ArchivePressure {
+    fn rose(&self, now: Pressure) -> bool {
+        let rose = |current: u64, previous: u64, limit: u64| {
+            let step = (limit / 100).clamp(1, ARCHIVE_RISE_MAX_BYTES);
+            current > previous && (previous == 0 || current - previous >= step)
+        };
+        rose(now.store_excess(), self.store_excess, now.cap.unwrap_or(0))
+            || rose(now.disk_deficit(), self.disk_deficit, now.floor_bytes(0).unwrap_or(0))
+    }
+
+    // Recovery resets each limit independently, even while the other remains breached.
+    fn observe(&mut self, pressure: Pressure, archive_ran: bool) {
+        let store_excess = pressure.store_excess();
+        let disk_deficit = pressure.disk_deficit();
+        if archive_ran || store_excess == 0 {
+            self.store_excess = store_excess;
+        }
+        if archive_ran || disk_deficit == 0 {
+            self.disk_deficit = disk_deficit;
+        }
+    }
+
+    fn expire_attempts(&mut self, now: Instant) {
+        self.attempts.retain(|_, at| now.saturating_duration_since(*at) < ARCHIVE_RETRY_GAP);
+    }
+
+    fn start_attempt(&mut self, id: &str, now: Instant) -> bool {
+        if self
+            .attempts
+            .get(id)
+            .is_some_and(|at| now.saturating_duration_since(*at) < ARCHIVE_RETRY_GAP)
+        {
+            return false;
+        }
+        self.attempts.insert(id.to_owned(), now);
+        true
+    }
+}
+
+/// When the retention worker measures the store next. A wake measures at once, but never sooner
+/// than [`WAKE_GAP`] after the last measurement; after a pass that left the store still over
+/// (nothing more acpmux may take), only [`CHECK_EVERY`] brings the next one.
+///
+/// Lawrence's laptop, 2026-12-02: its 4 TB disk had 478 GB free, under the 15% floor because of
+/// files acpmux does not hold (its store was 22.8 GB). Every chat that closed (one every few
+/// seconds with short-lived agent sessions) woke the worker, and each wake ran a whole pass:
+/// three walks of all 4,096 chat folders that freed nothing. 1,269 passes in 3 days, one every
+/// 2-3 s at the end, and the daemon at 120-240% CPU.
+///
+/// Austin's Mac, 2026-12-04 (cmux#74402): the disk sat under the floor (13-15% free of 2 TB) from
+/// other programs' files while acpmux's own store was 29 GB of a 499 GB cap. Every 5 minutes a pass
+/// walked the store, compacted every closed chat again and archived none: 2,400 passes, freeing
+/// nothing, each 1-240 s of disk walking on a Mac already at 100% CPU. A pass that leaves the store
+/// stuck (still over, nothing freed) doubles the wait for the next one, up to [`STUCK_CHECK_MAX`];
+/// a pass that frees something, or a measurement with no pressure, starts over at [`CHECK_EVERY`].
+#[derive(Debug, Default)]
+pub(super) struct PressureClock {
+    last: Option<std::time::Instant>,
+    still_over: bool,
+    /// Passes in a row that left the store over and freed nothing.
+    stuck: u32,
+}
+
+impl PressureClock {
+    fn gap(&self) -> std::time::Duration {
+        if !self.still_over {
+            return WAKE_GAP;
+        }
+        let doublings = self.stuck.saturating_sub(1).min(16);
+        CHECK_EVERY.saturating_mul(1 << doublings).min(STUCK_CHECK_MAX)
+    }
+
+    /// Whether a measurement may run at `now`.
+    pub(super) fn due(&self, now: std::time::Instant) -> bool {
+        self.last.is_none_or(|at| now.saturating_duration_since(at) >= self.gap())
+    }
+
+    /// A measurement ran at `now`; `still_over` when its pass left the store over, or the pass
+    /// failed (a panic): either way, another pass before [`CHECK_EVERY`] would only walk again.
+    /// `freed` when the pass took something (a chat archived, the store smaller): a pass still
+    /// over that freed nothing is stuck, and each stuck one in a row doubles the next wait.
+    pub(super) fn measured(&mut self, now: std::time::Instant, still_over: bool, freed: bool) {
+        self.last = Some(now);
+        self.still_over = still_over;
+        self.stuck = if still_over && !freed { self.stuck.saturating_add(1) } else { 0 };
+    }
+
+    /// How long the worker waits for a wake: until the next measurement is due when a wake
+    /// came too soon (`deferred`), else [`CHECK_EVERY`].
+    pub(super) fn wait(&self, now: std::time::Instant, deferred: bool) -> std::time::Duration {
+        match self.last {
+            Some(at) if deferred => self.gap().saturating_sub(now.saturating_duration_since(at)),
+            _ => CHECK_EVERY,
+        }
+    }
+}
+
+/// The file in the acpmux home that keeps [`PressureClock`] across daemon starts.
+pub(super) const CLOCK_FILE: &str = "store-pressure-clock.json";
+
+impl PressureClock {
+    /// The clock as it goes to disk at `now` (`now_ms` the same moment in ms since the epoch):
+    /// the last measurement as a wall-clock time, and the stuck count.
+    pub(super) fn saved(&self, now: std::time::Instant, now_ms: u64) -> Value {
+        let last_ms = self.last.map(|at| {
+            let ago =
+                u64::try_from(now.saturating_duration_since(at).as_millis()).unwrap_or(u64::MAX);
+            now_ms.saturating_sub(ago)
+        });
+        json!({"lastMs": last_ms, "stillOver": self.still_over, "stuck": self.stuck})
+    }
+
+    /// The clock [`Self::saved`] wrote, read back at `now` (`now_ms`). A time in the future (a
+    /// clock set back) counts as now; anything unreadable is a fresh clock.
+    pub(super) fn restored(saved: &Value, now: std::time::Instant, now_ms: u64) -> Self {
+        let mut clock = Self::default();
+        let Some(last_ms) = saved["lastMs"].as_u64() else { return clock };
+        let ago = std::time::Duration::from_millis(now_ms.saturating_sub(last_ms));
+        clock.last = Some(now.checked_sub(ago).unwrap_or(now));
+        clock.still_over = saved["stillOver"].as_bool().unwrap_or(false);
+        clock.stuck = saved["stuck"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+        clock
+    }
+
+    /// The clock in `path`, or a fresh one.
+    pub(super) fn load(path: &std::path::Path) -> Self {
+        let saved = std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .unwrap_or(Value::Null);
+        Self::restored(&saved, std::time::Instant::now(), now_ms())
+    }
+
+    /// Writes the clock to `path` (a temp file renamed over it). A failed write is logged once
+    /// per call and changes nothing else: the next start measures at once, as before.
+    pub(super) fn save(&self, path: &std::path::Path) {
+        let text = self.saved(std::time::Instant::now(), now_ms()).to_string();
+        let tmp = path.with_extension("json.tmp");
+        if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path)) {
+            tracing::warn!("store pressure: keep the pass clock: {e}");
+        }
+    }
+}
+
+/// Whether a pass's report (`store_pressure_pass`) freed anything: a chat archived, or the store
+/// smaller after than before.
+pub(super) fn pass_freed(report: &Value) -> bool {
+    let archived = report["coldArchived"].as_u64().unwrap_or(0) > 0;
+    let before = report["before"]["storeBytes"].as_u64();
+    let after = report["after"]["storeBytes"].as_u64();
+    let shrank = matches!((before, after), (Some(b), Some(a)) if a < b);
+    archived || shrank
 }
 
 /// Every regular file's size under `dir`, symlinks not followed. A folder that does not read is
@@ -114,16 +291,34 @@ impl Hub {
         self.store.session_path("_").and_then(|p| p.parent().map(std::path::Path::to_path_buf))
     }
 
+    /// Where [`PressureClock`] is kept: beside the sessions folder, so each store (and each
+    /// test's) has its own. None for a store with no folder.
+    pub(super) fn pressure_clock_path(&self) -> Option<PathBuf> {
+        Some(self.store_root()?.parent()?.join(CLOCK_FILE))
+    }
+
     /// Measures the store now (blocking: a `statvfs` and, with a cap, a walk). None for a store
     /// with no folder (memory) or a disk that does not answer.
     pub(super) fn store_pressure(&self, store: &crate::config::StoreConfig) -> Option<Pressure> {
+        let root = self.store_root()?;
+        let mut pressure = self.store_space(store, None)?;
+        pressure.store_bytes = pressure.cap.map(|_| dir_bytes(&root));
+        Some(pressure)
+    }
+
+    /// The disk's room now (one `statvfs`) with `store_bytes` as given: no walk.
+    fn store_space(
+        &self,
+        store: &crate::config::StoreConfig,
+        store_bytes: Option<u64>,
+    ) -> Option<Pressure> {
         let root = self.store_root()?;
         let space = crate::recovery::space(&root)?;
         let cap = store.store_cap(space.total);
         Some(Pressure {
             free: space.free,
             total: space.total,
-            store_bytes: cap.map(|_| dir_bytes(&root)),
+            store_bytes: cap.and(store_bytes),
             cap,
             floor_percent: store.free_floor_percent(),
         })
@@ -134,18 +329,22 @@ impl Hub {
     pub(super) fn relieve_store_pressure(
         self: &Arc<Self>,
         store: &crate::config::StoreConfig,
+        archive: &mut ArchivePressure,
     ) -> Option<Value> {
         let before = self.store_pressure(store)?;
+        archive.expire_attempts(Instant::now());
+        archive.observe(before, false);
         if !before.over() {
             return None;
         }
-        Some(self.store_pressure_pass(store, before))
+        Some(self.store_pressure_pass(store, before, archive))
     }
 
     fn store_pressure_pass(
         self: &Arc<Self>,
         store: &crate::config::StoreConfig,
         before: Pressure,
+        archive: &mut ArchivePressure,
     ) -> Value {
         let started = std::time::Instant::now();
         // 1. Compact every closed chat, any age (one pass at a time with `_acpmux/retention`).
@@ -158,11 +357,12 @@ impl Hub {
                 Err(e) => json!({"error": e.message}),
             }
         };
-        // 2. Cold-archive closed chats, oldest first, while still under pressure.
+        // 2. Cold-archive closed chats, oldest first, when pressure has risen.
         let mut now = self.store_pressure(store).unwrap_or(before);
         let mut archived = 0u64;
         let mut archived_freed = 0u64;
-        if !now.relieved() {
+        let archive_due = !now.relieved() && archive.rose(before);
+        if archive_due {
             let hosted = Self::live_host_sessions();
             let mut sessions: Vec<_> = self
                 .sessions()
@@ -184,6 +384,9 @@ impl Hub {
                 if self.rehydrated_lately(&session) {
                     continue;
                 }
+                if !archive.start_attempt(&session.id, Instant::now()) {
+                    continue;
+                }
                 let Ok(preview) = self.cold_archive_chat(&session, None, &hosted) else {
                     continue;
                 };
@@ -194,28 +397,33 @@ impl Hub {
                 since_measure += 1;
                 if since_measure >= MEASURE_EVERY_CHATS {
                     since_measure = 0;
-                    if let Some(measured) = self.store_pressure(store) {
+                    // The disk again (one `statvfs`), the store's bytes as freed: a walk of the
+                    // whole store each 16 chats was most of a pass's time on Leo's Mac.
+                    if let Some(measured) = self.store_space(store, now.store_bytes) {
                         now = measured;
                     }
                 }
             }
         }
         let after = self.store_pressure(store).unwrap_or(now);
+        archive.observe(after, archive_due);
         tracing::warn!(
             free_before = before.free,
             free_after = after.free,
             store_before = ?before.store_bytes,
             store_after = ?after.store_bytes,
             cap = ?before.cap,
+            archive_due,
             archived,
             "store pressure: compacted closed chats and cold-archived {archived} in {} ms{}",
             started.elapsed().as_millis(),
-            if after.over() { "; still over: nothing more acpmux may take" } else { "" }
+            if after.over() { "; still over" } else { "" }
         );
         json!({
             "before": before.json(),
             "after": after.json(),
             "compacted": compacted,
+            "coldArchiveRan": archive_due,
             "coldArchived": archived,
             "coldArchivedFreedBytes": archived_freed,
             "stillOver": after.over(),

@@ -40,13 +40,9 @@ use cmux_json::JsonSet as _;
 /// Longest model id or effort a pick saves (the pane's own limits).
 const MAX_VALUE: usize = 256;
 
-/// The option ids that carry thinking effort (`model_options::resolve_config_id`).
-const EFFORT_IDS: [&str; 5] =
-    ["effort", "reasoning_effort", "thinking", "reasoning", "thought_level"];
-
 /// Whether `id` (a harness's own option id) carries thinking effort.
 pub(super) fn is_effort_id(id: &str) -> bool {
-    EFFORT_IDS.contains(&id)
+    super::model_options::EFFORT_OPTION_IDS.contains(&id)
 }
 
 /// The effort a `session/set_config_option` sets, if it sets one: an effort

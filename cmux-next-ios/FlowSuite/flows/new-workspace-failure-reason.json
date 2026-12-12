@@ -1,0 +1,28 @@
+{
+  "id": "new-workspace-failure-reason",
+  "title": "A new workspace whose link drops mid-create is sent again, keyed, on the link that comes back and makes one workspace; one that still fails says why in plain words, with Retry when a second try can't make a second workspace; hostd logs every refused or unanswered create",
+  "source": [
+    "aziz:2026-12-04-new-workspace-refused"
+  ],
+  "kit": [
+    "CmuxMobileLiveTests/KeyedWorkspaceCreationTests",
+    "CmuxMobileModelTests/WorkspaceCreationNoticeTests",
+    "CmuxMobileModelTests/WorkspaceCreatorTests"
+  ],
+  "ui": [
+    "NewWorkspaceFailureReasonUITests"
+  ],
+  "scripts": [
+    "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-host --lib -- creation_log side_completion"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveKeyedCreation.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceCreation.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/States.swift",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/creation_log.rs",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/side_completion.rs",
+    "cmux-next-ios/UITests/NewWorkspaceFailureReasonUITests.swift"
+  ]
+}

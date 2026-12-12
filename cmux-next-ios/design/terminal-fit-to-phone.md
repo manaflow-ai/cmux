@@ -13,7 +13,7 @@ Leo, 2026-11-25, on Claude Code on his phone:
 > ALWAYS be resized down anyways!?"
 
 > "Aziz warned me about this approach I pushed for iOS which evidently does indeed break things for now comparatively
-> but I feel like it's the only way to have snappy terminals aka not having to wait on sluggish ass screen data sync
+> but I feel like it's the only way to have snappy terminals aka not having to wait on sluggish bad screen data sync
 > stuff but I think we should be able to get best of both worlds correctness and speed"
 
 ## Correctness and speed: local-first render, host authority

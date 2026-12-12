@@ -96,3 +96,49 @@ fn chunks_with_no_message_id_start_again_at_a_turn_change() {
     let next = chunk(&hub, &session, None, "Next.");
     assert_ne!(next, first, "with no message id the turn is all that tells two replies apart");
 }
+
+/// A subagent's tool call (`<chat>/<child>`, its spawn not seen yet) streams between two chunks of the
+/// chat's reply: the reply keeps its segment, as it would beside the subagent's text. Leo's chat,
+/// 2026-12-04: "...takes this case" | a background subagent's `repo_diff` call and a hook run |
+/// "on directly: ..." drew as two paragraphs with a gap mid-sentence, and `- **` | `The alarm** names`
+/// as an empty bullet ("wtf happened to the chat rendering?").
+#[test]
+fn a_subagents_tool_call_between_chunks_keeps_the_reply_in_one_segment() {
+    let (hub, session) = chat();
+    set_turn(&session, Some("turn-1"));
+    for (before, after) in [
+        (
+            "The gate fix it's opening next takes this case ",
+            "on directly: compile the candidate itself.",
+        ),
+        ("What's changing:\n\n- **", "The alarm** names the reason and has an owner."),
+    ] {
+        let first = chunk(&hub, &session, None, before);
+        let child = hub.before_agent_update(
+            &session,
+            Some(&json!({"sessionId": "segment-chat/toolu_01B0",
+                "update": {"sessionUpdate": "tool_call", "toolCallId": "toolu_c", "title": "repo_diff",
+                    "_meta": {"claude": {"tool": "mcp__repo__repo_diff"}}}})),
+        );
+        assert_eq!(child, None, "a subagent's update takes no segment of the chat's");
+        hub.before_agent_update(
+            &session,
+            Some(&json!({"sessionId": "segment-chat",
+                "update": {"sessionUpdate": "hook_run", "event": "PreToolUse", "exitCode": 0}})),
+        );
+        assert_eq!(
+            chunk(&hub, &session, None, after),
+            first,
+            "{before:?} | {after:?}: one segment"
+        );
+    }
+    // The chat's own call still cuts: a call named like a child of another chat is the chat's.
+    let first = chunk(&hub, &session, None, "Reading.");
+    hub.before_agent_update(
+        &session,
+        Some(&json!({"sessionId": "segment-chat-2/toolu_x",
+            "update": {"sessionUpdate": "tool_call", "toolCallId": "c9", "title": "ls",
+                "_meta": {"claude": {"tool": "Bash"}}}})),
+    );
+    assert_ne!(chunk(&hub, &session, None, "Done."), first);
+}

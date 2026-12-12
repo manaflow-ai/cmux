@@ -14,17 +14,19 @@ import QuartzCore
 /// Rows only report the pointer and clicks; the omnibar state machine
 /// decides which one row is highlighted.
 final class OmniboxSuggestionPanel {
-    var onPick: ((Int, NSEvent.ModifierFlags) -> Void)?
+    var onPick: ((Int, OmnibarInput.Disposition) -> Void)?
     /// Pointer over row (nil: left the rows), in screen points.
     var onHover: ((Int?, CGPoint) -> Void)?
 
-    private let content = SuggestionCardView()
+    private lazy var content = SuggestionCardView()
     private var rows: [SuggestionRowView] = []
     private(set) var overlay: OverlayHandle?
     /// The bar's window rect the card was last placed at, and on which side,
     /// so a later layout can tell whether the card must move (`follow`).
     private var placedAnchor: NSRect?
     private var placedUpward = false
+    /// The card top's reach it was placed with (`OmnibarStyle.cardTopOutset`): the bar's tab strip can come or go in place.
+    private var placedReach: CGFloat = 0
 
     var isVisible: Bool { overlay.map { !$0.isDismissed } ?? false }
 
@@ -35,7 +37,7 @@ final class OmniboxSuggestionPanel {
     private(set) var rowViewsMade = 0
 
     /// Site icons for page rows (`AddressBarView.rowFavicon`).
-    var faviconSource: ((URL) async -> NSImage?)? {
+    var faviconSource: ((_ url: URL, _ fetching: Bool) async -> NSImage?)? {
         didSet { rows.forEach { $0.faviconSource = faviconSource } }
     }
 
@@ -57,7 +59,7 @@ final class OmniboxSuggestionPanel {
                 let row = SuggestionRowView(suggestion: suggestion, faviconSource: faviconSource)
                 row.show(suggestion, detail: details[index])
                 rowViewsMade += 1
-                row.onClick = { [weak self] flags in self?.onPick?(index, flags) }
+                row.onClick = { [weak self] disposition in self?.onPick?(index, disposition) }
                 row.onPointer = { [weak self] inside, pointer in
                     guard let self else { return }
                     // Leaving one row for the next keeps the pointer on the card: the next row's entry takes the
@@ -72,7 +74,15 @@ final class OmniboxSuggestionPanel {
             rows[index].isHighlighted = index == highlighted
         }
         if rows.count != count { content.setAccessibilityRows(rows) }
+        overlay?.startTakingMouse() // a kept card (`keep`) is the bar's own again
         place(at: anchor, upward: upward, pane: pane, in: window)
+    }
+
+    /// Leaves the card where it is for a bar that keeps it over its tab's close (`OmnibarKeptCard`): its rows are the
+    /// closed tab's, so none is highlighted and none takes a click until the bar's next rows show (`show`).
+    func keep() {
+        highlight(nil)
+        overlay?.stopTakingMouse()
     }
 
     /// Whether `point` (screen coordinates) is on the card.
@@ -96,6 +106,7 @@ final class OmniboxSuggestionPanel {
         // panel draws that ring too, around a cut-out where the bar paints the same fill (Lucas 2026-11-14: "we need
         // the search to touch the tab"). Drawn in the bar's own toolbar, the strip above covered it.
         let topReach = OmnibarStyle.cardTopOutset(bar: anchor)
+        placedReach = topReach
         let ring = !upward && (topReach > 0 || outset > 0)
         let ringHeight = ring ? anchorRect.height + topReach : 0
         content.setFrameSize(NSSize(width: cardWidth, height: cardHeight + ringHeight))
@@ -123,7 +134,8 @@ final class OmniboxSuggestionPanel {
         if ring { clip.size.height = max(clip.height, origin.maxY - clip.minY) }
         // Only the rows take the pointer: the ring and its cut-out leave clicks to the bar and the tabs.
         let mouseRect = content.cardFrame
-        if let overlay, !overlay.isDismissed, content.window?.parent === window {
+        // Open over this window (in-window or in the overlay panel): moved in place, never faded in again per key.
+        if let overlay, overlay.isShown(over: window) {
             overlay.update(paneClip: clip)
             overlay.update(anchor: origin, modalRegion: nil, mouseRect: mouseRect)
             return
@@ -131,8 +143,17 @@ final class OmniboxSuggestionPanel {
         overlay?.dismiss()
         var options = OverlayOptions(kind: .attached, anchor: origin, layer: .pane(clip: clip))
         options.mouseRect = mouseRect
-        // Helium fades its popup in over 82 ms (`MotionFade.omniboxPopup`).
         options.keepsContentAlpha = true
+        if OmnibarStyle.drawsUnifiedCardBorder {
+            content.alphaValue = 1
+            let handle = WindowOverlayHost.host(for: window).present(content, options: options)
+            handle.onDismiss = { [weak self, weak handle] in
+                if self?.overlay === handle { self?.overlay = nil }
+            }
+            overlay = handle
+            return
+        }
+        // Helium fades its popup in over 82 ms (`MotionFade.omniboxPopup`).
         content.alphaValue = 0
         let handle = WindowOverlayHost.host(for: window).present(content, options: options)
         Motion.overlays.animate(.omniboxPopup, in: content) { content.animator().alphaValue = 1 }
@@ -144,9 +165,10 @@ final class OmniboxSuggestionPanel {
 
     /// Moves and resizes the open card when `anchor` moved since it was
     /// placed (a window resize, or a toolbar render that lands after the
-    /// rows). The row views stay, so a hovered row keeps its tracking.
+    /// rows), or its reach to the tabs changed. The row views stay, so a hovered row keeps its tracking.
     func follow(at anchor: NSView, upward: Bool = false, pane: NSView, in window: NSWindow) {
-        guard isVisible, let placedAnchor, anchor.convert(anchor.bounds, to: nil) != placedAnchor || upward != placedUpward else { return }
+        guard isVisible, let placedAnchor, anchor.convert(anchor.bounds, to: nil) != placedAnchor || upward != placedUpward
+                || OmnibarStyle.cardTopOutset(bar: anchor) != placedReach else { return }
         place(at: anchor, upward: upward, pane: pane, in: window)
     }
 
@@ -195,7 +217,12 @@ final class SuggestionCardView: NSView {
     /// corners rounded as the card's, `ringHole` (the bar) cut out.
     var ringFrame: NSRect = .zero { didSet { needsLayout = true } }
     var ringHole: NSRect = .zero { didSet { needsLayout = true } }
-    private let ring = CAShapeLayer()
+    let ring = CALayer()
+    /// The ring's mask: all of it but the bar.
+    let ringCut = CAShapeLayer()
+    private let shadowClip = CALayer()
+    private let shadowCaster = CALayer()
+    private let borderLayer = CAShapeLayer()
     /// Above the bar: rounded at the top, not the bottom.
     var opensUpward = false { didSet { needsLayout = true } }
 
@@ -208,16 +235,29 @@ final class SuggestionCardView: NSView {
         card.setAccessibilityRole(.list)
         wantsLayer = true
         layer?.masksToBounds = false
+        shadowClip.masksToBounds = true
+        shadowClip.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+        let elevation = PopupStyle.elevation2
+        shadowCaster.shadowOpacity = Float(elevation.alpha)
+        shadowCaster.shadowRadius = elevation.layerRadius
+        shadowCaster.shadowOffset = elevation.layerOffset()
+        shadowCaster.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "shadowPath": NSNull(), "shadowColor": NSNull()]
+        shadowClip.addSublayer(shadowCaster)
+        layer?.addSublayer(shadowClip)
         card.wantsLayer = true
         card.layer?.cornerCurve = .continuous
         card.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         card.layer?.masksToBounds = false
-        // No shadow of its own: the card top's shadow reaches down past the seam (OmnibarCardTopView).
-        // This panel floats over the bar, so a shadow here that reached up to meet it would darken
-        // the bar; one that stops at the seam shows a gap. A rows shadow needs a cut-out like
-        // PopupHostView's and a device check (cx-iif6y follow-up).
+        borderLayer.fillColor = nil
+        borderLayer.lineCap = .butt
+        borderLayer.lineJoin = .round
+        borderLayer.zPosition = 10
+        borderLayer.actions = ["path": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull()]
+        card.layer?.addSublayer(borderLayer)
         addSubview(card)
-        ring.fillRule = .evenOdd
+        ring.cornerCurve = .continuous
+        ringCut.fillRule = .evenOdd
+        ring.mask = ringCut
         layer?.addSublayer(ring)
     }
 
@@ -226,29 +266,49 @@ final class SuggestionCardView: NSView {
 
     override func layout() {
         super.layout()
+        let unified = OmnibarStyle.drawsUnifiedCardBorder
+        let radius = OmnibarStyle.cardCornerRadius
         card.frame = cardFrame
+        card.layer?.cornerCurve = unified ? .circular : .continuous
         card.layer?.maskedCorners = opensUpward ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         // The bar's corner (it follows the look live).
-        card.layer?.cornerRadius = OmnibarStyle.cardCornerRadius
+        card.layer?.cornerRadius = radius
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        ring.frame = bounds
-        ring.path = ringFrame.isEmpty ? nil : Self.ringPath(ringFrame, hole: ringHole, radius: OmnibarStyle.cardCornerRadius)
+        ring.isHidden = ringFrame.isEmpty
+        ring.frame = ringFrame
+        ring.cornerRadius = OmnibarStyle.cardCornerRadius
+        ring.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] // the top ones: the layer's y points up
+        ringCut.frame = ring.bounds
+        ringCut.path = Self.ringCutPath(ring.bounds, hole: ringHole.offsetBy(dx: -ringFrame.minX, dy: -ringFrame.minY))
+        if unified, !cardFrame.isEmpty {
+            let bleed: CGFloat = 48
+            shadowClip.isHidden = false
+            shadowClip.frame = opensUpward
+                ? CGRect(x: cardFrame.minX - bleed, y: cardFrame.minY, width: cardFrame.width + 2 * bleed, height: cardFrame.height + bleed)
+                : CGRect(x: cardFrame.minX - bleed, y: cardFrame.minY - bleed, width: cardFrame.width + 2 * bleed, height: cardFrame.height + bleed)
+            shadowCaster.frame = opensUpward
+                ? CGRect(x: bleed, y: -40, width: cardFrame.width, height: cardFrame.height + 40)
+                : CGRect(x: bleed, y: bleed, width: cardFrame.width, height: cardFrame.height + 40)
+            shadowCaster.shadowPath = CGPath(roundedRect: shadowCaster.bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            let lineWidth = Metrics.lineWidth(1)
+            borderLayer.frame = card.bounds
+            borderLayer.lineWidth = lineWidth
+            borderLayer.path = OmnibarStyle.openSeamBorderPath(in: card.bounds, radius: radius, lineWidth: lineWidth, openBottom: opensUpward)
+        } else {
+            shadowClip.isHidden = true
+            borderLayer.path = nil
+        }
         CATransaction.commit()
         refresh()
     }
 
-    /// `rect` with its top corners rounded by `radius` (the view's y grows up), and `hole` as a second subpath, for an
-    /// even-odd fill.
-    static func ringPath(_ rect: NSRect, hole: NSRect, radius: CGFloat) -> CGPath {
-        let r = min(radius, rect.width / 2, rect.height)
+    /// What of the ring shows, in its own coordinates: all of `bounds` but `hole`, for an even-odd fill.
+    static func ringCutPath(_ bounds: CGRect, hole: CGRect) -> CGPath {
         let path = CGMutablePath()
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.maxY), tangent2End: CGPoint(x: rect.maxX - r, y: rect.maxY), radius: r)
-        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY), tangent2End: CGPoint(x: rect.minX, y: rect.maxY - r), radius: r)
-        path.closeSubpath()
-        if !hole.isEmpty { path.addRect(hole) }
+        path.addRect(bounds)
+        let cut = hole.intersection(bounds)
+        if !cut.isEmpty { path.addRect(cut) }
         return path
     }
 
@@ -270,7 +330,9 @@ final class SuggestionCardView: NSView {
     private func refresh() {
         performWithTheme {
             card.layer?.backgroundColor = OmnibarStyle.cardFill.cgColor
-            ring.fillColor = OmnibarStyle.cardFill.cgColor
+            ring.backgroundColor = OmnibarStyle.cardFill.cgColor
+            shadowCaster.shadowColor = Palette.shadow.cgColor
+            borderLayer.strokeColor = OmnibarStyle.cardBorder.cgColor
         }
     }
 }

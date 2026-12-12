@@ -21,12 +21,16 @@ public struct SidebarScaleFixture {
     public init() {}
     static let prefix = "scale-fixture-", childrenPrefix = "scale-fixture-kids-"
 
-    private struct Params: Decodable { var chiefs: Int?, sessions: [String]?, tick: Int?, clear: Bool? }
+    /// The command's params, as the control call carries them (no JSON round trip on the main actor).
+    public struct Params: Sendable {
+        public var chiefs: Int?, sessions: [String]?, tick: Int?, clear: Bool?
+        public init(chiefs: Int? = nil, sessions: [String]? = nil, tick: Int? = nil, clear: Bool? = nil) {
+            (self.chiefs, self.sessions, self.tick, self.clear) = (chiefs, sessions, tick, clear)
+        }
+    }
 
-    public static func handle(json: Data, localHost: String?, workspaces: [WorkspaceModel],
+    public static func handle(_ params: Params, localHost: String?, workspaces: [WorkspaceModel],
                               lanes store: AgentLaneStore = .shared, turns: AgentTurnStateStore = .shared) -> [String: Any] {
-        // main-actor-ok: a DEBUG bench fixture's params, once per bench step.
-        let params = (try? JSONDecoder().decode(Params.self, from: json)) ?? Params()
         // The sidebar takes a chat as this Mac's when its host is the turn store's local host (set
         // when the lane watch starts; a bench launch may run none).
         if turns.localHost == nil { turns.localHost = localHost }
@@ -64,7 +68,7 @@ public struct SidebarScaleFixture {
         return report(workspaces: workspaces, store: store, localHost: turns.localHost)
     }
 
-    /// The participant id of fixture Chief `index` (`agent_scale00`…); the bench names their mascots.
+    /// The participant id of fixture Chief `index` (`agent_scale00`…).
     public static func chief(_ index: Int) -> String { "agent_scale" + String(format: "%02d", index) }
 
     private static func report(workspaces: [WorkspaceModel], store: AgentLaneStore, localHost: String?) -> [String: Any] {

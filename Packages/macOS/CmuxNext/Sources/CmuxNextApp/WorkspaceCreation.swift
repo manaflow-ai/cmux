@@ -43,8 +43,8 @@ enum WorkspaceCreation {
     /// The first terminal of new workspace `key` (Cmd-N's way for every caller of ``create(_:name:on:repair:terminal:)``):
     /// keyed and waited for through a late start, so a busy daemon never makes the workspace the person sees close
     /// (P0 2026-10-30, R3).
-    static func firstTerminal(in key: WorkspaceKey, cwd: String?, on connection: DaemonConnection) async throws -> CreateTerminalResult {
-        try await connection.createTerminalWaitingForStart(in: key, cwd: cwd)
+    static func firstTerminal(in key: WorkspaceKey, cwd: String?, size: CellSize? = nil, on connection: DaemonConnection) async throws -> CreateTerminalResult {
+        try await connection.createTerminalWaitingForStart(in: key, cwd: cwd, size: size)
     }
 
     /// Creates workspace `key` and its first tab from `firstTab`, which gets
@@ -118,9 +118,13 @@ enum WorkspaceCreation {
         // Rust's `workspace_creation_session_tab_start`: a connection and this Mac's host, then no refusal; the record's host and origin.
         let start = WorkspaceCreationFFI.call("session_tab_start", SessionTabStartRequest(
             connected: daemon.connection != nil, facts: SessionTabFacts(host: host, daemon: daemon, tabs: tabs)), as: SessionTabStart.self)
-        guard let connection = daemon.connection, let start, start.kind != "notConnected" else { throw DaemonError.notConnected }
-        if start.kind == "refused" { throw AgentTabRefusal(message: start.refusal?.text ?? RefusalStrings.agentTabCreateFailed) }
-        guard start.kind == "send", let recordHost = start.host, let origin = start.origin else { throw DaemonError.notConnected }
+        guard let connection = daemon.connection, let start else { throw DaemonError.notConnected }
+        let recordHost: String, origin: String
+        switch start {
+        case .notConnected: throw DaemonError.notConnected
+        case let .refused(refusal, _): throw AgentTabRefusal(message: refusal.text)
+        case let .send(host, sendOrigin): (recordHost, origin) = (host, sendOrigin)
+        }
         // A chat of that acpmux: its tab shows it as soon as the tree lists it.
         let record = AgentSessionRef(host: recordHost, hostName: tabs.localHostName, session: session)
         let request = NewConversationTabRequest(agentSession: record, workspace: created.workspace,
@@ -153,50 +157,26 @@ enum WorkspaceCreation {
     }
 }
 
-// The requests and replies of the `workspace_creation_*` ops `WorkspaceCreation` asks (camelCase, as the ops take them).
-private nonisolated struct CreatePlanRequest: Encodable { var terminalFirst: Bool; var makesWorkspaceWithTerminal: Bool }
-private nonisolated struct CreatePlan: Decodable { var oneRequest: Bool; var sendsCreateWorkspace: Bool }
-private nonisolated struct TabKeyRequest: Encodable { var tabResourceId: String?; var surface: String }
+// The requests and replies of the `workspace_creation_*` ops are Rust's (cmux-app-workspace-creation), generated at
+// build time from cmux-tui/bindings/codegen/swift_ffi/workspace_creation.json; the two inline replies stay here.
 private nonisolated struct TabKeyReply: Decodable { var key: String }
+private nonisolated struct RefusalReply: Decodable { var refusal: WorkspaceCreation.SessionTabRefusal? }
 
-/// What a first chat tab's refusal reads of the daemon and the agent tab store.
-private nonisolated struct SessionTabFacts: Encodable {
-    var host: String?
-    var holdsTabs: Bool
-    var daemonIsLocal: Bool
-    var localHost: String?
-    var chiefHost: String?
-
+extension WorkspaceCreation.SessionTabFacts {
+    /// What a first chat tab's refusal reads of the daemon and the agent tab store.
     @MainActor init(host: String?, daemon: DaemonService, tabs: AgentTabStore) {
-        self.host = host
-        holdsTabs = tabs.holdsTabs(daemon)
-        daemonIsLocal = daemon.isLocal
-        localHost = tabs.localHost
-        chiefHost = tabs.chiefHost
+        self.init(host: host, holdsTabs: tabs.holdsTabs(daemon), daemonIsLocal: daemon.isLocal,
+                  localHost: tabs.localHost, chiefHost: tabs.chiefHost)
     }
 }
 
-private nonisolated struct SessionTabStartRequest: Encodable { var connected: Bool; var facts: SessionTabFacts }
-
-/// Why a chat tab cannot open; its text is the app's localized one for the kind.
-private nonisolated struct SessionTabRefusal: Decodable {
-    var kind: String
-    var host: String?
-
+extension WorkspaceCreation.SessionTabRefusal {
+    /// The app's localized text for the refusal.
     @MainActor var text: String {
-        switch kind {
-        case "agentTabsUnsupported": RefusalStrings.agentTabsUnsupported
-        case "machineMismatch": RefusalStrings.agentTabMachineMismatch
-        default: RefusalStrings.agentTabRunsOnHost(host ?? "")
+        switch self {
+        case .agentTabsUnsupported: RefusalStrings.agentTabsUnsupported
+        case .machineMismatch: RefusalStrings.agentTabMachineMismatch
+        case let .runsOnHost(host): RefusalStrings.agentTabRunsOnHost(host)
         }
     }
-}
-
-private nonisolated struct RefusalReply: Decodable { var refusal: SessionTabRefusal? }
-
-private nonisolated struct SessionTabStart: Decodable {
-    var kind: String
-    var refusal: SessionTabRefusal?
-    var host: String?
-    var origin: String?
 }

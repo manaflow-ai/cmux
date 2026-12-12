@@ -369,7 +369,7 @@ impl Hub {
         self.session_log(session).await;
         self.wait_adopted(session).await;
         if session.read_meta(|m| m.status) == SessionStatus::Closed {
-            return Err(super::super::queue::closing_error());
+            return Err(super::super::queue::closed_error(session));
         }
         if session.moving().is_some() {
             return Err(super::super::queue::moving_error(session));
@@ -388,6 +388,7 @@ impl Hub {
         // A turn past its cap takes no agent's message, so no digest of them (`turn_cap.rs`).
         let steer = session.steering.load(Ordering::SeqCst)
             && session.turn().is_some()
+            && !session.rate_hold.limited()
             && !super::super::turn_cap::past_cap(session);
         let digest_id = format!("inbox-digest-{}", uuid::Uuid::now_v7());
         let turn_id = uuid::Uuid::now_v7().to_string();
@@ -469,6 +470,7 @@ impl Hub {
                 resume: false,
                 steer,
                 steer_on_start: false,
+                agent_steer: false,
                 held: stop_held,
                 awaiting_owner: false,
                 revision: 0,

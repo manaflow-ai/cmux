@@ -201,6 +201,7 @@ import subprocess
 import sys
 import threading
 import time
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 MAC_HOLDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..",
                          "scripts", "measure", "screen-stream-eval", "mac-holds.sh")
@@ -209,10 +210,25 @@ MAC_HOLDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
 RFB_VIEWER = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..",
                                            "scripts", "measure", "screen-stream-eval", "rfb-viewer.py"))
 MAC_HOLDS_PROFILES = ("stall", "wifi-away", "wifi-short", "wifi-long", "wifi-loss")
+# A root-owned copy of mac-holds.sh that a Mac's sudoers.d may let its login user run with `sudo -n` (a Mac whose
+# sudo asks for a password: the copy this script puts in ROOT/bin is the user's own file, so no rule may name it).
+# shape_run takes it when the shared Mac has it, else ROOT/bin's copy, as before.
+MAC_HOLDS_INSTALLED = "/usr/local/libexec/cmux/mac-holds.sh"
 MONO = time.CLOCK_MONOTONIC  # the clock cmux-rd's now_ns() reads (clock.rs)
 KEYSYM_A = 0x61
 CELLS = 20
 GUARD = (True, False, True, False)
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 def marker_click_at(line):
@@ -1216,7 +1232,7 @@ def cmd_clock_serve(args):
     print(json.dumps({"listening": s.getsockname()[1]}), flush=True)
     end = time.time() + args.seconds
     while time.time() < end:
-        r, _, _ = select.select([s, sys.stdin], [], [], 0.5)
+        r, _, _ = (_readable([s, sys.stdin], 0.5), [], [])
         if sys.stdin in r and not os.read(sys.stdin.fileno(), 4096):
             return  # the orchestrator went away
         if s not in r:
@@ -1282,7 +1298,7 @@ def clock_serve_tcp(args):
     end = time.time() + args.seconds
     conns = []
     while time.time() < end:
-        r, _, _ = select.select([s, sys.stdin] + conns, [], [], 0.5)
+        r, _, _ = (_readable([s, sys.stdin] + conns, 0.5), [], [])
         if sys.stdin in r and not os.read(sys.stdin.fileno(), 4096):
             return  # the orchestrator went away
         for c in r:
@@ -1396,7 +1412,7 @@ def clock_probe_tcp(args, host, port):
 # --- the rig: the shared Mac's side, inside an app with the grants ------------------------
 
 SERVE_FLAGS = {"--profile": ("high", "baseline"), "--codec": ("videotoolbox", "openh264")}
-MARKER_FLAGS = ("--motion", "--tick", "--verbose")
+MARKER_FLAGS = ("--motion", "--tick", "--verbose", "--metal")
 # `run --host-arg` / `--viewer-arg`: the only extra flags a run passes to `cmux-rd serve` and to
 # `cmux-rd bench`, checked here and again by the rig (the rig command runs on a fleet Mac). Each
 # maps to the pattern of its value, or None for a switch, which is sent as `--flag 1` (cmux-rd's
@@ -1412,7 +1428,14 @@ VIEWER_ARGS = {"--caps": r"[a-z0-9._-]+(,[a-z0-9._-]+)*"}
 # The third is cmux-encode's (videotoolbox.rs power_efficiency): VideoToolbox's
 # MaximizePowerEfficiency hint, 1 on, 0 off (unset: the shipping default).
 HOST_ENV = {"CMUX_RD_SCK_QUEUE_DEPTH": r"[3-8]", "CMUX_RD_MAC_MAX_REFRESH": r"[01]",
-            "CMUX_RD_VT_POWER_EFFICIENT": r"[01]"}
+            "CMUX_RD_VT_POWER_EFFICIENT": r"[01]",
+            # cmux-encode videotoolbox.rs: ultra's frame-size guard on or off, and a fixed ultra QP floor.
+            "CMUX_RD_VT_ULTRA_GUARD": r"on|off", "CMUX_RD_VT_ULTRA_MIN_QP": r"[1-9]|[1-4][0-9]|5[01]",
+            # ... an ultra QP ceiling, ultra without speed over quality, and ultra's Quality hint.
+            "CMUX_RD_VT_ULTRA_MAX_QP": r"[1-9]|[1-4][0-9]|5[01]", "CMUX_RD_VT_ULTRA_SPEED": r"[01]",
+            "CMUX_RD_VT_ULTRA_QUALITY": r"[01]|1\.0|0\.[0-9]{1,2}",
+            # ... and ultra's spend ceiling on or off.
+            "CMUX_RD_VT_ULTRA_SPEND": r"on|off"}
 
 
 def checked_env(items):
@@ -1670,8 +1693,13 @@ def cmd_rig(args):
                     open(timing, "w").close()
                 reply["lines"] = lines
             elif cmd == "stop":
+                # A leg's stop ends what that leg started (marker, serve, observe), not the peer_relay: the
+                # pair script starts the relay once for every leg, so stopping it here refused every leg after
+                # the first (2026-11-30, A3 pair: key ran, then click, scroll and clipboard got
+                # "peer at http://127.0.0.1:65017 unreachable ... Connection refused"). quit still ends it.
                 for name in list(procs):
-                    stop(name)
+                    if name != "peer_relay":
+                        stop(name)
             elif cmd == "quit":
                 f.write((json.dumps(reply) + "\n").encode())
                 f.close()
@@ -1694,7 +1722,7 @@ def bridge(conn, p):
     out = p.stdout.fileno()
     sock = conn.fileno()
     while p.poll() is None:
-        r, _, _ = select.select([sock, out], [], [], 0.5)
+        r, _, _ = (_readable([sock, out], 0.5), [], [])
         if sock in r:
             data = os.read(sock, 65536)
             if not data:
@@ -1729,7 +1757,7 @@ def cmd_rig_call(args):
         return
     inp = sys.stdin.fileno()
     while True:
-        r, _, _ = select.select([inp, s], [], [])
+        r, _, _ = (_readable([inp, s]), [], [])
         if inp in r:
             data = os.read(inp, 65536)
             if not data:
@@ -1759,6 +1787,7 @@ APP_DEBUG_BUNDLE = "com.cmuxterm.app.debug"
 APP_ENV = re.compile(r"CMUX_[A-Z0-9_]+=[^\n]*")
 LEDGER_LINE = "stage ledger: "
 APP_PROFILE = {"standard": "balanced", "ultra": "ultra"}  # --encode-profile -> the app's setting
+RIG_APPS = {"cmux-next": "/Applications/cmux NEXT.app"}  # --rig-launch -> the app the rig starts in
 APP_LOG_SUBSYSTEM = "com.cmuxterm.app.next"  # RemoteRdStreamTransport's Logger
 APP_LOG_CATEGORY = "remote-view-rd"
 
@@ -1783,16 +1812,31 @@ def app_socket_paths(bundle_id, home):
         old = f"/tmp/cmux-debug-{app_slug(bundle[len(APP_DEBUG_BUNDLE) + 1:])}.sock"
     if old is None and bundle == APP_DEBUG_BUNDLE:
         old = "/tmp/cmux-debug.sock"
-    if old is None:
-        return [os.path.join(home, ".local/state/cmux/cmux.sock")]
-    moved = os.path.join(home, ".local/state/cmux", old[len("/tmp/"):])
-    return [moved, old] if len(moved.encode()) <= 103 else [old]
+    # NEXT's own state folder (since 11-24), then the /tmp link, then classic's folder, where an app
+    # from before the move put it (ControlSocketPath.stateDirectoryBefore). A stale socket left in
+    # the classic folder must not come first: the app-viewer leg waited 120 s on one (12-11).
+    fits = lambda path: len(path.encode()) <= 103  # sun_path
+    name = "cmux.sock" if old is None else old[len("/tmp/"):]
+    next_, before = (os.path.join(home, ".local/state", d, name) for d in ("cmux-next", "cmux"))
+    return [path for path in (next_, old, before) if path and (path == old or fits(path))]
 
 
 def app_bundle_id(app):
     import plistlib
     with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
         return plistlib.load(f).get("CFBundleIdentifier")
+
+
+def app_named_socket(app):
+    """The control socket APP's own LSEnvironment names (CMUX_NEXT_SOCKET_PATH, which LaunchIdentity reads):
+    a side copy (scripts/cmux-next/side-instance.sh) listens there, not at its bundle id's path. [] when none."""
+    import plistlib
+    try:
+        with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
+            path = (plistlib.load(f).get("LSEnvironment") or {}).get("CMUX_NEXT_SOCKET_PATH")
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return []
+    return [path] if isinstance(path, str) and path else []
 
 
 def app_call(paths, method, params=None, timeout=60):
@@ -2012,7 +2056,7 @@ def cmd_app(args):
     """On the viewing Mac: launch the app (`open -n`), call its control socket, locate the marker
     on the main display, or read its stage ledger log. Prints one JSON line."""
     app = os.path.expanduser(args.app)
-    paths = app_socket_paths(app_bundle_id(app), os.path.expanduser("~"))
+    paths = app_named_socket(app) + app_socket_paths(app_bundle_id(app), os.path.expanduser("~"))
     out = {}
     if args.action == "rpc":
         out = app_call(paths, args.method, json.loads(args.params or "{}"))
@@ -2168,7 +2212,7 @@ def rfb_next(client, wait_s):
     sock = client.t.sock
     pending = getattr(client, "pending", None)
     if not (pending and pending()):
-        r, _, _ = select.select([sock], [], [], max(wait_s, 0))
+        r, _, _ = (_readable([sock], max(wait_s, 0)), [], [])
         if not r:
             return None
     client.t.set_timeout(RFB_MESSAGE_S)
@@ -2325,6 +2369,8 @@ def cmd_rfb_bench(args):
 # leg lost every sub-leg (rate, ultra, loss1, input_scroll) to "clock-probe ... timed out after 80.0
 # seconds": the probe parked behind its own clock-serve, while the probe itself stops by 20 s.
 REACH_ADMIT_S = 600
+# An Orchestrator --root every remote shell takes as one word, unquoted (Orchestrator.setup checks it).
+SAFE_ROOT = re.compile(r"[A-Za-z0-9_./+-]+")
 
 
 class Remote:
@@ -2374,13 +2420,21 @@ class Remote:
     def put(self, local, remote_path, mode="0755"):
         with open(local, "rb") as f:
             data = f.read()
-        p = subprocess.run(self.argv(f"mkdir -p {shlex.quote(os.path.dirname(remote_path))} && "
-                                     f"cat > {shlex.quote(remote_path)}.tmp && chmod {mode} "
-                                     f"{shlex.quote(remote_path)}.tmp && mv {shlex.quote(remote_path)}.tmp "
-                                     f"{shlex.quote(remote_path)}"),
-                           input=data, capture_output=True, timeout=300 + self.admit_s)
-        if p.returncode != 0:
-            raise RuntimeError(f"{self.name}: put {remote_path}: {p.stderr.decode()[-300:]}")
+        q = shlex.quote(remote_path)
+        # The relay has dropped stdin (12-11): `cat` wrote 0 bytes and exited 0, and the run
+        # later failed far from the cause. The copy only lands at its full size; short ones retry.
+        cmd = (f"mkdir -p {shlex.quote(os.path.dirname(remote_path))} && cat > {q}.tmp && "
+               f"n=$(wc -c < {q}.tmp) && {{ [ $n -eq {len(data)} ] || "
+               f"{{ echo \"short copy: $((n)) of {len(data)} bytes\" >&2; rm -f {q}.tmp; exit 75; }}; }} && "
+               f"chmod {mode} {q}.tmp && mv {q}.tmp {q}")
+        for attempt in range(3):
+            p = subprocess.run(self.argv(cmd), input=data, capture_output=True,
+                               timeout=300 + self.admit_s)
+            if p.returncode == 0:
+                return
+            if p.returncode != 75 or attempt == 2:
+                raise RuntimeError(f"{self.name}: put {remote_path}: {p.stderr.decode()[-300:]}")
+            time.sleep(2 * (attempt + 1))
 
 
 # The remote half of SpoolRemote.popen: runs CMD in its own process group with stdin fed from
@@ -2727,6 +2781,26 @@ def tailnet(addr):
         return False
 
 
+def popen_failure(proc, wait_s=3):
+    """`; exit N, stderr: ...` for a Remote.popen process that gave no usable line: how it ended and
+    the tail of what it said, which a bare "did not start: None" hid (2026-12-09). Still running at
+    WAIT_S, it is ended first; a stderr read that does not finish in a few seconds is left out."""
+    try:
+        code = proc.wait(timeout=wait_s)
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+        try:
+            code = proc.wait(timeout=wait_s)
+        except subprocess.TimeoutExpired:
+            code = None
+    got = []
+    t = threading.Thread(target=lambda: got.append(proc.stderr.read() or ""), daemon=True)
+    t.start()
+    t.join(5)
+    err = " ".join((got[0] if got else "").split())[-400:]
+    return f"; {child_exit(code)}" + (f", stderr: {err}" if err else ", no stderr")
+
+
 def readline(proc, deadline):
     """The next stdout line of a Remote.popen process, or None at EOF or the deadline. A spool
     process's lines arrive by polling through the relay, so its deadline gets the relay's lag. Until
@@ -2831,8 +2905,10 @@ class Orchestrator:
         env = {"host_env": self.host_env} if getattr(self, "host_env", None) else {}
         hz = getattr(self, "host_display", None) or {}
         display = {f"host_{k}": v for k, v in hz.items()}
+        present = getattr(getattr(self, "a", None), "marker_present", "appkit")
+        marker = {"marker_present": present} if present != "appkit" else {}
         line = json.dumps({**rec, "host_args": self.host_args, "viewer_args": self.viewer_args, **loss, **env,
-                           **display})
+                           **display, **marker})
         print(line, flush=True)
         if self.out:
             self.out.write(line + "\n")
@@ -2853,6 +2929,12 @@ class Orchestrator:
                 raise SystemExit(f"the two Macs have different homes {homes}: pass an absolute --root")
             self.root = f"{homes.pop()}/{self.root}"
             self.me = f"{self.root}/screen-share-vs.py"
+        if not SAFE_ROOT.fullmatch(self.root):
+            # The root goes unquoted into every remote command (`python3 ROOT/screen-share-vs.py ...`): a
+            # fleet worker step's HOME under "/Library/Application Support/" split it at the space, and the
+            # clock server died at its argv with nothing on stdout (2026-12-09).
+            raise SystemExit(f"--root {self.root!r} has a character a remote shell splits or expands: "
+                             "pass an absolute --root of letters, digits and ._+-/ (a /tmp dir)")
         here = os.path.abspath(__file__)
         for r in (self.host, self.viewer):
             r.put(here, self.me)
@@ -2882,23 +2964,31 @@ class Orchestrator:
             self.host.run(f"mkdir -p {state} && chmod 700 {shlex.quote(self.root)} {state}")
             return
         try:
-            self.rig({"cmd": "ping"})
+            self.start_rig(RIG_APPS.get(self.a.rig_launch))
+        except RuntimeError as e:
+            raise SystemExit(str(e))
+
+    def start_rig(self, app):
+        """The rig on the shared Mac: pinged, or, when none answers and APP (a cmux NEXT bundle on the
+        shared Mac) is given, started in a workspace of that app through its bundled CLI, so the rig and
+        the marker app it launches run in the logged-in session the app holds. RuntimeError naming what
+        is missing otherwise."""
+        try:
+            return self.rig({"cmd": "ping"})
         except Exception:
-            if not self.a.rig_launch:
-                raise SystemExit(
+            if not app:
+                raise RuntimeError(
                     "the rig is not running on the shared Mac; start it inside an app that holds "
                     "Screen Recording and Accessibility, or pass --rig-launch cmux-next")
-            app_cli = "/Applications/cmux NEXT.app/Contents/Resources/bin/cmux"
-            self.host.run(f"{shlex.quote(app_cli)} workspace create --name rd-share-rig -- "
-                          f"/usr/bin/python3 {self.me} rig --root {self.root}")
-            for _ in range(50):
-                try:
-                    self.rig({"cmd": "ping"})
-                    break
-                except Exception:
-                    time.sleep(0.2)
-            else:
-                raise SystemExit("the rig did not start in cmux NEXT")
+        app_cli = f"{app.rstrip('/')}/Contents/Resources/bin/cmux"
+        self.host.run(f"{shlex.quote(app_cli)} workspace create --name rd-share-rig -- "
+                      f"/usr/bin/python3 {self.me} rig --root {self.root}")
+        for _ in range(50):
+            try:
+                return self.rig({"cmd": "ping"})
+            except Exception:
+                time.sleep(0.2)
+        raise RuntimeError(f"the rig did not start in {app}")
 
     CLOCK_TRIES = 3
 
@@ -2940,7 +3030,8 @@ class Orchestrator:
         try:
             port = json.loads(line or "{}").get("listening")
             if not port:
-                raise RuntimeError(f"clock-serve on {self.a.host} did not start: {line!r}")
+                raise RuntimeError(f"clock-serve on {self.a.host} did not start: {line!r}"
+                                   + popen_failure(srv))
             try:
                 out = self.viewer.run(f"{self.py} {self.me} clock-probe --addr {self.a.host_ip}:{port} "
                                       f"--count {self.a.clock_count} --max-seconds {CLOCK_PROBE_SECONDS}",
@@ -2964,7 +3055,8 @@ class Orchestrator:
         try:
             port = json.loads(line or "{}").get("listening")
             if not port:
-                raise RuntimeError(f"clock-serve --tcp on {self.a.viewer} did not start: {line!r}")
+                raise RuntimeError(f"clock-serve --tcp on {self.a.viewer} did not start: {line!r}"
+                                   + popen_failure(srv))
             out = self.host.run(f"{self.py} {self.me} clock-probe --tcp --addr {viewer_ip}:{port} "
                                 f"--count {self.a.clock_count} --max-seconds {CLOCK_PROBE_SECONDS}",
                                 timeout=CLOCK_PROBE_SECONDS + 60)
@@ -3295,11 +3387,16 @@ class Orchestrator:
         err = shlex.quote(f"{self.root}/state/serve.err")
         return env + " ".join(shlex.quote(a) for a in argv) + f" 2> {err}"
 
+    def marker_flags(self, flags):
+        """The marker app's flags for one launch: with --marker-present metal, --metal too, so every
+        stack's marker presents the same way."""
+        return list(flags) + (["--metal"] if getattr(self.a, "marker_present", "appkit") == "metal" else [])
+
     def marker(self, flags):
         """The marker's origin for the next attempt: the marker app's (the rig), or 0,0."""
         if self.synthetic:
             return [0, 0]
-        reply = self.rig({"cmd": "marker", "flags": flags})
+        reply = self.rig({"cmd": "marker", "flags": self.marker_flags(flags)})
         origin = reply["origin"]
         # click and scroll must land on the marker or it never counts them (the bench's own --at
         # default, 960,600, misses it): the marker's click-at, else its pad from the origin.
@@ -3645,10 +3742,20 @@ class Orchestrator:
             self.presented_source = {"null": "no --app-viewer or --presented-* flags"}
             return None
         if self.synthetic:
-            # The pane would show the real display's marker app, which a synthetic run has not.
-            self.presented_source = {"null": "--source synthetic runs no marker app"}
-            self.log({"skipped": "presented", "why": "--source synthetic runs no marker app"})
-            return None
+            # The viewer pane shows the host's real display (the host app's own share, not the synthetic
+            # `cmux-rd serve` of the trials), so this leg needs the marker app there, which the rig runs.
+            # A synthetic run starts no rig in setup; this leg starts it in the sharing app
+            # (--app-host-app, which holds the session the pane shows) or --rig-launch's.
+            launcher = getattr(a, "app_host_app", None) if app_mode else None
+            launcher = launcher or RIG_APPS.get(getattr(a, "rig_launch", None))
+            try:
+                self.start_rig(launcher)
+            except Exception as e:  # noqa: BLE001
+                why = ("--source synthetic: the presented leg needs the marker app on the host's display, "
+                       f"and no rig runs it: {e}")[:300]
+                self.presented_source = {"null": why}
+                self.log({"skipped": "presented", "why": why})
+                return None
         rec = {"stack": "cmux", "mode": "presented"}
         started = time.time()
         try:
@@ -3656,7 +3763,7 @@ class Orchestrator:
             if app_mode:
                 rec["source"] = "app-viewer"
                 row = rec["pane"] = self.open_app_pane(rec)
-            self.rig({"cmd": "marker", "flags": []})
+            self.rig({"cmd": "marker", "flags": self.marker_flags([])})
             time.sleep(0.5)
             if app_mode:
                 loc = self.app(self.viewer, a.app_viewer, "locate", "--state", f"{self.root}/state",
@@ -3746,7 +3853,7 @@ class Orchestrator:
         a = self.a
         rec, win = {"stack": "apple", "mode": "apple-viewer"}, {}
         try:
-            self.rig({"cmd": "marker", "flags": []})
+            self.rig({"cmd": "marker", "flags": self.marker_flags([])})
             time.sleep(0.5)
             try:
                 win = rec["open"] = self.apple_cmd(
@@ -3792,7 +3899,7 @@ class Orchestrator:
         rec = {"stack": stack, "mode": "presented", "observe": cmd}
         try:
             # A rig error costs this leg only, never the tables after it.
-            self.rig({"cmd": "marker", "flags": []})
+            self.rig({"cmd": "marker", "flags": self.marker_flags([])})
             time.sleep(0.5)
             rep = json.loads(self.viewer.run(cmd, timeout=self.a.timeout).strip().splitlines()[-1])
             rec["ok"] = rep.get("complete") is True
@@ -3821,7 +3928,7 @@ class Orchestrator:
         for mode, trials, flags in (("key", self.a.trials, []),
                                     ("fps", self.a.fps_trials, ["--tick", "--motion"])):
             for n in range(1 - (self.a.warmup if mode == "key" else 0), trials + 1):
-                origin = self.rig({"cmd": "marker", "flags": flags})["origin"]
+                origin = self.rig({"cmd": "marker", "flags": self.marker_flags(flags)})["origin"]
                 time.sleep(0.5)
                 cmd = (env + f"{self.py} {self.me} rfb-bench --host {self.a.host_ip} "
                        + (f"--cua-vnc {self.root}/bin/cua-vnc " if self.a.cua_vnc
@@ -3901,8 +4008,8 @@ class Orchestrator:
 
     def shape_run(self, verb):
         """mac-holds.sh VERB as root on the shared Mac. --shape-sudo is a prefix run there
-        (default `sudo -n`), or with `local:` a command run here with {host} filled in
-        (`local:fleet-sudo {host}`)."""
+        (default `sudo -n`) on MAC_HOLDS_INSTALLED when the Mac has it, else on ROOT/bin's copy;
+        or with `local:` a command run here with {host} filled in (`local:fleet-sudo {host}`)."""
         script = f"/bin/bash {self.root}/bin/mac-holds.sh {verb}"
         via = self.a.shape_sudo
         if via.startswith("local:"):
@@ -3912,7 +4019,9 @@ class Orchestrator:
                 raise RuntimeError(f"{' '.join(argv)[:120]}: exit {p.returncode}: "
                                    f"{p.stderr.strip()[-400:]}")
             return p.stdout
-        return self.host.run(f"{via} {script}", timeout=120)
+        installed = shlex.quote(MAC_HOLDS_INSTALLED)
+        return self.host.run(f"p={installed}; [ -x \"$p\" ] || p={shlex.quote(self.root + '/bin/mac-holds.sh')}; "
+                             f"{via} /bin/bash \"$p\" {verb}", timeout=120)
 
     def measure(self):
         clock0 = self.clock()
@@ -4060,6 +4169,11 @@ def cmd_run(args):
         except (Exception, SystemExit) as e:  # noqa: BLE001 - one failed leg must not lose the others
             failed.append(name)
             print(f"leg {name} failed: {e!r}"[:600], file=sys.stderr, flush=True)
+            # The ledger keeps why, so a reader of --out alone (the stage table's NOW row) names the failed leg
+            # and its cause instead of only missing its table (a wifi-away leg whose `sudo -n` asked for a password).
+            if getattr(args, "out", None):
+                with open(args.out, "a") as out:
+                    out.write(json.dumps({"leg_failed": name, "profile": profile, "error": repr(e)[-400:]}) + "\n")
     budgets = [b for b in budgets if b]
     if budgets:  # every leg failed: no table, so the failure below is the last line
         print()
@@ -4104,12 +4218,14 @@ def build_parser():
     r.add_argument("--cua-vnc", help="local cua-vnc/bin/cua-vnc to install on the viewing Mac")
     r.add_argument("--rfb-viewer", help="the Apple leg's RFB client without --cua-vnc "
                                         "(default: this repo's scripts/measure/screen-stream-eval/rfb-viewer.py)")
-    r.add_argument("--rig-launch", choices=["cmux-next"], help="start the rig in cmux NEXT")
+    r.add_argument("--rig-launch", choices=sorted(RIG_APPS), help="start the rig in cmux NEXT")
     r.add_argument("--stacks", default="cmux,apple")
     r.add_argument("--source", choices=["screen", "synthetic"], default="screen",
                    help="synthetic: the host streams a generated picture with the marker "
                    "(`cmux-rd serve --source synthetic-*`), input bumps the marker; no rig, "
-                   "marker app or Screen Recording/Accessibility grant (cmux leg only)")
+                   "marker app or Screen Recording/Accessibility grant (cmux leg only). The "
+                   "presented leg (--app-viewer) still shows the host's display: it starts the "
+                   "rig in --app-host-app (or --rig-launch's app) for the marker app")
     r.add_argument("--synthetic-size", help="WxH of the synthetic picture (default 1920x1080)")
     r.add_argument("--marker-log", action="store_true",
                    help="fps trials keep every decoded marker change and, with --source synthetic, "
@@ -4131,6 +4247,10 @@ def build_parser():
     r.add_argument("--host-env", action="append", metavar="NAME=VALUE",
                    help="an environment variable on the host's `cmux-rd serve`, repeatable; only "
                         + ", ".join(sorted(HOST_ENV)) + ". Each row records host_env")
+    r.add_argument("--marker-present", choices=("appkit", "metal"), default="appkit",
+                   help="how the marker app puts its cells on screen: appkit (an AppKit layer commit) or "
+                        "metal (a CAMetalLayer presented at once, display sync off, two drawables: about "
+                        "one refresh less Screen stage). A metal row records marker_present")
     r.add_argument("--viewer-arg", action="append", metavar="ARG",
                    help="an extra `cmux-rd bench` flag for the viewer, repeatable, in the = form "
                         "(--viewer-arg=--caps=video.scaled); only " + ", ".join(sorted(VIEWER_ARGS)))

@@ -168,9 +168,17 @@ export function codeViewUnsafeCSS(): string {
       cursor: text;
     }
     /* The page's selection (desktop.css), which does not reach into this shadow root: the fill fit
-       to the surface under it (ui/adaptiveSelection.ts), else the Ghostty config's color. */
+       to the surface under it (ui/adaptiveSelection.ts), else the Ghostty config's color; opaque
+       while annotations show (below). */
     ::selection {
-      background-color: var(--cmux-selection-fill, var(--cmux-text-selection, Highlight));
+      background-color: var(--cv-diff-selection-solid, var(--cmux-selection-fill, var(--cmux-text-selection, Highlight)));
+    }
+    /* An annotation's words while its editor is open (annotations/AnnotationOverlay.tsx): the
+       page's ::highlight rule does not reach into this shadow root. It and the selection above are
+       opaque while annotations show (diff-viewer/solidAnnotationFills.ts), so a changed word's own
+       tint never shows under them as a second, stronger fill. */
+    ::highlight(cmux-response-annotation) {
+      background-color: var(--cv-diff-annotation-solid, var(--cv-annotation-highlight));
     }
     /* A line listener (Cmd-click opens the file, openFile.ts) makes Pierre show a pointer on
        every line; the text cursor stays, since a plain click selects text. */

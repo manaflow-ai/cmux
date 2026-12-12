@@ -3,20 +3,24 @@
 # 3 trials, arm cmux-cu, claude opus) inside a cu-driver-bench VM (cu-driver-bench.sh suite=cueval),
 # in the console user's login session (guest-start.sh starts it as a LaunchAgent). The route stage has
 # already put the pinned Claude Code at /opt/homebrew/bin/claude, its managed settings on the route.
-#   cueval-guest.sh [trials=N] [tasks=a,b] [ARG...]     (reps=, drivers=, electron= are ignored)
+#   cueval-guest.sh [trials=N] [tasks=a,b] [cu_cli=SHA] [ARG...]     (reps=, drivers=, electron= are ignored)
+# cu_cli=SHA: the agent's Computer Use MCP server is ~/cu-eval/engines/cu-cli/acpmux computer-use-mcp
+# (built at SHA on the worker, cu-driver-bench.sh cu_cli=) against the Nightly's daemon and worker.
 # It installs the newest cmux NEXT Nightly from its feed, grants it, bash and the pinned Python TCC
 # (the VM has SIP off), opens it, waits for its daemon socket, then runs cueval. trials= or tasks=
 # other than the prereg's run unregistered (--split all needs a prereg, so they use --split dev).
 # Writes ~/cu-eval/artifacts/cu-driver-eval/cueval/{results,calls}.jsonl and cu-driver-eval.tgz.
 set -uo pipefail
-trials=3 tasks=""
+trials=3 tasks="" cu_cli=""
 for arg in "$@"; do
   case "$arg" in
     trials=*) trials="${arg#trials=}" ;;
     tasks=*) tasks="${arg#tasks=}" ;;
+    cu_cli=*) cu_cli="${arg#cu_cli=}" ;;
   esac
 done
 [[ "$trials" =~ ^[0-9]{1,2}$ && "$tasks" =~ ^[a-z0-9,-]*$ ]] || { echo "cueval-guest.sh: trials= is a number, tasks= a comma list" >&2; exit 2; }
+[[ -z "$cu_cli" || "$cu_cli" =~ ^[0-9a-f]{40}$ ]] || { echo "cueval-guest.sh: cu_cli= is a full sha" >&2; exit 2; }
 root="${CU_DRIVER_EVAL_ROOT:-$HOME/cu-eval}"
 here="$root/scripts/measure/cu-driver-eval"
 out="$root/artifacts/cu-driver-eval"
@@ -110,9 +114,37 @@ done
 cat "$out/cueval/doctor.txt"
 (( doctor_ok )) || { bash "$here/tcc-grant.sh" --diagnose >"$out/cueval/tcc-diagnose.txt" 2>&1; finish "cmux computer-use doctor fails after the grants (cueval/doctor.txt, cueval/tcc-diagnose.txt)"; exit 4; }
 
+cu_command="[\"$cli\", \"computer-use\", \"mcp\"]"
+if [[ -n "$cu_cli" ]]; then
+  note "cu-cli"
+  # The bridge at cu_cli= answers tools/list from its own catalog and sends each call to the Nightly's
+  # worker, found through the Nightly's daemon: CMUX_TUI_SOCKET names it, since an acpmux outside the
+  # app bundle would otherwise look for the main session. A run asked for cu_cli= never falls back.
+  engine="$root/engines/cu-cli"
+  [[ -f "$engine/unavailable" ]] && { finish "cu_cli=$cu_cli: $(cat "$engine/unavailable")"; exit 4; }
+  [[ -x "$engine/acpmux" && "$(cat "$engine/sha" 2>/dev/null)" == "$cu_cli" ]] || { finish "cu_cli=$cu_cli: no acpmux at that sha in $engine"; exit 4; }
+  bridge="$work/cu-cli-mcp"
+  printf '#!/bin/bash\nexport CMUX_TUI_SOCKET=%q\nexec %q computer-use-mcp "$@"\n' "$sock" "$engine/acpmux" >"$bridge"
+  chmod +x "$bridge"
+  # What the agent will be told: tools/list from both bridges, kept with the results. Input stays open
+  # 3 s so the answers come before the bridge sees the end of it.
+  tools_list() {
+    local init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"cueval-probe","version":"0"}}}'
+    { printf '%s\n' "$init" '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'; sleep 3; } | "$@" 2>/dev/null &
+    local probe=$! n
+    for n in $(seq 1 10); do kill -0 "$probe" 2>/dev/null || break; sleep 1; done
+    kill "$probe" 2>/dev/null; wait "$probe" 2>/dev/null
+  }
+  tools_list "$cli" computer-use mcp >"$out/cueval/tools-nightly.jsonl"
+  tools_list "$bridge" >"$out/cueval/tools-cu-cli.jsonl"
+  grep -q '"tools"' "$out/cueval/tools-cu-cli.jsonl" || { finish "cu_cli=$cu_cli: its computer-use-mcp answered no tools/list (cueval/tools-cu-cli.jsonl)"; exit 4; }
+  cmp -s "$out/cueval/tools-nightly.jsonl" "$out/cueval/tools-cu-cli.jsonl" && echo "cu-cli: tools/list is the Nightly's" || echo "cu-cli: tools/list differs from the Nightly's"
+  cu_command="[\"$bridge\"]"
+fi
+
 note "cueval"
 export PATH="$app/Contents/Resources/bin:/opt/homebrew/bin:$PATH" CUEVAL_CMUX_BIN="$cli" CUEVAL_CMUX_TAG=nightly
-export CUEVAL_CMUX_CU_COMMAND="[\"$cli\", \"computer-use\", \"mcp\"]" CUEVAL_CLAUDE=/opt/homebrew/bin/claude
+export CUEVAL_CMUX_CU_COMMAND="$cu_command" CUEVAL_CLAUDE=/opt/homebrew/bin/claude
 args=(--arms cmux-cu --agent claude --model opus --trials "$trials" --out "$work/out")
 if [[ "$trials" == 3 && -z "$tasks" ]]; then
   args+=(--split all --prereg prereg-cu-hill-climb-macos.json
@@ -120,8 +152,8 @@ if [[ "$trials" == 3 && -z "$tasks" ]]; then
 else
   args+=(--split dev ${tasks:+--tasks "$tasks"})
 fi
-"$py" -I -c 'import json, sys; print(json.dumps({"nightly_build": sys.argv[1], "nightly_commit": sys.argv[2], "trials": int(sys.argv[3]), "args": sys.argv[4:]}))' \
-  "$build" "$commit" "$trials" "${args[@]}" >"$facts"
+"$py" -I -c 'import json, sys; print(json.dumps({"nightly_build": sys.argv[1], "nightly_commit": sys.argv[2], "cu_cli": sys.argv[3] or None, "trials": int(sys.argv[4]), "args": sys.argv[5:]}))' \
+  "$build" "$commit" "$cu_cli" "$trials" "${args[@]}" >"$facts"
 started=$(date +%s)
 (cd "$root/evals/computer-use" && "$py" -m cueval run "${args[@]}")
 status=$?
@@ -129,6 +161,9 @@ echo "cueval exited $status after $(( $(date +%s) - started )) s"
 cp "$work/out/results.jsonl" "$work/out/calls.jsonl" "$out/cueval/" 2>/dev/null
 touch "$out/cueval/results.jsonl" "$out/cueval/calls.jsonl"
 cp "$work/out/prewarm.json" "$out/cueval/" 2>/dev/null  # the apps launched once before the first trial
+cp "$work/out/api-errors.jsonl" "$out/cueval/" 2>/dev/null  # trials the model API ended, set aside and rerun
+# each trial's agent stream (images already stripped to their sizes), so a failed trial's cause is readable
+[[ -d "$work/out/logs" ]] && cp -R "$work/out/logs" "$out/cueval/logs" 2>/dev/null
 echo "$(wc -l <"$out/cueval/results.jsonl" | tr -d ' ') results"
 finish
 exit $status

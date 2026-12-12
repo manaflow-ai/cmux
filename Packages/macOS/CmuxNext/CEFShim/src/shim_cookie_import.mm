@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdlib>
 
+#include "cookie_import_routing.h"
 #include "include/cef_cookie.h"
 #include "include/cef_parser.h"
 #include "include/cef_request_context.h"
@@ -55,6 +56,13 @@ class SetReply : public CefSetCookieCallback {
   IMPLEMENT_REFCOUNTING(SetReply);
 };
 
+void PartitionedSetDone(void* ctx, int ok) {
+  auto* tally = static_cast<CookieTally*>(ctx);
+  if (!tally) return;
+  tally->Done(ok != 0);
+  tally->Release();
+}
+
 int64_t Microseconds(CefRefPtr<CefDictionaryValue> entry, const char* key) {
   // Sent as strings: Chromium microseconds since 1601 exceed a double's 53 bits.
   if (!entry->HasKey(key)) return 0;
@@ -64,8 +72,14 @@ int64_t Microseconds(CefRefPtr<CefDictionaryValue> entry, const char* key) {
 // Runs once the context's cookie storage is initialized.
 class WriteWhenReady : public CefCompletionCallback {
  public:
-  WriteWhenReady(CefRefPtr<CefRequestContext> context, CefRefPtr<CefListValue> list, int reply)
-      : context_(context), list_(list), reply_(reply) {}
+  WriteWhenReady(CefRefPtr<CefRequestContext> context,
+                 std::string profile_cache_path,
+                 CefRefPtr<CefListValue> list,
+                 int reply)
+      : context_(context),
+        profile_cache_path_(std::move(profile_cache_path)),
+        list_(list),
+        reply_(reply) {}
 
   void OnComplete() override {
     CefRefPtr<CefCookieManager> manager = context_->GetCookieManager(nullptr);
@@ -76,10 +90,65 @@ class WriteWhenReady : public CefCompletionCallback {
       tally->Finish();
       return;
     }
+    const auto set_partitioned =
+        fork_api().version >= kSecurityParityApiVersion ? fork_api().set_partitioned_cookie : nullptr;
     for (int i = 0; i < count; ++i) {
       CefRefPtr<CefDictionaryValue> entry = list_->GetDictionary(i);
       if (!entry) {
         tally->Done(false);
+        continue;
+      }
+      std::string partition_site;
+      if (entry->HasKey("partition_top_level_site")) {
+        const CefValueType part_type = entry->GetType("partition_top_level_site");
+        if (part_type == VTYPE_STRING) {
+          partition_site = entry->GetString("partition_top_level_site").ToString();
+        } else if (part_type != VTYPE_NULL) {
+          // Non-string, non-null partition key must fail closed rather than downgrade to unpartitioned.
+          tally->Done(false);
+          continue;
+        }
+      }
+      const bool secure = entry->GetBool("secure");
+      const CookieImportRoute route =
+          DecideCookieImportRoute(partition_site, set_partitioned != nullptr, secure);
+      if (route == CookieImportRoute::kRejectFailClosed) {
+        tally->Done(false);
+        continue;
+      }
+      if (route == CookieImportRoute::kPartitioned) {
+        const std::string url = entry->GetString("url").ToString();
+        const std::string name = entry->GetString("name").ToString();
+        const std::string value = entry->GetString("value").ToString();
+        const std::string domain = entry->GetString("domain").ToString();
+        const std::string path = entry->GetString("path").ToString();
+        if (HasEmbeddedNul(url) || HasEmbeddedNul(name) || HasEmbeddedNul(value) ||
+            HasEmbeddedNul(domain) || HasEmbeddedNul(path)) {
+          tally->Done(false);
+          continue;
+        }
+        int has_cross_site = 1;  // fail-closed conservative cross-site default if omitted
+        if (entry->HasKey("has_cross_site_ancestor")) {
+          if (entry->GetType("has_cross_site_ancestor") != VTYPE_BOOL) {
+            tally->Done(false);
+            continue;
+          }
+          has_cross_site = entry->GetBool("has_cross_site_ancestor") ? 1 : 0;
+        }
+        const int httponly = entry->GetBool("httponly") ? 1 : 0;
+        const int same_site = SanitizeCookieSameSite(entry->GetInt("same_site"));
+        const int has_expires = entry->GetBool("has_expires") ? 1 : 0;
+        const int64_t expires = Microseconds(entry, "expires");
+        tally->AddRef();
+        const int dispatched = set_partitioned(
+            profile_cache_path_.c_str(), url.c_str(), name.c_str(), value.c_str(),
+            domain.c_str(), path.c_str(), secure ? 1 : 0, httponly, same_site,
+            static_cast<int>(CEF_COOKIE_PRIORITY_MEDIUM), has_expires, expires,
+            partition_site.c_str(), has_cross_site, &PartitionedSetDone, tally.get());
+        if (!dispatched) {
+          tally->Release();
+          tally->Done(false);
+        }
         continue;
       }
       CefCookie cookie;
@@ -87,7 +156,7 @@ class WriteWhenReady : public CefCompletionCallback {
       CefString(&cookie.value) = entry->GetString("value");
       CefString(&cookie.domain) = entry->GetString("domain");
       CefString(&cookie.path) = entry->GetString("path");
-      cookie.secure = entry->GetBool("secure");
+      cookie.secure = secure;
       cookie.httponly = entry->GetBool("httponly");
       cookie.same_site = static_cast<cef_cookie_same_site_t>(entry->GetInt("same_site"));
       cookie.creation.val = Microseconds(entry, "creation");
@@ -101,6 +170,7 @@ class WriteWhenReady : public CefCompletionCallback {
 
  private:
   CefRefPtr<CefRequestContext> context_;
+  std::string profile_cache_path_;
   CefRefPtr<CefListValue> list_;
   int reply_;
   IMPLEMENT_REFCOUNTING(WriteWhenReady);
@@ -118,7 +188,7 @@ int cmux_shim_import_cookies(const char* profile_cache_path, int reply, const ch
   if (!context) return 0;
   // The callback runs after the profile's cookie store has loaded, also for
   // a profile no tab has opened yet in this launch.
-  context->GetCookieManager(new WriteWhenReady(context, parsed->GetList(), reply));
+  context->GetCookieManager(new WriteWhenReady(context, profile_cache_path, parsed->GetList(), reply));
   return 1;
 }
 

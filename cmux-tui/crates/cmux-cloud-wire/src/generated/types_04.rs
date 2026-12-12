@@ -4,21 +4,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-wire_enum! {
-    SsoConnectionKind {
-        Oidc = "oidc",
-        Saml = "saml",
-    }
-}
-
-wire_enum! {
-    SsoConnectionState {
-        Draft = "draft",
-        Active = "active",
-        Disabled = "disabled",
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SsoConnectionOidc {
     pub issuer: String,
@@ -299,6 +284,8 @@ pub struct TeamIntegrationPolicyGithub {
     pub repo_allowlist: Option<Vec<RepoPattern>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_workflows: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_personal_login_proxy: Option<bool>,
 }
 
 wire_enum! {
@@ -357,6 +344,8 @@ pub struct TeamPolicyValues {
     pub github_repo_allow_list: Option<TeamPolicyValuesGithubRepoAllowList>,
     #[serde(rename = "github.allowWorkflows", default, skip_serializing_if = "Option::is_none")]
     pub github_allow_workflows: Option<TeamPolicyValuesGithubAllowWorkflows>,
+    #[serde(rename = "github.allowPersonalLoginProxy", default, skip_serializing_if = "Option::is_none")]
+    pub github_allow_personal_login_proxy: Option<TeamPolicyValuesGithubAllowPersonalLoginProxy>,
     #[serde(rename = "integrations.allowedProviders", default, skip_serializing_if = "Option::is_none")]
     pub integrations_allowed_providers: Option<TeamPolicyValuesIntegrationsAllowedProviders>,
     #[serde(rename = "mcp.server", default, skip_serializing_if = "Option::is_none")]
@@ -465,6 +454,12 @@ pub struct TeamPolicyValuesGithubRepoAllowList {
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TeamPolicyValuesGithubAllowWorkflows {
+    pub value: bool,
+    pub mode: PolicyMode,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamPolicyValuesGithubAllowPersonalLoginProxy {
     pub value: bool,
     pub mode: PolicyMode,
 }
@@ -902,4 +897,9 @@ pub struct TriggerInputCron {
     pub r#type: LitCron,
     pub expr: String,
     pub tz: String,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TriggerInputManual {
+    pub r#type: LitManual,
 }

@@ -7,7 +7,7 @@ import Testing
 
 /// ``DaemonUpdatePolicy`` against fake targets: which machines it updates, in what order, how it
 /// asks again while one is busy or cannot update, what it records and what it reports. The
-/// production default updates mid-turn from the first ask (Leo: "OUR SHIT IS HARDLY EVER GOING TO
+/// production default updates mid-turn from the first ask (Leo: "Our stuff is hardly ever going to
 /// GO IDLE ... IT RESUMES WHATEVER IT INTERRUPTED. END OF STORY FOR THE DAEMON UPDATE.").
 @Suite nonisolated struct DaemonUpdatePolicyTests {
     static let bundled = "abc123def 2026-10-20"

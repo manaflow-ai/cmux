@@ -12,7 +12,7 @@ struct CrowdedTabsPlaygroundVariants {
                     shipped: true) { _ in },
             variant(String(localized: "tabs.playground.crowded.faviconClose", defaultValue: "Favicon and close width (50 pt), two faded characters", bundle: .localizedModule)) {
                 $0.minInactiveTabWidth = $0.faviconCloseWidth
-                $0.minActiveTabWidth = max($0.minActiveTabWidth - TabStripMetrics.crowdedTitleRoom, $0.faviconCloseWidth)
+                $0.minActiveTabWidth = max($0.minActiveTabWidth - $0.crowdedTitleRoom, $0.faviconCloseWidth)
             },
             variant(String(localized: "tabs.playground.crowded.iconOnly", defaultValue: "Chrome: icon only, centered (32 pt)", bundle: .localizedModule)) {
                 $0.minInactiveTabWidth = 32

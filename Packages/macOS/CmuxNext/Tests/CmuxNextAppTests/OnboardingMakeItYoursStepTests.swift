@@ -554,22 +554,4 @@ import Testing
         #expect(offered.allSatisfy { $0.preview?.hasPrefix("data:image/png;base64,") == true })
         #expect(offered.dropFirst().allSatisfy { !$0.name.isEmpty })
     }
-
-    /// Once per install and only on a first run: an upgrade marks it and never shows it.
-    @Test func theStepShowsOnceOnAFirstRunAndNeverOnAnUpgrade() async throws {
-        var shown: [OnboardingModel.Step] = []
-        let presenter = OnboardingWindowPresenter(makeModel: { OnboardingModel(services: MockOnboardingServices(), step: $0, choices: Source()) },
-                                                  activeLook: nil, present: { shown.append($0.model.step) })
-        let upgraded = try #require(UserDefaults(testSuiteName: "cmux-make-yours-\(UUID().uuidString)"))
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: false, defaults: upgraded)
-        #expect(shown.isEmpty && upgraded.bool(forKey: OnboardingWindowPresenter.makeItYoursShownKey))
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: true, defaults: upgraded)
-        #expect(shown.isEmpty, "a later launch that looks like a first run still skips it")
-
-        let fresh = try #require(UserDefaults(testSuiteName: "cmux-make-yours-\(UUID().uuidString)"))
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: true, defaults: fresh)
-        #expect(shown == [.makeItYours])
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: true, defaults: fresh)
-        #expect(shown == [.makeItYours], "once per install")
-    }
 }

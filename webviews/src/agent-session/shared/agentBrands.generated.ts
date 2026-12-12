@@ -125,6 +125,19 @@ export const AGENT_BRANDS = {
       { x1: 3.5, y1: 13.5, x2: 17.5, y2: 12, stops: [[0, "#FABC12", 1], [0.46, "#FABC12", 0]] },
     ],
   },
+  "antigravity": {
+    name: "Antigravity",
+    viewBox: [13.9, 15.1, 83.6, 83.6],
+    tone: "#3186FF",
+    paths: [
+      { d: "M89.7 93.7c4.67 3.5 11.67 1.16 5.25-5.26-19.25-18.66-15.17-70-39.08-70-23.92 0-19.84 51.34-39.09 70-7 7 .59 8.75 5.25 5.25 18.09-12.25 16.92-33.83 33.84-33.83 16.91 0 15.75 21.58 33.83 33.83" },
+    ],
+    overlays: [
+      { x1: 24, y1: 42, x2: 52, y2: 66, stops: [[0, "#08B962", 1], [0.72, "#08B962", 0]] },
+      { x1: 82, y1: 32, x2: 56, y2: 64, stops: [[0, "#F94543", 1], [0.85, "#F94543", 0]] },
+      { x1: 50, y1: 16, x2: 56, y2: 48, stops: [[0, "#FABC12", 1], [0.75, "#FABC12", 0]] },
+    ],
+  },
   "cursor": {
     name: "Cursor",
     viewBox: [0, 0, 466.7, 532.1],
@@ -200,6 +213,26 @@ export const AGENT_BRANDS = {
     tone: ["#FFFFFF", "#000000"],
     paths: [
       { d: "M21.77.35a2.24 2.24 0 0 1 0 4.47h-1.98a.26.26 0 0 1-.26-.26V2.59A2.24 2.24 0 0 1 21.76.35M9.42 13.39 17.86 5c.16-.16.07-.47-.14-.47h-4.55s-.1.02-.14.06l-9.1 9.03c-.14.14-.35.02-.35-.21V4.8c0-.15-.1-.27-.22-.27H.22c-.12 0-.22.12-.22.27v18.57c0 .15.1.27.22.27h3.14c.12 0 .22-.12.22-.27v-3.79a.3.3 0 0 1 .08-.21l2.82-2.8a.2.2 0 0 1 .24-.03l7.55 5.55a9 9 0 0 0 4.02 1.5c.12 0 .23-.11.23-.27v-3.57q-.01-.23-.2-.26a6 6 0 0 1-2.35-.94l-6.53-4.73c-.14-.1-.15-.32-.03-.44" },
+    ],
+  },
+  "particle": {
+    name: "Particle",
+    viewBox: [0, 0, 34.75, 34.75],
+    tone: ["#FFFFFF", "#000000"],
+    paths: [
+      { d: "m.2 14.68-.11.93L19 34.67l.93-.11zm2.1 11.35c2.26 2.19 5.56 5.37 7.14 6.8l.58.3a394 394 0 0 0-8.82-9.4q.47 1.19 1.1 2.3m-.73-15.89-.36.87c2.41 2.35 9.45 9.2 9.6 9.05s-7.18-7.78-9.23-9.92M.66 22.12q.23.8.53 1.58l9.73 9.8q.78.33 1.58.55zm-.56-2.9q.06.63.17 1.23l13.9 14q.6.1 1.22.18zm0-.04c2.72 2.66 9.03 8.78 9.16 8.64.16-.15-7.24-7.85-9.25-9.95q.01.66.08 1.31m.52-6.41-.21.84L21 34.36q.42-.08.84-.2zm.3-.97q-.17.48-.3.95c2.48 2.4 9.4 9.13 9.54 9 .15-.16-7.21-7.83-9.24-9.95m8.43 13.78c.15-.15-7.25-7.86-9.26-9.95q-.06.57-.08 1.15c2.62 2.55 9.2 8.94 9.34 8.8m.31-2.01c.15-.15-7.23-7.85-9.25-9.95l-.2 1.04c2.54 2.47 9.31 9.05 9.45 8.9m-.14 6.83c.15-.15-7.2-7.8-9.24-9.93q.14.8.36 1.58c2.86 2.78 8.74 8.48 8.88 8.35m.02-28.54 23.29 23.46.34-.7-22.92-23.1q-.37.16-.7.34M7.3 3.21l-.6.45L31 28.14l.45-.6zM12.9.58l21.23 21.4.2-.84L13.74.38zm-1.76.57 22.4 22.57.29-.77L11.9.88zM6.01 4.23l-.55.5 24.47 24.65.5-.54zm-4.81 6.8q-.15.37-.28.76l21.91 22.08.77-.28zm3.62-5.67-.5.55 24.42 24.6q.28-.24.55-.5zm-2.9 4.07-.34.7L24.5 33.22l.7-.34zm.85-1.47q-.2.3-.4.64l23.66 23.84.65-.4zm.97-1.36-.45.6 24.15 24.33.6-.44zm4.97-4.3-.64.4 23.9 24.09.4-.65zm15.15-1.05c1.9 1.87 7.65 7.45 9.31 8.9l-.28-.6a371 371 0 0 0-6.75-7.18q-1.11-.64-2.28-1.12m10.23 11.38q-.22-.81-.54-1.59l-9.73-9.8q-.78-.32-1.58-.55zm.38 1.66L20.58.3q-.6-.1-1.22-.18l15.29 15.4q-.07-.6-.18-1.22m-6.59-4.95c.14-.13-5.94-6.49-8.57-9.23q-.65-.07-1.3-.1c2.07 2.03 9.72 9.48 9.87 9.33m2.58.27c.13-.13-5.53-6.06-8.29-8.94Q21.4.46 20.6.3c2.12 2.07 9.7 9.46 9.85 9.31m1.87-1.08a17.5 17.5 0 0 0-6-6.05zM2.41 26.22a17.5 17.5 0 0 0 6 6.04zm-.04-17.6q-.23.38-.44.8c2.36 2.3 9.5 9.24 9.65 9.1s-7.13-7.74-9.21-9.9m32.36 9.32q.03-.53 0-1.05L17.99.01h-1.04zM16.92 0l-1.16.07c2.08 2.02 9.74 9.48 9.89 9.33.14-.14-6.2-6.76-8.73-9.4M0 16.8v1.04l16.75 16.88q.53.02 1.05 0zM8.05 2.7q-.38.23-.73.5c2.18 2.12 9.66 9.4 9.8 9.26S10.3 5.05 8.05 2.7m6.54 11.86c.15-.15-6.98-7.58-9.14-9.83l-.32.3-.3.32c2.24 2.18 9.61 9.36 9.76 9.21m-7.9-10.9-.67.55c2.2 2.16 9.63 9.4 9.78 9.24.15-.14-6.9-7.5-9.1-9.8M3.3 7.2q-.27.36-.51.73c2.32 2.26 9.55 9.3 9.7 9.15s-7.1-7.69-9.2-9.88M4.3 5.92q-.3.33-.56.67c2.27 2.22 9.58 9.33 9.73 9.19S6.45 8.14 4.3 5.92M12.87.59q-.48.13-.94.28c2.1 2.05 9.71 9.47 9.86 9.32s-6.53-7.11-8.92-9.6m1.91-.4q-.52.08-1.03.2c2.08 2.02 9.72 9.47 9.87 9.32.15-.14-6.38-6.96-8.84-9.52m.96-.11-.93.1 19.73 19.88q.07-.46.12-.93zM9.52 1.87l-.8.43c2.15 2.1 9.69 9.43 9.84 9.28.14-.14-6.75-7.33-9.04-9.71m1.6-.71q-.44.16-.86.36c2.13 2.08 9.7 9.45 9.85 9.3.14-.15-6.65-7.23-8.98-9.66" },
+    ],
+  },
+  "cmux": {
+    name: "cmux",
+    viewBox: [0, 0, 126, 126],
+    tone: "#2D8CFF",
+    paths: [
+      { d: "m19 0 88 63-88 63V86l48-23-48-23Z" },
+    ],
+    overlays: [
+      { x1: 19, y1: 63, x2: 107, y2: 63, stops: [[0, "#12C7F5", 1], [0.52, "#12C7F5", 0]] },
+      { x1: 19, y1: 63, x2: 107, y2: 63, stops: [[0.52, "#6C5CFF", 0], [1, "#6C5CFF", 1]] },
     ],
   },
   "meta": {
@@ -421,12 +454,12 @@ export const AGENT_BRAND_SMALL_POINT_SIZE = 16;
 /// Agent, alias, provider and brand ids, lowercased, to a brand; null means known but without a mark.
 export const AGENT_BRAND_LOOKUP: Readonly<Record<string, AgentBrandId | null>> = {
   "acli": "rovodev",
-  "agy": "gemini",
+  "agy": "antigravity",
   "aider": "aider",
   "amazon-bedrock": "bedrock",
   "amp": "amp",
   "anthropic": "anthropic",
-  "antigravity": "gemini",
+  "antigravity": "antigravity",
   "azure": "azure",
   "baseten": "baseten",
   "bedrock": "bedrock",
@@ -439,6 +472,7 @@ export const AGENT_BRAND_LOOKUP: Readonly<Record<string, AgentBrandId | null>> =
   "claude_code": "claude",
   "claudecode": "claude",
   "cloudflare": "cloudflare",
+  "cmux": "cmux",
   "codebuddy": "codebuddy",
   "codex": "openai",
   "codex-acp": "openai",
@@ -490,6 +524,7 @@ export const AGENT_BRAND_LOOKUP: Readonly<Record<string, AgentBrandId | null>> =
   "opencode-v2": "opencode",
   "opencode2": "opencode",
   "openrouter": "openrouter",
+  "particle": "particle",
   "pi": "pi",
   "pi-acp": "pi",
   "pi-agent": "pi",
@@ -526,7 +561,7 @@ export const SUPPORTED_AGENTS: readonly { id: string; name: string; brand: Agent
   { id: "copilot", name: "GitHub Copilot", brand: "copilot" },
   { id: "grok", name: "Grok", brand: "grok" },
   { id: "kiro", name: "Kiro", brand: "kiro" },
-  { id: "antigravity", name: "Antigravity", brand: "gemini" },
+  { id: "antigravity", name: "Antigravity", brand: "antigravity" },
   { id: "factory", name: "Factory Droid", brand: "factory" },
   { id: "qoder", name: "Qoder", brand: "qoder" },
   { id: "kimi", name: "Kimi", brand: "kimi" },
@@ -565,8 +600,8 @@ export const AGENT_BRAND_RESOLUTION_CASES: readonly (readonly [input: string, br
   ["grok-build", "grok"],
   ["factory-droid", "factory"],
   ["qwen-code", "qwen"],
-  ["antigravity-acp", "gemini"],
-  ["agy", "gemini"],
+  ["antigravity-acp", "antigravity"],
+  ["agy", "antigravity"],
   ["amp-acp", "amp"],
   ["codebuddy-code", "codebuddy"],
   ["prime-agent", "prime"],

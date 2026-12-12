@@ -220,7 +220,7 @@ await requireBrowserLane("quick-model-menu-layout.test.ts", async () => {
     try {
       expect(await page.getByRole("menuitem", { name: /^Profile/ }).count()).toBe(0);
       // A launch configuration of a family is a route in its Account row, never a tab of its own
-      // (Leo 2026-10-31: "THE FUCKING APP SERVER THE FUCKING SR" / "WHERE IS THE FUCKING ACCOUNTS").
+      // (Leo 2026-10-31: "The app server the sr" / "Where is the accounts").
       expect(await page.getByRole("button", { name: "Claude Code (sr)", exact: true }).count()).toBe(0);
       await page.getByRole("menuitem", { name: /^Account/ }).hover();
       await page.getByRole("menuitemradio", { name: "Claude Code (sr)", exact: true }).waitFor();
@@ -242,8 +242,8 @@ await requireBrowserLane("quick-model-menu-layout.test.ts", async () => {
       const boxes = await tabs.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
       // One row: every tab on the first tab's line.
       for (const box of boxes) expect(Math.abs(box.y - boxes[0].y)).toBeLessThan(1);
-      // Every tab is its mark alone, never text (Leo 2026-10-31: "NOBODY FUCKING ASKED FOR THE
-      // HARNESSES TO HAVE FUCKING LABELED FUCKING TEXT ON THEM THAT'S THE POINT"); its name is its
+      // Every tab is its mark alone, never text (Leo 2026-10-31: "Nobody asked for the
+      // harnesses to have labeled text on them that's the point"); its name is its
       // label and title. Drawn: a tab is as narrow as its mark (the picker's own rule hides the
       // name, not a Tailwind utility the page may lack).
       const allTabs = await tabs.evaluateAll((nodes) =>
@@ -308,7 +308,7 @@ await requireBrowserLane("quick-model-menu-layout.test.ts", async () => {
     } finally {
       await chat.close();
     }
-    // One right edge (Leo 2026-10-31: "plus all this dumbass shit in the model picker"): with each
+    // One right edge (Leo 2026-10-31: "plus all this silly stuff in the model picker"): with each
     // row's effort item on, every ⌘N key and the running row's check share the menu's trailing
     // column, after the effort item and the star, never mid-row.
     const inChat = await open("in-chat");
@@ -343,7 +343,7 @@ await requireBrowserLane("quick-model-menu-layout.test.ts", async () => {
   });
 
   test("many harnesses wrap into whole symbols, never one cut at the strip's edge", async () => {
-    // Leo 2026-10-28: "don't have bullshit end halfway on a fucking icon when there's lots of harnesses".
+    // Leo 2026-10-28: "don't have nonsense end halfway on a icon when there's lots of harnesses".
     for (const width of [320, 640]) {
       const page = await open("harness-symbols-many", width);
       try {
@@ -373,8 +373,8 @@ await requireBrowserLane("quick-model-menu-layout.test.ts", async () => {
       const body = await bounds(page, ".acpmux-quick-body");
       const row = (await page.locator(".acpmux-quick-list .acpmux-quick-item").first().boundingBox())!;
       expect(rail.x + rail.width).toBeLessThanOrEqual(body.x + 1);
-      // A native menu's row (Leo 2026-10-28: "AND I THINK IT'S ALL SO STUPIDLY SPACED AND STYLED
-      // IT'S FUCKING TONKA TOYS").
+      // A native menu's row (Leo 2026-10-28: "And I think it's all so stupidly spaced and styled
+      // it's tonka toys").
       expect(Math.round(row.height)).toBe(28);
       const search = await bounds(page, ".acpmux-quick-search");
       expect(search.height).toBe(row.height);

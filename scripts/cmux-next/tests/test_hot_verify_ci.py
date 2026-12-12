@@ -95,6 +95,19 @@ class Verdict(unittest.TestCase):
                 plan = {"layers": ["web"], "needs_build": True, "build": {"Swift, resources or manifests": [path]}}
                 self.assertFalse(hv.verdict(json.dumps(plan))["eligible"])
 
+    def test_a_bundled_helpers_source_looks_with_an_app_build(self) -> None:
+        # cmux#78616: only optchat-chief's inspector page, which the app's build compiles into the bundled helper.
+        build = {"Swift, resources or manifests": ["Native/OptChat/optchat-chief/inspector/index.html"]}
+        found = hv.verdict(json.dumps({"layers": [], "needs_build": True, "build": build}))
+        self.assertEqual((found["eligible"], found["layers"]), (True, ["app"]))
+        script = {"Swift, resources or manifests": ["Native/OptChat/build.sh"]}
+        self.assertFalse(hv.verdict(json.dumps({"layers": [], "needs_build": True, "build": script}))["eligible"])
+        # The engine's own answer decides when the plan carries it.
+        said = {"layers": [], "needs_build": True, "build": {"Swift": ["Package.swift"]}, "fleet_app": True}
+        self.assertTrue(hv.verdict(json.dumps(said))["eligible"])
+        said = {"layers": [], "needs_build": True, "build": build, "fleet_app": False}
+        self.assertFalse(hv.verdict(json.dumps(said))["eligible"])
+
     def test_other_builds_stay_build_required(self) -> None:
         for build in ({"Swift": ["Package.swift"]}, {"Swift": ["A.swift"], "web ABI": ["x"]},
                       {"strings": ["A.swift"]}, {}, {"Swift": []}):
@@ -580,8 +593,9 @@ class Workflow(unittest.TestCase):
                    len(lines))
         return lines[start:end]
 
-    def run_block(self, job: str, gh_out: str, env: dict, step: str) -> tuple[subprocess.CompletedProcess, Path, list[str]]:
-        """Run JOB's STEP `run: |` script, from the checkout's root, with a gh on PATH that prints GH_OUT and logs its
+    def run_block(self, job: str, gh_out: str, env: dict, step: str,
+                  cwd: Path = ROOT) -> tuple[subprocess.CompletedProcess, Path, list[str]]:
+        """Run JOB's STEP `run: |` script, with a gh on PATH that prints GH_OUT and logs its
         argv; returns the process, the GITHUB_OUTPUT file and the gh calls.
 
         STEP is named, never "the job's first script": each job's first one is now "Drop a reused workspace's
@@ -601,7 +615,7 @@ class Workflow(unittest.TestCase):
         fake.write_text('#!/bin/bash\nprintf "%s\\0" "$@" >> "$GH_CALLS"; printf "%s\\n" "$GH_OUT"\n')
         fake.chmod(0o755)
         out, summary, calls = scratch / "out", scratch / "summary", scratch / "calls"
-        done = subprocess.run(["bash", "-c", script], cwd=ROOT, capture_output=True, text=True,
+        done = subprocess.run(["bash", "-c", script], cwd=cwd, capture_output=True, text=True,
                               env={**os.environ, "PATH": f"{scratch / 'bin'}:{os.environ['PATH']}", "GH_OUT": gh_out,
                                    "GH_CALLS": str(calls), "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(summary),
                                    "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_WORKSPACE": str(scratch), **env})
@@ -667,6 +681,15 @@ class Workflow(unittest.TestCase):
                                                         "KIND": "merge"}, again)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("kind=merge", argv)
+
+    def test_a_look_lost_at_the_queue_bound_gets_no_second_look(self) -> None:
+        # Job 139144453097 (2026-11-25): a look cancelled at the controller's 3 h queue bound, then a second look
+        # queued behind the same backlog; 40 of 64 runs of this job that hour were red.
+        again = "Dispatch one more look"
+        env = {"PR": "7", "HEAD_SHA": HEAD, "LAYERS": "web", "EVENT_AT": ""}
+        done, _, argv = self.run_block("publish", "", {**env, "LOST": "queue"}, again)
+        self.assertEqual((done.returncode, argv), (0, []), done.stderr)
+        self.assertIn("no second look", done.stdout)
 
     def test_a_tar_with_no_receipt_marks_the_publish_job_to_look_again_once(self) -> None:
         # Run 44455465520 (#45972): stage exits 3 for an out.tar with no receipt; the stage step turns that into
@@ -742,6 +765,60 @@ class Workflow(unittest.TestCase):
                     self.assertIn("reached-git", said, (done.stderr, said))
                     self.assertFalse(out.exists() and "eligible=false" in out.read_text())
 
+    def test_plan_uses_text_only_when_the_engine_rejects_json(self) -> None:
+        cases = {
+            "json": (["json"], True),
+            "text": (["json"], True),
+            "old-engine": (["json", "text"], True),
+            "invalid-output": (["json"], False),
+            "timeout": (["json"], False),
+            "engine-error": (["json"], False),
+        }
+        for mode, (attempts, eligible) in cases.items():
+            with self.subTest(mode=mode):
+                scratch = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="hot-verify-format-")))
+                scripts = scratch / "scripts/cmux-next"
+                scripts.mkdir(parents=True)
+                (scripts / "hot-verify-ci.py").symlink_to(SCRIPT)
+                (scripts / "hot-verify-receipt.py").write_text("print('receipt=false')\n")
+                (scripts / "hot-verify.py").write_text(textwrap.dedent('''\
+                    import os
+                    import sys
+                    from pathlib import Path
+
+                    mode = os.environ["PLAN_MODE"]
+                    as_json = "--json" in sys.argv
+                    with Path("attempts").open("a") as log:
+                        print("json" if as_json else "text", file=log)
+                    if mode == "timeout":
+                        sys.exit(124)
+                    if mode == "engine-error":
+                        print("hot-verify: input commit is missing", file=sys.stderr)
+                        sys.exit(2)
+                    if mode == "old-engine" and as_json:
+                        print("hot-verify.py: error: unrecognized arguments: --json", file=sys.stderr)
+                        sys.exit(2)
+                    if mode == "invalid-output":
+                        print("not a plan")
+                    elif mode == "json":
+                        print('{"layers": ["web"], "needs_build": false}')
+                    else:
+                        print("layers: web\\nneeds_build: false")
+                    '''))
+                tools = scratch / "bin"
+                tools.mkdir()
+                for name, status in (("git", 0), ("curl", 22)):
+                    executable = tools / name
+                    executable.write_text(f"#!/bin/bash\nexit {status}\n")
+                    executable.chmod(0o755)
+                done, out, _ = self.run_block("plan", "", {
+                    "PLAN_MODE": mode, "BASE_REF": "feat-cmux-next", "PR": "7", "HEAD_SHA": HEAD,
+                    "MERGED": "true", "RUNNER_TEMP": str(scratch), "PATH": f"{tools}:{os.environ['PATH']}",
+                }, "Plan", cwd=scratch)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn(f"eligible={str(eligible).lower()}\n", out.read_text())
+                self.assertEqual((scratch / "attempts").read_text().splitlines(), attempts)
+
     def test_the_rust_layer_names_only_a_tree_something_will_publish(self) -> None:
         # tree= makes the controller wait up to 50 min for the tree's completion.json. A pull request head's push
         # builds no tree (ci-min-per-pr-30) and the dispatch below is off (#53824), so a named unpublished tree was a
@@ -809,6 +886,10 @@ class Workflow(unittest.TestCase):
         self.assertIn("after 4620 s in the queue", done["reason"])
         lost = hv.look_result(json.dumps({"pr": 7, "head": HEAD, "state": "cancelled", "error": "no fleet Mac took the look within 3h0m0s"}), 7, HEAD)
         self.assertEqual(lost["url"], "")
+        self.assertEqual(lost["lost"], "queue")
+        self.assertEqual(done["lost"], "")
+        declined = hv.look_result(json.dumps({"pr": 7, "head": HEAD, "state": "failed", "error": "disk declined"}), 7, HEAD)
+        self.assertEqual(declined["lost"], "")
         for bad in ({"pr": 8, "head": HEAD, "state": "done"}, {"pr": 7, "head": OTHER, "state": "done"},
                     {"pr": 7, "head": HEAD, "state": "maybe"}, {"pr": 7, "head": HEAD, "state": "done", "artifact_url": "http://x"}):
             with self.subTest(bad=bad), self.assertRaises(hv.Refused):
@@ -1077,6 +1158,17 @@ class PullRequestRead(unittest.TestCase):
         ask = rust.split("- name: Ask for the head's tree when it is not published", 1)[1]
         self.assertLess(ask.index('if [[ "${LOOK_DISPATCH:-}" != 1 ]]'), ask.index("gh api"))
 
+
+
+class UploadedLogTest(unittest.TestCase):
+    """render links only what pr-media.py reports uploaded: a gif it could not make is no broken image (cmux#72893)."""
+
+    def test_a_gif_pr_media_did_not_upload_is_not_named(self):
+        staged = {"staged": [{"name": "hv-x-after-light.png"}, {"name": "hv-x-video.mp4"}]}
+        said = "plan image  9/hv-x-after-light.png\nuploaded 9/hv-x-after-light.png\nuploaded 9/hv-x-video.mp4\n"
+        self.assertEqual(hv.uploaded_names(staged, said), ["hv-x-after-light.png", "hv-x-video.mp4"])
+        self.assertEqual(hv.uploaded_names(staged),
+                         ["hv-x-after-light.png", "hv-x-video.mp4", "hv-x-video.gif"])
 
 if __name__ == "__main__":
     unittest.main()

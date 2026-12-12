@@ -17,15 +17,30 @@ extension HomeService {
         }
     }
 
-    /// Republishes the links when this app becomes active again.
+    /// Takes the links when no running app holds them (``ChiefAppLinks/unclaimed(home:)``), also
+    /// before Home opens: the Chief's agents keep running after the app that published the links
+    /// quit, and reach this app only through them.
+    func claimUnclaimedAppLinks() {
+        let home = chief.home
+        // task-owner: one link read and connect probe off the main actor; ends at once
+        Task.detached { [weak self] in
+            guard ChiefAppLinks.unclaimed(home: home) else { return }
+            await self?.publishAppLinks()
+        }
+    }
+
+    /// Republishes the links when this app becomes active again (once Home opened), and takes
+    /// links no running app holds on every activation.
     func observeActivation() {
         guard activationObserver == nil else { return }
         activationObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
                                                                     object: nil, queue: .main) { [weak self] _ in
             // task-owner: one hop to the main actor per activation
             Task { @MainActor [weak self] in
-                self?.clipboardHistory.appDidBecomeActive()  // the + menu's copies made in other apps
-                guard let self, self.homeOpened else { return }
+                guard let self else { return }
+                // Before Home opens only unclaimed links are taken; the clipboard read stays Home's.
+                guard self.homeOpened else { self.claimUnclaimedAppLinks(); return }
+                self.clipboardHistory.appDidBecomeActive()  // the + menu's copies made in other apps
                 self.publishAppLinks()
                 self.requests.refresh()
             }

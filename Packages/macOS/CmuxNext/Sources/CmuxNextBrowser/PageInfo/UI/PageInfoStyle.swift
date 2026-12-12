@@ -26,7 +26,14 @@ enum PageInfoStyle {
     /// How far left of the omnibar chip the bubble opens (its anchor, unchanged by the menu grid).
     static var anchorInset: CGFloat { Metrics.panelInset }
     static var cornerRadius: CGFloat { GlassMenuMaterial.cornerRadius }
-    static var buttonCornerRadius: CGFloat { MenuMetrics.highlightRadius }
+    /// A row highlight's corner: concentric with the bubble across the menu highlight inset.
+    static var rowCornerRadius: CGFloat { Metrics.cornerRadius(nestedIn: cornerRadius, inset: MenuMetrics.highlightInset) }
+    /// A small icon button's corner (close, back; `PageInfoIconButton`): concentric with the bubble across the highlight inset.
+    static var buttonCornerRadius: CGFloat {
+        min(Metrics.buttonCornerRadius(nestedIn: cornerRadius, inset: MenuMetrics.highlightInset), iconButtonSide / 2)
+    }
+    /// The side of a square icon button: a row less two points each side.
+    static var iconButtonSide: CGFloat { rowHeight - 4 }
     static var spacing: CGFloat { MenuMetrics.iconGap }
     /// A switch that fits a 28 row at every density (the agent pane's small switch).
     static var toggleSize: CGSize { CGSize(width: 32, height: 18) }

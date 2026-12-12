@@ -29,8 +29,13 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
         var awaitingHandoff: [String: Bool] = [:]
         /// sessionId -> the folder the daemon reported for it (bounded; ``observeFolder(_:replyTo:)``).
         var folders: [String: String] = [:]
+        /// sessionId -> its folder's canonical form, read off the main thread with the folder
+        /// (``canonicalFolder(of:)``); an entry stands for the folder in ``folders`` named with it.
+        var canonicalFolders: [String: (folder: String, canonical: String)] = [:]
         /// sessionId -> the agent acpmux reports it runs (bounded; ``observeFolder(_:replyTo:)``).
         var harnesses: [String: String] = [:]
+        /// sessionId -> its `session-recap` option value (`default`, `on` or `off`; bounded; ``observeRecap(_:)``).
+        var recaps: [String: String] = [:]
         /// Told each harness the daemon reports for a session (``onHarness(_:)``).
         var harnessObserver: (@Sendable (_ session: String, _ harness: String) -> Void)?
     }
@@ -59,6 +64,34 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
     /// The folder (cwd) the daemon reported for `session`, from ``observeFolder(_:replyTo:)``.
     public func folder(of session: String) -> String? { state.withLock { $0.folders[session] } }
 
+    /// ``folder(of:)`` in canonical form (``AcpmuxPathPolicy/canonical(_:)``), read with the folder on the
+    /// socket's inbound lane (``observeFolder(_:replyTo:)``); nil when the folder does not exist. Never
+    /// touches the disk: the main actor asks for it for every reply link and file open, and its realpath
+    /// there waited up to 10.9 s (https://github.com/manaflow-ai/cmux/issues/79960).
+    public func canonicalFolder(of session: String) -> String? {
+        state.withLock { state in
+            guard let folder = state.folders[session], let known = state.canonicalFolders[session], known.folder == folder else { return nil }
+            return known.canonical
+        }
+    }
+
+    /// Records `cwd` as `session`'s folder with its canonical form, read here: off the main thread
+    /// (the socket's inbound lane), before the lock is taken.
+    func setFolder(_ cwd: String, of session: String) {
+        let canonical = AcpmuxPathPolicy.canonical(cwd)
+        state.withLock { state in
+            if state.folders.count >= 1024, state.folders[session] == nil {
+                state.folders.removeAll()
+                state.canonicalFolders.removeAll()
+            }
+            state.folders[session] = cwd
+            state.canonicalFolders[session] = canonical.map { (cwd, $0) }
+        }
+    }
+
+    /// Every folder (cwd) the daemon reported for sessions belonging to this pane.
+    public func allFolders() -> [String] { state.withLock { Array($0.folders.values) } }
+
     /// The agent acpmux reports `session` runs (its summary's `harness`, else its `family`), from
     /// ``observeFolder(_:replyTo:)``: what the tab records so its brand mark shows (cx-w4bbw).
     public func harness(of session: String) -> String? { state.withLock { $0.harnesses[session] } }
@@ -72,6 +105,40 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
     /// (`result.session.{sessionId, cwd}`) and `session/new` (`result.sessionId`,
     /// `result._meta.acpmux.cwd`). Read only from those fixed places, never from content.
     static let folderReplies: Set<String> = ["_acpmux/attach", "session/new"]
+
+    /// The `session-recap` option value (`default`, `on` or `off`) the daemon last reported for
+    /// `session`, from ``observeRecap(_:)``; nil when its agent has no session recap.
+    public func recap(of session: String) -> String? { state.withLock { $0.recaps[session] } }
+
+    /// acpmux's per-chat session recap option (claude_stdio `RECAP_OPTION`).
+    public static let recapOption = "session-recap"
+
+    /// A daemon frame that lists a session's config options (a `config_option_update` notification,
+    /// or a reply carrying `configOptions` with its session): records its `session-recap` value.
+    private func observeRecap(_ object: [String: Any]) {
+        var session: String?
+        var options: [Any]?
+        if let params = object["params"] as? [String: Any], let update = params["update"] as? [String: Any],
+           update["sessionUpdate"] as? String == "config_option_update" {
+            session = params["sessionId"] as? String
+            options = update["configOptions"] as? [Any]
+        } else if let result = object["result"] as? [String: Any] {
+            let holder = (result["session"] as? [String: Any]) ?? result
+            session = (holder["sessionId"] as? String) ?? (result["sessionId"] as? String)
+            options = (holder["configOptions"] as? [Any]) ?? (result["configOptions"] as? [Any])
+        }
+        guard let session, let options else { return }
+        setRecap(options.lazy.compactMap { $0 as? [String: Any] }.first { $0["id"] as? String == Self.recapOption }
+            .flatMap { $0["currentValue"] as? String }, of: session)
+    }
+
+    /// Records `value` as `session`'s `session-recap` option (a frame's, or a pick shown before acpmux confirms it).
+    public func setRecap(_ value: String?, of session: String) {
+        state.withLock { state in
+            if state.recaps.count >= 1024, state.recaps[session] == nil { state.recaps.removeAll() }
+            state.recaps[session] = value
+        }
+    }
 
     /// A daemon reply to `method`: the session folder it reports (an absolute path) and the agent
     /// the session runs.
@@ -90,10 +157,7 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
             observer?(id, harness)
         }
         guard let cwd = session?["cwd"] as? String, cwd.hasPrefix("/") else { return }
-        state.withLock { state in
-            if state.folders.count >= 1024, state.folders[id] == nil { state.folders.removeAll() }
-            state.folders[id] = cwd
-        }
+        setFolder(cwd, of: id)
     }
 
     /// A chat on another machine: that machine's daemon attached the session its store records for
@@ -134,17 +198,12 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
         }
     }
 
-    /// Whether the source of a fork or handoff frame (``AcpmuxPaneMethods/sourceScoped``) is in
-    /// the pane's scope: a session of the pane, or a handoff from one (or one a click let the pane
-    /// take). A handoff the pane never saw a record of is outside it.
-    func holdsSource(_ params: [String: Any]) -> Bool {
+    /// The pane's scope as the `check_frame` op reads it (cmux-agent-pane-policy `check_frame_op`):
+    /// its sessions, the handoffs' sources and the handoffs a click let it take.
+    var checkScope: [String: Any] {
         state.withLock { state in
-            if let handoff = params["handoffId"] as? String {
-                return state.ownedHandoffs.contains(handoff)
-                    || state.handoffSources[handoff].map(state.sessions.contains) == true
-            }
-            guard let session = params["sessionId"] as? String else { return false }
-            return state.sessions.contains(session)
+            ["sessions": Array(state.sessions), "handoff_sources": state.handoffSources,
+             "owned_handoffs": Array(state.ownedHandoffs)]
         }
     }
 
@@ -162,6 +221,7 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
 
     /// The same for a parsed daemon frame (its id already the page's).
     public func observe(_ object: [String: Any]) {
+        observeRecap(object)
         guard object["method"] == nil, let id = object["id"].flatMap(AcpmuxPaneMethods.rawID),
               state.withLock({ !$0.awaiting.isEmpty || !$0.awaitingHandoff.isEmpty }) else { return }
         guard let result = object["result"] as? [String: Any] else {

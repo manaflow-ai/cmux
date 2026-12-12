@@ -375,13 +375,15 @@ def pin_chat(app: bm.App, workspace: str) -> bool:
     return True
 
 
-def remote_rows(app_socket: str, want: set[str], seconds: float = 90) -> list[tuple[str, str]]:
+def remote_rows(app_socket: str, want: set[str], seconds: float = 90, *,
+                peer_name: str | None = None) -> list[tuple[str, str]]:
     """(mirrored id, the peer's own id) for each of the peer's chats `want` the app's daemon
     lists, once it lists them all (or `seconds` pass: the report counts what opened)."""
+    peer_name = peer_name or PEER
     deadline, pairs = time.monotonic() + seconds, []
     while time.monotonic() < deadline:
         try:
-            rows = (rpc(app_socket, "_acpmux/sessions", {"peer": PEER, "limit": 1000}) or {}).get("sessions") or []
+            rows = (rpc(app_socket, "_acpmux/sessions", {"peer": peer_name, "limit": 1000}) or {}).get("sessions") or []
         except (OSError, RuntimeError) as error:
             print(f"   _acpmux/sessions: {error}", file=sys.stderr)
             rows = []
@@ -389,7 +391,7 @@ def remote_rows(app_socket: str, want: set[str], seconds: float = 90) -> list[tu
         for row in rows:
             mirrored = row.get("sessionId")
             own = next((value for value in (mirrored, str(row.get("qualifiedSessionId") or "").split("/")[-1]) if value in want), None)
-            if row.get("peer") == PEER and mirrored and own:
+            if row.get("peer") == peer_name and mirrored and own:
                 pairs.append((mirrored, own))
         if len(pairs) >= len(want):
             break

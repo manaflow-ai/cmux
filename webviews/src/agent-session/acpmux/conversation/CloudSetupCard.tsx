@@ -99,7 +99,13 @@ export function CloudSetupCard({
           </Button>
         )}
         {!pending && onRunHere && (
-          <Button bare type="button" className="acpmux-cloud-ask__button" data-action="run-here" onClick={onRunHere}>
+          <Button
+            bare
+            type="button"
+            className="acpmux-cloud-ask__button"
+            data-action="run-here"
+            onClick={() => onRunHere()}
+          >
             {runHereLabel}
           </Button>
         )}

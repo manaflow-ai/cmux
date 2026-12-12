@@ -1,0 +1,134 @@
+{
+  "title": "Chief pane: a video an agent sends from this Mac shows its first frame and length and plays on a click",
+  "settings": {
+    "appearance": {
+      "theme": "light:Soft Blue Light,dark:Soft Blue"
+    }
+  },
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2,
+      "shot": false
+    },
+    {
+      "title": "The Home fixture conversation",
+      "rpc": {
+        "method": "debug.home_native_fixture.open",
+        "params": {}
+      },
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "The Chief sends a screen recording it just made (a path on this Mac, on a line of its own)",
+      "rpc": {
+        "method": "debug.home.drive",
+        "params": {
+          "action": "stream",
+          "text": "I recorded the sidebar fix:\n\n/tmp/cmux-record/sidebar-fix.mp4\n\nThe sidebar keeps its width when a tab closes.",
+          "done": true
+        }
+      },
+      "wait": 6,
+      "shot": false
+    },
+    {
+      "title": "Light",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "light"
+        }
+      },
+      "wait": 3
+    },
+    {
+      "title": "Dark",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "dark"
+        }
+      },
+      "wait": 3
+    },
+    {
+      "title": "A narrow window",
+      "rpc": {
+        "method": "debug.window_frame",
+        "params": {
+          "frame": [
+            80,
+            80,
+            760,
+            720
+          ]
+        }
+      },
+      "wait": 3
+    },
+    {
+      "title": "A wide window again, light",
+      "rpc": {
+        "method": "debug.window_frame",
+        "params": {
+          "frame": [
+            80,
+            80,
+            1100,
+            720
+          ]
+        }
+      },
+      "wait": 1,
+      "shot": false
+    },
+    {
+      "title": "Light again",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "light"
+        }
+      },
+      "wait": 2,
+      "shot": false
+    },
+    {
+      "title": "A click on the recording plays it in its bubble (the click's own path, ChatIntents.toggleVideo)",
+      "rpc": {
+        "method": "debug.home.drive",
+        "params": {
+          "action": "video"
+        }
+      },
+      "wait": 1.5
+    },
+    {
+      "title": "Still playing",
+      "wait": 3
+    },
+    {
+      "title": "A second click pauses it",
+      "rpc": {
+        "method": "debug.home.drive",
+        "params": {
+          "action": "video"
+        }
+      },
+      "wait": 1.5
+    },
+    {
+      "title": "Back to the system appearance",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "system"
+        }
+      },
+      "wait": 1,
+      "shot": false
+    }
+  ]
+}

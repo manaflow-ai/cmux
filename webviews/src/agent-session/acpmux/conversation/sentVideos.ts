@@ -167,7 +167,7 @@ function videoPath(row: Pick<AcpmuxRow, "inlineParts" | "retryAttachments">, nam
 /// Whether a recorded file part is one of `videos`: the tile draws it, not a file chip. By its
 /// path, else by its name: the same recording attached a second time goes as a second upload of it
 /// (another path), and it is still that video, never a file chip beside its tile (Leo, 2026-11-22:
-/// "WHAT THE FUCK IS THIS SITUATION MAN WITH THESE ATTACHMENTS!?").
+/// "What is this situation man with these attachments!?").
 export function sentVideoOf(
   part: Exclude<PromptContentPart, { kind: "text" | "image" }>,
   videos: readonly SentVideo[],

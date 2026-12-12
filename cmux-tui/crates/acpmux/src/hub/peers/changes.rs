@@ -56,11 +56,11 @@ impl Hub {
         peer: &str,
         generation: u64,
         mux_id: String,
-        session: Value,
+        session: Arc<Value>,
         kind: String,
         seq: u64,
     ) -> Option<SessionChange> {
-        let summary = Self::remote_summary(peer, session);
+        let summary = Self::remote_summary(peer, Arc::unwrap_or_clone(session));
         let receipt = session_receipt(&summary)?;
         let id = receipt.qualified_id();
         let base = self.remote_sessions.read().find_mux(peer, &mux_id).map(|(_, r)| Arc::clone(r));
@@ -95,19 +95,49 @@ impl Hub {
         map: &mut RemoteRows,
         change: &mut SessionChange,
     ) -> bool {
+        self.session_change_apply_with(map, change, |peer, mux_id, created| {
+            self.peer_snapshots.listed(peer, vec![(mux_id, created)], false);
+        })
+    }
+
+    fn session_change_apply_with(
+        &self,
+        map: &mut RemoteRows,
+        change: &mut SessionChange,
+        on_listed: impl FnOnce(&str, String, Option<u64>),
+    ) -> bool {
         let Some(current) =
             self.peers.get(&change.peer).filter(|p| p.generation == change.generation)
         else {
             return false;
         };
+        // A closed row not held here that the closed rows' bound would drop at once
+        // (`peer_closed_bound.rs`): taken, it went to every watcher whole, then went again as a
+        // purge, and the peer's next change of that chat (its cold archive, its time breakdown)
+        // did both again. On a Mac linked to 124 machines that was about 600 rows and 600
+        // purges a minute, 95 KB/s to each watcher, a phone's chat list among them, for chats
+        // no list showed (2026-11-30). Not taken, not announced: the bound keeps the same rows.
+        if change.row.closed()
+            && map.find_mux(&change.peer, &change.mux_id).is_none()
+            && map.closed_past_on_arrival(
+                &change.peer,
+                change.row.updated_ms(),
+                &change.id,
+                crate::hub::peer_closed_bound::CLOSED_KEPT,
+            )
+        {
+            return false;
+        }
         let Some(receipt) = change.receipt.take() else { return false };
         current.purge_tombstones.changed(&change.mux_id);
-        let old_id = map.find_mux(&change.peer, &change.mux_id).map(|(key, _)| key.clone());
         // Under the same key the row is replaced in place by the insert below
         // (`RemoteRows::insert_shared`), so it is not taken out first.
-        let previous = match &old_id {
-            Some(key) if *key == change.id => map.get(key).cloned(),
-            Some(key) => map.take(key),
+        let previous = match map.find_mux(&change.peer, &change.mux_id) {
+            Some((key, existing)) if *key == change.id => Some(Arc::clone(existing)),
+            Some((key, _)) => {
+                let old_key = key.clone();
+                map.take(&old_key)
+            }
             None => None,
         };
         if previous.as_ref().map(Arc::as_ptr) != change.base.as_ref().map(Arc::as_ptr) {
@@ -131,7 +161,7 @@ impl Hub {
         );
         let created = change.summary.get("createdAt").and_then(Value::as_u64);
         if self.peer_snapshots.allows(change.generation) {
-            self.peer_snapshots.listed(&change.peer, vec![(change.mux_id.clone(), created)], false);
+            on_listed(&change.peer, change.mux_id.clone(), created);
         }
         current
             .remote_purge_fences
@@ -244,6 +274,7 @@ impl Hub {
             else {
                 continue;
             };
+            // The hub's own copy, only for the row it keeps (`peer_row_patch.rs`).
             if let Some(mut change) =
                 self.session_change_build(&peer, generation, mux_id, session, kind, seq)
             {
@@ -262,8 +293,18 @@ impl Hub {
             let mut map = self.remote_sessions.write();
             let holding = std::time::Instant::now();
             stages.lock_wait.record(holding - waiting);
+            let mut listed_by_peer: Vec<(String, Vec<(String, Option<u64>)>)> = Vec::new();
             for change in &mut built {
-                self.session_change_apply(&mut map, change);
+                self.session_change_apply_with(&mut map, change, |peer, mux_id, created| {
+                    if let Some((_, rows)) = listed_by_peer.iter_mut().find(|(p, _)| p == peer) {
+                        rows.push((mux_id, created));
+                    } else {
+                        listed_by_peer.push((peer.to_owned(), vec![(mux_id, created)]));
+                    }
+                });
+            }
+            for (peer, rows) in listed_by_peer {
+                self.peer_snapshots.listed(&peer, rows, false);
             }
             // The hold ends at the publish (the guard's drop), counted with it.
             drop(map);

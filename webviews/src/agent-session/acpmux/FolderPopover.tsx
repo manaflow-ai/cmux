@@ -27,7 +27,7 @@ import {
   belowCheckout,
 } from "./projectRepos";
 import { SourcePicker, type SourcePickerOptions } from "./SourcePicker";
-import { matchesSourceQuery } from "./sourcePickerModel";
+import { matchesSourceQuery, menuCloudFolders } from "./sourcePickerModel";
 
 const NO_FOLDERS: FolderChoice[] = [];
 const NO_REPOS: readonly AddedRepo[] = [];
@@ -229,7 +229,7 @@ export function FolderPopover({
   const cloudRows = useMemo(
     () =>
       new Map(
-        (cloudFolders ?? [])
+        menuCloudFolders(cloudFolders ?? [])
           .filter((folder) => matchesSourceQuery(`${folder.label} ${folder.id} ${folder.machine}`, typed))
           .map((folder) => [`\u0000cloud:${JSON.stringify([folder.peer, folder.id])}`, folder]),
       ),
@@ -254,17 +254,19 @@ export function FolderPopover({
     [keptNow, rowBlocks, current],
   );
   // Each machine's heading sits on its first folder as shown: the kept order, not the live one, so a folder arriving first for its machine while open never takes the heading off shown rows.
+  const recentCloud = useMemo(() => (typed ? NO_VALUES : recentCloudRows(cloudRows)), [cloudRows, typed]);
   const sections = useMemo(() => {
     const headings = new Map<string, string>();
     let previousPeer: string | undefined;
     for (const value of listValues) {
       const folder = cloudRows.get(value);
-      if (!folder) continue;
+      // A recent Cloud folder sits among the recents, named with its machine on its own line: no heading.
+      if (!folder || recentCloud.has(value)) continue;
       if (folder.peer !== previousPeer) headings.set(value, folder.machine);
       previousPeer = folder.peer;
     }
     return headings;
-  }, [cloudRows, listValues]);
+  }, [cloudRows, listValues, recentCloud]);
   // A heading under other rows opens with a hairline; the list's first row has the field's line over it.
   const dividerOf = (value: string) => (sections.has(value) && value !== listValues[0] ? "" : undefined);
   const suggestions = [...pinned, ...listValues];
@@ -430,7 +432,11 @@ export function FolderPopover({
           <LocationIcon location={githubRepo ? githubFolder(githubRepo.fullName) : cloudFolder?.id} />
           <span className="acpmux-menu-text acpmux-location-name">
             <span className="acpmux-menu-label">{githubRepo?.fullName ?? cloudFolder?.label}</span>
-            {cloudFolder && <span className="acpmux-menu-description">{cloudFolder.id}</span>}
+            {cloudFolder && (
+              <span className="acpmux-menu-description">
+                {recentCloud.has(value) ? cloudFolder.machine : cloudFolder.id}
+              </span>
+            )}
           </span>
           {githubRepo?.private && (
             <span className="acpmux-location-lock">
@@ -724,14 +730,24 @@ function orderedRows({
   typedPath,
 }: {
   cloud: boolean;
-  cloudRows: ReadonlyMap<string, unknown>;
+  cloudRows: ReadonlyMap<string, { at?: number | undefined }>;
   githubRows: ReadonlyMap<string, AddedRepo>;
   shown: ReadonlyMap<string, { group: { key: string; members: readonly FolderChoice[] } }>;
   typed: string;
   typedPath: string | undefined;
 }): RowBlock[] {
-  const repos: { repo: AddedRepo; block: RowBlock }[] = [];
+  const repos: { repo: { at: number }; block: RowBlock }[] = [];
   githubRows.forEach((repo, value) => repos.push({ repo, block: { key: value, rows: [value], ids: [value] } }));
+  // With nothing typed, the Cloud folders chats worked in last join the recents by when (recentCloudRows); the rest
+  // stay under their machines after the one list.
+  const recentCloud = typed ? NO_VALUES : recentCloudRows(cloudRows);
+  if (!typed) {
+    recentCloud.forEach((value) => {
+      const at = cloudRows.get(value)?.at;
+      if (at !== undefined) repos.push({ repo: { at }, block: { key: value, rows: [value], ids: [value] } });
+    });
+    repos.sort((a, b) => b.repo.at - a.repo.at);
+  }
   const blocks: { block: RowBlock; at: number | undefined }[] = [];
   let previous: string | undefined;
   shown.forEach((place, value) => {
@@ -747,9 +763,25 @@ function orderedRows({
   });
   const path = typedPath ? [{ key: typedPath, rows: [typedPath], ids: [typedPath] }] : [];
   // Cloud: the machines' own folders under their headings, after the one list.
-  const machines = cloud ? [...cloudRows.keys()].map((value) => ({ key: value, rows: [value], ids: [value] })) : [];
+  const machines = cloud
+    ? [...cloudRows.keys()]
+        .filter((value) => !recentCloud.has(value))
+        .map((value) => ({ key: value, rows: [value], ids: [value] }))
+    : [];
   if (typed) return [...blocks.map(({ block }) => block), ...path, ...repos.map(({ block }) => block), ...machines];
   return [...mergeByRecentUse(blocks, repos), ...path, ...machines];
+}
+
+/// How many Cloud folders join the recent list: the ones chats worked in last. With many Cloud chats the rest stay
+/// under their machines, so This Mac's projects are never pushed out of view.
+const RECENT_CLOUD_FOLDERS = 5;
+const NO_VALUES: ReadonlySet<string> = new Set();
+
+/// The Cloud folder rows that list among the recents (newest `RECENT_CLOUD_FOLDERS` with a known time).
+function recentCloudRows(cloudRows: ReadonlyMap<string, { at?: number | undefined }>): ReadonlySet<string> {
+  const timed = [...cloudRows].filter(([, folder]) => folder.at !== undefined);
+  timed.sort(([, a], [, b]) => b.at! - a.at!);
+  return new Set(timed.slice(0, RECENT_CLOUD_FOLDERS).map(([value]) => value));
 }
 
 /// A row's icon for `location` (isGitHubLocation), marked with the one drawn (`data-icon`).

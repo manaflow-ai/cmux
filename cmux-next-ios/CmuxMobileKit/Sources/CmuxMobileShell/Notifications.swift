@@ -1,13 +1,12 @@
 #if os(iOS)
-import CmuxDeviceHub
 import CmuxMobileAgentChat
 import CmuxMobileChief
-import CmuxMobileDesign
 import CmuxMobileLive
 import CmuxMobileModel
 import CmuxMobileNotifications
 import CmuxMobileScreenSharing
 import CmuxMobileSettings
+import CmuxSurfaceLatency
 import Foundation
 import OSLog
 import Observation
@@ -56,6 +55,8 @@ public struct NotificationRoute: Equatable, Sendable {
     /// Reads `userInfo["cmuxMobile"]`; nil for anything else.
     init?(userInfo: [AnyHashable: Any]) {
         if let cloud = CloudChatAttention(userInfo: userInfo) {
+            // No Cloud on the iPhone for now (CloudGate): a Cloud push routes nowhere.
+            guard CloudGate.enabled else { return nil }
             self.init(kind: "cloud", cloud: cloud)
             return
         }
@@ -85,8 +86,14 @@ public final class NotificationRouter {
     /// Settings → Require Face ID has the app locked (AppLock): replies that
     /// wait until it is unlocked.
     public internal(set) var appLocked = false {
-        didSet { if !appLocked { PushReplies.shared.appStateChanged() } }
+        didSet {
+            if !appLocked { PushReplies.shared.appStateChanged() }
+            // The terminals give the Mac its size back while the lock covers the app.
+            if appLocked != oldValue { NotificationCenter.default.post(name: Self.appLockChanged, object: nil) }
+        }
     }
+    /// Posted when `appLocked` changes.
+    static let appLockChanged = Notification.Name("dev.cmux.mobile.appLockChanged")
     /// Set by the shell: whether this route's screen is what the user is looking at.
     @ObservationIgnored var isShowing: (NotificationRoute) -> Bool = { _ in false }
 
@@ -142,9 +149,6 @@ public final class NotificationRouter {
     /// The route was opened (or settled for the Feed).
     func opened() {
         set(nil)
-        #if DEBUG
-        OpenMarks.shared?.note("route_opened")
-        #endif
     }
 
     /// The person went to another screen while a route waited: it is dropped.
@@ -198,8 +202,6 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
     private var apnsObserver: APNsActivationObserver?
 
     public func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        LaunchMarks.shared.mark("did_finish_launching")
-        defer { LaunchMarks.shared.mark("did_finish_launching_done") }
         UNUserNotificationCenter.current().delegate = self
         // The App Group resolves once, off the main thread (its lookup is a synchronous XPC).
         PushAppGroup.prime()
@@ -287,12 +289,11 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
     /// NotificationDelegateThreadTests fails if the handler leaves the main thread.
     public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                                    withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
-        #if DEBUG
-        // The probe's trigger (OpenMarks, LaunchTTIOpenPathsUITests): the tap reached the app.
+        // The `push_open` latency surface (OBSERVABILITY.md): the system stamps `date` when it delivers
+        // a notification, and a tap on the notification itself opens the app.
         if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-            Task { @MainActor in OpenMarks.shared?.begin("notification_tap") }
+            SurfaceLatencyReporter.shared.recordPushOpen(deliveredAt: response.notification.date)
         }
-        #endif
         // Only Sendable values cross to the main actor.
         let content = response.notification.request.content
         let userInfo = content.userInfo
@@ -301,7 +302,7 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
         if let cloud = CloudChatAttention(userInfo: userInfo) {
             let opens = response.actionIdentifier == UNNotificationDefaultActionIdentifier
             Task { @MainActor in
-                if opens { NotificationRouter.shared.set(NotificationRoute(kind: "cloud", cloud: cloud)) }
+                if opens, CloudGate.enabled { NotificationRouter.shared.set(NotificationRoute(kind: "cloud", cloud: cloud)) }
                 completionHandler()
             }
             return
@@ -347,7 +348,6 @@ final class LiveDeviceDirectory: SettingsDeviceDirectory {
     }
 
     var relayAvailable: Bool? { live?.relayAvailable }
-    var terminalSizingPeers: TerminalSizingPeers? { live?.terminalSizingPeers }
 
     struct NotSignedIn: Error {}
 
@@ -355,14 +355,17 @@ final class LiveDeviceDirectory: SettingsDeviceDirectory {
 
     /// The service's devices, a phone's link and presence ids folded into one row.
     func devices() async throws -> [SettingsDevice] {
-        guard let live else { throw NotSignedIn() }
+        guard let live else { return [] }
         let all = try await live.myDevices()
         let own = live.ownDeviceIDs
         var out: [SettingsDevice] = []
         for device in all where device.kind == "mac" {
-            out.append(SettingsDevice(ids: [device.deviceId], kind: .mac, name: device.name, online: device.online ?? false,
-                                      lastSeenAt: device.lastSeenDate, addedAt: device.createdDate, isThisDevice: false, receivesNotifications: false,
-                                      machineID: device.machineId, teamID: device.teamId, deviceKind: device.modelKind))
+            // An online Mac that said it sleeps is asleep (``MacPresenceReading``), as on every other surface.
+            let reading = device.reading
+            out.append(SettingsDevice(ids: [device.deviceId], kind: .mac, name: device.name, online: reading.isOnline,
+                                      lastSeenAt: device.lastSeenOrOfflineDate, addedAt: device.createdDate,
+                                      isThisDevice: false, receivesNotifications: false,
+                                      machineID: device.machineId, teamID: device.teamId, offlineReason: reading.offlineReason))
         }
         let phones = all.filter { $0.kind == "phone" }
         let presence = phones.filter { $0.name.hasSuffix(Self.presenceSuffix) }
@@ -375,8 +378,7 @@ final class LiveDeviceDirectory: SettingsDeviceDirectory {
             let sameName = phones.filter { $0.name == phone.name && $0.teamId == phone.teamId }.count
             let ids = [phone.deviceId] + (partners.count == 1 && (mine || sameName == 1) ? [partners[0].deviceId] : [])
             out.append(SettingsDevice(ids: ids, kind: .phone, name: phone.name, online: nil, lastSeenAt: phone.lastSeenDate,
-                                      addedAt: phone.createdDate, isThisDevice: mine, receivesNotifications: phone.push ?? false,
-                                      deviceKind: phone.modelKind))
+                                      addedAt: phone.createdDate, isThisDevice: mine, receivesNotifications: phone.push ?? false))
         }
         // The id last: Macs that share a name keep one order across loads.
         return out.sorted { ($0.kind == .mac ? 0 : 1, $0.isThisDevice ? 0 : 1, $0.name, $0.id) < ($1.kind == .mac ? 0 : 1, $1.isThisDevice ? 0 : 1, $1.name, $1.id) }
@@ -420,7 +422,7 @@ final class MockDeviceDirectory: SettingsDeviceDirectory {
         store.teams.flatMap(\.macs).reduce(into: [SettingsDevice]()) { out, mac in
             guard !out.contains(where: { $0.id == mac.id }) else { return }
             out.append(SettingsDevice(ids: [mac.id], kind: .mac, name: mac.name, online: mac.isOnline, lastSeenAt: mac.lastSeenAt,
-                                      isThisDevice: false, receivesNotifications: false))
+                                      isThisDevice: false, receivesNotifications: false, offlineReason: mac.offlineReason))
         }
     }
 
@@ -431,15 +433,5 @@ final class MockDeviceDirectory: SettingsDeviceDirectory {
     func deleteAccountData() async throws {}
 
     func removeThisPhoneFromMacs() async {}
-
-    /// The mock account's Macs as Screen Sharing lists them: each once, sharing its screen,
-    /// online as Devices shows it.
-    static func hubDevices(_ macs: [MacDevice]) -> [HubDevice] {
-        macs.reduce(into: [HubDevice]()) { out, mac in
-            guard !out.contains(where: { $0.id == mac.id }) else { return }
-            out.append(HubDevice(id: mac.id, name: mac.name, platform: .macos, lastSeenAt: mac.lastSeenAt,
-                                 macScreenShared: true, online: mac.isOnline))
-        }
-    }
 }
 #endif

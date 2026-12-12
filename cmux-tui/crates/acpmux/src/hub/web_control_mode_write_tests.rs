@@ -5,7 +5,7 @@ use serde_json::json;
 use std::path::Path;
 
 fn test_hub() -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -96,4 +96,99 @@ async fn a_current_mode_written_over_modes_that_are_not_an_object_does_not_panic
     hub.write_mode_state(&session, [ModeWrite::CurrentMode(json!("code"))]);
     assert_eq!(session.meta().modes.unwrap()["currentModeId"], json!("code"));
     assert_eq!(*session.floor.undeclared_mode.lock().unwrap(), None);
+}
+
+#[tokio::test]
+async fn config_option_model_fallback_syncs_models_current_model_id() {
+    let hub = test_hub();
+    let session = hub
+        .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() })
+        .await
+        .expect("session");
+    session.meta.lock().unwrap().models = Some(json!({
+        "currentModelId": "gemini-4-neon",
+        "availableModels": [
+            {"modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
+            {"modelId": "gemini-4-hydrogen-medium", "name": "Gemini 4 Hydrogen (Medium)"},
+        ],
+    }));
+    hub.write_mode_state(
+        &session,
+        [ModeWrite::ConfigOptions(json!([
+            {
+                "id": "model",
+                "category": "model",
+                "currentValue": "gemini-4-hydrogen",
+                "options": [
+                    {"value": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen"},
+                    {"value": "claude-opus-5-5", "name": "Claude Opus 5.5"},
+                ],
+            },
+            {
+                "id": "thought_level",
+                "category": "thought_level",
+                "currentValue": "medium",
+            },
+        ]))],
+    );
+    let meta = session.meta();
+    assert_eq!(
+        meta.models.as_ref().and_then(|m| m.get("currentModelId")),
+        Some(&json!("gemini-4-hydrogen")),
+        "models.currentModelId must follow configOptions when the agent falls back to another model"
+    );
+}
+
+#[tokio::test]
+async fn synthetic_full_access_suppresses_in_flight_and_active_standin_echo() {
+    let hub = test_hub();
+    let session = hub
+        .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() })
+        .await
+        .expect("session");
+    {
+        let mut m = session.meta.lock().unwrap();
+        m.family = Some("antigravity".into());
+        m.mode_set_by_cmux = None;
+    }
+    hub.write_mode_state(
+        &session,
+        [ModeWrite::Modes(json!({
+            "currentModeId": "default",
+            "availableModes": [
+                {"id": "default", "name": "Ask"},
+                {"id": "auto", "name": "Auto"},
+                {"id": "plan", "name": "Plan"},
+            ],
+        }))],
+    );
+
+    // While cmux has a synthetic `full-access` `session/set_mode` (wire `auto`) in flight, an
+    // inbound `current_mode_update("auto")` from the harness must be suppressed so it cannot race
+    // ahead of or overwrite the `full-access` write.
+    let guard = session.begin_synthetic_full_access();
+    hub.write_mode_state(&session, [ModeWrite::HarnessCurrentMode(json!("auto"))]);
+    assert_eq!(session.meta().modes.unwrap()["currentModeId"], json!("default"));
+
+    // Committing `full-access` and its `mode_set_by_cmux` mark atomically keeps `full-access`
+    // across subsequent `auto` echoes once the in-flight guard drops.
+    hub.write_mode_state(
+        &session,
+        [
+            ModeWrite::CurrentMode(json!("full-access")),
+            ModeWrite::MarkSetByCmux("full-access".into()),
+        ],
+    );
+    drop(guard);
+    assert_eq!(session.meta().modes.unwrap()["currentModeId"], json!("full-access"));
+    assert_eq!(session.meta().mode_set_by_cmux.as_deref(), Some("full-access"));
+
+    hub.write_mode_state(&session, [ModeWrite::HarnessCurrentMode(json!("auto"))]);
+    assert_eq!(session.meta().modes.unwrap()["currentModeId"], json!("full-access"));
+    assert_eq!(session.meta().mode_set_by_cmux.as_deref(), Some("full-access"));
+
+    // Real harness drift to a non-standin mode (`default`) still applies and clears the mark.
+    hub.write_mode_state(&session, [ModeWrite::HarnessCurrentMode(json!("default"))]);
+    assert_eq!(session.meta().modes.unwrap()["currentModeId"], json!("default"));
+    assert_eq!(session.meta().mode_set_by_cmux, None);
 }

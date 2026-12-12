@@ -4,6 +4,20 @@ use super::*;
 const CLAUDE_TLS_UNVERIFIED: &str = "API Error: Unable to connect to API: SSL certificate verification failed (UNABLE_TO_VERIFY_LEAF_SIGNATURE). The certificates the server sent don't lead to a trusted authority. If the server leaves out an intermediate certificate, which browsers fetch by themselves, whoever runs it must have it send its full chain. If it is a TLS-inspecting corporate proxy or a gateway signed by a private CA, set NODE_EXTRA_CA_CERTS to that CA bundle, or add it to the system certificate store · see https://code.claude.com/docs/en/network-config";
 
 #[test]
+fn a_resume_id_in_use_is_retried_never_final() {
+    for m in [
+        "API Error: 409 resume id in use",
+        "API Error: 409 resume id in use (model sent to the API: claude-sonnet-5-5)",
+    ] {
+        assert!(is_resume_id_in_use(m), "{m}");
+        assert_eq!(transient_cause(m), Some("transport"), "{m}");
+        assert_eq!(resume_cause(m, m), Some("transport"), "{m}");
+    }
+    assert!(!is_resume_id_in_use("API Error: 409 conflict"));
+    assert_eq!(transient_cause("API Error: 409 conflict"), None);
+}
+
+#[test]
 fn a_refused_connection_is_told_from_other_dropped_connections() {
     for m in [
         "API Error: Connection refused (ECONNREFUSED)",
@@ -290,4 +304,89 @@ fn a_pool_exhausted_429_is_capacity_not_a_rate_limit() {
     assert_eq!(resume_cause(m, m), Some("capacity"));
     let own = "API Error: Request rejected (429) \u{b7} This request would exceed your account's rate limit";
     assert_eq!(resume_cause(own, own), Some("rate_limit"));
+}
+
+#[test]
+fn a_route_account_needing_reauth_is_waited_out_as_transport_not_capacity_or_sign_in() {
+    // scw-1 2026-12-01: every "paused: capacity" chat was this 503 (detector `route_account_signed_out`).
+    let e = "unexpected status 503 Service Unavailable: refresh selected account: token refresh previously failed (401): refresh_token_invalidated: Your session has ended. Please log in again.: reauth required; recorded at 2026-10-29T02:06:19Z, url: http://100.89.225.106:31415/v1/responses";
+    assert!(is_route_account_signed_out(e));
+    assert_eq!(resume_cause(e, e), Some("transport"));
+    assert_eq!(transient_cause(e), Some("transport"));
+    // Not a 5xx: the chat's own sign-in, which this detector leaves to `auth_kind`.
+    assert!(!is_route_account_signed_out("401 Unauthorized: reauth required"));
+    // A plain pool 503 is still capacity.
+    let pool = "API Error: 503 no non-exhausted claude accounts available (retry after 60s)";
+    assert!(!is_route_account_signed_out(pool));
+    assert_eq!(resume_cause(pool, pool), Some("capacity"));
+}
+
+#[test]
+fn antigravity_network_and_transient_entity_not_found_errors_are_continued() {
+    let net = "There was a network issue connecting to the server, please try again.";
+    assert!(is_transport_error(net));
+    assert_eq!(transient_cause(net), Some("transport"));
+    assert_eq!(resume_cause(net, net), Some("transport"));
+
+    let entity_404 = "NOT_FOUND (code 404): Requested entity was not found.";
+    assert!(is_transient_not_found(entity_404));
+    assert!(!is_refused_request(entity_404));
+    assert_eq!(transient_cause(entity_404), Some("transport"));
+    assert_eq!(resume_cause(entity_404, entity_404), Some("transport"));
+
+    // Ordinary 404s and model-not-found errors remain non-retryable refused/model errors.
+    for m in [
+        "HTTP 404 Not Found",
+        "API Error: 404 not_found_error",
+        "NOT_FOUND (code 404): model not found",
+        "agent executor error: generating and executing: unknown model key MODEL_PLACEHOLDER_M532: model not found",
+        "failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found",
+    ] {
+        assert!(!is_transient_not_found(m), "{m}");
+        assert_eq!(resume_cause(m, m), None, "{m}");
+    }
+    assert!(model_not_available(
+        "agent executor error: generating and executing: unknown model key MODEL_PLACEHOLDER_M532: model not found"
+    ));
+    assert!(model_not_available(
+        "failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found"
+    ));
+}
+
+/// The three failed first replies seen on moved Cloud chats, each a code of its own.
+#[test]
+fn failure_cause_names_the_moved_chats_first_replies() {
+    use super::failure_cause;
+    assert_eq!(
+        failure_cause(
+            "Claude is not signed in here. This Cloud machine's Claude has no model route"
+        ),
+        "cloud.not_signed_in"
+    );
+    assert_eq!(
+        failure_cause("remote chain refused: the sandbox canary shows no sandbox"),
+        "cloud.sandbox_refused"
+    );
+    assert_eq!(
+        failure_cause("API Error: 400 No cmux inference gateway is online for this team"),
+        "gateway.offline"
+    );
+    assert_eq!(failure_cause("API Error: 529 overloaded_error"), "capacity");
+    assert_eq!(failure_cause("You've hit your limit · resets 3pm"), "rate_limit");
+    assert_eq!(failure_cause("something else"), "unknown");
+}
+
+#[test]
+fn cloud_v2_timeouts_and_outages_are_transport_errors() {
+    for m in [
+        "Cloud did not answer within 20 s (the chat's log). Try again.",
+        "Cloud did not answer within 20 s (the chat's thread). Try again.",
+        "Cloud is not available right now",
+        "Cloud is not reachable at http://127.0.0.1:4791",
+        "This chat's machine did not answer. Try again in a moment.",
+    ] {
+        assert!(is_transport_error(m), "{m}");
+        assert_eq!(transient_cause(m), Some("transport"), "{m}");
+        assert_eq!(resume_cause(m, m), Some("transport"), "{m}");
+    }
 }

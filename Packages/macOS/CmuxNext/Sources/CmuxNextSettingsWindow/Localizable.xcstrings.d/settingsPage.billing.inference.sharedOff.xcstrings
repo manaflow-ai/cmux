@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.billing.inference.sharedOff" : {
+      "comment" : "Billing: the Zero data retention switch is on (the default).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عدم الاحتفاظ بالبيانات مفعّل. لا يحتفظ مزوّدو النماذج بطلباتك أو مخرجاتها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Model providers do not keep your prompts or outputs."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Model providers do not keep your prompts or outputs."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Null-Datenspeicherung ist an. Modellanbieter speichern deine Prompts und Ausgaben nicht."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zero data retention is on. Model providers do not keep your prompts or outputs."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La retención cero de datos está activada. Los proveedores de modelos no conservan tus prompts ni sus respuestas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La zéro rétention des données est activée. Les fournisseurs de modèles ne conservent ni vos prompts ni les réponses."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Model providers do not keep your prompts or outputs."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "データ保持なしはオンです。モデルの提供元はプロンプトや出力を保存しません。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Model providers do not keep your prompts or outputs."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "데이터 무보존이 켜져 있습니다. 모델 제공업체는 프롬프트나 출력을 보관하지 않습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Model providers do not keep your prompts or outputs."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Model providers do not keep your prompts or outputs."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Model providers do not keep your prompts or outputs."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Model providers do not keep your prompts or outputs."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Model providers do not keep your prompts or outputs."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Model providers do not keep your prompts or outputs."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Model providers do not keep your prompts or outputs."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Model providers do not keep your prompts or outputs."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "零数据保留已开启。模型提供方不会保留你的提示或输出。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "零資料保留已開啟。模型供應商不會保留你的提示或輸出。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

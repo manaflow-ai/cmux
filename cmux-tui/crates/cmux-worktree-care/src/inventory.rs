@@ -209,10 +209,49 @@ fn linked_git_dir(folder: &Path) -> Option<PathBuf> {
     Some(if named.is_absolute() { named } else { folder.join(named) })
 }
 
+/// The common git folder of a checkout whose `.git` is a folder or a linked worktree's `.git`
+/// file, read from the files git itself reads (`.git`, a `gitdir:` line, the git folder's
+/// `commondir`): no process. `None` when the layout is anything else (a bare repository, a
+/// `.git` that is neither), which [`common_dir`] hands to git. A fork of the daemon takes every
+/// allocator lock in it, so one run of git per candidate folder of a scan stalled every thread
+/// that allocated meanwhile.
+pub(crate) fn common_dir_from_files(folder: &Path) -> Option<PathBuf> {
+    use std::io::Read as _;
+    let dot_git = folder.join(".git");
+    let meta = std::fs::symlink_metadata(&dot_git).ok()?;
+    let git_dir = if meta.is_dir() {
+        dot_git
+    } else if meta.is_file() {
+        linked_git_dir(folder)?
+    } else {
+        return None;
+    };
+    let git_dir = std::fs::canonicalize(git_dir).ok()?;
+    // A linked worktree's git folder names the common one (relative to itself); the main one has
+    // no such file.
+    let mut text = String::new();
+    match std::fs::File::open(git_dir.join("commondir")) {
+        Ok(file) => {
+            file.take(4096).read_to_string(&mut text).ok()?;
+            let named = PathBuf::from(text.lines().next()?.trim());
+            let common = if named.is_absolute() { named } else { git_dir.join(named) };
+            std::fs::canonicalize(common).ok()
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // The common folder holds the object store; anything else is not one to guess at.
+            git_dir.join("objects").is_dir().then_some(git_dir)
+        }
+        Err(_) => None,
+    }
+}
+
 /// The common git folder of the repository `folder` is in.
 pub(crate) fn common_dir(folder: &Path) -> Option<PathBuf> {
     if !folder.is_dir() {
         return None;
+    }
+    if let Some(common) = common_dir_from_files(folder) {
+        return Some(common);
     }
     let out =
         git::try_line(folder, &[], &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
@@ -276,17 +315,125 @@ pub fn scan_guarded(
     })
 }
 
-/// One worktree of `repo` read again now, for a decision about to act.
-pub fn rescan(repo: &Repo, path: &Path) -> Result<Worktree, String> {
-    let anchor = repo.main_root.clone().unwrap_or_else(|| repo.common_dir.clone());
-    let listing = git::read(&anchor, &repo.overrides, &["worktree", "list", "--porcelain", "-z"])?;
-    let entry = parse_worktree_list(&listing)
+/// [`scan_guarded`] for only the linked worktrees `paths` names, all of
+/// `common_dir`: each read from its own files ([`entry_of`]), the rest of
+/// the repository's worktrees neither listed nor read, so cleaning up one
+/// folder costs the same with 10 linked worktrees or 1,300. Paths whose
+/// files say anything unusual come from one listing; a path that is no
+/// linked worktree is left out.
+pub fn scan_paths(
+    common_dir: &Path,
+    bases: &[String],
+    finished: Arc<FinishedMemo>,
+    guarded: &Guarded,
+    paths: &[PathBuf],
+) -> Result<Repo, String> {
+    let main_root = cmux_git::main_root(common_dir).map(Path::to_path_buf);
+    let anchor = main_root.clone().unwrap_or_else(|| common_dir.to_path_buf());
+    let overrides = cmux_git::filter_overrides(&anchor).map_err(|f| f.reason())?;
+    let mut bases = bases.to_vec();
+    if let Ok(out) = git::read(&anchor, &overrides, &["config", "--get-all", "worktreeCare.base"]) {
+        bases.extend(String::from_utf8_lossy(&out).lines().map(str::to_string));
+    }
+    let mut entries = Vec::new();
+    let mut unusual = Vec::new();
+    for path in paths.iter().filter(|path| !guarded(path)) {
+        match entry_of(common_dir, &overrides, path) {
+            Some(entry) => entries.push(entry),
+            None => unusual.push(path),
+        }
+    }
+    if !unusual.is_empty() {
+        let listing = git::read(&anchor, &overrides, &["worktree", "list", "--porcelain", "-z"])?;
+        entries.extend(parse_worktree_list(&listing).into_iter().skip(1).filter(|entry| {
+            !entry.bare
+                && !main_root.as_deref().is_some_and(|main| same_path(main, &entry.path))
+                && !guarded(&entry.path)
+                && unusual.iter().any(|path| same_path(path, &entry.path))
+        }));
+    }
+    let worktrees = entries
         .into_iter()
-        .skip(1)
-        .find(|entry| same_path(&entry.path, path))
-        .ok_or_else(|| format!("{} is no longer a worktree", path.display()))?;
+        .map(|entry| worktree(entry, common_dir, &overrides, &bases, &finished, true))
+        .collect();
+    Ok(Repo {
+        common_dir: common_dir.to_path_buf(),
+        main_root,
+        worktrees,
+        overrides,
+        bases,
+        finished,
+    })
+}
+
+/// One worktree of `repo` read again now, for a decision about to act.
+///
+/// Its entry comes from its own files ([`entry_of`]), so the cost is the
+/// same with 10 linked worktrees or 1,300: listing them all (`git worktree
+/// list`) for each one acted on made a pass quadratic in their count, and
+/// a pass acts on each worktree it reclaims twice (the act, the archive's
+/// check). The listing is the fallback when its files say anything unusual.
+pub fn rescan(repo: &Repo, path: &Path) -> Result<Worktree, String> {
+    let entry = match entry_of(&repo.common_dir, &repo.overrides, path) {
+        Some(entry) => entry,
+        None => {
+            let anchor = repo.main_root.clone().unwrap_or_else(|| repo.common_dir.clone());
+            let listing =
+                git::read(&anchor, &repo.overrides, &["worktree", "list", "--porcelain", "-z"])?;
+            parse_worktree_list(&listing)
+                .into_iter()
+                .skip(1)
+                .find(|entry| same_path(&entry.path, path))
+                .ok_or_else(|| format!("{} is no longer a worktree", path.display()))?
+        }
+    };
     // Afresh: what a pass acts on is never what a memo remembers.
     Ok(worktree(entry, &repo.common_dir, &repo.overrides, &repo.bases, &repo.finished, false))
+}
+
+/// A linked worktree's listing entry as `git worktree list` gives it, read
+/// from the worktree's own files: its `.git` file, the folder that names
+/// under `<common>/worktrees/`, that folder's pointer back, its HEAD and its
+/// lock. One git run (the commit a branch names), whatever the count of
+/// worktrees. `None` when anything differs from an ordinary, present linked
+/// worktree of `common_dir` (gone, moved, another repository's, a HEAD that
+/// is no branch and no commit, a branch with no commit yet): the caller
+/// lists them all and reads git's own answer.
+fn entry_of(common_dir: &Path, overrides: &[Override], path: &Path) -> Option<ListEntry> {
+    let admin = std::fs::canonicalize(linked_git_dir(path)?).ok()?;
+    let worktrees = std::fs::canonicalize(common_dir).ok()?.join("worktrees");
+    if admin.parent()? != worktrees {
+        return None;
+    }
+    let read = |name: &str| -> Option<String> {
+        use std::io::Read as _;
+        let mut text = String::new();
+        std::fs::File::open(admin.join(name)).ok()?.take(4096).read_to_string(&mut text).ok()?;
+        Some(text.trim_end_matches(['\n', '\r']).to_string())
+    };
+    // The listing names the folder its pointer back names, `.git` taken off.
+    let back = PathBuf::from(read("gitdir")?);
+    let back = if back.is_absolute() { back } else { admin.join(back) };
+    if back.file_name()? != ".git" || !same_path(&back, &path.join(".git")) {
+        return None;
+    }
+    let listed = back.parent()?.to_path_buf();
+    let head = read("HEAD")?;
+    let mut entry =
+        ListEntry { path: listed, locked: admin.join("locked").exists(), ..ListEntry::default() };
+    if let Some(branch) = head.strip_prefix("ref: refs/heads/") {
+        let commit = git::try_line(path, overrides, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
+        if !is_object_id(&commit) {
+            return None;
+        }
+        entry.branch = Some(branch.to_string());
+        entry.head = Some(commit);
+    } else if is_object_id(&head) {
+        entry.head = Some(head);
+    } else {
+        return None;
+    }
+    Some(entry)
 }
 
 fn worktree(

@@ -17,9 +17,13 @@ pub async fn with(mut status: Value) -> Value {
 
 /// The field, read off the async workers (two small file reads) within the status budget.
 pub async fn status_field() -> Value {
-    let read = tokio::task::spawn_blocking(read);
-    match tokio::time::timeout(crate::hub::views::STATUS_READING_BUDGET, read).await {
-        Ok(Ok(v)) => v,
+    // Reused for a second (`qos::Recent`): a status asked many times a second reads it once.
+    static PENDING: crate::qos::Recent<(), Value> =
+        crate::qos::Recent::new(crate::qos::STATUS_READ_KEEP);
+    match tokio::time::timeout(crate::hub::views::STATUS_READING_BUDGET, PENDING.get((), read))
+        .await
+    {
+        Ok(Some(v)) => v,
         _ => Value::Null,
     }
 }

@@ -6,7 +6,7 @@ import Testing
 
 /// Any fork path that activates a parked agent page's window (a show, a creation, a focus) takes the keys from the
 /// window the person types in; ``AgentRenderKeyReturn`` gives them back in the same turn.
-@MainActor @Suite(.serialized, .closesItsWindows) struct AgentRenderKeyReturnTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct AgentRenderKeyReturnTests {
     @Test func aParkedPageWindowThatBecomesKeyGivesTheKeysBack() throws {
         let typed = Self.window(), render = CEFDeferredFocusTests.renderWindow(), page = Self.window()
         defer { typed.closeAfterTest(); page.closeAfterTest(); render.closeAfterTest() }

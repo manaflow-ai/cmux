@@ -11,8 +11,11 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use super::agent_session_attach::agent_session_link::{AcpmuxLink, Inbound, LinkError};
+use super::agent_session_attach::agent_session_link::{
+    AcpmuxLink, AcpmuxSocket, Inbound, LinkError, lane_refusal, reason_data,
+};
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// `identify` advertises it: this daemon serves `mobile-chat-sessions`,
 /// `mobile-chat-history` and `mobile-chat-send`, which the Mac's mobile host
@@ -28,6 +31,17 @@ const MAX_HISTORY_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 enum PromptOutcome {
     Accepted(Value),
     Error(LinkError),
+}
+
+/// A refused mobile chat command: its code, its text, and acpmux's reason code when acpmux gave
+/// one (`data.reason`: `device.revoked` for a removed phone, `remote.*` under the Web's rules).
+#[derive(Debug)]
+struct Failed(&'static str, String, Option<String>);
+
+impl From<(&'static str, String)> for Failed {
+    fn from((code, message): (&'static str, String)) -> Self {
+        Self(code, message, None)
+    }
 }
 
 /// Handles the three commands used by `mobile.chat.*`.  `None` means this is
@@ -58,6 +72,8 @@ pub(super) fn try_handle(
     let Some(socket) = mux.control_clients().agent_sessions.socket() else {
         return Some(refuse(writer, id, "unavailable", "acpmux is unavailable"));
     };
+    // A paired phone's daemon lane reaches acpmux as the phone, by its own Full-access setting.
+    let socket = AcpmuxSocket::for_client(mux, client, socket);
     let params = Value::Object(object);
     let local_machine_id = serde_json::to_value(&mux.machine_public_id)
         .ok()
@@ -77,7 +93,7 @@ pub(super) fn try_handle(
     std::thread::spawn(move || {
         let hides = |id: &str| hides_workspace(&workspaces, id);
         let prompt_id = expected_prompt_id;
-        let result = match AcpmuxLink::connect(&socket, move |inbound| {
+        let result = match AcpmuxLink::open(&socket, move |inbound| {
             if let Inbound::Notification(method, notification) = inbound
                 && method == "_acpmux/prompt_accepted"
                 && prompt_id.as_deref() == notification.get("promptId").and_then(Value::as_str)
@@ -93,7 +109,20 @@ pub(super) fn try_handle(
                 Some((prompt_rx, prompt_tx_for_call)),
                 &hides,
             ),
-            Err(_) => Err(("unavailable", "acpmux is unavailable".to_owned())),
+            // A phone's lane acpmux refused says so (a removed phone: `device.revoked`).
+            Err(error) => Err(match lane_refusal(&error) {
+                Some(refusal) => Failed(
+                    // A phone with no record here yet asks again (`device.pending`, retryable).
+                    if refusal.reason() == Some("device.pending") {
+                        "unavailable"
+                    } else {
+                        "not_trusted"
+                    },
+                    refusal.message().to_owned(),
+                    refusal.reason().map(str::to_owned),
+                ),
+                None => ("unavailable", "acpmux is unavailable".to_owned()).into(),
+            }),
         };
         match result {
             Ok(data) => {
@@ -109,8 +138,8 @@ pub(super) fn try_handle(
                     },
                 );
             }
-            Err((code, message)) => {
-                refuse(&writer, id, code, &message);
+            Err(Failed(code, message, reason)) => {
+                refuse_with_reason(&writer, id, code, &message, reason);
             }
         }
     });
@@ -124,7 +153,7 @@ fn dispatch(
     machine_id: Option<&str>,
     acceptance: Option<(Receiver<PromptOutcome>, SyncSender<PromptOutcome>)>,
     hides: &dyn Fn(&str) -> bool,
-) -> Result<Value, (&'static str, String)> {
+) -> Result<Value, Failed> {
     match command {
         "mobile-chat-sessions" => {
             let acpmux_params = bounded_page_params(&params)?;
@@ -143,7 +172,7 @@ fn dispatch(
         "mobile-chat-history" => {
             let session = required_text(&params, "session_id")?;
             if !visible(link, &session, hides) {
-                return Err(not_found());
+                return Err(not_found().into());
             }
             bounded_limit(&params, "limit")?;
             let mut request = Map::new();
@@ -168,16 +197,16 @@ fn dispatch(
             let raw = link
                 .call("_acpmux/attach", Value::Object(request), CALL_TIMEOUT)
                 .map_err(link_error)?;
-            normalize_history(raw, &session)
+            Ok(normalize_history(raw, &session)?)
         }
         "mobile-chat-send" => {
             let session = required_text(&params, "session_id")?;
             if !visible(link, &session, hides) {
-                return Err(not_found());
+                return Err(not_found().into());
             }
             let text = required_text(&params, "text")?;
             if text.len() > MAX_TEXT_BYTES {
-                return Err(("bad_request", "text exceeds 64 KiB".into()));
+                return Err(("bad_request", "text exceeds 64 KiB".to_owned()).into());
             }
             let prompt_id = required_text(&params, "prompt_id")?;
             if prompt_id.len() > 128
@@ -185,11 +214,14 @@ fn dispatch(
             {
                 return Err((
                     "bad_request",
-                    "prompt_id must contain only letters, numbers, '-' or '_'".into(),
-                ));
+                    "prompt_id must contain only letters, numbers, '-' or '_'".to_owned(),
+                )
+                    .into());
             }
             let Some((acceptance, outcome_tx)) = acceptance else {
-                return Err(("internal_error", "prompt acceptance channel unavailable".into()));
+                return Err(
+                    ("internal_error", "prompt acceptance channel unavailable".to_owned()).into()
+                );
             };
             let caller = Arc::clone(link);
             // This link is a Local unix connection, but every prompt here is
@@ -209,7 +241,11 @@ fn dispatch(
             let accepted = match acceptance.recv_timeout(CALL_TIMEOUT) {
                 Ok(PromptOutcome::Accepted(params)) => params,
                 Ok(PromptOutcome::Error(error)) => return Err(link_error(error)),
-                Err(_) => return Err(("timeout", "acpmux did not acknowledge the prompt".into())),
+                Err(_) => {
+                    return Err(
+                        ("timeout", "acpmux did not acknowledge the prompt".to_owned()).into()
+                    );
+                }
             };
             // Acceptance is the durable hand-off; release this short-lived
             // relay link while the Cloud chat continues in acpmux.
@@ -219,7 +255,7 @@ fn dispatch(
                 "queued": accepted.get("queued").cloned().unwrap_or(json!(false)),
                 "message": {"id": prompt_id, "role": "user", "text": text, "created_at": Value::Null}}))
         }
-        _ => Err(("method_not_found", "unknown mobile chat command".into())),
+        _ => Err(("method_not_found", "unknown mobile chat command".to_owned()).into()),
     }
 }
 
@@ -439,23 +475,37 @@ fn required_text(params: &Value, key: &str) -> Result<String, (&'static str, Str
         .ok_or(("bad_request", format!("{key} is required")))
 }
 
-fn link_error(error: LinkError) -> (&'static str, String) {
+fn link_error(error: LinkError) -> Failed {
     match error {
-        LinkError::Rpc(message, _) => ("acpmux_refused", message),
-        LinkError::MethodNotFound(message) => ("unsupported", message),
-        LinkError::Timeout => ("timeout", "acpmux did not answer in time".into()),
-        LinkError::Closed => ("unavailable", "acpmux connection closed".into()),
-        LinkError::BadList(message) => ("acpmux_invalid", message),
+        LinkError::Rpc(message, data) => {
+            let reason = agent_session_attach::agent_session_start::acpmux_reason(&data);
+            Failed("acpmux_refused", message, reason)
+        }
+        LinkError::MethodNotFound(message) => ("unsupported", message).into(),
+        LinkError::Timeout => ("timeout", "acpmux did not answer in time".to_owned()).into(),
+        LinkError::Closed => ("unavailable", "acpmux connection closed".to_owned()).into(),
+        LinkError::BadList(message) => ("acpmux_invalid", message).into(),
     }
 }
 
 fn refuse(writer: &MessageWriter, id: Option<Value>, code: &'static str, message: &str) -> bool {
+    refuse_with_reason(writer, id, code, message, None)
+}
+
+/// [`refuse`] with acpmux's reason code as `data.reason`.
+fn refuse_with_reason(
+    writer: &MessageWriter,
+    id: Option<Value>,
+    code: &'static str,
+    message: &str,
+    reason: Option<String>,
+) -> bool {
     send_response(
         writer,
         Response {
             id,
             ok: false,
-            data: None,
+            data: reason.map(|reason| reason_data(&reason)),
             error: Some(message.to_owned()),
             error_code: Some(code.to_owned()),
             error_delivery: None,

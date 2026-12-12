@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+// timeout: one gh read for co-authors; past it the write goes on with the credits it has.
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
 
 const QUERY: &str = "query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){squashMergeCommitMessage pullRequest(number:$n){number headRefOid body author{login} commits(first:250){totalCount nodes{commit{messageHeadline messageBody authors(first:20){nodes{name email user{login}}}}}}}}}";
@@ -467,6 +468,6 @@ pub(super) async fn rewrite(call: &mut Call) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "github_write_coauthors_tests.rs"]
 mod tests;

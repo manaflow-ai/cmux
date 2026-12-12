@@ -74,6 +74,10 @@ TRACKED = (
     # characters cut to 97 and "...", and this one's `name:` is 101: the full name never matched its red.
     ("name", "cmux-next static checks (vt-link-graph, nightly static capabilities, defaults snapshot, page stri..."),
     ("name", "cmux-next checks (god files, concurrency, crash safety, l10n)"),  # cmux-next.yml checks job
+    # cmux-next.yml compile-status job: the PR head's Release compile in the nightly's config (cmux-next/compile).
+    # Marked, not required (Leo 12-05: "i just dont necessarily want to gate, you should still be able to merge if
+    # you really want, but certain ones can be marked"). A merge without its green is recorded (`unverified`).
+    ("name", "cmux-next fleet Release compile"),
 )
 RED = {"failure", "timed_out", "action_required", "startup_failure"}
 # The webview tests' own base comparison (ci-web.yml), and its annotations' title for each new red test.
@@ -109,6 +113,23 @@ def newest_runs(check_runs):
         if name not in newest or key > newest[name][0]:
             newest[name] = (key, run)
     return {n: r for n, (_, r) in newest.items()}
+
+
+# A marked check's newest run that is a verdict a merge may rest on.
+VERIFIED = {"success", "neutral", "skipped"}
+
+
+def unverified(check_runs):
+    """[(name, state)] of the tracked checks whose newest run is not green: "pending" while it runs, else its
+    conclusion (failure, cancelled when a newer push superseded it, ...). A tracked check with no run is not
+    listed: it was not routed for this change."""
+    out = []
+    for name, run in sorted(newest_runs(check_runs).items()):
+        if run.get("status") != "completed":
+            out.append((name, "pending"))
+        elif run.get("conclusion") not in VERIFIED:
+            out.append((name, run.get("conclusion") or "none"))
+    return out
 
 
 def is_red(run):
@@ -375,6 +396,7 @@ def git_head(pr, remote=None):
     """The pull request's head commit from `git ls-remote` (no API call), or None when git cannot say."""
     remote = remote or os.environ.get("PR_HEAD_REMOTE") or "origin"
     try:
+        # pr-head-ref: a ref read (ls-remote), not a fetch
         out = subprocess.run(["git", "ls-remote", remote, f"refs/pull/{int(pr)}/head"], capture_output=True,
                              text=True, timeout=30, check=True).stdout
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -462,7 +484,18 @@ def main():
     return 0
 
 
+def unverified_main(sha):
+    """`unverified SHA`: print the marked checks a merged pull request's head did not pass, as JSON."""
+    gh = GitHub(os.environ.get("GITHUB_API_URL", "https://api.github.com"), os.environ["GITHUB_REPOSITORY"],
+                os.environ["GITHUB_TOKEN"])
+    runs = commit_runs(gh, sha, prefetch_runs(gh, sha, None))
+    print(json.dumps([{"name": n, "state": s} for n, s in unverified(runs)]))
+    return 0
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["unverified"] and len(sys.argv) == 3:
+        sys.exit(unverified_main(sys.argv[2]))
     try:
         sys.exit(main())
     except urllib.error.HTTPError as err:

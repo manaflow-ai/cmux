@@ -34,6 +34,8 @@ extension CEFRuntime {
            router.browserTab(tab, keyEquivalent: event) == .handledByHost {
             return true
         }
+        // Paste and Match Style in a cmux page, when no shortcut the person bound to its key took it first.
+        if ChromiumPasteAndMatchStyleRoute().takesKey(event, in: event.window) { return true }
         guard !event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
               tab.keyRouter?.pageOwnsAllKeys(tab) != true else { return false }
         let store = extensionStores.readyStore(for: tab.profileID)
@@ -53,6 +55,8 @@ extension CEFRuntime {
     func routeUnhandledKey(_ event: NSEvent, browser: Int32) -> Bool {
         guard event.type == .keyDown, !event.modifierFlags.isDisjoint(with: [.command, .control]),
               let tab = tabsByBrowser[browser], let router = tab.keyRouter else { return false }
+        // An in-tree page's key that nobody here takes goes on to Chromium, whose fork hands it to the main menu (fork
+        // API 39, cef#48 one window, ChromeBrowserWebContentsDelegate::HandleKeyboardEvent).
         return router.browserTab(tab, unhandledKeyEquivalent: event)
     }
 

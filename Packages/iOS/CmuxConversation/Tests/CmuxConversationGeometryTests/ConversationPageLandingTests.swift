@@ -1,8 +1,4 @@
-#if canImport(CoreGraphics)
 import CoreGraphics
-#else
-import Foundation
-#endif
 import Testing
 @testable import CmuxConversationGeometry
 
@@ -34,5 +30,13 @@ import Testing
         #expect(!ConversationPageLanding.waits(isTracking: false, isDecelerating: true, offsetY: 3000, topInset: 157))
         #expect(!ConversationPageLanding.waits(isTracking: false, isDecelerating: true, offsetY: -597, topInset: 157))
         #expect(!ConversationPageLanding.waits(isTracking: false, isDecelerating: false, offsetY: -157, topInset: 157))
+    }
+
+    /// A status-bar tap's scroll writes the offset on every frame until it is over: a page
+    /// landing under it was chased into (phone, 2026-12-09). No finger is down throughout.
+    @Test func aScrollToTheTopHoldsThePageUntilItIsOver() {
+        #expect(ConversationPageLanding.waits(isTracking: false, isDecelerating: false, offsetY: 3000, topInset: 157, isScrollingToTop: true))
+        #expect(ConversationPageLanding.waits(isTracking: false, isDecelerating: false, offsetY: -157, topInset: 157, isScrollingToTop: true))
+        #expect(!ConversationPageLanding.waits(isTracking: false, isDecelerating: false, offsetY: -157, topInset: 157, isScrollingToTop: false))
     }
 }

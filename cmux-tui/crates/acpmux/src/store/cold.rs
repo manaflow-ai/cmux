@@ -792,6 +792,8 @@ impl LocalStore {
         let _ = crate::home_fs::remove_dir_all(dir.join(COLD_SEGMENTS_DROP_DIR));
         let _ = crate::home_fs::remove_dir_all(dir.join(super::kind_index::DIR));
         let _ = crate::home_fs::remove_dir_all(dir.join(super::text_index::DIR));
+        let _ = crate::home_fs::remove_dir_all(dir.join(super::turn_index::DIR));
+        self.turn_index.forget(id);
         Ok(true)
     }
 

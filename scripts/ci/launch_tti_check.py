@@ -117,6 +117,8 @@ import sys
 import threading
 import time
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -140,10 +142,16 @@ LOAD_BOUND_PER_CORE = 0.5
 LOAD_WAIT_S = 120.0
 # The whole plan's load waits share this budget: once it is spent, rounds launch at once (a round over the bound is kept
 # and left out of the p50/p95, as above). Without it, a busy Mac spent the plan's deadline waiting: on 2026-11-29
-# (cmuxterm-hq job 141303190061, cmux33 at 6.65 load as the run began) 10 of 15 rounds waited 95-120 s, 1031 of 1359 s
+# (cmuxterm-hq job 141303190061, a mini at 6.65 load as the run began) 10 of 15 rounds waited 95-120 s, 1031 of 1359 s
 # went to waits and the check stopped at 15 of 48 rounds with every row refused. 300 s is the idle run's 255 s of waits
-# (job 141274368830, cmux31, 48 rounds) with room.
+# (job 141274368830, another mini, 48 rounds) with room.
 LOAD_WAIT_TOTAL_S = 300.0
+# A round whose KIND_FRONT cell is still short of --min-quiet quiet measured rounds may wait past the shared budget, up to
+# this much more. Without it, a Mac that ran quiet at the start spent the 300 s on early warm and cold_after_update rounds,
+# then launched its 18 back-to-back cold_install:terminal rounds at once into their own load (13-19 at 1 min): 4 of 27
+# cold_install rounds came in at or under 0.5 per core and goal startup-matrix had no value (cmuxterm-hq run 47551223162,
+# build 4754941361301). Five 120 s waits fit, and round_fits still holds the plan to --deadline-s.
+LOAD_WAIT_RESERVE_S = 600.0
 LOAD_POLL_S = 5.0
 MIN_QUIET_ROUNDS = 5
 # The plan stops starting rounds this many seconds after the check began, so its TTI lines print inside the workflow
@@ -169,13 +177,28 @@ PAINT_MARK = {"chat": "agent_pane.painted", "terminal": "first_terminal_frame", 
 # LaunchTypeProbe found no key window at the first frame and took the front itself, as a Dock launch would: the app
 # was not active (a background runner's launch), or it was and no window was key. The round's `probe_focus` names it.
 PROBE_TOOK_FRONT = ("terminal.probe_app_inactive", "terminal.probe_window_not_key")
+# The chat's own path from the copy to the live page: `agent_pane.painted` is the saved copy's paint, and the chat
+# probe types only at `agent_pane.page_painted` (the live page's paint), so the copy-to-live wait is most of a chat
+# round's input_ms. These come late in launch order, so under KEPT_MARK_PREFIXES alone a round with many earlier
+# cef./home./after_open. marks hit KEPT_MARKS_MAX and dropped them, and the line could not say whether the wait was
+# the page load, the transport or the paint.
+CHAT_PATH_MARKS = ("agent_pane.view_created", "agent_pane.ready_received", "agent_pane.handshake_task_start",
+                   "agent_pane.handshake_start", "agent_pane.handshake_endpoint", "agent_pane.handshake_machine",
+                   "agent_pane.handshake_folders", "agent_pane.handshake_github", "agent_pane.handshake_wake",
+                   "agent_pane.ready.host", "agent_pane.ready.folders", "agent_pane.ready.repository",
+                   "agent_pane.ready.wake", "agent_pane.handshake_end", "agent_pane.transport_open_start",
+                   "agent_pane.transport_open", "agent_pane.page_loaded",
+                   "agent_pane.page_painted", "agent_pane.painted_settled", "agent_pane.newtab_painted",
+                   "cef.ready", "chromium_page.make_start", "chromium_page.browser_created",
+                   "chat_page.setup_done", "chat_page.committed", "chat_page.painted")
 KEPT_MARKS = ("main_start", "first_window_frame_committed", "reveal.pane", "reveal.home", "agent_pane.painted",
               CHAT_MARK, "first_terminal_surface_created", *TERMINAL_PAINT_MARKS, "terminal_input_accepted",
               "terminal_echo", PROBE_TYPED, PROBE_NO_KEY_WINDOW, *PROBE_TOOK_FRONT, BROWSER_PAINT,
               BROWSER_INPUT, CHAT_PROBE_TYPED, CHAT_PROBE_NO_KEY_WINDOW, "chat.probe_app_inactive",
               "chat.probe_window_not_key",
               "agent_pane.launch_images_read", "agent_pane.launch_image_shown", "agent_pane.launch_image_missed",
-              "agent_pane.launch_image_cleared", "launch_snapshot_shown", "window.restore_wait_end")
+              "agent_pane.launch_image_cleared", "launch_snapshot_shown", "window.restore_wait_end",
+              *CHAT_PATH_MARKS)
 LOADS = ("none", "busy")
 BROWSER_PAGE = (b"<!doctype html><html><head><meta charset=utf-8><title>tti page</title></head><body>"
                 b"<h1>launch tti</h1><input id=q autofocus placeholder=type></body></html>")
@@ -193,19 +216,29 @@ FIRST_KEY_PREFIX = "terminal.first_key."
 # 0's (launch_shell.*): the terminal round's input_ms is the first frame plus about 26 ms (hq run 45924325260: probe
 # typed 603.1, echo 628.8), so the gap from did_finish_launching (199) to the first frame (601) is the whole number,
 # and without these the line could not say which step of it was slow or whether stage 0 showed.
-KEPT_MARK_PREFIXES = ("cef.", "chromium_page.", "first_page.", "agent_pane.", "home.", "reveal.", "after_open.",
+KEPT_MARK_PREFIXES = ("cef.", "chromium_page.", "first_page.", "chat_page.", "page.", "agent_pane.", "home.", "reveal.", "after_open.",
                       "daemon.", FIRST_KEY_PREFIX, "main.", "dfl.", "window.", "services.", "launch.", "app.",
                       "frame.", "launch_shell.", "layout_cache.", "cloud_env.")
 KEPT_MARKS_MAX = 200  # a round's line stays small; the stage marks and KEPT_MARKS always fit first
 
 
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
+
+
 def kept_marks(marks: dict) -> dict:
-    """The marks a round's line carries: KEPT_MARKS and every stage mark, then each mark under KEPT_MARK_PREFIXES in
-    launch order, at most KEPT_MARKS_MAX in all."""
+    """Keep named and stage marks first, then the page timeline, then other prefixed marks in launch order."""
     named = set(KEPT_MARKS) | set(launch_stages.MARKS)
     out = {k: marks[k] for k in marks if k in named}
     rest = sorted((k for k in marks if k not in named and k.startswith(KEPT_MARK_PREFIXES)),
-                  key=lambda k: (_num(marks[k]) is None, _num(marks[k]) or 0.0, k))
+                  key=lambda k: (not k.startswith("page."), _num(marks[k]) is None, _num(marks[k]) or 0.0, k))
     for k in rest[:max(0, KEPT_MARKS_MAX - len(out))]:
         out[k] = marks[k]
     return out
@@ -1053,7 +1086,7 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
     drain_end = time.monotonic() + 2.0
     while time.monotonic() < drain_end:
         try:
-            ready, _, _ = select.select([fd], [], [], 0.2)
+            ready, _, _ = (_readable([fd], 0.2), [], [])
         except (OSError, ValueError):
             break
         if not ready:
@@ -1074,6 +1107,10 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
     row["first_paint_ms"] = marks.get(PAINT_MARK[which]) if has_marks["paint"] else "no_mark"
     if which == "chat":
         row["input_ms"] = marks.get(CHAT_MARK)
+        # Once the live page drew or echoed the key, read its timeline on the same clock as the native marks.
+        # These reads happen after timing input and can be absent on older builds or a busy app.
+        if (row["input_ms"] is not None or "agent_pane.page_painted" in marks) and process.poll() is None:
+            marks.update(rr.page_marks(inst, timeout=1.0))
         if not has_marks["input"]:
             row["no_mark"] = True  # this build's pages never post the composer's input mark
         elif path == "in_app" and row["input_ms"] is None and PAINT_MARK["chat"] in marks \
@@ -1200,6 +1237,20 @@ def round_wait(per_round: float, total: float, spent: float) -> float:
     return round(max(0.0, min(per_round, total - spent)), 1)
 
 
+def cell_short(rounds: list[dict], kind: str, which: str, bound: float, min_quiet: int) -> bool:
+    """Whether the KIND_FRONT cell has fewer than MIN_QUIET quiet measured rounds so far, by percentiles()'s rule: so it
+    would be refused if the plan stopped now."""
+    quiet = [r for r in rounds if r.get("kind") == kind and r.get("front") == which and r.get("load") != "busy"
+             and not ((lpc := _num(r.get("load_per_core"))) is not None and lpc > bound)
+             and isinstance(r.get("input_ms"), (int, float))]
+    return len(quiet) < min_quiet
+
+
+def next_round_wait(per_round: float, total: float, reserve: float, spent: float, short: bool) -> float:
+    """round_wait, with RESERVE more budget for a round whose cell is short of quiet rounds (LOAD_WAIT_RESERVE_S)."""
+    return round_wait(per_round, total + (reserve if short else 0.0), spent)
+
+
 def check(args) -> int:
     import fresh_home_launch_smoke as smoke
     result: dict = {"rounds": [], "recoveries": []}
@@ -1238,7 +1289,9 @@ def check(args) -> int:
         slowest = 0.0
         waited = 0.0
         for n, (kind, which) in enumerate(args.plan, 1):
-            args.round_wait = round_wait(args.load_wait, args.load_wait_total, waited)
+            short = cell_short(result["rounds"], kind, which, args.max_load_per_core, args.min_quiet)
+            args.round_wait = next_round_wait(args.load_wait, args.load_wait_total,
+                                              getattr(args, "load_wait_reserve", LOAD_WAIT_RESERVE_S), waited, short)
             if not round_fits(began, time.monotonic(), slowest, args.deadline_s, args.round_wait):
                 result["deadline"] = {"rounds_run": n - 1, "of": len(args.plan), "deadline_s": args.deadline_s,
                                       "elapsed_s": round(time.monotonic() - began, 1), "slowest_round_s": round(slowest, 1),
@@ -1377,6 +1430,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--load-wait", type=float, default=LOAD_WAIT_S, help="seconds one round may wait for the load bound")
     parser.add_argument("--load-wait-total", type=float, default=LOAD_WAIT_TOTAL_S,
                         help="seconds the whole plan's rounds may wait for the load bound; once spent, rounds launch at once")
+    parser.add_argument("--load-wait-reserve", type=float, default=LOAD_WAIT_RESERVE_S,
+                        help="seconds past --load-wait-total that rounds of a cell still short of --min-quiet quiet "
+                             "measured rounds may wait for the load bound")
     parser.add_argument("--min-quiet", type=int, default=MIN_QUIET_ROUNDS,
                         help="a KIND_FRONT cell with fewer quiet measured rounds posts no p50/p95 (refused)")
     parser.add_argument("--fake-agent", default=str(rr.DEFAULT_FAKE_AGENT))

@@ -1,0 +1,28 @@
+{
+  "id": "agent-card-picture-matches-live",
+  "title": "An agent tab's grid card draws its picture (AgentCardRasterizer, an ImageRenderer still) as the live card draws its preview, for every row kind it shows: the person's bubble at its live width, the answer's More menu and Share as glyphs in the app's tint, code cards, diffs and tables, a running turn's Working spinner at rest, another agent's and a Chief's message, a failed turn's Retry with another model, a waiting question; light and dark, at the screen's resolution and a grid card's (laid out at the screen's); a card that shows math stays live",
+  "source": [
+    "regression:agent-card-picture"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/AgentCardPictureMatchesLiveTests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentCardRaster.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentCardFeed.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatPreview.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatRowView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentIncomingCard.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/CardViews.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ToolViews.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/CodeCard.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/MarkdownView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/StillDrawing.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/OverflowFade.swift",
+    "Packages/Shared/CmuxSpinner/Sources/CmuxSpinner/CmuxSpinner.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDiff/FolderNameLayout.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/AgentCardPictureMatchesLiveTests.swift"
+  ]
+}

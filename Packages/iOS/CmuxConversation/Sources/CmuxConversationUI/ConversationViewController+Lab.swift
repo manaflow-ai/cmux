@@ -14,8 +14,26 @@ extension ConversationViewController {
             return "ok"
         case "send":
             guard composer.hasContent else { return "error empty" }
+            guard !composer.isPreparingAttachments else { return "error preparing" }
             composerDidTapSend(composer)
             return "ok"
+        case "video":
+            // A movie file attached as Files hands one over: its card, prepared, then ready.
+            guard parts.count > 1 else { return "error no file" }
+            let url = URL(fileURLWithPath: parts.dropFirst().joined(separator: " "))
+            return ConversationMediaDelegate.queueVideo(url, in: composer) ? "ok" : "error not a movie"
+        case "play":
+            // The newest video in view plays, as a tap on it does.
+            let cells = collectionView.visibleCells.compactMap { $0 as? MessageCell }.sorted { $0.frame.maxY > $1.frame.maxY }
+            for cell in cells {
+                guard let model = cell.model else { continue }
+                let media = model.message.mediaAttachments
+                if let index = media.lastIndex(where: { $0.kind == .video }), index < cell.imageViews.count {
+                    playVideo(media[index], from: cell.imageViews[index])
+                    return "ok"
+                }
+            }
+            return "error no video"
         case "viewer":
             let cells = collectionView.visibleCells.compactMap { $0 as? MessageCell }.sorted { $0.frame.maxY > $1.frame.maxY }
             guard let imageView = cells.lazy.compactMap({ $0.imageViews.last { !$0.isHidden && $0.image != nil } }).first else { return "error no photo" }
@@ -63,18 +81,12 @@ extension ConversationViewController {
             }
             return "ok"
         case "longpress", "doubletap":
-            // A simulated hold lands in the middle of the visible message text.
+            // The long-press menu or the double-tap tapback bar on a message.
             guard let message = labMessage(matching: argument),
                   let indexPath = indexPath(for: message.rowID),
                   let cell = collectionView.cellForItem(at: indexPath) as? MessageCell,
                   let model = cell.model else { return "error no row" }
-            if verb == "longpress", let label = cell.selectableLabel {
-                let middle = CGPoint(x: label.bounds.midX, y: label.bounds.midY)
-                beginTextSelection(rowID: model.rowID, at: label.convert(middle, to: collectionView))
-                textSelection?.finishHold()
-            } else {
-                presentActions(for: model, cell: cell, mode: verb == "longpress" ? .menu : .tapbacks)
-            }
+            presentActions(for: model, cell: cell, mode: verb == "longpress" ? .menu : .tapbacks)
             return "ok"
         case "notunsent":
             // Taps the newest "(!) Not Unsent" notice.

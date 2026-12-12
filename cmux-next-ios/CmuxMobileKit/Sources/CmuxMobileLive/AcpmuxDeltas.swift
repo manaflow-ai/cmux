@@ -20,7 +20,8 @@ import Foundation
 /// What comes out is what the whole forms gave: the same `_acpmux/event` params (without
 /// `chunkRef`) and the same `session_changed` params (with the row). A chunk whose `ref` this
 /// connection never heard, or a patch whose base is not the row held, comes out as a resync
-/// (``Chunk/unknownRef``, ``Row/gap``), never as a guess. One value per connection.
+/// (``Chunk/unknownRef``, ``Row/gap``), never as a guess: the hub then asks the Mac for that
+/// chat's whole row (`_acpmux/session_resync`). One value per connection.
 struct AcpmuxDeltas {
     /// What `initialize` adds to `_meta.acpmux`.
     static let initializeMeta: [String: JSONValue] = [
@@ -94,7 +95,7 @@ struct AcpmuxDeltas {
     }
 
     /// The key a chat's row is held under: a peer's chat by the id its row has here.
-    private static func key(_ params: JSONValue) -> String? {
+    static func key(_ params: JSONValue) -> String? {
         params["qualifiedSessionId"]?.stringValue ?? params["sessionId"]?.stringValue ?? params["session"]?["sessionId"]?.stringValue
     }
 

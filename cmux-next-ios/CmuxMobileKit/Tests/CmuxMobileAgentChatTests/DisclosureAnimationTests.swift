@@ -105,11 +105,12 @@ import UIKit
         store.nextFrame = nil
         store.apply(.batch(Self.events(turns: turns, prompt: prompt)))
         let surface = AgentChatSurface()
+        // Each finished turn's work is under its "Worked for" (the Mac's fold): open them all, as
+        // a reader who opened each, so its rows are in the transcript.
+        for turn in store.turns { for key in MacTurnFold.keys(turn) { surface.disclosures.set(key, true) } }
         let controller = ChatTranscriptController(placement: .owned, surface: surface, store: store,
                                                   empty: AnyView(EmptyView()), dock: AnyView(Color.clear.frame(height: 96)), jump: nil)
         controller.reducesMotion = { false }
-        // Each turn's tool row on screen, not folded under its turn's Worked for (WorkedFoldTests).
-        controller.transcriptList.foldsWork = false
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = controller
         window.makeKeyAndVisible()
@@ -177,7 +178,15 @@ import UIKit
     /// A row whose disclosure changes while a spring runs but that the spring does not lay out
     /// (off screen here) takes its measured height for the new state when the spring ends, not
     /// the height it was held at.
-    @Test func anOffscreenRowChangedDuringASpringTakesItsMeasuredHeight() async throws {
+    ///
+    /// It runs alone (`CMUX_KIT_MEASURED_ALONE=1`, scripts/ci/ios_kit_measured_alone.py): its setup
+    /// scrolls the first group off screen 20 frames after a fold's spring, and in the main pass of a
+    /// whole kit, beside the other `@MainActor` suites, the group was still on screen then, so the
+    /// check never ran (its `#require`, in the kits at cd5435bc and dd35f91a). It passed in the other
+    /// whole kits of T54 and alone (T54).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "scrolls a group off screen after a spring and waits frames: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+    func anOffscreenRowChangedDuringASpringTakesItsMeasuredHeight() async throws {
         let chat = try await chat()
         defer { chat.window.isHidden = true }
         let layout = chat.list.layout
@@ -195,19 +204,11 @@ import UIKit
         try #require(open > closed + 40, "the group opened: \(closed) -> \(open)")
 
         // Scrolled up until it is off screen, then opened along with a group on screen.
-        // Off screen: no visible cell (UIKit may keep a hidden one parked for reuse). Scrolled in
-        // steps until it is: on a loaded kit host one 2.5-screen jump and 20 frames left it on
-        // screen (the rows above were still being measured as they came in).
         chat.surface.following = false
         chat.scroll.contentOffset.y -= chat.scroll.bounds.height * 2.5
         await chat.frames(20)
-        var parked = chat.list.cell(for: x)
-        for _ in 0 ..< 40 where chat.scroll.visibleCells.contains(where: { $0 === parked }) {
-            chat.scroll.contentOffset.y = max(-chat.scroll.adjustedContentInset.top,
-                                              chat.scroll.contentOffset.y - chat.scroll.bounds.height / 2)
-            await chat.frames(5)
-            parked = chat.list.cell(for: x)
-        }
+        // Off screen: no visible cell (UIKit may keep a hidden one parked for reuse).
+        let parked = chat.list.cell(for: x)
         try #require(!chat.scroll.visibleCells.contains { $0 === parked }, "the first group is off screen")
         let y = try lowest(chat, "group")
         let keyY = try #require(chat.key(y))
@@ -266,7 +267,8 @@ import UIKit
     /// hosting view centered a row's SwiftUI content in its cell while the content's animated height
     /// differed from the cell's, so the line slid down and back on open and up out of the clipped
     /// cell on close.
-    @Test(arguments: ["thought", "group", "tool"])
+    // A thought draws no row in the chat (the Mac's Normal level, cmux#74479): its line is not here.
+    @Test(arguments: ["group", "tool"])
     func aDisclosureLineStaysPutWhileItsBodyReveals(_ kind: String) async throws {
         let chat = try await chat()
         defer { chat.window.isHidden = true }
@@ -291,7 +293,8 @@ import UIKit
         }
     }
 
-    @Test(arguments: ["thought", "group", "tool"])
+    // A thought draws no row in the chat (the Mac's Normal level, cmux#74479): its line is not here.
+    @Test(arguments: ["group", "tool"])
     func aNativeDisclosureOpensAndClosesOnTheSpring(_ kind: String) async throws {
         let chat = try await chat()
         defer { chat.window.isHidden = true }
@@ -392,7 +395,9 @@ import UIKit
     /// within the text box background's bounds"): a long prompt (a Chief turn's `<chat>` view, a few
     /// hundred summary lines) drew in a bubble far taller than its text, the text centered in it with
     /// hundreds of points of empty bubble above and below. A native prompt bubble is as tall as the
-    /// text its label draws plus its 11 pt padding, and the text starts 11 pt under its top.
+    /// text its label draws plus its 11 pt padding, and the text starts 11 pt under its top. Past
+    /// twenty lines a prompt folds on them with Show more in the bubble's bottom, as the Mac's does
+    /// (`PromptFold`, #74741): that row is the bubble's only other height.
     @Test func aLongPromptsBubbleHugsItsText() async throws {
         let shapes: [String] = [
             "%d+256|user: engine->codex gpt-6-sol high; 'make me a workspace' failed (socket sandboxed), none made; QA ws_10e08619 wants blockers ASAP",
@@ -429,7 +434,10 @@ import UIKit
             guard let label = view as? UILabel, !label.isHidden, (label.attributedText?.length ?? 0) > 0 else { return nil }
             return label
         }
-        let label = try #require(labels.first, "the bubble's text")
+        // The folded prompt's text, and the Show more row's label under it.
+        let more = PromptFold.label(open: false)
+        #expect(labels.contains { $0.attributedText?.string == more }, "the long prompt folds with \(more)")
+        let label = try #require(labels.first { $0.attributedText?.string != more }, "the bubble's text")
         // The bubble's top as drawn (its layer tree rendered, not a window snapshot, which is blank
         // off screen), on the chat's black: evidence for the ticket.
         let shotRect = CGRect(x: 0, y: 0, width: cell.bounds.width, height: min(cell.bounds.height, 640))
@@ -451,7 +459,8 @@ import UIKit
         #expect(frameHeight - drawn <= 6, "the text is centered in \(frameHeight - drawn) pt of extra frame: \(detail)")
         #expect(fits <= frameHeight + 1, "the text draws past its frame: \(detail)")
         #expect(abs(label.frame.minY - 11) <= 0.5, "the text starts 11 pt under the bubble's top: \(detail)")
-        #expect(abs(rowHeight - (frameHeight + 22)) <= 0.5, "the bubble is the text plus its padding: \(detail)")
+        #expect(abs(rowHeight - (frameHeight + 22 + PromptFold.rowHeight)) <= 0.5,
+                "the bubble is the text plus its padding and the Show more row: \(detail)")
     }
 
     /// Aziz 2026-11-11 ("why is the <chat> tag shown in the text"): a Chief subagent's first prompt

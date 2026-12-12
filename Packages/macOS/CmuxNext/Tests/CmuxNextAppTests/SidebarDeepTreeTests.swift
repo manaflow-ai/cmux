@@ -86,7 +86,7 @@ import Testing
     }
 
     /// A folded parent draws only what may need the person: waiting on you and failed, a dot and a count each. How
-    /// many it hides, what runs and what finished unread draw nothing (Leo 2026-11-23: "state can fucking only be
+    /// many it hides, what runs and what finished unread draw nothing (Leo 2026-11-23: "state can only be
     /// relevant when you may need to investigate/take action"), and no working animation runs for hidden children.
     @Test func aFoldedRollUpDrawsOnlyWhatNeedsThePerson() throws {
         let view = SidebarTreeRollUpView(frame: NSRect(x: 0, y: 0, width: 180, height: 22))

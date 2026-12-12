@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextHomeModel
 import CmuxNextWakeups
@@ -51,10 +52,16 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
                                        settle: { [weak self] in self?.endSlide() }, dropped: { [weak self] in self?.endSlide() }) { [weak self] tick in
         self?.slideFrame(tick) ?? false
     }
-    /// Debug Settings (`HomeTunables.loneConversationRail`); tests give their own store.
+    /// Debug Settings (`HomeTunables.loneConversationRail`, `HomeTunables.topLeftButtons`); tests give their own store.
     var tunables = TunableStore.shared {
-        didSet { followLoneConversationTunable() }
+        didSet {
+            applyTopLeftButtonsState()
+            followHomeTunables()
+        }
     }
+
+    /// Whether the top-left Chats and Compose buttons (and inner list) are enabled.
+    var topLeftButtonsEnabled: Bool { HomeTunables.topLeftButtons.value(in: tunables) }
 
     public init(sidebar: HomeSidebarView, content: NSView, widths: HomeSidebarWidth = HomeSidebarWidth()) {
         self.widths = widths
@@ -65,7 +72,7 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
         super.init(frame: .zero)
         chatColumn.chats.target = self
         chatColumn.chats.action = #selector(toggleList)
-        chatColumn.chats.isOn = widths.listShown
+        applyTopLeftButtonsState()
         isVertical = true
         dividerStyle = .thin
         addArrangedSubview(sidebar)
@@ -75,7 +82,7 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
         wantsLayer = true
         setAccessibilityIdentifier("cmux.home.split")
         sidebar.onContentChange = { [weak self] in self?.needsLayout = true }
-        followLoneConversationTunable()
+        followHomeTunables()
     }
 
     @available(*, unavailable)
@@ -84,13 +91,14 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
     /// Whether the conversation list shows beside the chat (the Chats button): kept on this Mac
     /// (``HomeSidebarWidth/listShown``); off by default, so the Chief's chat fills the page.
     public var showsList: Bool {
-        get { widths.listShown }
+        get { topLeftButtonsEnabled && widths.listShown }
         set {
+            if newValue && !topLeftButtonsEnabled { return }
             guard newValue != widths.listShown else { return }
             // Where the list is now (mid-slide too), before the choice changes what layout places.
             let shownNow = slide?.reveal ?? sidebarWidth
             widths.listShown = newValue
-            chatColumn.chats.isOn = newValue
+            chatColumn.chats.isOn = topLeftButtonsEnabled && newValue
             if let spring = slideSpring(open: newValue) {
                 slideList(from: shownNow, open: newValue, spring: spring)
             } else {
@@ -109,7 +117,10 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
     }
 
     /// The Chats button: shows or folds the conversation list.
-    @objc private func toggleList() { showsList.toggle() }
+    @objc private func toggleList() {
+        guard topLeftButtonsEnabled else { return }
+        showsList.toggle()
+    }
 
     /// Zero while the list is folded (a hidden subview keeps its last frame).
     public var sidebarWidth: CGFloat { list.isHidden ? 0 : list.frame.width }
@@ -232,9 +243,12 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
 
     /// Hides or shows the list for ``showsList`` and ``foldsLoneConversation``; true while it is folded.
     private func foldLoneConversation() -> Bool {
+        let enabled = topLeftButtonsEnabled
+        chatColumn.showsTopLeftButtons = enabled
         // Another window may have shown or folded the list (one choice on this Mac): the button follows.
-        if chatColumn.chats.isOn != widths.listShown { chatColumn.chats.isOn = widths.listShown }
-        let fold = !widths.listShown || foldsLoneConversation
+        let shown = enabled && widths.listShown
+        if chatColumn.chats.isOn != shown { chatColumn.chats.isOn = shown }
+        let fold = !shown || foldsLoneConversation
         if list.isHidden != fold {
             list.isHidden = fold
             // Shown again, the list goes back to its width below.
@@ -249,15 +263,26 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
         return fold
     }
 
-    private func followLoneConversationTunable() {
-        withObservationTracking {
+    private func applyTopLeftButtonsState() {
+        let enabled = topLeftButtonsEnabled
+        if !enabled && slide != nil { endSlide() }
+        chatColumn.showsTopLeftButtons = enabled
+        chatColumn.chats.isOn = enabled && widths.listShown
+        updateChatCompose()
+        needsLayout = true
+    }
+
+    private var tracking: CancellableTracking.Held? // the armed tracking below; ends with the view
+    private func followHomeTunables() {
+        tracking = CancellableTracking.track {
             _ = HomeTunables.loneConversationRail.value(in: tunables)
+            _ = HomeTunables.topLeftButtons.value(in: tunables)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
-                self?.needsLayout = true
-                self?.followLoneConversationTunable()
+                self?.applyTopLeftButtonsState()
+                self?.followHomeTunables()
             }
-        }
+        }.registration.held
     }
 
     private func place(_ width: CGFloat) {
