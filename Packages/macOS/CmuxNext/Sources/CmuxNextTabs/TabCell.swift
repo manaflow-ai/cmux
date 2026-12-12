@@ -55,7 +55,6 @@ final class TabCell {
         didSet {
             guard oldValue != isWindowVisible else { return }
             if item.isBusy { updateSpinner() }
-            updateNeedsYouGlowMotion()
         }
     }
     /// The strip shows in its window (not a parked workspace's strip or a hidden screen bar). An
@@ -69,7 +68,6 @@ final class TabCell {
             } else if isStripShown != oldValue, item.isBusy {
                 updateSpinner()
             }
-            if isStripShown != oldValue { updateNeedsYouGlowMotion() }
         }
     }
     /// A resync arrived while the strip was hidden (TabCell+StatusIndicator).
@@ -206,7 +204,6 @@ final class TabCell {
     var audioLayer: CALayer? // speaker of a tab playing sound (TabCell+AudioBadge)
     var audioBackgroundLayer: CALayer? // the speaker button's hover and press fill
     var hibernationRingLayer: CAShapeLayer? // dotted ring of a hibernated tab (TabCell+HibernationRing)
-    var needsYouGlowLayer: CALayer? // the waiting tab's halo in place of its mark (TabCell+NeedsYouGlow)
     var countPillLayer: CALayer? // an agent chat's count pill, `experiments.agentBadges` (TabCell+CountPill)
 
     var hasCloseLayers: Bool { closeBackgroundLayer != nil || closeGlyphLayer != nil }
@@ -440,7 +437,6 @@ final class TabCell {
             // A hibernated tab keeps its title color (Chrome's discarded tabs do too); the ring marks it.
             let text = site?.ink ?? (isSelected ? Palette.textPrimary : Palette.textSecondary)
             hibernationRingLayer?.strokeColor = Self.hibernationRingColor.cgColor
-            applyNeedsYouGlowColor()
             titleLayer.foregroundColor = text.cgColor
             machineLayer?.foregroundColor = item.machineBadgeColor.cgColor
             applyMachineIcon()
@@ -565,7 +561,6 @@ final class TabCell {
             && !runsIntoCard && !isLifted && bounds.width > 12 && bounds.height > 12
         let pillFrame = floatsInConnectedSheet ? bounds.insetBy(dx: 1.5, dy: 1) : bounds
         backgroundLayer.frame = pillFrame
-        layoutNeedsYouGlow(pill: pillFrame, onPath: onPath)
         layoutSeparator(slot: slot, pill: bounds)
         // At most half the pill's height; inset Connected Tab Sheet pills subtract 1 pt to stay concentric.
         backgroundLayer.cornerRadius = min(floatsInConnectedSheet ? max(4, m.cornerRadius - 1) : m.cornerRadius, pillFrame.height / 2)

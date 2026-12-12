@@ -214,11 +214,13 @@ impl Mux {
         held: &HeldFinish,
     ) -> anyhow::Result<()> {
         use super::agent_notification_delivery::{AgentEvent, Delivery};
-        if self.agent_notification_delivery(Some(AgentEvent::TaskComplete)) == Delivery::Off {
+        let delivery = self.agent_notification_delivery(Some(AgentEvent::TaskComplete));
+        if delivery == Delivery::Off {
             return Ok(());
         }
         let Some(surface) = self.resource_surface_for_terminal(terminal_id) else { return Ok(()) };
-        self.create_durable_notification(
+        // Badge: the unread record and its ring, with no desktop banner.
+        self.create_durable_notification_with(
             &Actor::Daemon,
             &format!("agent-hook-notification-{}", held.sequence),
             held.title.clone(),
@@ -227,6 +229,7 @@ impl Mux {
             held.level,
             Some(surface),
             NotificationSource::Agent,
+            delivery == Delivery::Banner,
         )
         .with_context(|| format!("held agent finish for sequence {}", held.sequence))?;
         Ok(())

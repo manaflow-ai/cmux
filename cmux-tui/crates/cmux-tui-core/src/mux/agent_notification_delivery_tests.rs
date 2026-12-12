@@ -2,14 +2,12 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn agent_delivery_settings_allow_all_eighteen_independent_combinations() {
+fn agent_delivery_settings_allow_all_twenty_seven_independent_combinations() {
     let choices =
         [("off", Delivery::Off), ("badge", Delivery::Badge), ("banner", Delivery::Banner)];
     for (permission, expected_permission) in choices {
         for (question, expected_question) in choices {
-            for (completion, expected_completion) in
-                [("off", Delivery::Off), ("banner", Delivery::Banner)]
-            {
+            for (completion, expected_completion) in choices {
                 let levels = AgentNotificationLevels::from_settings(&json!({
                     "notifications": {"delivery": {"permissionRequest": permission, "question": question, "taskComplete": completion}}
                 }));
@@ -23,7 +21,7 @@ fn agent_delivery_settings_allow_all_eighteen_independent_combinations() {
 
 #[test]
 fn agent_delivery_leaves_unconfigured_and_unsupported_choices_at_normal_delivery() {
-    for root in [json!({}), json!({"notifications":{"delivery":{"taskComplete":"badge"}}})] {
+    for root in [json!({}), json!({"notifications":{"delivery":{"taskComplete":"loud"}}})] {
         let levels = AgentNotificationLevels::from_settings(&root);
         for event in [AgentEvent::PermissionRequest, AgentEvent::Question, AgentEvent::TaskComplete]
         {

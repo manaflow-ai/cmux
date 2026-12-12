@@ -64,7 +64,7 @@ import Testing
         #expect(h.list.rowPool.badgeRules.badges.calls <= Self.states.count)
     }
 
-    /// The kept answers are the rules' answers: every row draws the badge and the tone a fresh call gives.
+    /// The kept answers are the rules' answers: every row draws the badge a fresh call gives.
     @Test func keptAnswersAreTheRulesAnswers() {
         let rules = WorkspaceRowBadgeRules()
         for detailed in [false, true] {
@@ -74,7 +74,6 @@ import Testing
                     let kept = WorkspaceRowBadges(unread: unread, activity: activity, detailed: detailed, rules: rules)
                     #expect(fresh == kept, "\(unread) \(activity) detailed \(detailed)")
                     #expect(WorkspaceRowBadges.simple(fresh.pending) == WorkspaceRowBadges.simple(kept.pending, rules: rules))
-                    #expect(WorkspaceRowView.needsYouTone(fresh) == WorkspaceRowView.needsYouTone(kept, rules: rules))
                 }
             }
         }

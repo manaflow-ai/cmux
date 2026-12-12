@@ -1635,11 +1635,6 @@
               "key": "notifications.showPreviews",
               "title": "Show message previews",
               "summary": "Include what the agent said inside notification banners."
-            },
-            {
-              "key": "status.runNotifyMinimumSeconds",
-              "title": "Notify after long runs",
-              "summary": "Alert when a terminal command finishes after running longer than this."
             }
           ]
         },
@@ -1666,6 +1661,11 @@
               "key": "notifications.delivery.taskComplete",
               "title": "Task complete",
               "summary": "How cmux alerts you when an agent finishes its turn."
+            },
+            {
+              "key": "status.runNotifyMinimumSeconds",
+              "title": "Long command finished",
+              "summary": "Alert when a terminal command finishes after running longer than this."
             }
           ]
         },
@@ -1702,12 +1702,7 @@
             {
               "key": "notifications.attention.style",
               "title": "Attention ring",
-              "summary": "Highlight panes that need your attention with an animated ring."
-            },
-            {
-              "key": "notifications.attention.mark",
-              "title": "Needs You indicator",
-              "summary": "Mark waiting tabs and sidebar rows with a badge or subtle glow."
+              "summary": "Highlight panes that need you."
             },
             {
               "key": "notifications.attention.moveToTop",
@@ -1765,12 +1760,17 @@
               "key": "shortcuts.showModifierHoldHints",
               "title": "Show modifier hold hints",
               "summary": "Hold ⌘ or ⌃ briefly to display shortcut labels on controls."
+            },
+            {
+              "key": "palette.searchHistory",
+              "title": "Remember palette searches",
+              "summary": "Rank frequently picked items higher in the Command Palette."
             }
           ]
         },
         {
           "id": "navigation",
-          "title": "Tabs and Sidebar",
+          "title": "Switching",
           "rows": [
             {
               "key": "tabs.commandDigits",
@@ -1783,30 +1783,9 @@
               "summary": "Jump to the last item like a browser, or always the ninth item."
             },
             {
-              "key": "sidebar.stepping",
-              "title": "Step shortcuts target",
-              "summary": "Choose what ⌃⌘[ and ⌃⌘] cycle through."
-            },
-            {
               "key": "sidebar.steppingWraps",
               "title": "Wrap around at ends",
               "summary": "Loop from the last item back to the first when stepping."
-            }
-          ]
-        },
-        {
-          "id": "palette-remote",
-          "title": "Command Palette and Remote",
-          "rows": [
-            {
-              "key": "palette.searchHistory",
-              "title": "Remember palette searches",
-              "summary": "Rank frequently picked items higher in the Command Palette."
-            },
-            {
-              "key": "macScreen.systemShortcuts",
-              "title": "Forward system shortcuts on Mac Screen",
-              "summary": "Send macOS shortcuts like ⌘Tab to the remote Mac while viewing it."
             }
           ]
         }
@@ -1929,6 +1908,11 @@
               "key": "macScreen.onlyPersonStartsViewing",
               "title": "Require your click to view screens",
               "summary": "Prevent agents from opening remote Mac screens on their own."
+            },
+            {
+              "key": "macScreen.systemShortcuts",
+              "title": "Forward system shortcuts on Mac Screen",
+              "summary": "Send macOS shortcuts like ⌘Tab to the remote Mac while viewing it."
             }
           ]
         },

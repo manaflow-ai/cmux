@@ -75,15 +75,8 @@ final class WorkspaceRowView: SidebarRowView {
     /// when the same workspace's work finishes (`configureBadges`), never on a first configure or a
     /// row the pool hands to another workspace (cleared in `prepareForReuse`).
     var shownBadges: (workspace: WorkspaceID, states: [StatusIndicatorState])?
-    /// The state a waiting row's glow stands in for, its halo (WorkspaceRowView+NeedsYouGlow), its list's kept badge rules.
-    var needsYouTone: StatusIndicatorState?, needsYouGlowLayer: CALayer?, badgeRules: WorkspaceRowBadgeRules?
-    /// The glow cleared the marks (`hideMarksForNeedsYouGlow`): the layout brings them back once it stops.
-    var marksHiddenForGlow = false
-    /// The window is on screen and not covered, as the list tracks it for the rows' indicators
-    /// (`SidebarListView.setWindowVisible`): the glow breathes only then.
-    var isNeedsYouWindowVisible = true {
-        didSet { if isNeedsYouWindowVisible != oldValue { updateNeedsYouGlowMotion() } }
-    }
+    /// Its list's kept badge rules (`SidebarRowViewPool.badgeRules`).
+    var badgeRules: WorkspaceRowBadgeRules?
     /// `experiments.agentBadges` (WorkspaceRowView+AgentPill): the setting this row drew with, the pill it shows (nil:
     /// none) and for which workspace (a pill cross-fades only when the same workspace's state changes). The views are
     /// made the first time the experiment is on; off, the row has neither.
@@ -306,13 +299,6 @@ final class WorkspaceRowView: SidebarRowView {
         shownAgentPill = nil
     }
 
-    /// A row made or parked while its window is covered starts from the window's own state, as a row's
-    /// indicators do; the list keeps it current after that (`SidebarListView.setWindowVisible`).
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if let window { isNeedsYouWindowVisible = window.occlusionState.contains(.visible) }
-    }
-
     private struct Content: Hashable {
         var ws: SidebarWorkspace
         var group: GroupID?
@@ -322,8 +308,8 @@ final class WorkspaceRowView: SidebarRowView {
         var rowBadge: SidebarRowBadgeStyle, stackLimit: Int, busyUnreadMark: SidebarBusyUnreadMark
         var rowTitle: SidebarRowTitleMode, rowTitleSingleChat: Bool
         var agentBadges: AgentBadgesExperiment
-        /// The badge or glow (`notifications.attention.mark`) and the glow's breath (WorkspaceRowView+NeedsYouGlow).
-        var needsYouMark = DesignSettings.shared.attention.mark, animatesLoops = Motion.indicators.animatesLoops
+        /// Whether loops run (Reduce Motion, speed off).
+        var animatesLoops = Motion.indicators.animatesLoops
         var row: WorkspaceRowContent?
         /// The agent's dot glyph once read (`appearance.agentSignature`): its arrival configures the row again.
         var signature: SidebarAgentSignature?

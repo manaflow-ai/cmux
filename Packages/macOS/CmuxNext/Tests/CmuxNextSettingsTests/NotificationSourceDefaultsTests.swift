@@ -24,7 +24,6 @@ struct NotificationSourceDefaultsTests {
         #expect(ring.showsOnTab == AttentionSettings.showOnTabDefault)
         #expect(ring.showsOnSidebar == AttentionSettings.showOnSidebarDefault)
         #expect(ring.movesToTop == AttentionSettings.moveToTopDefault)
-        #expect(ring.movesToTopOnAgentFinish == AttentionSettings.moveToTopOnAgentFinishDefault)
         let blinks = AttentionSettings.blinkRange
         #expect(Double(blinks.lowerBound)...Double(blinks.upperBound) == AttentionSettings.blinkCountRange)
         #expect(AttentionSettings.durationRange == AttentionSettings.pulseDurationRange)

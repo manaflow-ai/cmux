@@ -62,11 +62,9 @@ impl AgentNotificationLevels {
         Self {
             permission_request: request("permissionRequest"),
             question: request("question"),
-            task_complete: if level("taskComplete") == Some("off") {
-                Delivery::Off
-            } else {
-                Delivery::Banner
-            },
+            // Off, Badge or Banner like the other three events (Leo approved the Keyboard and
+            // Notifications settings proposal, 2026-12-08: "Go").
+            task_complete: request("taskComplete"),
             blocked: match level("blocked") {
                 Some("badge") => Delivery::Badge,
                 Some("banner") => Delivery::Banner,

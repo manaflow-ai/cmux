@@ -1,9 +1,11 @@
 public import CmuxNextDesign
 
-/// `sidebar.numbering`, `sidebar.cmd9`, `sidebar.stepping` and
-/// `sidebar.steppingWraps` in cmux.json (SIDEBAR-NUMBERING-AND-STEPPING):
-/// how Cmd-1…9 and Cmd-Ctrl-[ / ] walk the sidebar. A missing key is its
-/// default; a bad value is the default plus a diagnostic.
+/// `sidebar.numbering`, `sidebar.cmd9` and `sidebar.steppingWraps` in cmux.json
+/// (SIDEBAR-NUMBERING-AND-STEPPING): how Cmd-1…9 and Cmd-Ctrl-[ / ] walk the sidebar.
+/// A missing key is its default; a bad value is the default plus a diagnostic.
+/// Cmd-Ctrl-[ / ] always step through every item: the retired `sidebar.stepping`
+/// is ignored (Leo approved the Keyboard and Notifications settings proposal,
+/// 2026-12-08: "Go").
 public nonisolated struct SidebarNavigationSetting {
     public nonisolated init() {}
     // The paths and defaults are generated from schemas/settings/source/sidebar.json.
@@ -11,7 +13,7 @@ public nonisolated struct SidebarNavigationSetting {
     static func parse(_ root: JSONValue, into result: inout SidebarNavigationSettings, diagnostics: inout [SettingsDiagnostic]) {
         result.numbering = choice(root, numberingPath, fallback: numberingDefault, &diagnostics)
         result.cmd9 = choice(root, cmd9Path, fallback: cmd9Default, &diagnostics)
-        result.stepping = choice(root, steppingPath, fallback: steppingDefault, &diagnostics)
+        result.stepping = .allItems
         result.steppingWraps = steppingWrapsDefault
         if let value = root.value(at: steppingWrapsPath) {
             if let flag = value.boolValue {

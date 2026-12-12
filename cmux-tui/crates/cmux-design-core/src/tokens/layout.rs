@@ -1,5 +1,5 @@
 //! Layout and settings rules of CmuxNextDesignTokens: the pane attention settings
-//! (`AttentionSettings.swift`: `AttentionStyle`, `AttentionMarkLook`, `AttentionSettings`,
+//! (`AttentionSettings.swift`: `AttentionStyle`, `AttentionSettings`,
 //! `AttentionMark`), the one-axis list scroll rule (`CloseFocus/ListViewport.swift`:
 //! `ListViewport`, `ListViewportRows`, `ListViewportChange`), `NoticeTiming.swift`,
 //! `SidebarNavRow.swift`, `TabShellIconTheme.swift`, `TerminalCellBackgrounds.swift`,

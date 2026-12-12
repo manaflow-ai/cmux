@@ -59,6 +59,36 @@ import Testing
         #expect(try Self.resolve(registry, [.control], in: context) == "selectWorkspaceByNumber 3")
     }
 
+    /// End to end through the key router's own lookup (`KeyRouter.resolve`: the event's shortcuts
+    /// against `RegistryKeyBindings(registry).table`), with a terminal, a page and an agent chat
+    /// focused: after the Settings value is written and applied, Cmd-3 selects the third tab and
+    /// Ctrl-3 the third workspace; back on Workspaces, Cmd-3 is the third workspace again. Leo approved
+    /// the Keyboard and Notifications settings proposal (2026-12-08): "Go".
+    @Test(arguments: ["terminal", "page", "agent"])
+    func theKeyRouterTableFollowsTheSetting(_ surface: String) throws {
+        let context = KeyContext([KeyContext.surfaceKind: .string(surface)])
+        func routed(_ registry: ActionRegistry, _ modifiers: NSEvent.ModifierFlags) throws -> String? {
+            let event = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
+                characters: "3", charactersIgnoringModifiers: "3", isARepeat: false, keyCode: UInt16(kVK_ANSI_3)
+            ))
+            let table = RegistryKeyBindings(registry).table
+            for shortcut in registry.shortcuts(for: event) {
+                if let winner = table.resolve([shortcut], in: context, isRunnable: { _ in true }).winner {
+                    return winner.command.rawValue
+                }
+            }
+            return nil
+        }
+        let applier = Self.applier()
+        applier.apply(Self.snapshot(["commandDigits": .string("tabs")]))
+        #expect(try routed(applier.registry, [.command]) == "selectSurfaceByNumber")
+        #expect(try routed(applier.registry, [.control]) == "selectWorkspaceByNumber")
+        applier.apply(Self.snapshot(["commandDigits": .string("workspaces")]))
+        #expect(try routed(applier.registry, [.command]) == "selectWorkspaceByNumber")
+        #expect(try routed(applier.registry, [.control]) == "selectSurfaceByNumber")
+    }
+
     @Test func aBindingTheUserSetForEitherActionKeepsBothWhereTheyAre() {
         let applier = Self.applier()
         applier.apply(Self.snapshot(["commandDigits": .string("tabs")], bindings: ["selectWorkspaceByNumber": .string("cmd+opt+1")]))

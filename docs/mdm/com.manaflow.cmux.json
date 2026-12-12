@@ -6073,26 +6073,10 @@
       "title" : "Flash When Typing Reads It",
       "type" : "boolean"
     },
-    "notifications.attention.mark" : {
-      "default" : "badge",
-      "description" : "How a tab and a sidebar row that wait for you show it: the badge, or a gentle glow until you look at them.",
-      "enum" : [
-        "badge",
-        "glow"
-      ],
-      "title" : "Needs You Look",
-      "type" : "string"
-    },
     "notifications.attention.moveToTop" : {
       "default" : true,
       "description" : "A notification moves its workspace to the top, unless you are looking at it.",
       "title" : "Move the Workspace to the Top",
-      "type" : "boolean"
-    },
-    "notifications.attention.moveToTopOnAgentFinish" : {
-      "default" : false,
-      "description" : "Unless you are looking at its pane.",
-      "title" : "Move the Workspace to the Top When Its Agent Finishes",
       "type" : "boolean"
     },
     "notifications.attention.persist" : {
@@ -6182,6 +6166,7 @@
       "description" : "Task Complete",
       "enum" : [
         "off",
+        "badge",
         "banner"
       ],
       "title" : "Task Complete",
@@ -6203,11 +6188,8 @@
       "default" : "focus",
       "description" : "Clear Notification When",
       "enum" : [
-        "keystroke",
-        "click",
         "focus",
-        "explicit",
-        "timeout",
+        "keystroke",
         "never"
       ],
       "title" : "Clear Notification When",
@@ -6369,11 +6351,8 @@
     "notifications.sources.agent.dismissal" : {
       "description" : "Agents",
       "enum" : [
-        "keystroke",
-        "click",
         "focus",
-        "explicit",
-        "timeout",
+        "keystroke",
         "never"
       ],
       "title" : "Agents",
@@ -6382,11 +6361,8 @@
     "notifications.sources.cli.dismissal" : {
       "description" : "cmux notify",
       "enum" : [
-        "keystroke",
-        "click",
         "focus",
-        "explicit",
-        "timeout",
+        "keystroke",
         "never"
       ],
       "title" : "cmux notify",
@@ -6395,11 +6371,8 @@
     "notifications.sources.terminal.dismissal" : {
       "description" : "Terminal Programs",
       "enum" : [
-        "keystroke",
-        "click",
         "focus",
-        "explicit",
-        "timeout",
+        "keystroke",
         "never"
       ],
       "title" : "Terminal Programs",
@@ -7376,16 +7349,6 @@
         "always"
       ],
       "title" : "Show Spaces",
-      "type" : "string"
-    },
-    "sidebar.stepping" : {
-      "default" : "allItems",
-      "description" : "What Command-Control-] and Command-Control-[ step through.",
-      "enum" : [
-        "allItems",
-        "workspacesOnly"
-      ],
-      "title" : "Next and Previous Item",
       "type" : "string"
     },
     "sidebar.steppingWraps" : {

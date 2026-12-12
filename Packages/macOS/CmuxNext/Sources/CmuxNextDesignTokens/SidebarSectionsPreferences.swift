@@ -195,7 +195,7 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// account band always shown; hover-reveal is opt-in (Leo 2026-10-11).
     public var minimalMode: SidebarMinimalMode = .off
     /// Cmd-1…9 and Cmd-Ctrl-[ / ] (`sidebar.numbering`, `sidebar.cmd9`,
-    /// `sidebar.stepping`, `sidebar.steppingWraps`).
+    /// `sidebar.steppingWraps`).
     public var navigation = SidebarNavigationSettings.defaults
     /// The "Did you know" tip card above the footer (`sidebar.cards.tips`,
     /// BOTTOM-LEFT-CARDS K1). The update card always shows when an update

@@ -84,6 +84,20 @@ choice!(
     } default Focus
 );
 
+impl Dismissal {
+    /// The values Settings offers (Leo approved the Keyboard and Notifications settings
+    /// proposal, 2026-12-08: "Go"). The other variants stay for the policy's own table.
+    pub const OFFERED: [&'static str; 3] = ["focus", "keystroke", "never"];
+    /// The old values and what each reads as (`aliases` in schemas/settings/source/notifications.json).
+    pub const ALIASES: [(&'static str, &'static str); 3] =
+        [("click", "keystroke"), ("explicit", "focus"), ("timeout", "focus")];
+
+    /// A stored value as it reads now: an old one maps to its replacement.
+    pub fn reads_as(text: &str) -> &str {
+        Self::ALIASES.iter().find(|(old, _)| *old == text).map_or(text, |(_, new)| new)
+    }
+}
+
 choice!(
     /// When a macOS banner is posted (`notifications.desktop`).
     DesktopMode {

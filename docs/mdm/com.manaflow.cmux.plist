@@ -9256,23 +9256,6 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<string>allItems</string>
-			<key>pfm_description</key>
-			<string>What Command-Control-] and Command-Control-[ step through.</string>
-			<key>pfm_name</key>
-			<string>sidebar.stepping</string>
-			<key>pfm_range_list</key>
-			<array>
-				<string>allItems</string>
-				<string>workspacesOnly</string>
-			</array>
-			<key>pfm_title</key>
-			<string>Next and Previous Item</string>
-			<key>pfm_type</key>
-			<string>string</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
 			<true/>
 			<key>pfm_description</key>
 			<string>Past the last item, the next item is the first again.</string>
@@ -11867,11 +11850,8 @@
 			<string>notifications.dismissal</string>
 			<key>pfm_range_list</key>
 			<array>
-				<string>keystroke</string>
-				<string>click</string>
 				<string>focus</string>
-				<string>explicit</string>
-				<string>timeout</string>
+				<string>keystroke</string>
 				<string>never</string>
 			</array>
 			<key>pfm_title</key>
@@ -11900,11 +11880,8 @@
 			<string>notifications.sources.agent.dismissal</string>
 			<key>pfm_range_list</key>
 			<array>
-				<string>keystroke</string>
-				<string>click</string>
 				<string>focus</string>
-				<string>explicit</string>
-				<string>timeout</string>
+				<string>keystroke</string>
 				<string>never</string>
 			</array>
 			<key>pfm_title</key>
@@ -11917,11 +11894,8 @@
 			<string>notifications.sources.terminal.dismissal</string>
 			<key>pfm_range_list</key>
 			<array>
-				<string>keystroke</string>
-				<string>click</string>
 				<string>focus</string>
-				<string>explicit</string>
-				<string>timeout</string>
+				<string>keystroke</string>
 				<string>never</string>
 			</array>
 			<key>pfm_title</key>
@@ -11934,11 +11908,8 @@
 			<string>notifications.sources.cli.dismissal</string>
 			<key>pfm_range_list</key>
 			<array>
-				<string>keystroke</string>
-				<string>click</string>
 				<string>focus</string>
-				<string>explicit</string>
-				<string>timeout</string>
+				<string>keystroke</string>
 				<string>never</string>
 			</array>
 			<key>pfm_title</key>
@@ -12331,23 +12302,6 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<string>badge</string>
-			<key>pfm_description</key>
-			<string>How a tab and a sidebar row that wait for you show it: the badge, or a gentle glow until you look at them.</string>
-			<key>pfm_name</key>
-			<string>notifications.attention.mark</string>
-			<key>pfm_range_list</key>
-			<array>
-				<string>badge</string>
-				<string>glow</string>
-			</array>
-			<key>pfm_title</key>
-			<string>Needs You Look</string>
-			<key>pfm_type</key>
-			<string>string</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
 			<true/>
 			<key>pfm_description</key>
 			<string>A notification moves its workspace to the top, unless you are looking at it.</string>
@@ -12355,18 +12309,6 @@
 			<string>notifications.attention.moveToTop</string>
 			<key>pfm_title</key>
 			<string>Move the Workspace to the Top</string>
-			<key>pfm_type</key>
-			<string>boolean</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<false/>
-			<key>pfm_description</key>
-			<string>Unless you are looking at its pane.</string>
-			<key>pfm_name</key>
-			<string>notifications.attention.moveToTopOnAgentFinish</string>
-			<key>pfm_title</key>
-			<string>Move the Workspace to the Top When Its Agent Finishes</string>
 			<key>pfm_type</key>
 			<string>boolean</string>
 		</dict>
@@ -12589,6 +12531,7 @@
 			<key>pfm_range_list</key>
 			<array>
 				<string>off</string>
+				<string>badge</string>
 				<string>banner</string>
 			</array>
 			<key>pfm_title</key>

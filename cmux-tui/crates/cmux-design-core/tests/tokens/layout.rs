@@ -18,7 +18,7 @@ fn op(name: &str, request: Value) -> Value {
 
 #[test]
 fn attention_defaults_match_swift() {
-    // AttentionDefaultTests, AttentionThemedFlashTests, AgentTurnRingTests, NeedsYouGlowTests.
+    // AttentionDefaultTests, AttentionThemedFlashTests, AgentTurnRingTests.
     let s = AttentionSettings::default();
     assert_eq!(s.style, AttentionStyle::Steady);
     assert!(s.shows_on_sidebar && s.shows_on_tab);
@@ -30,8 +30,7 @@ fn attention_defaults_match_swift() {
     assert_eq!(s.width, 2.0);
     assert_eq!(s.duration, 3.0);
     assert!(s.persists && s.flashes_on_read && s.flashes_on_typing);
-    assert_eq!(s.mark, AttentionMarkLook::Badge);
-    assert!(s.moves_to_top && !s.moves_to_top_on_agent_finish);
+    assert!(s.moves_to_top);
     assert!(s.rings(false) && !s.rings(true));
     assert!(s.draws_any_ring(), "the unread glow is on by default");
     for style in [AttentionStyle::Steady, AttentionStyle::Blink, AttentionStyle::Pulse] {
@@ -59,18 +58,11 @@ fn an_agent_chat_draws_its_own_look_and_count() {
 }
 
 #[test]
-fn moves_to_top_on_agent_finish() {
-    // NotificationMoveToTopOnAgentFinishTests.
-    let defaults = AttentionSettings::default();
-    assert!(defaults.moves_to_top_for(true) && defaults.moves_to_top_for(false));
+fn moves_to_top_is_one_setting() {
+    // NotificationMoveToTopOnAgentFinishTests: the agent-finish duplicate folded into moveToTop.
+    assert!(rules(&AttentionSettings::default()).moves_to_top);
     let off = AttentionSettings { moves_to_top: false, ..Default::default() };
-    assert!(!off.moves_to_top_for(true) && !off.moves_to_top_for(false));
-    let finish_only = AttentionSettings {
-        moves_to_top: false,
-        moves_to_top_on_agent_finish: true,
-        ..Default::default()
-    };
-    assert!(finish_only.moves_to_top_for(true) && !finish_only.moves_to_top_for(false));
+    assert!(!rules(&off).moves_to_top);
 }
 
 #[test]
@@ -85,13 +77,10 @@ fn attention_ops() {
     );
     assert_eq!(chat["ringStyle"], "ring");
     assert_eq!(chat["blinkCount"], 1);
-    let rules = op(
-        "layout_attention_rules",
-        json!({"settings": {"movesToTop": false, "movesToTopOnAgentFinish": true}, "finishedTurn": true}),
-    );
+    let rules = op("layout_attention_rules", json!({"settings": {"movesToTop": false}}));
     assert_eq!(
         rules,
-        json!({"drawsRing": true, "drawsAnyRing": true, "ringsTerminal": true, "ringsAgentChat": false, "movesToTop": true})
+        json!({"drawsRing": true, "drawsAnyRing": true, "ringsTerminal": true, "ringsAgentChat": false, "movesToTop": false})
     );
     assert_eq!(
         op("layout_attention_ranges", json!({})),
@@ -175,7 +164,7 @@ fn nav_row_defaults_and_wire() {
 fn enum_raw_values_match_swift() {
     let e = op("layout_enums", json!({}));
     assert_eq!(e["AttentionStyle"], json!(["none", "steady", "pulse", "blink"]));
-    assert_eq!(e["AttentionMarkLook"], json!(["badge", "glow"]));
+    assert!(e.get("AttentionMarkLook").is_none(), "notifications.attention.mark is retired");
     assert_eq!(e["FocusRingStyle"], json!(["ring", "glow", "none"]));
     assert_eq!(e["TabShellIconTheme"], json!(["default", "machine"]));
     assert_eq!(e["TerminalCellBackgrounds"], json!(["opaque", "window", "tint", "tintWindow"]));

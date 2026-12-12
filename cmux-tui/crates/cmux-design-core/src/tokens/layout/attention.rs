@@ -24,16 +24,6 @@ raw_enum! {
 }
 
 raw_enum! {
-    /// `AttentionMarkLook` (`notifications.attention.mark`).
-    AttentionMarkLook {
-        /// The unread dot or status mark (the default).
-        Badge = "badge",
-        /// A soft halo in the mark's colour until seen.
-        Glow = "glow",
-    }
-}
-
-raw_enum! {
     /// `FocusRingStyle` (FocusRingSettings.swift), the look a ring draws with.
     FocusRingStyle {
         /// A stroke on the pane's rounded content rect.
@@ -83,12 +73,8 @@ pub struct AttentionSettings {
     pub shows_on_tab: bool,
     /// `showsOnSidebar` (default true).
     pub shows_on_sidebar: bool,
-    /// `mark` (default `badge`).
-    pub mark: AttentionMarkLook,
-    /// `movesToTop` (default true).
+    /// `movesToTop` (default true): every notification, an agent's finished turn included.
     pub moves_to_top: bool,
-    /// `movesToTopOnAgentFinish` (default false).
-    pub moves_to_top_on_agent_finish: bool,
 }
 
 impl Default for AttentionSettings {
@@ -108,20 +94,12 @@ impl Default for AttentionSettings {
             flashes_on_typing: true,
             shows_on_tab: true,
             shows_on_sidebar: true,
-            mark: AttentionMarkLook::Badge,
             moves_to_top: true,
-            moves_to_top_on_agent_finish: false,
         }
     }
 }
 
 impl AttentionSettings {
-    /// `movesToTop(finishedTurn:)`: every notification with `movesToTop`, an agent's finished
-    /// turn with `movesToTopOnAgentFinish` too.
-    pub fn moves_to_top_for(&self, finished_turn: bool) -> bool {
-        self.moves_to_top || (finished_turn && self.moves_to_top_on_agent_finish)
-    }
-
     /// `drawsRing`: the pane's look and the arrival style are not none.
     pub fn draws_ring(&self) -> bool {
         self.style != AttentionStyle::None && self.ring_style != FocusRingStyle::None
@@ -187,8 +165,6 @@ struct SurfaceRequest {
 struct RulesRequest {
     #[serde(default)]
     settings: AttentionSettings,
-    #[serde(default)]
-    finished_turn: bool,
 }
 
 /// `attention_rules`'s reply.
@@ -203,18 +179,18 @@ pub struct AttentionRules {
     pub rings_terminal: bool,
     /// `rings(agentChat: true)`.
     pub rings_agent_chat: bool,
-    /// `movesToTop(finishedTurn:)`.
+    /// `movesToTop`.
     pub moves_to_top: bool,
 }
 
-/// The rules of `settings` for a notification (`finished_turn`: an agent's finished turn).
-pub fn rules(settings: &AttentionSettings, finished_turn: bool) -> AttentionRules {
+/// The rules of `settings` for a notification.
+pub fn rules(settings: &AttentionSettings) -> AttentionRules {
     AttentionRules {
         draws_ring: settings.draws_ring(),
         draws_any_ring: settings.draws_any_ring(),
         rings_terminal: settings.rings(false),
         rings_agent_chat: settings.rings(true),
-        moves_to_top: settings.moves_to_top_for(finished_turn),
+        moves_to_top: settings.moves_to_top,
     }
 }
 
@@ -228,7 +204,7 @@ pub fn call(name: &str, request: &Value) -> OpResult {
         }
         "attention_rules" => {
             let r: RulesRequest = parse(request)?;
-            reply(&rules(&r.settings, r.finished_turn))
+            reply(&rules(&r.settings))
         }
         "attention_ranges" => Ok(json!({
             "blink": [BLINK_RANGE.0, BLINK_RANGE.1],

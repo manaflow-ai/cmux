@@ -197,10 +197,7 @@ fn each_bad_top_level_field_keeps_its_default_in_reading_order() {
         "showPreviews": 1, "toast": {"style": "neon"},
     }));
     let expected = [
-        (
-            "notifications.dismissal",
-            "expected one of \"focus\", \"keystroke\", \"click\", \"explicit\", \"timeout\", \"never\"",
-        ),
+        ("notifications.dismissal", "expected one of \"focus\", \"keystroke\", \"never\""),
         ("notifications.timeoutSeconds", "clamped to 1.0...86400.0"),
         (
             "notifications.desktop",
@@ -338,7 +335,7 @@ fn each_source_reads_its_overrides() {
     assert_eq!(
         sources["cli"],
         SourceOverrides {
-            dismissal: Some("click".into()),
+            dismissal: Some("keystroke".into()),
             color: Some(Rgb { hex: 0xFF8800, alpha: 1.0 }),
             sound: Some("Pop".into()),
             desktop: Some(false),
@@ -369,7 +366,7 @@ fn bad_source_fields_are_diagnostics_in_source_order() {
         [
             (
                 "notifications.sources.cli.dismissal",
-                "expected one of \"focus\", \"keystroke\", \"click\", \"explicit\", \"timeout\", \"never\""
+                "expected one of \"focus\", \"keystroke\", \"never\""
             ),
             ("notifications.sources.cli.color", "expected a #RRGGBB color"),
             ("notifications.sources.terminal", "expected an object"),
@@ -576,5 +573,25 @@ fn css_hex_refuses_anything_else() {
         ["", "#", "#ff88", "#ff88001", "#gg8800", "##ff8800", "red", "#ff8800\n", "+f80", "#ｆ80"]
     {
         assert_eq!(css_hex(text), None, "{text:?}");
+    }
+}
+
+/// Leo approved the Keyboard and Notifications settings proposal (2026-12-08): "Go".
+/// Settings offers three dismissal values; an old stored one reads as its replacement.
+#[test]
+fn old_dismissal_values_map_to_the_three_offered() {
+    for (stored, reads) in [
+        ("focus", "focus"),
+        ("keystroke", "keystroke"),
+        ("never", "never"),
+        ("click", "keystroke"),
+        ("explicit", "focus"),
+        ("timeout", "focus"),
+    ] {
+        let parsed =
+            notifications(json!({"dismissal": stored, "sources": {"cli": {"dismissal": stored}}}));
+        assert!(parsed.diagnostics.is_empty(), "{stored}: {:?}", parsed.diagnostics);
+        assert_eq!(parsed.prefs.dismissal, reads, "{stored}");
+        assert_eq!(parsed.prefs.sources["cli"].dismissal.as_deref(), Some(reads), "{stored}");
     }
 }

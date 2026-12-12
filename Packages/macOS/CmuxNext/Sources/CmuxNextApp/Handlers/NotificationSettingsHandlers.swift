@@ -47,7 +47,7 @@ enum NotificationSettingsHandlers {
         })
         ActionTargetTitles.setPaletteSettingState("notifications.toggleBanners", in: registry) { notifications.preferences.desktop != .never }
         notifications.desktop.bindAllowDesktop(into: registry)
-        for mode in NotificationDismissal.allCases {
+        for mode in NotificationDismissal.offered {
             registry.bind(ActionID(rawValue: "notifications.dismissal.\(mode.rawValue)"), run: { _ in
                 notifications.preferences.dismissal = mode
                 context.writeSetting("set dismissal", ["notifications", "dismissal"], .string(mode.rawValue))

@@ -399,6 +399,28 @@
       "why": "Message Layout (Bubbles, Flat Rows, Cards) is removed from Settings > Chat (Leo, 2026-12-08: \"this is also a really weird option to have? ... i dont think we want those options\"); a stored flat or card reads as nothing, so the chat draws bubbles."
     },
     {
+      "key": "sidebar.stepping",
+      "reason": "Command-Control-[ and Command-Control-] always step through every sidebar item",
+      "why": "Leo approved the Keyboard and Notifications settings proposal (2026-12-08): \"Go\". The Every Item / Workspaces Only choice is cut; a stored value reads as Every Item.",
+      "since": "2026-12-08",
+      "until": "2027-02-06"
+    },
+    {
+      "key": "notifications.attention.mark",
+      "reason": "a waiting tab and sidebar row always show the badge (a stored glow reads as badge)",
+      "why": "Leo approved the Keyboard and Notifications settings proposal (2026-12-08): \"Go\". The Badge / Glow choice is cut and the glow look with it.",
+      "since": "2026-12-08",
+      "until": "2027-02-06"
+    },
+    {
+      "key": "notifications.attention.moveToTopOnAgentFinish",
+      "reason": "Move the Workspace to the Top (notifications.attention.moveToTop) covers an agent finishing too",
+      "replaced_by": "notifications.attention.moveToTop",
+      "why": "Leo approved the Keyboard and Notifications settings proposal (2026-12-08): \"Go\". The hidden duplicate folded into the one setting; its stored value applies while moveToTop is unset.",
+      "since": "2026-12-08",
+      "until": "2027-02-06"
+    },
+    {
       "key": "home.chiefPetEnabled",
       "reason": "cmux has no Chief pet",
       "since": "2026-12-07",

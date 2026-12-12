@@ -609,7 +609,6 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `tabs.commandDigits` | string | `"workspaces"` | `workspaces`, `tabs` | Command-1 to 9 Select. Control-1 to 9 selects the other one. |
 | `sidebar.numbering` | string | `"allItems"` | `allItems`, `workspacesOnly` | Command-Number Shortcuts. Every Item: Home is Command-1. Workspaces Only: the first workspace is Command-1. |
 | `sidebar.cmd9` | string | `"last"` | `last`, `ninth` | Command-9. Goes to the last item, as in browsers, or to the ninth. |
-| `sidebar.stepping` | string | `"allItems"` | `allItems`, `workspacesOnly` | Next and Previous Item. What Command-Control-] and Command-Control-[ step through. |
 | `sidebar.steppingWraps` | boolean | `true` |  | Wrap Around. Past the last item, the next item is the first again. |
 | `sidebar.sections.hidden` | array | `[]` |  | Hidden Sections. Sidebar sections to hide, by id. The section of the selected workspace always shows. |
 | `sidebar.sections.order` | array | `[]` |  | Section Order. Sidebar sections to show first in their part of the sidebar, in this order, by id. |
@@ -805,11 +804,11 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `chief.subagentSidebarShowWords` | array | `[]` |  | Sidebar for Tasks That Mention. Words that put a subagent in the sidebar, added to the built-in ones. |
 | `chief.subagentSidebarHideWords` | array | `[]` |  | Chief's Workspaces for Tasks That Mention. Words that put a subagent in Chief's workspaces, added to the built-in ones. |
 | `chief.subagentSidebarMinWords` | real | `50` | 0 to 1000 | Sidebar for Tasks Longer Than. Tasks with at least this many words go in the sidebar. |
-| `notifications.dismissal` | string | `"focus"` | `keystroke`, `click`, `focus`, `explicit`, `timeout`, `never` | Clear Notification When |
+| `notifications.dismissal` | string | `"focus"` | `focus`, `keystroke`, `never` | Clear Notification When |
 | `notifications.timeoutSeconds` | real | `30` | 1 to 86400 | Timeout. Used when a source clears after a timeout. |
-| `notifications.sources.agent.dismissal` | string |  | `keystroke`, `click`, `focus`, `explicit`, `timeout`, `never` | Agents |
-| `notifications.sources.terminal.dismissal` | string |  | `keystroke`, `click`, `focus`, `explicit`, `timeout`, `never` | Terminal Programs |
-| `notifications.sources.cli.dismissal` | string |  | `keystroke`, `click`, `focus`, `explicit`, `timeout`, `never` | cmux notify |
+| `notifications.sources.agent.dismissal` | string |  | `focus`, `keystroke`, `never` | Agents |
+| `notifications.sources.terminal.dismissal` | string |  | `focus`, `keystroke`, `never` | Terminal Programs |
+| `notifications.sources.cli.dismissal` | string |  | `focus`, `keystroke`, `never` | cmux notify |
 | `notifications.desktop` | string | `"unlessFocused"` | `unlessFocused`, `always`, `whenInactive`, `never` | macOS Banners |
 | `notifications.sound` | string | `"default"` |  | Sound |
 | `notifications.quietHours` | dictionary |  | `start`: HH:MM, `end`: HH:MM | Quiet Hours. No banners or sounds between these times. |
@@ -837,9 +836,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `notifications.attention.flashOnTyping` | boolean | `true` |  | Flash When Typing Reads It |
 | `notifications.attention.showOnTab` | boolean | `true` |  | Mark the Tab |
 | `notifications.attention.showOnSidebar` | boolean | `true` |  | Mark the Sidebar Row |
-| `notifications.attention.mark` | string | `"badge"` | `badge`, `glow` | Needs You Look. How a tab and a sidebar row that wait for you show it: the badge, or a gentle glow until you look at them. |
 | `notifications.attention.moveToTop` | boolean | `true` |  | Move the Workspace to the Top. A notification moves its workspace to the top, unless you are looking at it. |
-| `notifications.attention.moveToTopOnAgentFinish` | boolean | `false` |  | Move the Workspace to the Top When Its Agent Finishes. Unless you are looking at its pane. |
 | `notifications.mutedWorkspaces` | array | `[]` |  | Muted Workspaces. Workspace ids whose notifications are silent. Mute a workspace from its sidebar row menu. |
 | `notifications.sounds.events.finished` | string |  |  | Agent Finished |
 | `notifications.sounds.events.needsInput` | string |  |  | Agent Needs Input |
@@ -856,7 +853,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `notifications.delivery.permissionRequest` | string | `"banner"` | `off`, `badge`, `banner` | Permission Request |
 | `notifications.delivery.question` | string | `"banner"` | `off`, `badge`, `banner` | Question |
 | `notifications.delivery.blocked` | string | `"off"` | `off`, `badge`, `banner` | Agent Blocked. When an agent's status turns Blocked without its own approval or question alert, as screen detection and plugins report it. |
-| `notifications.delivery.taskComplete` | string | `"banner"` | `off`, `banner` | Task Complete |
+| `notifications.delivery.taskComplete` | string | `"banner"` | `off`, `badge`, `banner` | Task Complete |
 | `labs.previewFeatures` | boolean | `false` |  | Show Preview Features. Unfinished surfaces, such as the agent session's coverage label and Pull requests view. |
 | `labs.appStore` | boolean | `false` |  | Show App Store. Browse, install and update apps for cmux. Still being shaped. |
 | `labs.liveTree` | boolean | `false` |  | Live Tree. Show the shared live-tree path and compile lanes in the agent pane. |
