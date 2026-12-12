@@ -62,5 +62,6 @@ extension DevSwitches {
         .workspacesDeflate,
         .workspacesOmitEmpty,
         .workspacesSlim,
+        .chatPagesAhead,
     ]
 }

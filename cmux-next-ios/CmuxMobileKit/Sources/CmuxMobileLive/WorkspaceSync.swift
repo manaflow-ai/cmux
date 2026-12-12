@@ -339,6 +339,10 @@ public final class WorkspaceSync {
         get async { listLaneDone + (await listLane?.replyBytes ?? 0) }
     }
 
+    /// The list is being read in full now (its pages are on the list's channel): background reads
+    /// on this Mac's link (the agent chat's older pages kept ahead) wait for it.
+    var readsWholeList: Bool { listLane != nil }
+
     /// Closes a read's list channel, keeping what it delivered in the line's count.
     private func endListPages(_ lane: WorkspaceListLane) async {
         let bytes: UInt64 = await lane.replyBytes

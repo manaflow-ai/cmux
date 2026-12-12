@@ -53,6 +53,25 @@ fn seqs(page: &Value) -> Vec<u64> {
     page["events"].as_array().unwrap().iter().map(|e| e["seq"].as_u64().unwrap()).collect()
 }
 
+/// Every page says the chat's count of changes to lines already written (`Store::log_stamp`): the
+/// phone keeps older pages on its disk and reads them again only when it differs
+/// (cmux-next-ios `AgentChatPageCache`). A reply without the field is an older daemon's, and the
+/// phone then keeps none.
+#[test]
+fn a_page_says_the_logs_stamp() {
+    let hub = hard_stopped();
+    let page = handle(
+        &hub,
+        method::MUX_EVENTS,
+        &json!({"sessionId": "c", "beforeSeq": 4, "limit": 2}),
+        None,
+    )
+    .unwrap();
+    assert_eq!(seqs(&page), [2, 3]);
+    assert_eq!(page["logStamp"], json!(hub.page_log_stamp("c")));
+    assert!(page["logStamp"].is_u64(), "{}", page["logStamp"]);
+}
+
 /// A client that saw seq 3 before the stop (a lag's resync, a reconnect reading its own cursor)
 /// reads what came after it, not `cursor_future`, before the chat's log is loaded.
 #[test]

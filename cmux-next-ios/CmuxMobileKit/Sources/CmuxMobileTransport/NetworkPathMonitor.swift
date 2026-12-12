@@ -60,6 +60,7 @@ public final class NetworkPathMonitor: @unchecked Sendable {
             setCellularPath(cellular: path.usesInterfaceType(.cellular))
             #endif
             Self.timeline(path, last: &state.timelineWord)
+            Self.constrained.withLock { $0 = path.isConstrained }
             let signature = Self.signature(path)
             if let event = state.filter.update(satisfied: path.status == .satisfied, signature: signature) {
                 continuation.yield(event)
@@ -81,6 +82,11 @@ public final class NetworkPathMonitor: @unchecked Sendable {
     deinit {
         monitor.cancel()
     }
+
+    /// The network is in Low Data Mode (`NWPath.isConstrained`), as the last path update said;
+    /// false before the first. Background reads (the agent chat's older pages kept ahead) wait while it is.
+    public static var isConstrained: Bool { constrained.withLock { $0 } }
+    private static let constrained = OSAllocatedUnfairLock(initialState: false)
 
     /// The phone's network on the session timeline, when it changes: the kind (Wi-Fi, cellular), whether a VPN
     /// carries it (a `utun`/`ipsec`/`ppp` interface first in line, or the path's "other" type), and the

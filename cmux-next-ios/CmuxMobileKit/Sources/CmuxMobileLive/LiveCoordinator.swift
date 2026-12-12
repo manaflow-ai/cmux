@@ -248,6 +248,9 @@ public final class LiveCoordinator {
     @ObservationIgnored var sourcedSessions: [String: (tabID: String, macID: String, session: String?, provisional: Bool)] = [:]
     /// Where agent chats keep their newest records on this phone (each Mac's acpmux sources use it).
     @ObservationIgnored public var transcriptCache: AgentTranscriptCache? = .standard
+    /// Where each open chat's older pages are kept ahead (`ChatPagePrefetcher`); nil keeps none
+    /// (tests, and after sign-out).
+    @ObservationIgnored public var pageCache: AgentChatPageCache? = .standard
     /// Each Mac's last agent catalog (its agents, models, effort levels, modes), so a new chat's
     /// picker shows the Mac's choices at once while the Mac is asked again (``newChatChoices``).
     @ObservationIgnored public var catalogCache: AgentCatalogCache? = .standard
@@ -1145,6 +1148,7 @@ public final class LiveCoordinator {
         let session = MacSession(macID: mac.id, name: mac.name, link: controller, deviceID: identity.link,
                                  deviceName: deviceName, feedStore: feedStore, feedOverride: feedOverride)
         session.acpmux.transcriptCache = transcriptCache
+        session.acpmux.pageCache = pageCache
         let macID = mac.id
         // Every whole catalog the Mac answers is kept for the next new chat's picker.
         let account = userID
@@ -1190,7 +1194,10 @@ public final class LiveCoordinator {
         session.acpmux.cancelWaiters()
         // Signed out: the unbind below ends each chat's link, which saves its kept copy; nothing
         // of the account may be written back after sign-out deleted it.
-        if stopped { session.acpmux.transcriptCache = nil }
+        if stopped {
+            session.acpmux.transcriptCache = nil
+            session.acpmux.pageCache = nil
+        }
         Task {
             await session.workspaces.unbind()
             await session.acpmux.bind(nil)
@@ -1377,6 +1384,7 @@ public final class LiveCoordinator {
         restTask?.cancel()
         restTask = nil
         transcriptCache = nil
+        pageCache = nil
         catalogCache = nil
         keptSessionIDs = [:]
         ChiefSources.shared.stop()

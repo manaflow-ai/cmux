@@ -3535,6 +3535,10 @@ async fn dispatch_method(
             let reader = crate::author::author(&params).ok().flatten();
             let read_through = hub.read_through(&s, crate::hub::reader_of(reader.as_ref()));
             let mut reply = json!({"session": detail, "events": events, "hasMore": page.has_more, "lastSeq": last, "pageThrough": through, "presence": presence, "turnOpener": opener, "readThrough": read_through});
+            // The count of changes to lines already written (`Store::log_stamp`, as
+            // `_acpmux/events` says it): a reader that keeps older pages reads them again when
+            // it differs. Its presence says this daemon sends it on every page.
+            reply["logStamp"] = json!(hub.page_log_stamp(&s.id));
             // Asked `settled` and none answered: say so, and write it for the chat's next open.
             if let Some(key) = settled_key {
                 reply["settled"] = Value::Null;

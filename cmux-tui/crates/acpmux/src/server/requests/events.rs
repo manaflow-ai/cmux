@@ -238,6 +238,10 @@ pub(super) fn handle(
         "pageThrough": through,
         // The session the page is of: a copy never joins another journal of the same id.
         "createdAt": created,
+        // The chat's count of changes to lines already written (`Store::log_stamp`): a reader
+        // that keeps pages (the phone's kept older pages) reads them again when it differs.
+        // Null when the log does not read; a daemon before this field sends none.
+        "logStamp": hub.page_log_stamp(&s.id),
     });
     if let Some(seen) = seen_seq {
         reply["seenSeq"] = json!(seen);
