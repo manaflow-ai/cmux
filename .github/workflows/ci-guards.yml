@@ -1110,7 +1110,7 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_nightly_publication_outcome.py
 
-      - name: Validate the classic sign-runner picks run beside the build
+      - name: Validate classic nightly runner timing and publish dependencies
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_nightly_job_dependencies.py
 

@@ -1,50 +1,31 @@
 """The classic nightly keeps independent work off the merge-to-publish path."""
 
-from pathlib import Path
-import json
-import subprocess
+import unittest
+
+from test_classic_nightly_job_conditions import load, needs_of
 
 
-ROOT = Path(__file__).resolve().parents[1]
+class NightlyJobDependencies(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.jobs = load("nightly.yml")["jobs"]
+
+    def test_signing_queue_check_can_overlap_the_build(self):
+        self.assertEqual(needs_of(self.jobs["pick-classic-sign-runner"]), ["decide"])
+
+    def test_prepare_checks_availability_after_the_build_releases_its_runner(self):
+        self.assertIn("build-nightly-app", needs_of(self.jobs["pick-classic-prepare-runner"]))
+
+    def test_consumers_keep_their_direct_dependencies(self):
+        for job, required in {
+            "prepare-nightly-variant": {"build-nightly-app", "pick-classic-sign-runner", "pick-classic-prepare-runner"},
+            "build-sign-notarize-nightly": {"decide", "build-nightly-app", "prepare-nightly-variant", "pick-classic-sign-runner"},
+            "verify-signed-nightly": {"decide", "build-nightly-app", "prepare-nightly-variant", "pick-classic-sign-runner"},
+            "publish-nightly": {"decide", "build-nightly-app", "build-sign-notarize-nightly", "verify-signed-nightly"},
+        }.items():
+            with self.subTest(job=job):
+                self.assertFalse(required.difference(needs_of(self.jobs[job])))
 
 
-def nightly_jobs():
-    script = 'require "yaml"; require "json"; puts JSON.generate(YAML.load_file(ARGV[0])["jobs"])'
-    output = subprocess.run(
-        ["ruby", "-e", script, ROOT / ".github/workflows/nightly.yml"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    return json.loads(output)
-
-
-def needs(job):
-    value = job.get("needs", [])
-    return [value] if isinstance(value, str) else value
-
-
-def test_runner_checks_overlap_the_app_build():
-    jobs = nightly_jobs()
-
-    assert needs(jobs["pick-classic-sign-runner"]) == ["decide"]
-    assert needs(jobs["pick-classic-prepare-runner"]) == ["decide"]
-
-
-def test_publish_path_keeps_dependencies_whose_outputs_it_reads():
-    jobs = nightly_jobs()
-
-    # GitHub exposes outputs only for direct needs. These apparently transitive
-    # edges are therefore data dependencies, not removable ordering edges.
-    assert needs(jobs["build-sign-notarize-nightly"]) == [
-        "decide",
-        "build-nightly-app",
-        "prepare-nightly-variant",
-        "pick-classic-sign-runner",
-    ]
-    assert needs(jobs["publish-nightly"]) == [
-        "decide",
-        "build-nightly-app",
-        "build-sign-notarize-nightly",
-        "verify-signed-nightly",
-    ]
+if __name__ == "__main__":
+    unittest.main()
