@@ -91,8 +91,9 @@ extension TabStripView {
             orderOverride = ids
             sync(fromModel: false)
             model.send(.moveGroup(drag.groupID, to: drag.currentTabIndex))
+        } else {
+            relayout(animated: !reduceMotion)
         }
-        relayout(animated: !reduceMotion)
     }
 
     func cancelGroupDrag() {
