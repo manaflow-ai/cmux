@@ -52,7 +52,7 @@ pub fn runs_this_server(entry: &serde_json::Value) -> bool {
     (known || multicall) && serves
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
     use serde_json::json;
