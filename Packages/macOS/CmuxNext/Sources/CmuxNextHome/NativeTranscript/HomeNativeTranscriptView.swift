@@ -658,7 +658,10 @@ public final class HomeNativeTranscriptView: NSView {
             chiefOnboarding.applyColors(bubbles: active, primary: Palette.textPrimary, secondary: Palette.textSecondary, tertiary: Palette.textTertiary,
                                         fill: Palette.elevatedBackground, hover: Palette.hoverFill, selection: Palette.selectionFill, inset: Palette.groupFill,
                                         border: Palette.separator, lit: Palette.litGlyph, danger: Palette.danger)
-            noticeLabel.textColor = Palette.textSecondary
+            // The notice is part of the transcript surface, so use the same background-adjusted
+            // caption colour as the Home palette. The raw chrome token can be too faint over a
+            // translucent or lifted light Home surface.
+            noticeLabel.textColor = active.secondaryText.nsColor
         }
         drop.highlight.applyTheme()
     }

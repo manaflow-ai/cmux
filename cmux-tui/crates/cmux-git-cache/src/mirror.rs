@@ -343,42 +343,11 @@ fn clear_partial_writes_older(dir: &Path, older_than: Duration) -> (u64, u64) {
     removed
 }
 
-/// The `objects/pack/pack-*.keep` locks of fetches that ended without writing their refs.
-/// `git fetch` indexes the pack it downloaded under a `fetch-pack PID on HOST` lock and drops the
-/// lock once the refs are written; a fetch killed in between (the fill's 30-minute bound came
-/// during its connectivity walk) leaves the whole, indexed pack locked and no ref reaching it.
-/// fs-agent-lane-34, 2026-11-27: two such 16 GB packs of manaflow-ai/cmux, a mirror with no refs,
-/// 31 GiB of a 252 GB disk, and each fill downloaded the whole repository again. A lock is stale
-/// when its process is gone from this host or it names another host (a VM made from an image);
-/// any other `.keep` (an operator's, git's own) stays.
-fn stale_fetch_keeps(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir.join("objects").join("pack")) else { return vec![] };
-    let here = this_host();
-    entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "keep"))
-        .filter(|p| {
-            std::fs::read_to_string(p).is_ok_and(|text| keep_is_stale(&text, here.as_deref()))
-        })
-        .collect()
-}
-
-/// Whether a `.keep`'s text is a fetch's lock whose fetch is gone (`stale_fetch_keeps`).
-fn keep_is_stale(text: &str, here: Option<&str>) -> bool {
-    let mut words = text.split_whitespace();
-    let (Some("fetch-pack"), Some(pid), Some("on"), Some(host), None) =
-        (words.next(), words.next(), words.next(), words.next(), words.next())
-    else {
-        return false;
-    };
-    let Ok(pid) = pid.parse::<u32>() else { return false };
-    match here {
-        Some(here) if here == host => !process_alive(pid),
-        Some(_) => true,
-        None => false,
-    }
-}
+#[path = "mirror_keep.rs"]
+mod keep;
+#[cfg(test)]
+use keep::keep_is_stale;
+use keep::{cut_fetch_keeps, has_persistent_keep, stale_fetch_keeps};
 
 fn this_host() -> Option<String> {
     #[cfg(unix)]
@@ -598,20 +567,6 @@ impl Evictor {
         }
         (evicted_count, evicted_bytes)
     }
-}
-
-/// What `git fetch` writes in the `.keep` beside a pack until its refs are written.
-const FETCH_KEEP: &[u8] = b"fetch-pack ";
-
-/// The `.keep` files a `git fetch` left on the packs in `dir` (`Mirrors::adopt_cut_fetch_packs`).
-fn cut_fetch_keeps(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir.join("objects/pack")) else { return Vec::new() };
-    entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "keep"))
-        .filter(|p| std::fs::read(p).is_ok_and(|b| b.starts_with(FETCH_KEEP)))
-        .collect()
 }
 
 /// How a watched fetch ended.
@@ -1529,6 +1484,15 @@ impl Mirrors {
     /// repack, spawned beside serving after the first fill, failed "unable to rename temporary
     /// file" and never ran again, and the mirror grew to 73 packs, 20.6 GiB.
     async fn consolidate(dir: &Path, plan: Consolidate, bitmaps: bool) {
+        let plan = if plan == Consolidate::Full && has_persistent_keep(dir) {
+            eprintln!(
+                "git-cache: {} downgrading Full repack to Geometric: persistent .keep pack present",
+                dir.display()
+            );
+            Consolidate::Geometric
+        } else {
+            plan
+        };
         let sizes = pack_sizes(dir);
         let largest = sizes.iter().copied().max().unwrap_or(0);
         // A repack writes its new pack beside the old ones before it drops them.
@@ -2309,3 +2273,7 @@ mod tests {
         assert!(!abandoned.exists());
     }
 }
+
+#[cfg(test)]
+#[path = "mirror_keep_tests.rs"]
+mod keep_tests;
