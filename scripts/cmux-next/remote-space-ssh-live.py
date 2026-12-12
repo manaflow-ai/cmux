@@ -206,6 +206,16 @@ def check(lane, cid, ok, **evidence):
     return bool(ok)
 
 
+def no_mac_workspace(lane, *cids):
+    """True (each check UNVERIFIED) when the run has no workspace of This Mac: a check that needs one never runs in a
+    host's workspace and fails there (rs-int-17 run 9)."""
+    if S.get("local_ws") and S.get("local_term"):
+        return False
+    for cid in cids:
+        record(lane, cid, "UNVERIFIED", why="the run got no workspace of This Mac (capture_cli_env)")
+    return True
+
+
 def note(what, **evidence):
     safe_print(f"note       {what}  {json.dumps(evidence, default=str)[:700]}", flush=True)
     steps.write(json.dumps({"t": time.time(), "note": what, **evidence}, default=str) + "\n")
@@ -422,29 +432,33 @@ def capture_cli_env():
     if os.path.exists(path):  # an earlier call's file (R16 takes a new credential): never read in place of the new one
         os.remove(path)
     before = set(workspaces())
-    # This Mac's own machine, named: the tag keeps windows of earlier runs, and the most recent one can be in a
-    # Remote Space, where a plain new workspace would start on the host.
     # The tag keeps windows of earlier runs, and the focused one can show a host workspace: a plain Cmd-N would start
     # there. A new workspace of the Default Space (This Mac's) starts on This Mac's daemon; newTab takes no machine.
     sessions = (rpc("snapshot.get").get("topology") or {}).get("sessions") or []
     home = next((x.get("id") for x in sessions if x.get("home")), None)
-    # The new workspace with a terminal tab: another one can appear at the same time (rs-int-17 run 5: the app's
-    # Chief workspace, made at a launch, was taken, and the CLI got no environment).
+    # The new workspace of This Mac (it names no machine) with a terminal tab: another one can appear at the same time
+    # (rs-int-17 run 5: the app's Chief workspace, made at a launch, was taken, and the CLI got no environment; run 9:
+    # the host's own earlier workspaces, listed once its daemon linked after `before`, were taken for This Mac's).
     def local_made(before):
         ws = workspaces()
-        new = sorted(set(ws) - before)
+        new = [m for m in sorted(set(ws) - before) if (ws.get(m) or {}).get("machine") is None]
         with_term = [m for m in new if any(t.get("kind") in ("terminal", "pty") for t in tabs(ws.get(m)))]
         return with_term + [m for m in new if m not in with_term] if with_term else None
     act("space.newWorkspace", {"space": "default"}, focus=False)
-    made = wait(lambda: local_made(before), "a local workspace", 30) or sorted(set(workspaces()) - before)
+    made = wait(lambda: local_made(before), "a local workspace", 30) or []
     # A workspace of This Mac names no machine (a host's names its ssh machine).
     if not made or workspaces().get(made[0], {}).get("machine") is not None:
         note("space.newWorkspace of the Default Space gave no workspace on This Mac; trying Cmd-N",
              made={m: workspaces().get(m) for m in made}, home=home)
+        # Cmd-N makes a workspace in the active window's Space: the Default Space first.
+        act("space.switch", {"space": "default"})
         before = set(workspaces())
         act("newTab", {"focus": False})
-        made = wait(lambda: local_made(before), "a local workspace", 30) or sorted(set(workspaces()) - before)
+        made = wait(lambda: local_made(before), "a local workspace", 30) or []
     note("This Mac's workspace for the CLI environment", home=home, made={m: workspaces().get(m) for m in made})
+    if not made:
+        note("no workspace of This Mac for the CLI environment: the checks that need one are UNVERIFIED")
+        return None, None
     # The workspace can reach the topology before its terminal tab does (run 19): wait for the tab.
     term = wait(lambda: next((t["id"] for t in tabs(workspaces().get(made[0] if made else None))
                               if t.get("kind") in ("terminal", "pty") and str(t.get("id")).startswith("tab_")), None),
@@ -779,6 +793,8 @@ def browser_lane():
     check("browser", "B6", big.get("len") == BIG_MB << 20 and big.get("sha") == expected and daemon("/big"), big=big,
           expected=expected, owners=owners["/big"])
     # B7: this Mac's own localhost:PORT in a local workspace, beside the host's in the Space.
+    if no_mac_workspace("browser", "B7"):
+        return
     mac_server, mac_log = mac_static_server("THIS-MAC-PAGE")
     known = {t["id"] for t in all_tabs() if t.get("kind") == "browser"}
     # debug.terminal.links finds only a mounted terminal: show This Mac's workspace (the Default Space) first,
@@ -1144,6 +1160,8 @@ def new_chat_beside_host(cid, why):
     """New Chat aimed at the pane whose selected tab is the host's terminal, in This Mac's workspace: the chat's agent
     must run on the host, or the app refuses and names the host (its daemon lacks detached conversations); never a
     chat on this Mac. `debug.remote.origin` reads the pane's tabs, their computers and New Chat's placement."""
+    if no_mac_workspace("chat", cid):
+        return
     ws = S["local_ws"]
     here, remote_tab, selected = host_terminal_here(why)
     write_harness()
@@ -1365,6 +1383,8 @@ def terminal_beside_host_after():
     """After the link drop and reconnect: a host terminal made now, then New Terminal beside it (T8): a terminal of the
     host, never one of this Mac. The host's shells are counted once the shell of that host terminal exists, so a late
     shell of it never counts as T8's."""
+    if no_mac_workspace("terminal", "T8"):
+        return
     ws = S["local_ws"]
     shells_start = host_shells()
     here, remote_tab, selected = host_terminal_here("after the link drop, for a new terminal")
@@ -1396,6 +1416,8 @@ def host_terminal_made(cid, why, make, prepare=None):
     (its reference names the host's session) and a new shell on the host, and no new terminal on this Mac (D3). The
     host terminal's own shell, and `prepare(remote_tab)`'s tabs and shells, are counted before `make`, so they never count
     as the new one."""
+    if no_mac_workspace("terminal", cid):
+        return
     ws = S["local_ws"]
     shells_start = host_shells()
     _, remote_tab, selected = host_terminal_here(why)
@@ -1438,6 +1460,8 @@ def d3_page_pick():
     """D3's three create paths that took This Mac in round 3's review, each beside a host terminal in This Mac's
     workspace: a New Tab page browser pick (T9), a typed `!` command (T10) and a divider's Insert New (T11). T9: the
     New Tab page opens beside the host terminal (its source tab); the Browser kind, a typed address, Return."""
+    if no_mac_workspace("terminal", "T9"):
+        return
     ws = S["local_ws"]
     shells_start = host_shells()
     _, remote_tab, selected = host_terminal_here("for the New Tab page's browser pick")
@@ -1521,6 +1545,8 @@ def chat_in_mac_workspace():
     message, never the daemon's error, and the chat stays in the Space on the host (design rules 1 and 2, D8: a chat
     belongs to its computer; a reference move is later work). C7L: the host's chat that is in This Mac's workspace
     (C6's or C6b's): a click on its localhost link opens the host's page, never this Mac's (the decoy on PORT)."""
+    if no_mac_workspace("chat", "C7", "C7L"):
+        return
     ws = S["local_ws"]
     chat_tab = next((t for w in workspaces().values() for t in tabs(w) if t["id"] == S.get("chat_tab")), None)
     if not chat_tab:
