@@ -38,6 +38,9 @@ GATEWAY_CLIENTS = frozenset({
     # #68742: the CEF shim compile on the pull request that changes it, one fleet step; its client is the
     # controller's, sha256-checked (tests/test_ci_cmux_ci_client_guarded.py FALLBACK).
     "cmux-next-cef-shim-compile.yml#shim-compile-fleet",
+    # #80148: the pre-land Swift typecheck submits one fleet step (--report-check --detach) from the packed slot, the
+    # same shape as shim-compile-fleet; it fetches the controller's client when the slot has none.
+    "cmux-next-swift-typecheck.yml#swift-typecheck-fleet",
     "cmux-next-ios-energy-nightly.yml#bench",
     "cmux-next-ios-keyboard-motion.yml#bench",
     "cmux-next-iphone-clips.yml#record",
