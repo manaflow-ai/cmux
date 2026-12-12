@@ -1,7 +1,7 @@
 import XCTest
 
 /// The first-run onboarding, end to end on mock data: Welcome, email sign-in,
-/// the intro's strip of real cmux screens, the space choice, Connect your Mac
+/// the greeting, the intro's strip of real cmux screens, the space choice, Connect your Mac
 /// (which waits until a Mac allows this iPhone) and notifications, then Chief.
 ///
 /// `testFlow*` check behavior. `testCapture*` attach every page in light and
@@ -23,6 +23,9 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         firstRun + ["-cmux-mobile-setup-step", step] + extra
     }
 
+    /// A first run opened on the intro's strip, the greeting under it (Back returns to it).
+    private static var introRun: [String] { at("intro") }
+
     private static func approval(_ states: String) -> [String] { ["-cmux-mobile-setup-approval", states] }
 
     // MARK: - Behavior
@@ -37,7 +40,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         return app
     }
 
-    /// A first run opens on the intro and ends on Chief's conversation (the Chief tab's root)
+    /// A first run opens on the greeting, then the intro, and ends on Chief's conversation (the Chief tab's root)
     /// after the last question: no "Start your first agent" page (Aziz 2026-11-28: it was redundant).
     @MainActor
     func testFlowSetupEndsOnChief() {
@@ -48,7 +51,11 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         for _ in 0..<10 where !tabBar.exists {
             // The tapped page's controls stay in the tree while it slides out: wait for them to
             // leave before looking again, so a second tap never lands mid-push.
-            if app.buttons["setup.intro.continue"].exists {
+            if app.buttons["setup.hello.continue"].exists, app.buttons["setup.hello.continue"].isHittable {
+                seen.append("hello")
+                app.leaveHello()
+                _ = app.buttons["setup.hello.continue"].waitForNonExistence(timeout: 5)
+            } else if app.buttons["setup.intro.continue"].exists {
                 seen.append("intro")
                 app.leaveIntro()
                 _ = app.buttons["setup.intro.continue"].waitForNonExistence(timeout: 5)
@@ -65,10 +72,10 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
                 app.buttons["Not now"].tap()
                 _ = app.buttons["Not now"].waitForNonExistence(timeout: 5)
             } else {
-                _ = waitForAny(app, ["setup.intro.continue", "setup.pair-mac.cta", "Not now", "Manaflow"])
+                _ = waitForAny(app, ["setup.hello.continue", "setup.intro.continue", "setup.pair-mac.cta", "Not now", "Manaflow"])
             }
         }
-        XCTAssertEqual(seen.first, "intro", "setup must open with the intro (pages: \(seen))")
+        XCTAssertEqual(Array(seen.prefix(2)), ["hello", "intro"], "setup must open with the greeting, then the intro (pages: \(seen))")
         XCTAssertTrue(tabBar.waitForExistence(timeout: 15), "setup must end on Chief (pages: \(seen))\n\(app.debugDescription)")
         XCTAssertTrue(app.tabBars.buttons["Chief"].isSelected, "setup ends on the Chief tab\n\(app.debugDescription)")
         XCTAssertTrue(app.textViews["conversation.composer.text"].waitForExistence(timeout: 15),
@@ -81,7 +88,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
     /// next page, and a dot moves to its page. Continue leaves from the last page, where Skip hides.
     @MainActor
     func testFlowIntroStripPages() {
-        let app = launch(Self.firstRun)
+        let app = launch(Self.introRun)
         defer { app.terminate() }
         let tour = app.scrollViews["setup.intro.tour"].firstMatch
         XCTAssertTrue(tour.waitForExistence(timeout: 20), "intro strip\n\(app.debugDescription)")
@@ -103,7 +110,8 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         app.buttons["setup.intro.dot.browser"].tap()
         XCTAssertTrue(waitForSelected(app.buttons["setup.intro.dot.browser"]), "a dot moves to its page")
         XCTAssertNil(stripShows(app, page: "browser"))
-        XCTAssertTrue(app.buttons["setup.intro.skip"].waitForNonExistence(timeout: 5), "Skip hides on the last page")
+        // Skip stays in the bar on the last page, hidden and disabled, so the bar keeps its height.
+        XCTAssertTrue(waitForDisabled(app.buttons["setup.intro.skip"]), "Skip hides on the last page")
         // Skip leaving the bar moves nothing: the strip keeps its top and height (it jumped up and
         // grew when the empty bar collapsed, Aziz 2026-12-02).
         if let moved = frameMoves(tour, from: firstFrame, within: 1.5) {
@@ -125,7 +133,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         defer { XCUIDevice.shared.appearance = before }
         for look in Look.allCases {
             XCUIDevice.shared.appearance = look.device
-            let app = launch(Self.firstRun + ["-cmuxMobile.settings.appearance", look.rawValue])
+            let app = launch(Self.introRun + ["-cmuxMobile.settings.appearance", look.rawValue])
             XCTAssertTrue(app.buttons["setup.intro.dot.terminal"].waitForExistence(timeout: 20), "intro, \(look)\n\(app.debugDescription)")
             for page in ["browser", "agent", "chief", "terminal"] {
                 if let miss = openIntroPage(app, page) {
@@ -140,7 +148,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
     /// Skip leaves the strip from its first page for the next planned step (Aziz 2026-12-01).
     @MainActor
     func testFlowIntroSkip() {
-        let app = launch(Self.firstRun)
+        let app = launch(Self.introRun)
         defer { app.terminate() }
         let skip = app.buttons["setup.intro.skip"]
         XCTAssertTrue(skip.waitForExistence(timeout: 20), "Skip on the intro\n\(app.debugDescription)")
@@ -240,6 +248,16 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
 
     /// The element (an intro dot) is the selected one within `timeout`.
     @MainActor
+    /// Gone, or still in the tree but disabled (a hidden toolbar item keeps its place).
+    private func waitForDisabled(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if !element.exists || !element.isEnabled { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        } while Date() < deadline
+        return !element.exists || !element.isEnabled
+    }
+
     private func waitForSelected(_ element: XCUIElement, timeout: TimeInterval = 6) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
@@ -329,41 +347,61 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
     func testCaptureSetup() {
         let g = "B Setup"
         capture([
-            Scene(group: g, id: "intro", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
+            // The greeting: the chevron, the typed greeting with the person's first name, Get started.
+            Scene(group: g, id: "hello", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
+                C.wait(app.buttons["setup.hello.continue"], "greeting")
+            },
+            Scene(group: g, id: "hello-typing", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 0) { app in
+                C.wait(app.buttons["setup.hello.continue"], "greeting")
+            },
+            Scene(group: g, id: "hello-large-text", args: Self.firstRun + Self.largeText, env: Self.mock, signedIn: false, settle: 3) { app in
+                C.wait(app.buttons["setup.hello.continue"], "greeting")
+            },
+            Scene(group: g, id: "hello-ax-text", args: Self.firstRun + Self.axText, env: Self.mock, signedIn: false, settle: 3) { app in
+                C.wait(app.buttons["setup.hello.continue"], "greeting")
+            },
+            // Get started pushes the intro, setup's progress in the bar.
+            Scene(group: g, id: "intro-after-hello", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
+                C.steps([
+                    { C.tap(app.buttons["setup.hello.continue"], "greeting Get started") },
+                    { C.wait(app.buttons["setup.intro.continue"], "intro") },
+                ])
+            },
+            Scene(group: g, id: "intro", args: Self.introRun, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.wait(app.buttons["setup.intro.continue"], "intro")
             },
             // Each page through its dot, as a person reaches it; a miss if the strip doesn't show it.
-            Scene(group: g, id: "intro-page-agent", args: Self.firstRun, env: Self.mock,
+            Scene(group: g, id: "intro-page-agent", args: Self.introRun, env: Self.mock,
                   signedIn: false, settle: 3) { app in self.openIntroPage(app, "agent") },
-            Scene(group: g, id: "intro-page-chief", args: Self.firstRun, env: Self.mock,
+            Scene(group: g, id: "intro-page-chief", args: Self.introRun, env: Self.mock,
                   signedIn: false, settle: 3) { app in self.openIntroPage(app, "chief") },
-            Scene(group: g, id: "intro-page-browser", args: Self.firstRun, env: Self.mock,
+            Scene(group: g, id: "intro-page-browser", args: Self.introRun, env: Self.mock,
                   signedIn: false, settle: 3) { app in self.openIntroPage(app, "browser") },
-            Scene(group: g, id: "intro-after-swipe", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
+            Scene(group: g, id: "intro-after-swipe", args: Self.introRun, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.wait(app.scrollViews["setup.intro.tour"].firstMatch, "intro strip") },
                     { app.scrollViews["setup.intro.tour"].firstMatch.swipeLeft(); return nil },
                 ])
             },
-            Scene(group: g, id: "intro-large-text", args: Self.firstRun + Self.largeText, env: Self.mock, signedIn: false, settle: 3) { app in
+            Scene(group: g, id: "intro-large-text", args: Self.introRun + Self.largeText, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.wait(app.buttons["setup.intro.continue"], "intro")
             },
-            Scene(group: g, id: "intro-ax-text", args: Self.firstRun + Self.axText, env: Self.mock, signedIn: false, settle: 3) { app in
+            Scene(group: g, id: "intro-ax-text", args: Self.introRun + Self.axText, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.wait(app.buttons["setup.intro.continue"], "intro")
             },
-            Scene(group: g, id: "intro-after-continue", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
+            Scene(group: g, id: "intro-after-continue", args: Self.introRun, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(app.buttons["setup.intro.continue"], "intro Continue") },
                     { self.waitForSelected(app.buttons["setup.intro.dot.agent"]) ? nil : "Continue did not move to the second page" },
                 ])
             },
-            Scene(group: g, id: "team-after-skip", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
+            Scene(group: g, id: "team-after-skip", args: Self.introRun, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(app.buttons["setup.intro.skip"], "intro Skip") },
                     { C.wait(app.scrollViews["setup.teams.choose"], "team chooser") },
                 ])
             },
-            Scene(group: g, id: "team-after-last-continue", args: Self.firstRun, env: Self.mock,
+            Scene(group: g, id: "team-after-last-continue", args: Self.introRun, env: Self.mock,
                   signedIn: false, settle: 3) { app in
                 C.steps([
                     { self.openIntroPage(app, "browser") },
@@ -372,6 +410,13 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
                 ])
             },
             Scene(group: g, id: "notifications", args: Self.at("notifications"), env: Self.mock, signedIn: false, settle: 3),
+            // The finale between setup's last page and Home.
+            Scene(group: g, id: "finale", args: Self.at("notifications"), env: Self.mock, signedIn: false, settle: 3) { app in
+                C.steps([
+                    { C.tap(app.buttons["setup.notifications.not-now"], "Not now") },
+                    { C.wait(C.any(app, "setup.finale"), "finale") },
+                ])
+            },
             Scene(group: g, id: "after-not-now-home", args: Self.at("notifications"), env: Self.mock, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(app.buttons["setup.notifications.not-now"], "Not now") },

@@ -103,7 +103,11 @@ final class AppReviewGateUITests: XCTestCase {
             // Each tap pushes the next page; the tapped page's controls stay in the tree while it
             // slides out, so wait for them to leave before looking again (a second tap on the
             // intro's Continue mid-push found nothing and failed the gate).
-            if app.buttons["setup.intro.continue"].exists {
+            if app.buttons["setup.hello.continue"].exists, app.buttons["setup.hello.continue"].isHittable {
+                seen.append("hello")
+                app.leaveHello()
+                _ = app.buttons["setup.hello.continue"].waitForNonExistence(timeout: 5)
+            } else if app.buttons["setup.intro.continue"].exists {
                 seen.append("intro")
                 capture("onboarding-\(step)-intro", app)
                 app.leaveIntro()
@@ -130,7 +134,7 @@ final class AppReviewGateUITests: XCTestCase {
                 // teams load, and waiting on the page alone would spend a pass.
                 _ = waitForAny([app.tabBars.firstMatch, app.buttons["Manaflow"],
                                 app.buttons["setup.pair-mac.cta"], app.buttons["Not now"],
-                                app.buttons["setup.intro.continue"]], timeout: 10)
+                                app.buttons["setup.intro.continue"], app.buttons["setup.hello.continue"]], timeout: 10)
             }
         }
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10),
@@ -146,7 +150,7 @@ final class AppReviewGateUITests: XCTestCase {
     func testOnboardingHasNoDeadControls() throws {
         let dead = walkControls(screen: "onboarding", reach: {
             let app = self.launch(setupComplete: false)
-            XCTAssertTrue(self.waitForAny([app.buttons["setup.intro.continue"], app.scrollViews["setup.teams.choose"],
+            XCTAssertTrue(self.waitForAny([app.buttons["setup.hello.continue"], app.buttons["setup.intro.continue"], app.scrollViews["setup.teams.choose"],
                                            app.buttons["setup.pair-mac.cta"]], timeout: 20),
                           "onboarding must show; on screen: \(self.onScreen(app))")
             return app
@@ -683,14 +687,15 @@ final class AppReviewGateUITests: XCTestCase {
         return app
     }
 
-    /// Signed in: the shell's tab bar, or a first run's setup: its intro strip (the page sign-in
-    /// opens on since the first-run onboarding came back, #73735) or its team picker. The iPad
+    /// Signed in: the shell's tab bar, or a first run's setup: its greeting (the page sign-in opens
+    /// on), its intro strip (#73735) or its team picker. The iPad
     /// leg's first run lands on the intro, so all four providers read as "not signed in" there
     /// though each signed in (run 47678297730: on screen setup.intro.skip after every provider).
     @MainActor
     private func waitForSignedIn(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
         waitForAny([app.tabBars.firstMatch, app.scrollViews["setup.teams.choose"],
-                    app.buttons["setup.intro.continue"], app.buttons["setup.intro.skip"]], timeout: timeout)
+                    app.buttons["setup.hello.continue"], app.buttons["setup.intro.continue"],
+                    app.buttons["setup.intro.skip"]], timeout: timeout)
     }
 
     /// What the reviewer would see, short enough for a failure message: the

@@ -1,7 +1,7 @@
 import XCTest
 
 /// The whole first run in one launch, paced for a recording (`simctl io recordVideo`):
-/// Welcome, sign-in, the intro's strip (a swipe, then Continue page by page), the space choice, Connect your
+/// Welcome, sign-in, the greeting, the intro's strip (a swipe, then Continue page by page), the space choice, Connect your
 /// Mac (the Mac asks, then allows this iPhone), notifications, then the Chief tab. Dark, then light.
 /// Each stop is attached as `walk~~<look>~~<step>`.
 final class OnboardingWalkUITests: XCTestCase {
@@ -37,6 +37,12 @@ final class OnboardingWalkUITests: XCTestCase {
         shot("01-welcome")
         google.tap()
 
+        let hello = app.buttons["setup.hello.continue"]
+        XCTAssertTrue(hello.waitForExistence(timeout: 20), "greeting\n\(app.debugDescription)")
+        pause(2.2)  // the greeting types
+        shot("01b-hello")
+        hello.tap()
+
         let tour = app.scrollViews["setup.intro.tour"].firstMatch
         XCTAssertTrue(tour.waitForExistence(timeout: 20), "intro\n\(app.debugDescription)")
         pause(1.8)
@@ -50,7 +56,9 @@ final class OnboardingWalkUITests: XCTestCase {
             pause(1.6)
             shot(String(format: "%02d-intro-%@", index + 3, page))
         }
-        XCTAssertFalse(app.buttons["setup.intro.skip"].exists, "no Skip on the last page")
+        // Skip stays in the bar on the last page, hidden and disabled, so the bar keeps its height.
+        let skip = app.buttons["setup.intro.skip"]
+        XCTAssertFalse(skip.exists && skip.isEnabled, "no Skip on the last page")
         continueButton.tap()
 
         let manaflow = app.buttons["Manaflow"]
@@ -78,6 +86,10 @@ final class OnboardingWalkUITests: XCTestCase {
             pause(1.8)
             shot("10-notifications")
             notNow.tap()
+        }
+        if app.descendants(matching: .any)["setup.finale"].firstMatch.waitForExistence(timeout: 4) {
+            pause(0.5)
+            shot("10b-finale")
         }
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15), "setup ends on the Chief tab\n\(app.debugDescription)")
         XCTAssertFalse(label(app, "Start your first agent").exists, "no first agent page")

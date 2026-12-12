@@ -105,6 +105,13 @@ struct IntroStep: View {
                         ForEach(IntroTourPage.all) { item in
                             IntroTourShot(page: item)
                                 .frame(width: max(proxy.size.width - peek * 2, 1), height: proxy.size.height)
+                                // Depth as it pages: the neighbours sit a little back and dim,
+                                // the current page comes forward with the finger.
+                                .scrollTransition(.interactive, axis: .horizontal) { content, phase in
+                                    content
+                                        .scaleEffect(phase.isIdentity ? 1 : 0.94)
+                                        .opacity(phase.isIdentity ? 1 : 0.6)
+                                }
                                 .id(item.id)
                         }
                     }
@@ -120,10 +127,13 @@ struct IntroStep: View {
             }
             .frame(height: shotHeight)
             .accessibilityIdentifier("setup.intro.tour")
+            .onboardingRise(0)
             caption
-                .padding(.top, 18)
+                .padding(.top, 20)
+                .onboardingRise(1)
             dots
                 .padding(.top, 8)
+                .onboardingRise(2)
         }
         .padding(.top, 24)
     }
@@ -134,12 +144,16 @@ struct IntroStep: View {
     private var caption: some View {
         ZStack(alignment: .top) {
             ForEach(IntroTourPage.all) { item in
+                let current = page == item.id
                 Text(item.detail)
-                    .font(theme.type.rowTitle)
+                    .font(theme.type.sheetTitle)
                     .foregroundStyle(theme.colors.label)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                    .opacity(page == item.id ? 1 : 0)
+                    // The line hands over as the page does: out softly, the next one up and in focus.
+                    .opacity(current ? 1 : 0)
+                    .blur(radius: current ? 0 : 5)
+                    .offset(y: current ? 0 : 6)
                     // With no page title, the current page's line is the page's heading;
                     // VoiceOver hears the page's name with it.
                     .accessibilityLabel(item.spoken)
@@ -154,16 +168,17 @@ struct IntroStep: View {
     }
 
     private var dots: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             ForEach(Array(IntroTourPage.all.enumerated()), id: \.element.id) { index, item in
                 Button {
                     withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { page = item.id }
                 } label: {
-                    Circle()
+                    // The current page's dot stretches into a pill (the ramp is setup's progress, above).
+                    Capsule()
                         .fill(page == item.id ? theme.colors.label.color : theme.colors.label3.color)
-                        .frame(width: 7, height: 7)
-                        // A 28 pt target around each 7 pt dot.
-                        .frame(width: 28, height: 28)
+                        .frame(width: page == item.id ? 20 : 7, height: 7)
+                        // A 28 pt target around each dot.
+                        .frame(width: page == item.id ? 34 : 22, height: 28)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.cmuxPressFill)
@@ -175,7 +190,7 @@ struct IntroStep: View {
                 .accessibilityIdentifier("setup.intro.dot.\(item.id)")
             }
         }
-        .animation(theme.motion.snappy.animation.unlessReduceMotion, value: page)
+        .animation(.spring(duration: 0.45, bounce: 0.2).unlessReduceMotion, value: page)
     }
 }
 
