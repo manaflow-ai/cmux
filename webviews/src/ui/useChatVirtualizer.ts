@@ -152,6 +152,11 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     estimateSize: options.estimateSize,
     getItemKey,
     measureElement: options.measureElement,
+    // A streamed tool row can grow while a wheel gesture is still in flight. Applying the
+    // measured delta to scrollTop competes with the gesture and produces the small up/down hitch
+    // seen when a transcript has many tool calls. Keep the measurement, then let the next settled
+    // layout use it without writing a second scroll position during the gesture.
+    shouldAdjustScrollPositionOnItemSizeChange: (_item, _delta, instance) => !instance.isScrolling,
     anchorTo: "end",
     followOnAppend: options.followOnAppend,
     scrollEndThreshold: options.scrollEndThreshold,
