@@ -1,326 +1,59 @@
 {
- "title": "Where a chat opens: at its newest message, or where it was left scrolled up (#27627)",
- "steps": [
-  {
-   "title": "Launch",
-   "wait": 3,
-   "shot": false
-  },
-  {
-   "title": "Go to Home",
-   "cmux": [
-    "action",
-    "run",
-    "home.show"
-   ],
-   "wait": 4,
-   "shot": false
-  },
-  {
-   "title": "Channel A is made",
-   "rpc": {
-    "method": "debug.home.api",
-    "params": {
-     "call": "submit",
-     "op": {
-      "kind": "create_group",
-      "title": "Scroll A",
-      "participants": []
-     }
-    }
-   },
-   "wait": 2,
-   "shot": false
-  },
-  {
-   "title": "Open channel A",
-   "rpc": {
-    "method": "action.run",
-    "params": {
-     "id": "home.nextConversation",
-     "focus": true
-    }
-   },
-   "wait": 3,
-   "shot": false
-  },
-  {
-   "title": "A1 typed",
-   "rpc": {
-    "method": "debug.home.drive",
-    "params": {
-     "action": "type",
-     "text": "A1 line 1\nA1 line 2\nA1 line 3\nA1 line 4\nA1 line 5\nA1 line 6\nA1 line 7\nA1 line 8\nA1 line 9\nA1 line 10\nA1 line 11\nA1 line 12"
-    }
-   },
-   "wait": 0.1,
-   "shot": false
-  },
-  {
-   "title": "A1 sent",
-   "rpc": {
-    "method": "debug.home.drive",
-    "params": {
-     "action": "send"
-    }
-   },
-   "wait": 0.6,
-   "shot": false
-  },
-  {
-   "title": "A2 typed",
-   "rpc": {
-    "method": "debug.home.drive",
-    "params": {
-     "action": "type",
-     "text": "A2 line 1\nA2 line 2\nA2 line 3\nA2 line 4\nA2 line 5\nA2 line 6\nA2 line 7\nA2 line 8\nA2 line 9\nA2 line 10\nA2 line 11\nA2 line 12"
-    }
-   },
-   "wait": 0.1,
-   "shot": false
-  },
-  {
-   "title": "A2 sent",
-   "rpc": {
-    "method": "debug.home.drive",
-    "params": {
-     "action": "send"
-    }
-   },
-   "wait": 0.6,
-   "shot": false
-  },
-  {
-   "title": "A3 typed",
-   "rpc": {
-    "method": "debug.home.drive",
-    "params": {
-     "action": "type",
-     "text": "A3 line 1\nA3 line 2\nA3 line 3\nA3 line 4\nA3 line 5\nA3 line 6\nA3 line 7\nA3 line 8\nA3 line 9\nA3 line 10\nA3 line 11\nA3 line 12"
-    }
-   },
-   "wait": 0.1,
-   "shot": false
-  },
-  {
-   "title": "A3 sent",
-   "rpc": {
-    "method": "debug.home.drive",
-    "params": {
-     "action": "send"
-    }
-   },
-   "wait": 0.6,
-   "shot": false
-  },
-  {
-   "title": "A4 typed",
-   "rpc": {
-    "method": "debug.home.drive",
-    "params": {
-     "action": "type",
-     "text": "A4 line 1\nA4 line 2\nA4 line 3\nA4 line 4\nA4 line 5\nA4 line 6\nA4 line 7\nA4 line 8\nA4 line 9\nA4 line 10\nA4 line 11\nA4 line 12"
-    }
-   },
-   "wait": 0.1,
-   "shot": false
-  },
-  {
-   "title": "A4 sent",
-   "rpc": {
-    "method": "debug.home.drive",
-    "params": {
-     "action": "send"
-    }
-   },
-   "wait": 0.6,
-   "shot": false
-  },
-  {
-   "title": "A5 typed",
-   "rpc": {
-    "method": "debug.home.drive",
-    "params": {
-     "action": "type",
-     "text": "A5 line 1\nA5 line 2\nA5 line 3\nA5 line 4\nA5 line 5\nA5 line 6\nA5 line 7\nA5 line 8\nA5 line 9\nA5 line 10\nA5 line 11\nA5 line 12"
-    }
-   },
-   "wait": 0.1,
-   "shot": false
-  },
-  {
-   "title": "A5 sent",
-   "rpc": {
-    "method": "debug.home.drive",
-    "params": {
-     "action": "send"
-    }
-   },
-   "wait": 0.6,
-   "shot": false
-  },
-  {
-   "title": "Channel B is made",
-   "rpc": {
-    "method": "debug.home.api",
-    "params": {
-     "call": "submit",
-     "op": {
-      "kind": "create_group",
-      "title": "Scroll B",
-      "participants": []
-     }
-    }
-   },
-   "wait": 2,
-   "shot": false
-  },
-  {
-   "title": "Open channel B",
-   "rpc": {
-    "method": "action.run",
-    "params": {
-     "id": "home.previousConversation",
-     "focus": true
-    }
-   },
-   "wait": 3,
-   "shot": false
-  },
-  {
-   "title": "B1 typed",
-   "rpc": {
-    "method": "debug.home.drive",
-    "params": {
-     "action": "type",
-     "text": "B1 line 1\nB1 line 2\nB1 line 3\nB1 line 4\nB1 line 5\nB1 line 6\nB1 line 7\nB1 line 8\nB1 line 9\nB1 line 10\nB1 line 11\nB1 line 12"
-    }
-   },
-   "wait": 0.1,
-   "shot": false
-  },
-  {
-   "title": "B1 sent",
-   "rpc": {
-    "method": "debug.home.drive",
-    "params": {
-     "action": "send"
-    }
-   },
-   "wait": 0.6,
-   "shot": false
-  },
-  {
-   "title": "A, left at its newest: opens at A5 line 12",
-   "rpc": {
-    "method": "action.run",
-    "params": {
-     "id": "home.nextConversation",
-     "focus": true
-    }
-   },
-   "wait": 3
-  },
-  {
-   "title": "A scrolled up 700 pt: the person reads an older message",
-   "rpc": {
-    "method": "debug.home.drive",
-    "params": {
-     "action": "scroll",
-     "dy": -700
-    }
-   },
-   "wait": 2
-  },
-  {
-   "title": "A's rows while reading",
-   "rpc": {
-    "method": "debug.home.drive",
-    "params": {
-     "action": "rows"
-    }
-   },
-   "wait": 0.2,
-   "shot": false
-  },
-  {
-   "title": "B opens at its newest",
-   "rpc": {
-    "method": "action.run",
-    "params": {
-     "id": "home.previousConversation",
-     "focus": true
-    }
-   },
-   "wait": 3
-  },
-  {
-   "title": "A opens where the person was reading: the same lines as before",
-   "rpc": {
-    "method": "action.run",
-    "params": {
-     "id": "home.nextConversation",
-     "focus": true
-    }
-   },
-   "wait": 3
-  },
-  {
-   "title": "A's rows after the reopen",
-   "rpc": {
-    "method": "debug.home.drive",
-    "params": {
-     "action": "rows"
-    }
-   },
-   "wait": 0.2,
-   "shot": false
-  },
-  {
-   "title": "A scrolled back down to its newest",
-   "rpc": {
-    "method": "debug.home.drive",
-    "params": {
-     "action": "scroll",
-     "dy": 100000
-    }
-   },
-   "wait": 2,
-   "shot": false
-  },
-  {
-   "title": "B again",
-   "rpc": {
-    "method": "action.run",
-    "params": {
-     "id": "home.previousConversation",
-     "focus": true
-    }
-   },
-   "wait": 3,
-   "shot": false
-  },
-  {
-   "title": "A, scrolled back down before leaving: opens at A5 line 12",
-   "rpc": {
-    "method": "action.run",
-    "params": {
-     "id": "home.nextConversation",
-     "focus": true
-    }
-   },
-   "wait": 3
-  },
-  {
-   "title": "A's rows at its newest",
-   "rpc": {
-    "method": "debug.home.drive",
-    "params": {
-     "action": "rows"
-    }
-   },
-   "wait": 0.2,
-   "shot": false
-  }
- ]
+  "title": "Home conversation placement on reopen (#27627)",
+  "steps": [
+    {"title": "Enable people messaging for this capture", "rpc": {"method": "debug.tunables", "params": {"action": "set", "key": "home.peopleMessaging", "value": true}}, "stopOnFail": true, "shot": false},
+    {"title": "Enable Channels for this capture", "rpc": {"method": "action.run", "params": {"id": "home.enableChannels", "focus": true}}, "stopOnFail": true, "shot": false},
+    {"title": "Show Home", "rpc": {"method": "action.run", "params": {"id": "home.show", "focus": true}}, "stopOnFail": true, "shot": false},
+    {"title": "Wait for docked Messages", "rpc": {"method": "debug.home"}, "readback": {"at": "dock.messages_visible", "contains": ["true"], "within": 30}, "stopOnFail": true, "shot": false},
+    {"title": "Create Scroll A", "cmux": ["--json", "app", "call", "debug.home.api", "{\"call\":\"submit\",\"op\":{\"kind\":\"create_group\",\"title\":\"Scroll A\",\"participants\":[]}}"], "save": {"A": "conversation"}, "stopOnFail": true, "shot": false},
+    {"title": "A01 line 01", "rpc": {"method": "debug.home.api", "params": {"call": "submit", "op": {"kind": "send", "conversation": "${saved:A}", "text": "A01 line 01\nA01 line 02\nA01 line 03\nA01 line 04\nA01 line 05\nA01 line 06\nA01 line 07\nA01 line 08\nA01 line 09\nA01 line 10\nA01 line 11\nA01 line 12"}}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false},
+    {"title": "A02 line 01", "rpc": {"method": "debug.home.api", "params": {"call": "submit", "op": {"kind": "send", "conversation": "${saved:A}", "text": "A02 line 01\nA02 line 02\nA02 line 03\nA02 line 04\nA02 line 05\nA02 line 06\nA02 line 07\nA02 line 08\nA02 line 09\nA02 line 10\nA02 line 11\nA02 line 12\nA02 line 13"}}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false},
+    {"title": "A03 line 01", "rpc": {"method": "debug.home.api", "params": {"call": "submit", "op": {"kind": "send", "conversation": "${saved:A}", "text": "A03 line 01\nA03 line 02\nA03 line 03\nA03 line 04\nA03 line 05\nA03 line 06\nA03 line 07\nA03 line 08\nA03 line 09\nA03 line 10\nA03 line 11"}}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false},
+    {"title": "A04 line 01", "rpc": {"method": "debug.home.api", "params": {"call": "submit", "op": {"kind": "send", "conversation": "${saved:A}", "text": "A04 line 01\nA04 line 02\nA04 line 03\nA04 line 04\nA04 line 05\nA04 line 06\nA04 line 07\nA04 line 08\nA04 line 09\nA04 line 10\nA04 line 11\nA04 line 12"}}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false},
+    {"title": "A05 line 01", "rpc": {"method": "debug.home.api", "params": {"call": "submit", "op": {"kind": "send", "conversation": "${saved:A}", "text": "A05 line 01\nA05 line 02\nA05 line 03\nA05 line 04\nA05 line 05\nA05 line 06\nA05 line 07\nA05 line 08\nA05 line 09\nA05 line 10\nA05 line 11\nA05 line 12\nA05 line 13"}}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false},
+    {"title": "A06 line 01", "rpc": {"method": "debug.home.api", "params": {"call": "submit", "op": {"kind": "send", "conversation": "${saved:A}", "text": "A06 line 01\nA06 line 02\nA06 line 03\nA06 line 04\nA06 line 05\nA06 line 06\nA06 line 07\nA06 line 08\nA06 line 09\nA06 line 10\nA06 line 11"}}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false},
+    {"title": "A07 line 01", "rpc": {"method": "debug.home.api", "params": {"call": "submit", "op": {"kind": "send", "conversation": "${saved:A}", "text": "A07 line 01\nA07 line 02\nA07 line 03\nA07 line 04\nA07 line 05\nA07 line 06\nA07 line 07\nA07 line 08\nA07 line 09\nA07 line 10\nA07 line 11\nA07 line 12"}}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false},
+    {"title": "A08 line 01", "rpc": {"method": "debug.home.api", "params": {"call": "submit", "op": {"kind": "send", "conversation": "${saved:A}", "text": "A08 line 01\nA08 line 02\nA08 line 03\nA08 line 04\nA08 line 05\nA08 line 06\nA08 line 07\nA08 line 08\nA08 line 09\nA08 line 10\nA08 line 11\nA08 line 12\nA08 line 13"}}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false},
+    {"title": "A09 line 01", "rpc": {"method": "debug.home.api", "params": {"call": "submit", "op": {"kind": "send", "conversation": "${saved:A}", "text": "A09 line 01\nA09 line 02\nA09 line 03\nA09 line 04\nA09 line 05\nA09 line 06\nA09 line 07\nA09 line 08\nA09 line 09\nA09 line 10\nA09 line 11"}}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false},
+    {"title": "A10 line 01", "rpc": {"method": "debug.home.api", "params": {"call": "submit", "op": {"kind": "send", "conversation": "${saved:A}", "text": "A10 line 01\nA10 line 02\nA10 line 03\nA10 line 04\nA10 line 05\nA10 line 06\nA10 line 07\nA10 line 08\nA10 line 09\nA10 line 10\nA10 line 11\nA10 line 12"}}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false},
+    {"title": "Read Scroll A fixture messages", "rpc": {"method": "debug.home.api", "params": {"call": "snapshot", "conversation": "${saved:A}", "tail": 10}}, "readback": {"at": "messages.*.id", "count": 10, "within": 20}, "stopOnFail": true, "record": "file", "shot": false},
+    {"title": "Create Scroll B", "cmux": ["--json", "app", "call", "debug.home.api", "{\"call\":\"submit\",\"op\":{\"kind\":\"create_group\",\"title\":\"Scroll B\",\"participants\":[]}}"], "save": {"B": "conversation"}, "stopOnFail": true, "shot": false},
+    {"title": "B01 line 01", "rpc": {"method": "debug.home.api", "params": {"call": "submit", "op": {"kind": "send", "conversation": "${saved:B}", "text": "B01 line 01\nB01 line 02\nB01 line 03\nB01 line 04\nB01 line 05\nB01 line 06\nB01 line 07\nB01 line 08\nB01 line 09\nB01 line 10\nB01 line 11\nB01 line 12"}}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false},
+    {"title": "B02 line 01", "rpc": {"method": "debug.home.api", "params": {"call": "submit", "op": {"kind": "send", "conversation": "${saved:B}", "text": "B02 line 01\nB02 line 02\nB02 line 03\nB02 line 04\nB02 line 05\nB02 line 06\nB02 line 07\nB02 line 08\nB02 line 09\nB02 line 10\nB02 line 11\nB02 line 12\nB02 line 13"}}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false},
+    {"title": "B03 line 01", "rpc": {"method": "debug.home.api", "params": {"call": "submit", "op": {"kind": "send", "conversation": "${saved:B}", "text": "B03 line 01\nB03 line 02\nB03 line 03\nB03 line 04\nB03 line 05\nB03 line 06\nB03 line 07\nB03 line 08\nB03 line 09\nB03 line 10\nB03 line 11"}}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false},
+    {"title": "B04 line 01", "rpc": {"method": "debug.home.api", "params": {"call": "submit", "op": {"kind": "send", "conversation": "${saved:B}", "text": "B04 line 01\nB04 line 02\nB04 line 03\nB04 line 04\nB04 line 05\nB04 line 06\nB04 line 07\nB04 line 08\nB04 line 09\nB04 line 10\nB04 line 11\nB04 line 12"}}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false},
+    {"title": "B05 line 01", "rpc": {"method": "debug.home.api", "params": {"call": "submit", "op": {"kind": "send", "conversation": "${saved:B}", "text": "B05 line 01\nB05 line 02\nB05 line 03\nB05 line 04\nB05 line 05\nB05 line 06\nB05 line 07\nB05 line 08\nB05 line 09\nB05 line 10\nB05 line 11\nB05 line 12\nB05 line 13"}}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false},
+    {"title": "Read Scroll B fixture messages", "rpc": {"method": "debug.home.api", "params": {"call": "snapshot", "conversation": "${saved:B}", "tail": 5}}, "readback": {"at": "messages.*.id", "count": 5, "within": 20}, "stopOnFail": true, "record": "file", "shot": false},
+    {"title": "Wait for both Scroll conversations", "rpc": {"method": "debug.home"}, "readback": {"at": "dock.messages_list.*.title", "contains": ["Scroll A", "Scroll B"], "within": 30}, "stopOnFail": true, "record": "file", "shot": false},
+    {"title": "Open Scroll A", "rpc": {"method": "action.run", "params": {"id": "home.openConversation", "focus": true, "arguments": {"conversation": "${saved:A}"}}}, "stopOnFail": true, "shot": false},
+    {"title": "A is selected on first open", "rpc": {"method": "debug.home"}, "readback": {"at": "dock.transcript_tail", "contains": ["A10 line 01"], "within": 20}, "stopOnFail": true, "record": "file", "shot": false},
+    {"title": "A on first open", "rpc": {"method": "debug.home.drive", "params": {"action": "rows"}}, "readback": {"at": "rows.*.key", "contains": ["part:"], "within": 10}, "stopOnFail": true, "record": "file", "shot": true},
+    {"title": "Scroll A toward older messages", "rpc": {"method": "debug.home.drive", "params": {"action": "scroll", "dy": -700}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false, "wait": 1},
+    {"title": "A before leaving its reading place", "rpc": {"method": "debug.home.drive", "params": {"action": "rows"}}, "readback": {"at": "rows.*.key", "contains": ["part:"], "within": 10}, "stopOnFail": true, "record": "file", "shot": true},
+    {"title": "Open Scroll B", "rpc": {"method": "action.run", "params": {"id": "home.openConversation", "focus": true, "arguments": {"conversation": "${saved:B}"}}}, "stopOnFail": true, "shot": false},
+    {"title": "B is selected on first open", "rpc": {"method": "debug.home"}, "readback": {"at": "dock.transcript_tail", "contains": ["B05 line 01"], "within": 20}, "stopOnFail": true, "record": "file", "shot": false},
+    {"title": "B on first open", "rpc": {"method": "debug.home.drive", "params": {"action": "rows"}}, "readback": {"at": "rows.*.key", "contains": ["part:"], "within": 10}, "stopOnFail": true, "record": "file", "shot": true},
+    {"title": "Open Scroll A", "rpc": {"method": "action.run", "params": {"id": "home.openConversation", "focus": true, "arguments": {"conversation": "${saved:A}"}}}, "stopOnFail": true, "shot": false},
+    {"title": "A is selected again", "rpc": {"method": "debug.home"}, "readback": {"at": "dock.transcript_tail", "contains": ["A10 line 01"], "within": 20}, "stopOnFail": true, "record": "file", "shot": false},
+    {"title": "A after reopening its reading place", "rpc": {"method": "debug.home.drive", "params": {"action": "rows"}}, "readback": {"at": "rows.*.key", "contains": ["part:"], "within": 10}, "stopOnFail": true, "record": "file", "shot": true},
+    {"title": "Open Scroll B", "rpc": {"method": "action.run", "params": {"id": "home.openConversation", "focus": true, "arguments": {"conversation": "${saved:B}"}}}, "stopOnFail": true, "shot": false},
+    {"title": "B is selected while a message arrives in A", "rpc": {"method": "debug.home"}, "readback": {"at": "dock.transcript_tail", "contains": ["B05 line 01"], "within": 20}, "stopOnFail": true, "record": "file", "shot": false},
+    {"title": "A message arrived while reading older rows", "rpc": {"method": "debug.home.api", "params": {"call": "submit", "op": {"kind": "send", "conversation": "${saved:A}", "text": "A message arrived while reading older rows"}}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false},
+    {"title": "Read back: A message arrived while reading older rows", "rpc": {"method": "debug.home.api", "params": {"call": "snapshot", "conversation": "${saved:A}", "tail": 1}}, "readback": {"at": "messages.0.text", "contains": ["A message arrived while reading older rows"], "within": 20}, "stopOnFail": true, "record": "file", "shot": false},
+    {"title": "Open Scroll A", "rpc": {"method": "action.run", "params": {"id": "home.openConversation", "focus": true, "arguments": {"conversation": "${saved:A}"}}}, "stopOnFail": true, "shot": false},
+    {"title": "A loads the message received while B was open", "rpc": {"method": "debug.home"}, "readback": {"at": "dock.transcript_tail", "contains": ["A message arrived while reading older rows"], "within": 20}, "stopOnFail": true, "record": "file", "shot": false},
+    {"title": "A after receiving a message away from the bottom", "rpc": {"method": "debug.home.drive", "params": {"action": "rows"}}, "readback": {"at": "rows.*.key", "contains": ["part:"], "within": 10}, "stopOnFail": true, "record": "file", "shot": true},
+    {"title": "Scroll A to its newest message", "rpc": {"method": "debug.home.drive", "params": {"action": "scroll", "dy": 100000}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false, "wait": 1},
+    {"title": "A after scrolling down", "rpc": {"method": "debug.home.drive", "params": {"action": "rows"}}, "readback": {"at": "rows.*.key", "contains": ["part:"], "within": 10}, "stopOnFail": true, "record": "file", "shot": true},
+    {"title": "Open Scroll B", "rpc": {"method": "action.run", "params": {"id": "home.openConversation", "focus": true, "arguments": {"conversation": "${saved:B}"}}}, "stopOnFail": true, "shot": false},
+    {"title": "B is selected after leaving A at the bottom", "rpc": {"method": "debug.home"}, "readback": {"at": "dock.transcript_tail", "contains": ["B05 line 01"], "within": 20}, "stopOnFail": true, "record": "file", "shot": false},
+    {"title": "A message arrived after leaving at the bottom", "rpc": {"method": "debug.home.api", "params": {"call": "submit", "op": {"kind": "send", "conversation": "${saved:A}", "text": "A message arrived after leaving at the bottom"}}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false},
+    {"title": "Read back: A message arrived after leaving at the bottom", "rpc": {"method": "debug.home.api", "params": {"call": "snapshot", "conversation": "${saved:A}", "tail": 1}}, "readback": {"at": "messages.0.text", "contains": ["A message arrived after leaving at the bottom"], "within": 20}, "stopOnFail": true, "record": "file", "shot": false},
+    {"title": "Open Scroll A", "rpc": {"method": "action.run", "params": {"id": "home.openConversation", "focus": true, "arguments": {"conversation": "${saved:A}"}}}, "stopOnFail": true, "shot": false},
+    {"title": "A loads the second message received while B was open", "rpc": {"method": "debug.home"}, "readback": {"at": "dock.transcript_tail", "contains": ["A message arrived after leaving at the bottom"], "within": 20}, "stopOnFail": true, "record": "file", "shot": false},
+    {"title": "A after reopening from the bottom", "rpc": {"method": "debug.home.drive", "params": {"action": "rows"}}, "readback": {"at": "rows.*.key", "contains": ["part:"], "within": 10}, "stopOnFail": true, "record": "file", "shot": true},
+    {"title": "Open Scroll B", "rpc": {"method": "action.run", "params": {"id": "home.openConversation", "focus": true, "arguments": {"conversation": "${saved:B}"}}}, "stopOnFail": true, "shot": false},
+    {"title": "B is selected again", "rpc": {"method": "debug.home"}, "readback": {"at": "dock.transcript_tail", "contains": ["B05 line 01"], "within": 20}, "stopOnFail": true, "record": "file", "shot": false},
+    {"title": "B after reopening from the bottom", "rpc": {"method": "debug.home.drive", "params": {"action": "rows"}}, "readback": {"at": "rows.*.key", "contains": ["part:"], "within": 10}, "stopOnFail": true, "record": "file", "shot": true}
+  ]
 }
