@@ -17,7 +17,7 @@ export function AgentIdChipPreview({ look }: { look: AgentIdLook | "before" }) {
       <AgentIdChip id="e1719a86f3b24c0d" label="e1719a86" look={look} />
     );
   const session =
-    look === "before" ? "cmux34/opus-lane" : <AgentIdChip id="cmux34/opus-lane" label="cmux34/opus-lane" look={look} />;
+    look === "before" ? "demo/opus-lane" : <AgentIdChip id="demo/opus-lane" label="demo/opus-lane" look={look} />;
   return (
     <div className="cv-assistant" style={{ padding: 16 }}>
       <p className="cv-p">

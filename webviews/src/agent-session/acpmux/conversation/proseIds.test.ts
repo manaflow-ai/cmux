@@ -45,12 +45,12 @@ test("a bare SHA is pending, a qualified one links: a digit and a letter, never 
 
 test("a HOST/NAME or a UUID is a pending agent; a path or a fraction is not", () => {
   expect(
-    proseIds("cmux34/opus-lane, 01a1fb14-b643-72a5-b9e4-2458ebd0c54b, src/app.ts and 3/4").map((id) => [
+    proseIds("demo/opus-lane, 01a1fb14-b643-72a5-b9e4-2458ebd0c54b, src/app.ts and 3/4").map((id) => [
       id.kind,
       id.text,
     ]),
   ).toEqual([
-    ["agent", "cmux34/opus-lane"],
+    ["agent", "demo/opus-lane"],
     ["agent", "01a1fb14-b643-72a5-b9e4-2458ebd0c54b"],
   ]);
 });

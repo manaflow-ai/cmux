@@ -79,7 +79,7 @@ const ID_KINDS: readonly IdKind[] = [
     inLinks: () => false,
   },
   {
-    // `HOST/NAME` (`cmux34/opus-lane`) and a session's UUID, pending: an agent only when this chat's
+    // `HOST/NAME` (`demo/opus-lane`) and a session's UUID, pending: an agent only when this chat's
     // tool results named it (TextIdChip.tsx); a path or a fraction stays what it is.
     find: (text) => {
       if (!text.includes("/") && !text.includes("-")) return [];
