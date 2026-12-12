@@ -47,8 +47,13 @@ instruction.timeRange = CMTimeRange(start: .zero, duration: asset.duration)
 instruction.layerInstructions = [layer]
 let composition = AVMutableVideoComposition()
 composition.renderSize = render
-let rate = track.nominalFrameRate > 0 ? track.nominalFrameRate : 30
-composition.frameDuration = CMTime(value: 1, timescale: CMTimeScale(min(max(rate.rounded(), 1), 60)))
+// The output keeps the recording's own frame times. CuaDriver records the display with ScreenCaptureKit, which writes
+// a frame only when the screen changes: up to 60 a second around each click or key, next to none while it is still.
+// The track's nominalFrameRate is the average over the clip (about 1 for a 110 s look), and taking it as the output
+// rate kept one frame a second and dropped the burst around each input: cmux#81235's two-frame scroll jump never
+// showed in its proof video. frameDuration is the display rate, the finest a frame may be timed.
+composition.sourceTrackIDForFrameTiming = track.trackID
+composition.frameDuration = CMTime(value: 1, timescale: 60)
 composition.instructions = [instruction]
 
 // Highest quality at any scale: renderSize does the shrinking (the lower presets cap the size on their own).
@@ -59,6 +64,7 @@ export.outputURL = output
 export.outputFileType = .mp4
 export.shouldOptimizeForNetworkUse = true
 export.videoComposition = composition
+export.timeRange = CMTimeRange(start: .zero, duration: asset.duration)
 let done = DispatchSemaphore(value: 0)
 export.exportAsynchronously { done.signal() }
 if done.wait(timeout: .now() + 600) == .timedOut {

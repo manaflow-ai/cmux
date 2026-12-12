@@ -27,6 +27,38 @@ def unit(d: Path, name: str, mib: int, at: float) -> None:
     os.utime(f, (at, at))
 
 
+class BuildDbCap(unittest.TestCase):
+    """trim_build_db: a seat's XCBuildData goes when build.db is over its cap and no build runs."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.seat = Path(self.tmp.name) / "dd-live"
+        self.xcb = self.seat / "Build/Intermediates.noindex/XCBuildData"
+        unit(self.xcb, "build.db", 3, time.time())
+        self.saved = (loop.builds_running, loop.held)
+        self.addCleanup(lambda: setattr(loop, "builds_running", self.saved[0]) or setattr(loop, "held", self.saved[1]))
+        loop.held = lambda _p: False
+
+    def test_over_the_cap_xcbuilddata_goes(self):
+        loop.builds_running = lambda: False
+        report = []
+        loop.trim_build_db(self.seat, report, cap_gb=2 * MIB / loop.GIB)
+        self.assertFalse(self.xcb.exists())
+        self.assertTrue((self.seat / "Build/Intermediates.noindex").is_dir())
+        self.assertIn("why", report[0])
+
+    def test_under_the_cap_or_while_building_it_stays(self):
+        loop.builds_running = lambda: False
+        loop.trim_build_db(self.seat, [], cap_gb=4 * MIB / loop.GIB)
+        self.assertTrue((self.xcb / "build.db").exists())
+        loop.builds_running = lambda: True
+        report = []
+        loop.trim_build_db(self.seat, report, cap_gb=2 * MIB / loop.GIB)
+        self.assertTrue((self.xcb / "build.db").exists())
+        self.assertEqual(report[0]["skipped"], "a build is running")
+
+
 class OverCapOnLiveUnits(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
