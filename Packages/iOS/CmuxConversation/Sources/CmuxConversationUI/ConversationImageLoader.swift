@@ -120,8 +120,21 @@ final class ConversationImageLoader {
         }
     }
 
+    /// What the picture is decoded from is part of the key: a row first drawn before its bytes are
+    /// there (a recording's poster still being read) must not share that load, or its empty
+    /// result, with the same row once they are. A slow first load left the tile empty for good.
     private func key(_ attachment: ConversationAttachment, _ pixelWidth: CGFloat) -> String {
-        "\(attachment.id)@\(Int(pixelWidth))"
+        let source: String
+        if attachment.kind == .video {
+            source = "poster:\(attachment.video?.poster?.count ?? -1)"
+        } else if let local = attachment.localData {
+            source = "bytes:\(local.count)"
+        } else if let url = attachment.url {
+            source = "url:\(url.absoluteString)"
+        } else {
+            source = "none"
+        }
+        return "\(attachment.id)@\(Int(pixelWidth))#\(source)"
     }
 }
 #endif

@@ -132,7 +132,7 @@ final class ChiefMediaOpenUITests: XCTestCase {
         for dark in [false, true] {
             for reduceMotion in [false, true] {
                 let name = "loading-\(dark ? "dark" : "light")\(reduceMotion ? "-reduce-motion" : "")"
-                var extra = ["-cmux-conversation-media-load-delay", "12"]
+                var extra = ["-cmux-conversation-media-load-delay", "30"]
                 if reduceMotion { extra += ["-cmux-conversation-reduce-motion", "YES"] }
                 let app = launch(.photo, dark: dark, extra: extra)
                 let row = app.cells["conversation.message.msg_local_10"]
@@ -148,22 +148,28 @@ final class ChiefMediaOpenUITests: XCTestCase {
                     if index == 2 { step(app, "\(name)-0-waiting") }
                     pause(0.22)
                 }
-                let moved = zip(shots, shots.dropFirst()).map { difference($0, $1, in: waiting) }.max() ?? -1
-                print("CHIEFMEDIA-BAND \(name) moved=\(String(format: "%.3f", moved))")
+                let moves = zip(shots, shots.dropFirst()).map { difference($0, $1, in: waiting) }
+                let moved = moves.max() ?? -1
+                note("\(name)-band", "frame-to-frame differences in the tile while loading: \(moves.map { String(format: "%.2f", $0) }.joined(separator: " "))")
+                // A soft band, not the picture: far below what the picture's arrival changes.
+                XCTAssertLessThan(moved, 20, "only the band moves while the picture loads (\(moves))")
                 if reduceMotion {
-                    XCTAssertLessThan(moved, 0.05, "the band is still under Reduce Motion")
+                    XCTAssertLessThan(moved, 0.05, "the band is still under Reduce Motion (\(moves))")
                 } else {
-                    XCTAssertGreaterThan(moved, 0.15, "the band sweeps while the picture loads")
+                    XCTAssertGreaterThan(moved, 0.15, "the band sweeps while the picture loads (\(moves))")
                 }
                 // The picture arrives in the same frame: nothing shifted.
-                try require(waitForPicture(in: waiting, band: moved), "the picture in the tile", app)
+                try require(waitForPicture(in: waiting, name: name), "the picture in the tile", app)
                 pause(0.6)
                 step(app, "\(name)-1-arrived")
                 XCTAssertEqual(bubble.frame.minY, waiting.minY, accuracy: 0.5, "the tile's top did not move")
                 XCTAssertEqual(bubble.frame.height, waiting.height, accuracy: 0.5, "the tile kept its height")
                 XCTAssertEqual(bubble.frame.width, waiting.width, accuracy: 0.5, "the tile kept its width")
                 // Loaded: nothing sweeps any more.
-                let still = difference(XCUIScreen.main.screenshot(), { pause(0.3); return XCUIScreen.main.screenshot() }(), in: waiting)
+                let first = XCUIScreen.main.screenshot()
+                pause(0.3)
+                let still = difference(first, XCUIScreen.main.screenshot(), in: waiting)
+                note("\(name)-loaded", String(format: "difference between two looks at the loaded picture: %.3f", still))
                 XCTAssertLessThan(still, 0.05, "no band over the loaded picture")
                 app.terminate()
             }
@@ -175,14 +181,14 @@ final class ChiefMediaOpenUITests: XCTestCase {
     func testVideoPosterLoadingKeepsThePlayButton() throws {
         for dark in [false, true] {
             let name = "loading-video-\(dark ? "dark" : "light")"
-            let app = launch(.video, dark: dark, extra: ["-cmux-conversation-media-load-delay", "8"])
+            let app = launch(.video, dark: dark, extra: ["-cmux-conversation-media-load-delay", "15"])
             let row = app.cells["conversation.message.msg_local_10"]
             let waiting = row.frame
             pause(0.5)
             step(app, "\(name)-0-waiting")
             pause(0.35)
             step(app, "\(name)-1-waiting")
-            try require(waitForPicture(in: waiting, band: 6), "the poster in the tile", app)
+            try require(waitForPicture(in: waiting, name: name), "the poster in the tile", app)
             pause(0.6)
             step(app, "\(name)-2-arrived")
             XCTAssertEqual(row.frame.minY, waiting.minY, accuracy: 0.5, "the row did not move")
@@ -273,15 +279,28 @@ final class ChiefMediaOpenUITests: XCTestCase {
     // MARK: Helpers
 
     /// Waits for the picture to replace the loading tile in `rect`: a change far larger than the
-    /// band's own (`band`, the largest frame-to-frame difference the sweep made).
-    private func waitForPicture(in rect: CGRect, band: Double) -> Bool {
+    /// band's own (a sweep changes the tile by a few gray levels; a picture by tens).
+    @MainActor
+    private func waitForPicture(in rect: CGRect, name: String) -> Bool {
         let before = XCUIScreen.main.screenshot()
-        let threshold = max(12, band * 3)
+        var trace: [String] = []
+        defer { note("\(name)-arrival", "difference from the loading tile, every half second: \(trace.joined(separator: " "))") }
         for _ in 0..<120 {
             pause(0.5)
-            if difference(before, XCUIScreen.main.screenshot(), in: rect) > threshold { return true }
+            let change = difference(before, XCUIScreen.main.screenshot(), in: rect)
+            trace.append(String(format: "%.1f", change))
+            if change > 25 { return true }
         }
         return false
+    }
+
+    /// A line of numbers kept with the run's attachments.
+    @MainActor
+    private func note(_ name: String, _ text: String) {
+        let attachment = XCTAttachment(string: text)
+        attachment.name = "chiefmedia~~note-\(name)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     private func pause(_ seconds: TimeInterval) {
