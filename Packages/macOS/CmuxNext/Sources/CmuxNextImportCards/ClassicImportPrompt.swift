@@ -5,8 +5,10 @@ public import CmuxNextOnboarding
 import CmuxNextImportSuggestions
 import Foundation
 
-/// The prompt every classic import shows before anything is restored: what the person is authorizing, in
-/// sentences (``ClassicImportPreviewStrings``), on the app's own dialog card.
+/// The prompt every classic import shows before anything is restored: what the person is authorizing, as a short list
+/// of what comes over (one row a kind, with its symbol and count) and a line or two under it
+/// (``ClassicImportPreviewStrings``), on the app's own dialog card. Before: three loose sentences the person called a
+/// wall of text (2026-12-11).
 extension ClassicImportPreview {
     public static let importButton = "import"
     public static let dialogIdentifier = "cmux.dialog.classicImport"
@@ -16,6 +18,8 @@ extension ClassicImportPreview {
         CmuxDialogSpec(usesTransientMaterial: false,
             title: counts == nil ? ClassicImportPreviewStrings.consentTitle : ClassicImportPreviewStrings.title,
             lines: promptLines(atLaunch: atLaunch),
+            fields: [.steps(promptRows.map { CmuxDialogStep(title: $0.title, state: .done, symbol: $0.symbol) })]
+                + promptNotes(atLaunch: atLaunch).map { .note($0, danger: false) },
             buttons: [
                 atLaunch ? .cancel(ClassicImportPreviewStrings.notNow) : .cancel(),
                 CmuxDialogButton(id: Self.importButton, title: ClassicImportPreviewStrings.importButton, role: .default),
@@ -35,17 +39,29 @@ extension ClassicImportPreview {
                                    agentChats: counts.agentChats)
     }
 
+    /// The line over the list: which classic app saved what comes over, and when. None before the person consents
+    /// to the read (no `counts`): the consent prompt lists kinds, not counts.
     public func promptLines(atLaunch: Bool) -> [String] {
-        guard let counts else {
-            var lines = [ClassicImportPreviewStrings.consentData, ClassicImportPreviewStrings.consentEffects]
-            if atLaunch { lines.append(ClassicImportPreviewStrings.later) }
-            return lines
-        }
-        return ClassicImportPreviewStrings(workspaces: counts.workspaces, browserTabs: counts.browserTabs, filePages: counts.localFilePages,
+        guard let counts else { return [] }
+        return [strings(counts).saved(app: ClassicImportPreviewStrings.appName(bundleID), savedAt: Date(timeIntervalSince1970: savedAt),
+                                      classicRunning: classicRunning)]
+    }
+
+    /// What comes over, one row a kind.
+    public var promptRows: [ClassicImportPreviewStrings.Row] {
+        counts.map { strings($0).rows } ?? ClassicImportPreviewStrings.consentRows
+    }
+
+    /// Under the list: the cautions that apply, then that classic stays as it is (at launch, where the import waits).
+    public func promptNotes(atLaunch: Bool) -> [String] {
+        guard let counts else { return [ClassicImportPreviewStrings.reassurance(atLaunch: atLaunch)] }
+        return strings(counts).notes(app: ClassicImportPreviewStrings.appName(bundleID), classicRunning: classicRunning, atLaunch: atLaunch)
+    }
+
+    private func strings(_ counts: ClassicImportReply.Preview) -> ClassicImportPreviewStrings {
+        ClassicImportPreviewStrings(workspaces: counts.workspaces, browserTabs: counts.browserTabs, filePages: counts.localFilePages,
                                     sshWorkspaces: counts.sshWorkspaces, agentChats: counts.agentChats,
                                     skippedCloudVMs: counts.skippedCloudVMs, cleanup: counts.cleanupWorkspaces)
-            .lines(app: ClassicImportPreviewStrings.appName(bundleID), savedAt: Date(timeIntervalSince1970: savedAt),
-                   classicRunning: classicRunning, atLaunch: atLaunch)
     }
 }
 
