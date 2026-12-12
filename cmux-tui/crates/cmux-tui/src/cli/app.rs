@@ -36,6 +36,7 @@ pub(super) use run::{
 mod agent_open;
 mod batch;
 pub(super) mod call;
+mod chat_drive;
 mod chat_memory;
 mod chat_perf;
 mod classic;
@@ -205,6 +206,12 @@ pub(super) enum AppCommand {
     },
     /// `agent.chat.perf` frames/paint times (app/chat_perf.rs).
     ChatPerf {
+        params: Value,
+        seconds: u64,
+    },
+    /// `app chat drive`: `agent.chat.drive`, a held hover, wheel ticks and typing in one chat page
+    /// and what it drew on each frame, bounded by `seconds` (app/chat_drive.rs).
+    ChatDrive {
         params: Value,
         seconds: u64,
     },
@@ -391,6 +398,9 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         ("app", Some("web-cas")) => web_cas::parse(rest)?,
         ("app", Some("chat")) if rest.get(1).is_some_and(|verb| verb == "perf") => {
             chat_perf::parse(rest)?
+        }
+        ("app", Some("chat")) if rest.get(1).is_some_and(|verb| verb == "drive") => {
+            chat_drive::parse(rest)?
         }
         ("app", Some("perf")) => perf::parse_app(rest)?,
         // `mac_screen.replay`: a recording in a hostless tab, then Decode/Present.
@@ -1166,6 +1176,9 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         }
         AppCommand::ChatPerf { params, seconds } => {
             return Ran::Done(chat_perf::run(global, stream, params, seconds));
+        }
+        AppCommand::ChatDrive { params, seconds } => {
+            return Ran::Done(chat_drive::run(global, stream, params, seconds));
         }
         AppCommand::Perf(command) => return Ran::Done(perf::run_on(global, stream, &command)),
         AppCommand::MacScreenReplay(replay) => {

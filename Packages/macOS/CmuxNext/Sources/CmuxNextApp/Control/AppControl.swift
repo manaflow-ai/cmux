@@ -144,14 +144,13 @@ final class AppControl {
             .mainActor("apps.views") { [weak services] call in .value(services?.apps.client.viewsReport(app: call.params["app"]?.stringValue) ?? .null) }, // each open extension view and the words it shows now (read-only)
             // Ghostty config keys and keybind actions cmux does not apply (R92).
             GhosttyDiagnosticsControl().method,
-            // `cmux app chat perf`: a chat page's frames and record-to-paint times, read-only; finds the page, never shows it.
-            AgentChatPerfControl { [weak services] id in
-                guard let services, let (tab, _) = services.locateTab(id) else { return .missing }
-                guard tab.agentSession != nil else { return .notAgentChat }
-                return services.madeAgentTabs.map { tabs in let key = tabs.tabKey(of: tab); return tabs.views[key].map { .page($0) } ?? tabs.pageStampBook.log("\(key)").map { .notLoadedStamped($0) } ?? .notLoaded } ?? .notLoaded
-            }.controlMethod(sources: { [weak services] in services?.madeAgentTabs?.retirer.sources }, pages: { [weak services] in services?.madeAgentTabs.map { .init(views: $0.views.count, newTab: $0.views.marked.count, frozen: services?.cache.hibernation?.agentPages?.pages.frozen.count ?? 0, released: services?.cache.hibernation?.agentPages?.pages.releasedCount ?? 0) } }),
             AgentChatMemoryControl(chats: { [weak services] in services?.madeAgentTabs.map { store in store.views.entries.map { ($0.key.machine, $0.key.key, $0.value, store.views.marked.contains($0.key)) } } ?? [] }, daemonPid: { [weak services] in services?.machines.local.identity?.pid }).controlMethod, ClickTraceControl.method(), ChildLaunchesControl.method(), // `cmux app chat memory` (pids only; Rust reads the footprints), `cmux app clicks` (where the last presses went, every build) and `children.launches` (child processes by kind)
-        ])
+        ] + AgentChatPerfControl { [weak services] id in
+            // `cmux app chat perf`: a chat page's frames and record-to-paint times, read-only; finds the page, never shows it.
+            guard let services, let (tab, _) = services.locateTab(id) else { return .missing }
+            guard tab.agentSession != nil else { return .notAgentChat }
+            return services.madeAgentTabs.map { tabs in let key = tabs.tabKey(of: tab); return tabs.views[key].map { .page($0) } ?? tabs.pageStampBook.log("\(key)").map { .notLoadedStamped($0) } ?? .notLoaded } ?? .notLoaded
+        }.controlMethods(sources: { [weak services] in services?.madeAgentTabs?.retirer.sources }, pages: { [weak services] in services?.madeAgentTabs.map { .init(views: $0.views.count, newTab: $0.views.marked.count, frozen: services?.cache.hibernation?.agentPages?.pages.frozen.count ?? 0, released: services?.cache.hibernation?.agentPages?.pages.releasedCount ?? 0) } }))
         // Frames, hangs, layout counters and switch times in Release too, off by default (PerfProbes):
         // `perf.probes.enable {"on": true}` opens them for `cmux perf profile --frames`.
         service.router.register(perfProbes.methods())

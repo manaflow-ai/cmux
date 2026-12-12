@@ -487,7 +487,10 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
       promptTurns: stablePromptSeqs,
     }),
     forkSeq,
-    promptImage: (id: string) => directClient.current?.promptImage(id) ?? Promise.resolve(undefined),
+    // The attach can draw its first rows before connect returns the client. Let the image read
+    // retry while the client is unavailable. An empty reply means the attachment is gone.
+    promptImage: (id: string) =>
+      directClient.current?.promptImage(id) ?? Promise.reject(new Error(translate("error.notOpen"))),
     ...(stableEditSeqs.size > 0 && {
       edit: {
         seqs: stableEditSeqs,
