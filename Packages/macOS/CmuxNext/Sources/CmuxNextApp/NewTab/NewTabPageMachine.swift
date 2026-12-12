@@ -63,8 +63,8 @@ extension AgentPaneView {
 }
 
 extension NewTabPage {
-    static func dismissOmnibarEditing(in view: NSView?) {
-        if let chrome = view as? BrowserChromeView { _ = chrome.addressBar.endEditingForTabSwitch() } else if let agent = view as? AgentPaneView, let row = agent.topBar.view as? NewTabOmnibarRow { _ = row.saveAndEndEditingForTabSwitch() } else if let page = view as? InternalPageView, let bar = page.topBar as? MarkdownOmnibarBar { _ = bar.toolbar.addressBar.endEditingForTabSwitch() }
+    @discardableResult static func dismissOmnibarEditing(in view: NSView?, closingOnto next: BrowserEntry? = nil) -> Bool { // `next`: the tab shown next when the leaving one closed; true: a blank tab's suggestion card stays for it (`BrowserChromeView.endOmnibarEditing`)
+        if let chrome = view as? BrowserChromeView { return chrome.endOmnibarEditing(closingOnto: next) } else if let agent = view as? AgentPaneView, let row = agent.topBar.view as? NewTabOmnibarRow { _ = row.saveAndEndEditingForTabSwitch() } else if let page = view as? InternalPageView, let bar = page.topBar as? MarkdownOmnibarBar { _ = bar.toolbar.addressBar.endEditingForTabSwitch() }; return false
     }
     static func makeOwnOmnibarRow(in pane: PaneController) -> NewTabOmnibarRow {
         let row = NewTabOmnibarRow.paneField(key: pane.currentTabKey ?? "pane-field-\(pane.paneKey)", cardClip: pane.view, suggestions: { [weak pane] in pane?.services.cache.suggestionEngine(forPage: $0) ?? OmniboxSuggestionEngine() }, history: pane.services.cache.history(for: .default), open: { [weak pane] url, disposition in if let pane { openOmnibarURL(url, disposition: disposition, in: pane, opener: pane.selectedTab?.surface) } }, focusPage: { [weak pane] in pane?.focusContent() }); pane.view.ownOmnibars.bindNewRow(row, to: pane.currentTabKey); return row

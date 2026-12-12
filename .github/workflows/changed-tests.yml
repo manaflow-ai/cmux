@@ -58,6 +58,8 @@ on:
       - "**/notices/**"
       - "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md"
       - "cmux-tui/README.md"
+      - "cmux-next-ios/FlowSuite/README.md"
+      - "cmux-next-ios/verify/public-beta.md"
       - "cmux-tui/spec/**"
       - "cmux-tui/docs/**"
       - "cmux-tui/bindings/**"
@@ -132,6 +134,44 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+          # The first checkout left a sparse-checkout config in the workspace; without this input the second checkout
+          # keeps it and materializes only the routing paths (FileNotFoundError across changed tests). "/*" widens
+          # the same config to every path, fetching the blobs with the checkout's credentials.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+
+      - name: Verify the full checkout for changed tests
+        if: steps.candidates.outputs.full == 'true'
+        run: python3 tests/test_ci_changed_tests_full_tree.py
+
+      # `gh run rerun --failed` reruns this job alone and reuses attempt 1's overlay artifacts, so a ci-stable advance
+      # or a newly staged test copy never reached the rerun (2026-12-10, cmux#79289). A rerun re-resolves
+      # ci-infra/stable here: the checkout's tests come back to the commit's bytes, then the current copies are laid,
+      # less any the commit holds staged bytes of. A failed fetch fails the step naming the full rerun.
+      - name: A rerun lays ci-infra/stable as it is now (RFD 0284)
+        if: ${{ github.run_attempt != '1' }}
+        timeout-minutes: 3
+        env:
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+          GIT_TERMINAL_PROMPT: "0"
+          GIT_CONFIG_COUNT: "0"
+        run: |
+          set -euo pipefail
+          ref=ci-infra/stable
+          if [[ "${CI_INFRA_PIN:-}" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN; fi
+          d="$RUNNER_TEMP/ci-infra-rerun"; rm -rf "$d"; mkdir -p "$d"
+          stale() { echo "::error::attempt $GITHUB_RUN_ATTEMPT could not re-resolve $ref ($1); attempt 1's overlay may be stale: rerun every job (gh run rerun $GITHUB_RUN_ID, without --failed)"; exit 1; }
+          git -C "$d" init -q && git -C "$d" remote add origin https://github.com/manaflow-ai/cmux.git
+          git -C "$d" sparse-checkout set --no-cone /scripts/ci/ /tests/ /staged/ /.cmux-infra-sha
+          timeout 50 git -C "$d" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git -C "$d" checkout -q FETCH_HEAD || stale "fetch failed"
+          if [ -f "$d/scripts/ci/staged_tests.py" ]; then
+            python3 -I "$d/scripts/ci/staged_tests.py" keep --root "$d" --git-sha HEAD --git-dir "$GITHUB_WORKSPACE" || stale "staged_tests.py keep failed"
+          fi
+          git checkout -q HEAD -- tests
+          cp -a "$d/scripts/ci/." scripts/ci/
+          cp -a "$d/tests/." tests/
+          echo "attempt $GITHUB_RUN_ATTEMPT: laid ci-infra/stable $(git -C "$d" rev-parse --short=12 HEAD) (cmux-infra $(head -c 12 "$d/.cmux-infra-sha" 2>/dev/null)) over attempt 1's overlay"
 
       - name: Route every changed test file (scripts/ci/changed_test_files.py)
         id: route

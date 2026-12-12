@@ -92,7 +92,22 @@ set -euo pipefail
 # its app. The supervisor brings every free slot of the host up at the tip from the cache (fill_tick), so each slot's
 # iPhone runs the tip whether or not anyone took it. A swap still builds in the slot's own DerivedData; the warm keeper
 # keeps the first slots' DerivedData at the tip (state.json dd_base), and a take prefers such a slot.
-base_root="${IOS_LIVE_ROOT:-$HOME/ios-live}"
+# On a Mac with a separate work volume (AWS Macs: /Volumes/ephemeral0, 1.7 TB, beside a 500 GB boot volume), a new
+# host's root goes there and ~/ios-live becomes a link to it, so every path that names ~/ios-live (the client's
+# ~/ios-live/bin/SHA/host.sh, the launchd plists' IOS_LIVE_ROOT) still works and df reads the work volume.
+# 2026-12-10: aws-m4pro-7's ~/ios-live held 207 GB (pairs 65, slots 141) on its boot volume at 12 GiB free, while
+# ephemeral0 had 345 GiB free; the disk cap held all three slots and the fleet worker declined every display step
+# on boot-volume disk. An existing ~/ios-live (a directory or a link) is kept as it is.
+# IOS_LIVE_WORK_VOLUME_DIRS: the candidates, the first writable one wins (empty: always ~/ios-live in place).
+ios_live_home_root() {
+  local d
+  if [[ -e "$HOME/ios-live" || -L "$HOME/ios-live" ]]; then echo "$HOME/ios-live"; return; fi
+  for d in ${IOS_LIVE_WORK_VOLUME_DIRS-/Volumes/ephemeral0/ios-live /Volumes/ephemeral0/cmux-ci/ios-live}; do
+    if mkdir -p "$d" 2>/dev/null && [[ -w "$d" ]] && ln -s "$d" "$HOME/ios-live" 2>/dev/null; then break; fi
+  done
+  echo "$HOME/ios-live"
+}
+base_root="${IOS_LIVE_ROOT:-$(ios_live_home_root)}"
 slot="${IOS_LIVE_SLOT:-}"
 person="${IOS_LIVE_PERSON:-}"
 pair="${IOS_LIVE_PAIR:-}"
@@ -191,6 +206,20 @@ below_floor() {
 # floor_refuse WHAT: say so and exit 3. On stdout, the channel the client reads a result from (the lane-gh broker relay
 # may drop stderr): the client prints the line on its stderr, once per host, in place of "every slot is held".
 floor_refuse() { echo "ios-live: $(hostname -s): Data $data_free GiB free, under the $min_free GiB floor; $1"; exit 3; }
+# member_host: this Mac holds a build controller member's secrets (its install directory below). Such a Mac runs only
+# trusted signing work, and an ios-live slot builds and runs any agent's patch, so it takes no new slot, no test run and
+# no warm build, whatever host list names it. IOS_LIVE_MEMBER_DIR names the directory (tests); only the directory's
+# existence is checked, which a non-root user can see.
+member_dir="${IOS_LIVE_MEMBER_DIR:-/Library/Application Support/cmux-controller-member}"
+# IOS_LIVE_ROOT/no-slots: a host its operator took out of ios-live (it runs other work that needs its memory) is refused
+# the same way, with no root access needed to mark it, whatever host list still names it; a pool take moves on.
+no_slots_marker="$base_root/no-slots"
+member_host() { [[ -n "$member_dir" && -d "$member_dir" ]] || [[ -e "$no_slots_marker" ]]; }
+member_why() {
+  if [[ -e "$no_slots_marker" ]]; then echo "this host takes no ios-live work ($no_slots_marker)"
+  else echo "a build controller member holds its secrets here"; fi
+}
+member_refuse() { echo "ios-live: $(hostname -s): signing_only: $(member_why); $1"; exit 3; }
 
 # A test run's end (test-start, _test-run, test-status). aws-m4pro-1, 2026-12-04: its Data volume reached 0 bytes free,
 # the run's test-src fetch failed ("Unable to create temporary file .../tmp_pack_XXXXXX: No space left on device"), the
@@ -439,7 +468,7 @@ pick_xcode() {
 }
 
 # sim_boot_and_wait SET UDID [BOOT_TIMEOUT_S] [WAIT_TIMEOUT_S]: serialize iOS simulator boots across
-# all callers on this host (ios-live and cmux-build-fleet CI steps share /tmp/cmux-ios-sim-boot.d).
+# all callers on this host (ios-live and cmux-build-fleet CI steps share CMUX_IOS_SIM_BOOT_LOCK_DIR, default "/tmp/cmux-ios-sim-boot.d").
 # A fresh iOS simulator boot spawns ~245 processes (~200 runnable simultaneously); 4-5 concurrent
 # boots on a 14-core Mac Mini drove load past 900 and stretched 15 s boots past 12 min
 # (14-core macOS simulator hosts, 2026-12-05). Releases once bootstatus -b returns.
@@ -1970,6 +1999,7 @@ warm_tick() {
   local want="${IOS_LIVE_WARM_SLOTS:-$(host_conf warm_slots)}" every="${IOS_LIVE_WARM_EVERY:-$(host_conf warm_every)}" stamp="$base_root/logs/warm.stamp" n d tip base room
   want="${want:-1}"; every="${every:-1800}"
   [[ "$want" =~ ^[0-9]+$ && "$want" -gt 0 && "$every" =~ ^[0-9]+$ ]] || return 0
+  ! member_host || return 0  # no build beside a controller member's secrets (member_host)
   # Only a host that serves slots (an agent took one here), never a person-only or test host.
   [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && -d "$base_root/slots" ]] || return 0
   local asked="warm_slots=$want warm_every=$every"
@@ -2201,6 +2231,8 @@ min_free_gib=$IOS_LIVE_MIN_FREE_GIB"
     if [[ "$(cat "$base_root/host.conf" 2>/dev/null)" != "$conf" ]]; then
       printf '%s\n' "$conf" >"$base_root/host.conf.tmp" && mv "$base_root/host.conf.tmp" "$base_root/host.conf"
     fi
+    # A controller member's Mac (member_host) takes no slot at all, not even a renewal: nothing untrusted runs there.
+    ! member_host || member_refuse "no slot here"
     # Under the Data floor only your own slot renews; a new holder is turned away (exit 3, as "every slot is held").
     if below_floor; then
       rc=0; slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" own || rc=$?
@@ -2340,6 +2372,7 @@ except Exception: print(0)' "$root/state.json")" ;;
     # A run grows test-src and test-dd; under the Data floor it would fill the volume (cmux10s-mac-mini, 2026-12-04: a
     # UI test's app install found no space and xcodebuild retried it for 58 min, no test run).
     ! below_floor || floor_refuse "no test run here"
+    ! member_host || member_refuse "no test run here"
     # The device (test_device unless the run names one), said before the id: the client prints it first.
     dev=""
     for a in ${args[@]+"${args[@]}"}; do case "$a" in device=*) dev="${a#device=}" ;; appstore=*) dev=appstore ;; esac; done

@@ -13,34 +13,24 @@ import CmuxNextSidebarActions
 // CLI keep making a space directly.
 extension SidebarBridge {
     func beginSpaceComposer() {
-        let context = AppActionContext(services: services)
-        guard let state, (try? context.requireRooms()) != nil else {
-            return SidebarIntentActions(registry: services.registry, remoteRuns: services.cmuxRemote.started).handle(.newProfile, sections: model.sections)
-        }
+        let context = AppActionContext(services: services), sidebar = container.sidebarView
+        let fallback = { sidebar.cancelPendingSpaceCreate(); SidebarIntentActions(registry: self.services.registry, remoteRuns: self.services.cmuxRemote.started).handle(.newProfile, sections: self.model.sections) }
+        guard let state, (try? context.requireRooms()) != nil else { return fallback() }
         // A page already up keeps its space: New Space again goes back to its name field.
-        if let composer = spaceComposer {
-            composer.view.focusName()
-            return
-        }
+        if let composer = spaceComposer { sidebar.cancelPendingSpaceCreate(); return composer.view.focusName() }
+        guard sidebar.claimPendingSpaceCreate() else { return }
         let previous = state.profileID, windowID = state.id, windows = services.windows
         do {
-            try RoomHandlers.create(invocation: ActionInvocation(origin: .user), context) { [weak self] id, entered in
-                windows.switchProfile(id, in: entered, opensNewTabPage: true)
-                // A switch the window refused (an incognito window, another instance's space) shows no page.
-                guard let self, entered.id == windowID, entered.profileID == id else { return }
-                self.showSpaceComposer(for: id, previous: previous)
-            }
-        } catch {
-            SidebarIntentActions(registry: services.registry, remoteRuns: services.cmuxRemote.started).handle(.newProfile, sections: model.sections)
-        }
-    }
-
-    private func showSpaceComposer(for space: ProfileID, previous: ProfileID) {
-        let composer = SpaceComposerController(space: space, previous: previous, services: services, bridge: self)
-        spaceComposer = composer
-        container.sidebarView.spaceComposer = composer.view
-        container.sidebarView.layoutSubtreeIfNeeded()
-        composer.view.focusName()
+            try RoomHandlers.create(invocation: ActionInvocation(origin: .user), context, enter: { [weak self] id, entered in
+                guard let self else { return }
+                self.container.sidebarView.finishSpaceComposerCreate(shouldPrepare: entered.id == windowID, performSwitch: {
+                    windows.switchProfile(id, in: entered, opensNewTabPage: true); return entered.id == windowID && entered.profileID == id
+                }, makePage: {
+                    let composer = SpaceComposerController(space: id, previous: previous, services: self.services, bridge: self); self.spaceComposer = composer; return composer.view
+                })
+                self.spaceComposer?.view.focusName()
+            }, onCancel: { [weak sidebar] in sidebar?.cancelPendingSpaceCreate() })
+        } catch { fallback() }
     }
 }
 

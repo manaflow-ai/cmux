@@ -113,7 +113,7 @@ pool_run() {
   local skips=() brc=0
   python3 -I "$(dirname "${BASH_SOURCE[0]}")/ios_sim_bundles.py" pool > "$dir/skips" || brc=$?
   # No mapfile: an owned Mac runs this under /bin/bash 3.2, where mapfile does not exist and the empty array then
-  # tripped set -u (kit run 46082499576, cmux30, 00:31Z 11-28: every pool submit from an owned Mac died in 7 s).
+  # tripped set -u (kit run 46082499576, a fleet mini, 00:31Z 11-28: every pool submit from an owned Mac died in 7 s).
   local line
   while IFS= read -r line || [[ -n "$line" ]]; do [[ -n "$line" ]] && skips+=("$line"); done < "$dir/skips"
   if [[ "$brc" == 3 ]]; then verdict_out none 0 0 "every simulator test bundle stays on the Mac"; return 0; fi

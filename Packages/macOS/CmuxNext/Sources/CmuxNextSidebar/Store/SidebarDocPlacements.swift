@@ -96,8 +96,15 @@ final class SidebarDocPlacements {
 extension SidebarDocStore {
     /// Which of `refs` the document as it draws holds an item of (one mirror call). Not a workspace ref: whether
     /// such an item draws never depends on which workspaces are live, so no live workspace is sent.
+    ///
+    /// A view with no live workspace draws no workspace row, and the mirror builds the next drag's acceptance over
+    /// its last view's rows. So this is a read aside (`SidebarMirror.rows(_:aside:)`): the drag's begin views the
+    /// list's rows again first. It was a plain view, and it runs with every fold of a group, which rebuilds nothing:
+    /// after a fold, a drag found no place beside any workspace row until a drop made the list project again
+    /// (user, 2026-12-08: "many rodianry rows very often cant be reordered ... the gaps in between the rows
+    /// arentopening up").
     func drawnRefs(_ refs: Set<LayoutItemRef>) -> Set<LayoutItemRef> {
-        guard let rows = rows(SidebarViewRequest(live: [])) else { return [] }
+        guard isActive, let rows = mirror.rows(SidebarViewRequest(live: []), aside: true) else { return [] }
         var drawn: Set<LayoutItemRef> = []
         for row in rows {
             guard let id = row.item,

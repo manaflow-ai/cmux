@@ -78,7 +78,6 @@ enum RemoteHandlers {
         })
         bindOpenRemote(into: registry, context: context)
         bindPortActions(into: registry, context: context, reason: hasMachine)
-        bindSwitchHost(into: registry, context: context)
         CloudHandlers.bind("remote.newWorkspace", registry, reason: hasMachine) { invocation in
             let session = try machine(invocation, context)
             guard session.daemon.connection != nil else { throw ActionFailure(message: RemoteStrings.notConnected(session.host.label)) }
@@ -175,10 +174,12 @@ enum RemoteHandlers {
         }
     }
 
-    /// After Connect from the UI or CLI: shows the machine's first workspace in
-    /// the active window once its tree loads (creating one when it has
-    /// none). Keeps recovery available through retries; ends on dismissal or disconnect.
-    static func showWhenConnected(_ session: SSHMachineSession, _ context: AppActionContext) {
+    /// After Connect from the UI or CLI: shows the machine's workspace in
+    /// the active window once its tree loads (creating a new one when
+    /// `createNewWorkspace` is true or when the machine has none). Keeps
+    /// recovery available through retries; ends on dismissal or disconnect.
+    static func showWhenConnected(_ session: SSHMachineSession, _ context: AppActionContext,
+                                  createNewWorkspace: Bool = false, focus: Bool = true) {
         session.connectPresentationTask?.cancel()
         session.connectRecovery?.stop()
         let target = ActionTargetRef(kind: .machine, id: session.machineID)
@@ -205,10 +206,10 @@ enum RemoteHandlers {
                                                            failureAttempt: failure?.attemptID, currentAttempt: attemptID))
                 if step?.showWorkspace == true {
                     recovery.stop()
-                    let id: String?
-                    if let first = daemon.store.workspaces.first { id = first.id }
-                    else { id = await context.services.windows.createWorkspace(on: daemon) }
-                    if let id, !Task.isCancelled { CloudHandlers.show(id, context) }
+                    let id: String? = if createNewWorkspace { await context.services.windows.createWorkspace(on: daemon) ?? daemon.store.workspaces.first?.id }
+                        else if let first = daemon.store.workspaces.first { first.id }
+                        else { await context.services.windows.createWorkspace(on: daemon) }
+                    if focus, let id, !Task.isCancelled { CloudHandlers.show(id, context) }
                     return
                 }
                 guard let step, !step.end else { return }

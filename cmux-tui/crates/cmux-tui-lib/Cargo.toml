@@ -113,6 +113,8 @@ cmux-migrate.workspace = true
 cmux-conversation.workspace = true
 cmux-process.workspace = true
 cmux-scope.workspace = true
+# The 2/3-of-life renewal point every ticket and token shares (carrier/answer.rs TicketCache).
+cmux-deadline = { workspace = true, features = ["tokio"] }
 # `cmux vm`: the cmux VM API CLI (workers/cmux-vm/cli), linked in process so the
 # bundle needs no cmux-vm binary. Its TLS rides this crate's rustls (ring).
 cmux-vm = { path = "../../../workers/cmux-vm/cli/crates/cmux-vm", default-features = false }

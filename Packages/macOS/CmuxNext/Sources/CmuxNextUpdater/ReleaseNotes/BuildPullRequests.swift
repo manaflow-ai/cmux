@@ -12,12 +12,25 @@ nonisolated public struct BuildPullRequests: Codable, Equatable, Sendable {
         public var url: URL
         /// The build whose notes list it (the newest one when several do).
         public var build: String
+
+        public init(pr: Int, title: String, author: String?, url: URL, build: String) {
+            self.pr = pr
+            self.title = title
+            self.author = author
+            self.url = url
+            self.build = build
+        }
     }
 
     public struct Group: Codable, Equatable, Sendable {
         /// The area's name; nil is "Other" (notes without an area).
         public var area: String?
         public var items: [Item]
+
+        public init(area: String?, items: [Item]) {
+            self.area = area
+            self.items = items
+        }
     }
 
     /// Areas in the order their first (newest) PR appears; "Other" last.

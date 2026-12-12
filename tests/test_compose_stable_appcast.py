@@ -118,7 +118,7 @@ class ComposeStableAppcastTest(unittest.TestCase):
             subprocess.run(
                 [sys.executable, str(SCRIPT), "--universal", str(path / "u.xml"), "--arm64", str(path / "a.xml"),
                  "--x86_64", str(path / "x.xml"), "--out", str(path / "appcast.xml")],
-                check=True,
+                check=True, stdin=subprocess.DEVNULL
             )
             self.assertEqual(len(list(ET.fromstring((path / "appcast.xml").read_text()).iter("item"))), 3)
             self.assertIn("<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>", (path / "a.xml").read_text())

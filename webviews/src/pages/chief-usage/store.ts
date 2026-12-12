@@ -17,7 +17,7 @@ export interface ChiefUsageSnapshot {
    * Why the summary did not load: the app's own message when it cannot run the tool (already in
    * the person's language), else none, and the page says it failed in its own words.
    */
-  failed?: { message?: string };
+  failed?: { message?: string; missing?: boolean };
   /** The page has no host to ask. */
   unavailable?: boolean;
 }
@@ -81,7 +81,11 @@ export class ChiefUsageStore {
         window,
         by,
         loading: false,
-        failed: { message: unavailable ? userMessage(error, { [error.code]: OWNER_SENTENCE }) : undefined },
+        // `missing`: this build has no local Chief (Release): Usage & Billing leaves the section out.
+        failed: {
+          message: unavailable ? userMessage(error, { [error.code]: OWNER_SENTENCE }) : undefined,
+          missing: unavailable,
+        },
       });
     }
   }

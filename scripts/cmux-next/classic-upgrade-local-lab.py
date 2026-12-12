@@ -98,6 +98,20 @@ PRODUCTION_FEED_FRAGMENTS = (
 DEFAULT_LAB_DIR = Path.home() / "Library" / "Application Support" / "cmux-classic-upgrade-lab"
 DEFAULT_FEED_PORT = 17412
 SPARKLE_CACHE_DIR = Path.home() / "Library" / "Caches" / STABLE_BUNDLE_ID / "org.sparkle-project.Sparkle"
+LEGACY_SEEDED_WORKSPACE_KEYS = frozenset({"classic-lab-ws-terminals", "classic-lab-ws-browsers", "classic-lab-ws-mixed"})
+
+
+def fixture_id(name: str) -> str:
+    # Classic decodes these IDs as UUIDs and re-encodes them in uppercase on quit.
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"cmux-classic-upgrade-lab/{name}")).upper()
+
+
+SEEDED_WORKSPACE_KEYS = frozenset(fixture_id(name) for name in LEGACY_SEEDED_WORKSPACE_KEYS)
+
+
+def is_seeded_workspace_set(keys: set[str | None]) -> bool:
+    # Recognize older fixtures too: they must never replace a real backup.
+    return keys in (SEEDED_WORKSPACE_KEYS, LEGACY_SEEDED_WORKSPACE_KEYS)
 
 
 def classic_support_dir(home: Path | None = None) -> Path:
@@ -276,8 +290,8 @@ def build_local_appcast_xml(
     return xml_text
 
 
-def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[str, Any]:
-    """Create a realistic classic v1 session with split terminals and browser tabs."""
+def build_seed_session(fixture_root: Path, *, now: float | None = None, codex_session_id: str | None = None, agy_conversation_id: str | None = None) -> dict[str, Any]:
+    """Create a Classic v1 snapshot with split terminals, browser tabs and a Dock."""
     api_dir = fixture_root / "api"
     worker_dir = fixture_root / "worker"
     scripts_dir = fixture_root / "scripts"
@@ -285,18 +299,42 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[
     for d in (api_dir, worker_dir, scripts_dir, web_dir):
         d.mkdir(parents=True, exist_ok=True)
 
-    group_id = "grp-migration-lab"
+    group_id = fixture_id("grp-migration-lab")
 
-    def term_panel(pid: str, folder: Path, title: str, scrollback: str | None = None) -> dict[str, Any]:
+    def panel(pid: str, kind: str) -> dict[str, Any]:
+        return {"id": pid, "type": kind, "isPinned": False, "isManuallyUnread": False, "listeningPorts": []}
+
+    def term_panel(
+        pid: str,
+        folder: Path,
+        title: str,
+        scrollback: str | None = None,
+        agent: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         term: dict[str, Any] = {
             "workingDirectory": str(folder),
             "isRemoteTerminal": False,
         }
         if scrollback:
             term["scrollback"] = scrollback
+        if agent:
+            # Classic stores agent resume identity inside the terminal record.
+            # Keep this in the lab fixture so an import cannot silently turn an
+            # agent terminal into a generic GUI/chat surface.
+            term["agent"] = agent
+            session_id = agent["sessionId"]
+            codex = agent["kind"] == "codex"
+            command = "codex resume" if codex else "agy --conversation"
+            term["wasAgentRunning"] = True
+            term["resumeBinding"] = {
+                "kind": agent["kind"], "source": "agent-hook", "checkpointId": session_id,
+                "command": f"{command} {session_id}", "cwd": str(folder),
+                "launchFlavor": {"kind": "local"}, "autoResume": True,
+                "environment": {"CODEX_HOME": str(Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser().resolve())} if codex else {},
+                "updatedAt": time.time() if now is None else now,
+            }
         return {
-            "id": pid,
-            "type": "terminal",
+            **panel(pid, "terminal"),
             "directory": str(folder),
             "title": title,
             "terminal": term,
@@ -304,21 +342,25 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[
 
     def browser_panel(pid: str, url: str) -> dict[str, Any]:
         return {
-            "id": pid,
-            "type": "browser",
-            "browser": {"urlString": url},
+            **panel(pid, "browser"),
+            "browser": {"urlString": url, "shouldRenderWebView": True, "pageZoom": 1.0, "developerToolsVisible": False},
         }
 
-    p_api = "panel-term-api"
-    p_worker = "panel-term-worker"
-    p_scripts = "panel-term-scripts"
-    p_b1 = "panel-browser-example"
-    p_b2 = "panel-browser-cmux"
-    p_web = "panel-term-web"
-    p_b3 = "panel-browser-docs"
+    p_api = fixture_id("panel-term-api")
+    p_worker = fixture_id("panel-term-worker")
+    p_scripts = fixture_id("panel-term-scripts")
+    p_b1 = fixture_id("panel-browser-example")
+    p_b2 = fixture_id("panel-browser-cmux")
+    p_web = fixture_id("panel-term-web")
+    p_b3 = fixture_id("panel-browser-docs")
+    p_dock = fixture_id("dock-browser")
+    # A resume ID is only meaningful when it belongs to a real Codex session in
+    # the same CODEX_HOME. Never manufacture one: that creates a terminal that
+    # looks resumable but can only print "No saved session found".
+    agent_session = str(uuid.UUID(codex_session_id)) if codex_session_id else None
 
     ws_terminals = {
-        "stableId": "classic-lab-ws-terminals",
+        "stableId": fixture_id("classic-lab-ws-terminals"),
         "workspaceId": str(uuid.uuid4()),
         "customTitle": "Terminals & Splits",
         "customTitleSource": "user",
@@ -346,14 +388,25 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[
             },
         },
         "panels": [
-            term_panel(p_api, api_dir, "api-server", "\x1b[32m$\x1b[0m echo classic-scrollback-api\r\nclassic-scrollback-api"),
-            term_panel(p_worker, worker_dir, "worker"),
+            term_panel(
+                p_api, api_dir, "api-server",
+                "\x1b[32m$\x1b[0m echo classic-scrollback-api\r\nclassic-scrollback-api",
+            ),
+            term_panel(
+                p_worker, worker_dir, "worker",
+                "\x1b[36m$\x1b[0m echo classic-worker\r\nclassic-worker",
+                ({
+                    "kind": "codex",
+                    "sessionId": agent_session,
+                    "workingDirectory": str(worker_dir),
+                } if agent_session else None),
+            ),
             term_panel(p_scripts, scripts_dir, "scripts"),
         ],
     }
 
     ws_browsers = {
-        "stableId": "classic-lab-ws-browsers",
+        "stableId": fixture_id("classic-lab-ws-browsers"),
         "workspaceId": str(uuid.uuid4()),
         "customTitle": "Browsers Only",
         "customTitleSource": "user",
@@ -376,7 +429,7 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[
     }
 
     ws_mixed = {
-        "stableId": "classic-lab-ws-mixed",
+        "stableId": fixture_id("classic-lab-ws-mixed"),
         "workspaceId": str(uuid.uuid4()),
         "customTitle": "Mixed Terminal + Browser",
         "customTitleSource": "user",
@@ -402,7 +455,11 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[
             },
         },
         "panels": [
-            term_panel(p_web, web_dir, "web-dev"),
+            term_panel(
+                p_web, web_dir, "web-dev",
+                agent=({"kind": "antigravity", "sessionId": str(uuid.UUID(agy_conversation_id)),
+                        "workingDirectory": str(web_dir)} if agy_conversation_id else None),
+            ),
             browser_panel(p_b3, "https://docs.github.com/"),
         ],
     }
@@ -414,7 +471,12 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[
             {
                 "windowId": str(uuid.uuid4()),
                 "frame": {"x": 120, "y": 120, "width": 1280, "height": 840},
-                "sidebar": {"isVisible": True, "width": 240},
+                "sidebar": {"isVisible": True, "selection": "tabs", "width": 240},
+                "dock": {
+                    "focusedPanelId": p_dock,
+                    "layout": {"type": "pane", "pane": {"panelIds": [p_dock], "selectedPanelId": p_dock}},
+                    "panels": [browser_panel(p_dock, "https://example.org/")],
+                },
                 "tabManager": {
                     "selectedWorkspaceIndex": 0,
                     "workspaceGroups": [
@@ -451,12 +513,25 @@ def _normalize_dir(path: str) -> str:
         return os.path.normpath(p)
 
 
+def _layout_pane_count(layout: Any) -> int:
+    """Count Classic panes in a split tree, retaining topology as a lab oracle."""
+    if not isinstance(layout, dict):
+        return 0
+    if isinstance(layout.get("pane"), dict):
+        return 1
+    split = layout.get("split")
+    if not isinstance(split, dict):
+        return 0
+    return _layout_pane_count(split.get("first")) + _layout_pane_count(split.get("second"))
+
+
 def extract_expected_from_classic_session(session_data: dict[str, Any]) -> list[dict[str, Any]]:
     """Extract expected migratable workspaces, terminals, and browser URLs from a classic v1 session."""
     expected: list[dict[str, Any]] = []
     seen_keys: set[str] = set()
     for win in session_data.get("windows") or []:
         manager = win.get("tabManager") or {}
+        group_names = {g["id"]: g["name"] for g in manager.get("workspaceGroups") or [] if g.get("id") and g.get("name")}
         for ws in manager.get("workspaces") or []:
             if ws.get("cloudVM") is not None:
                 continue
@@ -473,6 +548,7 @@ def extract_expected_from_classic_session(session_data: dict[str, Any]) -> list[
             ws_dir = ws.get("currentDirectory") or ""
             terminals: list[str] = []
             browsers: list[str] = []
+            agents: list[dict[str, str]] = []
             for panel in panels:
                 ptype = panel.get("type")
                 if ptype == "browser" or (ptype is None and isinstance(panel.get("browser"), dict)):
@@ -486,6 +562,13 @@ def extract_expected_from_classic_session(session_data: dict[str, Any]) -> list[
                         or ws_dir
                     )
                     terminals.append(tdir)
+                    agent = (panel.get("terminal") or {}).get("agent")
+                    if isinstance(agent, dict) and agent.get("sessionId"):
+                        agents.append({
+                            "kind": str(agent.get("kind") or ""),
+                            "session_id": str(agent["sessionId"]),
+                            "working_directory": str(agent.get("workingDirectory") or tdir),
+                        })
                 # Viewers (markdown/file preview) stay in classic by design.
 
             if not terminals and not browsers:
@@ -503,6 +586,10 @@ def extract_expected_from_classic_session(session_data: dict[str, Any]) -> list[
                     "name": name,
                     "terminals": terminals,
                     "browsers": browsers,
+                    "agents": agents,
+                    "custom_title": ws.get("customTitle"),
+                    "group_name": group_names.get(ws.get("groupId")),
+                    "pane_count": _layout_pane_count(ws.get("layout")),
                 }
             )
     return expected
@@ -527,12 +614,12 @@ def collect_daemon_tabs(node: Any, out: list[dict[str, Any]]) -> None:
             collect_daemon_tabs(item, out)
 
 
-def query_daemon_workspaces(sock_path: Path, timeout: float = 10.0) -> dict[str, Any]:
+def query_daemon_command(sock_path: Path, command: str, timeout: float = 10.0) -> dict[str, Any]:
     conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     conn.settimeout(timeout)
     try:
         conn.connect(str(sock_path))
-        conn.sendall((json.dumps({"id": 1, "cmd": "list-workspaces"}) + "\n").encode("utf-8"))
+        conn.sendall((json.dumps({"id": 1, "cmd": command}) + "\n").encode("utf-8"))
         buf = b""
         while not buf.endswith(b"\n"):
             chunk = conn.recv(1 << 20)
@@ -542,6 +629,14 @@ def query_daemon_workspaces(sock_path: Path, timeout: float = 10.0) -> dict[str,
         return json.loads(buf.decode("utf-8")) if buf else {}
     finally:
         conn.close()
+
+
+def query_daemon_workspaces(sock_path: Path, timeout: float = 10.0) -> dict[str, Any]:
+    return query_daemon_command(sock_path, "list-workspaces", timeout)
+
+
+def query_daemon_agents(sock_path: Path, timeout: float = 10.0) -> dict[str, Any]:
+    return query_daemon_command(sock_path, "list-agents", timeout)
 
 
 def find_live_daemon_socket(explicit: str | None = None) -> Path | None:
@@ -571,6 +666,8 @@ def evaluate_migration(
     classic_sha_before: str | None = None,
     classic_sha_after: str | None = None,
     next_config: dict[str, Any] | None = None,
+    daemon_agents: dict[str, Any] | None = None,
+    daemon_personal: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compare expected classic workspaces/terminals/browsers against NEXT ledger & live daemon."""
     checks: list[dict[str, Any]] = []
@@ -651,7 +748,12 @@ def evaluate_migration(
             by_name.setdefault(wname, []).append(w)
 
     workspace_reports: list[dict[str, Any]] = []
+    personal = (daemon_personal or {}).get("data") or {}
+    groups = {g["id"]: g.get("name") for g in personal.get("groups") or []}
+    placements = {(w.get("session_id"), w.get("workspace_key")): w.get("group")
+                  for w in personal.get("workspaces") or []}
     for exp in expected_workspaces:
+        check_start = len(checks)
         key = exp.get("key")
         name = exp["name"]
         entry = ledger_ws.get(key) if key else None
@@ -672,15 +774,39 @@ def evaluate_migration(
             workspace_reports.append({"name": name, "ok": False, "missing": True})
             continue
 
+        if exp.get("custom_title"):
+            actual_title = matched.get("name") or matched.get("title")
+            add(f"title:{name}", actual_title == exp["custom_title"], f"actual={actual_title!r}")
+        if "group_name" in exp:
+            placement = (daemon_tree.get("data", daemon_tree).get("registry_id"), matched.get("key"))
+            group_id = placements.get(placement, matched.get("group"))
+            group_name = groups.get(group_id)
+            add(f"group:{name}", bool(personal) and group_name == exp["group_name"]
+                and (group_id is None or group_name is not None),
+                f"expected={exp['group_name']!r} actual={group_name!r}")
         if duplicates > 1:
             add(f"no_duplicates:{name}", False, f"found {duplicates} workspaces named {name!r}")
         else:
             add(f"no_duplicates:{name}", True, f"unique workspace {name!r}")
 
+        expected_panes = int(exp.get("pane_count") or 0)
+        actual_panes = sum(
+            len(screen.get("panes") or [])
+            for screen in (matched.get("screens") or [])
+            if isinstance(screen, dict)
+        )
+        if expected_panes:
+            add(
+                f"layout_panes:{name}",
+                actual_panes == expected_panes,
+                f"expected={expected_panes} actual={actual_panes}",
+            )
+
         tabs: list[dict[str, Any]] = []
         collect_daemon_tabs(matched, tabs)
         actual_urls: list[str] = []
         actual_term_cwds: list[str] = []
+        actual_terminal_tabs: list[dict[str, Any]] = []
         for tab in tabs:
             url = tab.get("url") or tab.get("pinned_url") or ""
             if isinstance(url, str) and url.strip():
@@ -688,8 +814,33 @@ def evaluate_migration(
             else:
                 cwd = tab.get("cwd") or ""
                 actual_term_cwds.append(cwd if isinstance(cwd, str) else "")
+                actual_terminal_tabs.append(tab)
 
         exp_terms = exp["terminals"]
+        expected_agents = exp.get("agents") or []
+        if expected_agents:
+            pty_tabs = [
+                tab for tab in actual_terminal_tabs
+                if tab.get("terminal_resource_id")
+                or tab.get("terminal_id")
+                or tab.get("kind") in ("terminal", "pty", "remote-terminal")
+            ]
+            add(
+                f"agent_terminals:{name}",
+                len(pty_tabs) >= len(expected_agents),
+                f"expected={len(expected_agents)} pty_tabs={len(pty_tabs)}",
+            )
+            records = ((daemon_agents or {}).get("data") or {}).get("agents") or []
+            for agent in expected_agents:
+                sid = agent["session_id"]
+                surfaces = {t["surface"] for t in pty_tabs if t.get("surface") is not None
+                            and _normalize_dir(t.get("cwd") or "") == _normalize_dir(agent["working_directory"])}
+                live = any(item.get("surface") in surfaces and item.get("agent_session_id") == sid
+                           and item.get("source") == "hook" and item.get("state") in ("idle", "working", "blocked")
+                           for item in records)
+                add(f"agent_resume:{name}:{sid[:8]}", live,
+                    "live hook on matching terminal" if live else "no live hook on matching terminal")
+
         exp_browsers = exp["browsers"]
 
         term_count_ok = len(actual_term_cwds) >= len(exp_terms)
@@ -751,14 +902,7 @@ def evaluate_migration(
                 "terminals_actual": len(actual_term_cwds),
                 "browsers_expected": len(exp_browsers),
                 "browsers_actual": len(actual_urls),
-                "ok": (
-                    (not key or ledger_ok)
-                    and duplicates <= 1
-                    and term_count_ok
-                    and not missing_cwds
-                    and browser_count_ok
-                    and not missing_urls
-                ),
+                "ok": all(check["ok"] for check in checks[check_start:]),
             }
         )
 
@@ -1016,20 +1160,28 @@ def prepare_lab(args: argparse.Namespace) -> dict[str, Any]:
     strip_profile_entitlements_and_adhoc_sign(staging_classic)
     extract_app_from_source(staging_classic, lab_app)
 
-    next_build = args.next_build if args.next_build is not None else max(classic_build + 1, 117)
-    next_version = args.next_version
-
-    print(f"[3/4] Packaging local cmux NEXT {next_version} (build {next_build}) from {next_src} ...", flush=True)
+    print(f"[3/4] Packaging local cmux NEXT from {next_src} ...", flush=True)
     extract_app_from_source(next_src, staging_next)
-    next_info = sanitize_next_info_plist(
-        read_info_plist(staging_next),
-        next_version=next_version,
-        next_build=next_build,
-        feed_url=feed_url,
-        public_key=public_key,
-    )
-    write_info_plist(staging_next, next_info)
-    strip_profile_entitlements_and_adhoc_sign(staging_next)
+    source_next_info = read_info_plist(staging_next)
+    if args.preserve_next_signature:
+        # A release-candidate app must stay byte-for-byte team signed. Its own
+        # Sparkle feed is irrelevant after this local appcast installs it.
+        next_info = source_next_info
+        next_version = str(next_info.get("CFBundleShortVersionString") or args.next_version)
+        next_build = int(str(next_info.get("CFBundleVersion") or args.next_build or max(classic_build + 1, 117)))
+        print("  preserving NEXT code signature (production/RC app)", flush=True)
+    else:
+        next_build = args.next_build if args.next_build is not None else max(classic_build + 1, 117)
+        next_version = args.next_version
+        next_info = sanitize_next_info_plist(
+            source_next_info,
+            next_version=next_version,
+            next_build=next_build,
+            feed_url=feed_url,
+            public_key=public_key,
+        )
+        write_info_plist(staging_next, next_info)
+        strip_profile_entitlements_and_adhoc_sign(staging_next)
 
     if feed_dir.exists():
         shutil.rmtree(feed_dir)
@@ -1093,11 +1245,51 @@ def clear_v2_onboarding_defaults(bundle_id: str = STABLE_BUNDLE_ID) -> dict[str,
     return prior
 
 
+def is_seeded_classic_session(path: Path) -> bool:
+    """True when ``path`` holds the lab's own 3-workspace fixture, not a person's session."""
+    try:
+        exp = extract_expected_from_classic_session(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return False
+    return is_seeded_workspace_set({w.get("key") for w in exp})
+
+
+def refresh_stale_session_backup(backup_dir: Path, manifest: dict[str, Any]) -> bool:
+    """Re-back-up the real Classic session and prefs when they changed since the last lab run.
+
+    The backup must always be the person's newest real state: restoring an old backup after
+    they used Classic for days would overwrite everything they did since. The lab's own
+    seeded fixture is never taken as the real session.
+    """
+    sess = classic_session_path()
+    if not sess.is_file() or is_seeded_classic_session(sess):
+        return False
+    backup = Path(manifest.get("classic_session_backup") or "")
+    if manifest.get("had_classic_session") and backup.is_file() and sha256_file(backup) == sha256_file(sess):
+        return False
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    dst = backup_dir / sess.name
+    shutil.copy2(sess, dst)
+    manifest["had_classic_session"] = True
+    manifest["classic_session_backup"] = str(dst)
+    prefs = Path.home() / "Library" / "Preferences" / f"{STABLE_BUNDLE_ID}.plist"
+    if prefs.is_file():
+        shutil.copy2(prefs, backup_dir / prefs.name)
+        manifest["had_prefs_plist"] = True
+        manifest["prefs_plist_backup"] = str(backup_dir / prefs.name)
+    manifest["refreshed_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return True
+
+
 def backup_real_state(lab_dir: Path, *, backup_session: bool, backup_migration: bool) -> dict[str, Any]:
     backup_dir = lab_dir / "backup"
     meta_path = backup_dir / "manifest.json"
     if meta_path.is_file():
-        return json.loads(meta_path.read_text(encoding="utf-8"))
+        manifest = json.loads(meta_path.read_text(encoding="utf-8"))
+        if backup_session and refresh_stale_session_backup(backup_dir, manifest):
+            meta_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+            print(f"Refreshed real Classic session backup: {manifest['classic_session_backup']}", flush=True)
+        return manifest
     backup_dir.mkdir(parents=True, exist_ok=True)
     manifest: dict[str, Any] = {"created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
 
@@ -1134,12 +1326,12 @@ def backup_real_state(lab_dir: Path, *, backup_session: bool, backup_migration: 
     return manifest
 
 
-def seed_classic_session(lab_dir: Path, *, fresh_next_state: bool = True) -> dict[str, Any]:
+def seed_classic_session(lab_dir: Path, *, fresh_next_state: bool = True, codex_session_id: str | None = None, agy_conversation_id: str | None = None) -> dict[str, Any]:
     lab_dir.mkdir(parents=True, exist_ok=True)
     backup_real_state(lab_dir, backup_session=True, backup_migration=fresh_next_state)
 
     fixture_root = lab_dir / "fixture-dirs"
-    session = build_seed_session(fixture_root)
+    session = build_seed_session(fixture_root, codex_session_id=codex_session_id, agy_conversation_id=agy_conversation_id)
     sess_path = classic_session_path()
     sess_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = sess_path.with_suffix(".json.tmp")
@@ -1271,6 +1463,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
     sock = find_live_daemon_socket(args.daemon_socket)
     daemon_tree = query_daemon_workspaces(sock) if sock else None
+    daemon_agents = query_daemon_agents(sock) if sock else None
 
     report = evaluate_migration(
         expected_workspaces=expected,
@@ -1282,6 +1475,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
         classic_sha_before=sha_before,
         classic_sha_after=sha_after,
         next_config=next_cfg,
+        daemon_agents=daemon_agents,
+        daemon_personal=query_daemon_command(sock, "list-personal") if sock else None,
     )
     print_report(report, as_json=args.json)
     return 0 if report["ok"] else 1
@@ -1295,7 +1490,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     state = prepare_lab(args)
 
     if args.seed:
-        seed_classic_session(lab_dir, fresh_next_state=not args.keep_next_state)
+        seed_classic_session(lab_dir, fresh_next_state=not args.keep_next_state, codex_session_id=args.codex_session_id, agy_conversation_id=args.agy_conversation_id)
     elif not args.keep_next_state:
         backup_real_state(lab_dir, backup_session=True, backup_migration=True)
         mig = next_migration_dir()
@@ -1537,7 +1732,7 @@ def gather_status(lab_dir: Path) -> dict[str, Any]:
             raw_sess = json.loads(sess_path.read_text(encoding="utf-8"))
             exp = extract_expected_from_classic_session(raw_sess)
             keys = {w.get("key") for w in exp}
-            is_seeded = keys == {"classic-lab-ws-terminals", "classic-lab-ws-browsers", "classic-lab-ws-mixed"}
+            is_seeded = is_seeded_workspace_set(keys)
             classic_sess = {
                 "path": str(sess_path),
                 "workspaces": len(exp),
@@ -1688,6 +1883,7 @@ def cmd_menubar(args: argparse.Namespace) -> int:
             next_build=args.next_build,
             port=args.port,
             universal=args.universal,
+            preserve_next_signature=False,
         )
         prepare_lab(prepare_args)
     if not MENUBAR_SWIFT.is_file():
@@ -1823,6 +2019,7 @@ def cmd_local_build(args: argparse.Namespace) -> int:
         next_build=args.next_build,
         port=args.port,
         universal=args.universal,
+        preserve_next_signature=False,
     )
     prepare_lab(prepare_args)
     if args.fresh:
@@ -1845,6 +2042,7 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--next-build", type=int, help="Numeric CFBundleVersion stamped into local NEXT zip (default: max(classic+1, 117))")
         sp.add_argument("--port", type=int, default=0, help="Loopback HTTP port (default: ephemeral free port)")
         sp.add_argument("--universal", action="store_true", help="Omit arm64 hardwareRequirements in local appcast")
+        sp.add_argument("--preserve-next-signature", action="store_true", help="Keep a team-signed RC/NEXT app unchanged; only the local archive feed is throwaway")
 
     sp_prep = sub.add_parser("prepare", help="Prepare isolated classic app + local signed NEXT zip & appcast")
     add_build_flags(sp_prep)
@@ -1867,6 +2065,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp_run.add_argument("--seed", action="store_true", help="Back up real classic session and seed sample terminals & browser tabs")
     sp_run.add_argument("--keep-next-state", action="store_true", help="Do not clear/back up existing com.cmuxterm.app NEXT migration ledger")
     sp_run.add_argument("--json", action="store_true", help="Print verification report as JSON")
+    sp_run.add_argument("--agy-conversation-id", help="Real agy conversation ID for the web terminal")
+    sp_run.add_argument("--codex-session-id", help="Real Codex session ID to bind to the seeded terminal; omit to test plain terminals")
 
     sp_sw_c = sub.add_parser("switch-classic", help="Stop stable cmux, swap lab app to Classic 0.65.2, and launch")
     sp_sw_c.add_argument("--fresh", action="store_true", help="Reset v2.0 onboarding & NEXT migration ledger before switching")
@@ -1894,6 +2094,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp_seed = sub.add_parser("seed", help="Back up real classic session and write sample terminals + browser tabs")
     sp_seed.add_argument("--keep-next-state", action="store_true", help="Keep existing NEXT migration ledger")
+    sp_seed.add_argument("--agy-conversation-id", help="Real agy conversation ID for the web terminal")
+    sp_seed.add_argument("--codex-session-id", help="Real Codex session ID to bind to the seeded terminal")
 
     sp_ver = sub.add_parser("verify", help="Verify migrated terminals & browser tabs in live cmux NEXT daemon")
     sp_ver.add_argument("--classic-session", help="Override path to classic session JSON")
@@ -1945,7 +2147,7 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_menubar(args)
     if args.command == "seed":
         stop_stable_cmux_instances()
-        seed_classic_session(Path(args.lab_dir).expanduser().resolve(), fresh_next_state=not args.keep_next_state)
+        seed_classic_session(Path(args.lab_dir).expanduser().resolve(), fresh_next_state=not args.keep_next_state, codex_session_id=args.codex_session_id, agy_conversation_id=args.agy_conversation_id)
         return 0
     if args.command == "run":
         return cmd_run(args)

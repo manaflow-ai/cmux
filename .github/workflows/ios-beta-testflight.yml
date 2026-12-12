@@ -75,6 +75,13 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: ios-beta-testflight
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # First, before anything builds or reads a secret: who started the run, and what it builds.
   guard:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
@@ -86,6 +93,7 @@ jobs:
       contents: read
     outputs:
       sha: ${{ steps.guard.outputs.sha }}
+    needs: ci-infra-overlay
     steps:
       - name: Checkout the builder branch (trusted script)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -96,8 +104,79 @@ jobs:
       # GitHub reads on the cmux-bot App's own hourly quota, not the GITHUB_TOKEN every workflow shares (gh_api in
       # scripts/ci/ios_beta_testflight.py; run 47609659356's guard found it spent). Read only, this repository
       # only; when the mint fails the reads go on the run token. The key is a repository secret, no release one.
+      # CI pool tokens minted in this job from the CI pool Apps (vars.CMUX_CI_POOL_APPS, secrets.CMUX_CI_POOL_KEYS):
+      # the job no longer leans on the key home's hourly CI_POOL_TOKEN_N refresh alone (2026-12-11 01:37Z-03:50Z it
+      # failed, every CI_POOL_TOKEN_N ran out and RC cmux-tui run 48672197751 fell back to a spent github.token).
+      # The refreshed secrets stay behind the minted tokens as the fallback. Neither step can fail the job.
+      - name: Check out the CI pool mint
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: .ci-pool-mint
+          # the base's copy on a pull request: a branch never runs its own edit of the mint with the pool keys
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/gh_http.py
+            /scripts/ci/deadline_http.py
+            scripts/ci/ios_beta_testflight.py
+            scripts/ci/ios_cmux_testflight.py
+            scripts/ci/ios_internal_notes.py
+            scripts/ci/job_deadline.py
+          sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .ci-pool-mint/scripts/ci
+      - name: Mint the CI pool's tokens
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          CI_POOL_PERMISSIONS: '{"actions":"write","checks":"read","contents":"read","pull_requests":"read","statuses":"write"}'
+          GH_HTTP_DEADLINE_S: "45"
+        run: python3 .ci-pool-mint/scripts/ci/ci_pool_tokens.py || true
+      - name: Take a CI pool token over the routing App (app)
+        id: app-pool
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
+          # Leo, 2026-12-10: "we need that to be useing all our apps". Reads take a pool App token
+          # by headroom; none over POOL_FLOOR mints the App below as before. Writes keep their App.
+          POOL_TOKENS: ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: &pool-pick |
+          set -u
+          # weight = calls left per second to the hour's reset; a weighted draw spreads jobs over the pool Apps
+          now=$(date +%s); toks=(); scores=(); total=0; best=""
+          for t in $POOL_TOKENS; do
+            rl=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null | tr -d ' \n')
+            left=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
+            reset=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"reset":\([0-9]*\).*/\1/p')
+            [ "${left:--1}" -gt "$POOL_FLOOR" ] || continue
+            win=$(( ${reset:-0} - now )); [ "$win" -gt 0 ] || win=3600; [ "$win" -ge 60 ] || win=60
+            s=$(( left * 1000 / win + 1 )); toks+=("$t"); scores+=("$s"); total=$(( total + s ))
+          done
+          if [ "$total" -gt 0 ]; then
+            r=$(( (RANDOM * 32768 + RANDOM) % total ))
+            for i in "${!toks[@]}"; do r=$(( r - scores[i] )); if [ "$r" -lt 0 ]; then best=${toks[i]}; break; fi; done
+          fi
+          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; fi
       - name: Mint the GitHub reads' App token
-        id: app
+        if: steps.app-pool.outputs.token == ''
+        id: app-mint
         continue-on-error: true
         timeout-minutes: 2
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -106,7 +185,19 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-contents: read
           permission-metadata: read  # the collaborator role
+      - name: App token (app)
+        id: app
+        env:
+          POOL: ${{ steps.app-pool.outputs.token }}
+          MINT: ${{ steps.app-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: The people who started the run, the inputs and the commit
         id: guard
         env:
@@ -144,6 +235,12 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Pick an idle Xcode 27 fleet Mac, else the signer's Mac
         id: pick
         continue-on-error: true
@@ -166,6 +263,7 @@ jobs:
     environment: release
     permissions:
       contents: read
+      actions: read  # the newest processed build's source in its archive job name
     outputs:
       marketing: ${{ steps.stamp.outputs.marketing }}
       build_number: ${{ steps.stamp.outputs.build_number }}
@@ -180,8 +278,61 @@ jobs:
       # GitHub reads on the cmux-bot App's own hourly quota, not the GITHUB_TOKEN every workflow shares (gh_api in
       # scripts/ci/ios_beta_testflight.py; run 47609659356's guard found it spent). Read only, this repository
       # only; when the mint fails the reads go on the run token. The key is a repository secret, no release one.
+      # CI pool tokens minted in this job from the CI pool Apps (vars.CMUX_CI_POOL_APPS, secrets.CMUX_CI_POOL_KEYS):
+      # the job no longer leans on the key home's hourly CI_POOL_TOKEN_N refresh alone (2026-12-11 01:37Z-03:50Z it
+      # failed, every CI_POOL_TOKEN_N ran out and RC cmux-tui run 48672197751 fell back to a spent github.token).
+      # The refreshed secrets stay behind the minted tokens as the fallback. Neither step can fail the job.
+      - name: Check out the CI pool mint
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: .ci-pool-mint
+          # the base's copy on a pull request: a branch never runs its own edit of the mint with the pool keys
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/gh_http.py
+            /scripts/ci/deadline_http.py
+            scripts/ci/ios_beta_testflight.py
+            scripts/ci/ios_cmux_testflight.py
+            scripts/ci/ios_internal_notes.py
+            scripts/ci/job_deadline.py
+          sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .ci-pool-mint/scripts/ci
+      - name: Mint the CI pool's tokens
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          CI_POOL_PERMISSIONS: '{"actions":"write","checks":"read","contents":"read","pull_requests":"read","statuses":"write"}'
+          GH_HTTP_DEADLINE_S: "45"
+        run: python3 .ci-pool-mint/scripts/ci/ci_pool_tokens.py || true
+      - name: Take a CI pool token over the routing App (app)
+        id: app-pool
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
+          POOL_TOKENS: ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: *pool-pick
       - name: Mint the GitHub reads' App token
-        id: app
+        if: steps.app-pool.outputs.token == ''
+        id: app-mint
         continue-on-error: true
         timeout-minutes: 2
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -190,7 +341,20 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-contents: read
           permission-metadata: read  # the collaborator role
+          permission-actions: read  # the previous build's archive job name
+      - name: App token (app)
+        id: app
+        env:
+          POOL: ${{ steps.app-pool.outputs.token }}
+          MINT: ${{ steps.app-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A re-run of this job alone skips the guard: check who started this attempt before a release secret is read.
       - name: The people who started this attempt
         env:
@@ -203,6 +367,8 @@ jobs:
       - name: Stamp
         id: stamp
         env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_FALLBACK_TOKEN: ${{ github.token }}
           ASC_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
@@ -219,7 +385,8 @@ jobs:
             --version "$VERSION" --rc "$RC" --app-id "$APP_ID"
 
   archive:
-    name: Archive Beta configuration (unsigned, no secrets)
+    # Keep the resolved app source in job metadata, where the next notes run can find it by build number.
+    name: Archive Beta configuration (unsigned, no secrets) | source ${{ needs.stamp.outputs.build_number }} ${{ needs.guard.outputs.sha }}
     needs: [guard, pick-archive-runner, stamp]
     if: "!cancelled() && needs.guard.result == 'success' && needs.stamp.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(needs.pick-archive-runner.outputs.fallback != '' && needs.pick-archive-runner.outputs.fallback || '["cmux-mac","xcode-27.2"]') }}
@@ -234,6 +401,7 @@ jobs:
         /.xcode-version
         /scripts/select-ci-xcode.sh
         /scripts/ci/xcode-pins.txt
+        /scripts/ci/fetch-xcodegen.sh
         /scripts/ci/ios_internal_builder.py
         /scripts/ci/fleet-compilation-cache.sh
         /scripts/ci/lib/fleet-cache-fallback.sh
@@ -280,7 +448,7 @@ jobs:
               echo "::warning::fetch of $SHA stalled or failed; asking again in $wait s"
               sleep "$wait"
             fi
-            if perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 600 git -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 \
+            if perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 600 git -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 \
                  -c "http.https://github.com/.extraheader=$auth" \
                  fetch --no-tags --prune --no-recurse-submodules --depth=1 --filter=blob:none origin "$SHA"; then
               fetched=1
@@ -333,11 +501,19 @@ jobs:
           subprocess.run([sys.argv[1]], env=dict(os.environ, CMUX_CI_XCODE_APP=pick), check=True)
           PY
 
+      # The pinned XcodeGen, never `brew install`: fleet Macs run CI as separate users, and a job's user may not own
+      # /opt/homebrew. scripts/ci/fetch-xcodegen.sh (in ARCHIVE_PATHS) takes the fleet tools copy or this user's cached, sha256-checked
+      # download; tests/test_ci_workflow_fleet_mac_brew.py keeps the pin equal to scripts/ci/cmux-next-ios-sim.sh's.
       - name: Tools (xcodegen, Rust)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XCODEGEN_VERSION: 2.46.0
+          XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
         run: |
           set -euo pipefail
           export PATH="/opt/homebrew/bin:$HOME/.cargo/bin:$PATH"
-          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen="$(bash "$SRC/scripts/ci/fetch-xcodegen.sh" "$XCODEGEN_VERSION" "$XCODEGEN_SHA256" "$RUNNER_TEMP/xcodegen")"
+          dirname "$xcodegen" >> "$GITHUB_PATH"
           if ! command -v rustup >/dev/null; then
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
           fi
@@ -428,8 +604,62 @@ jobs:
       # GitHub reads on the cmux-bot App's own hourly quota, not the GITHUB_TOKEN every workflow shares (gh_api in
       # scripts/ci/ios_beta_testflight.py; run 47609659356's guard found it spent). Read only, this repository
       # only; when the mint fails the reads go on the run token. The key is a repository secret, no release one.
+      # CI pool tokens minted in this job from the CI pool Apps (vars.CMUX_CI_POOL_APPS, secrets.CMUX_CI_POOL_KEYS):
+      # the job no longer leans on the key home's hourly CI_POOL_TOKEN_N refresh alone (2026-12-11 01:37Z-03:50Z it
+      # failed, every CI_POOL_TOKEN_N ran out and RC cmux-tui run 48672197751 fell back to a spent github.token).
+      # The refreshed secrets stay behind the minted tokens as the fallback. Neither step can fail the job.
+      - name: Check out the CI pool mint
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: .ci-pool-mint
+          # the base's copy on a pull request: a branch never runs its own edit of the mint with the pool keys
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/gh_http.py
+            /scripts/ci/deadline_http.py
+            scripts/ci/fetch_branch_history.sh
+            scripts/ci/ios_beta_testflight.py
+            scripts/ci/ios_cmux_testflight.py
+            scripts/ci/ios_internal_notes.py
+            scripts/ci/job_deadline.py
+          sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .ci-pool-mint/scripts/ci
+      - name: Mint the CI pool's tokens
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          CI_POOL_PERMISSIONS: '{"actions":"write","checks":"read","contents":"read","pull_requests":"read","statuses":"write"}'
+          GH_HTTP_DEADLINE_S: "45"
+        run: python3 .ci-pool-mint/scripts/ci/ci_pool_tokens.py || true
+      - name: Take a CI pool token over the routing App (app)
+        id: app-pool
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
+          POOL_TOKENS: ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: *pool-pick
       - name: Mint the GitHub reads' App token
-        id: app
+        if: steps.app-pool.outputs.token == ''
+        id: app-mint
         continue-on-error: true
         timeout-minutes: 2
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -439,7 +669,19 @@ jobs:
           permission-contents: read
           permission-metadata: read  # the collaborator role
           permission-pull-requests: read
+      - name: App token (app)
+        id: app
+        env:
+          POOL: ${{ steps.app-pool.outputs.token }}
+          MINT: ${{ steps.app-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Write the note
         timeout-minutes: 10
         env:
@@ -528,8 +770,62 @@ jobs:
       # GitHub reads on the cmux-bot App's own hourly quota, not the GITHUB_TOKEN every workflow shares (gh_api in
       # scripts/ci/ios_beta_testflight.py; run 47609659356's guard found it spent). Read only, this repository
       # only; when the mint fails the reads go on the run token. The key is a repository secret, no release one.
+      # CI pool tokens minted in this job from the CI pool Apps (vars.CMUX_CI_POOL_APPS, secrets.CMUX_CI_POOL_KEYS):
+      # the job no longer leans on the key home's hourly CI_POOL_TOKEN_N refresh alone (2026-12-11 01:37Z-03:50Z it
+      # failed, every CI_POOL_TOKEN_N ran out and RC cmux-tui run 48672197751 fell back to a spent github.token).
+      # The refreshed secrets stay behind the minted tokens as the fallback. Neither step can fail the job.
+      - name: Check out the CI pool mint
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: .ci-pool-mint
+          # the base's copy on a pull request: a branch never runs its own edit of the mint with the pool keys
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/gh_http.py
+            /scripts/ci/deadline_http.py
+            scripts/ci/ios_beta_testflight.py
+            scripts/ci/ios_cmux_testflight.py
+            scripts/ci/ios_internal_notes.py
+            scripts/ci/job_deadline.py
+            scripts/select-ci-xcode.sh
+          sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .ci-pool-mint/scripts/ci
+      - name: Mint the CI pool's tokens
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          CI_POOL_PERMISSIONS: '{"actions":"write","checks":"read","contents":"read","pull_requests":"read","statuses":"write"}'
+          GH_HTTP_DEADLINE_S: "45"
+        run: python3 .ci-pool-mint/scripts/ci/ci_pool_tokens.py || true
+      - name: Take a CI pool token over the routing App (app)
+        id: app-pool
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
+          POOL_TOKENS: ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: *pool-pick
       - name: Mint the GitHub reads' App token
-        id: app
+        if: steps.app-pool.outputs.token == ''
+        id: app-mint
         continue-on-error: true
         timeout-minutes: 2
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -538,7 +834,19 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-contents: read
           permission-metadata: read  # the collaborator role
+      - name: App token (app)
+        id: app
+        env:
+          POOL: ${{ steps.app-pool.outputs.token }}
+          MINT: ${{ steps.app-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A re-run of this job alone skips the guard: check who started this attempt before a release secret is read.
       - name: The people who started this attempt
         env:
@@ -570,8 +878,29 @@ jobs:
           [ -n "$best" ] || { echo "::error::no released Xcode 27 on this runner"; exit 1; }
           CMUX_CI_DEVELOPER_DIR="$best/Contents/Developer" ./scripts/select-ci-xcode.sh
 
+      # The pinned asc CLI for this runner user, never `brew install`: fleet Macs run CI as separate users, and a
+      # job's user may not own /opt/homebrew. The sha256-checked release binary, cached in the user's own Library.
       - name: Install asc
-        run: brew list asc >/dev/null 2>&1 || brew install asc
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASC_VERSION: 7.16.1
+          ASC_SHA256_ARM64: 2092ec94b3cd36fd9ac08713f8495be6ba8a5654b5308997767bb917d8537574
+          ASC_SHA256_AMD64: 4d8b7a60e028e7dce6b3ac35eecfb6e9650d3f813567613218ef035435853fb6
+        run: |
+          set -euo pipefail
+          arch=arm64; want="$ASC_SHA256_ARM64"
+          [[ "$(uname -m)" == arm64 ]] || { arch=amd64; want="$ASC_SHA256_AMD64"; }
+          dir="$HOME/Library/Caches/cmux-ci/asc/$ASC_VERSION-$arch"; bin="$dir/asc"
+          if [[ ! -x "$bin" || "$(shasum -a 256 "$bin" | awk '{ print $1 }')" != "$want" ]]; then
+            mkdir -p "$dir"; tmp="$(mktemp "$dir/asc.XXXXXX")"
+            curl -fsSL --retry 3 --retry-delay 2 -H "Authorization: Bearer $GH_TOKEN" -o "$tmp" \
+              "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/$ASC_VERSION/asc_${ASC_VERSION}_macOS_$arch"
+            got="$(shasum -a 256 "$tmp" | awk '{ print $1 }')"
+            [[ "$got" == "$want" ]] || { rm -f "$tmp"; echo "::error::asc $ASC_VERSION $arch has sha256 $got, expected $want"; exit 1; }
+            chmod 755 "$tmp"; mv -f "$tmp" "$bin"
+          fi
+          echo "$dir" >> "$GITHUB_PATH"
+          "$bin" --version
 
       - name: Wait for the archive
         timeout-minutes: 5  # the archive is already handed off: the note's 90 s grace and the list's lag
@@ -648,14 +977,14 @@ jobs:
           name: cnx-ios-internal-notes-${{ github.run_id }}
           path: ${{ runner.temp }}/notes
 
-      # The note's first line alone when the notes job failed: the build still says which RC and commit it is.
+      # A tester-facing fallback when note generation failed; release details stay in the run's summary.
       - name: What to Test
         run: |
           set -euo pipefail
           note="$RUNNER_TEMP/notes/what-to-test.txt"
           if [ ! -s "$note" ]; then
             mkdir -p "$RUNNER_TEMP/notes"
-            printf 'cmux β %s RC %s, feat-cmux-next %s.\n' "$VERSION" "$RC" "${SHA:0:12}" > "$note"
+            printf 'Thank you for testing cmux β. Please share feedback through TestFlight.\n' > "$note"
           fi
           cp "$note" "$RUNNER_TEMP/what-to-test.txt"
           cat "$RUNNER_TEMP/what-to-test.txt"
@@ -736,8 +1065,61 @@ jobs:
       # GitHub reads on the cmux-bot App's own hourly quota, not the GITHUB_TOKEN every workflow shares (gh_api in
       # scripts/ci/ios_beta_testflight.py; run 47609659356's guard found it spent). Read only, this repository
       # only; when the mint fails the reads go on the run token. The key is a repository secret, no release one.
+      # CI pool tokens minted in this job from the CI pool Apps (vars.CMUX_CI_POOL_APPS, secrets.CMUX_CI_POOL_KEYS):
+      # the job no longer leans on the key home's hourly CI_POOL_TOKEN_N refresh alone (2026-12-11 01:37Z-03:50Z it
+      # failed, every CI_POOL_TOKEN_N ran out and RC cmux-tui run 48672197751 fell back to a spent github.token).
+      # The refreshed secrets stay behind the minted tokens as the fallback. Neither step can fail the job.
+      - name: Check out the CI pool mint
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: .ci-pool-mint
+          # the base's copy on a pull request: a branch never runs its own edit of the mint with the pool keys
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/gh_http.py
+            /scripts/ci/deadline_http.py
+            scripts/ci/ios_beta_testflight.py
+            scripts/ci/ios_cmux_testflight.py
+            scripts/ci/ios_internal_notes.py
+            scripts/ci/job_deadline.py
+          sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .ci-pool-mint/scripts/ci
+      - name: Mint the CI pool's tokens
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          CI_POOL_PERMISSIONS: '{"actions":"write","checks":"read","contents":"read","pull_requests":"read","statuses":"write"}'
+          GH_HTTP_DEADLINE_S: "45"
+        run: python3 .ci-pool-mint/scripts/ci/ci_pool_tokens.py || true
+      - name: Take a CI pool token over the routing App (app)
+        id: app-pool
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
+          POOL_TOKENS: ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: *pool-pick
       - name: Mint the GitHub reads' App token
-        id: app
+        if: steps.app-pool.outputs.token == ''
+        id: app-mint
         continue-on-error: true
         timeout-minutes: 2
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -746,7 +1128,19 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-contents: read
           permission-metadata: read  # the collaborator role
+      - name: App token (app)
+        id: app
+        env:
+          POOL: ${{ steps.app-pool.outputs.token }}
+          MINT: ${{ steps.app-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A re-run of this job alone skips the guard: check who started this attempt before a release secret is read.
       - name: The people who started this attempt
         env:

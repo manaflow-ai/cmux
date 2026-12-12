@@ -19,6 +19,7 @@ const HOOKS = [
   "onThreadCreated",
   "onThreadEvent",
   "onResume",
+  "onResumeMarked",
   "onMachineExt",
   "onClientExt",
   "onMachineBin",

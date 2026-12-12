@@ -49,9 +49,16 @@ on:
 permissions:
   contents: read
 
-# One run at a time: every run signs in to the same account and names its Mac the same.
+# One group per ref under test, not one for the fleet. GitHub keeps one pending run per group and a newer run
+# cancels the pending one with no reason given: under the old fleet-wide group every run waited for the one
+# before it and a third run silently cancelled the second (#78245's move proof, run 48532955384, 2026-12-10).
+# Runs on different refs may overlap: each is its own ephemeral VM, its own password sign-in (its own session,
+# which its teardown ends; the staging account already holds 100+ Macs' sessions, and cloud-chat-proof.yml's
+# staging job and ios-e2e.yml sign in to it per run), and its Mac's name and machine id carry the run id and
+# attempt (cmux_next_pair_e2e.py rig_run_mark), so one run's phone never picks another run's Mac by name.
+# Detector: tests/test_cmux_next_pair_e2e_guards.py PairE2EConcurrentRuns.
 concurrency:
-  group: cmux-next-pair-e2e-vm
+  group: cmux-next-pair-e2e-vm-${{ inputs.ref || github.ref }}
   cancel-in-progress: false
 
 env:
@@ -59,6 +66,13 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-pair-e2e-vm
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   pair-e2e:
     if: github.repository == 'manaflow-ai/cmux'
     environment:
@@ -70,6 +84,7 @@ jobs:
     env:
       CMUX_SKIP_ZIG_BUILD: "1"
       SWIFT_BACKTRACE: interactive=no,timeout=0s,symbolicate=off,color=no
+    needs: ci-infra-overlay
     steps:
       - name: Checkout the ref under test
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -79,6 +94,12 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Refuse a ref without the pair-e2e step
         run: |
           set -euo pipefail
@@ -100,6 +121,12 @@ jobs:
             /.gitmodules
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .build/node-pin/scripts/ci
       # As cloud-chat-proof.yml's tagged build: the webviews build runs on node and the pinned bun.
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
@@ -187,6 +214,8 @@ jobs:
         timeout-minutes: 110
         env:
           PAIR_WORDS: ${{ inputs.words }}
+          # This run's own Mac name and machine id on the shared account (cmux_next_pair_e2e.py rig_run_mark).
+          CMUX_PAIR_E2E_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
           if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi

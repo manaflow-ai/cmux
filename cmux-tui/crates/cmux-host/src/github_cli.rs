@@ -50,7 +50,7 @@ use crate::cloud::wire::AGENT_SOCKET;
 use crate::github_cli_joined::{JoinedMachine, Post, ask_hub, https_post, joined_now};
 use crate::json::JsonField;
 
-const USAGE: &str = "usage: cmux github credential get|store|erase | gh [--write] [--] ARGS... | gh --auto [--] ARGS... | setup [--unset] | check [OWNER/NAME] | login [status|forget]";
+pub(crate) const USAGE: &str = "usage: cmux github credential get|store|erase | gh [--write] [--] ARGS... | gh --auto [--] ARGS... | setup [--unset] | check [OWNER/NAME] | login [status|forget]";
 const HOST_KEY: &str = "credential.https://github.com.helper";
 const PATH_KEY: &str = "credential.https://github.com.useHttpPath";
 /// The agent answers within this: an ask that waited 60 s in its queue is
@@ -1345,17 +1345,27 @@ pub(crate) fn usage(msg: &str) -> u8 {
 /// Entry for `cmux github <args>`.
 pub fn run(args: &[String]) -> u8 {
     let Some((verb, rest)) = args.split_first() else { return usage("missing verb") };
-    match verb.as_str() {
-        "credential" => crate::github_cli_credential::credential(rest),
-        "gh" => gh(rest),
-        "setup" => setup(rest),
-        "check" => crate::github_machine_state::command(rest),
-        "--help" | "-h" | "help" => {
-            println!("{USAGE}");
-            0
-        }
-        other => usage(&format!("unknown verb {other}")),
+    if matches!(verb.as_str(), "--help" | "-h" | "help") {
+        println!("{USAGE}");
+        return 0;
     }
+    match route(verb) {
+        Some(handler) => handler(rest),
+        None => usage(&format!("unknown verb {verb}")),
+    }
+}
+
+/// The handler of each verb USAGE lists. cmux#76577 dropped `login` here while USAGE kept it;
+/// `every_verb_usage_lists_is_dispatched` holds the two together.
+pub(crate) fn route(verb: &str) -> Option<fn(&[String]) -> u8> {
+    Some(match verb {
+        "credential" => crate::github_cli_credential::credential,
+        "gh" => gh,
+        "setup" => setup,
+        "check" => crate::github_machine_state::command,
+        "login" => crate::github_login::command,
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

@@ -32,9 +32,24 @@ def call(tool, args):
     return doc.get("structuredContent") if isinstance(doc.get("structuredContent"), dict) else doc
 
 
-def cli(side, name, *args):
-    p = subprocess.run([side, "cli", name, "--", *args], capture_output=True, text=True, timeout=60)
-    return f"rc={p.returncode} {(p.stdout + p.stderr).strip()[:300]}"
+def sock_call(path, method, params):
+    """One newline-delimited JSON call on the app's control socket; its reply (or the error) as text."""
+    import socket
+    try:
+        c = socket.socket(socket.AF_UNIX)
+        c.settimeout(15)
+        c.connect(path)
+        c.sendall((json.dumps({"id": 1, "method": method, "params": params}) + "\n").encode())
+        data = c.recv(65536).decode(errors="replace")
+        c.close()
+        return data.strip()[:300]
+    except OSError as e:
+        return f"error {e}"
+
+
+def side_socket(side, name):
+    p = subprocess.run([side, "socket", name], capture_output=True, text=True, timeout=30)
+    return p.stdout.strip()
 
 
 def read(pid, tag):
@@ -61,11 +76,13 @@ def read(pid, tag):
 def main():
     pid, side, name = int(sys.argv[1]), sys.argv[2], sys.argv[3]
     time.sleep(20)  # the app finishes launching; bounded
-    for args in (("settings", "open", "general"), ("rpc", "settings.open", '{"section":"general"}')):
-        out = cli(side, name, *args)
-        print(f"SSAX open {' '.join(args)}: {out}", flush=True)
-        if "rc=0" in out:
-            break
+    sock = side_socket(side, name)
+    print(f"SSAX open settings.open general: {sock_call(sock, 'settings.open', {'section': 'general'})}", flush=True)
+    time.sleep(3)
+    pid_wins = call("list_windows", {"pid": pid}).get("windows") or []
+    if not any("ettings" in str(w.get("title")) for w in pid_wins):
+        # the person's own route: the app's Settings key
+        print(f"SSAX open key cmd+comma: {json.dumps(call('hotkey', {'pid': pid, 'keys': ['cmd', ','], 'delivery_mode': 'foreground', 'window_id': (pid_wins[0].get('window_id') if pid_wins else None)}))[:200]}", flush=True)
     hits = []
     for tag, wait in (("t+5", 5), ("t+15", 10)):
         time.sleep(wait)

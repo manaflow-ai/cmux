@@ -1444,6 +1444,13 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
     func roamTimings()  -> [TimingMark]
     
     /**
+     * What the link measured since the last call, which takes it
+     * (`cmux_mobile_link::link_proof`): one caller, the app's link controller, which sends it
+     * with its latency records. Cheap: a lock and two short lists.
+     */
+    func takeProof()  -> LinkProofWindow
+    
+    /**
      * The dial's steps (`signaling_open`, `ice_connected`, `channel_open`,
      * `link_ready`, ...), each in milliseconds since `connect` was called.
      * Marks recorded later (the first ping, `first_pong`) appear as they come.
@@ -1791,6 +1798,19 @@ open func report() -> LinkReport  {
 open func roamTimings() -> [TimingMark]  {
     return try!  FfiConverterSequenceTypeTimingMark.lift(try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_roam_timings(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * What the link measured since the last call, which takes it
+     * (`cmux_mobile_link::link_proof`): one caller, the app's link controller, which sends it
+     * with its latency records. Cheap: a lock and two short lists.
+     */
+open func takeProof() -> LinkProofWindow  {
+    return try!  FfiConverterTypeLinkProofWindow_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_take_proof(
             self.uniffiCloneHandle(),$0
     )
 })
@@ -3848,6 +3868,338 @@ public func FfiConverterTypeKeychainLeftover_lower(_ value: KeychainLeftover) ->
 
 
 /**
+ * What a transport change should move, since the link opened (`cmux_mobile_link::link_proof`),
+ * for Settings → Connection. Each time: the latest, the median of the last 32, and how many
+ * were taken. [`LinkProofWindow`] is the same link's figures for the app's latency records.
+ */
+public struct LinkProof: Equatable, Hashable {
+    /**
+     * The input lane's round trip: a keystroke's frame out to the Mac's reply on the lane.
+     */
+    public var ackMillis: UInt32?
+    public var ackP50Millis: UInt32?
+    public var ackSamples: UInt64
+    /**
+     * The main stream's round trip while it carried a transfer.
+     */
+    public var busyRttMillis: UInt32?
+    public var busyRttP50Millis: UInt32?
+    public var busyRttSamples: UInt64
+    /**
+     * After a path change, until the main stream answered.
+     */
+    public var movedMillis: UInt32?
+    public var movedP50Millis: UInt32?
+    public var movedSamples: UInt64
+    /**
+     * The app's probes: begun, late enough to ask on the input lane too, answered there while
+     * the main stream was silent, and those that heard nothing.
+     */
+    public var probes: UInt64
+    public var probesLate: UInt64
+    public var probesLane: UInt64
+    public var probesFailed: UInt64
+    /**
+     * Bytes per second of the uploads the link held back; nil before a whole second of one.
+     */
+    public var uploadBusyBytesPerSecond: UInt64?
+    /**
+     * The best whole second each way (bytes).
+     */
+    public var peakSendBytesPerSecond: UInt64
+    public var peakReceiveBytesPerSecond: UInt64
+    /**
+     * The tunnel's loss repair: times Auto turned it on and datagrams it rebuilt; nil on a link
+     * with no tunnel of ours (WebRTC, Tailscale-only).
+     */
+    public var repairTurnOns: UInt64?
+    public var repairRebuilt: UInt64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The input lane's round trip: a keystroke's frame out to the Mac's reply on the lane.
+         */ackMillis: UInt32?, ackP50Millis: UInt32?, ackSamples: UInt64, 
+        /**
+         * The main stream's round trip while it carried a transfer.
+         */busyRttMillis: UInt32?, busyRttP50Millis: UInt32?, busyRttSamples: UInt64, 
+        /**
+         * After a path change, until the main stream answered.
+         */movedMillis: UInt32?, movedP50Millis: UInt32?, movedSamples: UInt64, 
+        /**
+         * The app's probes: begun, late enough to ask on the input lane too, answered there while
+         * the main stream was silent, and those that heard nothing.
+         */probes: UInt64, probesLate: UInt64, probesLane: UInt64, probesFailed: UInt64, 
+        /**
+         * Bytes per second of the uploads the link held back; nil before a whole second of one.
+         */uploadBusyBytesPerSecond: UInt64?, 
+        /**
+         * The best whole second each way (bytes).
+         */peakSendBytesPerSecond: UInt64, peakReceiveBytesPerSecond: UInt64, 
+        /**
+         * The tunnel's loss repair: times Auto turned it on and datagrams it rebuilt; nil on a link
+         * with no tunnel of ours (WebRTC, Tailscale-only).
+         */repairTurnOns: UInt64?, repairRebuilt: UInt64?) {
+        self.ackMillis = ackMillis
+        self.ackP50Millis = ackP50Millis
+        self.ackSamples = ackSamples
+        self.busyRttMillis = busyRttMillis
+        self.busyRttP50Millis = busyRttP50Millis
+        self.busyRttSamples = busyRttSamples
+        self.movedMillis = movedMillis
+        self.movedP50Millis = movedP50Millis
+        self.movedSamples = movedSamples
+        self.probes = probes
+        self.probesLate = probesLate
+        self.probesLane = probesLane
+        self.probesFailed = probesFailed
+        self.uploadBusyBytesPerSecond = uploadBusyBytesPerSecond
+        self.peakSendBytesPerSecond = peakSendBytesPerSecond
+        self.peakReceiveBytesPerSecond = peakReceiveBytesPerSecond
+        self.repairTurnOns = repairTurnOns
+        self.repairRebuilt = repairRebuilt
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension LinkProof: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLinkProof: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LinkProof {
+        return
+            try LinkProof(
+                ackMillis: FfiConverterOptionUInt32.read(from: &buf), 
+                ackP50Millis: FfiConverterOptionUInt32.read(from: &buf), 
+                ackSamples: FfiConverterUInt64.read(from: &buf), 
+                busyRttMillis: FfiConverterOptionUInt32.read(from: &buf), 
+                busyRttP50Millis: FfiConverterOptionUInt32.read(from: &buf), 
+                busyRttSamples: FfiConverterUInt64.read(from: &buf), 
+                movedMillis: FfiConverterOptionUInt32.read(from: &buf), 
+                movedP50Millis: FfiConverterOptionUInt32.read(from: &buf), 
+                movedSamples: FfiConverterUInt64.read(from: &buf), 
+                probes: FfiConverterUInt64.read(from: &buf), 
+                probesLate: FfiConverterUInt64.read(from: &buf), 
+                probesLane: FfiConverterUInt64.read(from: &buf), 
+                probesFailed: FfiConverterUInt64.read(from: &buf), 
+                uploadBusyBytesPerSecond: FfiConverterOptionUInt64.read(from: &buf), 
+                peakSendBytesPerSecond: FfiConverterUInt64.read(from: &buf), 
+                peakReceiveBytesPerSecond: FfiConverterUInt64.read(from: &buf), 
+                repairTurnOns: FfiConverterOptionUInt64.read(from: &buf), 
+                repairRebuilt: FfiConverterOptionUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LinkProof, into buf: inout [UInt8]) {
+        FfiConverterOptionUInt32.write(value.ackMillis, into: &buf)
+        FfiConverterOptionUInt32.write(value.ackP50Millis, into: &buf)
+        FfiConverterUInt64.write(value.ackSamples, into: &buf)
+        FfiConverterOptionUInt32.write(value.busyRttMillis, into: &buf)
+        FfiConverterOptionUInt32.write(value.busyRttP50Millis, into: &buf)
+        FfiConverterUInt64.write(value.busyRttSamples, into: &buf)
+        FfiConverterOptionUInt32.write(value.movedMillis, into: &buf)
+        FfiConverterOptionUInt32.write(value.movedP50Millis, into: &buf)
+        FfiConverterUInt64.write(value.movedSamples, into: &buf)
+        FfiConverterUInt64.write(value.probes, into: &buf)
+        FfiConverterUInt64.write(value.probesLate, into: &buf)
+        FfiConverterUInt64.write(value.probesLane, into: &buf)
+        FfiConverterUInt64.write(value.probesFailed, into: &buf)
+        FfiConverterOptionUInt64.write(value.uploadBusyBytesPerSecond, into: &buf)
+        FfiConverterUInt64.write(value.peakSendBytesPerSecond, into: &buf)
+        FfiConverterUInt64.write(value.peakReceiveBytesPerSecond, into: &buf)
+        FfiConverterOptionUInt64.write(value.repairTurnOns, into: &buf)
+        FfiConverterOptionUInt64.write(value.repairRebuilt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkProof_lift(_ buf: RustBuffer) throws -> LinkProof {
+    return try FfiConverterTypeLinkProof.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkProof_lower(_ value: LinkProof) -> RustBuffer {
+    return FfiConverterTypeLinkProof.lower(value)
+}
+
+
+/**
+ * What the link measured since the app last took it (`LinkHandle::take_proof`), for the app's
+ * latency records (docs/OBSERVABILITY.md, "What the link lane feeds it"): counts and durations
+ * only.
+ */
+public struct LinkProofWindow: Equatable, Hashable {
+    /**
+     * The main stream's round trips while it carried a transfer (ms), and the pings given up
+     * after 30 s.
+     */
+    public var busyRttMillis: [UInt32]
+    public var busyGivenUp: UInt64
+    /**
+     * After each path change, until the main stream answered (ms), and those given up after 60 s.
+     */
+    public var movedMillis: [UInt32]
+    public var movedGivenUp: UInt64
+    /**
+     * The app's probes: begun, late enough to ask on the input lane too, answered there while
+     * the main stream was silent.
+     */
+    public var probes: UInt64
+    public var probesLate: UInt64
+    public var probesLane: UInt64
+    /**
+     * How long the main stream wrote with its outbox backed up, and the bytes it took then.
+     */
+    public var heldMillis: UInt64
+    public var heldBytes: UInt64
+    /**
+     * The best whole second each way (bytes).
+     */
+    public var peakSendBytes: UInt64
+    public var peakReceiveBytes: UInt64
+    /**
+     * The tunnel's loss repair: times Auto turned it on, datagrams it rebuilt.
+     */
+    public var repairTurnOns: UInt64
+    public var repairRebuilt: UInt64
+    /**
+     * The link closed since the last take; then whether a transfer was in flight, and whether
+     * a probe had failed in the 5 s before.
+     */
+    public var closed: Bool
+    public var closedBusy: Bool
+    public var closedAfterProbe: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The main stream's round trips while it carried a transfer (ms), and the pings given up
+         * after 30 s.
+         */busyRttMillis: [UInt32], busyGivenUp: UInt64, 
+        /**
+         * After each path change, until the main stream answered (ms), and those given up after 60 s.
+         */movedMillis: [UInt32], movedGivenUp: UInt64, 
+        /**
+         * The app's probes: begun, late enough to ask on the input lane too, answered there while
+         * the main stream was silent.
+         */probes: UInt64, probesLate: UInt64, probesLane: UInt64, 
+        /**
+         * How long the main stream wrote with its outbox backed up, and the bytes it took then.
+         */heldMillis: UInt64, heldBytes: UInt64, 
+        /**
+         * The best whole second each way (bytes).
+         */peakSendBytes: UInt64, peakReceiveBytes: UInt64, 
+        /**
+         * The tunnel's loss repair: times Auto turned it on, datagrams it rebuilt.
+         */repairTurnOns: UInt64, repairRebuilt: UInt64, 
+        /**
+         * The link closed since the last take; then whether a transfer was in flight, and whether
+         * a probe had failed in the 5 s before.
+         */closed: Bool, closedBusy: Bool, closedAfterProbe: Bool) {
+        self.busyRttMillis = busyRttMillis
+        self.busyGivenUp = busyGivenUp
+        self.movedMillis = movedMillis
+        self.movedGivenUp = movedGivenUp
+        self.probes = probes
+        self.probesLate = probesLate
+        self.probesLane = probesLane
+        self.heldMillis = heldMillis
+        self.heldBytes = heldBytes
+        self.peakSendBytes = peakSendBytes
+        self.peakReceiveBytes = peakReceiveBytes
+        self.repairTurnOns = repairTurnOns
+        self.repairRebuilt = repairRebuilt
+        self.closed = closed
+        self.closedBusy = closedBusy
+        self.closedAfterProbe = closedAfterProbe
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension LinkProofWindow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLinkProofWindow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LinkProofWindow {
+        return
+            try LinkProofWindow(
+                busyRttMillis: FfiConverterSequenceUInt32.read(from: &buf), 
+                busyGivenUp: FfiConverterUInt64.read(from: &buf), 
+                movedMillis: FfiConverterSequenceUInt32.read(from: &buf), 
+                movedGivenUp: FfiConverterUInt64.read(from: &buf), 
+                probes: FfiConverterUInt64.read(from: &buf), 
+                probesLate: FfiConverterUInt64.read(from: &buf), 
+                probesLane: FfiConverterUInt64.read(from: &buf), 
+                heldMillis: FfiConverterUInt64.read(from: &buf), 
+                heldBytes: FfiConverterUInt64.read(from: &buf), 
+                peakSendBytes: FfiConverterUInt64.read(from: &buf), 
+                peakReceiveBytes: FfiConverterUInt64.read(from: &buf), 
+                repairTurnOns: FfiConverterUInt64.read(from: &buf), 
+                repairRebuilt: FfiConverterUInt64.read(from: &buf), 
+                closed: FfiConverterBool.read(from: &buf), 
+                closedBusy: FfiConverterBool.read(from: &buf), 
+                closedAfterProbe: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LinkProofWindow, into buf: inout [UInt8]) {
+        FfiConverterSequenceUInt32.write(value.busyRttMillis, into: &buf)
+        FfiConverterUInt64.write(value.busyGivenUp, into: &buf)
+        FfiConverterSequenceUInt32.write(value.movedMillis, into: &buf)
+        FfiConverterUInt64.write(value.movedGivenUp, into: &buf)
+        FfiConverterUInt64.write(value.probes, into: &buf)
+        FfiConverterUInt64.write(value.probesLate, into: &buf)
+        FfiConverterUInt64.write(value.probesLane, into: &buf)
+        FfiConverterUInt64.write(value.heldMillis, into: &buf)
+        FfiConverterUInt64.write(value.heldBytes, into: &buf)
+        FfiConverterUInt64.write(value.peakSendBytes, into: &buf)
+        FfiConverterUInt64.write(value.peakReceiveBytes, into: &buf)
+        FfiConverterUInt64.write(value.repairTurnOns, into: &buf)
+        FfiConverterUInt64.write(value.repairRebuilt, into: &buf)
+        FfiConverterBool.write(value.closed, into: &buf)
+        FfiConverterBool.write(value.closedBusy, into: &buf)
+        FfiConverterBool.write(value.closedAfterProbe, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkProofWindow_lift(_ buf: RustBuffer) throws -> LinkProofWindow {
+    return try FfiConverterTypeLinkProofWindow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLinkProofWindow_lower(_ value: LinkProofWindow) -> RustBuffer {
+    return FfiConverterTypeLinkProofWindow.lower(value)
+}
+
+
+/**
  * One snapshot of a link (`LinkHandle::report`).
  */
 public struct LinkReport: Equatable, Hashable {
@@ -3870,6 +4222,10 @@ public struct LinkReport: Equatable, Hashable {
     public var echoMillis: UInt32?
     public var echoP50Millis: UInt32?
     public var echoSamples: UInt64
+    /**
+     * What a transport change should move (`cmux_mobile_link::link_proof`).
+     */
+    public var proof: LinkProof
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -3879,7 +4235,10 @@ public struct LinkReport: Equatable, Hashable {
          */sendBytesPerSecond: UInt64, receiveBytesPerSecond: UInt64, 
         /**
          * Keystroke to its echo: the latest, the median of the last 32, and how many were timed.
-         */echoMillis: UInt32?, echoP50Millis: UInt32?, echoSamples: UInt64) {
+         */echoMillis: UInt32?, echoP50Millis: UInt32?, echoSamples: UInt64, 
+        /**
+         * What a transport change should move (`cmux_mobile_link::link_proof`).
+         */proof: LinkProof) {
         self.transport = transport
         self.path = path
         self.localCandidate = localCandidate
@@ -3893,6 +4252,7 @@ public struct LinkReport: Equatable, Hashable {
         self.echoMillis = echoMillis
         self.echoP50Millis = echoP50Millis
         self.echoSamples = echoSamples
+        self.proof = proof
     }
 
     
@@ -3923,7 +4283,8 @@ public struct FfiConverterTypeLinkReport: FfiConverterRustBuffer {
                 receiveBytesPerSecond: FfiConverterUInt64.read(from: &buf), 
                 echoMillis: FfiConverterOptionUInt32.read(from: &buf), 
                 echoP50Millis: FfiConverterOptionUInt32.read(from: &buf), 
-                echoSamples: FfiConverterUInt64.read(from: &buf)
+                echoSamples: FfiConverterUInt64.read(from: &buf), 
+                proof: FfiConverterTypeLinkProof.read(from: &buf)
         )
     }
 
@@ -3941,6 +4302,7 @@ public struct FfiConverterTypeLinkReport: FfiConverterRustBuffer {
         FfiConverterOptionUInt32.write(value.echoMillis, into: &buf)
         FfiConverterOptionUInt32.write(value.echoP50Millis, into: &buf)
         FfiConverterUInt64.write(value.echoSamples, into: &buf)
+        FfiConverterTypeLinkProof.write(value.proof, into: &buf)
     }
 }
 
@@ -8970,6 +9332,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_roam_timings() != 26202) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_take_proof() != 23146) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_timings() != 339) {

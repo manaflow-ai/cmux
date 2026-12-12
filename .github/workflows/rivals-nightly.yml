@@ -60,7 +60,8 @@ jobs:
     name: Record the rivals head-to-head (fleet Mac)
     # The fleet controller is tailnet-only; a job that fetches the fleet client runs on the gateway runner
     # (tests/test_ci_gateway_jobs_on_linux.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # A detached submit or a 2-min re-attach ends in minutes. The bound is for a controller that takes no check run
     # (the client then waits here): its run limit (150 min: 12 apps, each about 10 min: the bundle copy, the quiet
     # wait, five launches with 20 s after each, a 5 minute soak), the queue wait and the upload.
@@ -68,6 +69,7 @@ jobs:
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
       contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     steps:
       - name: Is a record due
         id: due
@@ -110,6 +112,7 @@ jobs:
             scripts/perf-bench
             scripts/bench
             .gitmodules
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client
@@ -165,6 +168,13 @@ jobs:
             # A detached submit exits 0 at once; a controller without check runs waited here instead, so 0 means
             # queued only when no results came back.
             if [[ $status == 0 ]] && grep -q 'detached; check run' "$out/step.log"; then status=75; fi
+          fi
+          # The controller refused the step because no registered worker carries its labels: fail here, naming the
+          # refusal as an infra error, so the red reads as the fleet's and not as one against $GITHUB_SHA (before,
+          # this step passed and "Render the page" went red with "returned no results.json").
+          if [[ $status != 0 ]] && refusal="$(grep -m1 -o 'no registered worker can run this job[^"]*' "$out/step.log")"; then
+            echo "::error::cmux-ci infra error: $refusal"
+            exit 1
           fi
           # Detached (75 above), exit 75 (a queue wait), 2 (wait's timeout) or 3 (controller unreachable): the step
           # keeps its place; the next push re-attaches.

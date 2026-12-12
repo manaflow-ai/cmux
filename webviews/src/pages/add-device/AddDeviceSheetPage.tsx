@@ -498,6 +498,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
     if (invite.kind === "review" || invite.kind === "approving" || invite.kind === "approveFailed") {
       const busy = invite.kind === "approving";
       const errorText = confirmError ?? (invite.kind === "approveFailed" ? invite.error : undefined);
+      // retry-prompt-ok: approving a device is a security decision the person makes again; never automatic
       const confirmLabel = busy ? "Confirming…" : invite.kind === "approveFailed" ? "Try Again" : "Confirm";
 
       return (

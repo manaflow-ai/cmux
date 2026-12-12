@@ -120,17 +120,19 @@ import Testing
         #expect(layout.row(for: .group(GroupID("g-coord"))) != nil)
     }
 
-    /// A collapsed group of one same-named member draws as on base: its header alone, unless the member is kept shown
-    /// in it (the active workspace), and then that member's one row.
-    @Test func aCollapsedSameNameGroupFoldsAsBefore() throws {
+    /// A collapsed group of one same-named member draws its header alone, whether or not that member is the active
+    /// workspace: a collapsed group hides every member (user, 2026-12-08: "no exceptions, not even the active
+    /// workspace"), so the member's row never takes the header's place there.
+    @Test func aCollapsedSameNameGroupDrawsItsHeaderAlone() throws {
         let group = SidebarGroup(id: GroupID("g-coord"), name: "release-coord", isCollapsed: true, workspaces: [ws("w-coord", "release-coord")])
         #expect(layout([.group(group)]).rows.map(\.key) == [.group(GroupID("g-coord"))], "folded: the header alone")
         var options = SidebarLayoutOptions()
         options.activeWorkspaceID = WorkspaceID("w-coord")
-        let kept = layout([.group(group)], options: options)
-        #expect(kept.row(for: .group(GroupID("g-coord"))) == nil)
-        let row = try #require(kept.row(for: .workspace(WorkspaceID("w-coord"))))
-        #expect(row.standsForGroup)
+        let active = layout([.group(group)], options: options)
+        #expect(active.rows.map(\.key) == [.group(GroupID("g-coord"))], "folded with its member active: the header alone")
+        let header = try #require(active.row(for: .group(GroupID("g-coord"))))
+        #expect(header.isCollapsed)
+        #expect(!header.standsForGroup)
     }
 
     /// Astra review: with Done folding on, a same-named member marked Done goes into the group's "Done (1)" row, exactly

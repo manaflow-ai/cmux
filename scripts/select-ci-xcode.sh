@@ -20,7 +20,7 @@
 # A pinned Xcode this runner does not have is the machine's fault, not the
 # code's: the error carries MACHINE_MARKER, which scripts/ci/classify_failures.py
 # and scripts/ci/machine_failure.py read as a machine failure, and the step is
-# named "Select Xcode", which scripts/ci/owned_pool_rescue.py treats as a
+# named "Select Xcode", which cmux main's owned-pool rescue treats as a
 # refusal on an owned Mac (re-run as github-actions[bot], so off the fleet).
 # scripts/ci/xcode_pin_audit.py finds such a Mac before a job does.
 #

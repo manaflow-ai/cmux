@@ -744,3 +744,21 @@ fn open_in_editor_chord_is_command_j_i() {
         "the chord is not on the keyboard surface"
     );
 }
+
+/// Toggle Right Dock defaults to Option-Command-B (classic's Toggle Right Sidebar key) in the View
+/// menu, with no conflict in the default keymap (cmux#74660).
+#[test]
+fn toggle_right_dock_default_shortcut_is_opt_cmd_b() {
+    let action = cmux_action_catalog::find("window.toggleDockRight").expect("Toggle Right Dock");
+    let shortcut = action.default_shortcut.as_ref().expect("Toggle Right Dock has a default shortcut");
+    assert_eq!(of(shortcut), parse("opt+cmd+b"));
+    assert!(
+        action.surfaces & cmux_action_catalog::KEYBOARD != 0,
+        "Toggle Right Dock is not on the keyboard surface"
+    );
+    assert!(
+        action.surfaces & cmux_action_catalog::MENU != 0,
+        "Toggle Right Dock is not on the menu surface"
+    );
+    assert_eq!(action.main_menu, Some("view"));
+}

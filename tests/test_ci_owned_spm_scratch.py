@@ -61,15 +61,26 @@ class OwnedRunner(unittest.TestCase):
         for hosted in ("", "GitHub Actions 12", "blacksmith-6vcpu-macos-26-abc", "mini-cv2-x"):
             self.assertFalse(scratch.owned_runner(hosted), hosted)
 
-    def test_the_swift_seed_steps_take_scheduler_runners(self):
+    def test_the_swift_link_steps_take_scheduler_runners(self):
         lines = NEXT_WORKFLOW.read_text().splitlines()
-        seed_ifs = []
+        # The link runs inline or from a scripts/ci/cmux-next-steps/*.sh step script the workflow runs.
+        steps = ROOT / "scripts/ci/cmux-next-steps"
+        linkers = {p.name for p in steps.glob("*.sh") if "owned_spm_scratch.py link " in p.read_text(encoding="utf-8")}
+        link_ifs = []
         for i, line in enumerate(lines):
-            if "owned_spm_scratch.py seed-kept " in line:
-                seed_ifs.append(next(l for l in reversed(lines[max(0, i - 12):i]) if l.strip().startswith("if:")))
-        self.assertGreaterEqual(len(seed_ifs), 2)
-        for cond in seed_ifs:
-            self.assertIn("steps.spm-root.outputs.seed == '1'", cond)
+            if "owned_spm_scratch.py link " in line or any(f"cmux-next-steps/{name}" in line for name in linkers):
+                link_ifs.append(next(l for l in reversed(lines[max(0, i - 12):i]) if l.strip().startswith("if:")))
+        self.assertGreaterEqual(len(link_ifs), 2)
+        for cond in link_ifs:
+            self.assertIn("contains(runner.name, '-cv2-')", cond)
+
+    def test_kept_seed_steps_require_a_seed_root(self):
+        jobs = yaml.safe_load(NEXT_WORKFLOW.read_text())["jobs"]
+        kept = [step for job in jobs.values() for step in job.get("steps", [])
+                if "owned_spm_scratch.py seed-kept " in step_run(step)]
+        self.assertGreaterEqual(len(kept), 2)
+        for step in kept:
+            self.assertIn("steps.spm-root.outputs.seed == '1'", step["if"])
 
 
 class Scratch(unittest.TestCase):
@@ -1247,7 +1258,6 @@ class SeedRoot(unittest.TestCase):
         self.assertIn("format('{0}/Packages/macOS/CmuxNext/.build', steps.spm-root.outputs.root || github.workspace)",
                       job)
         self.assertIn("owned_spm_scratch.py seeded", job)
-
 
     def test_daemon_tests_reuse_a_compatible_kept_seed(self):
         steps = yaml.safe_load(NEXT_WORKFLOW.read_text())["jobs"]["daemon-test"]["steps"]

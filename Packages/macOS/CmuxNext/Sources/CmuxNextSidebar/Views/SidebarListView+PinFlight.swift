@@ -9,6 +9,9 @@ import CmuxNextWakeups
 // its list slot. The card has no material or shadow: it is the row as it was, and it turns into the row as it lands
 // as it starts to move (`SidebarPinFlightPictures`). Every entrypoint gets it (the row's pin button, the menus, the palette), since the list sees the
 // change itself. One workspace at a time: a batch keeps the plain motion. Reduce Motion, or sidebar motion off: none.
+// A pin inside a group flies the same way (Lucas 2026-12-11: "we also need the same animation that normal workspaces
+// have"): the row's card goes from its slot to its new place in the group, and its pin from the hover Pin to the
+// row's leading pin (`WorkspaceRowView+LeadingPin`), or back on Unpin.
 //
 // The model reaches the list in two reloads, the rows and then the blocks a layout pass later (`followLanding`), in
 // either order. So the flight starts at the first one, with its card standing on the row, and lands once the new place
@@ -35,8 +38,7 @@ extension SidebarListViewComponents {
     /// row is now and makes it the list's landing. The source row, under the card, goes at once (`isUnderCard`); an
     /// unpinned tile stays hidden under it (`heldViews`).
     private func startPinFlight(animated: Bool) {
-        guard animated, drag == nil, settling == nil, landing == nil, model.docDrag != nil, let blocks,
-              let window, Motion.sidebar.animatesMovement(in: window), Motion.canAnimate(in: self) else { return }
+        guard animated, canFlyPin, let blocks else { return }
         let pinned = SidebarDocStore.pinnedSection
         // The workspaces Pinned draws now (the block as it is on screen) and those the new blocks put there.
         let drawn = drawnPins()
@@ -54,17 +56,57 @@ extension SidebarListViewComponents {
             guard let isPinned else { return !joining.contains(id) }
             return isPinned(id) == false
         }
-        let (id, source, pinning): (WorkspaceID, NSView, Bool)
-        if pins.count == 1, unpins.isEmpty {
-            (id, source, pinning) = (pins[0].0, pins[0].1, true)
-        } else if unpins.count == 1, pins.isEmpty, let unpin = unpins.first {
-            (id, source, pinning) = (unpin.key, unpin.value, false)
+        // A member pinned or unpinned inside its group: its row stays listed, drawn the other way (its last configure
+        // against the model this reload applies).
+        let groupPins = rowViews.compactMap { key, view -> (WorkspaceID, NSView, Bool)? in
+            guard case let .workspace(id) = key, !view.isHidden, let row = view as? WorkspaceRowView,
+                  let last = row.lastConfiguration?.0, last.id == id, let now = model.workspace(id)?.isPinnedInGroup,
+                  last.isPinnedInGroup != now else { return nil }
+            return (id, view, now)
+        }
+        let (id, source, pinning, inGroup): (WorkspaceID, NSView, Bool, Bool)
+        if pins.count == 1, unpins.isEmpty, groupPins.isEmpty {
+            (id, source, pinning, inGroup) = (pins[0].0, pins[0].1, true, false)
+        } else if unpins.count == 1, pins.isEmpty, groupPins.isEmpty, let unpin = unpins.first {
+            (id, source, pinning, inGroup) = (unpin.key, unpin.value, false, false)
+        } else if groupPins.count == 1, pins.isEmpty, unpins.isEmpty {
+            (id, source, pinning, inGroup) = (groupPins[0].0, groupPins[0].1, groupPins[0].2, true)
         } else {
             return
         }
+        flyPin(id, from: source, pins: pinning, inGroup: inGroup)
+    }
+
+    /// Whether a Pin or Unpin shown now may fly: no drag, drop or other flight runs, and the sidebar moves.
+    private var canFlyPin: Bool {
+        guard drag == nil, settling == nil, landing == nil, model.docDrag != nil, let window else { return false }
+        return Motion.sidebar.animatesMovement(in: window) && Motion.canAnimate(in: self)
+    }
+
+    /// Before a row patch applies (`patchRows`): a member pinned or unpinned inside its group in its own place (the first
+    /// member, or one that stays where it is) changes no row's place, so the model writes the row in place and the list
+    /// does not reload. It flies as one that moves does: its card stands on the row, and lands on it drawn the new way
+    /// (`followPinFlight`, after the patch). Only a change the person asked for, as a reload animates only those.
+    /// Returns whether a flight started.
+    func startPatchedPinFlight(_ patched: [SidebarWorkspace]) -> Bool {
+        guard model.followsUserIntent, canFlyPin else { return false }
+        var changed: (SidebarWorkspace, WorkspaceRowView)?
+        for ws in patched {
+            guard let row = rowViews[.workspace(ws.id)] as? WorkspaceRowView, !row.isHidden, let last = row.lastConfiguration?.0,
+                  last.id == ws.id, last.isPinnedInGroup != ws.isPinnedInGroup else { continue }
+            guard changed == nil else { return false } // a batch keeps the plain motion
+            changed = (ws, row)
+        }
+        guard let (ws, row) = changed else { return false }
+        return flyPin(ws.id, from: row, pins: ws.isPinnedInGroup, inGroup: true)
+    }
+
+    /// Puts a card of `source` (workspace `id`'s row or tile, as drawn now) where it is and makes it the list's landing.
+    @discardableResult
+    private func flyPin(_ id: WorkspaceID, from source: NSView, pins pinning: Bool, inGroup: Bool) -> Bool {
         // As a tile drag cuts it: within the list, a row's pill, not the trim past the edge.
         let frame = convert(source.bounds, from: source).clippedX(to: bounds)
-        guard frame.width > 0, frame.height > 0, frame.intersects(visibleRect) else { return }
+        guard frame.width > 0, frame.height > 0, frame.intersects(visibleRect) else { return false }
         // The card is the row as it is on screen, with no material of its own: the picture draws the row's fill. It spans
         // the list's width and moves only up or down, so what stays put between the two rows (the ⋮ and the ✕ in one
         // column) stays put on the card; only the name and the pin move across it (`SidebarPinFlightPictures`).
@@ -77,9 +119,9 @@ extension SidebarListViewComponents {
         // `hiddenKeys`: the workspace's list row, as `dropped` finds a dropped row (Unpin lands on it).
         let flight = Drag(payload: .workspaces([id]), grabbedKey: .workspace(id), hiddenKeys: [.workspace(id)], grabOffsetY: 0,
                           gapHeight: metrics.rowHeight, lift: lift, target: nil)
-        flight.pinFlight = SidebarPinFlight(workspace: id, pins: pinning, pictures: pictures)
+        flight.pinFlight = SidebarPinFlight(workspace: id, pins: pinning, inGroup: inGroup, pictures: pictures)
         flight.flightStart = card
-        if !pinning {
+        if !pinning, !inGroup {
             // The tile stays drawn until the blocks reload: hidden under the card, shown again if it is still drawn when
             // the card goes (`finishLand`).
             source.alphaValue = 0
@@ -90,6 +132,7 @@ extension SidebarListViewComponents {
             guard let self, let flight, self.landing === flight, !flight.landsOnModel else { return }
             self.finishLand(flight, then: nil)
         }
+        return true
     }
 
     /// The pinned workspaces the Pinned block draws now, with their tiles.
@@ -161,7 +204,13 @@ extension SidebarListViewComponents {
         guard let flight = landing, let carried = flight.pinFlight, !flight.landsOnModel, flight.lift.superview === self else { return }
         let id = carried.workspace
         let listed = displayed.row(for: .workspace(id)) != nil
-        if carried.pins {
+        if carried.inGroup {
+            // It lands on its own list row, drawn the new way: the row holds under the card (`hiddenKeys`) as it moves.
+            guard model.workspace(id)?.isPinnedInGroup == carried.pins else { return }
+            // Its row left the list (an Unpin inside a collapsed group, or into its fold): no place to land, so the card
+            // fades where it is, as the row's fold would, not held still until the deadline.
+            guard listed else { return fadeAway(flight) }
+        } else if carried.pins {
             let pinned = SidebarDocStore.pinnedSection
             guard !listed, let blocks,
                   let item = blocks.items(of: pinned).first(where: { blocks.infos[$0.id]?.workspace == id }) else { return }
@@ -194,6 +243,20 @@ extension SidebarListViewComponents {
         land(flight, at: holdDropped(flight).map(cardFrame), alongside: arriving.map { parts in { carried.pictures.arrive(parts) } })
     }
 
+    /// Ends `flight` with no landing: its card fades out where it is, then goes.
+    private func fadeAway(_ flight: Drag) {
+        guard flight.lift.alphaValue > 0 else { return } // fading already
+        let start = flight.lift.layer?.presentation()?.opacity ?? 1
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self, weak flight] in
+            guard let self, let flight, self.landing === flight else { return }
+            self.finishLand(flight, then: nil)
+        }
+        Motion.withoutAnimation { flight.lift.alphaValue = 0 }
+        if let layer = flight.lift.layer { Motion.sidebar.set(layer, "opacity", to: Float(0), fade: .fadeOut, from: start) }
+        CATransaction.commit()
+    }
+
     /// A flight card's frame for a row at `row` (list coordinates): the row's height and place, the list's width.
     private func cardFrame(_ row: NSRect) -> NSRect {
         NSRect(x: bounds.minX, y: row.minY, width: bounds.width, height: row.height)
@@ -207,7 +270,10 @@ extension SidebarListViewComponents {
             convert(rect, from: sub).offsetBy(dx: -card.minX, dy: -card.minY)
         }
         let pin = Self.pinGlyph(of: view)
-        let title: NSView? = (view as? WorkspaceRowView)?.title ?? (view as? SidebarItemRowView)?.title
+        // A tile's name draws through its marquee label (`SidebarMarqueeTitle`) unless the look keeps its own label.
+        let tile = view as? SidebarItemRowView
+        let tileName: NSView? = tile.map { $0.titleMarquee.label.isHidden ? $0.title : $0.titleMarquee.label }
+        let title: NSView? = (view as? WorkspaceRowView)?.title ?? tileName
         let name = title.flatMap { title -> SidebarPinCardParts.Part? in
             guard !title.isHiddenOrHasHiddenAncestor, title.bounds.width > 0 else { return nil }
             return Self.picture(of: title, frame: title.bounds).map { .init(image: $0, frame: inCard(title.bounds, of: title)) }
@@ -223,14 +289,28 @@ extension SidebarListViewComponents {
     }
 
     /// The pin of `view` (a list row or a tile) in its coordinates, and the views that draw it. A list row's is its
-    /// hover Pin while it shows, else only the slot that Pin takes (an Unpin's pin goes there); a tile's is its leading
-    /// pin, or the Unpin preview drawn in its place under the pointer (`SidebarPinToggle`).
+    /// leading pin when pinned in its group, else its hover Pin while it shows, else only the slot that Pin takes (an
+    /// Unpin's pin goes there); a tile's is its leading pin. A leading pin under the pointer is its Unpin preview
+    /// (`SidebarPinToggle`).
     private static func pinGlyph(of view: NSView) -> (glyph: SidebarPinGlyph, views: [NSView])? {
         func inView(_ rect: NSRect, of sub: NSView) -> NSRect { view.convert(rect, from: sub.superview) }
         func centered(_ image: NSImage, in rect: NSRect) -> NSRect {
             NSRect(x: rect.midX - image.size.width / 2, y: rect.midY - image.size.height / 2, width: image.size.width, height: image.size.height)
         }
+        /// A leading pin `mark` and its toggle: the Unpin preview drawn in its place under the pointer, else the mark.
+        func leading(_ mark: NSImageView, _ toggle: SidebarPinToggle?) -> (glyph: SidebarPinGlyph, views: [NSView])? {
+            guard !mark.isHidden, let image = mark.image else { return nil }
+            if let toggle, toggle.isPreviewing, let preview = toggle.button.image {
+                let glyph = SidebarPinGlyph(image: preview, tint: toggle.button.contentTintColor, alpha: 1,
+                                            frame: centered(preview, in: inView(toggle.button.frame, of: toggle.button)))
+                return (glyph, [mark, toggle.button])
+            }
+            let glyph = SidebarPinGlyph(image: image, tint: mark.contentTintColor, alpha: toggle?.markRestAlpha ?? mark.alphaValue,
+                                        frame: inView(mark.frame, of: mark))
+            return (glyph, [mark] + (toggle.map { [$0.button] } ?? []))
+        }
         if let row = view as? WorkspaceRowView {
+            if let pin = leading(row.pinMark, row.pinToggle) { return pin }
             if let button = row.pinSlot.made, !button.isHidden, button.alphaValue > 0.01, let image = button.image {
                 let glyph = SidebarPinGlyph(image: image, tint: button.contentTintColor, alpha: button.alphaValue,
                                             frame: centered(image, in: inView(button.frame, of: button)))
@@ -241,17 +321,8 @@ extension SidebarListViewComponents {
             let slot = SidebarStyle.trailingColumnFrame(rowWidth: row.bounds.width, centerY: row.bounds.midY, side: SidebarStyle.controlSize, slot: 2)
             return (SidebarPinGlyph(image: nil, tint: nil, alpha: 0, frame: slot), [])
         }
-        guard let tile = view as? SidebarItemRowView, let mark = tile.pinSquareView as? NSImageView, !mark.isHidden,
-              let image = mark.image else { return nil }
-        let toggle = tile.pinToggle
-        if let toggle, toggle.isPreviewing, let preview = toggle.button.image {
-            let glyph = SidebarPinGlyph(image: preview, tint: toggle.button.contentTintColor, alpha: 1,
-                                        frame: centered(preview, in: inView(toggle.button.frame, of: toggle.button)))
-            return (glyph, [mark, toggle.button])
-        }
-        let glyph = SidebarPinGlyph(image: image, tint: mark.contentTintColor, alpha: toggle?.markRestAlpha ?? mark.alphaValue,
-                                    frame: inView(mark.frame, of: mark))
-        return (glyph, [mark] + (toggle.map { [$0.button] } ?? []))
+        guard let tile = view as? SidebarItemRowView, let mark = tile.pinSquareView as? NSImageView else { return nil }
+        return leading(mark, tile.pinToggle)
     }
 
     /// Runs the pending display of `view` and of every view in it, parents first (a row sets its name's ink before the
@@ -286,10 +357,12 @@ extension SidebarListViewComponents {
     }
 }
 
-/// A Pin or Unpin flight: the workspace its card carries, whether it goes into Pinned, and the card's pictures.
+/// A Pin or Unpin flight: the workspace its card carries, whether it is pinned at the end, whether it stays in its
+/// group's rows (a pin inside a group) or moves between the list and Pinned, and the card's pictures.
 struct SidebarPinFlight {
     let workspace: WorkspaceID
     let pins: Bool
+    let inGroup: Bool
     let pictures: SidebarPinFlightPictures
 }
 

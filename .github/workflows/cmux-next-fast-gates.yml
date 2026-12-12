@@ -386,9 +386,14 @@ jobs:
           fetch-depth: 1
           filter: blob:none
           sparse-checkout-cone-mode: false
+          # cmux_next_fast_gates.py imports pr_head_ref and ci_receipt.py imports fleet_config at load: without them the
+          # dispatch's compile-route crashed, swift stayed unset and every dispatched test-target compile was skipped
+          # (cmux#79912, cmux#79555 stuck on compile_missing, 2026-12-11).
           sparse-checkout: &verifier-sparse |
             /scripts/ci/ci_receipt.py
             /scripts/ci/ci_scratch.py
+            /scripts/ci/pr_head_ref.py
+            /scripts/ci/fleet_config.py
             /scripts/ci/github_refusal.py
             /scripts/ci/deadline_http.py
             /scripts/ci/cmux_next_fast_gates.py
@@ -400,6 +405,8 @@ jobs:
             /scripts/ci/workflow_guard_groups.py
             /scripts/ci/workload_entrypoints.py
             /scripts/ci/fast-check-inputs.json
+            scripts/ci/fleet_config.py
+            scripts/ci/pr_head_ref.py
 
       - name: "Pool mirror: checkout the base for the router and the receipt verifier (dispatch)"
         if: ${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -411,6 +418,15 @@ jobs:
           SPARSE: *verifier-sparse
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        if: "(github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && steps.resolve.outputs.gone != 'true'"
+        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Whether this pull request touches an input of any gate (scripts/ci/fast-check-inputs.json). One that touches
       # none skips the gates job before it takes a 16 vCPU runner, and post writes success at its base: every gate
       # judges only what the change adds in its inputs, so it would have passed. The push-time jobs each gate copies
@@ -727,6 +743,14 @@ jobs:
           SPARSE: *gates-sparse
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Merge with the base
         id: prepare
         timeout-minutes: 8
@@ -930,6 +954,8 @@ jobs:
       # The TypeScript workspaces the change reaches (cmux_next_fast_gates.py TS_WORKSPACES), comma-separated.
       ts_workspaces: ${{ steps.route.outputs.ts_workspaces }}
       static: ${{ steps.route.outputs.static }}
+      # The settings schema or cmux-config changed: the settings-schema job runs cmux-config's tests.
+      settings: ${{ steps.route.outputs.settings }}
     steps:
       - name: Checkout the merge ref
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -961,22 +987,32 @@ jobs:
           SPARSE: *compile-route-sparse
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: ${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}/scripts/ci
       - name: Route the change to the compile checks
         working-directory: ${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}
         id: route
         timeout-minutes: 1
         run: |
           set -euo pipefail
-          swift=false rust=false locks=false tests="" ts="" static=true
+          swift=false rust=false locks=false tests="" ts="" static=true settings=false
           if base="$(git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null && git rev-parse HEAD^1)"; then
             changed="$(git diff --no-renames --name-only "$base" HEAD)"
-            # The app the build fleet's Debug compile builds is CmuxNext and the macOS packages it links.
-            grep -qE '^Packages/macOS/.+(\.(swift|m|mm|c|cc|cpp|h|hpp|modulemap)|/Package\.resolved)$' <<<"$changed" && swift=true
+            # The app compile builds CmuxNext and its linked macOS and Shared packages.
+            grep -qE '^Packages/(macOS|Shared)/.+(\.(swift|m|mm|c|cc|cpp|h|hpp|modulemap)|/Package\.resolved)$' <<<"$changed" && swift=true
             # What cmux-tui-clippy-changed.py reads as a member change, the lock, the pin or the cargo config.
             grep -qE '^cmux-tui/.+\.rs$|^cmux-tui/(.+/)?Cargo\.(toml|lock)$|^cmux-tui/(rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$|^\.cargo/config\.toml$' <<<"$changed" && rust=true
             # Any Cargo manifest, lock, toolchain pin or cargo config in any of the tracked workspaces: what
             # cargo-locks.py check reads (a manifest reaches other workspaces' locks through path dependencies).
             grep -qE '(^|/)Cargo\.(toml|lock)$|(^|/)rust-toolchain(\.toml)?$|(^|/)\.cargo/' <<<"$changed" && locks=true
+            # The schema cmux-config compiles in, and cmux-config itself (the settings-schema job).
+            grep -qE '^schemas/settings/|^cmux-tui/crates/cmux-config/|^scripts/cmux-next/cmux-config-schema-tests\.sh$' <<<"$changed" && settings=true
             # The macOS packages whose test targets the change reaches (fleet-test-compile.yml's own plan, the
             # package directory names): a plan error compiles CmuxNext's, never nothing.
             printf '%s\n' "$changed" > "$RUNNER_TEMP/changed.txt"
@@ -992,8 +1028,8 @@ jobs:
           else
             echo "no merge commit (the head conflicts with its base): nothing to route"
           fi
-          echo "swift=$swift rust=$rust locks=$locks swift_test_packages=${tests:-} ts_workspaces=${ts:-} static=$static"
-          { echo "swift=$swift"; echo "rust=$rust"; echo "locks=$locks"; echo "swift_test_packages=${tests:-}"; echo "ts_workspaces=${ts:-}"; echo "static=$static"; } >> "$GITHUB_OUTPUT"
+          echo "swift=$swift rust=$rust locks=$locks swift_test_packages=${tests:-} ts_workspaces=${ts:-} static=$static settings=$settings"
+          { echo "swift=$swift"; echo "rust=$rust"; echo "locks=$locks"; echo "swift_test_packages=${tests:-}"; echo "ts_workspaces=${ts:-}"; echo "static=$static"; echo "settings=$settings"; } >> "$GITHUB_OUTPUT"
 
   # The checks job's whole-tree guards on the merge (scripts/ci/fast_gate_static_checks.py): cmux-next.yml's checks job
   # runs on a feat-cmux-next pull request only with full-ci, so these first ran after the merge (base tier run
@@ -1028,8 +1064,20 @@ jobs:
           SPARSE: ""
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0'"
+        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Controller-placed static checks: read the verdict the build controller ran on the fleet pool before
       # running the guards on this runner; any missing or unavailable answer falls back to Actions below.
+      # This runner is already leased and has checked out the exact merge. On the first missing record,
+      # run the guards here instead of spending another minute waiting for the controller to submit them.
+      # A known running check and a definitive red verdict keep their existing handling.
       - name: Read controller static checks verdict
         id: controller
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0' }}
@@ -1041,7 +1089,7 @@ jobs:
         run: |
           set -uo pipefail
           word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$HEAD_SHA" --base "$BASE_SHA" \
-            --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-static-checks --wait 360 --no-record 60 --queued-max 120)" || word=none
+            --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-static-checks --wait 360 --no-record 0 --queued-max 30)" || word=none
           case "$word" in
             pass)
               echo "verdict=pass" >> "$GITHUB_OUTPUT"
@@ -1149,6 +1197,14 @@ jobs:
           SPARSE: *compile-swift-sparse
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: The build fleet's Debug compile of the app at the head
         timeout-minutes: 22
         env:
@@ -1245,6 +1301,15 @@ jobs:
           SPARSE: *compile-route-sparse
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'workflow_dispatch'"
+        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # The dispatch's packages: the pull request's files on the base's plan (compile_test_plan.py, as compile-route).
       - name: Plan the test targets (dispatch)
         id: plan
@@ -1324,6 +1389,67 @@ jobs:
               echo "::warning title=Swift test compile::no fleet verdict ($word${why:+: $why}) at $HEAD_SHA; the landing dispatch reads it again and fails without one" ;;
           esac
 
+  # The daemon parses the settings schema (scripts/cmux-next/cmux-config-schema-tests.sh): cmux-config's tests on the merge,
+  # whenever the change touches schemas/settings/ or cmux-config. Not land-tier: cmux#76900 (2026-12-07) retired a
+  # chromeStyle choice a cmux-config test still wrote and was merged with no ready-to-land label, so its Rust tests
+  # never ran; base autofix's "The daemon parses the regenerated settings schema" was the first red, two days later
+  # (run 48353199152). One small crate (no ghostty, no app); a red the base has too is a warning.
+  # vars.CI_FAST_SETTINGS_SCHEMA=0 turns it off.
+  settings-schema:
+    name: settings schema (cmux-config tests)
+    needs: compile-route
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && format('{0}', vars.CI_FAST_SETTINGS_SCHEMA) != '0' && needs.compile-route.result == 'success' && needs.compile-route.outputs.settings == 'true' && !(github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the merge ref
+        if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 5
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          # The base (HEAD^1) too: a red is judged against it.
+          fetch-depth: 2
+
+      - name: "Pool mirror: checkout the merge ref"
+        if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 5
+        env:
+          SHA: ${{ github.sha }}
+          TOKEN: ${{ github.token }}
+          SPARSE: ""
+        run: *pool-checkout
+
+      - name: Set up cmux-tui Rust
+        timeout-minutes: 10
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
+          add-rust-environment-hash-key: false
+          cache-bin: false
+          workspaces: cmux-tui -> target
+          shared-key: cmux-tui-pr-clippy-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          save-if: false
+
+      # A cache entry may hold cmux-tui/target as a link into a pool slot's tree (compile-rust below).
+      - name: Drop a cmux-tui/target link the cargo cache restored
+        continue-on-error: true
+        run: |
+          if [[ -L cmux-tui/target ]]; then echo "cmux-tui/target was a restored link ($(readlink cmux-tui/target)); removed"; rm -f cmux-tui/target; fi
+
+      - name: The daemon parses the settings schema (cmux-config tests)
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          base=""
+          if git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null; then base="$(git rev-parse HEAD^1)"; fi
+          bash scripts/cmux-next/cmux-config-schema-tests.sh $base
+
   # `cargo clippy --keep-going` on the cmux-tui members the change touches and their dependents, failing on a
   # compile error or on a lint on a line the change adds or edits (cmux-tui-clippy-changed.py --lints-on-changed-lines,
   # the required clippy check's own script and rules, with its base-red skips), on the warm target the clippy job
@@ -1351,7 +1477,12 @@ jobs:
     needs: [compile-route, resolve]
     if: ${{ !cancelled() && (needs.compile-route.outputs.rust == 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.labels.*.name, 'ready-to-land') && !contains(github.event.pull_request.labels.*.name, 'full-ci') && format('{0}', vars.CI_COMPILE_RUST_LAND_TIER) != '0') || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.rust == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 70
+    # The compile step sizes its own bound (compile-size: up to 60 min); the job's bound is only the backstop and must
+    # leave the steps before it their time. At 70 it was the bound that ended the compile: cmux#75859 run 47697346686
+    # job 146255479273 spent 32 min before the compile (15 of them reading the controller's verdict) and the job
+    # was cancelled 38 min into a compile bounded at more, so the head got no verdict. 110 = about 35 min of setup
+    # measured on a busy shared host, the step's 60 min, and room for the -j1 finish to start.
+    timeout-minutes: 110
     permissions:
       contents: read
     env:
@@ -1383,6 +1514,15 @@ jobs:
           SPARSE: ""
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'workflow_dispatch'"
+        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
         timeout-minutes: 8
@@ -1445,7 +1585,7 @@ jobs:
           PR: ${{ github.event.pull_request.number || inputs.pr }}
         run: |
           set -uo pipefail
-          word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$HEAD_SHA" --base "$BASE_SHA"             --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-compile-rust --wait 1200 --no-record 60 --queued-max 180)" || word=none
+          word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$HEAD_SHA" --base "$BASE_SHA"             --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-compile-rust --wait 1200 --no-record 60 --queued-max 30)" || word=none
           case "$word" in
             pass)
               echo "verdict=pass" >> "$GITHUB_OUTPUT"
@@ -1685,7 +1825,7 @@ jobs:
       # as cold and adds 20 min.
       # The base's recorded clippy verdict (cmux-tui-clippy-seed.yml writes it on each feat-cmux-next push, one run at a time, for the
       # members the base fails to compile): a member the base already fails and this change does not touch is left out,
-      # as the fleet clippy step does (scripts/ci/feat-parity-check.sh, trusted_base_reds()); every member the change
+      # as the fleet clippy step does (feat-parity-check.sh, trusted_base_reds()); every member the change
       # touches is still compiled. Without it a base red failed every PR's compile after its whole run: the
       # red of 16:16-18:18Z 2026-11-30 (#68156, fixed by #70089) failed 75 of 98 compile jobs at ~15 min each, against
       # ~15 failures an hour before it, and each failure drew a rerun or a fresh push of the same head.
@@ -1726,7 +1866,10 @@ jobs:
           echo "gib=$gib" >> "$GITHUB_OUTPUT"
           minutes=$(( 15 + 3 * n )); (( minutes >= 25 )) || minutes=25
           target="${CLIPPY_SEED_DIR:-cmux-tui/target}"
-          fingerprints="$(find -L "$target" -mindepth 3 -maxdepth 4 -type d -path '*/.fingerprint/*' 2>/dev/null | wc -l)"
+          # A seed that hit its own bound leaves no target at all: find then exits 1, and under the step's `bash -e` with
+          # pipefail the assignment ended the step before it wrote `minutes`, so the cold compile ran at the 25-min
+          # default instead of its +20 and timed out with no compile error. A missing target is the coldest one: 0.
+          fingerprints="$( { find -L "$target" -mindepth 3 -maxdepth 4 -type d -path '*/.fingerprint/*' 2>/dev/null || true; } | wc -l | tr -d ' ')"
           warmth="warm ($fingerprints fingerprints)"
           if (( fingerprints < 200 )); then minutes=$(( minutes + 20 )); warmth="cold ($fingerprints fingerprints): +20 min"; fi
           (( minutes <= 60 )) || minutes=60
@@ -1879,6 +2022,14 @@ jobs:
           SPARSE: ""
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Merge with the base
         id: merge
         timeout-minutes: 8
@@ -1985,6 +2136,15 @@ jobs:
           SPARSE: ""
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'workflow_dispatch'"
+        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
         timeout-minutes: 8
@@ -2019,8 +2179,10 @@ jobs:
     name: compile typescript (the routed workspaces typecheck)
     needs: [compile-route, resolve]
     if: ${{ !cancelled() && (needs.compile-route.outputs.ts_workspaces != '' || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.ts_workspaces != '') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 30
+    # The m class (4 cores, 16 GiB), never the bare overflow variable: webviews' tsgolint alone peaks at 7.7 GiB RSS
+    # and was SIGKILLed on an 8 GiB overflow runner ("Linting could not start", tests/test_ci_compile_ts_runner_fits.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_m || fromJSON('["cmux-linux","cmux-m"]') }}
+    timeout-minutes: 40  # setup about 5 min, then the typecheck step's own 28
     permissions:
       contents: read
     steps:
@@ -2041,6 +2203,15 @@ jobs:
           SPARSE: ""
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'workflow_dispatch'"
+        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
         timeout-minutes: 8
@@ -2111,7 +2282,7 @@ jobs:
         run: scripts/ci/ensure-setup-node.sh "$([ -f .node-version ] && tr -d '[:space:]' < .node-version || echo 24.22.1)"
 
       - name: The routed TypeScript workspaces typecheck on the merge
-        timeout-minutes: 20
+        timeout-minutes: 28
         env:
           WORKSPACES: ${{ needs.compile-route.outputs.ts_workspaces || needs.resolve.outputs.ts_workspaces }}
           # Bun waits on a registry connection that stops answering with no limit of its own; a connection idle this
@@ -2142,6 +2313,14 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Merge with the base
         env:
           PR: ${{ inputs.pr }}
@@ -2151,13 +2330,10 @@ jobs:
 
       - name: Install Linux build dependencies
         run: |
-          # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
-          if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
-            echo "clang libclang-dev pkg-config: already installed"
-          else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
-          fi
+          # apt-ensure.sh does nothing when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py)
+          # and uses `sudo -n` otherwise: an owned runner user has no sudo password
+          # (tests/test_cmux_tui_artifacts_linux_runner_set.py OwnedRunnerNeedsNoPasswordTest).
+          bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
 
       - name: Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)
         run: bash scripts/ci/init-submodule.sh ghostty-next
@@ -2213,7 +2389,7 @@ jobs:
     if: ${{ (always() && !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.post == 'true' && (needs.resolve.outputs.receipt_valid != 'true' || needs.resolve.outputs.receipt_audit == 'true')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # A light job that holds a write token (statuses), so the ephemeral-only linux_4 pool on every attempt, never
     # GitHub-hosted Ubuntu (it left light jobs queued for hours, cmux#45735).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }}
     # 15 (the light jobs' limit): the post may wait up to POST_WAIT_SECONDS (14 min) for a spent budget's reset, only
     # when every token is spent.
     timeout-minutes: 15

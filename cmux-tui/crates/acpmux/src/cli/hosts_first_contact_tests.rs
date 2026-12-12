@@ -2,9 +2,9 @@
 //! The server runs in inetd mode over the client's private pipe, with no listening port.
 
 use super::*;
-use crate::cli::host_candidates;
-use crate::cli::host_enroll::SshFailure;
 use crate::harness_health::channel::quote as shell_quote;
+use crate::host_candidates;
+use crate::host_enroll::SshFailure;
 use std::path::PathBuf;
 use std::time::Duration;
 

@@ -45,6 +45,8 @@
  *   --start-via app starts the agent the way the app does (`agent-session-start` over the carrier dial, needs --cmux),
  *   not `acp ensure`: the step passes on a started session and fails with the refusal's code and `data.harness`
  *   (cloud-chat-matrix.ts judges its `start` cells on that, hq#11225); the chat steps after it are skipped.
+ *   --v2-standby-size sm|md|lg|xl|2xl requires a Claude stub journey with --preclaim-login. It fails unless the
+ *   ready standby is claimed and the guest confirms its CPU, memory, and disk before the stub starts.
  *
  * Each step prints PASS/FAIL/SKIP with its latency; --out DIR also gets journey.json (the steps) and
  * summary.md (a table for a PR comment or job summary). The machine this run made is deleted at the
@@ -143,7 +145,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { appStartDetail } from "./cloud-chat-matrix.ts";
-import { startV2First, V2_SIZE, v2CreateThread, v2Delete, v2Exec, v2FirstTextMarks, v2Prewarm, v2Reply, v2Serves, v2WaitThread, v2WriteFile } from "./cloud-journey-v2-start.ts";
+import { startV2First, V2_SIZE, v2CallAs, v2CreateThread, v2Delete, v2Exec, v2FirstTextMarks, v2Prewarm, v2Reply, v2Serves, v2WaitThread, v2ClaimReady, v2WriteFile } from "./cloud-journey-v2-start.ts";
 import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMPT as MEMORY_PROMPT, push as memoryPush, PUSH_STEP as MEMORY_PUSH_STEP, REPLY_STEP as MEMORY_REPLY_STEP, replyNamesCodeword } from "./cloud-memory-codeword.ts";
 import { collectGuestDiagnostics, guestFailedStep, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
 import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkJobReading, FORK_JOB, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
@@ -236,6 +238,15 @@ export function defaultSizeVerdict(atRunning: SizeRow, now: SizeRow): { problem:
  * a create the VM API booted at the image's size reads as one.
  */
 export const COLD_CREATE_SIZE = Object.freeze({ cpu: 4, memory_mb: 8192, disk_mb: 32768 });
+
+// The selectable sizes in cmux-platform's cloud/domain/Sizes.ts, in guest readback units.
+const V2_STANDBY_SHAPES = new Map([
+  ["sm", { cpu: 2, memory_mb: 4096, disk_mb: 16384 }],
+  ["md", COLD_CREATE_SIZE],
+  ["lg", { cpu: 8, memory_mb: 16384, disk_mb: 65536 }],
+  ["xl", { cpu: 16, memory_mb: 32768, disk_mb: 131072 }],
+  ["2xl", { cpu: 32, memory_mb: 65536, disk_mb: 131072 }],
+]);
 /** The guest reads a little under the size asked: the kernel keeps some memory, the filesystem some disk (16203 of 16384 MiB, 64328 of 65536 MiB at 4/16/64). */
 const SIZE_READ_SLACK = 0.06;
 // The Cloud guest image's agent-auth choice folder (agent-auth.sh writes one file per agent there): a path on the
@@ -4311,7 +4322,7 @@ export type ProbeExtra = {
   /** How the chat started: "v2" (the cloud-v2 standby claim, cloud-journey-v2-start.ts) or "v1" (the machine create). */
   start_via?: "v2" | "v1";
   /** The v2 start's own facts: its control-plane path (pool, warm, cold), whether it took the standby it asked for, the wait. */
-  v2_start?: { path: string | null; took_standby: boolean; standby_state: string; standby_wait_ms: number; fallback?: string } | null;
+  v2_start?: { path: string | null; took_standby: boolean; standby_state: string; standby_wait_ms: number; stub_ms?: number; claim_readback?: boolean; fallback?: string } | null;
   spare_fallback?: string | null;
   spare_skips?: Record<string, number> | null;
   claimed_spare?: boolean | null;
@@ -5153,7 +5164,7 @@ export function validLogin(provider: "claude" | "codex", value: string): boolean
 export function stubCodexAuth(seed = randomBytes(16).toString("hex"), now = new Date()): string {
   const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
   const exp = Math.floor(now.getTime() / 1000) + 30 * 86400;
-  const claims = { email: "journey-stub@cmux.invalid", exp, "https://api.openai.com/auth": { chatgpt_plan_type: "pro", chatgpt_account_id: "acct_journeystub", chatgpt_user_id: `user_${seed.slice(0, 8)}` } };
+  const claims = { sub: `journeystub|${seed.slice(0, 8)}`, email: "journey-stub@cmux.invalid", exp, "https://api.openai.com/auth": { chatgpt_plan_type: "pro", chatgpt_account_id: "acct_journeystub", chatgpt_user_id: `user_${seed.slice(0, 8)}` } };
   const jwt = (extra: object) => `${b64({ alg: "none", typ: "JWT" })}.${b64({ ...claims, ...extra })}.journeystub`;
   return JSON.stringify({ OPENAI_API_KEY: null, tokens: { id_token: jwt({}), access_token: jwt({ jti: `journeystub-${seed}` }), refresh_token: `journeystub-refresh-${seed}`, account_id: "acct_journeystub" }, last_refresh: now.toISOString() });
 }
@@ -7252,6 +7263,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   // --v1-spare-warm) starts through Cloud v2 first, taking the warm standby (cloud-journey-v2-start.ts), and makes the
   // v1 machine only when v2 refuses or does not finish.
   const v2StartAsked = !argv.includes("--no-v2-start");
+  const v2StandbySize = argValue("--v2-standby-size", argv) ?? "";
+  const v2StandbyShape = V2_STANDBY_SHAPES.get(v2StandbySize);
+  if (argv.includes("--v2-standby-size") && !v2StandbyShape) {
+    throw new Error(`--v2-standby-size takes one of ${[...V2_STANDBY_SHAPES.keys()].join(", ")}`);
+  }
   // --desktop-link: the desktop's UDP link readback instead of the chat (needs --cmux for the dial).
   const desktopLink = argv.includes("--desktop-link");
   // --autocloud-tui PATH: after the carrier dial, a chat through cmux-autocloud --machine (RFD 0139), needs --cmux.
@@ -7370,6 +7386,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   // `claude/claude-sonnet-5-5` is the claude harness on that model (`acp ensure -m`): the same login and lifecycle legs.
   const harness = agent.split("/")[0];
   const provider: "claude" | "codex" | undefined = harness === "claude" || harness === "codex" ? harness : undefined;
+  const v2Eligible = v2StartAsked && modelStub && provider === "claude" && !reuse && !keep && Boolean(preclaimLoginCmux) && !v1SpareWarm
+    && !gatewayAny && !memoryCodeword && !only.has("chat") && !only.has("v2");
+  if (v2StandbyShape && (!v2Eligible || preclaim || argv.includes("--app-cli"))) {
+    throw new Error("--v2-standby-size requires a fresh Cloud v2 Claude stub journey with --preclaim-login");
+  }
   const askedModel = agent.includes("/") ? agent.slice(agent.indexOf("/") + 1) : "";
   const login = provider === "codex" ? codexLogin : provider === "claude" ? claudeLogin : "";
   const loginStep = provider === "codex" ? "pass Codex login" : "pass Claude login";
@@ -8112,10 +8133,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // team's. Its steps are recorded only once the whole v2 start finished: a v2 part that did not work leaves no
     // half-run "send chat" in the report, and the v1 create below runs as it always did ("start via" says why).
     let v2Done = false;
-    const v2Eligible = v2StartAsked && modelStub && provider === "claude" && !reuse && !keep && Boolean(preclaimLoginCmux) && !v1SpareWarm
-      && !gatewayAny && !memoryCodeword && !only.has("chat") && !only.has("v2");
     if (v2Eligible) {
-      const call = (m: string, r: string, b?: unknown, t?: number) => api.raw(m, r, b, t);
+      // As the install's minted token, not the job's Stack session: v2 places the machine with it (v2CallAs).
+      const call = v2CallAs(installApi, api);
       const threads: string[] = [];
       let v2Machine: string | null = null;
       v2Cleanup = () => v2Delete(call, threads, v2Machine);
@@ -8123,19 +8143,34 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const t0 = Date.now();
       const outcome = await startV2First(async () => {
         await v2Serves(call);
-        const standby = await v2Prewarm(call, { agent: "claude", waitMs: Math.max(preclaimSpareWait, 30) * 1000 });
-        pending.push({ step: "v2 standby (prewarm)", status: standby.state === "ready" ? "pass" : "skip", ms: Date.now() - t0, detail: `POST /v1/prewarm ${V2_SIZE}: ${standby.state} after ${standby.waited_ms} ms over ${standby.asks} ask(s)` });
+        const size = v2StandbySize || V2_SIZE;
+        const standby = await v2Prewarm(call, { agent: "claude", size, waitMs: Math.max(preclaimSpareWait, 30) * 1000 });
+        pending.push({ step: "v2 standby (prewarm)", status: standby.state === "ready" ? "pass" : "skip", ms: Date.now() - t0, detail: `POST /v1/prewarm ${size}: ${standby.state} after ${standby.waited_ms} ms over ${standby.asks} ask(s)` });
+        if (v2StandbyShape && (standby.state !== "ready" || !standby.machineId)) {
+          throw new Error(`prewarm ${size} did not name a ready standby (state ${standby.state || "missing"})`);
+        }
         // The window opens: thread one takes the standby (no prompt: its machine is the team's only once taken).
         J.firstText.mark("create");
         const tc = performance.now();
         const since = () => Math.round(performance.now() - tc);
         createSentAt = Date.now();
-        const claim = await v2CreateThread(call, { agent: "claude", size: V2_SIZE, usePool: true, mode: "bypassPermissions", title: `cloud journey ${tag} claim`, clientRef: `${tag}-claim` });
+        const claim = await v2CreateThread(call, { agent: "claude", size, usePool: true, mode: "bypassPermissions", title: `cloud journey ${tag} claim`, clientRef: `${tag}-claim` });
         threads.push(claim.id);
         const created = since();
-        const claimed = await v2WaitThread(call, claim.id, (t) => Boolean(t.machineId) && t.marks.machine_ready !== undefined, { budgetMs: 180_000 });
+        const { thread: claimed, readback } = await v2ClaimReady(call, claim, { budgetMs: 180_000 });
         v2Machine = claimed.machineId!;
+        // The clock stops here until thread two's POST: the stub write below is the journey's own (v2FirstTextMarks).
+        const claimedAt = since();
         const run = v2Exec(call, v2Machine);
+        if (v2StandbyShape) {
+          if (v2Machine !== standby.machineId) throw new Error(`the ${size} claim returned a different machine than prewarm`);
+          const read = await run(SIZE_READ, 30_000);
+          if (read.code !== 0) throw new Error(`guest size read exited ${read.code}`);
+          const problem = sizeReadingProblem(read.stdout, v2StandbyShape);
+          if (problem) throw new Error(problem);
+          const reading = read.stdout.split("\n").find((line) => line.startsWith("cpu="));
+          pending.push({ step: "v2 standby size", status: "pass", ms: since() - claimedAt, detail: `claimed the warmed ${size} (asked ${sizeText(v2StandbyShape)}): ${reading}` });
+        }
         const port = await setUpModelStub(v2Machine, run, (p, d) => v2WriteFile(run, p, d), true);
         const stubbed = since();
         // Thread two, on that machine, with the prompt: a session whose Claude starts after settings.json names the stub.
@@ -8154,16 +8189,17 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           const log = await run(`tail -c 600 ${shq(stubLog)} 2>&1`, 20_000).then((r) => r.stdout.replace(/\s+/g, " ").slice(-300), () => "unread");
           throw new Error(`the v2 reply is not the stub's (${reply.error ? `error: ${reply.error.slice(0, 160)}; ` : ""}text ${JSON.stringify(reply.text.slice(-160))}); stub log: ${log}`);
         }
-        const { marks, first_token } = v2FirstTextMarks({ created, claim: claimed.marks, stubbed, startSent, startAnswered, chat: firstText.marks });
+        const { marks, first_token, stub_ms } = v2FirstTextMarks({ created, claim: claimed.marks, claimed: claimedAt, stubbed, startSent, startAnswered, chat: firstText.marks });
         for (const [phase, ms] of Object.entries(marks)) J.firstText.at(phase, ms);
         if (first_token !== null) J.firstText.guest("first_token", first_token);
         const path = claimed.marks.path ?? null;
         const tookStandby = Boolean(standby.machineId && standby.machineId === v2Machine);
         probeExtra.start_via = "v2";
-        probeExtra.v2_start = { path, took_standby: tookStandby, standby_state: standby.state, standby_wait_ms: standby.waited_ms };
+        // stub_ms: the journey's stub write, outside the first-text clock; wall time from create is first_text + stub_ms.
+        probeExtra.v2_start = { path, took_standby: tookStandby, standby_state: standby.state, standby_wait_ms: standby.waited_ms, stub_ms, claim_readback: readback };
         probeExtra.claimed_spare = tookStandby;
         pending.push({ step: "create machine", status: "pass", ms: created, detail: `v2 start: POST /v1/threads answered in ${created} ms; machine claimed ${claimed.marks.machine_claimed ?? "?"} ms, ready ${claimed.marks.machine_ready ?? "?"} ms, path ${path ?? "?"}${tookStandby ? ", the standby it asked for" : standby.machineId ? ", not the standby it asked for" : ""}` });
-        pending.push({ step: "model stub on the machine", status: "pass", ms: stubbed - (claimed.marks.machine_ready ?? 0), detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, written through v2 exec after the claim` });
+        pending.push({ step: "model stub on the machine", status: "pass", ms: stubbed - claimedAt, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, written through v2 exec after the claim; ${stub_ms} ms outside the first-text clock (v2_start.stub_ms)` });
         pending.push({ step: "send chat", status: "pass", ms: startAnswered - startSent, detail: `${prompt.slice(0, 80)} (v2 POST /v1/threads on the claimed machine, prompt with the start)` });
         pending.push({ step: "reply", status: "pass", ms: replyAt - startAnswered, detail: reply.text.slice(0, 280) });
         return { marks };
@@ -8178,6 +8214,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         return dropped;
       });
       for (const s of pending) if (outcome.via === "v2" || s.step === "v2 standby (prewarm)") J.record(s);
+      if (outcome.via === "v1" && v2StandbyShape) {
+        const why = scrub(outcome.why, J.secrets);
+        await J.step("v2 standby size", async () => { throw new Error(why); });
+      }
       J.record({ step: "start via", status: outcome.via === "v2" ? "pass" : "skip", ms: Date.now() - t0, detail: outcome.via === "v2" ? "cloud v2: the standby claim (POST /v1/prewarm, then POST /v1/threads)" : `cloud v1 machine create: the v2 start did not finish: ${scrub(outcome.why, J.secrets)}` });
       if (outcome.via === "v2") {
         v2Done = true;
@@ -8778,11 +8818,18 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // An image whose cmux has no `machine keep-warm` skips.
       const warmAt = Date.now();
       try {
-        const r = await execNonEmpty(
-          exec,
-          // The guest's own cmux-tui (GUEST): the image has no `cmux` on PATH (run 46290987152).
-          `${GUEST}"$c" machine keep-warm --hours 1 --for "cloud journey" --json 2>&1; echo; "$c" machine keep-warm --hours 0 --for "cloud journey" --json 2>&1`,
-        );
+        const keepWarm = () =>
+          execNonEmpty(
+            exec,
+            // The guest's own cmux-tui (GUEST): the image has no `cmux` on PATH (run 46290987152).
+            `${GUEST}"$c" machine keep-warm --hours 1 --for "cloud journey" --json 2>&1; echo; "$c" machine keep-warm --hours 0 --for "cloud journey" --json 2>&1`,
+          );
+        let r = await keepWarm();
+        // Run 48596825725 (staging, 2026-12-10): the guest's one POST to the platform answered machine.unreachable
+        // (its transport error: 4.6-5.9 s, not the 1.1-3 s of a pass) on 3 of 4 tries (the pass came on a retry of the
+        // whole job); `machine request` over the same route passed each time. The hold is idempotent (hours 1, then 0
+        // ends it), so one more try tells a transport blip from a refusal; a second unreachable still fails the step.
+        if (/machine\.unreachable/.test(r.stdout) && !/"outcome"\s*:\s*"kept"/.test(r.stdout)) r = await keepWarm();
         const out = r.stdout.trim();
         const outcomes = [...out.matchAll(/"outcome"\s*:\s*"([a-z_]+)"/g)].map((m) => m[1]);
         if (verbNotOnImage("keep-warm", out, outcomes))

@@ -43,11 +43,12 @@ import Testing
             pane.layoutSubtreeIfNeeded()
         }
 
-        /// A page tab whose page shows in Chromium (`chromium`), or in WebKit (nil).
-        func pageTab(chromium: FakeChromiumHosting?) async throws -> (view: InternalPageView, page: PageWebView) {
+        /// A page tab whose page shows in Chromium (`chromium`), or in WebKit (nil). `started` false: its Chromium
+        /// page is still being made when this returns (the test holds the start, ``Gate``).
+        func pageTab(chromium: FakeChromiumHosting?, started: Bool = true) async throws -> (view: InternalPageView, page: PageWebView) {
             let descriptor = PageDescriptor(id: "test.page-tab-unseen", resource: "page-tab-unseen", namespaces: [])
             let page = try #require(PageWebView(descriptor: descriptor, root: root, routes: [], route: "#/", chromium: chromium))
-            await page.chromiumStart?.value
+            if started { await page.chromiumStart?.value }
             return (InternalPageView(key: "tab-with-page", page: .settings, content: page), page)
         }
 
@@ -61,6 +62,90 @@ import Testing
             window.close()
             try? FileManager.default.removeItem(at: root)
         }
+    }
+
+    /// Holds a Chromium start (`FakeChromiumHosting.beforeMaking`) until the test lets it go.
+    @MainActor private final class Gate {
+        private var waiter: CheckedContinuation<Void, Never>?
+        private var isOpen = false
+        func wait() async {
+            guard !isOpen else { return }
+            await withCheckedContinuation { waiter = $0 }
+        }
+
+        func open() {
+            isOpen = true
+            let waiting = waiter
+            waiter = nil
+            waiting?.resume()
+        }
+    }
+
+    /// A page tab shown in the turn it was opened or reopened: its Chromium page is still being made when the pane's
+    /// hold begins. The hold asked only a page that existed to draw out of sight, so this one stayed in place, its
+    /// Chromium page arrived under the hold's clear view and was told hidden, and the tab before it stayed for the
+    /// hold's whole limit (journal of a bench twin, 2026-12-08, a Markdown tab reopened: `paint-hold begin ...
+    /// unseen=0`, an end at the limit with `painted=0`, the page's first frame a few refreshes later).
+    @Test(.timeLimit(.minutes(1))) func aPageTabShownWhileItsChromiumPageIsStillMadeDrawsOutOfSightToo() async throws {
+        let rig = try Rig()
+        defer { rig.tearDown() }
+        let hosting = FakeChromiumHosting(), gate = Gate()
+        hosting.beforeMaking = { await gate.wait() }
+        let (view, page) = try await rig.pageTab(chromium: hosting, started: false)
+        defer { page.close() }
+        let start = try #require(page.chromiumStart, "setup: the page starts no Chromium page")
+        try #require(!page.showsChromium && hosting.made.isEmpty, "setup: the Chromium page was made before the tab showed")
+
+        rig.show(view)
+
+        try #require(rig.pane.paintHold.kept === rig.before, "setup: the pane did not keep the tab before the page")
+        #expect(view.pagePlacement.isUnseen, "a page whose Chromium page is still being made stayed in place under the hold's clear view")
+        #expect(page.liesOutsideWindowContent)
+
+        gate.open()
+        await start.value
+
+        let chromium = try #require(hosting.made.first)
+        try #require(page.showsChromium, "setup: the page does not show in Chromium")
+        #expect(view.pagePlacement.isUnseen)
+        #expect(chromium.visibility.last == true, "the Chromium page that arrived under its pane's paint hold was told hidden: its first frame cannot come and the hold lasts its limit")
+
+        page.notePainted()
+
+        #expect(rig.pane.paintHold.kept == nil, "the hold did not end with the page's first frame")
+        #expect(view.alphaValue == 1)
+        #expect(!view.pagePlacement.isUnseen)
+        rig.pane.layoutSubtreeIfNeeded()
+        #expect(page.frame.minX == 0, "the page is not back in place when the hold ends")
+        #expect(!page.liesOutsideWindowContent)
+        #expect(chromium.visibility.last == true)
+        #expect(rig.shown.map(ObjectIdentifier.init) == [ObjectIdentifier(view)], "the painted page tab shows alone")
+    }
+
+    /// The Chromium page could not be made while the hold kept its tab out of sight: the page shows in WebKit, which
+    /// draws under a clear view where it is, so it is back in place for the rest of the hold.
+    @Test(.timeLimit(.minutes(1))) func aPageTabWhoseChromiumPageCannotBeMadeUnderTheHoldIsBackInPlace() async throws {
+        let rig = try Rig()
+        defer { rig.tearDown() }
+        let hosting = FakeChromiumHosting(), gate = Gate()
+        hosting.beforeMaking = { await gate.wait() }
+        let (view, page) = try await rig.pageTab(chromium: hosting, started: false)
+        defer { gate.open(); page.close() }
+        rig.show(view)
+        try #require(rig.pane.paintHold.kept === rig.before, "setup: the pane did not keep the tab before the page")
+        try #require(view.pagePlacement.isUnseen, "setup: the page tab does not draw out of sight under the hold")
+
+        page.fallBackToWebKit(.chromiumFailed, detail: "the test's Chromium page was never made")
+        rig.pane.layoutSubtreeIfNeeded()
+
+        #expect(!page.isOnChromium)
+        #expect(!view.pagePlacement.isUnseen, "a WebKit page stayed outside the window for the hold")
+        #expect(page.frame.minX == 0)
+        #expect(rig.pane.paintHold.kept === rig.before, "the hold ended before the page painted")
+        page.notePainted()
+        #expect(rig.pane.paintHold.kept == nil)
+        #expect(view.alphaValue == 1)
+        #expect(rig.shown.map(ObjectIdentifier.init) == [ObjectIdentifier(view)])
     }
 
     @Test(.timeLimit(.minutes(1))) func aChromiumPageTabDrawsOutOfSightUntilItsFirstFrameEndsTheHold() async throws {

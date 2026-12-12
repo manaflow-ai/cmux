@@ -22,6 +22,8 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import runs_on_labels  # noqa: E402  (the one Linux label, with or without the overflow switch read)
 SCRIPT = ROOT / "scripts/ci/ci_health_report.py"
 WORKFLOW = ROOT / ".github/workflows/ci-health-report.yml"
 DOC = ROOT / "docs/ci/health-report.md"
@@ -542,7 +544,7 @@ class RenderTests(unittest.TestCase):
 
     def test_the_report_says_it_only_measures(self):
         self.assertIn("only measures", self.text)
-        self.assertIn("queue_janitor.py", self.text)
+        self.assertIn("cmux main's `queue_janitor.py`", self.text)
 
 
 class FakeGitHub:
@@ -638,7 +640,10 @@ class WorkflowStructureTests(unittest.TestCase):
 
     def test_the_runner_is_the_one_linux_label(self):
         # scripts/ci/one_linux_label.py: no size picked in the workflow; a fork pull request takes its own variable.
-        self.assertIn("runs-on: " + ONE_LINUX_LABEL, self.text)
+        lines = [line for line in self.text.splitlines() if line.strip().startswith("runs-on:")]
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertTrue(runs_on_labels.is_one_linux_label(line, ONE_LINUX_LABEL), line)
 
     def test_it_can_read_runs_and_write_issue_comments_but_not_cancel(self):
         self.assertIn("\npermissions: {}\n", self.text)
@@ -690,7 +695,9 @@ class DocumentationTests(unittest.TestCase):
         self.assertIn(report.REPORT_TITLE_PREFIX, self.text)
 
     def test_it_draws_the_line_between_measuring_and_cancelling(self):
-        self.assertIn("queue_janitor.py", self.text)
+        # The janitor runs from cmux main only since #78831 dropped feat-cmux-next's copy.
+        self.assertIn("It only measures.", self.text)
+        self.assertIn("cmux main's queue janitor", self.text)
 
     def test_it_explains_the_capacity_reading_of_the_queue_metric(self):
         self.assertIn("capacity, not builds", self.text)

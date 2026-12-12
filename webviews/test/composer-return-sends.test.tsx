@@ -12,6 +12,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
+import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
 import type { CmuxCommand, CmuxCommandResult } from "../src/agent-session/acpmux/cmuxCommands";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
@@ -787,6 +788,24 @@ test("Shift-Return adds a line and sends nothing", async () => {
   await dispatch(field, key({ key: "Enter", keyCode: 13, shiftKey: true }));
   expect({ sent, lines: lines(field) }).toEqual({ sent: [], lines: 2 });
 });
+
+for (const modifier of [
+  { name: "Shift-Return", shiftKey: true, altKey: false },
+  { name: "Option-Return", shiftKey: false, altKey: true },
+] as const) {
+  test(`${modifier.name} inside a table exits onto a new line below it and sends nothing`, async () => {
+    const { field, sent } = await composer(chat(), "| Col A | Col B |\n| --- | --- |\n| one | two |");
+    expect(field.querySelector("table")).not.toBeNull();
+    expect(field.querySelector(":scope > p")).toBeNull();
+    await dispatch(field, key({ key: "Enter", keyCode: 13, shiftKey: modifier.shiftKey, altKey: modifier.altKey }));
+    expect(sent).toEqual([]);
+    const below = field.querySelector(":scope > p");
+    expect(below).not.toBeNull();
+    const handle = field.closest<MarkdownFieldElement>(".acpmux-md-field")!.acpmuxMarkdownField!;
+    await act(async () => handle.insertTyped("after table"));
+    expect(handle.plainText()).toBe("Col A\nCol B\none\ntwo\nafter table");
+  });
+}
 
 // A turn can start a moment before the pane hears of it (another agent's message, a trigger, an
 // automatic retry). A Return sent then went without steer, so acpmux queued it behind that turn

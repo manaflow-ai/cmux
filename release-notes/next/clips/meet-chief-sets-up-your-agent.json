@@ -1,0 +1,32 @@
+{
+  "caption": "Meet Chief's harness step: each agent says Ready or Set up, and one not set up installs and signs in from its card.",
+  "frameInterval": 0.25,
+  "steps": [
+    {
+      "title": "A fresh install opens on Meet Chief",
+      "wait": 6
+    },
+    {
+      "title": "The harness step",
+      "rpc": {
+        "method": "debug.onboarding",
+        "params": {
+          "action": "meet_chief",
+          "step": "access"
+        }
+      },
+      "wait": 3,
+      "clip": true
+    },
+    {
+      "title": "Done",
+      "wait": 1
+    }
+  ],
+  "crop": [
+    0.2,
+    0.1,
+    0.6,
+    0.8
+  ]
+}

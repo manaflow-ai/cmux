@@ -397,10 +397,15 @@ impl MachinePolicy {
     }
 
     /// `set-client-info` from a machine, marked as this link's remote device:
-    /// `remote: true` and the link's own `device_id`, whatever the machine sent.
+    /// `remote: true` and the link's own `device_id`, whatever the machine sent. A machine is no
+    /// phone: it never declares a phone's lane (T45), which would have the daemon name its device
+    /// to acpmux as a phone's.
     fn client_info_verdict(&self, mut object: Map<String, Value>) -> Verdict {
         object.insert("remote".into(), Value::Bool(true));
         object.insert("device_id".into(), Value::String(self.device_id.clone()));
+        if let Some(Value::Array(capabilities)) = object.get_mut("capabilities") {
+            capabilities.retain(|c| c.as_str() != Some(crate::lane_mark::PHONE_LANE_CAPABILITY));
+        }
         match serde_json::to_vec(&Value::Object(object)) {
             Ok(line) => Verdict::Rewrite(line),
             Err(_) => Verdict::Refuse(error_line(None, "bad_request", "request is not a JSON object")),

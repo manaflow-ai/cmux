@@ -34,8 +34,12 @@ extension AgentPaneView {
             mark("newTab.cover.cleared")
             if let imageView { host?.clearLaunchImage(ifShowing: imageView) }
         }
+        // The page took another screen's context and has not drawn it: the frame it keeps is the screen before.
+        let owed = owesNewTabFrame
+        if owed { mark("newTab.cover.owed") }
         if pageDrawsOverCovers {
-            placeMovedChromiumPage()
+            // Such a page draws over any cover, in its own window: it stays out of the pane until its frame.
+            placeMovedChromiumPage(requiringFrame: owed)
             _ = whenMovedPageShows(clear)
         } else {
             hideMovedPage(overPicture: image != nil, until: clear)

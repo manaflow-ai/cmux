@@ -1,0 +1,19 @@
+/* The agent pane's ask cards (`<Surface role="ask">`: TrustAsk.tsx, startFolder.tsx, PermissionCard.tsx) in
+   the pane's own theme. The role's default fill is the glass content material and its solid action the
+   design system's accent, the text colour unless a theme names a hue: over a themed pane that drew a flat
+   dark box with a white button, apart from the composer and its notices around it. Leo, 2026-12-08, on the
+   trust card of a remote Claude chat: "this is unthemed/unstyled". The role's values stay the role's
+   (ui/surface/surface.css reads them); this theme file only feeds them the composer's card tokens
+   (agent-session/acpmux/styles.css `--acpmux-composer-*`) and the pane's accent, so every ask card in the
+   pane follows the theme the composer follows. */
+.acpmux-shell,
+.ui-positioner {
+  --surface-ask-fill: var(--acpmux-composer-tray);
+  --surface-ask-stroke: var(--acpmux-composer-edge);
+}
+.acpmux-shell .ui-surface[data-surface-role="ask"],
+.ui-positioner .ui-surface[data-surface-role="ask"] {
+  --ds-color-accent: var(--agent-accent);
+  --ds-color-on-accent: var(--agent-accent-text, var(--agent-page-bg));
+  color: var(--agent-text);
+}

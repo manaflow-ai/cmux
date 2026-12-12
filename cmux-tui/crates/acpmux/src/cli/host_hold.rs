@@ -11,7 +11,7 @@
 //! and one rename, so two commands never lose each other's hold and a
 //! reader sees the file whole.
 
-use crate::cli::output::print_json;
+use crate::output::print_json;
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use serde_json::json;

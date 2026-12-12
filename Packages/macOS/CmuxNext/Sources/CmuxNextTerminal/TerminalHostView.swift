@@ -382,6 +382,8 @@ public final class TerminalHostView: NSView {
     var followsResizeGesture = false
     /// Active commit motions moving this host's pane (``PaneCommitMotionRiding``).
     var commitMotionRides = 0
+    /// The commit motion that moves this host's pane is a zoom (``paneCommitMotionWillZoom()``), until its end.
+    var commitMotionZooms = false
     /// A layout change's wait for this terminal's frame of its new size (``commitWillResize(by:ready:)``).
     var commitWait = TerminalCommitWait()
 
@@ -430,9 +432,9 @@ public final class TerminalHostView: NSView {
         layoutOverlays()
     }
 
-    /// The status banner centered 12 pt above the bottom (at most the width
-    /// less 24), the restart button centered 8 pt above it, and
-    /// the find bar in the top-trailing corner. Hidden ones are skipped.
+    /// The status banner centered 12 pt above the bottom (or centered in the pane
+    /// when showing only the in-between loading mark), the restart button centered
+    /// 8 pt above it, and the find bar in the top-trailing corner. Hidden ones are skipped.
     private func layoutOverlays() {
         let buttons: [NSView] = ([restartButton] as [NSButton?]).compactMap { $0 }.filter { !$0.isHidden }
         if statusLabel.banner?.isHidden == false || !buttons.isEmpty {
@@ -481,7 +483,7 @@ public final class TerminalHostView: NSView {
         let bottom = CGRect(x: bounds.midX, y: terminalBounds.minY + 12, width: 0, height: 0)
         let banner = statusLabel.banner.map { label in
             place(label, maxWidth: bounds.width - 24) { size in
-                CGPoint(x: (self.bounds.width - size.width) / 2, y: self.terminalBounds.minY + 12)
+                CGPoint(x: (self.bounds.width - size.width) / 2, y: label.showsMark && buttons.isEmpty ? self.terminalBounds.midY - size.height / 2 : self.terminalBounds.minY + 12)
             }
         } ?? bottom
         for button in buttons {

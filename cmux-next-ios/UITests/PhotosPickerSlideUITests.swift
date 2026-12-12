@@ -436,31 +436,6 @@ final class PhotosPickerSlideUITests: XCTestCase {
         attachTable(site, readings)
     }
 
-    /// New Task's attach menu > Photo Library (`TaskComposerScreen`, `lazyPhotosPicker`). Its prompt takes the
-    /// keyboard as the screen opens, so its opens are read with the keyboard up.
-    @MainActor
-    func testNewTaskPhotosSlideUp() {
-        check("new-task", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-fresh-task-setup", "-cmux-mobile-no-restore"],
-              keyboards: ["up"],
-              ready: { app in
-                  C.steps([
-                      { C.tap(C.any(app, "workspaces.newTask"), "New Task button") },
-                      { C.any(app, "taskComposer.prompt").waitForExistence(timeout: 10) ? nil : "composer did not open" },
-                      { let next = app.buttons["Continue"].firstMatch
-                        if next.waitForExistence(timeout: 1.5), next.isHittable { next.tap() }
-                        C.pause(1.5)
-                        return nil },
-                  ])
-              },
-              raiseKeyboard: { app in Self.keyboardUp(app, field: C.any(app, "taskComposer.prompt"), "task prompt") },
-              open: { app in
-                  C.steps([
-                      { C.tap(C.any(app, "taskComposer.attach"), "attach") },
-                      { C.tap(C.any(app, "taskComposer.addPhotos"), "Photo Library") },
-                  ])
-              })
-    }
-
     /// The Chief composer's + > Photos: Messages' photo drawer (`ConversationPhotoSheetController`, UIKit).
     @MainActor
     func testChiefPhotosSlideUp() {

@@ -540,6 +540,17 @@ fn held_at(registry: &Value, machine: &Value, names: &[String], now_ms: u64) -> 
         Some(Value::String(s)) if !s.trim().is_empty() => return Some(format!("retired: {s}")),
         Some(_) => return Some("retired".into()),
     }
+    // A server runs no agent session: its entry's `agent_sessions` false refuses every pick,
+    // `--machine auto`, a move or resume onto it, and a start on it (leo-workspace
+    // tools/agent_hosts.py reads the same flag). Leo, 2026-12-04: "we can only do ssh and such,
+    // and we cant start and resume claude sessions there".
+    if machine.get("agent_sessions") == Some(&Value::Bool(false)) {
+        let why = machine.get("agent_sessions_why").and_then(Value::as_str);
+        return Some(match why.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(why) => format!("no agent sessions: {why}"),
+            None => "no agent sessions (agent_sessions false)".into(),
+        });
+    }
     if let Some(why) = stopped(machine) {
         return Some(why);
     }

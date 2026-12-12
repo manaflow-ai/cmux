@@ -26,6 +26,9 @@ struct NewTabSuccession {
     let page: StripTabID?
     /// The tab the new one goes right after (in its group when `joins`: a duplicate); nil: the first unpinned slot. Re-anchored when it closes first.
     var before: StripTabID?, joins = false
+    /// The tab group a reopened tab closed in (`ReopenedTabCommand.group`): its tab shows in it, beside a member, until the daemon's
+    /// records say the group (the daemon lists a reopened tab with no group first; `placing`'s `rejoining`).
+    var rejoins: CmuxNextDaemon.TabGroupID?
     /// The pane's daemon tabs when the open started, in its order.
     let known: [String]
     /// The new tab (its stand-in, then the daemon's tab) and its surface, once known.
@@ -58,17 +61,18 @@ struct NewTabSuccession {
         services.paneController(for: pane)?.syncStripFromStore()
     }
 
-    /// Starts showing the pane's next new tab right after `anchor`, or first after its pinned tabs for nil (`joining`: in its group). Returns the open, for `made`.
+    /// Starts showing the pane's next new tab right after `anchor`, or first after its pinned tabs for nil (`joining`: in its group;
+    /// `rejoining`: in the group it closed in, when it comes back beside a member). Returns the open, for `made`.
     @discardableResult
-    static func begin(after anchor: String?, joining: Bool = false, in pane: PaneModel, services: AppServices) -> DemandTimer? {
-        begin(page: nil, after: anchor, joining: joining, in: pane, services: services)
+    static func begin(after anchor: String?, joining: Bool = false, rejoining group: CmuxNextDaemon.TabGroupID? = nil, in pane: PaneModel, services: AppServices) -> DemandTimer? {
+        begin(page: nil, after: anchor, joining: joining, rejoining: group, in: pane, services: services)
     }
 
-    private static func begin(page: StripTabID?, after anchor: String?, joining: Bool = false, keeps: Duration = orderLimit,
+    private static func begin(page: StripTabID?, after anchor: String?, joining: Bool = false, rejoining group: CmuxNextDaemon.TabGroupID? = nil, keeps: Duration = orderLimit,
                               in pane: PaneModel, services: AppServices) -> DemandTimer? {
         // A CLI or script open selects nothing and shows nothing: its tab lands as reported (opens being placed keep their slots).
         guard ActionRunScope.viewChangeAllowed() else { return nil }
-        let succession = NewTabSuccession(page: page, before: anchor.map { StripTabID($0) }, joins: joining, known: pane.tabs.map(\.id),
+        let succession = NewTabSuccession(page: page, before: anchor.map { StripTabID($0) }, joins: joining, rejoins: group, known: pane.tabs.map(\.id),
                                           deadline: ContinuousClock.now.advanced(by: answerLimit), keeps: keeps, services: services, pane: pane)
         active[ObjectIdentifier(pane), default: []].append(succession)
         succession.expire(after: answerLimit)
@@ -155,7 +159,7 @@ struct NewTabSuccession {
             var others = items.filter { $0.id != item.id && $0.id != open.page }
             let after = open.before.flatMap { before in others.contains { $0.id == before } ? before : pane.stripModel.anchor(replacing: before, newTab: left.union([item.id]), staying: Set(others.map(\.id)), opened: open.known.map { StripTabID($0) }) } // re-anchored when it closed
             if let before = open.before?.rawValue, !pane.daemon.store.creations.isUnderway(standIn: before), !pane.pane.tabs.contains(where: { $0.id == before }) { open.before = after } // a stand-in under way, or a tab hidden until answered, stays the anchor for the move (`a b 2 1 c`)
-            others = others.placing(item, after: after, inPagesSlot: open.page != nil, joining: open.joins) // `NewTabSlot`'s slot (re-anchored above when its anchor closed)
+            others = others.placing(item, after: after, inPagesSlot: open.page != nil, joining: open.joins, rejoining: open.rejoins.map { .init($0.rawValue) }) // `NewTabSlot`'s slot (re-anchored above when its anchor closed)
             if let page = open.page, listed.contains(page), shown.contains(page) { pane.stripModel.successors[item.id] = page } // a page with no cell hands none over (its stand-in's does, above)
             if items == others { open.expiry.cancel() } else { kept.append(open) } // done once the daemon's order agrees (the page closed, the move landed)
             items = others

@@ -4,8 +4,7 @@ import { pressToOpen } from "../../../ui/pressToOpen";
 import { useT } from "../i18n";
 import { EvacuateControl } from "../place/EvacuateControl";
 import type { EvacuateState } from "../place/placeModel";
-import { useExperimentSwitch } from "../../../experiments/switches";
-import { CLOUD_TOGGLE_SWITCH } from "../hybrid/hybridModel";
+import { useCloudToggleOn } from "../hybrid/useCloudToggleOn";
 import { ShortcutKeycaps } from "../ButtonKeycaps";
 import { SHORTCUT_ACTIONS, useShortcut } from "../shortcuts";
 import { AgentMark } from "../tabMarks";
@@ -65,7 +64,7 @@ export function ChatCards({
 }) {
   const nt = useNt();
   // The place and Evacuate rows are the Cloud Toggle experiment's (hybrid/hybridModel.ts), off by default.
-  const cloud = useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
+  const cloud = useCloudToggleOn();
   const onPlace = cloud ? placeProp : undefined;
   const onEvacuate = cloud ? evacuateProp : undefined;
   const t = useT();

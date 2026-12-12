@@ -137,6 +137,13 @@ export interface MeshStoreService extends OverlayServerStore, OverlayServerCodeS
   /** False when the VM is already a member of a mesh. */
   readonly attachMember: (tenantId: TenantId, member: MeshMemberRow) => Effect.Effect<boolean, StoreError>;
   readonly memberOf: (tenantId: TenantId, vmId: string) => Effect.Effect<Option.Option<MeshMemberRow>, StoreError>;
+  /**
+   * memberOf for a start's re-attach (handlers/vms.ts reattachMeshAddress), with `networkHeld` (migration 0020): true
+   * once a start found or put the VM on its network and the paused-VM address release has not cleared it since.
+   */
+  readonly memberForStart: (tenantId: TenantId, vmId: string) => Effect.Effect<Option.Option<MeshMemberRow & { readonly networkHeld: boolean }>, StoreError>;
+  /** Records that a start found or put this member VM on its network (no-op once the row changed or detached). */
+  readonly markNetworkHeld: (tenantId: TenantId, member: MeshMemberRow) => Effect.Effect<void, StoreError>;
   readonly listMembers: (tenantId: TenantId, meshId: string) => Effect.Effect<ReadonlyArray<MeshMemberRow>, StoreError>;
   readonly updateMemberAddress: (tenantId: TenantId, member: MeshMemberRow, ipv4: string | null) => Effect.Effect<boolean, StoreError>;
   readonly detachMember: (tenantId: TenantId, meshId: string, vmId: string, at: Date) => Effect.Effect<void, StoreError>;
@@ -206,6 +213,7 @@ const CodeRow = Schema.Struct({
   used_at: Schema.NullOr(When),
 });
 const MemberRow = Schema.Struct({ mesh_cmux_id: Schema.String, vm_cmux_id: Schema.String, ipv4: Schema.NullOr(Schema.String), attached_at: When });
+const StartMemberRow = Schema.Struct({ ...MemberRow.fields, network_held: Schema.Boolean });
 const AclRuleSchema = Schema.Struct({ src: Schema.Array(Schema.String), dst: Schema.Array(Schema.String), allow: Schema.Array(Schema.String) });
 const AclDocumentSchema = Schema.Struct({ rules: Schema.Array(AclRuleSchema) });
 const AclRow = Schema.Struct({
@@ -586,6 +594,28 @@ export const sqlMeshStoreLayer: Layer.Layer<MeshStore, never, SqlClient> = Layer
             [vmId, tenantId],
           )
           .pipe(Effect.flatMap(decode(MemberRow, "mesh.memberOf")), Effect.map((rows) => Option.map(Option.fromNullable(rows[0]), toMember))),
+      memberForStart: (tenantId, vmId) =>
+        sql
+          .query(
+            "mesh.memberForStart",
+            `SELECT mesh_cmux_id, vm_cmux_id, ipv4, attached_at, network_held FROM cmux_vm.mesh_members
+              WHERE vm_cmux_id = $1 AND tenant_id = $2 AND detached_at IS NULL LIMIT 1`,
+            [vmId, tenantId],
+          )
+          .pipe(
+            Effect.flatMap(decode(StartMemberRow, "mesh.memberForStart")),
+            Effect.map((rows) => Option.map(Option.fromNullable(rows[0]), (row) => ({ ...toMember(row), networkHeld: row.network_held }))),
+          ),
+      markNetworkHeld: (tenantId, member) =>
+        sql
+          .query(
+            "mesh.markNetworkHeld",
+            `UPDATE cmux_vm.mesh_members SET network_held = true
+              WHERE tenant_id = $1 AND mesh_cmux_id = $2 AND vm_cmux_id = $3 AND attached_at = $4::timestamptz
+                AND detached_at IS NULL AND network_held = false`,
+            [tenantId, member.meshId, member.vmId, member.attachedAt.toISOString()],
+          )
+          .pipe(Effect.asVoid),
       listMembers: (tenantId, meshId) =>
         sql
           .query(

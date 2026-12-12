@@ -204,8 +204,58 @@ import Testing
         #expect(!rig.owed.owes(browser.key))
     }
 
+    /// A run of switches to pages that have not painted hands the pane's hold on, and the kept toolbar with it, for
+    /// longer than the bound. The bound hid the page under a toolbar that stayed until the run ended (film of
+    /// 2026-12-08: seven switches 90 ms apart, the address row over an emptied page for 28 refreshes, where a build
+    /// from before the hide was owed had 4). The page stays while the hold keeps its toolbar, and leaves in the step
+    /// the toolbar does. The hold's limit and the hide's bound run on the test's clocks.
+    @Test(.timeLimit(.minutes(1)))
+    func aRunOfSwitchesLongerThanTheBoundKeepsThePageUntilItsToolbarLeaves() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let bound = ManualClock(), limit = ManualClock()
+        rig.owed.clock = bound
+        rig.pane.view.paintHold.clock = limit
+        let browser = rig.browserTab("leaving")
+        var run: [(key: String, web: PageWebView?)] = []
+        for _ in 0..<7 { try run.append(rig.pageTab(painted: false)) }
+        rig.select(browser.key)
+        try #require(rig.pane.currentTabKey == browser.key && !browser.page.isContentHidden)
+        let chrome = try #require(rig.chrome)
+        let told = browser.page.commands.count
+        let mark = InputJournal.shared.entries(last: 1).last?.seq ?? 0
+
+        for (step, page) in run.enumerated() { // 90 ms apart: the seventh ends 630 ms after the first, past the 500 ms bound
+            rig.select(page.key)
+            try #require(rig.pane.view.paintHold.kept === chrome, "switch \(step + 1) did not hand the kept browser on")
+            try await limit.waitForSleeper() // this switch's hold counts its own limit
+            try await bound.waitForSleeper() // the hide's bound is counted: again, once it passed under a kept toolbar
+            limit.advance(by: .milliseconds(90))
+            bound.advance(by: .milliseconds(90))
+            for _ in 0..<50 { await Task.yield() }
+            #expect(!browser.page.isContentHidden, "\((step + 1) * 90) ms into the run the page was hidden under a toolbar the hold still keeps")
+            #expect(rig.owed.owes(browser.key))
+            #expect(rig.pane.view.paintHold.kept === chrome)
+        }
+
+        try #require(run.last?.web).notePainted()
+
+        #expect(rig.pane.view.paintHold.kept == nil)
+        #expect(browser.page.isContentHidden, "the page stayed shown after the toolbar that showed it left")
+        #expect(!rig.owed.owes(browser.key))
+        bound.advance(by: .seconds(2)) // the bound counted last finds nothing owed
+        for _ in 0..<50 { await Task.yield() }
+        let hides = browser.page.commands.dropFirst(told).filter { $0 == .occlude(true) }.count
+        #expect(hides == 1, "the page was told hidden \(hides) times")
+        let rows = InputJournal.shared.entries().filter { $0.seq > mark }.compactMap { entry -> String? in
+            if case .content(let tab, let event) = entry.kind, tab == browser.key { return event }
+            return nil
+        }
+        #expect(!rows.contains { $0.hasPrefix("page-hide applied by=limit") }, "the bound hid the page during the run: \(rows)")
+    }
+
     /// A tab that left the strip (it is closing) is never the page a hold keeps: its page hides in the turn the pane
-    /// shows the next tab, as before.
+    /// shows the next tab, as before, and its toolbar leaves with it (a hold keeps a browser's view only with its page).
     @Test(.timeLimit(.minutes(1)))
     func aBrowserTabThatLeftTheStripIsHiddenInTheSameTurn() throws {
         let rig = try Rig()
@@ -214,12 +264,14 @@ import Testing
         let notes = try rig.pageTab(painted: false)
         rig.select(browser.key)
         try #require(!browser.page.isContentHidden)
+        let chrome = try #require(rig.chrome)
 
         rig.state.localBrowserTabs[rig.pane.paneKey].removeAll { $0.id == browser.key }
         rig.pane.syncStripFromStore()
         rig.select(notes.key)
 
         #expect(!rig.owed.owes(browser.key), "a closing tab's page was kept on screen")
+        #expect(rig.pane.view.paintHold.kept !== chrome, "the closing tab's toolbar was kept over its emptied page")
         #expect(browser.page.isContentHidden || rig.services.cache.existingBrowser(browser.key) == nil, "the page neither hid nor closed")
     }
 }

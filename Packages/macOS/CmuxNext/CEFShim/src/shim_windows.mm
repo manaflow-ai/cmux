@@ -123,6 +123,11 @@ int64_t TakeInsertedCreatedBy(int browser_id, std::string* features, std::string
   return TakeInsertedCreatedBy(pending_popups(), unmatched_tabs(), browser_id, opener, visible, NowMs(), features, url);
 }
 
+int PeekUnmatchedLinkOpenOpener(int browser_id, const std::string& url) {
+  if (!unmatched_tabs().count(browser_id)) return 0;
+  return pending_popups().PeekLinkOpenOpener(url, NowMs());
+}
+
 bool IsWindowCommand(int command_id) {
   switch (command_id) {
     case 34000:  // IDC_NEW_WINDOW
@@ -136,6 +141,17 @@ bool IsWindowCommand(int command_id) {
     case 40008:  // IDC_FEEDBACK
     case 40134:  // IDC_SHOW_AVATAR_MENU
     case 40254:  // IDC_INSTALL_PWA
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool IsPageZoomCommand(int command_id) {
+  switch (command_id) {
+    case 38001:  // IDC_ZOOM_PLUS
+    case 38002:  // IDC_ZOOM_NORMAL
+    case 38003:  // IDC_ZOOM_MINUS
       return true;
     default:
       return false;

@@ -135,7 +135,9 @@ impl Hub {
                 // follow the file at once (`server::configured_policy`, `acpmux web --tailnet`).
                 websocket,
                 transport: _,   // WireGuard and the hub carrier start with the daemon
-                mesh_relay: _,  // started at start, then owned by join and leave
+                // Started at start, then owned by join and leave; only `controlFrom` follows the file
+                // (below), read per message by `MeshControlHook::current_allowed`.
+                mesh_relay,
                 hub_by_name: _, // each peer's hub slot takes it when the daemon starts
                 // The daemon's default policy is its own setter's (`_acpmux/start_mode`), not
                 // the file's: an agent can write the file.
@@ -154,6 +156,9 @@ impl Hub {
             if let (Some(now), Some(next)) = (current.websocket.as_mut(), websocket) {
                 now.allowed_origins = next.allowed_origins;
                 now.allowed_hosts = next.allowed_hosts;
+            }
+            if let (Some(now), Some(next)) = (current.mesh_relay.as_mut(), mesh_relay) {
+                now.control_from = next.control_from;
             }
             current.harnesses = harnesses;
             // A profile that is new or changed back is served its disk list, if any.

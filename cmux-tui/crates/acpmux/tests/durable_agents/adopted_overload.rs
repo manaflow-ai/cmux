@@ -75,3 +75,81 @@ async fn an_overload_after_a_restart_adopted_the_turn_goes_on_once() {
         "the adopted cut settled unretried"
     );
 }
+
+/// Review of #77642 at 1810c8a7, F1: a Web turn from paired machine D, which the daemon before the
+/// update logged with D (`turn_started` `device`), adopted across the restart and then cut, goes
+/// on for no machine, as the daemon before continued it. Never as D's: a Full-access machine, or
+/// the owner's phone, would then carry it outside the chat's asking mode.
+#[tokio::test]
+async fn an_adopted_web_turns_continuation_names_no_machine() {
+    let mut daemon = Daemon::new("adopted-web", "ask");
+    daemon.sigterm();
+    // Web turns run here: the folder is a Web root, trusted, in an asking mode.
+    let roots = [daemon.home.clone(), std::fs::canonicalize(&daemon.home).unwrap()];
+    std::fs::write(
+        daemon.home.join("config.json"),
+        json!({"harnesses": {"fake": {"argv": ["python3", FAKE]}},
+            "defaultHarness": "fake", "permissionPolicy": "ask",
+            "autoResumeDelaysMs": [50, 50], "webRoots": roots,
+            "webAskingModes": {"fake": ["normal", "strict"]}})
+        .to_string(),
+    )
+    .unwrap();
+    let trusted: serde_json::Map<String, Value> =
+        roots.iter().map(|r| (r.display().to_string(), json!("trusted"))).collect();
+    std::fs::write(daemon.home.join("trust.json"), Value::Object(trusted).to_string()).unwrap();
+    daemon.start();
+    let session = new_session(&daemon).await;
+    let gate = daemon.home.join("gate");
+    make_fifo(&gate);
+    let mut client = daemon.rpc().await;
+    client
+        .send(
+            "session/prompt",
+            json!({"sessionId": session,
+                "prompt": [{"type": "text", "text": format!("overload-gate: {}", gate.display())}],
+                "_meta": {"acpmux": {"promptId": "p-web"}}}),
+        )
+        .await;
+    daemon.wait_event(&session, "before-gate chunk", |e| chunk(e, "before-gate"));
+    daemon.sigkill();
+    drop(client);
+    // The turn as the daemon before the update logged a Web turn from paired machine D, in the
+    // log's files (its journal written to them first).
+    let _ = daemon.saved_meta_path(&session);
+    let dir = daemon.home.join("sessions").join(&session).join("events");
+    let mut rewritten = 0;
+    for file in std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok().map(|e| e.path())) {
+        let text = std::fs::read_to_string(&file).unwrap();
+        let lines: Vec<String> = text
+            .lines()
+            .map(|line| match serde_json::from_str::<Value>(line) {
+                Ok(mut e) if e["kind"] == "turn_started" && e["msg"]["promptId"] == "p-web" => {
+                    rewritten += 1;
+                    e["msg"]["control"] = json!("web");
+                    e["msg"]["device"] = json!("dv-machine-d");
+                    e["msg"]["trustGate"] = json!(true);
+                    e.to_string()
+                }
+                _ => line.to_owned(),
+            })
+            .collect();
+        std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+    }
+    assert_eq!(rewritten, 1, "the turn's start is logged once");
+    daemon.start();
+    daemon.wait_event(&session, "host_adopted", |e| e["kind"] == "host_adopted");
+    std::fs::write(&gate, b"go").unwrap();
+
+    let cut = daemon.wait_event(&session, "the cut turn's result", |e| {
+        e["kind"] == "turn_result" && e["msg"]["promptId"] == "p-web"
+    });
+    assert_eq!(cut["msg"]["status"], "failed", "{cut}");
+    let resumed = daemon.wait_event(&session, "the continuation's start or refusal", |e| {
+        matches!(e["kind"].as_str(), Some("turn_started" | "prompt_refused"))
+            && e["msg"]["promptId"] == "p-web~resume-1"
+    });
+    assert_eq!(resumed["kind"], "turn_started", "{resumed}");
+    assert_eq!(resumed["msg"]["control"], "web", "{resumed}");
+    assert_eq!(resumed["msg"]["device"], Value::Null, "it went on as D's: {resumed}");
+}

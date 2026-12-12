@@ -18,6 +18,8 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 seed="python3 scripts/ci/seed_derived_data.py"
+# Where any Mac reads the seed: the NEXT cache bucket the seed job (cmux-next-live-code-seed.yml) writes, public, no key.
+export CI_CACHE_R2_PUBLIC_URL="${CI_CACHE_R2_PUBLIC_URL:-https://ci-cache-next.cmux.com}"
 path_marker=cmux-live-code-seed-derived-data  # the DerivedData path the seed was built in (restore checks it)
 fingerprint() { # the toolchain and the package pins the DerivedData depends on
   { xcodebuild -version 2>/dev/null; shasum -a 256 cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved 2>/dev/null; } | shasum -a 256 | cut -c1-16

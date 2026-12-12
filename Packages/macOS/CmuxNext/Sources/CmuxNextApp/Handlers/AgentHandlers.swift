@@ -28,12 +28,12 @@ import Observation
 /// Launch Claude/Codex Teams run `AgentTeamsLaunch`. Computer Use
 /// focus/stop are typed-unavailable.
 enum AgentHandlers {
-    /// Point at Element (#24707, ask-5077a4ec48): the menus that place it (the agent chat page's, and the native
-    /// tab, pane, workspace row and sidebar item menus) leave it out while Debug Settings' UI pointer inspector
-    /// (`AgentPaneTunables.pointerInspector`, on by default) is turned off (InspectElementScopeTests).
+    /// Point at Element (#24707, ask-5077a4ec48): the menus that place it (the chat page's; native tab, pane, workspace
+    /// row, sidebar item) offer it only with Settings > Developer's `developerTools.pointAtElement` on (off by default,
+    /// Leo 2026-12-10) and Debug Settings' UI pointer inspector on (PointerInspectorMenuGateTests). Palette, keys, CLI keep it.
     static func gatePointerInspectorMenuRows(in registry: ActionRegistry) {
         ActionTargetVisibility.hide("agentPane.togglePointerInspector", in: registry) { _ in
-            !AgentPaneTunables.pointerInspector.value
+            !AgentPaneTunables.pointerInspector.value || !DesignSettings.shared.pointAtElementInMenus
         }
     }
 

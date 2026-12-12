@@ -54,7 +54,7 @@ extension AgentTabStore {
 /// (`TabModel.id`): the page views, a new chat's seed, the new tab page, link and turn requests.
 /// One acpmux host is shared by every tab, so opening several at once starts one daemon.
 final class AgentTabStore {
-    let host: any AgentPaneHostProviding
+    let host: any AgentPaneHostProviding; let folderPresence = FolderPresence() // whether a chat's folder exists, read off the main thread (#79960)
     /// The app-wide objects every agent pane view shares (``AgentPaneShared``: the made-ahead open panel, the posting-process table).
     let paneShared: AgentPaneShared
     private let attentionTabs: AgentPaneAttentionTabs?

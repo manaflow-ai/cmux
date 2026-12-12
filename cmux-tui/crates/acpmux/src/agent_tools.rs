@@ -85,33 +85,22 @@ use serde_json::{Map, Value, json};
 
 pub mod claude_plugin_dirs;
 mod cmux_mcp;
+mod codex_aliases;
 pub mod project_mcp;
 #[cfg(unix)]
 pub mod shared_servers;
 mod upstreams;
 
 pub use claude_plugin_dirs::{CLAUDE_PLUGIN_DIRS_ENV, without_cmux_tui_plugins};
+pub use codex_aliases::{
+    AGENT_HARNESS_ENV, AGENT_SESSION_ENV, AGENT_SESSION_ID_ENV, INHERITED_CALLER_ENV,
+};
 pub use upstreams::{HTTP_FIELD, SHARED_FIELD, takes_http};
 
 /// Directory that overrides where the cmux binaries are looked up.
 pub const BIN_DIR_ENV: &str = "CMUX_AGENT_TOOLS_BIN_DIR";
 /// `0` turns the agent tools off for this daemon.
 pub const SWITCH_ENV: &str = "ACPMUX_AGENT_TOOLS";
-/// The agent session the cmux CLI and `cmux mcp serve` name as their caller
-/// (`caller.agent_session`), so the app opens their tabs beside its chat.
-pub const AGENT_SESSION_ENV: &str = "CMUX_AGENT_SESSION";
-
-/// Caller ids an agent must not inherit from the daemon's own environment
-/// (a daemon an agent started carries that agent's session too, and a
-/// terminal Claude's answer to cmux's tools, [`TOOLS_ANSWER_ENV`]; a chat's own
-/// answer comes from its session env, applied after).
-pub const INHERITED_CALLER_ENV: [&str; 5] = [
-    "CMUX_TUI_TERMINAL_ID",
-    "CMUX_SURFACE_ID",
-    "CMUX_PANEL_ID",
-    AGENT_SESSION_ENV,
-    TOOLS_ANSWER_ENV,
-];
 
 /// The harness families whose ACP server refuses `mcpServers` in `session/new` and
 /// `session/load`: OpenClaw's bridge answers "ACP bridge mode does not support per-session MCP
@@ -223,7 +212,8 @@ pub const CHIEF_TURN_TOOLS: &str = "agents_snapshot,agents_workspace_create,\
     agents_workspace_select,agents_terminal_split,agents_terminal_focus,agents_tab_select,\
     agents_dialog_list,agents_dialog_answer,agents_events,agents_wait,render,\
     agents_terminal_list,agents_terminal_send,agents_chat_send,agents_chat_read,\
-    agents_chat_state,acpmux_send,acpmux_send_status,acpmux_ls,acpmux_last,acpmux_info,\
+    agents_chat_state,agents_chat_set_model,agents_chat_set_mode,agents_chat_set_effort,\
+    agents_chat_set_config,acpmux_send,acpmux_send_status,acpmux_ls,acpmux_last,acpmux_info,\
     acpmux_inbox_read,acpmux_inbox_reply,acpmux_watch_add,acpmux_watch_ls,acpmux_watch_rm,\
     cloud_machines,cloud_chat_start,cloud_chat_send,\
     cloud_chat_status,cloud_computer,cloud_computer_control,workspace_list,workspace_rename,workspace_move,\

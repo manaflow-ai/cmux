@@ -573,8 +573,6 @@ pub struct Options {
     #[serde(default)]
     pub active_workspace_id: Option<String>,
     #[serde(default)]
-    pub revealed_workspaces: HashMap<String, HashSet<String>>,
-    #[serde(default)]
     pub expanded: bool,
     #[serde(default)]
     pub workspaces_as_tabs: bool,
@@ -620,7 +618,6 @@ impl Default for Options {
             shows_sole_machine_header: false,
             flattens_machines: false,
             active_workspace_id: None,
-            revealed_workspaces: HashMap::new(),
             expanded: false,
             workspaces_as_tabs: false,
             hides_workspaces: false,
@@ -648,11 +645,6 @@ impl Options {
 
     fn is_active(&self, id: &str) -> bool {
         self.active_workspace_id.as_deref() == Some(id)
-    }
-
-    /// `shown(inCollapsed:)`: the revealed rows of a collapsed group, and the active one.
-    pub(crate) fn shown_in_collapsed(&self, group: &str, id: &str) -> bool {
-        self.revealed_workspaces.get(group).is_some_and(|s| s.contains(id)) || self.is_active(id)
     }
 
     fn folds_started(&self) -> bool {
@@ -1583,7 +1575,7 @@ impl<'o> Builder<'o> {
         let gid = Some(group.id.as_str());
         if let Some(sole) = sole_member(group, &members, has_subgroups, o)
             && let Some(depth) =
-                live_depth(sole, &members, group, group_collapsed, &FoldId::list(section, gid), o)
+                live_depth(sole, &members, group_collapsed, &FoldId::list(section, gid), o)
         {
             let mut row = self.workspace_row(
                 sole,
@@ -1615,23 +1607,25 @@ impl<'o> Builder<'o> {
         header.group_color = group.color.clone();
         header.depth = group.depth;
         self.push(header);
+        // A collapsed group draws its header and nothing under it: no member, the active workspace neither.
+        if group_collapsed {
+            return;
+        }
         let member_rows_start = self.rows.len();
-        self.append_members(group, &members, children, index, section, filtering, group_collapsed);
+        self.append_members(group, &members, index, section, filtering);
         for row in self.rows.iter_mut().skip(member_rows_start) {
             row.depth = group.depth.saturating_add(1);
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// The member rows of an open group, under its header.
     fn append_members(
         &mut self,
         group: &Group,
         members: &[Member<'_>],
-        children: &[&Workspace],
         index: usize,
         section: &SectionId,
         filtering: bool,
-        collapsed: bool,
     ) {
         let o = self.o;
         let gid = Some(group.id.as_str());
@@ -1643,24 +1637,6 @@ impl<'o> Builder<'o> {
             row.group_color = group.color.clone();
             row
         };
-        if collapsed {
-            let kept: Vec<(usize, &Workspace)> = members
-                .iter()
-                .enumerate()
-                .filter_map(|(i, m)| match m {
-                    Member::Workspace(ws) if o.shown_in_collapsed(&group.id, &ws.id) => {
-                        children.iter().find(|c| c.id == ws.id).map(|c| (i, *c))
-                    }
-                    _ => None,
-                })
-                .collect();
-            for (n, (child_index, ws)) in kept.iter().enumerate() {
-                let row = self.workspace_row(ws, section, *child_index, Content::base(ws));
-                let row = member_row(row, *child_index, n.saturating_add(1) == kept.len());
-                self.push(row);
-            }
-            return;
-        }
         let fold = FoldId::list(section, gid);
         let member_ws = |i: usize| match members.get(i) {
             Some(Member::Workspace(ws)) => Some(*ws),
@@ -1821,17 +1797,17 @@ fn names(group: &Group, title: &str) -> bool {
     !name.is_empty() && title.trim() == name
 }
 
-/// `liveDepth`: the depth the sole member draws at, or nil when it would not draw as a live row of its own.
+/// `liveDepth`: the depth the sole member draws at, or nil when it would not draw as a live row of its own
+/// (a collapsed group draws its header, never a member).
 fn live_depth(
     ws: &Workspace,
     members: &[Member<'_>],
-    group: &Group,
     collapsed: bool,
     fold: &FoldId,
     o: &Options,
 ) -> Option<usize> {
     if collapsed {
-        return o.shown_in_collapsed(&group.id, &ws.id).then_some(0);
+        return None;
     }
     let ids: Vec<Option<&str>> = members
         .iter()

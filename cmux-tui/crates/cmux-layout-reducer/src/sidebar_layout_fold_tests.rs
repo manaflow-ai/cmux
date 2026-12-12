@@ -114,10 +114,55 @@ fn collapse_then_expand_each_group() {
     check_folds(&steps, None);
 }
 
+/// The workspace rows `layout` draws for group `id`.
+fn member_rows(layout: &Layout, id: &str) -> Vec<String> {
+    layout
+        .rows
+        .iter()
+        .filter(|row| row.group.as_deref() == Some(id))
+        .filter_map(|row| match &row.key {
+            Key::Workspace(ws) => Some(ws.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A collapsed group draws its header alone: the active member's row leaves with the others in the fold's own
+/// splice, no selection draws one while the group stays collapsed, and every member is back when it opens.
 #[test]
-fn collapsed_group_keeps_its_active_member() {
+fn a_collapsed_group_hides_its_active_member() {
     let steps = [("g1".to_owned(), true), ("g1".to_owned(), false), ("g1".to_owned(), true)];
     check_folds(&steps, Some("g1-2"));
+
+    let all = ["g1-0", "g1-1", "g1-2", "g1-3"];
+    let m = metrics();
+    let active =
+        |id: &str| Options { active_workspace_id: Some(id.to_owned()), ..Options::default() };
+    let mut sections = fold_sections();
+    let open = IndexedLayout::new(make(&sections, &m, &active("g1-2")));
+    assert_eq!(member_rows(open.layout(), "g1"), all);
+
+    set_collapsed("g1", true, &mut sections);
+    let group = find_group("g1", &sections).expect("group").clone();
+    let folded =
+        folding(&open, &group, true, &sections[0], &m, &active("g1-2")).expect("the fold splices");
+    assert_eq!(
+        member_rows(folded.layout(), "g1"),
+        Vec::<String>::new(),
+        "the fold kept a member row"
+    );
+    // Collapsed, whichever workspace is active: the one inside, another member, a row outside the group.
+    for id in ["g1-2", "g1-0", "lead-0"] {
+        let full = make(&sections, &m, &active(id));
+        assert_eq!(member_rows(&full, "g1"), Vec::<String>::new(), "active {id}");
+        assert!(full.rows.iter().any(|row| row.key == Key::Group("g1".into()) && row.is_collapsed));
+    }
+
+    set_collapsed("g1", false, &mut sections);
+    let group = find_group("g1", &sections).expect("group").clone();
+    let reopened = folding(&folded, &group, false, &sections[0], &m, &active("g1-2"))
+        .expect("the open splices");
+    assert_eq!(member_rows(reopened.layout(), "g1"), all);
 }
 
 /// More folds than the key index keeps splices for (it is built again once): every lookup still answers.

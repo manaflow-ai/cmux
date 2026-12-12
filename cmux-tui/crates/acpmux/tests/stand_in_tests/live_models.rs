@@ -3,7 +3,6 @@
 //! tests/fake_live_claude.py (stream-json control requests) and
 //! tests/fake_codex_app_server.py (`codex app-server` JSON-RPC lines).
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::live_models::{Cache, CacheKey, Cli, LiveModel, probe};
@@ -204,4 +203,74 @@ fn a_cached_list_lasts_until_its_program_changes() {
     std::fs::write(&program, "version two").unwrap();
     assert_eq!(cache.load("claude", Some(&program)), None);
     assert!(cache.load_all().is_empty());
+}
+
+/// Claude Code's "default" choice names the release it runs: that release is the CLI's default
+/// model, and the catalog's "default" row says which one, so a picker shows "Opus 5.5", not
+/// "Default".
+#[test]
+fn claude_marks_the_release_its_default_choice_runs() {
+    use serde_json::json;
+    let models = acpmux::live_models::claude::parse(&json!({"models": [
+        {"value": "default", "displayName": "Default (recommended)",
+         "description": "Opus 5.5 · Best for everyday, complex tasks", "resolvedModel": "claude-opus-5-5"},
+        {"value": "fable", "resolvedModel": "claude-fable-5-2", "displayName": "Fable"},
+        {"value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus",
+         "description": "Opus 5.5 · Best for everyday, complex tasks"},
+        {"value": "sonnet[1m]", "resolvedModel": "claude-sonnet-5-5[1m]"}
+    ]}));
+    assert_eq!(ids(&models), ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5[1m]"]);
+    let defaults: Vec<&str> =
+        models.iter().filter(|m| m.is_default).map(|m| m.id.as_str()).collect();
+    assert_eq!(defaults, ["claude-opus-5-5"]);
+    let mut catalog = vec![
+        json!({"id": "default", "name": "Default (Claude Code's choice)"}),
+        json!({"id": "claude-fable-5-2"}),
+        json!({"id": "claude-opus-5-5"}),
+    ];
+    acpmux::live_models::overlay(&mut catalog, &models);
+    assert_eq!(catalog[0]["resolvedModel"], "claude-opus-5-5");
+    assert_eq!(catalog[1]["id"], "claude-opus-5-5", "the default moves right after the choice");
+    // A 1M default names its 1M row; no default row marks nothing.
+    let wide = acpmux::live_models::claude::parse(&json!([
+        {"value": "default", "resolvedModel": "claude-sonnet-5-5[1m]"},
+        {"value": "sonnet[1m]", "resolvedModel": "claude-sonnet-5-5[1m]"}
+    ]));
+    assert!(wide[0].is_default && wide[0].id == "claude-sonnet-5-5[1m]");
+    let none = acpmux::live_models::claude::parse(
+        &json!([{"value": "opus", "resolvedModel": "claude-opus-5-5"}]),
+    );
+    assert!(none.iter().all(|m| !m.is_default));
+}
+
+/// A Claude list cached before the default was marked is probed again; a Codex list (which
+/// always marked its default) and a list in the current format are kept.
+#[test]
+fn a_cached_list_without_the_default_mark_is_probed_again() {
+    use acpmux::live_models::{Cache, CacheKey};
+    let dir = scratch("cache-format");
+    let program = dir.join("claude");
+    std::fs::write(&program, "#!/bin/sh\n").unwrap();
+    let key = CacheKey::of(&program).unwrap();
+    let old = |models: serde_json::Value| {
+        let body = serde_json::json!({"key": key, "models": models});
+        std::fs::write(dir.join("claude.json"), serde_json::to_vec(&body).unwrap()).unwrap();
+    };
+    let cache = Cache::new(dir.clone());
+    old(serde_json::json!([{"id": "claude-opus-5-5", "name": "Opus 5.5"}]));
+    assert!(cache.load("claude", None).is_none(), "an unmarked old list is stale");
+    old(serde_json::json!([{"id": "gpt-6.1-sol", "name": "GPT-6.1-Sol", "isDefault": true}]));
+    assert!(cache.load("claude", None).is_some(), "a list that marks its default is kept");
+    let listed = vec![LiveModel {
+        id: "claude-opus-5-5".into(),
+        name: "Opus 5.5".into(),
+        efforts: Vec::new(),
+        default_effort: None,
+        fast: None,
+        service_tiers: Vec::new(),
+        is_default: false,
+        upgrade: None,
+    }];
+    cache.store("claude", &key, &listed).unwrap();
+    assert!(cache.load("claude", None).is_some(), "the current format is kept with no default");
 }

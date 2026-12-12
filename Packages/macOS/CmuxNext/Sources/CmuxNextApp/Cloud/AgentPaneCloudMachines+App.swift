@@ -9,7 +9,7 @@ extension AgentPaneCloudMachines {
     /// and notifies panes on team switches.
     func wire(_ services: AppServices) {
         let inventory: @MainActor () async -> Inventory = { [weak self, weak services] in
-            guard let services else { return Inventory(signedIn: false, loaded: false, machines: []) }
+            guard let services, AgentPaneCloudEnvironmentsFlag.cloudReleased else { return Inventory(signedIn: false, loaded: false, machines: []) } // Cloud's release gate closed: no account, plan or machine
             await services.cloud.auth.awaitRestored()
             guard services.cloud.isSignedIn else { return Inventory(signedIn: false, loaded: false, machines: []) }
             services.cloud.auth.activeTeam.refreshIfOld(age: AgentPaneCloudMachines.teamsAge)

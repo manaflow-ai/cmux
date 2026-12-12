@@ -56,10 +56,10 @@ case "${3:-}" in
 esac
 ptr=scripts/cmux-next/web-ota-pointer.py
 keys=Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json
-read -r purpose channel commit release_tree < <(python3 -c '
+read -r purpose channel commit release_tree configuration < <(python3 -c '
 import json, sys
 p = json.load(open(sys.argv[1]))
-print(p["purpose"], p.get("channel") or "-", p["commit"], p.get("tree_key") or "-")' "$payload")
+print(p["purpose"], p.get("channel") or "-", p["commit"], p.get("tree_key") or "-", p.get("configuration") or "-")' "$payload")
 [[ "$channel" == - ]] && channel=""
 [[ "$release_tree" == - ]] && release_tree=""
 if [[ -n "$release_tree" && ( ( "$purpose" != cmux-linux-release && "$purpose" != cmux-mac-live-update ) \
@@ -77,7 +77,12 @@ case "$purpose" in
   cmux-mac-live-update) object=cmux-tui/channels/mac-live.json label="Mac live update channel"
     once="cmux-tui/$commit/mac-live.json" once_label="Mac live update file" ;;
   cmux-mac-app-build) object="" label="Mac app build file" commit_only=1
-    once="cmux-tui/$commit/mac-app.json" once_label="Mac app build file" ;;
+    # A PR head's DEV try build (configuration debug, pr-try-publish.yml) has its own file beside the Release one.
+    if [[ "$configuration" == debug ]]; then
+      once="cmux-tui/$commit/mac-app-dev.json" once_label="Mac DEV try build file"
+    else
+      once="cmux-tui/$commit/mac-app.json" once_label="Mac app build file"
+    fi ;;
   *) echo "::error::$payload has the unknown purpose $purpose"; exit 1 ;;
 esac
 if [[ -n "$same_tree" && "$purpose" != cmux-cloud-machine-update ]]; then

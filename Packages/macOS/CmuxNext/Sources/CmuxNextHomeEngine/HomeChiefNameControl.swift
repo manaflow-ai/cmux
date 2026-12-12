@@ -4,8 +4,9 @@ import CmuxNextIcons
 
 /// Inline editable Chief name header control, drawn as Messages' info panel draws a contact's name:
 /// - At rest: the bold name alone, centered beneath the avatar.
-/// - On hover: a rounded pill fill behind the name and a trailing pencil. The pill pads the leading
-///   side by the pencil's width too, so the name keeps its center.
+/// - On hover: a rounded pill fill tight around the name, and a pencil outside it on the trailing
+///   side. The button keeps an empty pencil-wide margin on its leading side too, so the name and its
+///   pill keep their center (Lucas 2026-12-08: the pill padded for the pencil looked off center).
 /// - On click (or ``setEditing(_:)``): swaps seamlessly in place with a centered continuous-rounded
 ///   editor pill wrapping `nameField` with zero vertical layout shift; clicking anywhere outside the
 ///   editor pill commits and exits edit mode.
@@ -18,6 +19,8 @@ final class HomeChiefNameControl: NSView {
     static let pencilGap: CGFloat = 5
     static let pencilSide: CGFloat = 13
     static let pillPadding: CGFloat = 8
+    /// The pencil and its gap, outside the pill: kept empty on the leading side too, so the name centers.
+    static var pencilMargin: CGFloat { pencilGap + pencilSide }
     /// The name's face: the heading size, bold, as Messages' info panel names a contact.
     static var font: NSFont { Typography.system(size: TypeScale.heading, weight: TypeScale.emphasis) }
 
@@ -152,19 +155,18 @@ final class HomeChiefNameControl: NSView {
             pencil.imageScaling = .scaleProportionallyDown
             pencil.setAccessibilityElement(false)
             pencil.translatesAutoresizingMaskIntoConstraints = false
-            pillView.addSubview(pencil)
             addSubview(pillView)
+            addSubview(pencil)
             NSLayoutConstraint.activate([
                 heightAnchor.constraint(equalToConstant: HomeChiefNameControl.pillHeight),
-                pillView.leadingAnchor.constraint(equalTo: leadingAnchor),
-                pillView.trailingAnchor.constraint(equalTo: trailingAnchor),
+                pillView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: HomeChiefNameControl.pencilMargin),
+                pillView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -HomeChiefNameControl.pencilMargin),
                 pillView.topAnchor.constraint(equalTo: topAnchor),
                 pillView.bottomAnchor.constraint(equalTo: bottomAnchor),
-                label.leadingAnchor.constraint(equalTo: pillView.leadingAnchor,
-                                               constant: HomeChiefNameControl.pillPadding + HomeChiefNameControl.pencilGap + HomeChiefNameControl.pencilSide),
+                label.leadingAnchor.constraint(equalTo: pillView.leadingAnchor, constant: HomeChiefNameControl.pillPadding),
+                label.trailingAnchor.constraint(equalTo: pillView.trailingAnchor, constant: -HomeChiefNameControl.pillPadding),
                 label.centerYAnchor.constraint(equalTo: pillView.centerYAnchor),
-                pencil.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: HomeChiefNameControl.pencilGap),
-                pencil.trailingAnchor.constraint(equalTo: pillView.trailingAnchor, constant: -HomeChiefNameControl.pillPadding),
+                pencil.leadingAnchor.constraint(equalTo: pillView.trailingAnchor, constant: HomeChiefNameControl.pencilGap),
                 pencil.centerYAnchor.constraint(equalTo: pillView.centerYAnchor),
                 pencil.widthAnchor.constraint(equalToConstant: HomeChiefNameControl.pencilSide),
                 pencil.heightAnchor.constraint(equalToConstant: HomeChiefNameControl.pencilSide),

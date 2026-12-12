@@ -136,7 +136,7 @@ fn attempt_of(text: &str) -> Option<(u64, u64)> {
 
 /// An HTTP status anywhere in Codex's `codexErrorInfo` (`{"responseStreamDisconnected":
 /// {"httpStatusCode": 502}}`).
-fn http_status(info: &Value) -> Option<u64> {
+pub(super) fn http_status(info: &Value) -> Option<u64> {
     match info {
         Value::Object(map) => map
             .iter()
@@ -328,6 +328,7 @@ impl Hub {
                     && let (Some(child), Some(sid)) =
                         (child, session.read_meta(|m| m.agent_session_id.clone()))
                 {
+                    super::cut_cause::set(&session, super::cut_cause::api_error(why));
                     let _ = child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
                 }
             })

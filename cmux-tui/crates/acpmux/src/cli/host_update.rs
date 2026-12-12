@@ -13,8 +13,8 @@ use super::{
     connect_peer, daemon_unit, launchd_reload, linux_restart, lock_updates, migrate, migrate_back,
     old_unit_check, push_update, run, ssh_host,
 };
-use crate::cli::output::print_json;
 use crate::client::Client;
+use crate::output::print_json;
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};

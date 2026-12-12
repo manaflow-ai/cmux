@@ -3,7 +3,8 @@
 #
 #   large-session-run-here.sh BASE HEAD [--runs N] [--arms small,large] [--lanes LIST] [--only-lanes LIST]
 #                             [--harness REF] [--who NAME] [--wait] [--detach] [--allow-small-host] [--build-only]
-#                             [--loaded-ok] [--tag TAG] [--fixture 1500,15000] [--head-app APP] [--base-app APP]
+#                             [--loaded-ok] [--tag TAG] [--fixture 1500,15000 [--fixture-sample SECONDS]]
+#                             [--head-app APP] [--base-app APP]
 #                             [--base-from RUN[:SIDE]] [--base-env NAME=VALUE]... [--head-env NAME=VALUE]...
 #                             [-- BENCH ARGUMENTS...]
 #   large-session-run-here.sh --verify PR [--target METRIC] [--who NAME] [--runs N] [--arms A,B] [--head-app APP] ...
@@ -64,6 +65,9 @@
 # --fixture SIZES builds (or finds) the saved-session fixtures of those sizes for HEAD's app and launches the app on
 # each (scripts/perf-bench/session_fixture.py launch): build time, size, launch and memory, no suite. The suite's huge
 # arm (--arms small,large,huge) then installs the cached fixture. Both need the same --tag: a fixture is its tag's.
+# --fixture-sample SECONDS: after each size's launch the app is launched once more beside a `sample` of it for that
+# long (fixture-<size>/sampled/launch.sample.txt), and the report names what its main thread did under the first-frame
+# gate and the launch: the step that grows with the session. The first launch's times stay the ones to compare.
 #
 # One run at a time on one Mac: the job's label is the lock, and ~/large-session/lock says who holds it. A second
 # call prints the holder and exits 75 (--wait: waits for it instead).
@@ -1237,7 +1241,7 @@ stop_bench() {
       say "ending a process the stopped suite left: pid $pid ($(ps -o comm= -p "$pid" 2>/dev/null | cut -c1-80))"
       kill -TERM "$pid" 2>/dev/null || true
     fi
-  done <<< "$strays"
+  done < <(printf "%s\n" "$strays")
 }
 
 # measure_side SIDE I APP SHA: one side of one run, timed. A side timed beside somebody else's work is void for
@@ -1427,7 +1431,7 @@ job() {
   shift
   local base_ref="$1" head_ref="$2"
   shift 2
-  local runs=1 harness_ref="" bench_args=() code=0 build_only=0 loaded_ok=0 fixture_sizes="" given_head_app="" given_base_app="" verify_pr="" verify_target="" base_from=""
+  local runs=1 harness_ref="" bench_args=() code=0 build_only=0 loaded_ok=0 fixture_sizes="" fixture_sample="" given_head_app="" given_base_app="" verify_pr="" verify_target="" base_from=""
   local base_env=() head_env=() side_env=() pair="commits"
   while (( $# )); do
     case "$1" in
@@ -1438,6 +1442,7 @@ job() {
       --tag-who) TAG_WHO="$2"; shift 2 ;;
       --tag) FIXED_TAG="$2"; shift 2 ;;
       --fixture) fixture_sizes="$2"; shift 2 ;;
+      --fixture-sample) [[ "$2" =~ ^[1-9][0-9]*$ ]] || die "--fixture-sample $2: wanted a number of seconds" 2; fixture_sample="$2"; shift 2 ;;
       --head-app) given_head_app="$2"; shift 2 ;;
       --verify-pr) verify_pr="$2"; shift 2 ;;
       --base-from) base_from="$2"; shift 2 ;;
@@ -1561,7 +1566,7 @@ job() {
       say "fixture $size with $(basename "$head_app") (log $out/fixture.log); uptime:$(uptime)"
       app_running="$head_app"
       ( cd "$harness" && CI_SHARED_CACHE_DIR="$ROOT/cache" exec python3 scripts/perf-bench/session_fixture.py launch \
-          --app "$head_app" --workspaces "$size" --out "$out" ) > "$out/fixture.log" 2>&1 &
+          --app "$head_app" --workspaces "$size" --out "$out" ${fixture_sample:+--sample-launch "$fixture_sample"} ) > "$out/fixture.log" 2>&1 &
       bench_pid=$!
       wait "$bench_pid" || code=$?
       bench_pid=""

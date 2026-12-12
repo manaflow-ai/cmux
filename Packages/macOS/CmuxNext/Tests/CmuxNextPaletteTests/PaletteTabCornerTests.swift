@@ -27,8 +27,10 @@ struct PaletteTabCornerTests {
 
         let row = PaletteTableRowView(frame: NSRect(x: 0, y: 0, width: PaletteLayout.width, height: PaletteLayout.rowHeight))
         row.layout()
-        let rowCorner = PaletteLayout.corner(PaletteLayout.Spec.rowCornerRadius)
-        #expect(row.fill.cornerRadius == rowCorner, "\(preset): the selected row is \(row.fill.cornerRadius) pt, the spec's \(rowCorner) pt")
+        let card = PaletteLayout.corner(PaletteLayout.Spec.cornerRadius)
+        let rowCorner = Metrics.cornerRadius(nestedIn: card, inset: inset,
+                                             size: CGSize(width: PaletteLayout.listWidth - inset * 2, height: PaletteLayout.rowHeight))
+        #expect(row.fill.cornerRadius == rowCorner, "\(preset): the selected row is \(row.fill.cornerRadius) pt, concentric \(rowCorner) pt")
         #expect(row.fill.cornerCurve == .continuous, "\(preset): the selected row's corner is continuous")
 
         // The same gap on every side of the rows: left and right of a row's fill, above the first and below the last.
@@ -41,8 +43,14 @@ struct PaletteTabCornerTests {
         // a second time.
         #expect(content.listScrollerInsets.top == 0, "\(preset): the scroller is inset \(content.listScrollerInsets.top) pt more than the rows")
 
-        let card = PaletteLayout.corner(PaletteLayout.Spec.cornerRadius)
         #expect(content.glass.cornerRadius == card, "\(preset): the card is \(content.glass.cornerRadius) pt, the spec's \(card) pt")
+        #expect(PaletteLayout.scopeChipCornerRadius() == Metrics.cornerRadius(nestedIn: card, inset: PaletteLayout.scopeChipInset),
+                "\(preset): the scope chip corner is concentric with the card")
+        #expect(PaletteLayout.tileCornerRadius == Metrics.cornerRadius(nestedIn: rowCorner, inset: PaletteLayout.tileInset,
+                                                                       size: CGSize(width: PaletteLayout.iconBox, height: PaletteLayout.iconBox)),
+                "\(preset): the icon tile corner is concentric with the row highlight")
+        #expect(PaletteLayout.actionsMenuRowCornerRadius == Metrics.cornerRadius(nestedIn: PaletteLayout.actionsMenuCornerRadius, inset: inset),
+                "\(preset): the actions menu row corner is concentric with the actions panel")
 
         #expect(PaletteLayout.keycapCornerRadius == PaletteLayout.corner(PaletteLayout.Spec.keyCornerRadius),
                 "\(preset): a key plate's corner is not the spec's")
@@ -62,7 +70,10 @@ struct PaletteTabCornerTests {
         #expect(PaletteLayout.footerHeight == 50)
         #expect(PaletteLayout.rowHeight == 38)
         #expect(PaletteLayout.cornerRadius == 26)
-        #expect(PaletteLayout.rowCornerRadius == 10)
+        #expect(PaletteLayout.rowCornerRadius == 18)
+        #expect(PaletteLayout.scopeChipCornerRadius() == 18)
+        #expect(PaletteLayout.tileCornerRadius == 10)
+        #expect(PaletteLayout.actionsMenuRowCornerRadius == 10)
         #expect(PaletteLayout.gutter == 16 && PaletteLayout.iconBox == 22 && PaletteLayout.iconGap == 12)
         #expect(PaletteLayout.keycapSize == 20 && PaletteLayout.keycapCornerRadius == 5 && PaletteLayout.keycapGap == 2)
         #expect(PaletteLayout.footPillHeight == 36 && PaletteLayout.footPillPadding == 4 && PaletteLayout.footInset == 8)

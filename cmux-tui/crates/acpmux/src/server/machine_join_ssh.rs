@@ -26,9 +26,9 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::{Conn, Origin};
-use crate::cli::ssh_join;
 use crate::hub::Hub;
 use crate::rpc::{Message, RpcError, method};
+use crate::ssh_join;
 
 pub(super) async fn dispatch(
     hub: &Arc<Hub>,
@@ -162,7 +162,7 @@ pub(super) fn list(
     let mut rows = Vec::new();
     let mut named = std::collections::HashSet::new();
     if let Some(status) = tailnet {
-        for c in crate::cli::host_candidates::candidates(status, peers) {
+        for c in crate::host_candidates::candidates(status, peers) {
             if c.already_peer || !c.online {
                 continue;
             }
@@ -185,7 +185,7 @@ pub(super) fn list(
     let peer_hosts: Vec<String> = peers
         .iter()
         .filter_map(|p| p.get("url").and_then(Value::as_str))
-        .filter_map(crate::cli::host_candidates::url_host)
+        .filter_map(crate::host_candidates::url_host)
         .map(|h| h.to_ascii_lowercase())
         .collect();
     for host in ssh_hosts {

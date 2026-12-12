@@ -38,7 +38,7 @@ final class NotificationRowView: NSView {
         self.callbacks = callbacks
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = Metrics.insetCornerRadius // radius-allow: a list row nested in the panel, concentric with it
+        layer?.cornerRadius = Metrics.cornerRadius(nestedIn: Metrics.buttonContainer(padding: Metrics.panelInset).outerRadius, inset: Metrics.panelInset) // radius-allow: a list row nested in the panel, concentric with it
         layer?.cornerCurve = .continuous
         build()
         setAccessibilityElement(true)
@@ -165,6 +165,7 @@ final class NotificationRowView: NSView {
 
     override func layout() {
         super.layout()
+        layer?.cornerRadius = Metrics.cornerRadius(nestedIn: Metrics.buttonContainer(padding: Metrics.panelInset).outerRadius, inset: Metrics.panelInset, size: bounds.size) // radius-allow: a list row nested in the panel, concentric with it
         let lines = lines(width: bounds.width)
         title.frame = lines.title
         time.frame = lines.time

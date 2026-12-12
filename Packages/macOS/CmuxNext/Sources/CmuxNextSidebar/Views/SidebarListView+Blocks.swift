@@ -52,7 +52,7 @@ struct SidebarListBlocks: Equatable {
     var metrics: SidebarRegionMetrics
     var drawsLines: Bool
     var appHeights: [LayoutSectionID: CGFloat]
-    var busyUnreadMark: SidebarBusyUnreadMark = .dotInSpinner
+    var busyUnreadMark: SidebarBusyUnreadMark = .blueDot
 
     /// The same sections, drawing inputs and heights of app sections as `other`, whatever their items' infos.
     func differsOnlyInInfos(from other: SidebarListBlocks) -> Bool {
@@ -88,13 +88,52 @@ struct SidebarListBlocks: Equatable {
         return true
     }
 
+    /// These blocks with every run of item rows cut into lines (`SidebarBandRuns.lined`): what the list draws while
+    /// a group is dragged, so the group has a place between any two rows of a run (`SidebarListView+LineBlocks`). A
+    /// section's runs are cut when it draws its items as rows on no card and is not folded; one that no group cuts
+    /// gets a band of its one run for it. The top section's rows stay one block (Home's section takes no group), as
+    /// do the sections in `skip`. Equal to these blocks when nothing is cut.
+    func lined(skipping skip: Set<String> = []) -> SidebarListBlocks {
+        var cut = self
+        for id in sectionIDs where id != SidebarLayoutDocument.topSectionID.rawValue && !skip.contains(id) {
+            guard let lead = sections[id], lead.content == .items, !collapsed.contains(lead.id),
+                  SectionFlow.mode(lead, look: look) == nil, !SidebarRegionLayout.isCarded(lead, look: look) else { continue }
+            let all = items(of: id)
+            let band = bands[id] ?? SidebarBandRuns(section: id, items: all.map(\.id.rawValue), groups: [], order: [])
+            let lines = band.lined
+            guard lines != band else { continue }
+            let items = Dictionary(all.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first })
+            for run in lines.runs {
+                var part = lead
+                part.items = run.items.compactMap { items[$0] }
+                // The section's header is the leading run's.
+                if run.after != nil { part.showsTitle = false }
+                cut.sections[run.key] = part
+            }
+            cut.bands[id] = lines
+        }
+        return cut
+    }
+
+    /// Section `id`'s runs as these blocks draw them: each run's own block with the lines cut from it (`lined`).
+    func lineRuns(of id: String) -> [(key: String, lines: [String])] {
+        var runs: [(key: String, lines: [String])] = []
+        for key in keys(of: id) {
+            if SidebarBandRuns.isLine(key), !runs.isEmpty { runs[runs.count - 1].lines.append(key) } else { runs.append((key, [])) }
+        }
+        return runs
+    }
+
     /// Section `id` without `hiding` and with a gap at `gap` (an index among the items left), as wide as the first hidden item.
     /// `joinsAbove`: a block drawn right before it, so the two keep one band's spacing (the list's row gap between them,
     /// or a section gap and its line in a lines look; the band's padding only at the run's top). A block has no bottom padding in the list: the list puts its row
     /// spacing (or the next block's top edge) under the last item, so the rows under the pins follow as rows follow
     /// rows (Leo 2026-10-21). The Chief's top section too: no extra gap under it (Lawrence 2026-11-28).
     /// `joinsHome`: that block is Home's section, so no line separates them (Lawrence 2026-11-13); the gap stays.
-    func content(_ id: String, hiding: Set<String>, gap: Int?, joinsAbove: Bool = false, joinsHome: Bool = false) -> SidebarRegionView.Content? {
+    /// `underRun`: that block is a run's row (`SidebarBandRuns`: a run after a group, a line), which the list follows
+    /// by its row spacing as it follows any row; this block then adds only what its seam has over that.
+    func content(_ id: String, hiding: Set<String>, gap: Int?, joinsAbove: Bool = false, joinsHome: Bool = false,
+                 underRun: Bool = false) -> SidebarRegionView.Content? {
         guard var section = sections[id] else { return nil }
         // A band's later run (`SidebarBandRuns`) draws under its group's rows; a folded section shows none.
         let followsGroup = SidebarBandRuns.group(ofKey: id) != nil
@@ -113,6 +152,7 @@ struct SidebarListBlocks: Equatable {
         // Home to the first pin steps as pin to pin does (Lawrence 2026-11-11); a lines look keeps the gap its line needs.
         if joinsAbove {
             (edges.topPadding, edges.leadingSeparator) = look.separatesSections ? (metrics.sectionGap, !joinsHome) : (metrics.rowGap, false)
+            if underRun, let padding = edges.topPadding { edges.topPadding = max(0, padding - metrics.rowGap) }
         }
         // A later run follows its group's rows by the list's row spacing: no band padding and no line over it.
         if followsGroup {
@@ -182,7 +222,18 @@ extension SidebarListViewComponents {
         let gap = includeGap ? shownDrag?.blockTarget.flatMap { $0.section == id ? $0.index : nil } : nil
         let above = blockAbove(id)
         return blocks?.content(id, hiding: blockHidden, gap: gap, joinsAbove: above != nil,
-                               joinsHome: above == SidebarLayoutDocument.topSectionID.rawValue)
+                               joinsHome: above == SidebarLayoutDocument.topSectionID.rawValue, underRun: above.map(endsInRun) ?? false)
+    }
+
+    /// Whether section `id`'s last block row is a run's (`SidebarBandRuns`: a run after a group, a line), which the
+    /// list follows by its row spacing. A folded section draws its leading block alone, and a run whose items the
+    /// drag all lifted draws nothing.
+    func endsInRun(_ id: String) -> Bool {
+        guard let blocks, !model.collapsedLayoutSections.contains(LayoutSectionID(id)) else { return false }
+        let hidden = blockHidden
+        return (blocks.bands[id]?.laterKeys ?? []).contains { key in
+            blocks.sections[key]?.items.contains { !hidden.contains($0.id.rawValue) } == true
+        }
     }
 
     /// Whether block `id` has another block right above it in the list (no rows between them), by the
@@ -254,7 +305,7 @@ extension SidebarListViewComponents {
     /// list (400 rows, about 4 times a second in the CMUX NEXT Stable `sidebar.400.ticking` bench, whose first
     /// workspace is pinned and ticking).
     func patchBlocks(_ new: SidebarListBlocks) -> Bool {
-        guard let old = blocks, let drawn = drawnBlockHeights, old.differsOnlyInInfos(from: new), !holdsModelChange,
+        guard let old = givenBlocks, let drawn = drawnBlockHeights, old.differsOnlyInInfos(from: new), !holdsModelChange,
               drag == nil, settling == nil, landing == nil, external == nil else { return false }
         let byUser = model.followsUserIntent
         return SidebarPerfCounters.timed {
@@ -318,6 +369,7 @@ extension SidebarListViewComponents {
             let origin = convert(start, from: nil), point = convert(event.locationInWindow, from: nil)
             guard SidebarPress.movedPastThreshold(from: origin, to: point) else { return false }
             endLanding()
+            releaseLines() // lines an ended group drag left (`SidebarListView+LineBlocks`)
             hoverCards.dismiss(.click)
             // The card is the row's fill, as a workspace row's card is (`SidebarItemRowView.fillFrame`): a list row's
             // frame runs past its fill by the row inset on both sides.
