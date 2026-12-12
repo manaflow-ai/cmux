@@ -9,6 +9,14 @@ import { Dialog } from "../../../ui/Dialog";
 import { inlineCopyParent, thumbnail, type ComposerAttachment } from "../attachments";
 
 import { ImageViewerContext } from "../conversation/imageViewerContext";
+import {
+  decodeImage,
+  keepSentImage,
+  loadSentImage,
+  markDrawn,
+  rememberImageSize,
+  sentImageEntry,
+} from "../conversation/imageEntries";
 import { readLinkedImage } from "../chips/host";
 import { linkedImagePath } from "../conversation/userBubbleModel";
 import { Close, FileDoc, ImageIcon, PlayTriangle, Spinner } from "../conversation/icons";
@@ -471,13 +479,33 @@ function AttachmentChipPreview({
       ? linkedImagePath({ path: attachment.path, mimeType: attachment.mimeType })
       : undefined;
   const fresh = attachment[localImagePreview];
+  const cached = path ? sentImageEntry(`file:${path}`) : undefined;
+  const cachedPreview = cached
+    ? {
+        path: path!,
+        src: cached.src,
+        ...(cached.thumbnail && cached.size ? { thumb: { url: cached.src, ...cached.size } } : {}),
+      }
+    : undefined;
   const [linkedPreview, setLinkedPreview] = useState<{ path: string; src?: string; thumb?: Thumb }>();
   useEffect(() => {
     if (!path) return;
+    if (!fresh && sentImageEntry(`file:${path}`)) return;
     let showing = true;
+    const id = `file:${path}`;
     const preview = fresh
-      ? fresh().then((thumb) => ({ path, src: thumb?.url, thumb }))
-      : readLinkedImage(path).then((src) => ({ path, src }));
+      ? fresh().then((made) => {
+          // Prime the sent-image cache even if the composer unmounts on Enter before the worker settles.
+          if (made) {
+            keepSentImage(id, {
+              src: made.url,
+              size: { width: made.width, height: made.height },
+              thumbnail: true,
+            });
+          }
+          return { path, src: made?.url, thumb: made };
+        })
+      : loadSentImage(id, () => readLinkedImage(path)).then((entry) => ({ path, src: entry?.src }));
     void preview.then((result) => {
       if (showing) setLinkedPreview(result);
     });
@@ -485,13 +513,18 @@ function AttachmentChipPreview({
       showing = false;
     };
   }, [path, fresh]);
-  const drawn = path && linkedPreview?.path === path ? linkedPreview : undefined;
+  const drawn = path && linkedPreview?.path === path ? linkedPreview : cachedPreview;
   const pathPreview = drawn?.src;
   const displayedThumb = drawn?.thumb ?? thumb;
   const embeddedImage = attachment.kind === "image" && Boolean(attachment.data);
   const isImage = embeddedImage || Boolean(pathPreview);
   const image = isImage && !broken;
   const source = image ? (pathPreview ?? `data:${attachment.mimeType};base64,${attachment.data}`) : undefined;
+  useEffect(() => {
+    if (!embeddedImage || !source) return;
+    // Decode the full data URL off-thread while staged so the sent bubble paints synchronously on frame 1.
+    void decodeImage(source);
+  }, [embeddedImage, source]);
   // A pasted image's name is WebKit's "image.png": show what it is instead (imageLabel.ts).
   const pasted = attachment.kind === "pasted";
   const name = isImage
@@ -625,8 +658,19 @@ function AttachmentChipPreview({
         onLoad={(event) => {
           const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
           // An image that decodes to no pixels draws nothing: it failed too.
-          if (!width || !height) setBroken(true);
-          else if (!displayedThumb) setSize({ width, height });
+          if (!width || !height) {
+            setBroken(true);
+            return;
+          }
+          const natural = displayedThumb
+            ? { width: displayedThumb.width, height: displayedThumb.height }
+            : { width, height };
+          markDrawn(displayedThumb?.url ?? source, natural);
+          // Mark the sent data URL drawn too: the user already saw this image in the composer, so the
+          // sent bubble should not fade it in again from opacity 0 on transition from New Tab.
+          if (embeddedImage && source) markDrawn(source, natural);
+          if (path) rememberImageSize({ id: `file:${path}` }, natural);
+          if (!displayedThumb) setSize({ width, height });
         }}
       />
     );

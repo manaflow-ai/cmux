@@ -136,6 +136,7 @@ export function normalizePromptContentPart(value: unknown): PromptContentPart | 
     return {
       kind,
       id: raw.id,
+      ...(typeof raw.attachmentId === "string" ? { attachmentId: raw.attachmentId } : {}),
       mimeType: raw.mimeType,
       ...(typeof raw.name === "string" ? { name: raw.name } : {}),
       ...(raw.persisted === false ? { persisted: false } : {}),
