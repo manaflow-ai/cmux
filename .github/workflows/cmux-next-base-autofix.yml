@@ -1201,6 +1201,11 @@ jobs:
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
           CMUX_GHOSTTY_VT_ZIG_CPU: baseline
+          # The seed's fixed build stamps (cmux-tui-clippy-seed.yml): unset, acpmux-build-id's and
+          # cmux-build-identity's build scripts rerun and every crate stamping them is rechecked over the seed.
+          ACPMUX_BUILD_OVERRIDE: clippy-seed
+          CMUX_TUI_BUILD_COMMIT: clippy-seed
+          CMUX_TUI_BUILD_TIME: "0"
           # The same budget as base-autofix-repair.sh gives it in the autofix job.
           CMUX_AUTOFIX_CLIPPY_BUDGET_S: "900"
         run: |
