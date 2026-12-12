@@ -151,11 +151,11 @@ jobs:
       # A pull request whose React inputs (this head's and its merge parent's, web_subareas.py green_key) match a head
       # whose react-apps-check, or agent pane check, already passed has nothing new to prove: the area is
       # routed off, exactly as for a pull request touching no React input. The passing run saves the marker (react-apps-check,
-      # agent-pane-real-acpmux). Never on a push, a post-merge batch or a full-ci pull request. ci500k, Leo: "de facto,
+      # agent-pane-real-acpmux). Also on a feat-cmux-next push (not a post-merge batch call, RFD 0165): a push whose inputs and parent inputs match a passed head skips the shard, and a green push saves the marker. Never on a post-merge batch or a full-ci pull request. ci500k, Leo: "de facto,
       # im asking for 99% fewer minutes of ci time, period."
       - name: Look up a green marker for the React inputs
         id: react-green
-        if: ${{ github.event_name == 'pull_request' && steps.scope.outputs.react_key != '' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
+        if: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && steps.scope.outputs.react_key != '' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -165,7 +165,7 @@ jobs:
 
       - name: Look up a green marker for the agent pane inputs
         id: agent-green
-        if: ${{ github.event_name == 'pull_request' && steps.scope.outputs.agent_key != '' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
+        if: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && steps.scope.outputs.agent_key != '' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -1167,12 +1167,12 @@ jobs:
           exit "$status"
 
       - name: Mark these agent pane inputs green
-        if: ${{ success() && github.event_name == 'pull_request' && needs.web-subarea-scope.outputs.agent_key != '' }}
+        if: ${{ success() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && needs.web-subarea-scope.outputs.agent_key != '' }}
         continue-on-error: true
         run: mkdir -p "$RUNNER_TEMP/agent-green-marker" && date -u > "$RUNNER_TEMP/agent-green-marker/passed"
 
       - name: Save the agent pane green marker
-        if: ${{ success() && github.event_name == 'pull_request' && needs.web-subarea-scope.outputs.agent_key != '' }}
+        if: ${{ success() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && needs.web-subarea-scope.outputs.agent_key != '' }}
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -3534,11 +3534,11 @@ jobs:
           PY
 
       - name: Save the green marker for these React inputs
-        if: ${{ success() && github.event_name == 'pull_request' && needs.web-subarea-scope.outputs.react_key != '' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
+        if: ${{ success() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && needs.web-subarea-scope.outputs.react_key != '' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
         continue-on-error: true
         run: mkdir -p "$RUNNER_TEMP/react-green-marker" && date -u > "$RUNNER_TEMP/react-green-marker/passed"
       - name: Save the green marker (cache)
-        if: ${{ success() && github.event_name == 'pull_request' && needs.web-subarea-scope.outputs.react_key != '' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
+        if: ${{ success() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && needs.web-subarea-scope.outputs.react_key != '' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:

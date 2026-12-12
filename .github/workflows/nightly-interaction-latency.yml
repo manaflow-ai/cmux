@@ -273,7 +273,7 @@ jobs:
       - name: Install Playwright browsers
         if: steps.plan.outputs.count != '0'
         working-directory: webviews
-        run: bash "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
+        run: bash "$(git rev-parse --show-toplevel)/.github/scripts/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
 
       - name: Run the touched benches
         if: steps.plan.outputs.count != '0'

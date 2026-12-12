@@ -3221,6 +3221,9 @@
         "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
           "plumbing": true,
           "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
+        },
+        "Yield the signer Mac to the nightly-next build loop": {
+          "nightly_only": "waits on the live nightly-next feed and refs between two builds (logic tested by tests/test_nightly_deltas_yield.py)"
         }
       },
       "published-in": {

@@ -211,10 +211,22 @@ jobs:
     # (green in either GATE_MODE: a missing measurement is not a budget miss).
     timeout-minutes: 90
     permissions:
+      contents: read
       id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     steps:
-      # No checkout: the gateway runner takes only thin cmux-ci clients. The display worker checks out the base
-      # commit (the harness) and builds the head.
+      # Check out the fleet client bootstrap. The display worker checks out the harness and builds the head.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /.gitmodules
+            /.github/actions/fleet-client/
+            /scripts/ci/fleet_client_fetch.py
+            /scripts/ci/deadline_http.py
+          sparse-checkout-cone-mode: false
+      - uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       - name: Measure tab switches on a display Mac
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

@@ -90,6 +90,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.event_name != 'pull_request' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-ios-pagedlist-stress
