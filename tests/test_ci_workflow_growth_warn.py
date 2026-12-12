@@ -86,8 +86,10 @@ class WorkflowGrowthWarn(unittest.TestCase):
         guards = (ROOT / ".github" / "workflows" / "ci-guards.yml").read_text(encoding="utf-8")
         size = guards.index("run: python3 tests/test_ci_workflow_file_size.py")
         warn = guards.index("scripts/ci/workflow_growth_warn.py")
+        nearby = guards[size:warn + 400]
         self.assertLess(abs(warn - size), 2500)
-        self.assertIn("github.event.pull_request.number", guards[size:warn + 200])
+        self.assertIn('PR_NUMBER="$(python3', nearby)
+        self.assertIn("GITHUB_EVENT_PATH", nearby)
 
 
 if __name__ == "__main__":
