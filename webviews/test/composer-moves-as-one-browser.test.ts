@@ -205,7 +205,18 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
           if (controls) frame["composer.controls"] = controls.getBoundingClientRect().top;
           const text = box.querySelector<HTMLElement>(".ProseMirror > :first-child");
           if (text) frame["composer.text"] = text.getBoundingClientRect().top;
+          // Read for a split's account only (`dbg.`: never judged): the field's scroll and heights.
+          const field = box.querySelector<HTMLElement>(".acpmux-md-field");
+          if (field) {
+            frame["dbg.fieldScroll"] = field.scrollTop;
+            frame["dbg.fieldHeight"] = field.getBoundingClientRect().height;
+            frame["dbg.fieldScrollHeight"] = field.scrollHeight;
+          }
+          const pm = box.querySelector<HTMLElement>(".ProseMirror");
+          if (pm) frame["dbg.textHeight"] = pm.getBoundingClientRect().height;
         }
+        frame["dbg.listScroll"] = scroller.scrollTop;
+        frame["dbg.listScrollHeight"] = scroller.scrollHeight;
         const view = scroller.getBoundingClientRect();
         for (const row of scroller.querySelectorAll<HTMLElement>(".acpmux-thread > .acpmux-row, [data-row-id]")) {
           const id = row.getAttribute("data-row-id");
@@ -230,7 +241,24 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
         name,
         log.map((frame) => frame[name]),
       );
-    const verdict = judgeOneMotion(tracks as Map<string, number[]>);
+    const judged = new Map([...tracks].filter(([name]) => !name.startsWith("dbg.")));
+    const verdict = judgeOneMotion(judged as Map<string, number[]>);
+    // Each split's account: its track and the field's and list's numbers around the frame it split at.
+    const round = (value: number | undefined) => (value === undefined ? null : Math.round(value * 100) / 100);
+    for (const split of verdict.splits.slice(0, 3)) {
+      const from = Math.max(0, split.frame - 12);
+      const around: Record<string, (number | null)[]> = {};
+      for (const name of [
+        split.label,
+        "composer.top",
+        "composer.text",
+        ...[...names].filter((n) => n.startsWith("dbg.")),
+      ])
+        around[name] = (tracks.get(name) ?? []).slice(from, split.frame + 10).map(round);
+      console.log(
+        `MOVES_AS_ONE_SPLIT ${JSON.stringify({ label, split: split.label, frame: split.frame, from, around })}`,
+      );
+    }
     const moved = [...tracks].filter(([name, track]) => {
       const seen = track.filter((value): value is number => value !== undefined);
       return name.startsWith("row:") && seen.length > 1 && Math.max(...seen) - Math.min(...seen) > 0.5;
