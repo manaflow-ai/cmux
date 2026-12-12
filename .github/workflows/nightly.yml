@@ -2017,7 +2017,7 @@ jobs:
         if: steps.mobile-host-key.outputs.key != ''
         continue-on-error: true
         uses: *a-cache-restore
-        with:
+        with: &mobile-host-cache-inputs
           path: .nightly-mobile-host
           key: nightly-mobile-host-v1-${{ steps.mobile-host-key.outputs.key }}
 
@@ -2245,9 +2245,7 @@ jobs:
         if: steps.mobile-host-key.outputs.key != '' && steps.mobile-host-cache.outputs.cache-hit != 'true' && hashFiles('.nightly-mobile-host/manifest.json') != '' && github.event_name == 'push' && (github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')) && !env.LEFT_SLOT
         continue-on-error: true
         uses: *a-cache-save
-        with:
-          path: .nightly-mobile-host
-          key: nightly-mobile-host-v1-${{ steps.mobile-host-key.outputs.key }}
+        with: *mobile-host-cache-inputs
 
       # Why: docs/ci/nightly-workflow-notes.md#note-10
       - &x37
@@ -4134,16 +4132,17 @@ jobs:
       - name: Download signed app (parallel ranges)
         id: fetch-signed-app
         continue-on-error: true
-        timeout-minutes: ${{ needs.decide.outputs.track == 'rc' && 18 || 5 }}
+        timeout-minutes: &ranged-download-timeout ${{ needs.decide.outputs.track == 'rc' && 18 || 5 }}
         uses: *a-github-script
         env:
-          ARTIFACT: cmux-${{ needs.decide.outputs.channel }}-signed-app-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
+          ARTIFACT: *signed-app-artifact
           FETCH_DEST: signed-app-handoff
-          # A slow RC transfer can exhaust the size-based default after some ranges have completed.
+          # RC keeps three minutes for digest verification and extraction.
           FETCH_BUDGET: &rc-ranged-download-budget ${{ needs.decide.outputs.track == 'rc' && '900' || '' }}
-        with:
+        with: &ranged-download-script
           script: |
-            const args = ['-I', 'scripts/ci/fetch_run_artifact.py', '--name', process.env.ARTIFACT, '--dest', process.env.FETCH_DEST]
+            const script = (process.env.FETCH_TOOLING || '') + 'scripts/ci/fetch_run_artifact.py'
+            const args = ['-I', script, '--name', process.env.ARTIFACT, '--dest', process.env.FETCH_DEST]
             if (process.env.FETCH_BUDGET) args.push('--budget', process.env.FETCH_BUDGET)
             const run = require('child_process').spawnSync('python3', args, {stdio: 'inherit'})
             if (run.status !== 0) core.setFailed(`fetch_run_artifact.py exited ${run.status ?? run.signal}`)
@@ -4268,19 +4267,14 @@ jobs:
         id: fetch-final-dmg
         if: &shared-if-12 needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true'
         continue-on-error: true
-        # Allow time for digest verification and extraction after the ranged download.
-        timeout-minutes: ${{ needs.decide.outputs.track == 'rc' && 18 || 5 }}
+        timeout-minutes: *ranged-download-timeout
         uses: *a-github-script
         env:
           ARTIFACT: *variant-artifact
           FETCH_DEST: final-dmg
           FETCH_BUDGET: *rc-ranged-download-budget
-        with:
-          script: |
-            const args = ['-I', '.publish-tooling/scripts/ci/fetch_run_artifact.py', '--name', process.env.ARTIFACT, '--dest', process.env.FETCH_DEST]
-            if (process.env.FETCH_BUDGET) args.push('--budget', process.env.FETCH_BUDGET)
-            const run = require('child_process').spawnSync('python3', args, {stdio: 'inherit'})
-            if (run.status !== 0) core.setFailed(`fetch_run_artifact.py exited ${run.status ?? run.signal}`)
+          FETCH_TOOLING: .publish-tooling/
+        with: *ranged-download-script
       - name: Download final DMG
         if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && steps.fetch-final-dmg.outcome != 'success'
         uses: *a-download
