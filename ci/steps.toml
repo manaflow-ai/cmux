@@ -1183,6 +1183,17 @@ inputs = [
 ]
 run = "python3 -I scripts/cmux-next/tests/test_flicker_check.py"
 
+[step.proof-video-frame-timing]
+job = "mac"
+timeout = 900
+title = "Proof video frame timing"
+about = "media/crop-video.swift (every hot-verify look video goes through it) keeps the recording's burst of frames around each input instead of 1 fps (cmux#81235's two-frame jump never showed); AVFoundation, so macOS"
+inputs = [
+  "scripts/cmux-next/media/crop-video.swift",
+  "scripts/cmux-next/tests/test_crop_video_frame_timing.py",
+]
+run = "python3 -I scripts/cmux-next/tests/test_crop_video_frame_timing.py"
+
 [step.cloud-vm-image-lock]
 job = "linux"
 tier = "push"
