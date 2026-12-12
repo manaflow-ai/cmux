@@ -4348,9 +4348,15 @@
       "title" : "Developer Tools for cmux Pages",
       "type" : "boolean"
     },
+    "developerTools.pointAtElement" : {
+      "default" : false,
+      "description" : "Adds Point at Element… to right-click menus.",
+      "title" : "Point at Element in Menus",
+      "type" : "boolean"
+    },
     "deviceHub.url" : {
       "default" : "",
-      "description" : "The device hub for Mac Screen sharing. Empty uses the built-in one.",
+      "description" : "The server Screen Sharing and Your Devices connect through, such as a local or staging hub. Empty uses cmux's built-in hub; an address that is not a valid URL turns sharing off. DEV builds only.",
       "title" : "Device Hub Address",
       "type" : "string"
     },
@@ -5415,7 +5421,7 @@
       "type" : "boolean"
     },
     "home.feedInChief" : {
-      "default" : true,
+      "default" : false,
       "description" : "Feed notices show among the Chief's messages. The Chief does not read them.",
       "title" : "Show the Feed in Chief",
       "type" : "boolean"
@@ -5487,12 +5493,6 @@
       "default" : false,
       "description" : "Lists Slack and Google in Connections before they can be connected.",
       "title" : "Upcoming Connections",
-      "type" : "boolean"
-    },
-    "labs.hostsSidebar" : {
-      "default" : false,
-      "description" : "Shows your machines in the sidebar with Add Host and per-host terminal actions.",
-      "title" : "Hosts Sidebar",
       "type" : "boolean"
     },
     "labs.liveCode" : {
@@ -5801,7 +5801,7 @@
     },
     "macScreen.debug.relayOnly" : {
       "default" : false,
-      "description" : "Mac Screen tabs connect only through the relay, to test it.",
+      "description" : "Screen Sharing skips direct paths and sends every stream through the TURN relay, to check the relay works. Open tabs switch at once. DEV builds only.",
       "title" : "Relay Only",
       "type" : "boolean"
     },
@@ -7215,7 +7215,7 @@
     },
     "sidebar.profileMenu.style" : {
       "default" : "app",
-      "description" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Usage, Help and Sign Out.",
+      "description" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Help and Sign Out.",
       "enum" : [
         "app",
         "account"

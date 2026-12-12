@@ -50,7 +50,17 @@ struct MenuIconColumnTests {
             .action("browser.profile.choose"), .choices("browserTheme"), .action("browser.media.show"),
         ]
         let show = buttons.showInToolbarItem(enabled: true) { _ in }
-        let more = registry.makeBrowserMoreMenu(tabKey: "t1", buttons: entries, chromium: chromium, toolsFooter: [show]) { buttons.zoomRow($0) }
+        let recent = NSMenuItem(title: "Gmail", action: nil, keyEquivalent: "t")
+        recent.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+        let bookmark = NSMenuItem(title: "g0", action: nil, keyEquivalent: "")
+        bookmark.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+        let more = registry.makeBrowserMoreMenu(
+            tabKey: "t1",
+            buttons: entries,
+            chromium: chromium,
+            toolsFooter: [show],
+            extras: BrowserMoreMenuExtras(historyRecentItems: [recent], bookmarkBarItems: [bookmark])
+        ) { buttons.zoomRow($0) }
         #expect(show.menu != nil, "Show in Toolbar is in More Tools")
         #expect(show.image != nil, "Show in Toolbar keeps its pin icon")
         #expect(more.items.filter { !$0.isSeparatorItem && $0.view == nil }.allSatisfy { $0.image != nil })

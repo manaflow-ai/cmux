@@ -9,10 +9,10 @@ public import CmuxNextDesign
 /// blue unread dot. Every mode here keeps the unread cue visible on the row itself, matching the
 /// group header and Shift-Command-U.
 public nonisolated enum SidebarBusyUnreadMark: String, Sendable, CaseIterable, Hashable, TunableChoice {
-    /// Default: rotating spinner with a centered blue unread dot inside the ring.
-    case dotInSpinner
-    /// Blue unread dot overrides the spinner until the unread output is read.
+    /// Default: blue unread dot replaces the spinner until the unread output is read.
     case blueDot
+    /// Rotating spinner with a centered blue unread dot inside the ring.
+    case dotInSpinner
     /// Rotating spinner drawn in the unread blue color.
     case blueSpinner
     /// Rotating spinner beside the blue unread dot (dot centered on the trailing column).
@@ -20,8 +20,8 @@ public nonisolated enum SidebarBusyUnreadMark: String, Sendable, CaseIterable, H
 
     public var tunableTitle: String {
         switch self {
+        case .blueDot: "Blue dot replaces spinner"
         case .dotInSpinner: "Blue dot inside spinner"
-        case .blueDot: "Blue dot overrides spinner"
         case .blueSpinner: "Blue spinner"
         case .sideBySide: "Spinner beside blue dot"
         }
@@ -30,7 +30,7 @@ public nonisolated enum SidebarBusyUnreadMark: String, Sendable, CaseIterable, H
     public static let tunable = Tunable<SidebarBusyUnreadMark>.choice(
         "sidebar.busyUnreadMark", .sidebar, "Working and unread mark",
         help: "How a sidebar row or collapsed group shows both active work and unread output at the same time.",
-        default: .dotInSpinner, code: "SidebarBusyUnreadMark.tunable")
+        default: .blueDot, code: "SidebarBusyUnreadMark.tunable")
 
     /// Resolved badge drawing for a row that is simultaneously spinning (`spinner`) and unread.
     /// When `allowPair` is false (e.g., a single-glyph leading slot), `.sideBySide` falls back to `.dotInSpinner`.

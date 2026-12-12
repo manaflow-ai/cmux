@@ -9,5 +9,5 @@
     {"title": "Annotate Page on", "rpc": {"method": "action.run", "params": {"action": "toggleBrowserDesignMode", "focus": true}}, "wait": 2.5, "clip": true},
     {"title": "End", "wait": 0.3}
   ],
-  "crop": [0, 0, 1, 0.8]
+  "crop": [0, 0, 1, 0.72]
 }

@@ -102,7 +102,7 @@ def write_run(
 
 
 def judge(out: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, str(SCRIPT), "judge", str(out)], capture_output=True, text=True, check=False)
+    return subprocess.run([sys.executable, str(SCRIPT), "judge", str(out)], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
 
 
 def verdicts(out: Path) -> dict:

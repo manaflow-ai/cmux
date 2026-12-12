@@ -18,6 +18,9 @@ if [ -n "$APP_PATH" ]; then
     echo "FAIL: supplied app path does not exist at $APP_PATH" >&2
     exit 1
   fi
+elif [ "$(uname -s)" != "Darwin" ] || ! command -v xcodebuild >/dev/null 2>&1; then
+  echo "SKIP: bundled Ghostty helper regression requires macOS/xcodebuild when CMUX_APP_PATH is unset"
+  exit 0
 else
   case "$CONFIGURATION" in
     Debug)
@@ -76,6 +79,14 @@ for relative_path in "${GHOSTTY_SHELL_INTEGRATION_FILES[@]}"; do
     exit 1
   fi
 done
+
+if [ -n "$APP_PATH" ]; then
+  helper_archs="$(lipo -archs "$HELPER_PATH" 2>/dev/null || true)"
+  if [[ -n "$helper_archs" && " $helper_archs " != *" $(uname -m) "* ]] && ! arch -x86_64 /usr/bin/true >/dev/null 2>&1; then
+    echo "SKIP: bundled Ghostty helper is $helper_archs on $(uname -m) without Rosetta (bundle layout verified; matching/universal variant runs interactive check)"
+    exit 0
+  fi
+fi
 
 CONFIG_PATH="$TMP_DIR/config.ghostty"
 SEARCH_CONFIG_PATH="$TMP_DIR/search-config.ghostty"

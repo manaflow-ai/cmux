@@ -81,6 +81,18 @@ public final class BrowserToolbarButtonsView: NSStackView {
         }
     }
 
+    /// True when the hosting `BrowserChromeView` renders zoom as the Helium-style `140%` pill inside
+    /// `AddressBarView`, suppressing the duplicate outer magnifier toolbar button.
+    public var hidesZoomButton = false {
+        didSet {
+            guard hidesZoomButton != oldValue else { return }
+            relayoutChrome()
+        }
+    }
+
+    /// The omnibar zoom pill view to anchor the Zoom popover under when `hidesZoomButton` is true.
+    weak var zoomPopoverAnchor: NSView?
+
     /// The buttons not in the toolbar now, unpinned or collapsed (the More
     /// menu offers their actions).
     public var menuButtons: [BrowserToolbarButton] {
@@ -240,8 +252,16 @@ public final class BrowserToolbarButtonsView: NSStackView {
     public func setPopupOpen(_ open: Bool, anchor: NSView) { (anchor as? ChromeIconButton)?.isMenuOpen = open }
 
     func anchor(for button: BrowserToolbarButton) -> NSView? {
+        if button == .zoom, hidesZoomButton, let pill = zoomPopoverAnchor, !pill.isHiddenOrHasHiddenAncestor, pill.window != nil {
+            return pill
+        }
         let shown = [button, .overflow].compactMap { buttons[$0] }.first { !$0.isHiddenOrHasHiddenAncestor && $0.window != nil }
         return shown ?? superview
+    }
+
+    private func isButtonShown(_ button: BrowserToolbarButton, at level: Int, _ facts: BrowserToolbarFacts) -> Bool {
+        if button == .zoom, hidesZoomButton { return false }
+        return button.isShown(at: level, facts, pinned: pinned)
     }
 
     /// Hides the buttons of collapse `level` and below (BrowserChromeView).
@@ -253,7 +273,7 @@ public final class BrowserToolbarButtonsView: NSStackView {
 
     private func applyVisibility() {
         for button in BrowserToolbarButton.allCases {
-            let shown = button.isShown(at: collapse, facts, pinned: pinned)
+            let shown = isButtonShown(button, at: collapse, facts)
             if shown { makeButton(button).isHidden = false } else { buttons[button]?.isHidden = true }
         }
     }
@@ -261,7 +281,7 @@ public final class BrowserToolbarButtonsView: NSStackView {
     /// Width of the buttons shown at collapse `level`, `button` square and `spacing` apart (the chrome's toolbar
     /// metrics, on the window's pixels).
     func width(collapse level: Int, button: CGFloat, spacing: CGFloat) -> CGFloat {
-        let count = BrowserToolbarButton.allCases.filter { $0.isShown(at: level, facts, pinned: pinned) }.count
+        let count = BrowserToolbarButton.allCases.filter { isButtonShown($0, at: level, facts) }.count
         return CGFloat(count) * button + CGFloat(max(0, count - 1)) * spacing
     }
 
@@ -281,7 +301,7 @@ public final class BrowserToolbarButtonsView: NSStackView {
         onFacts?(facts)
         // Which buttons take room at all, whatever the collapse level:
         // leaving 100 % at level 2 may let level 0 fit again.
-        let shown = { [pinned] (facts: BrowserToolbarFacts) in BrowserToolbarButton.allCases.filter { $0.isShown(at: 0, facts, pinned: pinned) } }
+        let shown = { (facts: BrowserToolbarFacts) in BrowserToolbarButton.allCases.filter { self.isButtonShown($0, at: 0, facts) } }
         let relayout = shown(facts) != shown(self.facts)
         let zoomed = facts.zoom != self.facts.zoom
         self.facts = facts
@@ -340,17 +360,20 @@ public final class BrowserToolbarButtonsView: NSStackView {
     /// button (`pinned`); choosing one calls `toggle`. Rows are disabled
     /// when `enabled` is false (a managed list).
     public func showInToolbarItem(enabled: Bool, toggle: @escaping (BrowserToolbarButton) -> Void) -> NSMenuItem {
-        Self.showInToolbarItem(pinned: pinned.map(\.rawValue), enabled: enabled, toggle: toggle)
+        Self.showInToolbarItem(pinned: pinned.map(\.rawValue), enabled: enabled,
+                               omitting: hidesZoomButton ? [.zoom] : [], toggle: toggle)
     }
 
     /// Static variant for toolbars without a `BrowserToolbarButtonsView` instance (e.g. New Tab omnibar).
-    public static func showInToolbarItem(pinned: [String], enabled: Bool, toggle: @escaping (BrowserToolbarButton) -> Void) -> NSMenuItem {
+    public static func showInToolbarItem(pinned: [String], enabled: Bool,
+                                         omitting: Set<BrowserToolbarButton> = [],
+                                         toggle: @escaping (BrowserToolbarButton) -> Void) -> NSMenuItem {
         let item = NSMenuItem(title: BrowserToolbarButton.showInToolbarTitle, action: nil, keyEquivalent: "")
         // Every other More row has its icon; without one this row starts its text an empty icon slot in (Leo 2026-11-22).
         item.image = NSImage.menuSymbol("pin")
         let submenu = NSMenu(title: BrowserToolbarButton.showInToolbarTitle)
         submenu.autoenablesItems = false
-        for button in BrowserToolbarButton.pinnable {
+        for button in BrowserToolbarButton.pinnable where !omitting.contains(button) {
             let trampoline = MenuTrampoline()
             trampoline.action = { toggle(button) }
             let row = NSMenuItem(title: button.pinTitle, action: #selector(MenuTrampoline.fire), keyEquivalent: "")

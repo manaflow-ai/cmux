@@ -233,6 +233,13 @@ struct RowSpec: Hashable {
         if case let .threadPreview(pv) = kind { return pv.box.height / 2 + 2 }
         return height / 2
     }
+    /// cmux: the height in this row a bottom-left (`└`) or vertical-loop connector drops from
+    /// (row coordinates): clears the bubble or quote tail cleanly (macOS Messages, 2026-12-08 references:
+    /// 8.0 pt under a bubble body, 6.8 pt under a scaled quote box).
+    var connectorBottomAnchorY: CGFloat {
+        if case let .threadPreview(pv) = kind { return pv.box.height + 6.8 }
+        return height + 8.0
+    }
 
     /// Cheap hash: the key plus geometry. Equality still compares everything,
     /// so specs that differ only in content collide and are told apart by ==.
@@ -331,6 +338,9 @@ struct ThreadPreview: Hashable {
     /// cmux: how far under the row's content bottom the group quote's line runs down the avatar column (to the top of the
     /// reply's bubble, another person's); 0 draws no line (my reply, or not a group).
     var cmuxLineBelow: CGFloat = 0
+    /// cmux: true when the reply directly below this 1:1 incoming quote is outgoing (the reply cell draws the
+    /// bottom-left elbow connector from under this quote instead of the static vertical stub).
+    var cmuxSkipStub = false
     /// cmux: the quote's left edge (row coordinates) on the incoming side.
     var cmuxLeft: CGFloat { Fixture.leftEdge + (cmuxGroup ? SenderAvatar.bubbleInset : 0) }
     /// cmux: the quoted person's avatar in a group (Messages: 18 pt, half opacity, its bottom 4.25 pt under the quote's,
@@ -589,6 +599,16 @@ struct PartRow: Hashable {
     var text: TextLayout?
     /// Key of the root row when this row draws a thread connector.
     var connectorRoot: String?
+    /// cmux: which Apple Messages thread connector shape this row draws (`.topLeft` arc down to an
+    /// incoming reply, `.topLeftLoop` arc with loop-de-loop when an incoming reply continues an
+    /// outgoing-root thread past an outgoing reply, `.verticalLoop` straight vertical stem with
+    /// loop-de-loop from an incoming root/quote past an outgoing reply to an incoming reply,
+    /// `.bottomLeft` L-curve from under an incoming root/quote to an outgoing reply).
+    enum ConnectorStyle: Hashable { case topLeft, topLeftLoop, verticalLoop, bottomLeft }
+    var connectorStyle: ConnectorStyle = .topLeft
+    /// cmux: row key of the intervening outgoing reply that a loop connector wraps beside
+    /// (so the loop centers vertically on that bubble whether or not a receipt sits below it).
+    var connectorLoopKey: String? = nil
     /// Markdown text (MarkdownLayout.swift): drawn and hit-tested from this; `text` is then a
     /// one-line proxy of the display string.
     var markdown: MarkdownLayout? = nil
@@ -1145,6 +1165,26 @@ enum RowBuilder {
             if let r = x.replyTo { return r.messageId }
             return liveRoots.contains(x.id) ? x.id : nil
         }
+        /// cmux: true when an outgoing reply at `idx` in thread `r` is followed (across zero or more
+        /// contiguous outgoing replies in the same thread, without a separator/retracted/aside/empty) by an
+        /// incoming reply in the same thread that will draw `.verticalLoop` straight past it.
+        func bridgedByVerticalLoop(from idx: Int, root r: PartRef) -> Bool {
+            var prevMsg = messages[checked: idx]
+            guard let start = prevMsg, !start.parts.isEmpty else { return false }
+            var scan = idx + 1
+            while scan < messages.count {
+                guard let cand = messages[checked: scan] else { break }
+                if cand.deletedAt != nil { scan += 1; continue }
+                guard let pm = prevMsg,
+                      cand.date.timeIntervalSince(pm.date) <= separatorGap,
+                      cand.cmuxAside != true, cand.retractedAt == nil, !cand.parts.isEmpty,
+                      cand.replyTo == r else { return false }
+                if cand.senderId != me { return true }
+                prevMsg = cand
+                scan += 1
+            }
+            return false
+        }
         // The message above the range: the nearest one that is not deleted.
         var prevIndex = messages.prefix(max(0, span.lowerBound)).lastIndex { $0.deletedAt == nil } ?? -1
         var prev: Message? = messages.prefix(max(0, span.lowerBound)).last { $0.deletedAt == nil } // no index math
@@ -1154,6 +1194,9 @@ enum RowBuilder {
             let outgoing = m.senderId == me
             var gap: CGFloat
             var connector: String?
+            var connectorStyle: PartRow.ConnectorStyle = .topLeft
+            var connectorLoopKey: String? = nil
+            var hadSeparator = false
             // cmux: the index of this message's group quote row (its line is set once the reply's rows are placed).
             var groupQuote: Int?
             if prev.map({ m.date.timeIntervalSince($0.date) > separatorGap }) ?? true { // no force unwrap
@@ -1165,27 +1208,37 @@ enum RowBuilder {
                 rows.append(RowSpec(key: "sep:\(m.id)", kind: .separator(bold: Format.day(m.date, now: now), rest: Format.time(m.date)),
                                     gap: prev == nil ? 12 : 0, height: underReply ? 35.5 : 31.5))
                 gap = 0
+                hadSeparator = true
             } else if let r = m.replyTo, let p = prev, p.id == r.messageId {
                 // Measured: 2.5 pt right under the root bubble, 3.5 pt under a
                 // label row, 4 pt under a receipt.
                 let lastKind = rows.last?.kind ?? previousRow
+                let directBottomLeft = !threadMode && outgoing && p.senderId != me && !group
+                    && m.cmuxAside != true && m.retractedAt == nil && p.retractedAt == nil && !p.parts.isEmpty
+                    && !bridgedByVerticalLoop(from: idx, root: r)
                 switch lastKind {
                 // In a thread or reply view the root is its own group (tail) and the first
                 // reply sits 8 pt under it (macOS 27, thread-open-esc reference).
-                case .part: gap = threadMode ? 8 : 2.5
+                // For an outgoing reply directly under a 1:1 incoming root with no "N Replies"
+                // row between them, give the bottom-left elbow (`└`) room to draw cleanly.
+                case .part: gap = threadMode ? 8 : (directBottomLeft ? 22 : 2.5)
                 case .receipt: gap = 4
                 default: gap = 3.5
                 }
                 // My reply right under my own root draws no connector: Messages draws thread lines on the
-                // incoming side only (outgoing-thread-reply-take4: my reply under the preview of my root
-                // has no stub, and Instinct's replies take the line on the left). The mirrored arc ran
-                // from the root's centre through my root's text (hq-6d, cmux Home, 2026-10-11).
-                // cmux (user 2026-11-05, msg 23140: "stray arcs" over the Chief's replies): the line runs in the leading
-                // column, so it joins only a reply and a root that are both there. A reply on one side of a root on the
-                // other drew an arc in the leading column that pointed at nothing in any pane wider than about 200 pt
-                // (my bubbles end 20 pt from the right edge, the arc's arm 63 pt from the left). The Chief's agent asides
-                // (its pills) hang under its words, not as a reply of their own: no arc either.
-                if !threadMode, !outgoing, p.senderId != me, m.cmuxAside != true { connector = "part:\(r.messageId):\(r.partIndex)" }
+                // incoming side only. Incoming replies under either side draw the top-left elbow; an outgoing
+                // reply under an incoming 1:1 root draws the bottom-left elbow unless a following incoming
+                // reply in the same thread bridges past it with `.verticalLoop` (macOS Messages, 2026-12-08).
+                // The Chief's agent asides (its pills) hang under its words, not as a reply of their own.
+                if !threadMode, m.cmuxAside != true, m.retractedAt == nil, p.retractedAt == nil, !p.parts.isEmpty {
+                    if !outgoing {
+                        connector = "part:\(r.messageId):\(r.partIndex)"
+                        connectorStyle = .topLeft
+                    } else if directBottomLeft {
+                        connector = "part:\(p.id):\(p.parts.count - 1)"
+                        connectorStyle = .bottomLeft
+                    }
+                }
             } else if case .replies = rows.last?.kind ?? previousRow {
                 // Under a root's "N Replies" label the next bubble sits 8 pt under the label's text (3 pt under
                 // our 22 pt label row), with or without a sender change, also when the thread ends there; another
@@ -1219,14 +1272,8 @@ enum RowBuilder {
             // (macOS 27, lossless send-typed and send-typed-media references; it was 16 + 32).
             if case .receipt = rows.last?.kind ?? previousRow, gap > 4 { gap = 4 }
             // A reply whose root is not directly above (and that does not
-            // continue the same thread) gets a preview of the root.
-            // cmux (user 2026-11-05, msg 23140: quotes of my messages repeated beside the Chief's replies): no quote when
-            // its root is one of the few messages right above (asides not counted), where it is in view with the reply.
-            let rootNearby = m.replyTo.map { r in
-                messages.prefix(idx).reversed().lazy.filter { $0.deletedAt == nil && $0.cmuxAside != true }
-                    .prefix(ThreadQuoteNearby.messages).contains { $0.id == r.messageId }
-            } ?? false
-            if let r = m.replyTo, !threadMode, connector == nil, !rootNearby, m.cmuxAside != true, let p = prev, p.id != r.messageId, p.replyTo != r {
+            // continue the same thread) gets a preview of the root, as in iMessage.
+            if let r = m.replyTo, !threadMode, connector == nil, m.cmuxAside != true, m.retractedAt == nil, let p = prev, p.id != r.messageId, p.replyTo != r {
                 let root = rootMessage(r.messageId)
                 // cmux: an agent's Markdown quotes as its words, not its syntax (HomeQuotePreview, Lawrence 2026-11-20).
                 let part = HomeQuotePreview.part(root.flatMap { r.partIndex < $0.parts.count ? $0.parts[r.partIndex] : nil },
@@ -1237,6 +1284,11 @@ enum RowBuilder {
                     pv.cmuxGroup = true
                     pv.cmuxSender = SenderAvatar(root.flatMap { root in s.conversation.participants.first { $0.id == root.senderId } }?.avatar)
                 }
+                // cmux (2026-12-08, macOS Messages reply parity): an outgoing reply under a 1:1 incoming quote draws
+                // the bottom-left elbow (`└`) from under the quote instead of the static stub.
+                if !pv.outgoing, outgoing, !pv.cmuxGroup {
+                    pv.cmuxSkipStub = true
+                }
                 // Under a root's "N Replies" label the preview sits 32 pt under the label's text, 5 pt less
                 // under our label row (AX walk 2026-10-14: 32.0 in 11 of 11 label-to-preview pairs, cx-3cb row-gap).
                 var pvGap = ThreadPreview.gap
@@ -1244,8 +1296,79 @@ enum RowBuilder {
                 groupQuote = pv.cmuxGroup ? rows.count : nil
                 rows.append(RowSpec(key: "preview:\(m.id)", kind: .threadPreview(pv), gap: pvGap, height: pv.height(scale: scale)))
                 gap = ThreadPreview.replyGap
-                // cmux (user 2026-11-05, msg 23140): no arc from my quote at the right edge to the Chief's reply on the
-                // left (it hung over nothing in a wide pane); the quote right above the reply says what it answers.
+                if pv.outgoing, !outgoing {
+                    // Incoming reply under my outgoing quote: top-left elbow from the quote's anchor.
+                    connector = "preview:\(m.id)"
+                    connectorStyle = .topLeft
+                } else if !pv.outgoing, outgoing, !pv.cmuxGroup, !bridgedByVerticalLoop(from: idx, root: r) {
+                    // Outgoing reply under an incoming 1:1 quote: bottom-left elbow from under the quote
+                    // (suppressed when a following incoming reply in this thread draws `.verticalLoop` past it).
+                    connector = "preview:\(m.id)"
+                    connectorStyle = .bottomLeft
+                }
+            } else if let r = m.replyTo, !threadMode, !hadSeparator, connector == nil, m.cmuxAside != true, m.retractedAt == nil,
+                      let p = prev, p.replyTo == r, p.retractedAt == nil, !p.parts.isEmpty {
+                // cmux (2026-12-08, macOS Messages reply parity): continuing a thread across sides.
+                if !outgoing, p.senderId == me {
+                    // Walk back across contiguous outgoing replies in this same thread (never crossing a
+                    // separator, an aside, a retracted row, or an incoming bubble) to find the opening anchor.
+                    var firstIdx = prevIndex
+                    var scan = prevIndex - 1
+                    while scan >= 0 {
+                        guard let cand = messages[checked: scan] else { break }
+                        if cand.deletedAt != nil { scan -= 1; continue }
+                        guard let nextMsg = messages[checked: firstIdx],
+                              nextMsg.date.timeIntervalSince(cand.date) <= separatorGap,
+                              cand.cmuxAside != true, cand.retractedAt == nil,
+                              cand.senderId == me, cand.replyTo == r else { break }
+                        firstIdx = scan
+                        scan -= 1
+                    }
+                    let first = messages[checked: firstIdx]
+                    let beforeFirst = messages.prefix(max(0, firstIdx)).last { $0.deletedAt == nil }
+                    let rootIsOutgoing = rootMessage(r.messageId)?.senderId == me
+                    let loopTarget = "part:\(p.id):\(p.parts.count - 1)"
+                    if let first, let beforeFirst, beforeFirst.id == r.messageId, beforeFirst.senderId == me,
+                       beforeFirst.retractedAt == nil, !beforeFirst.parts.isEmpty,
+                       first.date.timeIntervalSince(beforeFirst.date) <= separatorGap {
+                        connector = "part:\(r.messageId):\(r.partIndex)"
+                        connectorStyle = .topLeftLoop
+                        connectorLoopKey = loopTarget
+                    } else if let first, let beforeFirst, beforeFirst.id != r.messageId, beforeFirst.replyTo != r,
+                              first.cmuxAside != true, first.retractedAt == nil, rootIsOutgoing {
+                        connector = "preview:\(first.id)"
+                        connectorStyle = .topLeftLoop
+                        connectorLoopKey = loopTarget
+                    } else if !group, let first, let beforeFirst, beforeFirst.id == r.messageId, beforeFirst.senderId != me,
+                              beforeFirst.retractedAt == nil, !beforeFirst.parts.isEmpty,
+                              first.date.timeIntervalSince(beforeFirst.date) <= separatorGap {
+                        // Incoming root -> outgoing reply(s) -> incoming reply: straight vertical stem + loop
+                        // anchored below the incoming root's last part (never slashing through multi-part roots).
+                        connector = "part:\(beforeFirst.id):\(beforeFirst.parts.count - 1)"
+                        connectorStyle = .verticalLoop
+                        connectorLoopKey = loopTarget
+                    } else if !group, let first, let beforeFirst, beforeFirst.id != r.messageId, beforeFirst.replyTo != r,
+                              first.cmuxAside != true, first.retractedAt == nil, !rootIsOutgoing {
+                        // Incoming 1:1 quote -> outgoing reply(s) -> incoming reply: straight vertical stem + loop.
+                        connector = "preview:\(first.id)"
+                        connectorStyle = .verticalLoop
+                        connectorLoopKey = loopTarget
+                    } else if !group, let first, let beforeFirst, beforeFirst.replyTo == r, beforeFirst.senderId != me,
+                              beforeFirst.cmuxAside != true, beforeFirst.retractedAt == nil, !beforeFirst.parts.isEmpty,
+                              first.date.timeIntervalSince(beforeFirst.date) <= separatorGap {
+                        // Earlier incoming reply in the same thread -> outgoing reply(s) -> incoming reply.
+                        connector = "part:\(beforeFirst.id):\(beforeFirst.parts.count - 1)"
+                        connectorStyle = .verticalLoop
+                        connectorLoopKey = loopTarget
+                    } else {
+                        // Fallback when in a group or before the loaded window: clean top-left arc from above.
+                        connector = loopTarget
+                        connectorStyle = .topLeft
+                    }
+                } else if outgoing, p.senderId != me, !group, (p.cmuxAside == true || !bridgedByVerticalLoop(from: idx, root: r)) {
+                    connector = "part:\(p.id):\(p.parts.count - 1)"
+                    connectorStyle = .bottomLeft
+                }
             }
 
             if m.retractedAt != nil {
@@ -1304,7 +1427,10 @@ enum RowBuilder {
                     let row = PartRow(ref: PartRef(messageId: m.id, partIndex: pi), part: part, outgoing: CustomRows.outgoing(part, sender: outgoing),
                                       tail: lastOfGroup && pi == m.parts.count - 1, reactions: reactions,
                                       myReaction: reactions.firstIndex { $0.senderId == me }, failed: failed,
-                                      size: size, text: tl, connectorRoot: pi == 0 ? connector : nil, markdown: measured.markdown,
+                                      size: size, text: tl, connectorRoot: pi == 0 ? connector : nil,
+                                      connectorStyle: connectorStyle,
+                                      connectorLoopKey: pi == 0 ? connectorLoopKey : nil,
+                                      markdown: measured.markdown,
                                       markdownFormat: m.isMarkdown,
                                       cmuxAvatar: inGroup && lastOfGroup && !aside && pi == m.parts.count - 1
                                           ? SenderAvatar(sender?.avatar) : nil,
@@ -1337,9 +1463,17 @@ enum RowBuilder {
                 // cmux: one reply further down says "1 Reply" too (Messages, 2026-10-29 group reference); a reply right under
                 // its root shows the thread with its line instead.
                 if !threadMode, let n = replyCount[m.id], n >= 2 || (n == 1 && next?.replyTo?.messageId != m.id), m.replyTo == nil {
+                    // cmux (2026-12-08, macOS Messages reference): when a 1:1 incoming root has a thread
+                    // connector dropping directly below it at x = 34.25 pt, shift "N Replies" right by 19 pt
+                    // (to x = 51 pt, Messages: 51.5 pt) so it never collides with the vertical stem.
+                    let stemClearsLabel = !outgoing && !inGroup && m.cmuxAside != true && m.retractedAt == nil && !m.parts.isEmpty
+                        && next.map { nx in
+                            nx.replyTo?.messageId == m.id && nx.cmuxAside != true && nx.retractedAt == nil && !nx.parts.isEmpty
+                                && nx.date.timeIntervalSince(m.date) <= separatorGap
+                        } == true
                     rows.append(RowSpec(key: "replies:\(m.id)", kind: .replies(count: n, root: PartRef(messageId: m.id, partIndex: 0),
                                                                                outgoing: outgoing), gap: 0, height: 22,
-                                        cmuxIndent: inGroup ? SenderAvatar.bubbleInset : 0))
+                                        cmuxIndent: inGroup ? SenderAvatar.bubbleInset : (stemClearsLabel ? 19 : 0)))
                 }
                 // ThreadMode.tree thread view: "N Replies" under a reply that has replies opens its
                 // branch (drill-in). `threadCounts` is nil in `.messages` mode and in the transcript.
@@ -1412,6 +1546,7 @@ enum RowBuilder {
                 var again = ThreadPreview.make(root: pv.root, part: pv.part, count: pv.count, outgoing: pv.outgoing, width: width)
                 // cmux: the group quote's look and line (their lengths do not depend on the width).
                 again.cmuxGroup = pv.cmuxGroup; again.cmuxSender = pv.cmuxSender; again.cmuxLineBelow = pv.cmuxLineBelow
+                again.cmuxSkipStub = pv.cmuxSkipStub
                 row.kind = .threadPreview(again)
                 row.height = again.height(scale: scale)
             }

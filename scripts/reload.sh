@@ -880,19 +880,43 @@ choose_cmux_dev_port_end() {
   echo "$end"
 }
 
-set_plist_env() {
-  local plist="$1"
-  local key="$2"
-  local value="$3"
-  /usr/libexec/PlistBuddy -c "Set :LSEnvironment:${key} \"${value}\"" "$plist" 2>/dev/null \
-    || /usr/libexec/PlistBuddy -c "Add :LSEnvironment:${key} string \"${value}\"" "$plist"
+# The tagged app's Info.plist edits are queued (plist_edit) and written by one process (plist_edits_apply,
+# scripts/lib/plist-edit.py), not one PlistBuddy run per key: about 50 of them ran after every tagged build
+# (cmux#77567 measured ~15 s of post-build work). Each op is the PlistBuddy command it replaces.
+PLIST_EDITS=()
+plist_edit() {
+  PLIST_EDITS+=("$@")
 }
 
-set_plist_url_scheme() {
+plist_edits_apply() {
   local plist="$1"
-  local scheme="$2"
-  /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:1:CFBundleURLSchemes:0 \"${scheme}\"" "$plist" 2>/dev/null \
-    || true
+  (( ${#PLIST_EDITS[@]} > 0 )) || return 0
+  python3 -I "$SCRIPT_DIR/lib/plist-edit.py" "$plist" "${PLIST_EDITS[@]}" || return 1
+  PLIST_EDITS=()
+}
+
+# Set :LSEnvironment:KEY, else Add it as a string (queued; the plist argument is the one plist_edits_apply writes).
+set_plist_env() {
+  plist_edit set-string "LSEnvironment:$2" "$3"
+}
+
+# Set the tag's auth callback scheme when the second URL type has one (queued).
+set_plist_url_scheme() {
+  plist_edit set-if-present "CFBundleURLTypes:1:CFBundleURLSchemes:0" "$2"
+}
+
+# Seconds since the epoch with a fraction, for the post-build timing line.
+reload_clock() {
+  if [[ -n "${EPOCHREALTIME:-}" ]]; then
+    printf '%s\n' "${EPOCHREALTIME/,/.}"
+  else
+    /usr/bin/perl -MTime::HiRes=time -e 'printf "%.3f\n", time'
+  fi
+}
+
+# "LABEL S.S s" since START, for the post-build timing line.
+reload_since() {
+  /usr/bin/awk -v a="$2" -v b="$(reload_clock)" -v l="$1" 'BEGIN { printf "%s %.1f s", l, b - a }'
 }
 
 # Prints the selected Xcode's version ("26.3"), or nothing when xcodebuild cannot say.
@@ -901,13 +925,14 @@ selected_xcode_version() {
 }
 
 # Whether this reload skips the app's separate Swift module emission, given the
-# selected Xcode's version. CMUX_RELOAD_APP_EMIT_MODULE decides when it is set: 1
-# emits the module, 0 skips it. Unset, the module is skipped except on Xcode 26.2
-# and 26.3, where the build without it stops at the module merge with "type
-# mismatch of function ... but used in a swift module as ..." on SwiftUI views
-# whose body goes through an opaque return type.
+# selected Xcode's version. Live code keeps the integrated driver so Xcode logs
+# the frontend commands the patch compiler reuses. For other reloads,
+# CMUX_RELOAD_APP_EMIT_MODULE=1 emits the module and 0 skips it. Unset, the module
+# is skipped except on Xcode 26.2 and 26.3, where the module merge fails on
+# SwiftUI views with opaque return types.
 reload_skips_app_module_emission() {
   local xcode_version="${1:-}"
+  [[ "${CMUX_LIVE_CODE_BUILD:-0}" != "1" ]] || return 1
   case "${CMUX_RELOAD_APP_EMIT_MODULE:-}" in
     1) return 1 ;;
     0) return 0 ;;
@@ -1050,26 +1075,44 @@ validate_app_bundle() {
     echo "error: app executable not found after xcodebuild: $executable_path" >&2
     return 1
   fi
+  # The three checks read the bundle and change nothing, so they run side by side; each one's output is
+  # printed whole, in this order, once all are done.
+  local out_dir bundle_pid="" bench_pid="" version_pid="" bundle_rc=0 bench_rc=0 version_rc=0
+  out_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-app-checks.XXXXXX")" || return 1
   # Every BUNDLED first-party app package (and its native server binary)
   # must be where the daemon loads it (cx-t2rz, cx-0uo1).
   if [[ -x "$SCRIPT_DIR/cmux-next/check-app-bundle.sh" ]]; then
-    "$SCRIPT_DIR/cmux-next/check-app-bundle.sh" "$app_path" || return 1
+    "$SCRIPT_DIR/cmux-next/check-app-bundle.sh" "$app_path" >"$out_dir/bundle" 2>&1 &
+    bundle_pid=$!
   fi
   # A bench build must carry the bench marker (the flags reached the app's modules); any other build
   # must not (scripts/cmux-next/check-no-bench-hooks.sh, also run by the release and nightly pipelines).
   if [[ -x "$SCRIPT_DIR/cmux-next/check-no-bench-hooks.sh" ]]; then
     if [[ "$BENCH_HOOKS" -eq 1 ]]; then
-      "$SCRIPT_DIR/cmux-next/check-no-bench-hooks.sh" --expect "$app_path" || return 1
+      "$SCRIPT_DIR/cmux-next/check-no-bench-hooks.sh" --expect "$app_path" >"$out_dir/bench" 2>&1 &
     else
-      "$SCRIPT_DIR/cmux-next/check-no-bench-hooks.sh" "$app_path" || return 1
+      "$SCRIPT_DIR/cmux-next/check-no-bench-hooks.sh" "$app_path" >"$out_dir/bench" 2>&1 &
     fi
+    bench_pid=$!
   fi
   # Every version surface (app, bundled CLIs) says the cmux-next version. A dev
   # build warns only: a branch may bundle its base tree's cmux-tui (tree
   # fallback) until its own tree publishes. nightly.yml fails on it.
   if [[ -x "$SCRIPT_DIR/cmux-next/check-version-surfaces.sh" ]]; then
-    "$SCRIPT_DIR/cmux-next/check-version-surfaces.sh" "$app_path" \
-      || echo "warning: the built app's version surfaces disagree (see above)" >&2
+    "$SCRIPT_DIR/cmux-next/check-version-surfaces.sh" "$app_path" >"$out_dir/version" 2>&1 &
+    version_pid=$!
+  fi
+  [[ -z "$bundle_pid" ]] || wait "$bundle_pid" || bundle_rc=$?
+  [[ -z "$bench_pid" ]] || wait "$bench_pid" || bench_rc=$?
+  [[ -z "$version_pid" ]] || wait "$version_pid" || version_rc=$?
+  local name
+  for name in bundle bench version; do
+    [[ -f "$out_dir/$name" ]] && cat "$out_dir/$name" >&2
+  done
+  rm -rf "$out_dir"
+  (( bundle_rc == 0 && bench_rc == 0 )) || return 1
+  if (( version_rc != 0 )); then
+    echo "warning: the built app's version surfaces disagree (see above)" >&2
   fi
 }
 
@@ -1400,6 +1443,20 @@ reload_fast_path() {
   return 1
 }
 reload_fast_path || true
+
+# The patch path (Leo, 2026-12-08: "what even causes us to need to rebuild the whole app JUST for swift/its ui
+# anyways"): when this tag's DEV live code build runs and every change since its build is CmuxNext Swift that
+# patches in, the reload is that patch (about a second), not a rebuild and relaunch. live-mode.py reload-patch
+# decides and says why it builds otherwise; --raw, --build-only, --no-live-code or CMUX_RELOAD_PATCH=0 build.
+reload_live_patch_path() {
+  [[ "$RAW" -ne 1 && "${CMUX_RAW:-}" != 1 && "${CMUX_RELOAD_PATCH:-1}" != 0 && "$BUILD_ONLY" -ne 1 && -z "$KEEP_APP" ]] || return 1
+  [[ "$BUILD_CONFIGURATION" == Debug && "${BENCH_HOOKS:-0}" == 0 && "$NO_LIVE_CODE" -ne 1 && -z "${CMUX_LIVE_CODE_BUILD+set}" ]] || return 1
+  [[ -z "${CMUX_LIVE_CODE_DEV_RELINK:-}" && -f "$SCRIPT_DIR/live-code/live-mode.py" ]] || return 1
+  local repo
+  repo="$(cd "$SCRIPT_DIR/.." && pwd -P)"
+  python3 "$SCRIPT_DIR/live-code/live-mode.py" reload-patch --tag "$TAG" --tree "$repo" && exit 0
+  return 1
+}
 # The build below is the routed path: its own xcodebuild and cargo calls run as typed (the fast-path shim on PATH
 # passes every call through while this is set).
 export CMUX_FAST_PATH_DEPTH=1
@@ -1524,6 +1581,9 @@ if [[ -n "$TAG" ]]; then
     cleanup_stale_tag_state "$TAG_SLUG" || true
   fi
 fi
+
+# After the tag is validated: a tag reload.sh refuses never reaches the patch path.
+reload_live_patch_path || true
 
 # feat-cmux-next: the cmux scheme builds cmux-next.app, whose "Bundle cmux-tui"
 # phase (scripts/cmux-next/bundle-cmux-tui.sh) bundles the hosted cmux-tui
@@ -1705,10 +1765,13 @@ if [[ "$LIVE_WEB" == 1 && "$LAUNCH" -eq 1 && -n "${TAG_SLUG:-}" && "$BUILD_CONFI
       && -z "${CMUX_NEXT_PAGES_DEV_URL:-}" && -z "${CMUX_CI_STEP_CLASS:-}" && -z "${CI:-}" && -z "${NX_REMOTE:-}" \
       && -x "$PWD/scripts/cmux-next/dev-live-web.sh" ]] && command -v bun >/dev/null 2>&1; then
   if LIVE_WEB_PORT="$("$PWD/scripts/cmux-next/dev-live-web.sh" port 2>/dev/null)"; then
-    LIVE_WEB_URL="http://127.0.0.1:${LIVE_WEB_PORT}/"
-    LIVE_WEB_LOG="${TMPDIR:-/tmp}/cmux-dev-live-web-${TAG_SLUG}.log"
-    echo "==> cmux-next: live web UI from $LIVE_WEB_URL (starting in the background; log $LIVE_WEB_LOG)"
-    nohup "$PWD/scripts/cmux-next/dev-live-web.sh" start --port "$LIVE_WEB_PORT" </dev/null >"$LIVE_WEB_LOG" 2>&1 &
+    if LIVE_WEB_LOG="$(cmux_reload_log_open "$TAG_SLUG" live-web)"; then
+      LIVE_WEB_URL="http://127.0.0.1:${LIVE_WEB_PORT}/"
+      echo "==> cmux-next: live web UI from $LIVE_WEB_URL (starting in the background; log $LIVE_WEB_LOG)"
+      nohup "$PWD/scripts/cmux-next/dev-live-web.sh" start --port "$LIVE_WEB_PORT" </dev/null >"$LIVE_WEB_LOG" 2>&1 &
+    else
+      echo "warning: cmux-next: using the bundled web UI because the live web log could not be opened" >&2
+    fi
   fi
 fi
 
@@ -1743,7 +1806,10 @@ fi
 # (scripts/lib/reload-log-path.sh, which readers ask for the path): another account's log at a shared name used to end
 # the reload here, before it built.
 RELOAD_LOG="$(cmux_reload_log_open "$TAG_SLUG")" || { echo "error: reload.sh could not open a log for tag $TAG_SLUG" >&2; exit 1; }
-RELOAD_START_TIME="$(date +%s)"
+# A relink pass (CMUX_LIVE_CODE_DEV_RELINK below) keeps the first pass's start, so "reload succeeded in" counts both.
+# Unset at once: an exported variable that changes every reload reaches SwiftPM's manifest cache key (see above).
+RELOAD_START_TIME="${CMUX_RELOAD_STARTED_AT:-$(date +%s)}"
+unset CMUX_RELOAD_STARTED_AT
 
 BUILD_PRODUCTS_DEBUG_DIR=""
 XCODEBUILD_SOURCE_APP_NAME="$APP_NAME"
@@ -1767,10 +1833,27 @@ fi
 exec 3>&1 4>&2
 exec >>"$RELOAD_LOG" 2>&1
 
+# Bound the log. A failed Swift build on a fleet Mac wrote one 21.8 GB log here (2026-12-09) and filled the disk. The next
+# reload truncates it, but nothing stopped one run's growth, so a watcher empties it past CMUX_RELOAD_LOG_CAP_MB (default
+# 1024) and says so; the writers hold it open for append, so they carry on at the start. reload_finalize stops the watcher.
+RELOAD_LOG_CAP_BYTES=$(( ${CMUX_RELOAD_LOG_CAP_MB:-1024} * 1048576 ))
+RELOAD_LOG_WATCHER_PID=
+(
+  while kill -0 "$$" 2>/dev/null; do
+    sleep 5
+    size=$(stat -f %z "$RELOAD_LOG" 2>/dev/null || stat -c %s "$RELOAD_LOG" 2>/dev/null || echo 0)
+    if [[ "$size" =~ ^[0-9]+$ ]] && (( size > RELOAD_LOG_CAP_BYTES )); then
+      echo "==> reload log passed $(( RELOAD_LOG_CAP_BYTES / 1048576 )) MB and was emptied; earlier output is gone" > "$RELOAD_LOG"
+    fi
+  done
+) </dev/null &
+RELOAD_LOG_WATCHER_PID=$!
+
 reload_finalize() {
   local rc=$?
   trap - EXIT
   exec 1>&3 2>&4
+  [[ -n "${RELOAD_LOG_WATCHER_PID:-}" ]] && kill "$RELOAD_LOG_WATCHER_PID" 2>/dev/null
   local elapsed=$(( $(date +%s) - RELOAD_START_TIME ))
   if [[ "$rc" -ne 0 ]]; then
     if [[ "$XCODEBUILD_STARTED" -eq 1 && "$XCODEBUILD_OUTPUT_VALID" -ne 1 ]]; then
@@ -1781,7 +1864,7 @@ reload_finalize() {
       echo "==> removed incomplete staged tagged app" >&2
     fi
     if [[ -s "$RELOAD_LOG" ]]; then
-      cat "$RELOAD_LOG" >&2
+      tail -c 67108864 "$RELOAD_LOG" >&2  # the last 64 MB: a whole 21 GB log once went to the terminal and a file
     fi
     echo "" >&2
     echo "==> reload FAILED (exit $rc) after ${elapsed}s" >&2
@@ -2369,6 +2452,9 @@ if LC_ALL=C grep -q 'BUILD INTERRUPTED' "$RELOAD_LOG"; then
   echo "error: xcodebuild reported ** BUILD INTERRUPTED **; refusing to reuse DerivedData app artifacts" >&2
   exit 65
 fi
+# What runs after xcodebuild, timed (one "==> post-build timing:" line before the app is published).
+POST_BUILD_START="$(reload_clock)"
+POST_BUILD_TIMES=()
 # The finished build's commit beside a measurement step's DerivedData (measurement_derived_data_path).
 if reload_is_measurement_step && [[ "$DERIVED_DATA" == "$(measurement_derived_data_path)" ]]; then
   git -C "$SCRIPT_DIR/.." rev-parse HEAD > "$(dirname "$(dirname "$DERIVED_DATA")")/.cmux-ci-built-ref" 2>/dev/null || true
@@ -2419,7 +2505,9 @@ fi
 if [[ "${CMUX_LIVE_CODE_BUILD:-0}" == "1" ]]; then
   live_code_copy_resource_bundles "$APP_PATH"
 fi
+POST_BUILD_MARK="$(reload_clock)"
 validate_app_bundle "$APP_PATH" "$APP_EXECUTABLE_NAME"
+POST_BUILD_TIMES+=("$(reload_since checks "$POST_BUILD_MARK")")
 XCODEBUILD_OUTPUT_VALID=1
 if [[ -n "$PACKAGE_RESOLUTION_STAMP" && -n "$PACKAGE_RESOLUTION_KEY" ]]; then
   printf '%s\n' "$PACKAGE_RESOLUTION_KEY" > "$PACKAGE_RESOLUTION_STAMP"
@@ -2440,14 +2528,33 @@ if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
       # patch can repoint every function this build has. Its name carries its contents, so Xcode sees
       # a changed flag and relinks.
       echo "==> live code: the CmuxNext symbols changed; linking again so every one can be repointed"
-      exec env CMUX_LIVE_CODE_DEV_RELINK=1 CMUX_LIVE_CODE_INTERPOSABLE_LIST="$live_code_list_path" \
-        "$SCRIPT_DIR/reload.sh" "${RELOAD_ORIGINAL_ARGS[@]}"
+      # The logged link alone, with the new list (scripts/live-code/lib/relink.py): about a minute. A second
+      # reload pass re-ran every target's script phases, signing and the post-build steps, four to six minutes on a
+      # warm slot, and its timer and log started over, so the first pass's time showed nowhere. A log with
+      # no link for this executable, or a link that fails, still takes the second pass.
+      if python3 -I "$SCRIPT_DIR/live-code/lib/relink.py" "$RELOAD_LOG" "$APP_PATH/Contents/MacOS/$APP_EXECUTABLE_NAME" \
+          "$live_code_list_path" >>"$RELOAD_LOG" 2>&1; then
+        echo "==> live code: linked again in place"
+      else
+        echo "==> live code: the link alone failed; building again"
+        # The exec keeps this pid, so the tag lock's supervisor is still the parent: tell the new run it holds the lock.
+        # Without it the run (CMUX_RELOAD_TAG_LOCK_OWNER was unset above) waited on its own supervisor's lock for good.
+        # This run's log watcher stops too: the new run starts its own, and the old one kept tailing the same log beside
+        # it (#79777). A watcher that already exited is fine; under set -e a bare failed kill would end this run here.
+        if [[ -n "${RELOAD_LOG_WATCHER_PID:-}" ]]; then kill "$RELOAD_LOG_WATCHER_PID" 2>/dev/null || true; fi
+        # Restore the caller's streams before the new run saves them, or its summary stays in this run's log.
+        exec 1>&3 2>&4 3>&- 4>&-
+        exec env ${TAG:+CMUX_RELOAD_TAG_LOCK_OWNER=$PPID} CMUX_LIVE_CODE_DEV_RELINK=1 \
+          CMUX_RELOAD_STARTED_AT="$RELOAD_START_TIME" CMUX_LIVE_CODE_INTERPOSABLE_LIST="$live_code_list_path" \
+          "$SCRIPT_DIR/reload.sh" "${RELOAD_ORIGINAL_ARGS[@]}"
+      fi
     fi
     printf '%s\n' "$live_code_list_path" > "$LIVE_CODE_DEV_DIR/interposable.path"
   else
     echo "warning: live code: the app exports no CmuxNext symbol; saves will not patch in (scripts/live-code/build.sh says why)" >&2
   fi
   [[ -f "$LIVE_CODE_DEV_DIR/sources.next.json" ]] && mv -f "$LIVE_CODE_DEV_DIR/sources.next.json" "$LIVE_CODE_DEV_DIR/sources.json"
+  [[ -f "$LIVE_CODE_DEV_DIR/inputs.next.json" ]] && mv -f "$LIVE_CODE_DEV_DIR/inputs.next.json" "$LIVE_CODE_DEV_DIR/inputs.json"
 fi
 
 if [[ "${SWIFT_INCREMENTAL_DIAGNOSTICS_EFFECTIVE:-0}" -eq 1 ]]; then
@@ -2472,25 +2579,22 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
   TAG_APP_FINAL_PATH="$(dirname "$APP_PATH")/${APP_NAME}.app"
   TAG_APP_STAGING_PATH="$(dirname "$APP_PATH")/.${APP_NAME}.reload-$$.app"
   rm -rf "$TAG_APP_STAGING_PATH"
+  POST_BUILD_MARK="$(reload_clock)"
   /bin/cp -cR "$APP_PATH" "$TAG_APP_STAGING_PATH"
   INFO_PLIST="$TAG_APP_STAGING_PATH/Contents/Info.plist"
   if [[ -f "$INFO_PLIST" ]]; then
-    /usr/libexec/PlistBuddy -c "Set :CFBundleName $APP_NAME" "$INFO_PLIST" 2>/dev/null \
-      || /usr/libexec/PlistBuddy -c "Add :CFBundleName string $APP_NAME" "$INFO_PLIST"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $APP_NAME" "$INFO_PLIST" 2>/dev/null \
-      || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string $APP_NAME" "$INFO_PLIST"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$INFO_PLIST" 2>/dev/null \
-      || /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $BUNDLE_ID" "$INFO_PLIST"
-    /usr/libexec/PlistBuddy -c "Set :CrProductDirName ${BUNDLE_ID}/Chromium" "$INFO_PLIST" 2>/dev/null \
-      || /usr/libexec/PlistBuddy -c "Add :CrProductDirName string ${BUNDLE_ID}/Chromium" "$INFO_PLIST"
+    plist_edit set-string CFBundleName "$APP_NAME"
+    plist_edit set-string CFBundleDisplayName "$APP_NAME"
+    plist_edit set-string CFBundleIdentifier "$BUNDLE_ID"
+    plist_edit set-string CrProductDirName "${BUNDLE_ID}/Chromium"
     # The commit the build was made from, as the nightly stamps it, plus whether tracked files had
     # local changes then. try-pr sorts a PR against it (scripts/cmux-next/try-pr.sh), and crash
     # reports name it (CrashReportIdentity).
-    /usr/libexec/PlistBuddy -c 'Delete :CMUXCommit' "$INFO_PLIST" 2>/dev/null || true
-    /usr/libexec/PlistBuddy -c 'Delete :CMUXCommitDirty' "$INFO_PLIST" 2>/dev/null || true
+    plist_edit delete CMUXCommit
+    plist_edit delete CMUXCommitDirty
     if [[ -n "$build_commit" ]]; then
-      /usr/libexec/PlistBuddy -c "Add :CMUXCommit string $build_commit" "$INFO_PLIST"
-      /usr/libexec/PlistBuddy -c "Add :CMUXCommitDirty bool $build_dirty" "$INFO_PLIST"
+      plist_edit set-string CMUXCommit "$build_commit"
+      plist_edit set-bool CMUXCommitDirty "$build_dirty"
     fi
     if [[ -n "${TAG_SLUG:-}" ]]; then
       APP_SUPPORT_DIR="$HOME/Library/Application Support/cmux"
@@ -2503,7 +2607,7 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
         # is "Permission denied", which is not this build's failure.
         { echo "$CMUX_DEBUG_LOG" > /tmp/cmux-last-debug-log-path; } 2>/dev/null || true
       fi
-      /usr/libexec/PlistBuddy -c "Add :LSEnvironment dict" "$INFO_PLIST" 2>/dev/null || true
+      plist_edit ensure-dict LSEnvironment
       set_plist_url_scheme "$INFO_PLIST" "$CMUX_AUTH_CALLBACK_SCHEME_VALUE"
       set_plist_env "$INFO_PLIST" CMUX_BUNDLE_ID "$BUNDLE_ID"
       set_plist_env "$INFO_PLIST" CMUXD_UNIX_PATH "$CMUXD_SOCKET"
@@ -2517,12 +2621,11 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
         0|1) ;;
         *) echo "error: CMUX_DEV_CLOUD_ENABLED must be 0 or 1" >&2; exit 1 ;;
       esac
-      /usr/libexec/PlistBuddy -c 'Delete :CMUXCloudDogfoodEnabled' "$INFO_PLIST" 2>/dev/null || true
-      /usr/libexec/PlistBuddy -c "Add :CMUXCloudDogfoodEnabled bool ${CMUX_DEV_CLOUD_ENABLED:-1}" "$INFO_PLIST"
+      plist_edit set-bool CMUXCloudDogfoodEnabled "${CMUX_DEV_CLOUD_ENABLED:-1}"
       # Swift live mode's mark (LiveCode.isLive): only a live code build (scripts/live-code/build.sh) has it.
-      /usr/libexec/PlistBuddy -c 'Delete :CMUXLiveCodeBuild' "$INFO_PLIST" 2>/dev/null || true
+      plist_edit delete CMUXLiveCodeBuild
       if [[ "${CMUX_LIVE_CODE_BUILD:-0}" == "1" ]]; then
-        /usr/libexec/PlistBuddy -c "Add :CMUXLiveCodeBuild bool true" "$INFO_PLIST"
+        plist_edit set-bool CMUXLiveCodeBuild true
       fi
       if [[ "${LIVE_CODE_DEV:-0}" -eq 1 ]]; then
         # The tag's own live folder: two tagged DEV apps never load each other's patches.
@@ -2578,8 +2681,10 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
         rm -f "$CMUXD_SOCKET"
       fi
     fi
+    plist_edits_apply "$INFO_PLIST" || { echo "error: could not write the tagged app's Info.plist ($INFO_PLIST)" >&2; exit 1; }
   fi
   APP_PATH="$TAG_APP_STAGING_PATH"
+  POST_BUILD_TIMES+=("$(reload_since "tag copy+plist" "$POST_BUILD_MARK")")
 fi
 
 CLI_PATH="$(dirname "$APP_PATH")/cmux"
@@ -2624,6 +2729,7 @@ case "$cmux_next_tui_source" in
     exit 1
     ;;
 esac
+POST_BUILD_MARK="$(reload_clock)"
 if command -v xattr >/dev/null 2>&1; then
   xattr -cr "$APP_PATH" || true
 fi
@@ -2641,7 +2747,13 @@ if ! /usr/bin/codesign --force --sign "${CMUX_DEV_SIGN_IDENTITY:--}" --timestamp
 fi
 # The browser host the bundle phase placed beside bin/cmux (the daemon runs its
 # sibling): present, signed like the daemon, and `version` runs.
+POST_BUILD_TIMES+=("$(reload_since "xattr+codesign" "$POST_BUILD_MARK")")
+POST_BUILD_MARK="$(reload_clock)"
 "$PWD/scripts/cmux-next/check-bundled-browser-host.sh" "$APP_PATH" || exit 1
+POST_BUILD_TIMES+=("$(reload_since "browser-host check" "$POST_BUILD_MARK")")
+POST_BUILD_TIMES+=("$(reload_since total "$POST_BUILD_START")")
+POST_BUILD_TIMING_LINE="$(printf '%s, ' "${POST_BUILD_TIMES[@]}")"
+echo "==> post-build timing: ${POST_BUILD_TIMING_LINE%, }"
 
 TAG_LAUNCHD_LABEL=""
 TAG_LAUNCHD_DOMAIN=""

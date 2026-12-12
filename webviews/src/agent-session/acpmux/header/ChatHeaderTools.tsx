@@ -59,6 +59,8 @@ import {
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { headerState, useHeaderState } from "./headerState";
 import { PullRequestChip } from "./PullRequestChip";
+import { NativeRowMenuPopup, nativeRowPopupAnchor, useNativeRowPopup, useNativeRowPopupClose } from "./NativeRowPopups";
+import type { NativeRowPopupRequest } from "./nativeRowPopup";
 import { TopRightLayouts } from "./TopRightLayouts";
 import { usePullRequestOps } from "./pullRequestOps";
 import type { PullRequestAction } from "./usePullRequestActions";
@@ -429,6 +431,24 @@ function ChatHeaderToolsView({
     },
     t,
   });
+  // What a native button opened (RFD 0207: page-owned rows are the page's): the chat menu and the pull request chip are
+  // their own React popovers at the button, any other click menu (Needs You) this page's menu of the same rows.
+  const nativePopup = useNativeRowPopup();
+  const nativePopups =
+    native && nativePopup ? (
+      nativePopup.id === "chat-menu" ? (
+        <ChatMenu items={rows} onOpen={onMenuOpen} anchored={nativePopup} registerPickerLabel={null} />
+      ) : nativePopup.id === "pullRequest" && pullRequest ? (
+        <PullRequestChip
+          ops={pullRequestOps}
+          pullRequest={pullRequest}
+          onMerge={onMergePullRequest}
+          anchored={nativePopup}
+        />
+      ) : (
+        <NativeRowMenuPopup request={nativePopup} />
+      )
+    ) : null;
   const shortcuts: Partial<Record<QuickActionId, string | undefined>> = {
     terminal: terminalKey,
     splitDown: splitDownKey,
@@ -606,6 +626,7 @@ function ChatHeaderToolsView({
           <div className="acpmux-header-tool-group acpmux-glass-capsule ui-glass">{grouped.map(renderTool)}</div>
         )}
         {chatMenuButton}
+        {nativePopups}
         {!native && onSearch && (
           <button
             type="button"
@@ -649,6 +670,7 @@ function ChatHeaderToolsView({
       data-header-fold-panel={panelFolded ? "" : undefined}
     >
       {preview && <HeaderToolPreview target={preview} />}
+      {nativePopups}
       {dormant}
       {!native && pullRequest && pullRequestChip !== false && (
         <PullRequestChip ops={pullRequestOps} pullRequest={pullRequest} onMerge={onMergePullRequest} />
@@ -791,6 +813,7 @@ export function ChatMenu({
   triggerLabel,
   triggerTitle,
   registerPickerLabel,
+  anchored,
 }: {
   items: () => ChatMenuItem[];
   /// No rows yet (Quick Chat before its session): the button stays, disabled.
@@ -806,6 +829,8 @@ export function ChatMenu({
   triggerTitle?: string;
   /// `null` leaves this menu out of the picker registry (a title menu is not the actions picker).
   registerPickerLabel?: string | null;
+  /// Opened by the native row's "..." (nativeRowPopup.ts): drawn at the host button's frame, with no web trigger.
+  anchored?: NativeRowPopupRequest;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -862,10 +887,17 @@ export function ChatMenu({
     if (pickerLabel === null || parked) return;
     return registerPicker(pickerLabel, () => showRef.current());
   }, [label, registerPickerLabel, parked]);
+  const closeAnchored = useNativeRowPopupClose(anchored);
+  // Each press of the native "..." opens it once, with fresh rows, as a press of the web button did.
+  const anchoredSeq = anchored?.seq;
+  useEffect(() => {
+    if (anchoredSeq !== undefined) showRef.current();
+  }, [anchoredSeq]);
   const onOpenChange = (next: boolean) => {
     if (next) return show();
     opening.current++;
     setOpen(false);
+    if (anchored) closeAnchored();
   };
   const focused = only ? rows.find((row) => row !== "separator" && row.key === only) : undefined;
   const children = focused && focused !== "separator" ? focused.children : undefined;
@@ -888,15 +920,24 @@ export function ChatMenu({
   if (nativeOpen && !nativeFailed) return null;
   return (
     <Menu open={open} onOpenChange={onOpenChange}>
-      <MenuButton
-        className={triggerClassName ?? "acpmux-header-tool acpmux-header-more"}
-        label={buttonLabel}
-        title={triggerTitle}
-        disabled={disabled}
+      {!anchored && (
+        <MenuButton
+          className={triggerClassName ?? "acpmux-header-tool acpmux-header-more"}
+          label={buttonLabel}
+          title={triggerTitle}
+          disabled={disabled}
+        >
+          {trigger ?? <HeaderIcon name="action.more" size={HEADER_GLYPH} />}
+        </MenuButton>
+      )}
+      <MenuPopup
+        className="acpmux-chat-menu-popover"
+        align="end"
+        onKeyDown={onMenuKeyDown}
+        {...(anchored
+          ? { side: "bottom" as const, anchor: nativeRowPopupAnchor(anchored.rect), finalFocus: false }
+          : {})}
       >
-        {trigger ?? <HeaderIcon name="action.more" size={HEADER_GLYPH} />}
-      </MenuButton>
-      <MenuPopup className="acpmux-chat-menu-popover" align="end" onKeyDown={onMenuKeyDown}>
         {children
           ? childRows(children)
           : rows.map((row, index) =>

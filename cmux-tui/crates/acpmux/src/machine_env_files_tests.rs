@@ -31,20 +31,30 @@ fn materializes_nested_env_into_copied_local_folder_and_subdirs() {
     let project = home.join("work/cmuxterm-hq-a1b2c3");
     let subdir = project.join("packages/api");
     std::fs::create_dir_all(&subdir).unwrap();
-    stage(home, &[("apps/web/.env", "NEXT_PUBLIC_APP=cmux\n"), ("packages/api/.env", "PORT=4000\n")]);
+    stage(
+        home,
+        &[("apps/web/.env", "NEXT_PUBLIC_APP=cmux\n"), ("packages/api/.env", "PORT=4000\n")],
+    );
 
     // Launching in a subdirectory still places files at the project root under $HOME/work/<top>.
     apply_in(home, &subdir);
 
-    assert_eq!(std::fs::read_to_string(project.join("apps/web/.env")).unwrap(), "NEXT_PUBLIC_APP=cmux\n");
+    assert_eq!(
+        std::fs::read_to_string(project.join("apps/web/.env")).unwrap(),
+        "NEXT_PUBLIC_APP=cmux\n"
+    );
     assert_eq!(std::fs::read_to_string(project.join("packages/api/.env")).unwrap(), "PORT=4000\n");
-    let mode = std::fs::metadata(project.join("apps/web/.env")).unwrap().permissions().mode() & 0o777;
+    let mode =
+        std::fs::metadata(project.join("apps/web/.env")).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
 
     // Updating staged content updates the target on next launch.
     stage(home, &[("apps/web/.env", "NEXT_PUBLIC_APP=updated\n")]);
     apply_in(home, &project);
-    assert_eq!(std::fs::read_to_string(project.join("apps/web/.env")).unwrap(), "NEXT_PUBLIC_APP=updated\n");
+    assert_eq!(
+        std::fs::read_to_string(project.join("apps/web/.env")).unwrap(),
+        "NEXT_PUBLIC_APP=updated\n"
+    );
 }
 
 #[test]

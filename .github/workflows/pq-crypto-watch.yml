@@ -4,10 +4,16 @@ name: Post-quantum crypto watch
 # past its deadline fails this job, and so does a post-quantum library pin (aws-lc-rs, rustls, swift-crypto)
 # that has been behind a newer release for more than 30 days (scripts/ci/check_pq_libraries.py). Pull requests
 # run only the no-new-classical check (ci-guards.yml), so a date passing never turns an unrelated PR red.
+# GitHub fires a `schedule:` only from the default branch (main), so this copy carries no cron: a cron here never
+# fired (ci-v2 row R13, dead schedule keys). The weekly run is main's copy of this file (its twin, cmux#75205), which
+# checks out feat-cmux-next below; here it runs by hand (`gh workflow run pq-crypto-watch.yml`).
 on:
-  schedule:
-    - cron: "23 15 * * 1"
   workflow_dispatch:
+  # A dispatch-only file that is only on feat-cmux-next is unknown to GitHub, so `gh workflow run` answers 404
+  # (tests/test_ci_workflows_registered.py). The push that changes this file registers it.
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/pq-crypto-watch.yml]
 
 permissions: {}
 
@@ -20,12 +26,23 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: pq-crypto-watch
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   watch:
+    # The push only registers this workflow for dispatch (.github/post-merge-checks.json): the watch runs on a
+    # dispatch or from main's weekly twin, never as a post-merge verdict on a change.
+    if: github.event_name != 'push'
     permissions:
       contents: read
     name: Post-quantum deadlines and library pins
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
+    needs: ci-infra-overlay
     steps:
       - name: Check out
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -34,6 +51,13 @@ jobs:
           ref: feat-cmux-next
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled()"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: No classical-only use past its migration deadline
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/check_classical_crypto.py --deadlines

@@ -19,18 +19,19 @@ _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 import importlib.util
+import sys
 import os
 import unittest
 from pathlib import Path
 
 
 def _load_gate_tests():
-    """tests/test_cmux_next_prepush_gate.py by path, so `python3 -I` runs this file too."""
-    path = Path(__file__).resolve().parent / "test_cmux_next_prepush_gate.py"
-    spec = importlib.util.spec_from_file_location("cmux_next_prepush_gate_tests", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    """tests/test_cmux_next_prepush_gate.py by name, its folder put on sys.path so `python3 -I` runs this file too:
+    a path load made a second module object for the file the other prepush test loads (test_script_module_loads)."""
+    folder = str(Path(__file__).resolve().parent)
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    return importlib.import_module("test_cmux_next_prepush_gate")
 
 
 gate_tests = _load_gate_tests()

@@ -28,6 +28,12 @@ import Foundation
     var outline: (indent: SidebarIndent, leading: CGFloat, width: CGFloat)? {
         didSet { window = nil }
     }
+    /// The drop that leaves the dragged rows where they are (`SidebarDragGeometry.home`). A geometry made again
+    /// under a held drag (the rows changed) starts without it: the place it named may be gone. The list names it
+    /// again when it is still the rows' own place (`SidebarListView.keepHome`).
+    var home: SidebarDocTarget? {
+        didSet { window = nil }
+    }
 
     private let doc: SidebarDocDrag
     private let width: CGFloat
@@ -164,6 +170,7 @@ import Foundation
         let entries = indices.flatMap { self.entries(at: $0) }
         var geometry = SidebarDragGeometry(slots: entries.map(\.slot), acceptance: table(for: entries))
         geometry.outline = outline
+        geometry.home = home
         return Window(rows: rows, entries: entries, geometry: geometry)
     }
 

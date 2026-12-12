@@ -14,6 +14,12 @@ A job that reads `vars.CI_OVERFLOW_LINUX_XL` is held to the XL shapes, `_L` to t
 `vars.CI_OVERFLOW_LINUX` to the smallest shape the variable has named (the 4x8). need > cap fails. A job with no
 measurement is skipped (a cmux-ci run records one).
 
+A job in a reusable workflow (`uses: ./.github/workflows/X.yml`) is measured under its caller's name, "CALLER.yml|<caller
+job name> / <job name>" (a matrix adds " (i/n)"): the largest of those is the job's measurement. Read under its own
+name only, pr-pipeline.yml's linux job (measured as pr-router.yml's "pr pipeline / linux", 11.3 GiB p95, class l, 11
+OOM kills in 138 runs) passed while it read the bare label, and its webviews typecheck (tsgolint alone peaks at
+8.3 GB RSS on 4 cores) was SIGKILLed twice on a 4x8 (cmux#77190, jobs 147499068051 and 147687324002, 2026-12-08).
+
 Usage: overflow_memory_floor.py   exit 1, one line per job that does not fit.
 """
 import json
@@ -48,9 +54,38 @@ def caps(vocab):
 
 
 def tier_of(runs_on):
-    if not re.search(r"CI_OVERFLOW_LINUX\b", runs_on):
-        return None
-    return "_XL" if "CI_OVERFLOW_LINUX_XL" in runs_on else "_L" if "CI_OVERFLOW_LINUX_L" in runs_on else ""
+    """The overflow tier a runs-on names: its size variable, or the class pool it reads while the switch is on.
+
+    `vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l` names the L pool, not the bare
+    4x8: the bare variable there is only the on-off switch (cmux-tui-spec.yml acpmux-sim, #78480).
+    """
+    if re.search(r"\.overflow_linux_xl\b|CI_OVERFLOW_LINUX_XL\b", runs_on):
+        return "_XL"
+    if re.search(r"\.overflow_linux_l\b|CI_OVERFLOW_LINUX_L\b", runs_on):
+        return "_L"
+    return "" if re.search(r"CI_OVERFLOW_LINUX\b", runs_on) else None
+
+
+def measured(sizes, keys):
+    """The largest measurement among KEYS, each also read with a matrix suffix " (i/n)"; None if none has one."""
+    found = [v for k, v in sizes.items() for key in keys
+             if k == key or re.fullmatch(re.escape(key) + r" \(\d+/\d+\)", k)]
+    return max(found, key=lambda v: v["mem_gib"]) if found else None
+
+
+def callers(root):
+    """{callee file name: ["CALLER.yml|<caller job name>", ...]} for every local reusable-workflow call."""
+    out = {}
+    for f in sorted((root / ".github/workflows").glob("*.yml")):
+        try:
+            doc = yaml.safe_load(f.read_text())
+        except yaml.YAMLError:
+            continue
+        for jid, job in ((doc or {}).get("jobs") or {}).items():
+            uses = str(job.get("uses", "")) if isinstance(job, dict) else ""
+            if uses.startswith("./.github/workflows/"):
+                out.setdefault(uses.rsplit("/", 1)[1], []).append(f".github/workflows/{f.name}|{job.get('name', jid)}")
+    return out
 
 
 def misfits(root=ROOT):
@@ -58,6 +93,7 @@ def misfits(root=ROOT):
     vocab = json.loads((root / ".github/runner-vocabulary.json").read_text())
     headroom = vocab["headroom"]["mem"]
     cap = caps(vocab)
+    called = callers(root)
     out = []
     for f in sorted((root / ".github/workflows").glob("*.yml")):
         try:
@@ -70,7 +106,8 @@ def misfits(root=ROOT):
             tier = tier_of(str(job.get("runs-on", "")))
             if tier is None:
                 continue
-            s = sizes.get(f".github/workflows/{f.name}|{job.get('name', jid)}")
+            name = job.get("name", jid)
+            s = measured(sizes, [f".github/workflows/{f.name}|{name}"] + [f"{c} / {name}" for c in called.get(f.name, [])])
             if not s:
                 continue
             need = round(s["mem_gib"] * headroom, 1)

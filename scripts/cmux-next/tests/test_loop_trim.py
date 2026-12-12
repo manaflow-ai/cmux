@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""loop.py's cargo trim: over the cap with only the loop's own profile left, deps artifacts no build wrote for
-LOOP_CARGO_STALE_H go and fresh ones stay.
+"""Disk retention for the warm loop's build caches.
 
     python3 -m unittest scripts/cmux-next/tests/test_loop_trim.py
 """
 import importlib.util
 import os
+import subprocess
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parent.parent / "loop.py"
 spec = importlib.util.spec_from_file_location("cmux_loop", SCRIPT)
@@ -59,6 +60,83 @@ class TrimStaleDeps(unittest.TestCase):
                 loop.cargo_out = orig
             self.assertTrue(f.exists())
             self.assertEqual(report, [])
+
+
+class KeepWarmDiskWatch(unittest.TestCase):
+    def test_under_the_stop_bound_the_own_build_tree_is_stopped(self):
+        child = subprocess.Popen(["sleep", "30"])
+        orig = (loop.DISK_STOP_GB, loop.ALARM_LOG)
+        with tempfile.TemporaryDirectory() as tmp:
+            loop.DISK_STOP_GB, loop.ALARM_LOG = 10.0, Path(tmp) / "disk-alarm.jsonl"
+            try:
+                with loop.DiskWatch(interval=0.05, free=lambda: 4.5) as watch:
+                    child.wait(timeout=10)
+            finally:
+                loop.DISK_STOP_GB, loop.ALARM_LOG = orig
+                if child.poll() is None:
+                    child.kill()
+            self.assertEqual(watch.tripped, 4.5)
+            self.assertNotEqual(child.returncode, 0, "the build under keep-warm was stopped")
+            self.assertIn("stop bound", (Path(tmp) / "disk-alarm.jsonl").read_text())
+
+    def test_with_room_nothing_is_stopped(self):
+        stopped: list = []
+        with loop.DiskWatch(interval=0.02, free=lambda: loop.DISK_STOP_GB + 50, kill=lambda: stopped.append(1)) as w:
+            time.sleep(0.2)
+        self.assertIsNone(w.tripped)
+        self.assertEqual(stopped, [])
+
+    def test_the_stop_bound_defaults_to_half_the_floor(self):
+        with patch.dict(os.environ, {"LOOP_DISK_FLOOR_GB": "20"}, clear=False):
+            os.environ.pop("LOOP_DISK_STOP_GB", None)
+            orig = (loop.DISK_FLOOR_GB, loop.DISK_STOP_GB)
+            try:
+                loop.apply_size_bounds()
+                self.assertEqual(loop.DISK_STOP_GB, 10.0)
+            finally:
+                loop.DISK_FLOOR_GB, loop.DISK_STOP_GB = orig
+
+
+class DerivedDataSnapshots(unittest.TestCase):
+    def test_snapshot_admission_keeps_the_previous_base_if_source_is_over_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            seat = cache / "dd-debug"
+            seat.mkdir()
+            old = cache / "snapshots/base-dd-debug-old"
+            old.mkdir(parents=True)
+            state = {"build": "debug", "built_sha": "new"}
+
+            with patch.object(loop, "git", return_value="new"), \
+                    patch.object(loop, "tree_bytes", return_value=17 * loop.GIB), \
+                    patch.object(loop, "SNAPSHOT_CAP_GB", 16), \
+                    patch.object(loop, "clone_derived_data") as clone:
+                loop.snapshot_base({"cache": cache, "dd_debug": seat}, state)
+
+            clone.assert_not_called()
+            self.assertTrue(old.is_dir())
+            self.assertNotIn("base_snapshot", state)
+
+    def test_failed_clone_does_not_publish_partial_derived_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            source = cache / "source"
+            source.mkdir()
+            target = cache / "target"
+            staged = cache / ".derived-data-stage"
+            staged.mkdir()
+            (staged / "stale").touch()
+
+            def failed_copy(argv, **kwargs):
+                self.assertFalse(staged.exists())
+                Path(argv[-1]).mkdir()
+                return subprocess.CompletedProcess(argv, 1)
+
+            with patch.object(loop, "run", side_effect=failed_copy):
+                self.assertFalse(loop.clone_derived_data(source, target))
+
+            self.assertFalse(staged.exists())
+            self.assertFalse(target.exists())
 
 
 if __name__ == "__main__":

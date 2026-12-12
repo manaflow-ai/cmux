@@ -78,6 +78,11 @@ impl Side {
             .arg(dir)
             .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
             .args(["-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"])
+            // A large fixture can cross Git's auto-gc threshold while the projection is
+            // enumerating it. Keep the fixture tree stable; the test exercises projection, not
+            // Git's background pack maintenance.
+            .arg("-c")
+            .arg("gc.auto=0")
             .args(args)
             .env("HOME", &self.home)
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -341,6 +346,14 @@ fn trip_with(
         .rev()
         .find_map(|line| serde_json::from_str::<Value>(line).ok())
         .unwrap_or(Value::Null);
+    if answer["ok"] != true
+        && answer["projection_fallback"]["code"] == "projection.failed"
+        && answer["projection_fallback"]["why"]
+            .as_str()
+            .is_some_and(|why| why.contains("mount failed"))
+    {
+        return Err(format!("this host may not mount FUSE: {stderr}"));
+    }
     assert_eq!(answer["ok"], true, "start-chat copy: {stdout}{stderr}");
     let folder = PathBuf::from(answer["folder"].as_str().unwrap());
     let trip = Trip { mac, machine, local, folder, root, relay };
@@ -360,6 +373,11 @@ fn trip_with(
         }
         panic!("not projected: {answer} {stderr}");
     }
+    // `start-chat copy` may answer after the head manifest is mounted but before its full
+    // projection extend has opened the sync barrier. Every matrix case mutates or reads the
+    // initial folder as a complete baseline, so do not let those operations race the extend.
+    cmux_git::sync_barrier::wait_ready(&trip.folder, Duration::from_secs(120))
+        .map_err(|error| format!("projection did not become ready: {error}"))?;
     Ok(trip)
 }
 
@@ -1088,6 +1106,8 @@ fn nested_commit_fast_forwards(t: &Trip) {
 /// A machine paused under a live agent and resumed (`projection_roundtrip_matrix/pause.rs`).
 #[path = "projection_roundtrip_matrix/pause.rs"]
 mod pause;
+#[path = "projection_roundtrip_matrix/stress.rs"]
+mod stress;
 
 /// Bring Back, twice per trial. After each pull:
 /// - with no path changed on both sides, every machine change landed and every Mac edit stayed;

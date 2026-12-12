@@ -50,7 +50,7 @@ async fn chatgpt_plan_default_rpcs_require_codex_app_server() {
 
     // The family contains an app-server and an adapter. A shared default reaches both.
     let mut adapter = profile;
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     adapter.argv = vec!["python3".into(), fake.into()];
     hub.config.write().await.harnesses.insert("codex-acp".into(), adapter);
     let requests = [
@@ -92,9 +92,9 @@ async fn chatgpt_plan_default_rpcs_require_codex_app_server() {
 }
 
 fn fixture_for(root: &Path, family: &str, kind: &str, id: &str) -> (Arc<Hub>, HarnessProfile) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let (argv, env) = if kind == "chatgpt-plan" {
-        let app_server = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_codex_app_server.py");
+        let app_server = crate::manifest_path("/tests/fake_codex_app_server.py");
         let codex = root.join("codex");
         crate::test_exec::write_executable(
             &codex,
@@ -991,4 +991,37 @@ printf '%s\n' "$grant"
             );
         }
     }
+}
+
+#[tokio::test]
+async fn set_chat_route_rejects_disabled_routes() {
+    let root = tempfile::tempdir().unwrap();
+    let (hub, _) = fixture_for(root.path(), "claude", "direct-subscription", "active-sub");
+    let (dir, state) = routes::places(&*hub.config.read().await);
+    let mut disabled_file: routes::RouteFile = serde_json::from_value(json!({
+        "kind": "direct-subscription",
+        "families": ["claude"],
+        "disabled": true,
+    }))
+    .unwrap();
+    routes::add(dir.as_deref(), "disabled-route", &disabled_file, false).unwrap();
+
+    let session = hub
+        .new_session(NewRequest { cwd: Some(root.path().to_owned()), ..NewRequest::default() })
+        .await
+        .unwrap();
+    let err = hub.set_chat_route(&session, Some("disabled-route".into()), false).await.unwrap_err();
+    assert_eq!(err.data.unwrap()["reason"], "route.invalid");
+    assert!(err.message.contains("turned off"), "{}", err.message);
+    assert!(routes::bindings(&state).chats.get(&session.id).is_none());
+
+    // Re-enabling the route allows binding the chat to it.
+    disabled_file.disabled = false;
+    routes::add(dir.as_deref(), "disabled-route", &disabled_file, true).unwrap();
+    hub.set_chat_route(&session, Some("disabled-route".into()), false).await.unwrap();
+    assert_eq!(
+        routes::bindings(&state).chats.get(&session.id).map(String::as_str),
+        Some("disabled-route")
+    );
+    hub.shutdown_all().await;
 }

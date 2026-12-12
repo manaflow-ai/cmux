@@ -45,6 +45,7 @@ class PublishedSourceTest(unittest.TestCase):
             "NIGHTLY_FEEDS": ARM64,
             "REPOSITORY": "example/project",
             "GITHUB_RUN_ID": "1",
+            "GITHUB_REPOSITORY": "example/project",
         }
 
     def write_feed(self, name, *items):
@@ -89,6 +90,39 @@ class PublishedSourceTest(unittest.TestCase):
         for flags in ({"FORCE_BUILD": "true"}, {"NIGHTLY_FEEDS": ""}, {"SHOULD_PUBLISH": "false"}):
             with self.subTest(flags=flags):
                 self.assertIn("already_published=false", self.resolve(**flags))
+
+    def fake_compare(self, status, ahead_by=0, behind_by=3):
+        gh = self.dir / "gh"
+        body = f'{{"status": "{status}", "ahead_by": {ahead_by}, "behind_by": {behind_by}}}'
+        gh.write_text("#!/bin/sh\n"
+                      f"case $2 in */heads/nightly-next) echo {TIP_SHA} ;;\n"
+                      f"  */compare/{TIP_SHA}...{SOURCE_SHA}*) echo '{body}' ;;\n"
+                      "  *) exit 1 ;; esac\n")
+        gh.chmod(0o755)
+
+    def test_ancestor_of_the_published_source_builds_nothing(self):
+        # Newest wins: a commit behind the published one could only replace it with older code: it builds nothing.
+        self.write_feed(ARM64, item(2, TIP_SHA))
+        self.fake_compare("behind")
+        self.assertIn("already_published=false", self.resolve())  # no token: no proof
+        self.assertIn("already_published=true", self.resolve(GH_TOKEN="t"))
+        for status, ahead in (("diverged", 2), ("ahead", 2), ("identical", 0)):
+            with self.subTest(status=status):
+                self.fake_compare(status, ahead_by=ahead)
+                self.assertIn("already_published=false", self.resolve(GH_TOKEN="t"))
+        self.fake_compare("behind")
+        self.assertIn("already_published=false", self.resolve(GH_TOKEN="t", FORCE_BUILD="true"))
+
+    def test_ancestor_flag_names_its_reason(self):
+        script = ROOT / "scripts/ci/nightly_next_same_sha.py"
+        env = {**self.env, "GH_TOKEN": "t", "GITHUB_REPOSITORY": "example/project"}
+        self.fake_compare("behind")
+        self.write_feed(ARM64, item(2, TIP_SHA))
+        run = lambda *a: subprocess.run(["python3", str(script), *a], env=env, capture_output=True, text=True, timeout=20)
+        self.assertEqual(run(SOURCE_SHA).returncode, 1)  # without the flag only the exact source counts
+        self.assertEqual(run("--or-ancestor", SOURCE_SHA).stdout.strip(), "ancestor")
+        self.write_feed(ARM64, item(2, SOURCE_SHA))
+        self.assertEqual(run("--or-ancestor", SOURCE_SHA).stdout.strip(), "published")
 
     def test_late_publication_skips_signing_for_only_the_resolved_source(self):
         flags = {"IN_SLOT": "1", "BUILD_SHA": SOURCE_SHA}

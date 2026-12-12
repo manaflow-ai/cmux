@@ -56,6 +56,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
+// Extensions' terminal.attach: apps::routing, unix-only like every app module, is its one caller.
+#[cfg(unix)]
 #[path = "app_terminal_attach.rs"]
 pub(crate) mod app_terminal_attach;
 

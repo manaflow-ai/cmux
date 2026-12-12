@@ -108,6 +108,8 @@ let package = Package(
         .target(name: "CmuxMobileTransport", dependencies: [
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
             .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"),
+            // The session timeline (SessionTimeline): link, channel and request steps.
+            .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
         ], resources: [.process("Resources")]),
         // Markdown: native block renderer for transcripts, WKWebView renderer (pooled) for the Feed and math.
         .target(name: "CmuxMobileMarkdown", dependencies: ["CmuxMobileDesign", "CmuxMobileModel"], resources: [.copy("Resources/web")]),
@@ -456,6 +458,9 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
         .package(path: "../../Packages/Shared/CMUXAuthCore"),
         .package(path: "../../Packages/Shared/CmuxConnectivityTelemetry"),
         .package(path: "../../Packages/Shared/CmuxTelemetryUplink"),
+        // CmuxMobileTransport and its tests record surface latency through it (run 48191264852:
+        // "unknown package 'CmuxSurfaceLatency' in dependencies of target 'CmuxMobileTransport'").
+        .package(path: "../../Packages/Shared/CmuxSurfaceLatency"),
         .package(path: "../../Packages/Shared/CmuxEgress"),
         .package(path: "../../vendor/stack-auth-swift-sdk-prerelease"),
         // CryptoKit's API for CmuxMobileNotifications (`import Crypto` where CryptoKit is absent).

@@ -1,7 +1,7 @@
-//! `cmux link seed promote --socket PATH LOCAL_FOLDER REMOTE_FOLDER` keeps the Cloud copy as
-//! the folder's source when its source on this Mac is gone for good (RFD 0206 option 3, step 3;
-//! the coordinator, 12-06: "Yes to the promoted field. It is reversible: --undo, and a later
-//! record can clear it. Readers ignore unknown values.").
+//! `cmux link seed promote --socket PATH [--store PLATFORM|default] LOCAL_FOLDER REMOTE_FOLDER`
+//! keeps the Cloud copy as the folder's source when its source on this Mac is gone for good
+//! (RFD 0206 option 3, step 3; the coordinator, 12-06: "Yes to the promoted field. It is
+//! reversible: --undo, and a later record can clear it. Readers ignore unknown values.").
 //!
 //! It promotes only a candidate ([`rule::candidate`]): this Mac's seed record for the pair
 //! exists, its local path does not, and the machine's partial note says `source_missing`. It
@@ -15,15 +15,23 @@
 //!
 //! A promote, and a promote of a folder already promoted, keeps the pair's store root alive
 //! (step 4, `sync_cli::keep_root_alive`): the root a push of it last registered is registered
-//! again, so the Cloud copy's blobs outlive the 90-day expiry while the folder stays promoted. A
-//! refused push of a promoted pair refreshes it too. `--undo` does not: from then on the root
-//! lives only as long as the pushes that resume register it.
+//! again, so the Cloud copy's blobs outlive the 90-day expiry while the folder stays promoted.
+//! It needs the store a push names, `--store PLATFORM|default` with the cmux credential on stdin;
+//! without it the root is `no_store`. A refused push of a promoted pair, and `seed pull` or
+//! `seed fetch --adopt` given `--store`, refresh it too. `--undo` does not, and takes no
+//! `--store`: from then on the root lives only as long as the pushes that resume register it.
 //!
 //! Output: one JSON line, `{"ok":true,"promoted":bool,"unchanged":bool,"root":WHAT}`, exit 0,
 //! where WHAT is what the store root got (`registered`, `fresh`, `no_store`, `not_in_store`,
 //! `failed`; absent after `--undo`); a refusal
 //! `{"ok":false,"error","error_code"}`, exit 1: `seed.no_previous` (no record),
 //! `seed.not_candidate` (the words say why and what to do instead), or the machine's own code.
+//!
+//! `--status [--socket PATH] [--json]` changes nothing: it says the folder's row (step 5 of the
+//! option, in the CLI: the app has no Cloud v1 folder row since cmux#76577), its line and the
+//! command behind each next step, as words or as `{"ok":true,"row","line","next"}`
+//! ([`status_line`]). The row, its words and its actions are [`rule::row`], [`rule::line`] and
+//! [`rule::actions`], so any surface that shows them later says the same.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -178,6 +186,102 @@ fn promote(
 /// never an `--undo`.
 pub(super) fn keeps_root(undo: bool, promoted: bool) -> bool {
     !undo && promoted
+}
+
+/// `--status`: the pair's row ([`rule::row`]), its line and each action's command. With no
+/// `socket` the machine's partial note goes unread, so a folder not yet promoted reads as no row.
+pub(super) fn status(
+    socket: Option<&Path>,
+    local: &Path,
+    remote: &str,
+) -> Result<Value, SeedError> {
+    let found =
+        find(local, remote).map_err(|error| SeedError::new("sync_failed", format!("{error:#}")))?;
+    let promoted = found.as_ref().is_some_and(|(_, kept)| kept.promoted.is_some());
+    let partial_reason = match (socket, &found) {
+        (Some(socket), Some(_)) if !promoted => pull::partial_reason(socket, remote)?,
+        _ => None,
+    };
+    let facts = rule::Facts {
+        record: found.is_some(),
+        local_exists: local.exists(),
+        partial_reason,
+        promoted,
+        partial_file: local.join(rule::PARTIAL_FILE).exists(),
+        missing: None,
+    };
+    let row = rule::row(&facts);
+    let target = rule::target(local, Path::exists);
+    Ok(status_line(row, socket, local, remote, &target))
+}
+
+/// [`status`]'s answer for `row`: `{"ok":true,"row":{"state",...},"line","next":[{"action",
+/// "title","command"}]}`. `target` is where Bring Back to New Folder lands.
+pub(super) fn status_line(
+    row: rule::Row,
+    socket: Option<&Path>,
+    local: &Path,
+    remote: &str,
+    target: &Path,
+) -> Value {
+    let next: Vec<Value> = rule::actions(row)
+        .iter()
+        .map(|&action| {
+            json!({
+                "action": action,
+                "title": action.title(),
+                "command": command(action, socket, local, remote, target),
+            })
+        })
+        .collect();
+    json!({"ok": true, "row": row, "line": rule::line(row, local), "next": next})
+}
+
+/// The `cmux link seed` command that runs `action`. A missing `socket` reads `PATH`.
+fn command(
+    action: rule::Action,
+    socket: Option<&Path>,
+    local: &Path,
+    remote: &str,
+    target: &Path,
+) -> String {
+    let socket =
+        socket.map_or_else(|| "PATH".to_owned(), |socket| quote(&socket.to_string_lossy()));
+    let (local, target, remote) =
+        (quote(&local.to_string_lossy()), quote(&target.to_string_lossy()), quote(remote));
+    match action {
+        rule::Action::KeepCloudCopy => {
+            format!("cmux link seed promote --socket {socket} {local} {remote}")
+        }
+        rule::Action::BringBackToNewFolder => {
+            format!("cmux link seed fetch --socket {socket} --adopt {target} {remote}")
+        }
+        rule::Action::ResumeFromThisMac => {
+            format!("cmux link seed promote --undo {local} {remote}")
+        }
+        rule::Action::KeepApart => {
+            format!("cmux link seed push --socket {socket} {local} NEW_REMOTE_FOLDER")
+        }
+    }
+}
+
+/// `text` as one shell word.
+fn quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// [`status_line`] for a person: the line, then each action and its command; or that there is
+/// nothing to do.
+pub(super) fn human(line: &Value, local: &Path) -> String {
+    let Some(words) = line.get("line").and_then(Value::as_str) else {
+        return format!("{}: nothing to do; it reads as a normal folder.", local.display());
+    };
+    let mut text = words.to_owned();
+    for step in line.get("next").and_then(Value::as_array).into_iter().flatten() {
+        let field = |name| step.get(name).and_then(Value::as_str).unwrap_or_default();
+        text.push_str(&format!("\n  {}: {}", field("title"), field("command")));
+    }
+    text
 }
 
 /// The refusal a push of a promoted pair answers, before it dials. The push it refuses still

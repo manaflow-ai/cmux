@@ -15,7 +15,7 @@ import Testing
         { block, after in
             switch block.head.key {
             case .section, .emptySection: guard after else { return nil }
-            case .group, .workspace, .item: break
+            case .group, .workspace, .item, .block: break
             default: return nil
             }
             guard every > 0, SidebarDragWindowLists.salt(String(describing: block.head.key), after ? 7 : 3) % every == 0 else { return nil }

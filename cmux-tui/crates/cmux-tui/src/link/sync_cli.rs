@@ -946,21 +946,48 @@ pub(super) fn push(socket: &Path, local: &Path, remote_root: &str) -> anyhow::Re
         return Err(refused);
     }
     let mut printer = progress_printer();
-    push_inner(socket, local, remote_root, &|_, _| true, false, None, Some(&mut printer))
+    push_inner(socket, local, remote_root, &|_, _| true, false, false, None, Some(&mut printer))
+}
+
+/// [`push`] that deletes nothing on the machine: a file gone here stays there with its record,
+/// counted `kept`. The resume of a partial copy (RFD 0206 goal 5, "nothing is deleted on either
+/// side") goes this way: the machine folder may hold what the chat wrote there, which a pull
+/// into another folder (`seed fetch --adopt`) recorded as if this Mac had pushed it.
+pub(super) fn push_sparing(
+    socket: &Path,
+    local: &Path,
+    remote_root: &str,
+) -> anyhow::Result<Summary> {
+    if let Some(refused) = super::seed_cli::promote_refusal(local, remote_root) {
+        return Err(refused);
+    }
+    let mut printer = progress_printer();
+    push_inner(socket, local, remote_root, &|_, _| true, false, true, None, Some(&mut printer))
 }
 
 /// [`push`] of the head's files at `subpath` (`cmux_git::harness_head::in_head`), its links
-/// and targets, before the head is marked (`seed_cli`); lists only their folders.
+/// and targets, before the head is marked (`seed_cli`); lists only their folders. With
+/// `spare_gone` it deletes nothing on the machine, as [`push_sparing`].
 pub(super) fn push_head(
     socket: &Path,
     local: &Path,
     remote_root: &str,
     subpath: &str,
+    spare_gone: bool,
 ) -> anyhow::Result<Summary> {
     let mut printer = progress_printer();
     let in_head = |relative: &str| cmux_git::harness_head::in_head(relative, subpath);
     let head = |relative: &str, _: bool| in_head(relative);
-    push_inner(socket, local, remote_root, &head, false, Some(&in_head), Some(&mut printer))
+    push_inner(
+        socket,
+        local,
+        remote_root,
+        &head,
+        false,
+        spare_gone,
+        Some(&in_head),
+        Some(&mut printer),
+    )
 }
 
 /// The heavy folder holding untracked `relative` under `top`, and why it stays here
@@ -1004,15 +1031,17 @@ pub(super) fn push_kept(
     remote_root: &str,
     keep: &dyn Fn(&str, bool) -> bool,
 ) -> anyhow::Result<Summary> {
-    push_inner(socket, local, remote_root, keep, true, None, None)
+    push_inner(socket, local, remote_root, keep, true, false, None, None)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_inner(
     socket: &Path,
     local: &Path,
     remote_root: &str,
     keep: &dyn Fn(&str, bool) -> bool,
     files_only: bool,
+    spare_gone: bool,
     head_links: Option<&(dyn Fn(&str) -> bool + Sync)>,
     mut progress: Option<&mut dyn FnMut(Progress)>,
 ) -> anyhow::Result<Summary> {
@@ -1120,7 +1149,8 @@ fn push_inner(
     let mut links = LinkSync::default();
 
     // Deletes first (file/folder swaps). A file changed remotely stays, keeping
-    // its record so a pull flags the conflict.
+    // its record so a pull flags the conflict; with `spare_gone` ([`push_sparing`]) every file
+    // gone here stays that way.
     let mut spared: Vec<(String, Pushed)> = Vec::new();
     for (relative, pushed) in &previous.files {
         if set.files.contains_key(relative) {
@@ -1128,7 +1158,7 @@ fn push_inner(
         }
         let target = format!("{remote_root}/{relative}");
         match listings.revision(&mut remote, &target)? {
-            Some(revision) if revision == pushed.revision => {
+            Some(revision) if revision == pushed.revision && !spare_gone => {
                 remote.delete(std::slice::from_ref(&target))?;
                 summary.deleted += 1;
             }

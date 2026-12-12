@@ -231,6 +231,33 @@ test("a fixed token wins and is left alone; a command's token is asked for once 
   auth.close();
 });
 
+test("a seed token (what `cmux move` minted while it started the bridge) signs the first call: no mint until it runs out or is refused", async () => {
+  let runs = 0;
+  let clock = 1_000_000;
+  let refuse = false;
+  const seen: (string | null)[] = [];
+  const opts: { baseUrl: string; token?: string; team?: string; fetch?: typeof fetch } = {
+    baseUrl: "http://x",
+    fetch: (async (_input: unknown, init?: RequestInit) => {
+      seen.push(new Headers(init?.headers).get("authorization"));
+      return new Response("{}", { status: refuse && seen.length === 3 ? 401 : 200 });
+    }) as unknown as typeof fetch,
+  };
+  const seed = parseMinted(JSON.stringify({ access_token: "seed", expires_in: 600, team: "team_0123456789abcdef0123" }));
+  const auth = accountAuth(opts, ["mint"], { run: async () => JSON.stringify({ access_token: `t${++runs}`, expires_in: 600 }), now: () => clock, seed: seed! });
+  expect(opts.token).toBe("seed");
+  await opts.fetch!("http://x/a");
+  expect(seen).toEqual(["Bearer seed"]);
+  expect(runs).toBe(0);
+  clock += 541_000;
+  await opts.fetch!("http://x/b");
+  expect(seen.at(-1)).toBe("Bearer t1");
+  refuse = true;
+  await opts.fetch!("http://x/c");
+  expect(seen.slice(2)).toEqual(["Bearer t1", "Bearer t2"]);
+  auth.close();
+});
+
 test("a chat's terminal wipes the tab before the machine's first output, and only on a terminal", () => {
   // The command a chat's Terminal button types asks for it; one typed by hand does not.
   expect(terminalCommand({ CMUX_CLOUD_V2_URL: "http://127.0.0.1:1", CMUX_CLOUD_V2_TOKEN_COMMAND: `["x"]` }, "/b", true)).toEndWith(" term --clear");

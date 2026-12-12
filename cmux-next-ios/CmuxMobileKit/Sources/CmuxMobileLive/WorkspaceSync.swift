@@ -21,8 +21,8 @@ public final class WorkspaceSync {
         }
     }
     public private(set) var identity: String?
-    /// What the Mac's daemon itself serves (its `identify` `capabilities` on this line), nil until
-    /// the line's setup answered. The daemon's own features (`agent-session-start-app-tab-v1`)
+    /// What the Mac's daemon itself serves (its `identify` `capabilities` on this line, empty for a
+    /// daemon whose answer lists none), nil until the line's setup answered and was read. The daemon's own features (`agent-session-start-app-tab-v1`)
     /// are listed here, never in the Mac host's `version` list (`AppStore.macCapabilities`).
     @ObservationIgnored public private(set) var daemonCapabilities: Set<String>?
     public private(set) var lastError: String? {
@@ -297,6 +297,85 @@ public final class WorkspaceSync {
     /// on from there (`WholeListResume`). Kept across lines (a rebind, a new link); a read of another
     /// Mac does not use it.
     @ObservationIgnored var listResume: WholeListResume?
+    /// The link the bound channel came on, and what its setup declared the phone as: the list's own
+    /// channel (`WorkspaceListLane`) opens on the same link and declares the same.
+    @ObservationIgnored private weak var listLink: (any MacLink)?
+    @ObservationIgnored private var listDevice: (id: String, name: String) = ("", "")
+    /// How many of a snapshot's pages are asked for at once (`snapshotPages`): enough that the link
+    /// is never idle between two pages, few enough that a read that is cut loses little.
+    nonisolated static let listWindow = 6
+    /// How long a link has to answer the probe that asks whether a stalled reply's link is alive.
+    nonisolated static let livenessProbe: Duration = .seconds(5)
+
+    /// Whether `link` still answers, for a reply that brought nothing for its stall window
+    /// (`DaemonClient.setLiveness`): a link that answers is carrying something else first, or is
+    /// changing paths, and the reply is waited for; a silent one fails it.
+    nonisolated static func liveness(of link: any MacLink) -> @Sendable () async -> Bool {
+        { [weak link] in
+            guard let link else { return false }
+            return await answers(link, within: DaemonClient.defaultDeadline)
+        }
+    }
+
+    /// Whether `link` is alive now: a frame from the Mac arrived within `window` (it is carrying
+    /// something), or it answers a probe. A link that cannot say when it last received (a test's,
+    /// a mock's) is not vouched for: a stalled reply on it fails as it always did.
+    nonisolated static func answers(_ link: any MacLink, within window: Duration) async -> Bool {
+        guard let ago = link.receivedAgo else { return false }
+        if ago < window { return true }
+        do {
+            _ = try await link.probe(timeout: livenessProbe)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Bytes of replies the list's own channels delivered on this line: with the bound channel's,
+    /// what the list's deadline counts as the list arriving (`LiveCoordinator.workspacesProgress`).
+    @ObservationIgnored private var listLane: WorkspaceListLane?
+    @ObservationIgnored private var listLaneDone: UInt64 = 0
+    var listLaneBytes: UInt64 {
+        get async { listLaneDone + (await listLane?.replyBytes ?? 0) }
+    }
+
+    /// Closes a read's list channel, keeping what it delivered in the line's count.
+    private func endListPages(_ lane: WorkspaceListLane) async {
+        let bytes: UInt64 = await lane.replyBytes
+        if listLane === lane {
+            listLane = nil
+            listLaneDone += bytes
+        }
+        await lane.close()
+    }
+
+    /// The reader of one list's pages: on the list's own channel where the link gives one
+    /// (`WorkspaceListLane`), each page logged with its time and bytes.
+    private func listPages(for client: DaemonClient) -> (lane: WorkspaceListLane, page: @Sendable (Data) async throws -> Data) {
+        let liveness: (@Sendable () async -> Bool)? = listLink.map(Self.liveness(of:))
+        let lane = WorkspaceListLane(link: listLink, bound: client, deviceID: listDevice.id, deviceName: listDevice.name,
+                                     liveness: liveness)
+        listLane = lane
+        let loadMac: String = macID
+        let page: @Sendable (Data) async throws -> Data = { json in
+            let asked = ContinuousClock.now
+            do {
+                // Timed where it is read (the list's channel, or the bound one): pages of a window
+                // overlap, each with its own sent, first byte and last byte.
+                let line: DaemonClient.ReceivedLine = try await lane.received(json)
+                WorkspaceListLoadRecorder.shared.request(macID: loadMac, cmd: "list-workspaces", sent: asked,
+                                                         firstByte: line.firstByteAt, lastByte: line.receivedAt,
+                                                         wireBytes: line.wireBytes, bytes: line.data.count)
+                let reply: Data = line.data
+                Self.listLog.notice("workspaces list: page ms=\(Self.milliseconds(since: asked), privacy: .public) bytes=\(reply.count, privacy: .public) asked=\(String(decoding: json.prefix(120), as: UTF8.self), privacy: .public)")
+                return reply
+            } catch {
+                Self.listLog.notice("workspaces list: page failed ms=\(Self.milliseconds(since: asked), privacy: .public) error=\(String(describing: error), privacy: .public) asked=\(String(decoding: json.prefix(120), as: UTF8.self), privacy: .public)")
+                throw error
+            }
+        }
+        return (lane, page)
+    }
     /// The last line's client, kept after it went: whether the Mac answered on it (`replyBytes`).
     @ObservationIgnored private(set) var lastLine: DaemonClient?
     /// How long a stopped read is gone on from: past it the Mac's list has likely moved on, and the
@@ -401,6 +480,45 @@ public final class WorkspaceSync {
         let replies: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>
         /// The setup asked for the list's first page (`prepare`'s `pages`), not the whole tree.
         var paged = false
+        /// What the setup declared the phone as: the list's own channel declares the same.
+        var deviceID = ""
+        var deviceName = ""
+        /// When the setup was written (the list load's start, `WorkspaceListLoadRecorder`), and how long
+        /// its answers took once they are all in.
+        var startedAt = ContinuousClock.now
+        var answered: Task<Duration, Never>?
+    }
+
+    /// The bind's steps, each with its time and bytes, at `notice` (kept in the device's log): a list
+    /// that never arrived over cellular left only errors there (2026-12-09), with nothing to say
+    /// which step waited.
+    nonisolated static let listLog = Logger(subsystem: "dev.cmux.mobile", category: "workspaces-list")
+
+    nonisolated static func milliseconds(since began: ContinuousClock.Instant) -> Int {
+        milliseconds(ContinuousClock.now - began)
+    }
+
+    nonisolated static func milliseconds(_ duration: Duration) -> Int {
+        let parts = duration.components
+        return Int(parts.seconds) * 1000 + Int(parts.attoseconds / 1_000_000_000_000_000)
+    }
+
+    /// What a `daemon` channel of the Workspaces list declares in `set-client-info`.
+    nonisolated static func clientInfo(deviceID: String, deviceName: String) -> [String: Any] {
+        [
+            "name": deviceName, "kind": "ios", "device_kind": "iphone", "device_name": deviceName, "device_id": deviceID,
+            // `page-tabs-v1`: the Mac's page tabs read as their page (a phone tab is a simulator tab).
+            // `list-workspaces-omit-empty-v1`: the list's rows come without their null, false, [] and
+            // {} fields (about half a tab's bytes), each read here as the value it left out
+            // (`DaemonTree`); `list-workspaces-slim-v1` also leaves out the fields the phone never
+            // reads (every tab stays). A daemon that knows only the first sends that shape; an older
+            // one drops both names and sends the whole shape.
+            // Each of the two unless its developer switch is off (`listCapabilities`).
+            // Reads a long list as snapshot pages: a whole-tree reply past the frame cap comes as
+            // `too_large` (`WholeListPages.isTooLarge`).
+            "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1"] + Self.listCapabilities()
+                + [Self.snapshotCapability],
+        ]
     }
 
     /// Starts `channel`'s client and sends the whole setup in one write (one
@@ -415,18 +533,19 @@ public final class WorkspaceSync {
     /// the rest are read (`firstList`). A tree that fits the page comes whole, as before.
     public nonisolated static func prepare(
         _ channel: any LinkChannel, deviceID: String, deviceName: String, pages: Bool = false, known: Bool? = nil,
+        compressed: Bool? = nil,
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline
     ) async -> Prepared {
-        let client = DaemonClient(channel: channel, orderedEvents: true)
+        // `compressed`: the channel was opened with `DeflatedMessage.channelArgs` (`channelArgs`, LiveCoordinator+Links);
+        // with `workspaces.deflate` off it was opened plain, and a line starting with 0x00 is text, not an envelope.
+        // nil: the channel was opened with `channelArgs()` as it reads now.
+        let client = DaemonClient(channel: channel, orderedEvents: true, compressed: compressed ?? !channelArgs().isEmpty)
         await client.start()
+        let startedAt = ContinuousClock.now
         let replies = Task.detached { () -> [Result<DaemonClient.ReceivedLine, any Error>] in
             let replies = await client.requestsOrdered([
-                ("set-client-info", [
-                    "name": deviceName, "kind": "ios", "device_kind": "iphone", "device_name": deviceName, "device_id": deviceID,
-                    // `page-tabs-v1`: the Mac's page tabs read as their page (a phone tab is a simulator tab).
-                    "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1"],
-                ]),
+                ("set-client-info", Self.clientInfo(deviceID: deviceID, deviceName: deviceName)),
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
                 ("list-agents", [:]),
@@ -437,7 +556,12 @@ public final class WorkspaceSync {
             ConnectTimeline.shared.mark("first_daemon_response")
             return replies
         }
-        return Prepared(client: client, replies: replies, paged: pages)
+        let answered = Task.detached { () -> Duration in
+            _ = await replies.value
+            return ContinuousClock.now - startedAt
+        }
+        return Prepared(client: client, replies: replies, paged: pages, deviceID: deviceID, deviceName: deviceName,
+                        startedAt: startedAt, answered: answered)
     }
 
     /// Binds a prepared `daemon` channel for `macID` and publishes its list
@@ -463,8 +587,16 @@ public final class WorkspaceSync {
         // This line's daemon says what it serves in its own setup answer.
         daemonCapabilities = nil
         self.macID = macID
+        let loads = WorkspaceListLoadRecorder.shared
+        loads.begin(macID: macID, at: prepared.startedAt)
         let client = prepared.client
         self.client = client
+        listLink = owner
+        listDevice = (prepared.deviceID, prepared.deviceName)
+        listLane = nil
+        listLaneDone = 0
+        // A reply that brings nothing for its window is given up only when the link is silent too.
+        await client.setLiveness(Self.liveness(of: owner))
         lastLine = client
         setupTask = prepared.replies
         // This line holds the rows from here: nothing the line before handed on runs after this.
@@ -502,7 +634,16 @@ public final class WorkspaceSync {
             if case .failure(let error) = result { return error }
             return nil
         }.first
+        loads.setup(macID: macID, sent: prepared.startedAt, replies: replies)
+        let setupMs: Int = Self.milliseconds(await prepared.answered?.value ?? (ContinuousClock.now - prepared.startedAt))
+        let setupBytes: [Int] = replies.map { (try? $0.get().data.count) ?? -1 }
+        // One write, five answers in order: set-client-info, identify, subscribe, list-agents and the
+        // list's first page (-1: no answer).
+        let setupWire: UInt64 = await client.replyBytes
+        let setupSizes: String = setupBytes.map(String.init).joined(separator: ",")
+        Self.listLog.notice("workspaces bind: setup ms=\(setupMs, privacy: .public) bytes=\(setupSizes, privacy: .public) wire=\(setupWire, privacy: .public) paged=\(prepared.paged, privacy: .public)")
         if let error = transportError {
+            loads.finish(macID: macID, outcome: .failed, reason: "setup")
             lastError = LinkController.reason(error)
             identity = nil
             daemonCapabilities = nil
@@ -519,6 +660,7 @@ public final class WorkspaceSync {
             }
             identity = setup.identity
             daemonCapabilities = setup.capabilities
+            loads.capabilities(macID: macID, setup.capabilities ?? [])
             listsKnown = setup.listsKnown
             listsPages = setup.pages
             // A reconnect's list counts a prompt only by its own time (a turn already running
@@ -538,7 +680,10 @@ public final class WorkspaceSync {
                 // into the Mac's a round trip later. The rest (personal rows, rooms; `list-personal`
                 // can be megabytes) is read right after the list, as on every bind. A Mac without
                 // the document answers at once, and its first list is the daemon's order.
+                let asked = ContinuousClock.now
                 let document = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
+                Self.listLog.notice("workspaces bind: sidebar.get ms=\(Self.milliseconds(since: asked), privacy: .public) bytes=\(document?.count ?? -1, privacy: .public)")
+                loads.read(macID: macID, "sidebar.get", sent: asked, bytes: document?.count ?? 0)
                 guard self.client === client, !Task.isCancelled else {
                     await closeFailedClient(client)
                     return
@@ -549,14 +694,20 @@ public final class WorkspaceSync {
                 }
             }
             // A setup that asked for the first page reads the rest now, showing the rows as they come.
-            let snapshot = prepared.paged ? try await firstList(listed, pages: setup.pages, from: client) : listed
+            // A whole tree past the frame cap came as `too_large` (a Mac that makes snapshots): read as pages.
+            let tooLarge: Bool = !prepared.paged && Self.isTooLarge(listed)
+            let listAsked = ContinuousClock.now
+            let snapshot = prepared.paged || tooLarge ? try await firstList(listed, pages: setup.pages || tooLarge, from: client) : listed
+            Self.listLog.notice("workspaces bind: whole list ms=\(Self.milliseconds(since: listAsked), privacy: .public) bytes=\(snapshot.count, privacy: .public) since_setup_ms=\(Self.milliseconds(since: prepared.startedAt), privacy: .public)")
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
                 return
             }
+            loads.mark(macID: macID, .applyStart)
             let next = try await projection.reset(snapshot: snapshot, macID: macID,
                                                   previous: previous,
                                                   agents: agents, activity: activity, arrangement: arrangement)
+            loads.mark(macID: macID, .applyEnd)
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
                 return
@@ -571,19 +722,25 @@ public final class WorkspaceSync {
             onTree?(next)
             onTerminalOutput?(nil)
             drain()
+            loads.mark(macID: macID, .live)
+            let rows = next.workspaces.reduce(0) { $0 + ($1.macID == macID ? 1 : 0) }
             // The Mac's own order and pins follow in one more round trip.
             Task {
+                // The load ends once those reads are in: they hold "Updating…" too.
+                defer { loads.finish(macID: macID, outcome: .complete, rows: rows) }
                 guard self.client === client else { return }
                 await refresh()
             }
         } catch {
+            loads.finish(macID: macID, outcome: .failed, reason: "list")
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
                 return
             }
             initializing = false
             lastError = LinkController.reason(error)
-            log.error("daemon bind failed: \(String(describing: error), privacy: .public)")
+            let keptPages: Int = listResume?.count ?? 0
+            log.error("daemon bind failed: \(String(describing: error), privacy: .public) since_setup_ms=\(Self.milliseconds(since: prepared.startedAt), privacy: .public) pages_kept=\(keptPages, privacy: .public)")
             drain()
         }
     }
@@ -666,8 +823,13 @@ public final class WorkspaceSync {
     /// a channel instead of failing on this one) and asks for a new channel (`onChannelLost`).
     private func channelClosed(_ closed: DaemonClient, owner: any MacLink) async {
         guard client === closed else { return }
-        log.error("daemon channel closed under the workspaces list")
-        lostTo = closed.closedBy
+        // Who closed it and why (the Mac's daemon dropping a connection it could not write to, the
+        // link's own "not read" rule, the Mac's host): the code the close came with.
+        let by: LinkError? = closed.closedBy
+        let code: String = by?.code ?? "none"
+        let why: String = by?.message ?? ""
+        log.error("daemon channel closed under the workspaces list code=\(code, privacy: .public) reason=\(why, privacy: .public)")
+        lostTo = by
         await closeFailedClient(closed)
         onChannelLost?(owner)
     }
@@ -1143,6 +1305,7 @@ public final class WorkspaceSync {
     /// no whole tree.
     private func showFirstRows(_ part: DaemonTree, of client: DaemonClient) {
         guard self.client === client, tree == nil, pendingPublication == nil else { return }
+        WorkspaceListLoadRecorder.shared.mark(macID: macID, .firstRows)
         onFirstRows?(part)
     }
 
@@ -1185,15 +1348,25 @@ public final class WorkspaceSync {
         var fields: [String: Any] = [:]
         if takesKnown { fields["known"] = [String: Any]() }
         let params: Data = try JSONSerialization.data(withJSONObject: fields)
+        // A Mac that cuts its pages from one snapshot is read that way. The setup's first page was
+        // sent before the Mac said so, without `snapshot`: `wholeList` asks for the first page again
+        // when that page has more after it (it was shown already, through `firstRows`).
+        let snapshots: Bool = daemonCapabilities?.contains(Self.snapshotCapability) == true
         let resume: WholeListResume? = freshResume
         let saved: @Sendable (WholeListResume?) async -> Void = resumeSaver(for: client)
         let firstRows: (@Sendable (Data) async -> Void)? = firstRowsHandler(for: client)
-        let page: @Sendable (Data) async throws -> Data = { json in
-            let asked: [String: Any] = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
-            return try await client.requestReceiving("list-workspaces", params: asked).data
+        // The pages are read on the list's own channel, off the stream the chat and terminals share.
+        let reader = listPages(for: client)
+        do {
+            let whole: Data = try await Self.wholeList(params: params, pages: true, snapshots: snapshots, first: first,
+                                                       resume: resume, macID: macID, window: Self.listWindow, saved: saved,
+                                                       firstRows: firstRows, request: reader.page)
+            await endListPages(reader.lane)
+            return whole
+        } catch {
+            await endListPages(reader.lane)
+            throw error
         }
-        return try await Self.wholeList(params: params, pages: true, first: first, resume: resume, macID: macID,
-                                        saved: saved, firstRows: firstRows, request: page)
     }
 
     /// The Macs whose daemon paged `list-workspaces` at their last setup (`list-workspaces-page-v1`
@@ -1277,7 +1450,14 @@ public final class WorkspaceSync {
             }
         }
         let identity = identify.map { "\($0["app"] as? String ?? "cmux-tui") \($0["version"] as? String ?? "") protocol \($0["protocol"] as? Int ?? 0)" }
-        let listed = identify?["capabilities"] as? [String]
+        // A daemon whose readable answer lists none serves none of them: an empty set. An answer
+        // that can't be read (no object, a list that isn't one of names) says nothing of what it
+        // serves: nil, as before the setup answered (``daemonCapabilities``).
+        let listed: [String]? = switch identify?["capabilities"] {
+        case nil: identify == nil ? nil : []
+        case let names as [String]: names
+        default: nil
+        }
         let capabilities = listed ?? []
         return (identity, listed.map(Set.init), agents, capabilities.contains(Self.knownCapability),
                 capabilities.contains(Self.pagesCapability))
@@ -1354,12 +1534,20 @@ public final class WorkspaceSync {
                     // Typed one by one, as in `firstList` (the one-expression form crashed the type checker).
                     let resume: WholeListResume? = freshResume
                     let saved: @Sendable (WholeListResume?) async -> Void = resumeSaver(for: client)
-                    let page: @Sendable (Data) async throws -> Data = { json in
-                        let asked: [String: Any] = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
-                        return try await client.requestReceiving("list-workspaces", params: asked).data
+                    // The first request (with `known`) stays on this channel; pages go on the list's own.
+                    let reader = listPages(for: client)
+                    // Pages cut from one snapshot when the Mac says it makes them (`snapshotList`).
+                    let snapshots: Bool = daemonCapabilities?.contains(Self.snapshotCapability) == true
+                    let reply: Data
+                    do {
+                        reply = try await Self.wholeList(params: params, pages: listsPages, snapshots: snapshots, resume: resume,
+                                                         macID: macID, window: Self.listWindow, saved: saved,
+                                                         firstRows: firstRows, request: reader.page)
+                        await endListPages(reader.lane)
+                    } catch {
+                        await endListPages(reader.lane)
+                        throw error
                     }
-                    let reply = try await Self.wholeList(params: params, pages: listsPages, resume: resume, macID: macID,
-                                                         saved: saved, firstRows: firstRows, request: page)
                     guard self.client === client, !Task.isCancelled else { return }
                     if sendsKnown, Self.isUnchanged(reply) {
                         let next = await projection.rearrange(arrangement)
@@ -1430,9 +1618,21 @@ public final class WorkspaceSync {
         arrangementStale = false
         // As large as a whole list (1.9 MB on a Mac with a long history): its deadline counts
         // from the last bytes received.
-        let personal = try? await client.requestReceiving("list-personal").data
+        let loads = WorkspaceListLoadRecorder.shared
+        let loadMac = macID
+        let personalSent = ContinuousClock.now
+        let personalReply = try? await client.requestReceiving("list-personal")
+        let personal = personalReply?.data
+        if let personalReply {
+            loads.request(macID: loadMac, cmd: "list-personal", sent: personalSent, firstByte: personalReply.firstByteAt,
+                          lastByte: personalReply.receivedAt, wireBytes: personalReply.wireBytes, bytes: personalReply.data.count)
+        }
+        let layoutSent = ContinuousClock.now
         let layout = try? await client.resourceRequest("sidebar_layout.get", deadline: .seconds(10))
+        loads.read(macID: loadMac, "sidebar_layout.get", sent: layoutSent, bytes: layout?.count ?? 0)
+        let documentSent = ContinuousClock.now
         let document = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
+        loads.read(macID: loadMac, "sidebar.get", sent: documentSent, bytes: document?.count ?? 0)
         let next = await Task.detached { Self.arrangement(personal: personal, layout: layout, document: document) }.value
         // Bound to another Mac meanwhile: not this one's.
         guard self.client === client else { return }
@@ -1472,10 +1672,33 @@ public final class WorkspaceSync {
         return object
     }
 
+    /// The list capabilities this phone asks for: each unless its developer switch turns it off
+    /// (`workspaces.omitEmpty`, `workspaces.slim`), to compare the same phone and Mac without it.
+    nonisolated static func listCapabilities(_ defaults: UserDefaults = .standard) -> [String] {
+        var words: [String] = []
+        if defaults.string(forKey: "devswitch.workspaces.omitEmpty") != "off" { words.append(omitEmptyCapability) }
+        if defaults.string(forKey: "devswitch.workspaces.slim") != "off" { words.append(slimRowsCapability) }
+        return words
+    }
+
+    /// The daemon channel's open args: deflate unless `workspaces.deflate` is off.
+    nonisolated static func channelArgs(_ defaults: UserDefaults = .standard) -> [String: String] {
+        defaults.string(forKey: "devswitch.workspaces.deflate") == "off" ? [:] : DeflatedMessage.channelArgs
+    }
+
+    /// The client capability that asks for `list-workspaces` rows without their empty fields.
+    nonisolated static let omitEmptyCapability = "list-workspaces-omit-empty-v1"
+    /// The client capability that asks for slim `list-workspaces` rows: every workspace, screen, pane and
+    /// tab with only the fields `DaemonTree` and `WorkspaceProjection` read (cmux-tui `tree_json::slim_fields`).
+    nonisolated static let slimRowsCapability = "list-workspaces-slim-v1"
+
     /// The daemon's capability for `known` on `list-workspaces`.
     nonisolated static let knownCapability = "list-workspaces-known-v1"
     /// The daemon's capability for `limit` and `after` pages of `list-workspaces`.
     nonisolated static let pagesCapability = "list-workspaces-page-v1"
+    /// The daemon's capability for `snapshot` pages and the `since` catch-up of `list-workspaces`
+    /// (`WorkspaceSync.snapshotList`). An older daemon refuses both fields, so neither is sent to it.
+    nonisolated static let snapshotCapability = "list-workspaces-snapshot-v1"
 
     /// `list-workspaces`' params: the held tree as `known` (`{}` before a revision) when the
     /// daemon takes it, else none. Built off the main actor so the dictionary starts in its own

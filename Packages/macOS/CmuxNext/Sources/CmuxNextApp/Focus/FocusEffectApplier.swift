@@ -180,12 +180,12 @@ final class FocusEffectApplier: FocusEffectApplying {
         }
     }
 
-    /// The pane's content when it shows `tab` now, else nil (not presented
-    /// yet; `contentPresented` re-applies).
+    /// The pane's content when it shows `tab` now, else nil (not presented yet; `contentPresented` re-applies). A stand-in's page that its
+    /// daemon tab took (`TabContentCache.moveBrowser`) is still the pane's while its chrome shows it: its omnibar keeps the keyboard and the typed text.
     private func presented(pane: String, tab: String) -> TabContent? {
         guard let controller = content?.paneController(key: pane), controller.currentTabKey == tab,
               controller.view.window != nil else { return nil }
-        return controller.currentContent
+        return controller.currentContent ?? controller.daemon.store.creations.replacement(ofStandIn: tab, in: controller.pane).flatMap { controller.services.cache.browsers[$0.id] }.flatMap { controller.view.browserChrome.chrome?.shows($0.state) == true ? TabContent.browser($0) : nil }
     }
 
     private func focusPage(_ page: any BrowserTab, in window: NSWindow) {

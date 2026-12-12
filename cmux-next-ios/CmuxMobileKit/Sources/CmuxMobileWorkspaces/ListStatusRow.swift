@@ -18,6 +18,7 @@ public struct ListStatusRow: View {
     }
 
     let state: State
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(_ state: State) { self.state = state }
 
@@ -47,7 +48,8 @@ public struct ListStatusRow: View {
         // A section header would set it in capitals.
         .textCase(nil)
         .accessibilityElement(children: .combine)
-        .animation(.easeInOut(duration: 0.2), value: state)
+        // Reduce Motion: the new line shows at once.
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: state)
     }
 }
 #endif

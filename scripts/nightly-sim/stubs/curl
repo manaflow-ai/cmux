@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# A `curl` for nightly-sim: no network. Every call is logged and fails as a connection refusal (exit 7), so a step
+# reads the service as down and takes its fail-open path.
+[ -z "${NIGHTLY_SIM_CALLS:-}" ] || printf 'curl %s -> refused (exit 7)\n' "$*" >> "$NIGHTLY_SIM_CALLS"
+exit 7

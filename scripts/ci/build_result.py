@@ -9,11 +9,11 @@ cmux-tui-build-package.yml's `build` job looks up its key right after checkout. 
 green run of the same key uploaded and skips every build step; the upload steps then publish those bytes.
 
 The key is a hash of everything the leg's output depends on:
-- the source tree (BUILD_RESULT_TREE_KEY, `cmux_tui_tree_key.py key --version v1 HEAD`): the hash of every tree and
-  blob a cmux-tui build reads, the same key cmux-tui-artifacts.yml publishes under. Two commits with the same tree
-  build the same binaries, so a feat-cmux-next push that touched nothing the build reads reuses the last result.
-  The commit (BUILD_RESULT_COMMIT) replaces it when there is no tree key, and joins it on a leg that packages or
-  attests npm or PyPI packages (their names and provenance carry the commit);
+- the checked-out commit (BUILD_RESULT_COMMIT), except on a test or check leg (input reuse_by_tree) that ships
+  nothing: there the source tree (BUILD_RESULT_TREE_KEY, `cmux_tui_tree_key.py key --version v1 HEAD`, the hash of
+  every tree and blob a cmux-tui build reads, the key cmux-tui-artifacts.yml publishes under) takes its place, so a
+  feat-cmux-next push that touched nothing the build reads reuses the last result. A leg that packages or attests
+  npm or PyPI packages keeps the commit even then, and so does a leg with no tree key;
 - the workflow's own commit (BUILD_RESULT_WORKFLOW_SHA) only when it is not the checked-out commit: the build
   workflow and every script it runs are tree inputs, so they are keyed already unless another commit's workflow
   builds this checkout;
@@ -23,8 +23,10 @@ The key is a hash of everything the leg's output depends on:
 - the repository variables compiled into the binaries (BUILD_RESULT_VARS).
 
 A reused binary carries the build identity of the commit that built it, one with this same tree: the manifest
-records that commit and `unpack` prints it as the step output `commit`, which the identity check after the restore
-compares against. Re-stamping restored bytes is not done: the identity is compiled in (option_env!) and the darwin
+records that commit, `unpack` writes it as the step output `commit` beside `reused_at` (the commit that reused it),
+and the identity check after the restore compares the binary against the build commit. Every leg that ships (npm,
+PyPI, attestations, the nightly, release and machine channel builds) keeps reuse_by_tree off, so its binaries
+always report their own commit. Re-stamping restored bytes is not done: the identity is compiled in (option_env!) and the darwin
 binaries are signed, so a patched binary would be bytes no green leg ever built and checked.
 
 Never a false green: a result is stored only by a leg whose every step passed, and unpack places nothing unless the
@@ -70,9 +72,11 @@ def key(env: dict[str, str]) -> str:
     if not TREE_KEY.fullmatch(tree):
         tree = ""
     workflow = env.get("BUILD_RESULT_WORKFLOW_SHA", "")
+    if inputs.get("reuse_by_tree") is not True or any(inputs.get(name) is True for name in COMMIT_BOUND):
+        tree = ""
     source = {
         "tree": tree,
-        "commit": commit if not tree or any(inputs.get(name) is True for name in COMMIT_BOUND) else "",
+        "commit": "" if tree else commit,
         "workflow": "" if workflow == commit else workflow,
     }
     kept = {k: v for k, v in sorted(inputs.items()) if k not in NOT_IN_KEY}
@@ -197,7 +201,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--key")
     parser.add_argument("--root", type=Path, default=Path("."))
     parser.add_argument("paths", nargs="*")
-    args = parser.parse_args(argv)
+    # Intermixed: `pack --dir D --key K dist` puts the paths after the options. Plain parse_args on Python before 3.12
+    # (the Linux runners' python3) gives "command" and the empty "paths" the word "pack" together and then refuses
+    # "dist" as unrecognized, so no Linux leg ever stored a result (job 148474318217, 2026-12-09).
+    args = parser.parse_intermixed_args(argv)
     env = dict(os.environ)
     if args.command == "key":
         print(f"key={key(env)}")
@@ -209,13 +216,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"stored {len(manifest['files'])} files for key {args.key[:16]}")
         return 0
     hit, line, commit = unpack(args.dir, args.key, args.root)
+    reused_at = env.get("BUILD_RESULT_COMMIT", "")
+    if hit and reused_at and reused_at != commit:
+        line += f" Built at {commit}, reused at {reused_at} (same source tree)."
     print(line)
     output = env.get("GITHUB_OUTPUT")
     if output:
         with open(output, "a", encoding="utf-8") as out:
             out.write(f"hit={'true' if hit else 'false'}\n")
             if hit:
-                out.write(f"commit={commit}\n")
+                out.write(f"commit={commit}\nreused_at={env.get('BUILD_RESULT_COMMIT', '')}\n")
     summary = env.get("GITHUB_STEP_SUMMARY")
     if summary and hit:
         with open(summary, "a", encoding="utf-8") as out:

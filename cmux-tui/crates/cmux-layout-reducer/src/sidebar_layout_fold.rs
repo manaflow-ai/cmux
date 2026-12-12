@@ -335,31 +335,8 @@ pub fn fold_spliced(
             row.depth = member_depth;
             row
         };
-    if collapsed {
-        // The selected workspace, and one selected here before, stay visible members (`make`).
-        let kept: Vec<(usize, &Workspace)> = members
-            .iter()
-            .enumerate()
-            .filter_map(|(i, member)| match member {
-                Member::Workspace(ws) if o.shown_in_collapsed(&group.id, &ws.id) => {
-                    shown.iter().find(|w| w.id == ws.id).map(|w| (i, *w))
-                }
-                _ => None,
-            })
-            .collect();
-        for (n, (child_index, ws)) in kept.iter().enumerate() {
-            let row = member_row(
-                Key::Workspace(ws.id.clone()),
-                y,
-                ws.height,
-                *child_index,
-                n + 1 == kept.len(),
-                Content::base(ws),
-            );
-            y += row.height + m.row_spacing;
-            built.push(row);
-        }
-    } else {
+    // A collapsed group draws its header alone (`make`): no member row, the active workspace's neither.
+    if !collapsed {
         for (child_index, member) in members.iter().enumerate() {
             let last = child_index + 1 == members.len();
             let row = match member {

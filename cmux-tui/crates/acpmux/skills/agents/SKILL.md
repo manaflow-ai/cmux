@@ -190,7 +190,7 @@ the person's prompt. What the receiver gets depends on who you are to it:
 | the session that started it or first gave it work | a prompt, its own turn | yes | `send --wait` prints it |
 | another session, with `--wait` | a question in its inbox | yes | `send --wait` prints that turn's reply |
 | another session, with `--no-wait` | an action in its inbox | not at once: it goes with its next turn, or wakes it by its deadline (15 minutes for an action, 60 for an FYI; `--within 90s` sooner) | it answers with `inbox_reply` or the `send` tool |
-| another session, `--no-wait --class question` or `block` | a question in its inbox | yes | that turn's report comes back to you (to your subagent, if one asked); not to a session on another machine |
+| another session, `--no-wait --class question` or `block` | a question in its inbox | yes | it answers with `inbox_reply` or the `send` tool; its turn's text stays in its own chat |
 | the person, in a plain terminal | the person's prompt | yes | streamed |
 
 - `--class question` or `block` always wakes the receiver; `result` (an
@@ -511,6 +511,8 @@ cmux agent chats roots                         # which folders the index reads, 
 cmux agent board                               # this machine's branches, read-only (`--json` for scripts)
 cmux agent resolve 'https://cmux.com/deeplink/agent?harness=claude&session=…'   # the session a link, id or name names
 cmux agent who-else src/lib.rs --topic "resize lag" # live and recent sessions here and on peers on these files or topic
+cmux agent who --workspace current               # every agent in this cmux workspace: harness, host, state, goal, agent and tab links
+cmux agent who --tab cmux-nightly://tab/tab_…      # the agent resident in a tab (any build's link), or "no agent in this tab"
 cmux agent history NAME                            # what a session did, one turn per line
 cmux agent ledger --since 30d --by pr          # what turns cost, per repo, pull request, day, model or account
 cmux agent bead ls cx-cus7j.230                # the sessions working on a tracker bead
@@ -532,9 +534,11 @@ surface, one line each in `cmux agent --help`: `race` and `compare` (one task on
 several models), `fork-run` (fork a Cloud machine N ways, keep one), `continue`
 (move a chat to another harness), `briefs` and `task` (tracked work), `watch`
 (wake me when others finish), `inbox` and `deliver` (durable messages, reports),
-`trigger` (wake a Cloud chat on a CI failure or PR comment), `forum`, `run-ask`
+`trigger` (wake a Cloud chat on a CI failure or PR comment), `hooks` (hook providers every
+chat gets on its own stream), `forum`, `run-ask`
 (run an accepted forum run ask here or through the scheduler), `bridge`,
-`desktop` and `register` (desktop apps), `group` (sidebar
+`desktop` and `register` (desktop apps), `mac` (the folders your other
+machines may read here), `group` (sidebar
 groups), `account` (sign the Codex, Claude and GitHub accounts in or out, add,
 switch, remove, list; `account readiness` says which still need installing or a
 sign-in), `harness`, `capabilities`,

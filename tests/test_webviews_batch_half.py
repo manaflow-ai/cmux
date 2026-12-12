@@ -22,13 +22,13 @@ def test_two_runs_cover_every_shard_and_keep_shard_one():
 def test_bad_matrix_prints_nothing():
     for bad in ("", "{}", "[{\"x\": 1}]", "[]"):
         r = subprocess.run([sys.executable, str(ROOT / "scripts/ci/webviews_batch_half.py"), "--run-number", "3",
-                            "--matrix", bad], capture_output=True, text=True)
+                            "--matrix", bad], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         assert r.returncode != 0 and r.stdout == ""
 
 
 def test_cli_prints_compact_json():
     r = subprocess.run([sys.executable, str(ROOT / "scripts/ci/webviews_batch_half.py"), "--run-number", "4",
-                        "--matrix", json.dumps(MATRIX)], capture_output=True, text=True, check=True)
+                        "--matrix", json.dumps(MATRIX)], capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
     assert [e["shard"] for e in json.loads(r.stdout)] == [1, 2, 4, 6, 8, 10, 12]
 
 

@@ -483,6 +483,9 @@ public final class MainThreadWatchdog: Sendable {
     // MARK: - Watchdog thread
 
     func watch(sampler: ThreadStackSampler?) {
+        // The ended stall copies its stack from the sampler this thread samples with (endStall), whoever
+        // started the loop: start() stores the same one, a test that runs the loop itself does not.
+        self.sampler.withLock { $0 = sampler }
         // Once with the initial values while nothing is suspended: its first suspended call then fills no Swift
         // runtime cache (a Debug build's generic atomics resolve their witness tables on first use).
         publishSample(board: nil, count: 0, beat: .max)

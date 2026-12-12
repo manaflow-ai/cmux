@@ -70,7 +70,7 @@ struct AgentTabContent {
             AgentPaneNewTabFrame.shared.capture(view, in: pane.view.contentHost)
             BenchSpans.mark(view.superview is PageOffscreenParking ? "newTab.show.parked" : "newTab.show")
         }
-        if view.model.hasPainted, view.superview is PageOffscreenParking { coverMove(of: view) }
+        if view.arrivesByMove(into: pane.view) { coverMove(of: view) }
         AgentReplySites(services: services).wire(view.model.replyLinks)
         return .agent(view)
     }

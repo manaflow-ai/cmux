@@ -5,7 +5,7 @@ use super::*;
 /// unsettled, so its holder waited on it until the agent ended. It fails now.
 #[tokio::test]
 async fn a_writer_that_panics_fails_the_message_it_had() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let profile: HarnessProfile =
         serde_json::from_value(serde_json::json!({"argv": ["/usr/bin/env", "python3", fake]}))
             .unwrap();
@@ -31,7 +31,7 @@ async fn a_writer_that_panics_fails_the_message_it_had() {
 /// before it hands on an answer never waits on a full stdin queue.
 #[tokio::test]
 async fn an_empty_batch_of_server_lines_queues_nothing() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let profile: HarnessProfile =
         serde_json::from_value(serde_json::json!({"argv": ["/usr/bin/env", "python3", fake]}))
             .unwrap();
@@ -189,7 +189,7 @@ async fn an_answer_a_translator_took_is_not_cut_while_queued() {
 /// exits) does not settle it while its writer still has it.
 #[tokio::test]
 async fn only_its_writer_settles_a_direct_agents_message() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let profile: HarnessProfile =
         serde_json::from_value(serde_json::json!({"argv": ["/usr/bin/env", "python3", fake]}))
             .unwrap();

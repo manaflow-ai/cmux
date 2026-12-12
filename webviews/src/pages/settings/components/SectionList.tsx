@@ -11,6 +11,7 @@ import { isExperimentalCategory, useBetaChips } from "../betaChips";
 import { BetaChip } from "./BetaChip";
 import { followScrollEdges } from "../../../ui/scrollEdges";
 import { followStripWheel, revealInStrip } from "./sectionStrip";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
 type Mark = "warning" | "lock";
 
@@ -106,6 +107,8 @@ export const SectionList = memo(function SectionList({
   // The sidebar reads three parts of the page's state, each on its own, so it renders only when one
   // of them changes, not on every store change.
   const devBuild = useDevBuild();
+  // cmux Cloud's categories hide and show with its release flag (categories.ts categoryHidden).
+  useReleaseFlag("cloudRelease");
   const fileName = useSettingsSelector(hostFileName);
   const marks = useSettingsSelector(sidebarMarks, sameMarks);
   const betaChips = useBetaChips();

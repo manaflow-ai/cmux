@@ -343,6 +343,29 @@ fn a_drained_lane_host_is_never_a_placement_candidate() {
     }
 }
 
+/// A server (`agent_sessions` false) is never a placement candidate, whatever its lanes say (Leo,
+/// 2026-12-04: "we can only do ssh and such, and we cant start and resume claude sessions there").
+#[test]
+fn a_server_with_agent_sessions_off_is_refused() {
+    let both =
+        [c("big", health(60.0, 32, 1.0, 400.0, 0)), c("small", health(5.0, 8, 7.9, 30.0, 0))];
+    let mut reg = registry();
+    reg["machines"]["big"]["lanes"]["accept_new"] = json!(true);
+    reg["machines"]["big"]["agent_sessions"] = json!(false);
+    let v = place(&both, Some(&reg), Work::Agent);
+    assert_eq!(v["pick"], "small", "{v}");
+    assert_eq!(host(&v, "big")["refused"], "no agent sessions (agent_sessions false)");
+    reg["machines"]["big"]["agent_sessions_why"] = json!("ssh only");
+    assert_eq!(
+        host(&place(&both, Some(&reg), Work::Agent), "big")["refused"],
+        "no agent sessions: ssh only"
+    );
+    for on in [json!(true), Value::Null] {
+        reg["machines"]["big"]["agent_sessions"] = on.clone();
+        assert_eq!(place(&both, Some(&reg), Work::Agent)["pick"], "big", "{on}");
+    }
+}
+
 /// A machine that is never a lane host (`lanes.lane_host` false: Leo's own box; Leo,
 /// 2026-11-27: "then please don't rely on" it) is refused even while it accepts new lanes.
 #[test]

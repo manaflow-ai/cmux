@@ -284,8 +284,10 @@ class R2UploadRequestsTests(unittest.TestCase):
 
     def test_a_download_that_trickles_is_cut_at_its_deadline(self):
         # Never idle long enough for the socket timeout, never done.
+        # The floor rate is set so high that the object's size never stretches the 1 s deadline
+        # (_size_deadline: 1 GiB at the default 256 KiB/s would allow 4,096 s, past this test's 10 s bound).
         self.env.update(CMUX_R2_UPLOAD_RETRY_DELAY="0", CMUX_R2_UPLOAD_ATTEMPTS="2",
-                        CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS="1")
+                        CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS="1", CMUX_R2_DOWNLOAD_MIN_BYTES_PER_SECOND=str(1 << 40))
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):

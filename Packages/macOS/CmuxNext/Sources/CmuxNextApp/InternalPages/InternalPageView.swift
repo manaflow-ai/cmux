@@ -71,7 +71,7 @@ final class InternalPageView: TitleRowHostView, PaneKeyResizeHeld {
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-    override func layout() { PageWebView.clipChromiumFrame(of: content, in: self); super.layout() } // Chrome's frame line, clipped
+    override func layout() { pagePlacement.layOutByEngine(); PageWebView.clipChromiumFrame(of: content, in: self); super.layout() } // a page out of sight for a hold that fell back to WebKit is back in place; Chrome's frame line, clipped
 
     /// The view that takes the keyboard when the tab is focused: a native
     /// page's primary input (the docked Home's message box), a React page's

@@ -7,7 +7,7 @@ use super::*;
 mod link_wait;
 mod prompt_order;
 pub(super) use link_wait::{PROMPT_LINK_WAIT, await_link};
-use prompt_order::gated;
+use prompt_order::gated_timed;
 
 use link_wait::*;
 
@@ -288,13 +288,12 @@ fn name_sender(hub: &Arc<Hub>, conn: &Arc<Conn>, p: &mut Value) {
         "host": crate::hub::host_label(),
     });
     // Its given name too, so the peer's chat names it as people do (`session_handle.rs`).
-    if let Some(given) = hub
-        .resolve(caller)
-        .ok()
-        .and_then(|s| s.read_meta(|m| m.handle.clone()))
-        .filter(|h| crate::session_handle::valid(h))
-    {
-        message_sender.set("displayName", json!(given));
+    let from = hub.resolve(caller).ok().map(|session| session.meta_shared());
+    if let Some(sender) = &from {
+        if let Some(given) = sender.handle.as_deref().filter(|h| crate::session_handle::valid(h)) {
+            message_sender.set("displayName", json!(given));
+        }
+        crate::prompt_provenance::links::attach(&mut message_sender, sender);
     }
     let mut meta = json!({"messageSender": message_sender});
     if p.pointer("/_meta/acpmux/fromAgent").is_none_or(Value::is_null) {
@@ -304,8 +303,8 @@ fn name_sender(hub: &Arc<Hub>, conn: &Arc<Conn>, p: &mut Value) {
     // this connection.  `fromAgent` remains caller-declared for display, but it
     // cannot alter the durable message sender.
     crate::hub::merge_mux_meta(p, meta);
-    if let Ok(from) = hub.resolve(caller) {
-        let sender = crate::prompt_provenance::BoundSender::of_session(&from.id, &from.meta());
+    if let Some(from) = from {
+        let sender = crate::prompt_provenance::BoundSender::of_session(&from.id, &from);
         crate::hub::merge_mux_meta(p, sender.mux_fields());
     }
 }
@@ -457,7 +456,7 @@ pub(super) async fn forward(
     {
         return Some(Err(e));
     }
-    let reply = gated(hub, conn, m, params).await;
+    let reply = gated_timed(hub, conn, m, params).await;
     // A message this daemon handed to a peer's session is a cross-host send (`xhost_audit.rs`).
     // A prompt kept for its peer's link (`queue_for_link`) is sent by the outbox, which records it.
     if matches!(m, method::SESSION_PROMPT | method::MUX_SEND_QUEUE)

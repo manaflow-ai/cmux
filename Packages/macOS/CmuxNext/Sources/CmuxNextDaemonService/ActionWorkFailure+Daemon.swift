@@ -37,6 +37,7 @@ extension ActionWorkFailure {
         if cause == .text { cause = daemonError?.isLostConnection == true ? .connection : .daemon }
         // The person reads why in their language; a caller keeps the daemon's error (restore fuzz h3).
         if daemonError?.isDiskFull == true { shownReason = RefusalStrings.diskFull }
+        if daemonError?.isOutOfTerminals == true { shownReason = RefusalStrings.outOfTerminals }
         switch daemonError {
         case .missingCapabilities?, .sessionRestoreTimedOut?: shownReason = RefusalStrings.describe(error)
         case .endpointBlocked(let reason)?: shownReason = reason
@@ -55,6 +56,14 @@ extension ActionWorkFailure {
 }
 
 extension DaemonError {
+    /// The machine could open no terminal: its pseudo-terminals are all in use (macOS `kern.tty.ptmx_max`;
+    /// cmux-tui: "open a PTY: Device not configured (os error 6), 11 tries (527 PTYs open of 511)"). A split there
+    /// said only "Split Right did not apply." (cmux#76980).
+    public var isOutOfTerminals: Bool {
+        guard case .command(_, let message, _, _, _) = self else { return false }
+        return message.contains("open a PTY") && (message.contains("PTYs open of") || message.contains("os error 6"))
+    }
+
     var isTerminalStartTimeout: Bool {
         if case .terminalStartTimedOut = self { return true }
         return false

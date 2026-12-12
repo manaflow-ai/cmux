@@ -15,6 +15,7 @@ extension SidebarListViewComponents {
         defer { Signposter.stall.end(.stallSidebarRows, signpost) }
         guard beginReload(animated: animated, adopt: adopt, fromModel: fromModel) else { return } // the gesture; a Pin's halves (+PinFlight)
         reloads &+= 1
+        staleHeldDrag() // a change that waited under a held drag: the drag's geometry and drop are read again below
         holdsModelChange = false // this reload shows the model as it is now
         // One loose row added (a create): spliced in, its row cached; nothing else is listed again (SIDEBAR INSERT 2).
         let spliced = spliceInsertion()
@@ -62,6 +63,7 @@ extension SidebarListViewComponents {
         // The metrics and the model structure of that full layout, for the page kept from it.
         spacePages.showsFullLayout(metrics: plain == nil ? nil : metrics, structure: model.structureRevision)
         if let settled { landSettled(settled) } else { followLanding(); followPinFlight() }
+        if let drag { rebaseRowDrag(drag) } // the rows changed under a still pointer: its drop is read again, here
         inlineRename.follow()
         groupEditor.follow(groups)
         if let shown = groupEditor.shownGroup { (rowViews[.group(shown)] as? GroupHeaderRowView)?.isEditing = true }
@@ -311,7 +313,7 @@ extension SidebarListViewComponents {
             framesComputed += 1
             if reopened.contains(row.key) { rowViews.removeValue(forKey: row.key)?.removeFromSuperview() }
             let existing = rowViews[row.key]
-            guard existing != nil || target.intersects(realize) else { continue }
+            guard existing != nil || (target.intersects(realize) && !ridesUnderCard(row.key)) else { continue }
             keep.insert(row.key)
             // Without motion (a space switch, a page) any parked view of the kind serves, as a scroll's does. On a
             // space switch a workspace row with no view of its own takes a spare first: a space shown for the first
@@ -648,7 +650,7 @@ extension SidebarListViewComponents {
         var leavers: [WorkspaceRowView]? // the views this move frees, found once a row needs one (+ScrollTick)
         for index in displayed.rowIndices(from: realize.minY, to: realize.maxY) {
             let row = displayed.rows[index]
-            guard rowViews[row.key] == nil else { continue }
+            guard rowViews[row.key] == nil, !ridesUnderCard(row.key) else { continue }
             let target = frame(for: row)
             listWork.laidOut()
             guard target.intersects(realize) else { continue }
@@ -688,10 +690,5 @@ extension SidebarListViewComponents {
         guard let row = displayed.row(for: key), !frame(for: row).intersects(keepRect), key != stuckHeader?.key,
               inlineRename.session?.key != key, key != groupEditor.shownGroup.map(SidebarRowKey.group) else { return false }
         return true
-    }
-    /// The selectable rows in visual order (placeholders left out).
-    var visibleWorkspaceOrder: [WorkspaceID] {
-        let placeholders = Set(model.allWorkspaces.filter { $0.rowState == .placeholder }.map(\.id))
-        return displayed.rows.compactMap { if case let .workspace(id) = $0.key, !placeholders.contains(id) { id } else { nil } }
     }
 }

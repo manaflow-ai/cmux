@@ -285,7 +285,11 @@ fn auth_rules_answer_from_what_the_app_read() {
     assert_eq!(paths["paths"][0], cmux_cloud_config::auth::dev_account_path("/h"));
     let (_, decision) =
         call(c"cloud_auth_credentials", &json!({"environment": {}, "home": "/h", "files": {}}));
-    assert_eq!(decision, json!({"credentials": null, "refusal": {"kind": "noDeclaredAccount"}}));
+    // The decision's wire carries `session` (null here) since #70871 let an explicit file carry one.
+    assert_eq!(
+        decision,
+        json!({"credentials": null, "session": null, "refusal": {"kind": "noDeclaredAccount"}})
+    );
     let (_, team) = call(
         c"cloud_auth_team",
         &json!({"requested": "b", "resolved": "a", "available": ["a", "b"], "managed": null}),

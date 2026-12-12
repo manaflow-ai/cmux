@@ -231,6 +231,13 @@ class Quiet(unittest.TestCase):
                     _ => {}
                 }
                 gated::this_device();
+                // A turbofish comma past the `=` does not end the statement (startup_env.rs:84).
+                #[cfg(unix)]
+                if let Ok(args) =
+                    std::env::args_os().map(|a| a.into_string()).collect::<Result<Vec<_>, _>>()
+                {
+                    unsafe { std::os::unix::ffi::OsStrExt::as_bytes(&args) };
+                }
             }
             struct T {
                 #[cfg(unix)]

@@ -100,7 +100,7 @@ class DrivePinTests(unittest.TestCase):
             def run(tip: str) -> int:
                 env = {**os.environ, "TIP": tip, "GITHUB_SHA": head}
                 return subprocess.run(["bash", "-c", script], cwd=repo, env=env,
-                                      capture_output=True).returncode
+                                      capture_output=True, stdin=subprocess.DEVNULL).returncode
 
             self.assertEqual(run(""), 0)
             self.assertEqual(run(head), 0)

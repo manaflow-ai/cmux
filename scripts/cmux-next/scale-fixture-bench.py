@@ -76,7 +76,11 @@ def big_config(target_bytes: int = 160_000) -> dict:
     """A cmux.json of about `target_bytes` (the RFD's 160 KB; the sibling unit bench's filler, ChiefFaceFlushBench):
     a block of `bench` entries, as a long-lived config of actions and commands is."""
     filler, i = {}, 0
-    config = {"appearance": {"backgroundOpacity": 1}, "bench": filler}
+    config = {
+        "appearance": {"backgroundOpacity": 1},
+        "home": {"chiefPetMascot": "fox"},
+        "bench": filler,
+    }
     entry = lambda n: {"command": "echo " + "x" * 48, "title": f"bench {n}"}
     # Fill to just under the target with the measured size of one entry, then top up one at a time.
     per = len(json.dumps({"key0": entry(0)})) + 1

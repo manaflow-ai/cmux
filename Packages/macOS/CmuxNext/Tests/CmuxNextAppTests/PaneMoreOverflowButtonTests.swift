@@ -209,7 +209,10 @@ import Testing
 
     }
 
-    @Test func narrowToolbarHidesPartialNativeSlotWithoutOverlapping() {
+    /// A partial slot narrows the button at the fold's edge instead of hiding it at a threshold (Leo 2026-11-29: "its
+    /// browser icon then terminal icon should gradually just shrink out of view"): it never overlaps its neighbor, and
+    /// a button that shows, narrowed or not, is not listed twice under the chat's "...".
+    @Test func narrowToolbarNarrowsThePartialNativeSlotWithoutOverlapping() {
         DensityTokens.$scoped.withValue(DensityPreset.compact.tokens) {
             let tools = [
                 PaneTabRowTool(id: "first", symbol: "checkmark", label: "First"),
@@ -228,8 +231,11 @@ import Testing
                     #expect(!button.frame.intersects(other.frame), "visible native controls must not overlap")
                 }
             }
+            // The trailing quick tool narrows first (the web row's fold order); the other keeps its whole slot.
+            #expect(view.nativeButtons[0].frame.width == side)
+            #expect(view.nativeButtons[1].frame.width < side && view.nativeButtons[1].frame.width > 0)
+            #expect(visible.allSatisfy { $0.frame.minX >= 0 && $0.frame.maxX <= width })
             let hidden = zip(tools, view.nativeButtons).filter { $0.1.isHidden }.map(\.0.label)
-            #expect(!hidden.isEmpty, "a partial slot must move to overflow")
             #expect(view.nativeOverflowItems().map(\.title) == hidden)
         }
     }

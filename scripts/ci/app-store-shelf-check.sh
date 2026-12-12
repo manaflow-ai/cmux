@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # The App Store shelf check: every Discover listing installs and shows something (no pane, web page, native
 # page or placed widget tile after install fails it). Run from the repository root with the cmux-tui Rust
-# toolchain and the ghostty-next submodule set up. Both callers run it: .github/workflows/app-store-shelf.yml
-# (pull requests and pushes touching the shelf) and nightly.yml check-nightly-app-store-shelf (the exact build
-# commit of every NEXT nightly, which publishes nothing unless it passes). Leo, 2026-11-16: "if i click install
-# it means it works". The tests: cmux-tui/crates/cmux-tui/tests/cli/apps_store.rs.
+# toolchain set up. The source path also needs ghostty-next and Zig. Nightly can supply a verified
+# standalone daemon instead. Both paths run the original tests in cmux-tui/crates/cmux-tui/tests/cli/apps_store.rs.
 set -euo pipefail
 log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/shelf.log"
 # No debug info and no incremental cache: the test build of cmux-tui with full debug info filled the Linux
@@ -23,6 +21,32 @@ export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_HTTP_MULTIPLEXING=false C
 export GHOSTTY_ZIG_SOURCE=ghostty-next CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
 unset CMUX_ZIG ZIG
 cd cmux-tui
+run_shelf_tests() {
+  "$@" -- \
+    every_shipped_store_listing_has_an_open_target_or_working_setting_switch \
+    a_command_only_store_listing_has_nothing_to_open_after_install \
+    a_first_party_store_app_built_into_the_store_folder_is_listed_not_installed \
+    --test-threads=1 2>&1 | tee "$log"
+}
+
+report_shelf_tests() {
+  echo "app store shelf: cargo build and test $((SECONDS - build_start)) s, $(grep -cE '^ +Compiling ' "$log" || true) crates compiled"
+  # Cargo exits successfully when a filter matches zero tests.
+  grep -Eq 'test result: ok\. 3 passed' "$log" || {
+    echo "::error title=App Store shelf::expected the 3 shelf tests to run and pass"
+    return 1
+  }
+}
+
+if [[ -n "${CMUX_SHELF_DAEMON:-}" ]]; then
+  build_start=$SECONDS
+  CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 \
+    run_shelf_tests env "CARGO_BIN_EXE_cmux-tui=$CMUX_SHELF_DAEMON" \
+    cargo test --locked -p cmux-app-store-shelf --lib
+  report_shelf_tests
+  exit 0
+fi
+
 restore_log="$(mktemp)"
 # The shelf's own cargo seed (scripts/ci/app-store-shelf-cargo-key.sh, restored by the caller) wins when it came back:
 # it was built in this script's debug-0 env, so only the changed crates rebuild (168 crates, 17 min: seed job
@@ -39,12 +63,9 @@ if ! grep -q 'test target: hit' "$restore_log"; then
 fi
 rm -f "$restore_log"
 shelf_tests() {
-  cargo test --locked -p cmux-tui --test it -- \
-    every_shipped_store_listing_has_an_open_target_or_working_setting_switch \
-    a_command_only_store_listing_has_nothing_to_open_after_install \
-    a_first_party_store_app_built_into_the_store_folder_is_listed_not_installed \
-    --test-threads=1 2>&1 | tee "$log"
+  run_shelf_tests cargo test --locked -p cmux-tui --test it
 }
+
 build_start=$SECONDS
 # A warm hit keeps line tables, so a changed acpmux rebuilds with them, and its lib's rustc alone outgrows a cmux-linux
 # slot's memory.max 14 GiB: the kernel SIGKILLed it (App Store shelf runs 46146928148, 46149212418, 46169673311 on
@@ -60,7 +81,4 @@ if (( status != 0 )) && [[ "${CARGO_PROFILE_DEV_DEBUG:-}" != 0 ]] && grep -q 'si
   shelf_tests || status=$?
 fi
 (( status == 0 )) || exit "$status"
-echo "app store shelf: cargo build and test $((SECONDS - build_start)) s, $(grep -cE '^ +Compiling ' "$log" || true) crates compiled"
-# A filter that matches nothing passes with 0 tests: that judged nothing.
-grep -Eq 'test result: ok\. 3 passed' "$log" || {
-  echo "::error title=App Store shelf::expected the 3 shelf tests to run and pass"; exit 1; }
+report_shelf_tests

@@ -361,10 +361,14 @@ export function sectionReads(store: SettingsStore, section: string): SectionRead
       paintWhileLoading: true,
     });
   if (category.id === "cloud") {
-    reads.push({ options: cloudBillingQuery(store), revalidate: true, paintWhileLoading: true });
-    reads.push({ options: cloudPlanQuery(store), revalidate: true, paintWhileLoading: true });
-    reads.push({ options: cloudMachinesQuery(store), revalidate: true, paintWhileLoading: true });
-    reads.push({ options: cloudSnapshotsQuery(store), revalidate: true, paintWhileLoading: true });
+    const cmuxAccount = store.getSnapshot().accounts?.cmux;
+    const signedIn = Boolean(cmuxAccount && !cmuxAccount.buttons.some((button) => button.id === "cmux.signIn"));
+    if (signedIn) {
+      reads.push({ options: cloudBillingQuery(store), revalidate: true, paintWhileLoading: true });
+      reads.push({ options: cloudPlanQuery(store), revalidate: true, paintWhileLoading: true });
+      reads.push({ options: cloudMachinesQuery(store), revalidate: true, paintWhileLoading: true });
+      reads.push({ options: cloudSnapshotsQuery(store), revalidate: true, paintWhileLoading: true });
+    }
   }
   if (cards.has("agentHarnesses")) reads.push({ options: agentsQuery(store), revalidate: true });
   if (cards.has("sharedLinks")) reads.push({ options: sharesQuery(store), revalidate: true });

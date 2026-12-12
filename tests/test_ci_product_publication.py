@@ -69,7 +69,7 @@ class ProductPublicationTests(unittest.TestCase):
             env = dict(os.environ, GITHUB_OUTPUT=str(output), PRODUCT_FULL_SUITE=full_suite,
                        PRODUCT_EVENT=event, PRODUCT_HEAD_REPOSITORY=head, PRODUCT_REPOSITORY=repo)
             subprocess.run(["bash", "-e", "-c", step["run"]], env=env,
-                           text=True, capture_output=True, check=True)
+                           text=True, capture_output=True, check=True, stdin=subprocess.DEVNULL)
             return dict(line.split("=", 1) for line in output.read_text().splitlines())["publish"]
 
     def test_only_known_compile_only_forks_skip_packaging_and_upload(self):
@@ -151,7 +151,7 @@ class ProductPublicationTests(unittest.TestCase):
         needs = {name: {"result": results} for name in self.workflow["jobs"]["macos-status"]["needs"]}
         inputs = {"macos": "true", "full_suite": full_suite, "compile_admitted": compile_admitted, "release_build": "true"}
         env = {**os.environ, "MACOS_INPUTS": json.dumps(inputs), "MACOS_NEEDS": json.dumps(needs)}
-        return subprocess.run(["bash", "-c", step["run"]], env=env, text=True, capture_output=True)
+        return subprocess.run(["bash", "-c", step["run"]], env=env, text=True, capture_output=True, stdin=subprocess.DEVNULL)
 
     def test_macos_status_reads_unset_compile_admitted_as_compile(self):
         # ci.yml leaves compile_admitted unset on full-suite runs, which skip

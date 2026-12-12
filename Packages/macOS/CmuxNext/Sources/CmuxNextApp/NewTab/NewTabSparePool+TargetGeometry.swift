@@ -23,12 +23,13 @@ extension NewTabSparePool {
     /// (an open in flight, input not rested, the target window's layout moving or resizing), the spares and their split sizes.
     var parkedHost: AgentPaneParkedSpares.Host {
         .init(size: { [weak self] in self?.targetPaneSize }, busy: { [weak self] in self?.parkedBusy ?? true }, inputs: { [weak self] in self?.services.inputDispatch.inputCount ?? 0 }, whenInput: { [weak self] in self?.services.inputDispatch.onInput = $0 },
-              views: { [weak self] in self?.slot.all ?? [] }, splits: { [weak self] in self?.splitSizes(for: $0) }, span: { BenchSpans.measure($0, $1) }, surplus: { [weak self] in self?.slot.takeSurplus() })
+              views: { [weak self] in self?.slot.all ?? [] }, splits: { [weak self] in self?.splitSizes(for: $0) }, span: { BenchSpans.measure($0, $1) }, surplus: { [weak self] in self?.slot.takeSurplus() }, returned: { [weak self] in self?.returned($0) ?? false })
     }
     private var targetLayout: LayoutRootView? { services.windows.controllers.first { $0.window === target }?.content?.layoutView }
     private var parkedBusy: Bool { refills.isOpening || !services.inputDispatch.inputQuiet(for: parked.quiet) || targetLayout?.isInLayoutMotion == true || target?.inLiveResize == true }
     /// The pane the spare is parked for changed (its size, focus, selected tab; each frame of a divider drag): no layout here.
     func paneLayoutDidChange(in window: NSWindow?) {
+        onPaneLayoutChange?()
         guard let window, window === target, parking.superview != nil else { return }
         if targetIdentity != preparedFor { schedulePrepare() }
         parked.layoutChanged(moving: targetLayout?.isInLayoutMotion == true)

@@ -296,6 +296,29 @@ class Numbers(unittest.TestCase):
                                         "terminal": [terminal(300, 300, (800, 270)), terminal(0, 300, (800, 270))]}, 1.0, 1.0, (0, 30, 0, 30))
         self.assertEqual((panes["a"]["terminal"][1], panes["a"]["layer"], panes["b"]["layer"]), (30, True, False))
 
+    def test_a_kept_picture_off_its_panes_top_left_corner_is_a_wrong_place(self):
+        # A zoom of the upper of two stacked panes whose terminal keeps its old size for its program's repaint: `a` is
+        # the whole area and lies over `b`. Kept on the top edge of its area the old picture is where it stood: a wrong
+        # size, no wrong place. Kept on the bottom edge it is a wrong place too (the take of 2026-12-08: the pane's
+        # upper half showed no text for the 13 frames of the keep, and the count of empty panes was 0). `b`'s own
+        # terminal is right in both.
+        for y, off in ((0, False), (300, True)):
+            kept = terminal(y, 300, (800, 270), "request")
+            panes, _, loose = TOOL.frame_state({"panes": [pane("b", 300, 300), pane("a", 0, 600)],
+                                                "terminal": [terminal(300, 300, (800, 270)), kept]}, 1.0, 1.0, (0, 30, 0, 30))
+            self.assertEqual((panes["a"]["terminal"] is kept, panes["a"]["layer"], panes["a"]["off_top"], panes["b"]["off_top"], loose),
+                             (True, True, off, False, 0))
+        # In an act's row: a split whose old terminal keeps its old size at its pane's top for 4 frames has none; the
+        # same 4 frames 4 points lower are 4.
+        made = trace(4, 0, layer=True)
+        self.assertEqual(TOOL.analyze(made, take())["acts"][0]["kept_off_top_frames"], 0)
+        for sample in made["samples"][21:25]:
+            sample["terminal"][0][1] += 4
+        report = TOOL.analyze(made, take())
+        self.assertEqual((report["acts"][0]["kept_off_top_frames"], TOOL.totals_of(report["acts"])["kept_off_top_frames"]), (4, 4))
+        # Rows of a take of before this count have none: the total says so, never 0.
+        self.assertEqual(TOOL.totals_of([{key: value for key, value in report["acts"][0].items() if key != "kept_off_top_frames"}])["kept_off_top_frames"], NM)
+
     def test_the_new_pane_of_a_split_is_empty_until_its_terminal_has_a_picture(self):
         # The pane `b` shows from frame 21; its terminal's first picture is 2 frames later; its first ink 5 frames
         # after the motion's end (frame 21 and 100 ms: frame 27).

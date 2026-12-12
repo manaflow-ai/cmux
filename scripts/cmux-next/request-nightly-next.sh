@@ -32,6 +32,8 @@
 #       published. Requests the newest feat-cmux-next push whose tree key is the
 #       same (a later app-only commit shares it), so a commit whose own
 #       artifacts run was replaced by a newer push is not lost.
+#       --exact-candidate checks only <sha> for the tick's outer candidate walk.
+#       Publishers leave it off so they can wake the newest same-tree commit.
 #
 # Why: the nightly runs the TIP's nightly.yml. A tip whose tree is unpublished
 # made it fall back to an older published commit, which the tip's workflow
@@ -45,7 +47,7 @@
 # that predates `cmux carrier supervise-hub`; its nightly now fails unless it bundles its own tree
 # (scripts/cmux-next/require-app-cmux-tui-tree.sh).
 #
-# Usage: request-nightly-next.sh --repo <owner/repo> (--sha <sha> --release-compile-green | --tree-ready <sha>)
+# Usage: request-nightly-next.sh --repo <owner/repo> (--sha <sha> --release-compile-green | --tree-ready <sha> [--exact-candidate])
 # Run from a checkout whose HEAD is <sha>. Needs GH_TOKEN with actions: write.
 # Exit 0 when a commit was requested or
 # none is ready yet, 2 on bad usage, 1 on an API failure.
@@ -61,11 +63,12 @@
 # promotes it within 30 minutes.
 set -euo pipefail
 
-sha="" repo="" mode=""
+sha="" repo="" mode="" exact_candidate=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --sha) sha="${2:-}"; shift 2 ;;
     --tree-ready) sha="${2:-}"; mode=tree-ready; shift 2 ;;
+    --exact-candidate) exact_candidate=1; shift ;;
     --repo) repo="${2:-}"; shift 2 ;;
     --release-compile-green) mode=release-compile-green; shift ;;
     -h|--help) sed -n '2,/^set -euo pipefail$/p' "$0" | sed '$d'; exit 0 ;;
@@ -73,6 +76,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ -n "$mode" ]] || { echo "error: pass --sha <sha> --release-compile-green or --tree-ready <sha>" >&2; exit 2; }
+[[ "$exact_candidate" == 0 || "$mode" == tree-ready ]] \
+  || { echo "error: --exact-candidate requires --tree-ready" >&2; exit 2; }
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "error: the commit must be 40 lowercase hex characters" >&2; exit 2; }
 [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "error: --repo must be owner/repo" >&2; exit 2; }
 window="${CMUX_NIGHTLY_NEXT_RUN_WINDOW:-99}"
@@ -1078,6 +1083,10 @@ tip="" fetched_file=""
 if [[ -n "$fetched_file" && -s "$fetched_file" ]] && tip="$(cat "$fetched_file")" \
     && [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$tip^{commit}" 2>/dev/null; then
   :
+elif [[ "$exact_candidate" == 1 && -n "$origin_tip" ]] && git cat-file -e "$origin_tip^{commit}" 2>/dev/null; then
+  # The tick already has history for its candidate walk; keep the advertised
+  # tip for the quarantine read without fetching the same branch again.
+  tip="$origin_tip"
 elif tip="" && origin_git fetch -q --no-tags ${depth[@]+"${depth[@]}"} origin refs/heads/feat-cmux-next 2>/dev/null; then
   tip="$(git rev-parse FETCH_HEAD)"
   if [[ -n "$fetched_file" ]] && mkdir -p "$GH_TICK_CACHE" 2>/dev/null; then
@@ -1111,6 +1120,13 @@ if [[ "$mode" == release-compile-green && -n "$promoted" ]] \
    && ! git merge-base --is-ancestor "$promoted" "$sha" 2>/dev/null; then
   fallback=""
 fi
+request_candidates() {
+  if [[ "$exact_candidate" == 1 ]]; then
+    printf '%s\n' "$sha"
+    return
+  fi
+  { git rev-list --first-parent -n "$window" "$tip" ^"$lower" 2>/dev/null || true; [[ -z "$fallback" ]] || echo "$fallback"; } | awk '!seen[$0]++'
+}
 refused=0
 quarantine_read="" quarantined_list=""
 max_refused="${CMUX_NIGHTLY_NEXT_MAX_REFUSED:-5}"
@@ -1168,5 +1184,7 @@ while read -r run_sha; do
     echo "not promoting: the $refused newest commits with tree $key are not promotable (see above)"
     exit 0
   fi
-done < <({ git rev-list --first-parent -n "$window" "$tip" ^"$lower" 2>/dev/null || true; [[ -z "$fallback" ]] || echo "$fallback"; } | awk '!seen[$0]++')
-echo "not promoting: no recent feat-cmux-next push with tree $key is promotable yet"
+done < <(request_candidates)
+if [[ "$exact_candidate" == 0 ]]; then
+  echo "not promoting: no recent feat-cmux-next push with tree $key is promotable yet"
+fi

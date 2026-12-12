@@ -148,6 +148,13 @@ that the first frame at rest shows):
                  times the backing scale (more than --tolerance-px off). The row has the frames of each
                  (`request_frames`, `layer_mismatch_frames`, `px_mismatch_frames`).
   empty_pane     a pane that shows has a terminal row whose IOSurface is 0 (before its first frame).
+  kept_off_top   a pane that shows has a terminal that keeps another size than its pane wants (`request`, or its layer
+                 is off) and that layer's top-left corner is more than 1 point from the top-left corner of the rect
+                 its pane wants it at: the old picture is not where its pane's content starts (`kept_off_top_frames`).
+                 A pane's content rides its pane's top-left corner while the pane moves, so a picture kept through a
+                 zoom must read 0 (the take of 2026-12-08: a kept picture on the bottom edge of its zoomed pane read
+                 empty_pane_frames 0 while the pane's upper half showed no text). A resize that keeps a terminal's
+                 bottom edge for a refresh (its cursor on its last row) reads above 0 by design.
 For each split, its new pane (the pane that no frame before the key has):
   new_pane_empty_frames, _ms   from the first frame in which the pane shows to the first frame in which its terminal
                  row has a picture (IOSurface not 0) of its layer's size; NOT MEASURED when the trace has no row of it;
@@ -311,8 +318,11 @@ out.write(("\x1b[?1049h" if mode == "altscreen" else "") + "\x1b[?25l\x1b[2J" + 
 out.flush()
 open(ready, "w").close()
 serial, due = 0, None
+# poll(), not select(): select refuses a descriptor at or above FD_SETSIZE (tests/test_lint_no_select_select.py).
+poller = select.poll()
+poller.register(reader, select.POLLIN)
 while True:
-    got, _, _ = select.select([reader], [], [], None if due is None else max(0.0, due - time.monotonic()))
+    got = poller.poll(None if due is None else max(0, int((due - time.monotonic()) * 1000) + 1))
     if got:
         os.read(reader, 4096)
         out.write("\x1b[2J\x1b[3J\x1b[H")
@@ -405,6 +415,9 @@ def frame_state(sample, scale, tolerance_px, insets=(0.0, 0.0, 0.0, 0.0)):
         state["layer"] = bool(row) and state["shows"] and (abs(float(row[2]) - state["want"][2]) > 1 or abs(float(row[3]) - state["want"][3]) > 1)
         state["no_picture"] = bool(row) and state["shows"] and (row[4] <= 0 or row[5] <= 0)
         state["mismatch"] = state["request"] or state["px"] or state["layer"]
+        # A terminal that keeps another size shows its old picture: at its pane's top-left corner, or off it.
+        state["off_top"] = bool(row) and state["shows"] and (state["request"] or state["layer"]) and float(row[2]) > 0 and float(row[3]) > 0 and (
+            abs(float(row[0]) - state["want"][0]) > 1 or abs(float(row[1]) - state["want"][1]) > 1)
         # After `host frame`: nothing (a row of 15 values), `covered` (16), `covered` and `commit waits` (17), or the
         # 5 values of an app with TerminalOutputPause (20: output paused, then 4 counters). `covered` and `waits` are
         # None when the row does not have them.
@@ -580,7 +593,7 @@ def analyze(trace, take, ink=None):
     if len(samples) < 10 or not interval:
         return {"acts": [], "stats": {"frames": len(samples)}, "failures": [f"the trace has {len(samples)} frames"]}
     mismatch = [any(p["mismatch"] for p in panes.values()) for panes, _, _ in states]
-    kinds = {kind: [any(p[kind] for p in panes.values()) for panes, _, _ in states] for kind in ("request", "px", "layer")}
+    kinds = {kind: [any(p[kind] for p in panes.values()) for panes, _, _ in states] for kind in ("request", "px", "layer", "off_top")}
     empty = [any(p["no_picture"] for p in panes.values()) for panes, _, _ in states]
     # A covered terminal (the 16th value of its row): the screen has the pane's last picture in its place.
     covered_columns = any(p["covered"] is not None for panes, _, _ in states for p in panes.values())
@@ -670,6 +683,7 @@ def analyze(trace, take, ink=None):
             size_mismatch_ms=round(sum(mismatch[start:end]) * interval, 1),
             mismatched_terminals=len(by_pane), max_frames_one_terminal=max(by_pane.values(), default=0),
             empty_pane_frames=sum(empty[start:end]), empty_pane_ms=round(sum(empty[start:end]) * interval, 1),
+            kept_off_top_frames=sum(kinds["off_top"][start:end]),
             key_to_settled_ms=round(times[settled] + interval - key, 1), settled_in_window=settled < end)
         if covered_columns:
             row["covered_frames"] = sum(covered[start:end])
@@ -825,6 +839,8 @@ def totals_of(rows, rest=()):
     out = {"acts": len(rows), "acts_measured": len(good),
            **{key: sum(row[key] for row in good) for key in ("frames", "size_mismatch_frames", "request_frames", "px_mismatch_frames",
                                                               "layer_mismatch_frames", "empty_pane_frames", "dropped_frames")},
+           "kept_off_top_frames": (sum(row["kept_off_top_frames"] for row in good) if all("kept_off_top_frames" in row for row in good)
+                                   else NOT_MEASURED),
            "max_lag_frames": max((row["lag_frames"] for row in good), default=None), "max_lag_ms": max((row["lag_ms"] for row in good), default=None),
            "lag_frames_p50": statistics.median(row["lag_frames"] for row in good) if good else None,
            "key_to_change_ms_p50": statistics.median(row["key_to_change_ms"] for row in good) if good else None,
@@ -1784,7 +1800,7 @@ def summary(report, run):
             f"(request {totals.get('request_frames')}, layer {totals.get('layer_mismatch_frames')}, px {totals.get('px_mismatch_frames')}), "
             f"covered_frames {totals.get('covered_frames')}, wrong_picture_frames {totals.get('wrong_picture_frames')}, "
             f"wait taken {waits_words(totals.get('wait_taken'))}, ahead of grid {ahead_words(totals.get('ahead_of_grid'), traces[0].get('median_frame_ms'))}, "
-            f"empty_pane_frames {totals.get('empty_pane_frames')}, "
+            f"empty_pane_frames {totals.get('empty_pane_frames')}, kept_off_top_frames {totals.get('kept_off_top_frames', NOT_MEASURED)}, "
             f"lag p50 {totals.get('lag_frames_p50')} max {totals.get('max_lag_frames')} frames / {totals.get('max_lag_ms')} ms, "
             f"key_to_final p50 {totals.get('key_to_final_ms_p50')} ms max {totals.get('key_to_final_ms_max')} ms, dropped {totals.get('dropped_frames')}, "
             f"blank_frames {totals.get('blank_frames')}, frame {traces[0].get('median_frame_ms')} ms, "
@@ -1830,7 +1846,7 @@ def table(report):
     columns = ("label", "by", "panes", "terminals_judged", "key_to_change_ms", "lag_frames", "lag_ms", "size_mismatch_frames", "request_frames",
                "layer_mismatch_frames", "px_mismatch_frames", "covered_frames", "wrong_picture_frames", "wait_taken", "wait_ticks", "ahead_of_grid_presents",
                "ahead_of_grid_longest_ms", "mismatched_terminals",
-               "empty_pane_frames", "motion_ms", "key_to_settled_ms", "key_to_final_ms", "dropped_frames", "blank_frames", "new_pane_empty_frames", "new_pane_empty_ms",
+               "empty_pane_frames", "kept_off_top_frames", "motion_ms", "key_to_settled_ms", "key_to_final_ms", "dropped_frames", "blank_frames", "new_pane_empty_frames", "new_pane_empty_ms",
                "new_pane_first_ink_ms", "paused_terminals", "paused_frames_max", "pause_ms_max", "pauses_not_ended_with_the_motion",
                "main_stall_max_ms", "main_stall_frames", "main_ms_per_frame", "build_beside")
     lines = ["  " + " | ".join(columns)]

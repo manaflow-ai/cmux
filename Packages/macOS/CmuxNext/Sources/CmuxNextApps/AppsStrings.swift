@@ -37,6 +37,8 @@ nonisolated enum AppsStrings {
     }
     /// The scene went past the node or depth budget.
     static var failureTooLarge: String { t("apps.failure.tooLarge", "This section is too large to show") }
+    /// The supervisor has no app by the section's id (`apps.unknown`): uninstalled, renamed or its folder removed.
+    static var failureNotInstalled: String { t("apps.failure.notInstalled", "This section's app isn't installed") }
     /// Any other failed mount; the reason is under Details.
     static var failureGeneric: String { t("apps.failure.generic", "This section couldn't load") }
     static var failureCopy: String { t("apps.failure.copy", "Copy Error") }

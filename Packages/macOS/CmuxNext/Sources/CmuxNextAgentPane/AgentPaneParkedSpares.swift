@@ -55,13 +55,18 @@ public final class AgentPaneParkedSpares {
         public var span: @MainActor (String, () -> Void) -> Void
         /// The youngest page the pool holds over its capacity, out of its queue, or nil (``AgentPaneSpareSlot/takeSurplus()``).
         public var surplus: @MainActor () -> AgentPaneView?
+        /// A closed page came back and is in the parking view now (``AgentPaneParkedSpares/settleReturned()``): the pool
+        /// gives it the spare's context and its place in the queue. False: the pool has no room for it by now, or
+        /// may hold no page; the page is closed.
+        public var returned: @MainActor (AgentPaneView) -> Bool
 
         public init(size: @escaping @MainActor () -> CGSize?, busy: @escaping @MainActor () -> Bool, inputs: @escaping @MainActor () -> Int,
                     whenInput: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = { _ in },
                     views: @escaping @MainActor () -> [AgentPaneView], splits: @escaping @MainActor (AgentPaneView) -> Splits?,
-                    span: @escaping @MainActor (String, () -> Void) -> Void = { $1() }, surplus: @escaping @MainActor () -> AgentPaneView? = { nil }) {
+                    span: @escaping @MainActor (String, () -> Void) -> Void = { $1() }, surplus: @escaping @MainActor () -> AgentPaneView? = { nil },
+                    returned: @escaping @MainActor (AgentPaneView) -> Bool = { _ in true }) {
             (self.size, self.busy, self.inputs, self.whenInput, self.views, self.splits, self.span) = (size, busy, inputs, whenInput, views, splits, span)
-            self.surplus = surplus
+            (self.surplus, self.returned) = (surplus, returned)
         }
     }
 
@@ -96,6 +101,9 @@ public final class AgentPaneParkedSpares {
 
     /// The closed pages the pool holds over its capacity: closed again one per turn at rest, never in a close's turn.
     public private(set) lazy var surplus = AgentPaneSpareSurplus(on: work, clock: clock) { [weak self] in self?.retireOne() ?? false }
+
+    /// The closed New Tab pages on their way back to the pool: noted in the close's turn, moved here in a later one.
+    public let returns = AgentPaneSpareReturns()
 
     private let scheduler: MainWorkScheduler
     private let clock: any Clock<Duration>
@@ -152,6 +160,10 @@ public final class AgentPaneParkedSpares {
             "work_requests": Double(turns.requests), "work_turns": Double(turns.turns), "work_waits": Double(turns.waits),
             "work_pending": work.isPending ? 1 : 0, "content_rest": Double(content.level.rawValue),
             "covers_due": coversDue ? 1 : 0, "splits_due": splitsDue ? 1 : 0, "inputs": Double(host.inputs()),
+            "returns_noted": Double(returns.counts.noted), "returns_moved_now": Double(returns.counts.movedNow),
+            "returns_released": Double(returns.counts.released), "returns_settled": Double(returns.counts.settled),
+            "returns_moved_at_settle": Double(returns.counts.movedAtSettle), "returns_left": Double(returns.counts.left),
+            "returns_pending": Double(returns.pending()),
         ]
     }
 
@@ -161,6 +173,36 @@ public final class AgentPaneParkedSpares {
     public func request(pushingBack: Bool = true) {
         guard parking.superview != nil else { return }
         work.schedule("fit", pushingBack: pushingBack) { [weak self] in self?.turn() }
+    }
+
+    /// A closed page's tab was released and the pool takes the page back. `atRest` (the app's releases): nothing is
+    /// moved or laid out here, in a close's or a release's own turn. The page waits where its pane left it, hidden,
+    /// and ``settleReturned()`` makes it a spare in a turn at rest, which this pushes back. Otherwise it is made a
+    /// spare at once (a caller that needs it in the queue now). False, with nothing noted, for a page that is not in
+    /// the parking view's window.
+    public func released(_ view: AgentPaneView, atRest: Bool) -> Bool {
+        guard returns.released(view, in: parking, of: parking.window) else { return false }
+        if atRest { work.schedule(Self.returnKey) { [weak self] in self?.settleReturned() } } else { settleReturned() }
+        return true
+    }
+
+    private static let returnKey = "return"
+
+    /// The oldest closed page whose release came moves into the parking view and becomes a spare (`Host.returned`):
+    /// one page a call. Its callers: a turn at rest (``released(_:atRest:)``); the pool's warm, before it makes a
+    /// page that this one stands for; a New Tab key that finds no page ready. A split prefetch ends with no layout,
+    /// and the page keeps its pane's size until the fit of a turn at rest. The page after it takes a turn of its own.
+    public func settleReturned() {
+        guard let view = returns.next(in: parking, of: parking.window) else { return }
+        acted()
+        if host.returned(view) {
+            coversChanged()
+            surplus.returned() // over capacity it stays a while, then is closed at rest
+        } else {
+            covers.forget(view)
+            returns.closed(view)
+        }
+        if returns.pending() > 0 { work.schedule(Self.returnKey, pushingBack: false) { [weak self] in self?.settleReturned() } }
     }
 
     /// A Cmd-T took a parked page, or a closed page came back (their own turns): a split prefetch ends with no
