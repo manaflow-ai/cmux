@@ -107,6 +107,19 @@ import Testing
         #expect(chrome.activeSiteChromeARGB == nil)
     }
 
+    /// A legacy `backdropScript` answer `[r, g, b]` is the color, not an `appearanceScript` tuple whose `bg` is the
+    /// number `r`: read as a tuple, a navy page settled white (base red: CEFFirstPaintBaseTests, CEFPageClosingGroundTests).
+    @Test func aLegacyRGBAnswerReadsAsTheColorAndATupleAsATuple() {
+        let navy: UInt32 = 0xFF0B_2A4A
+        let legacy = PageBackground.parseAppearance(from: .array([.number(11), .number(42), .number(74)]), darkCanvasARGB: 0xFF12_1212)
+        #expect(legacy.backdrop == navy && legacy.chrome == navy && !legacy.isNullBackdrop)
+        let tuple = PageBackground.parseAppearance(from: .array([.array([.number(11), .number(42), .number(74)]), .array([.number(1), .number(2), .number(3)]),
+                                                                 .bool(false)]), darkCanvasARGB: 0xFF12_1212)
+        #expect(tuple.backdrop == navy && tuple.chrome == 0xFF01_0203 && !tuple.hasViewport)
+        let dark = PageBackground.parseAppearance(from: .array([.string("dark"), .null, .bool(true)]), darkCanvasARGB: 0xFF12_1212)
+        #expect(dark.backdrop == nil && dark.canvasDark == true && dark.chrome == nil)
+    }
+
     @Test func originKeyMatchesSameOriginAndRejectsCrossOriginOrBlank() throws {
         let a = try #require(URL(string: "https://github.com/manaflow-ai/cmux"))
         let b = try #require(URL(string: "https://GITHUB.COM/manaflow-ai/cmux/pulls"))
