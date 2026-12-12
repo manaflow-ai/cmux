@@ -107,6 +107,9 @@ pub struct StatsSummary {
     /// one. A question shown again after a restart waits from its first ask.
     pub permission_wait_ms: u64,
     pub permission_wait_max_ms: u64,
+    /// Median interactive answer wait multiplied by the number of automatic answers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission_wait_avoided_ms: Option<u64>,
     /// Times an agent could not serve on its account (`hub::is_limit_error`,
     /// the failover rule: usage, rate or credit limits, rejected credentials;
     /// not an overloaded provider, which retries in place): a turn that failed
@@ -519,6 +522,7 @@ struct Fold {
     turn_days: BTreeSet<i64>,
     /// (time, +1 start / -1 end) of every working interval.
     edges: Vec<(u64, i8)>,
+    permission_wait_samples: Vec<u64>,
 }
 
 impl Fold {
@@ -537,6 +541,7 @@ impl Fold {
             hours: [0; 24],
             turn_days: BTreeSet::new(),
             edges: Vec::new(),
+            permission_wait_samples: Vec::new(),
         }
     }
 
@@ -569,6 +574,7 @@ impl Fold {
         s.permission_unanswered += session.attention.unanswered();
         s.permission_wait_ms += session.attention.wait_ms;
         s.permission_wait_max_ms = s.permission_wait_max_ms.max(session.attention.wait_max_ms);
+        self.permission_wait_samples.extend(session.attention.wait_samples);
         s.limit_errors += session.attention.limit_errors;
         s.waiting_ms += session.waiting_ms;
 
@@ -660,6 +666,10 @@ impl Fold {
     }
 
     fn finish(mut self) -> StatsSummary {
+        self.summary.permission_wait_avoided_ms = attention::estimated_wait_avoided(
+            &mut self.permission_wait_samples,
+            self.summary.permission_auto,
+        );
         // Ends sort before starts at the same instant: back-to-back turns
         // are not parallel.
         self.edges.sort_by_key(|&(at, delta)| (at, delta));

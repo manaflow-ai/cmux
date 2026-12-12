@@ -18,13 +18,22 @@ type Props = {
   usage?: MockUsageKind;
   /** Overrides acpmux's busy (clock) time as a share of agent time; null drops the field (an older acpmux). */
   busyShare?: number | null;
+  autoAnswers?: "count-only" | "none";
 };
 
-function StatsGallery({ kind = "busy", range = 84, longestStreak, failure, usage = "on", busyShare }: Props) {
+function StatsGallery({
+  kind = "busy",
+  range = 84,
+  longestStreak,
+  failure,
+  usage = "on",
+  busyShare,
+  autoAnswers,
+}: Props) {
   // UTC, so every capture draws the same calendar wherever it runs.
   const [store] = useState(() => {
     const provider = new MockStatsProvider(kind, failure, usage);
-    if (longestStreak !== undefined || busyShare !== undefined) {
+    if (longestStreak !== undefined || busyShare !== undefined || autoAnswers !== undefined) {
       const call = provider.call.bind(provider);
       provider.call = async <R,>(op: string, params: unknown): Promise<R> => {
         let summary = await call<StatsSummary>(op, params);
@@ -33,6 +42,10 @@ function StatsGallery({ kind = "busy", range = 84, longestStreak, failure, usage
         if (busyShare !== undefined) {
           const { busyMs: _dropped, ...rest } = summary;
           summary = busyShare === null ? rest : { ...rest, busyMs: Math.round(summary.workingMs * busyShare) };
+        }
+        if (autoAnswers !== undefined) {
+          summary = { ...summary, permissionWaitAvoidedMs: undefined };
+          if (autoAnswers === "none") summary.permissionAuto = 0;
         }
         return summary as R;
       };
@@ -62,6 +75,18 @@ export default componentEntry<Props>({
   variants: {
     quarter: { note: "Twelve weeks of a working machine: three agents, weekends light.", props: {} },
     week: { note: "The last seven days.", props: { range: 7 } },
+    "auto-answers-estimate": {
+      note: "Automatic permission answers and the estimated agent wait avoided.",
+      props: { range: 7 },
+    },
+    "auto-answers-count-only": {
+      note: "Automatic answers without an estimate from the daemon.",
+      props: { range: 7, autoAnswers: "count-only" },
+    },
+    "auto-answers-none": {
+      note: "No automatic answers in this range.",
+      props: { range: 7, autoAnswers: "none" },
+    },
     "streak-ones": {
       note: "The longest-streak detail with narrow proportional digits.",
       props: { longestStreak: 11 },
