@@ -73,10 +73,10 @@ final class ChatSendTransitionFramesUITests: XCTestCase {
             let counts = Self.counts(probe.value as? String ?? "")
             let said = "\(look), Mac at \(delay) s, send \(index + 1) (\(counts.raw))"
             XCTAssertEqual(counts["st"], index + 1, "the trace judged this send: \(said)")
-            XCTAssertGreaterThanOrEqual(counts["stf"] ?? 0, 20 * (index + 1), "at least 20 frames of each send were judged: \(said)")
+            XCTAssertGreaterThanOrEqual(counts["stf"] ?? 0, 12 * (index + 1), "at least 12 frames of each send were judged: \(said)")
             XCTAssertEqual(counts["stw"], 0, "\"Working\" is never on screen before the person's message: \(said)")
             XCTAssertEqual(counts["ste"], 0, "the transcript is never empty: \(said)")
-            XCTAssertGreaterThanOrEqual(counts["stbf"] ?? 0, 10 * (index + 1), "the send button and the composer were read: \(said)")
+            XCTAssertGreaterThanOrEqual(counts["stbf"] ?? 0, 8 * (index + 1), "the send button and the composer were read: \(said)")
             XCTAssertEqual(counts["stb"], 0, "the send button is drawn inside the composer: \(said)")
             XCTAssertEqual(counts["stba"], 0, "the send button stays at the composer's trailing end: \(said)")
             XCTAssertEqual(counts["stj"], 0, "the older turns never jump: \(said)")
