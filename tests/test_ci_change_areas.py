@@ -5313,6 +5313,14 @@ def test_linux_aggregate_preserves_all_routed_results() -> None:
     assert 'bad[name] = f"{result} (route {route}=true)"' in block
 
 
+def test_linux_preflight_skips_ghosttykit_only_dispatch() -> None:
+    preflight_condition = workflow_jobs.jobs(CI_WORKFLOW)["linux-preflight"]["if"]
+    assert (
+        "&& !(github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true) }}"
+        in preflight_condition
+    )
+
+
 def test_linux_preflight_requires_guard_aggregate_when_any_guard_is_routed() -> None:
     assert run_linux_preflight(linux_preflight_needs()).returncode == 0
 
