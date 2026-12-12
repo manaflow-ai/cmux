@@ -1768,7 +1768,8 @@ fn render_shows_a_page_in_the_chat_without_reaching_an_owner() {
     let mut server = Server::new(Fake::default(), None);
     let tools = server.list();
     let tool = tools.iter().find(|tool| tool["name"] == "render").expect("render is listed");
-    assert_eq!(tool["inputSchema"]["required"], json!(["html"]));
+    assert!(tool["inputSchema"]["properties"]["html"].is_object());
+    assert!(tool["inputSchema"]["properties"]["path"].is_object());
     let sent = server.backend.sent.borrow().len();
 
     let page = "<title>Desk clamp</title><canvas></canvas>";
@@ -1790,6 +1791,51 @@ fn render_shows_a_page_in_the_chat_without_reaching_an_owner() {
     ] {
         let refused = call(&mut server, "render", arguments.clone());
         assert_eq!(refused["isError"], true, "{arguments}");
+        assert_eq!(refused["structuredContent"]["state"], "not_run");
+    }
+}
+
+#[test]
+fn render_reads_local_html_file_by_path_without_returning_html() {
+    let dir = tempfile::tempdir().unwrap();
+    let html_file = dir.path().join("card.html");
+    let page = "<!doctype html><title>Live Card</title><div id=root>ok</div>";
+    std::fs::write(&html_file, page).unwrap();
+
+    let mut server = Server::new(Fake::default(), None);
+    let result = call(
+        &mut server,
+        "render",
+        json!({"path": html_file.to_string_lossy(), "title": "Live Card"}),
+    );
+    assert_eq!(result["isError"], false, "{result}");
+    let content = &result["structuredContent"];
+    assert_eq!(content["rendered"], true);
+    assert_eq!(content["bytes"], page.len());
+    assert_eq!(content["path"], html_file.to_string_lossy().as_ref());
+    assert!(content.get("html").is_none(), "receipt must not echo HTML back into model context");
+    let card_id = content["id"].as_str().unwrap().to_owned();
+
+    // Update same card in place using returned id
+    let page2 = "<!doctype html><title>Live Card v2</title><div id=root>v2</div>";
+    let html_file2 = dir.path().join("card2.html");
+    std::fs::write(&html_file2, page2).unwrap();
+    let updated =
+        call(&mut server, "render", json!({"path": html_file2.to_string_lossy(), "id": card_id}));
+    assert_eq!(updated["isError"], false, "{updated}");
+    assert_eq!(updated["structuredContent"]["updated"], true);
+    assert_eq!(updated["structuredContent"]["id"], card_id);
+
+    // Reject both html and path, non-html extension, and missing file
+    let txt_file = dir.path().join("notes.txt");
+    std::fs::write(&txt_file, "plain").unwrap();
+    for bad in [
+        json!({"html": page, "path": html_file.to_string_lossy()}),
+        json!({"path": txt_file.to_string_lossy()}),
+        json!({"path": dir.path().join("missing.html").to_string_lossy()}),
+    ] {
+        let refused = call(&mut server, "render", bad.clone());
+        assert_eq!(refused["isError"], true, "{bad}");
         assert_eq!(refused["structuredContent"]["state"], "not_run");
     }
 }

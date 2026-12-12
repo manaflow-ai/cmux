@@ -36,6 +36,12 @@ export async function readLinkedImage(path: string): Promise<string | undefined>
   return typeof reply?.src === "string" && reply.src.startsWith("data:image/") ? reply.src : undefined;
 }
 
+/// A path-backed render card's self-contained HTML, subject to the host's local render policy.
+export async function readRenderPage(path: string): Promise<string | undefined> {
+  const reply = (await callChipHost("render.load", { path })) as { html?: unknown } | undefined;
+  return typeof reply?.html === "string" && reply.html.trim() ? reply.html : undefined;
+}
+
 /// Sends `method` to the host: true when it did it, false when it refused (or there is no host).
 export function tryChipHost(method: string, params: Record<string, unknown>): Promise<boolean> {
   return Promise.resolve()
