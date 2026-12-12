@@ -1,6 +1,7 @@
 #if canImport(CCmuxUpdatePrewarmFFI)
 internal import CCmuxUpdatePrewarmFFI
 #endif
+import CmuxNextCompat
 import Foundation
 
 /// The staged-update pre-warm record's rules in Rust (cmux-tui/crates/cmux-update-prewarm-core,
@@ -58,9 +59,11 @@ nonisolated enum UpdatePrewarmRules {
     private static func call(_ op: String, _ request: [String: Any]) -> Any? {
         guard let json = try? JSONSerialization.data(withJSONObject: request) else { return nil }
         var out = CmuxUpdatePrewarmBytes(ptr: nil, len: 0)
-        let code = op.withCString { op in
-            json.withUnsafeBytes { bytes in
-                cmux_update_prewarm_call(op, bytes.baseAddress?.assumingMemoryBound(to: UInt8.self), bytes.count, &out)
+        let code = bridgeCall("update_prewarm." + op) {
+            op.withCString { op in
+                json.withUnsafeBytes { bytes in
+                    cmux_update_prewarm_call(op, bytes.baseAddress?.assumingMemoryBound(to: UInt8.self), bytes.count, &out)
+                }
             }
         }
         defer { cmux_update_prewarm_bytes_free(out) }

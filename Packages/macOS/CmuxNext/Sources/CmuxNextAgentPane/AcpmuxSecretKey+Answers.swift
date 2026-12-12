@@ -1,4 +1,5 @@
 internal import CCmuxAgentPanePolicyFFI
+import CmuxNextCompat
 import Foundation
 
 /// The decision proof of a relayed answer to a question (acpmux `decision_answers_proof`,
@@ -52,9 +53,11 @@ nonisolated private enum AcpmuxCanonicalPolicy {
 
         var out = CmuxAgentPaneBytes(ptr: nil, len: 0)
         defer { cmux_agent_pane_policy_bytes_free(out) }
-        let code = request.withUnsafeBufferPointer { request in
-            op.withCString { op in
-                cmux_agent_pane_policy_call(nil, op, request.baseAddress, request.count, &out)
+        let code = bridgeCall("agent_pane_policy." + op) {
+            request.withUnsafeBufferPointer { request in
+                op.withCString { op in
+                    cmux_agent_pane_policy_call(nil, op, request.baseAddress, request.count, &out)
+                }
             }
         }
         guard code == 0, let bytes = out.ptr, out.len > 0 else { return nil }

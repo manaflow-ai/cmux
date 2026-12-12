@@ -1,4 +1,5 @@
 internal import CCmuxAgentPanePolicyFFI
+import CmuxNextCompat
 import CmuxNextDictation
 import Foundation
 
@@ -14,8 +15,10 @@ extension AgentPaneRequest {
         guard JSONSerialization.isValidJSONObject(request), let body = try? JSONSerialization.data(withJSONObject: request) else { return nil }
         var out = CmuxAgentPaneBytes(ptr: nil, len: 0)
         defer { cmux_agent_pane_policy_bytes_free(out) }
-        let code = body.withUnsafeBytes { raw in
-            cmux_agent_pane_policy_call(nil, "page_request", raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
+        let code = bridgeCall("agent_pane_policy.page_request") {
+            body.withUnsafeBytes { raw in
+                cmux_agent_pane_policy_call(nil, "page_request", raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
+            }
         }
         guard code == 0, let bytes = out.ptr, out.len > 0,
               let answer = (try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: out.len))) as? [String: Any],
