@@ -12,6 +12,7 @@
 .github/workflows/cmux-browser.yml	host-tests
 .github/workflows/cmux-next-dev-daily-dispatch.yml	dispatch
 .github/workflows/cmux-tui-release-delivery.yml	delivery
+.github/workflows/docs-deploy-reusable.yml	deploy
 .github/workflows/feature-flag-review-drift.yml	report
 .github/workflows/fleet-artifact-cdn.yml	deploy
 .github/workflows/fleet-compile-check.yml	compile-check
