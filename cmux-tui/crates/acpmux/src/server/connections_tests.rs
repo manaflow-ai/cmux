@@ -1340,6 +1340,27 @@ fn antigravity_sign_in_lists_antigravity_not_gemini_cli() {
     assert_eq!(NATIVE_SIGN_INS[0], (Agent::Antigravity, "antigravity-login", "Antigravity"));
 }
 
+/// The picker lists each CLI by itself: Gemini CLI's own login keeps its email when Antigravity
+/// is signed in too (the route list dropped it, so the Gemini row read "CLI login").
+#[test]
+fn the_pickers_builtin_logins_keep_gemini_beside_antigravity() {
+    let row = |id: &str, family: &str, email: &str| Connection {
+        families: vec![family.into()],
+        email: Some(email.into()),
+        ..conn(id, "native-login", true, &[])
+    };
+    assert_eq!(
+        builtin_logins(vec![
+            row("antigravity-login", "antigravity", "a@cmux.dev"),
+            row("gemini-login", "gemini", "g@cmux.dev"),
+        ]),
+        [
+            ("antigravity".to_owned(), Some("a@cmux.dev".to_owned())),
+            ("gemini".to_owned(), Some("g@cmux.dev".to_owned())),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn connections_remove_handles_optional_subscription_instance_and_api_key_cleanup() {
     let d = dirs();
