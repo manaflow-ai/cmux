@@ -2296,6 +2296,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     };
     let pressedToggleAt: { x: number; y: number } | undefined;
     let clickedToggle: HTMLElement | undefined;
+    let stoppedFollowForToggle: HTMLElement | undefined;
     const onDisclosurePointerDown = (event: PointerEvent) => {
       const toggle = event.button === 0 ? foldToggleAt(event.target, el) : undefined;
       pressedToggleAt = toggle ? { x: event.clientX, y: event.clientY } : undefined;
@@ -2306,13 +2307,15 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       pressedToggleAt = undefined;
       if (!toggle || !deliberateClick(event, toggle, at)) return;
       clickedToggle = toggle;
+      if (opensBody(toggle) && followingRef.current) {
+        stoppedFollowForToggle = toggle;
+        disclosureOpenUntilRef.current = performance.now() + MOTION_MS.large;
+        inputHandlersRef.current.stopFollowing();
+      }
       setTimeout(() => {
         if (clickedToggle === toggle) clickedToggle = undefined;
+        if (stoppedFollowForToggle === toggle) stoppedFollowForToggle = undefined;
       });
-      if (opensBody(toggle)) {
-        disclosureOpenUntilRef.current = performance.now() + MOTION_MS.large;
-        if (followingRef.current) inputHandlersRef.current.stopFollowing();
-      }
     };
     const onAnchoredCollapse = (event: Event) => {
       const header = event.target as HTMLElement | null;
@@ -2336,10 +2339,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const sameClick = Boolean(clickedToggle && clickedToggle.closest(".acpmux-row") === row);
       const toggle = sameClick ? clickedToggle! : header;
       const opening = typeof detail === "boolean" ? detail : opensBody(toggle);
-      // Only suppress useAnchoredCollapse's fallback rAF anchor when opening (so it does not fight
-      // TanStack Virtual while growing); closing while pinned at the bottom is already handled by
-      // holdDisclosure above, and ordinary unpinned closes keep their existing fallback anchor.
-      if (opening) {
+      const wasFollowingOnClick = Boolean(sameClick && stoppedFollowForToggle === clickedToggle);
+      // Only suppress useAnchoredCollapse's fallback rAF anchor when opening while following
+      // (so it does not fight TanStack Virtual while growing at the followed bottom or mid-turn);
+      // unfollowed openings and ordinary closes keep their existing fallback anchor, and bottom
+      // closes while following are already handled by holdDisclosure above.
+      if (opening && (followingRef.current || wasFollowingOnClick)) {
         event.preventDefault();
         disclosureOpenUntilRef.current = performance.now() + MOTION_MS.large;
         if (followingRef.current) inputHandlersRef.current.stopFollowing();
