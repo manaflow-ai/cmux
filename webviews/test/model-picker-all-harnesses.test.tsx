@@ -630,7 +630,7 @@ for (const [id, command] of [
     await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
     await settle();
     const doc = dom.window.document;
-    const tab = doc.querySelectorAll<HTMLElement>('.acpmux-cols-tab[role="tab"]')[1]!;
+    const tab = doc.querySelectorAll<HTMLElement>('.acpmux-cols-tab[role="tab"]')[2]!;
     await act(async () => tab.click());
     await settle();
     const menu = doc.querySelector('.acpmux-cols [role="listbox"]')!;
@@ -643,3 +643,23 @@ for (const [id, command] of [
     expect(logins).toEqual([command]);
   });
 }
+
+test("Vercel AI Gateway connects through Models without offering a fictitious CLI install", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+  const gateway = { ...pi, id: "vercel-ai-gateway", name: "Vercel AI Gateway" };
+  let settings = 0;
+  root = createRoot(host);
+  await act(async () => root!.render(<ModelPicker catalog={[claude, gateway]} harness="claude" model="opus" label="Opus" efforts={[]} recents={[]} onLand={()=>{}} onCombo={()=>{}} onHarness={()=>{}} onEffort={()=>{}} onAddAgent={()=>settings++} quick={{}}/>));
+  await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
+  await settle();
+  const doc = dom.window.document;
+  await act(async () => doc.querySelectorAll<HTMLElement>('.acpmux-cols-tab[role="tab"]')[2]!.click());
+  await settle();
+  const menu = doc.querySelector('.acpmux-cols [role="listbox"]')!;
+  expect(menu.textContent).not.toContain("Install");
+  const connect=[...menu.querySelectorAll<HTMLElement>('[role="button"]')].find(b=>/connect/i.test(b.textContent??""));
+  expect(connect).toBeDefined();
+  await act(async()=>connect!.click());
+  expect(settings).toBe(1);
+});
