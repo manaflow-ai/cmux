@@ -20,8 +20,9 @@ final class ComposeInlineAttachmentView: NSView {
         layer?.masksToBounds = true
         layer?.contentsGravity = .resizeAspectFill
         layer?.backgroundColor = (Fixture.isLight ? Fixture.chipFill : NSColor(white: 1, alpha: 0.08)).cgColor
-        if attachment.isImage {
+        if attachment.showsPicture {
             show(attachment.thumbnail)
+            if attachment.isVideo { addSubview(playBadge) }
         } else {
             addFileLabels(attachment.model)
         }
@@ -42,6 +43,18 @@ final class ComposeInlineAttachmentView: NSView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    /// A video's play badge over its poster (`ComposeInlineAttachment.drawPlayBadge`).
+    private lazy var playBadge: NSView = {
+        let v = PlayBadgeView(frame: bounds)
+        v.autoresizingMask = [.width, .height]
+        return v
+    }()
+
+    private final class PlayBadgeView: NSView {
+        override func draw(_ dirtyRect: NSRect) { ComposeInlineAttachment.drawPlayBadge(in: bounds) }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
 
     override func layout() {
         super.layout()
@@ -70,7 +83,7 @@ final class ComposeInlineAttachmentView: NSView {
     }
 
     /// A picture's thumbnail as shown (nil: the placeholder grey, or a file pill).
-    var thumbnail: CGImage? { attachment?.isImage == true ? attachment?.thumbnail : nil }
+    var thumbnail: CGImage? { attachment?.showsPicture == true ? attachment?.thumbnail : nil }
 
     /// The field that holds this view.
     private var field: FieldTextView? {
