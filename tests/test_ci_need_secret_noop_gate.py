@@ -55,6 +55,8 @@ class NeedSecretNoopGate(unittest.TestCase):
         self.assertNotIn("secrets.", probe)
         self.assertIsNone(field(probe, "environment"))
         self.assertIn("made no repairs", probe)
+        # A first attempt never repairs (the repair job needs run_attempt > 1), so it never wakes the probe.
+        self.assertIn("github.event.workflow_run.run_attempt > 1", probe)
         self.assertEqual(field(push, "needs"), "probe")
         self.assertEqual(field(push, "if"), "needs.probe.outputs.push == 'true'")
         self.assertIn(LABEL, field(push, "runs-on") or "")

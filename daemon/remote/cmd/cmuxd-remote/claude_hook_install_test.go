@@ -71,6 +71,10 @@ func TestClaudeHookInstallKeepsUserSettingsAndIsIdempotent(t *testing.T) {
 	if err := os.WriteFile(settingsPath, []byte(original), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// WriteFile's mode is masked by the umask; pin the mode the test asserts on.
+	if err := os.Chmod(settingsPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	for pass := 0; pass < 2; pass++ {
 		var stdout, stderr bytes.Buffer
