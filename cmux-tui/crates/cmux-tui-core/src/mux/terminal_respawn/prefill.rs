@@ -500,7 +500,9 @@ impl Mux {
             Ok(Some(record)) => record,
             Ok(None) => return,
             Err(error) => {
-                eprintln!("cmux-tui: no relaunch record for adopted terminal {terminal_id}: {error:#}");
+                eprintln!(
+                    "cmux-tui: no relaunch record for adopted terminal {terminal_id}: {error:#}"
+                );
                 return;
             }
         };
@@ -509,16 +511,17 @@ impl Mux {
         let cause = self.terminal_host_root().and_then(|root| last_owner_stop(&root, at_ms));
         let mux = Arc::clone(self);
         let surface = Arc::clone(surface);
-        let spawned = std::thread::Builder::new().name("agent-lost-resume".into()).spawn(move || {
-            let typed =
-                prefill.type_on_prompt(&surface, || mux.arm_resume_watch(&surface, &prefill, at_ms));
-            // Not typed: the agent came back, or the person is typing.
-            if typed.is_err() {
-                return;
-            }
-            mux.note_resume_outcome(&surface, &prefill, typed, at_ms);
-            mux.post_agent_lost_notice(&surface, &prefill, cause.as_deref());
-        });
+        let spawned =
+            std::thread::Builder::new().name("agent-lost-resume".into()).spawn(move || {
+                let typed = prefill
+                    .type_on_prompt(&surface, || mux.arm_resume_watch(&surface, &prefill, at_ms));
+                // Not typed: the agent came back, or the person is typing.
+                if typed.is_err() {
+                    return;
+                }
+                mux.note_resume_outcome(&surface, &prefill, typed, at_ms);
+                mux.post_agent_lost_notice(&surface, &prefill, cause.as_deref());
+            });
         if let Err(error) = spawned {
             eprintln!("cmux-tui: no thread to resume the agent of {terminal_id}: {error}");
         }
@@ -553,7 +556,9 @@ fn lost_agent_notice(harness: &str, cause: Option<&str>) -> (String, String) {
     let why = cause.map(|cause| format!(" ({cause})")).unwrap_or_default();
     (
         format!("{name} resumed"),
-        format!("{name} ended while cmux restarted{why}. cmux started its session again in this tab."),
+        format!(
+            "{name} ended while cmux restarted{why}. cmux started its session again in this tab."
+        ),
     )
 }
 
@@ -591,9 +596,9 @@ fn owner_stop_in(text: &str, now_ms: u64) -> Option<String> {
         15 => "SIGTERM",
         _ => "a signal",
     };
-    let sender = line["sender"]["name"].as_str().filter(|name| {
-        !name.is_empty() && name.len() <= 64 && !name.chars().any(char::is_control)
-    });
+    let sender = line["sender"]["name"]
+        .as_str()
+        .filter(|name| !name.is_empty() && name.len() <= 64 && !name.chars().any(char::is_control));
     Some(match sender {
         Some(name) => format!("{signal} from {name}"),
         None => signal.to_owned(),
