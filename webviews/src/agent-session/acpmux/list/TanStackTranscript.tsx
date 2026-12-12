@@ -84,6 +84,7 @@ import { useListArrivals } from "./useListArrivals";
 import { KeepFrom, SeenRows, unloadedTurns } from "./useListClient";
 import { useListJumpUp, useListSince } from "./useListJumpUp";
 import { useListKeptLayouts } from "./useListKeptLayouts";
+import { useListFrameBudget } from "./useListFrameBudget";
 import { useListKeys } from "./useListKeys";
 import { useListLayoutWatch } from "./useListLayoutWatch";
 import { useListOpenHold } from "./useListOpenHold";
@@ -2535,6 +2536,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   // Unread divider ("New since you looked"), Jump up, layout watch, and hover turn pointer.
   useListLayoutWatch(scroller, { rows, working });
+  // The chat's frame budget (useListFrameBudget.ts), as the anchored and shipped lists tell it: motion goes
+  // minimal under load, and its frames are the always-on frame tally (frameTally.ts) that Leo's NIGHTLY and the
+  // fleet replay read. Without it this list sent no tally (0 frames from #75544, 2026-12-06).
+  useListFrameBudget(adapter, scroller, rows);
   const since = useListSince({ rows, sessionId, sinceKey, working, following });
   const latestShown = jumpButton && (behind || (needsYou?.elsewhere ?? 0) > 0);
   const up = useListJumpUp(adapter, scroller, {

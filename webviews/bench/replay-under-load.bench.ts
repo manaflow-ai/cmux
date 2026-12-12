@@ -569,9 +569,13 @@ async function run(): Promise<Reading> {
       frame_p95_ms: enough ? quantile(counts, 0.95) : null,
       frame_p99_ms: quantile(counts, 0.99),
       frames_over_50ms: over50,
+      // No tally at all while the records drew is the page not counting, not a quiet chat (from #75544, 2026-12-06,
+      // the default list never told the frame budget: webviews/test/transcript-frame-tally.test.tsx).
       frame_p95_reason: enough
         ? null
-        : `${frames} frames in the window, under ${MIN_FRAMES}: the chat drew too little to count`,
+        : frames === 0 && sent >= MIN_FRAMES
+          ? `0 frames in the window while ${sent} records drew: the page sent no frame tally (a transcript list that never pokes conversation/frameBudget.ts, or frameTally never attached)`
+          : `${frames} frames in the window, under ${MIN_FRAMES}: the chat drew too little to count`,
       frame_p95_source: "frame_tally",
       renderer_main_busy_pct: busyPct,
       renderer_main_cpu_pct: cpuPct,

@@ -26,6 +26,7 @@ export type VirtualAdapterSnapshot = {
 export class VirtualListAdapter {
   private snap: VirtualAdapterSnapshot | undefined;
   private watchers = new Set<(byHand: boolean) => void>();
+  private readers = new Set<() => void>();
   private inputEpoch = 0;
   private jumpCount = 0;
   private lastMoveAt = Number.NEGATIVE_INFINITY;
@@ -45,6 +46,7 @@ export class VirtualListAdapter {
 
   noteInput(): void {
     this.inputEpoch += 1;
+    for (const reader of this.readers) reader();
   }
 
   noteMove(byHand: boolean): void {
@@ -53,6 +55,16 @@ export class VirtualListAdapter {
       this.lastMoveAt = performance.now();
     }
     for (const watcher of this.watchers) watcher(byHand);
+    if (byHand) for (const reader of this.readers) reader();
+  }
+
+  /// Calls `listener` at each input and hand scroll of the reader's, never for the list's own writes
+  /// (listEngine.ts `watchReader`): the chat's frame budget reads frames after them (useListFrameBudget.ts).
+  watchReader(listener: () => void): () => void {
+    this.readers.add(listener);
+    return () => {
+      this.readers.delete(listener);
+    };
   }
 
   untilInput(): () => boolean {
