@@ -244,7 +244,7 @@ jobs:
     # The routing App's secrets (the macOS pool pick below) live in this
     # environment for non-pull-request runs, as in ios-reliability-matrix.yml.
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
-    # Why: needs Docker (services, docker steps); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
+    # Why: needs Docker (services, docker steps); cmux-has-netem keeps it on a pool VM, off the owned container runners and the agent-host runners, which have no Docker (hq build-fleet/owned-ci).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }} # owned-only: needs cmux-has-netem, an owned-only label
     timeout-minutes: 25
     permissions:
