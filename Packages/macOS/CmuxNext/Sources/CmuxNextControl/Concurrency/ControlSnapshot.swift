@@ -91,7 +91,7 @@ public final class ControlSnapshotStore: Sendable {
     public var isStale: Bool { stale.load(ordering: .acquiring) }
 
     /// Main-actor state changed: the next ``fresh()`` builds the snapshot first (a lazy publish: nothing is built
-    /// until a read needs it).
+    /// until a read needs it), and so does a read that starts to wait (``snapshot(where:deadline:)``).
     public func markStale() { stale.store(true, ordering: .releasing) }
 
     /// Sets the closure that builds and publishes a stale snapshot on the main actor.
@@ -149,6 +149,8 @@ public final class ControlSnapshotStore: Sendable {
     /// The first published snapshot for which `isReady` holds (the current
     /// one when it already does), or nil at `deadline` or on cancellation.
     /// `isReady` runs under the store's lock: keep it a cheap read.
+    /// A wait that starts on a stale snapshot (``markStale()``) has it built once, so it never waits for a
+    /// publish nobody would make.
     public func snapshot(where isReady: @escaping @Sendable (ControlSnapshot) -> Bool,
                          deadline: ContinuousClock.Instant) async -> ControlSnapshot? {
         let (ready, id) = state.withLock { state -> (ControlSnapshot?, UInt64) in
@@ -174,7 +176,15 @@ public final class ControlSnapshotStore: Sendable {
                     state.waiters.append(Waiter(id: id, isReady: isReady, continuation: continuation))
                     return .none
                 }
-                if case .some(let result) = now { continuation.resume(returning: result) }
+                if case .some(let result) = now {
+                    continuation.resume(returning: result)
+                } else if isStale, let refresh = refresher.load() {
+                    // The waiter stands on a stale snapshot: a change with no reader built nothing, and the change
+                    // this read waits for may be that one. Ask for the build now; a change from here on finds the
+                    // waiter (`hasWaiters`) and publishes on its own turn.
+                    // task-owner: none needed; one build of a stale snapshot on the main actor, a no-op after a publish.
+                    Task { await refresh() }
+                }
             }
         } onCancel: {
             resolve(id, with: nil)
