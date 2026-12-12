@@ -1209,7 +1209,16 @@ export function ComposerPickers({
   // A Cloud v2 chat whose open session reports no options yet waits the same way: its level is the one Cloud
   // chats last showed, never an empty chip beside the bridge's name.
   const v2Silent = v2Chip !== undefined && !awaiting && effort === undefined;
-  const effortAwaited = awaiting || v2Silent || summary?.pendingEffort !== undefined;
+  // An attached/resumed session reports its sessionId before its configOptions arrive (parallel to
+  // `modesComing` below): keep the catalog/last-session levels instead of flashing Reasoning: None.
+  const effortComing =
+    !!summary?.sessionId &&
+    !switching &&
+    !summary.configOptions &&
+    !profileDeclaresNoEffort &&
+    ((levelRow?.efforts.length ?? 0) > 1 ||
+      (harnessProfiles.get(chipHarness)?.configOptions?.some(isEffortOption) ?? false));
+  const effortAwaited = awaiting || v2Silent || effortComing || summary?.pendingEffort !== undefined;
   // Another chat's chips are no guess for an opened chat that ran before (opensListed). This Mac's
   // chats and Cloud's keep their own (chipMemory.ts): a new chat on a Cloud machine draws what Cloud
   // chats last showed, never this Mac's. A chat on another Mac keeps none.
