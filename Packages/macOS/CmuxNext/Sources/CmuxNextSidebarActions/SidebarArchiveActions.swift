@@ -69,9 +69,13 @@ public final class SidebarArchiveActions {
                 return (target.id, [target.id])
             }
         })
-        ActionTargetTitles.set("workspace.toggleArchive", in: registry) { [self] invocation in
+        ActionTargetTitles.setToggle("workspace.toggleArchive", in: registry) { [self] invocation in
             let item = (try? self.host.archiveWorkspace(invocation)).flatMap { self.host.archiveItem(workspace: $0) }
-            return self.title(item, ArchiveStrings.archiveWorkspace, ArchiveStrings.unarchiveWorkspace)
+            // On one of several selected rows it acts on them all (`archiveRows`), and says so, as Pin Workspaces does.
+            guard ((try? self.host.archiveRows(invocation, closedBy: nil).count) ?? 1) > 1 else {
+                return self.title(item, ArchiveStrings.archiveWorkspace, ArchiveStrings.unarchiveWorkspace)
+            }
+            return self.title(item, ArchiveStrings.archiveWorkspaces, ArchiveStrings.unarchiveWorkspaces)
         }
         ActionTargetTitles.set("workspaceGroup.toggleArchive", in: registry) { [self] invocation in
             let id = try? self.host.archiveGroupID(invocation)

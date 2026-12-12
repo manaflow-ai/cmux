@@ -283,14 +283,14 @@ enum TabHandlers {
             let commands = PinCommands(context: ctx)
             if invocation.target?.kind == .tab || invocation["tab"]?.targetValue != nil {
                 guard let (tab, pane) = ctx.daemonTab(invocation) else { return }
-                // On one of several selected tabs, Pin pins them all unless all are pinned (Chrome's Pin Tabs).
+                // On one of several selected tabs, Pin (menu or Cmd-Shift-P) pins them all unless all are pinned (Chrome's Pin Tabs).
                 let strip = invocation.actsOnTabSelection ? ctx.services.paneController(for: pane)?.stripModel : nil
                 let ids = strip?.actingTabs(for: StripTabID(tab.id)) ?? [StripTabID(tab.id)], pin = strip?.pinsAll(ids) ?? !tab.pinned
                 return ids.forEach { commands.setTabPinned($0.rawValue, pinned: pin, origin: invocation.origin, machineID: invocation.targetMachineID) }
             }
-            guard let (pane, id) = ctx.tab(invocation) else { return }
-            guard let tab = pane.tab(id) ?? ctx.refuse(RefusalStrings.sessionLocalCannotPin) else { return }
-            commands.setTabPinned(id.rawValue, pinned: !tab.pinned, origin: invocation.origin, machineID: invocation.targetMachineID)
+            guard let (pane, id) = ctx.tab(invocation), let _: TabModel = pane.tab(id) ?? ctx.refuse(RefusalStrings.sessionLocalCannotPin) else { return }
+            let ids = ctx.actingTabs(invocation, pane, id), pin = pane.stripModel.pinsAll(ids)
+            ids.forEach { commands.setTabPinned($0.rawValue, pinned: pin, origin: invocation.origin, machineID: invocation.targetMachineID) }
         })
         // A tab only this app holds (an internal page, a session-only browser tab) has no daemon
         // record to pin: its menu has no Pin row, rather than one that refuses.
@@ -298,10 +298,10 @@ enum TabHandlers {
             guard invocation.target?.kind == .tab, let id = invocation.target?.id else { return false }
             return id.hasPrefix(LocalBrowserTab.prefix) || id.hasPrefix(LocalPageTab.prefix)
         }
-        // The tab menu reads Pin Tab or Unpin Tab for the right-clicked tab.
-        ActionTargetTitles.set("palette.toggleTabPin", in: registry) { invocation in
-            guard let id = invocation.target?.id, let (tab, _) = ctx.targetTab(id, invocation) else { return nil }
-            return tab.pinned ? PinStrings.unpinTab : PinStrings.pinTab
+        // The tab menu reads Pin Tab or Unpin Tab for the right-clicked tab, the palette for the focused pane's tab (never refusing).
+        ActionTargetTitles.setToggle("palette.toggleTabPin", in: registry) { invocation in
+            let focused = ctx.services.windows.active?.focusedPane, pinned = invocation.target.map { ctx.targetTab($0.id, invocation)?.0.pinned } ?? focused?.stripModel.selectedID.flatMap { focused?.tab($0)?.pinned }
+            return pinned.map { $0 ? PinStrings.unpinTab : PinStrings.pinTab }
         }
         PinnedPage.bind(registry, ctx: ctx)
         // Edit Source and Open as Page (u18051, u18462): a rendered page and its source in the code editor, one action apart.

@@ -97,12 +97,6 @@ extension PinCommands {
         }
     }
 
-    /// Whether sidebar workspace `id` shows in the top rows (not as a tile).
-    func isWorkspaceOnTopRows(_ id: String) -> Bool {
-        guard pinsAreTiles, let ref = refs.ref(forWorkspace: id) else { return false }
-        return layout.document.removeFromTopOp(ref) != nil
-    }
-
     /// Adds sidebar workspace `id` to the top rows ("Add to Top", P1) or
     /// removes it from them; its tile, if any, stays. The workspace's name
     /// is stored with the row for when it is closed.
