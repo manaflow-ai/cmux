@@ -11,17 +11,18 @@ import Testing
         DeviceHub(client: makeClient(stub, identity: me), secrets: secrets, deviceName: "Studio", now: fixedNow)
     }
 
-    #if DEBUG
-    @Test func cloudScreenHostsAreNotPersonalDevices() {
-        let hub = DeviceHub.fixture(devices: [
+    @Test func cloudScreenHostsAreNotPersonalDevices() async throws {
+        let devices: [HubDevice] = [
             .init(id: "vm", name: "Build", platform: .linux, kind: "linux-desktop", online: true),
             .init(id: "old", name: "Offline", platform: .linux, kind: "cloud"),
             .init(id: "desk", name: "Cloud", platform: .linux, kind: "linux-desktop", online: true),
-        ])
+        ]
+        let response = try JSONEncoder().encode(["devices": devices])
+        let hub = makeHub(StubHub.routes(["GET /v1/devices": (200, String(decoding: response, as: UTF8.self))]))
+        await hub.refreshDevices()
         #expect(hub.otherDevices(excludingCloud: ["vm"]).map(\.id) == ["desk"])
         #expect(hub.otherDevices.count == 3)
     }
-    #endif
 
     @Test func aDevicesPushRefetchesTheDevices() async {
         let me = self.me, phone = self.phone
