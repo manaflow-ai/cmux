@@ -1367,10 +1367,18 @@ extension LiveCoordinator {
                 throw LinkUpload.Failure(code: "offline", message: "the Mac isn't connected")
             }
             let cwd = LinkUpload.folder(owner.tree?.directories[tabID])
+            // A file's upload goes on over the Mac's next link when this one drops mid-file.
+            let resume = LinkUpload.Resume { [weak self] in
+                guard let self else { return nil }
+                let back = await self.waitUntil(within: .seconds(120)) { [weak self] in
+                    self?.session(tabID: tabID, macID: macID)?.servedLink != nil
+                }
+                return back ? await self.session(tabID: tabID, macID: macID)?.servedLink : nil
+            }
             do {
-                return try await LinkUpload.upload(payload, name: name, cwd: cwd, over: link)
+                return try await LinkUpload.upload(payload, name: name, cwd: cwd, over: link, resume: resume)
             } catch let failure as LinkUpload.Failure where cwd != nil && (failure.code == "forbidden" || failure.code == "not_found") {
-                return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link)
+                return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link, resume: resume)
             }
         }
     }

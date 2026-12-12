@@ -1512,6 +1512,25 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   `bad_request`, `io`) is answered `{"error","message"}` before the channel
   closes with that code. The name is made safe, and an existing file is never
   replaced (`name 2.ext`, ...).
+- `upload-resume` (added 2026-12-11): `upload` that goes on after a link drop.
+  `{"name","size","id","sha256","cwd"?}`: `id` is the phone's name for this upload
+  (8 to 64 letters, digits or dashes: a UUID), `sha256` the hex SHA-256 of the whole
+  file. The Mac answers first, before any byte: `{"offset": N}`, the bytes it
+  already holds of this upload (0 for a new one). The phone sends bytes `N..size`.
+  A channel that ends early keeps what arrived (under `<uploads>/.resume/<phone>/`,
+  per paired phone, for 24 h after its last byte, at most 64 uploads a phone); the
+  phone opens `upload-resume` again with the same args on its next link and goes
+  on from the new `offset`. When all bytes are in, the Mac hashes the file: only a
+  file whose hash is `sha256` is saved, exactly as `upload` saves (a new file,
+  nothing replaced), and answered `{"path","size"}`. Any other bytes are dropped
+  and answered `hash_mismatch`; the next open starts at 0. A finished upload opened
+  again (the phone lost the link before it read the answer) is answered
+  `{"offset": size}` and the same `{"path","size"}`: no second copy. A second open
+  while the first channel of the same upload is still being served is `busy`; the
+  phone opens again shortly. The same `id` with another `size` or `sha256` is
+  another upload. Older Macs refuse the service with `unknown_service`, and the
+  phone then sends the file with `upload`. The phone uses it for files of 256 KiB
+  and more (`LinkUpload.Resume`).
 
   Since 2026-11-24, a resumable upload may add `upload_id` and `offset`.
   `upload_id` is exactly 36 lowercase hexadecimal or `-` characters, and
