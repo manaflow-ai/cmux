@@ -2013,3 +2013,6 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-mic:is([data-state="starti
 :where(#nt-boot .nt-boot-plus) {
   pointer-events: none;
 }
+:where(#nt-boot[data-bare] .nt-above) {
+  opacity: 0;
+}

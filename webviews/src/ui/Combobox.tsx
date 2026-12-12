@@ -674,7 +674,12 @@ export function revealRow(row: HTMLElement, list: HTMLElement, framesLeft = 3): 
   }
   if (!scroller) return;
   if (scroller.clientHeight === 0) {
-    if (framesLeft > 0) requestAnimationFrame(() => revealRow(row, list, framesLeft - 1));
+    if (framesLeft > 0) {
+      const raf =
+        row.ownerDocument?.defaultView?.requestAnimationFrame ??
+        (typeof requestAnimationFrame === "function" ? requestAnimationFrame : undefined);
+      raf?.(() => revealRow(row, list, framesLeft - 1));
+    }
     return;
   }
   const view = scroller.getBoundingClientRect();

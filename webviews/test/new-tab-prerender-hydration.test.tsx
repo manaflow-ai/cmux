@@ -246,6 +246,7 @@ describe("nt-boot.js instant-typing activation & chat-tab isolation", () => {
       const section = doc.getElementById("nt-boot")!;
       expect(section.hidden).toBe(false);
       expect(section.dataset.bare).toBe("1");
+      expect(section.querySelector(".nt-above .acpmux-composer-strip")?.childElementCount).toBe(0);
       expect(doc.activeElement).toBe(handle.input);
       expect(handle.inputReadyToken).toBe("tok-7");
 

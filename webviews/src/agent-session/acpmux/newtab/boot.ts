@@ -264,6 +264,7 @@ function populateBootChrome(
   section: HTMLElement,
   input: HTMLTextAreaElement,
   ctx: BootNewTabContext,
+  bare: boolean,
 ): HTMLButtonElement | null {
   const cache = readBootChromeCache(win);
   const placeholder =
@@ -274,7 +275,7 @@ function populateBootChrome(
 
   const folder = resolveStartFolder(ctx);
   const strip = section.querySelector(".nt-above .acpmux-composer-strip");
-  if (strip && strip.childElementCount === 0) {
+  if (!bare && strip && strip.childElementCount === 0) {
     const context = doc.createElement("div");
     context.className = "acpmux-composer-context";
     const leading = doc.createElement("div");
@@ -402,7 +403,11 @@ export function initNewTabBoot(doc: Document = document, win: Window = window): 
   if (typeof ctx.location === "string" && ctx.location.length > 0) {
     input.value = ctx.location;
   }
-  const sendBtn = populateBootChrome(doc, win, section, input, ctx);
+  // A box that would jump is not drawn: the field under it still takes the keys (focus, typing, IME and Enter
+  // are recorded and handed over as ever), and no boot paint is reported, so the host shows the page at its own
+  // first frame, card and composer in place, as it does for a page with no boot frame.
+  const bare = cardWillPushTheComposer(ctx, win);
+  const sendBtn = populateBootChrome(doc, win, section, input, ctx, bare);
 
   const chosenLang = bootWin.__cmuxAppLanguage;
   const earlyLang =
@@ -412,11 +417,6 @@ export function initNewTabBoot(doc: Document = document, win: Window = window): 
   if (earlyLang && doc.documentElement.lang !== earlyLang) {
     doc.documentElement.lang = earlyLang;
   }
-
-  // A box that would jump is not drawn: the field under it still takes the keys (focus, typing, IME and Enter
-  // are recorded and handed over as ever), and no boot paint is reported, so the host shows the page at its own
-  // first frame, card and composer in place, as it does for a page with no boot frame.
-  const bare = cardWillPushTheComposer(ctx, win);
   if (bare) section.dataset.bare = "1";
   section.hidden = false;
   doc.documentElement.dataset.ntBootActive = "1";
