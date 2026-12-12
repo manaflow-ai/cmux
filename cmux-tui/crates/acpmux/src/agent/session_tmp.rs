@@ -297,7 +297,7 @@ pub(crate) fn env_for(
 /// when it answers), replacing the per-user default [`env_for`] pins. No app dials that default,
 /// so an agent's browser calls there went to a headless host of its own, whose tabs are not the
 /// ones the person sees, and a tab the person linked was "No open tab" (Leo, 2026-12-12: "clearly
-/// we just encountered humongously breaking behaviour"). An agent that names its own host, runs
+/// we just encountered humongously breaking behaviour"). An agent that names a host of its choosing, runs
 /// under a cmux daemon (`CMUX_TUI_SOCKET`: that daemon's host is its own) or whose profile blanks
 /// the variable keeps what it has.
 pub(crate) fn app_browser_host_pin(
@@ -951,7 +951,7 @@ mod tests {
         let before = pins.clone();
         app_browser_host_pin(&mut pins, tmp, |_| false, None);
         assert_eq!(pins, before);
-        // An agent's own host, a cmux daemon's agent, a profile that blanks it: untouched.
+        // A host the agent named, a cmux daemon's agent, a profile that blanks it: untouched.
         let own = |k: &str| match k {
             "TMPDIR" => Some("/var/folders/ab/T/".to_owned()),
             "CMUX_BROWSER_HOST_SOCKET" => Some("/x/b.sock".to_owned()),
@@ -985,8 +985,11 @@ mod tests {
         drop(std::os::unix::net::UnixListener::bind(&host).unwrap());
         assert_eq!(listening_app_browser_host(Some(daemon.clone())), None);
         std::fs::remove_file(&host).unwrap();
-        let _live = std::os::unix::net::UnixListener::bind(&host).unwrap();
-        assert_eq!(listening_app_browser_host(Some(daemon)), Some(host));
+        let live = std::os::unix::net::UnixListener::bind(&host).unwrap();
+        assert_eq!(listening_app_browser_host(Some(daemon)), Some(host.clone()));
+        // A long temp path puts the host under the shared fallback dir: leave nothing there.
+        drop(live);
+        let _ = std::fs::remove_file(&host);
     }
 
     #[test]
