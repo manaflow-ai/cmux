@@ -26,6 +26,10 @@ def covered(path, patterns, cone):
                 return True
         else:
             p = "/" + rel
+            # Non-cone `/*` matches every top-level entry, so a matched directory brings all it holds
+            # (shadow-release-publisher checks out `/*` less one iOS folder).
+            if pat == "/*":
+                return True
             if (pat.endswith("/") and p.startswith(pat)) or p == pat:
                 return True
     return False

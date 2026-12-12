@@ -2460,7 +2460,7 @@ jobs:
           python3 tests/test_workflow_mac_nounset_empty_array.py
 
       # More guards that read .github/workflows/ but no step ran (Validate every workflow guard is wired was red on
-      # feat-cmux-next 5bd3116a with 40 of them); these 31 pass at that tip.
+      # feat-cmux-next 5bd3116a with 40 of them); these 32 pass at that tip.
       - name: Validate the workflow guards no step ran (2026-12-12)
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
@@ -2493,6 +2493,7 @@ jobs:
           python3 tests/test_nightly_prebuild_sticky_builder.py || status=1
           python3 tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py || status=1
           python3 tests/test_nightly_source_pack.py || status=1
+          python3 tests/test_nightly_sparse_checkout_scripts.py || status=1
           python3 tests/test_nightly_steps_before_warm_checkout.py || status=1
           python3 tests/test_rc_no_same_sha_owner.py || status=1
           python3 tests/test_release_rc_helpers.py || status=1
