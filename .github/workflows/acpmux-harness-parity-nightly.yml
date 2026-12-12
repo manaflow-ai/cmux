@@ -52,7 +52,7 @@ jobs:
       id-token: write  # The fleet client uses this run's OIDC token to submit and wait over the public route.
     # Keep the client on the standard Linux runner so it can wait through the full measurement.
     # The packed runner's step deadline interrupts the readback while the measurement is still queued.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: wait through the fleet measurement
     # The exclusive queue can wait hours (chat-move-nightly-readback.yml): up to 3 h for a quiet Mac, then the
     # step's own 90 minutes.
     timeout-minutes: 280
