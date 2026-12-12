@@ -182,7 +182,8 @@ private final class FakeMirroringHost: MirroringHosting {
     @Test func helperRefusalsBecomeOneSetupStep() async {
         let notRunning = MirroringHostError.parse("remote_host_unavailable: mirroring_not_running: iPhone Mirroring is not running")
         #expect(notRunning.code == "mirroring_not_running")
-        #expect(await MirroringIPhoneDriver(host: FakeMirroringHost(refusal: notRunning), mirroredPhone: Self.anyPhone, knownScreen: Self.unknown).readiness(udid) == .needsSetup(MirroringStrings.open))
+        // Set up but not running is ready: the first call starts it hidden (MirroringLaunchDriverTests).
+        #expect(await MirroringIPhoneDriver(host: FakeMirroringHost(refusal: notRunning), mirroredPhone: Self.anyPhone, knownScreen: Self.unknown).readiness(udid) == .ready)
         let permission = MirroringHostError.parse("permission: Screen Recording permission is not granted to cmux Remote")
         #expect(await MirroringIPhoneDriver(host: FakeMirroringHost(refusal: permission), mirroredPhone: Self.anyPhone, knownScreen: Self.unknown).readiness(udid)
             == .needsSetup(MirroringStrings.permission))
@@ -214,5 +215,118 @@ private final class FakeMirroringHost: MirroringHosting {
         let host = FakeMirroringHost()
         try await MirroringIPhoneDriver(host: host, mirroredPhone: Self.anyPhone, knownScreen: Self.unknown).screenshot(udid, to: URL(fileURLWithPath: "/tmp/x.png"))
         #expect(host.requests.map { $0["op"] } == ["screenshot"])
+    }
+}
+
+/// A helper that starts with iPhone Mirroring not running: `launch` starts it and answers its window once it
+/// settled, with `prompt` (`prompt_kind`); `window`, `screenshot` and `perform` refuse until then.
+private final class FakeLaunchingHost: MirroringHosting {
+    private struct State {
+        var running = false
+        var ops: [String] = []
+    }
+
+    private let state = Mutex(State())
+    let prompt: String
+    let launchRefusal: MirroringHostError?
+    let pausedAfterLaunch: Bool
+    init(prompt: String = "none", launchRefusal: MirroringHostError? = nil, pausedAfterLaunch: Bool = false) {
+        self.prompt = prompt
+        self.launchRefusal = launchRefusal
+        self.pausedAfterLaunch = pausedAfterLaunch
+    }
+
+    var ops: [String] { state.withLock { $0.ops } }
+
+    func call(_ request: Data) async throws -> Data {
+        let fields = try #require(try JSONSerialization.jsonObject(with: request) as? [String: Any])
+        let op = fields["op"] as? String ?? ""
+        let running = state.withLock { (state: inout State) -> Bool in
+            state.ops.append(op)
+            return state.running
+        }
+        if op == "launch" {
+            if let launchRefusal { throw launchRefusal }
+            #expect(fields["wait_ms"] as? Int == MirroringIPhoneDriver.launchWaitMilliseconds)
+            state.withLock { $0.running = true }
+            return try JSONSerialization.data(withJSONObject: Self.window(prompt: prompt, launched: !running))
+        }
+        guard running else { throw MirroringHostError(code: "mirroring_not_running", message: "iPhone Mirroring is not running") }
+        if pausedAfterLaunch, op == "perform" || op == "screenshot" {
+            throw MirroringHostError.parse("remote host refused: mirroring_in_use: iPhone Mirroring paused because the iPhone is unlocked")
+        }
+        var answer = Self.window(prompt: prompt, launched: false)
+        if op == "screenshot" || fields["content"] as? Bool == true {
+            answer["content"] = ["x": screen.x, "y": screen.y, "width": screen.width, "height": screen.height]
+        }
+        if op == "perform" { answer = ["posted": (fields["steps"] as? [Any])?.count ?? 0] }
+        return try JSONSerialization.data(withJSONObject: answer)
+    }
+
+    static func window(prompt: String, launched: Bool) -> [String: Any] {
+        ["pid": 42, "window": 7, "connected": prompt == "none", "prompt_kind": prompt, "launched": launched,
+         "frame": ["x": 2727, "y": 103, "width": window.x, "height": window.y]]
+    }
+}
+
+/// iPhone Mirroring set up but not running: the driver starts it hidden through the helper and goes on.
+@Suite struct MirroringLaunchDriverTests {
+    let udid = "00008160-001074203A080036"
+    static let anyPhone: @Sendable () async -> String? = { nil }
+
+    func driver(_ host: any MirroringHosting) -> MirroringIPhoneDriver {
+        MirroringIPhoneDriver(host: host, mirroredPhone: Self.anyPhone, knownScreen: { _ in phone })
+    }
+
+    @Test func notRunningIsReadyAndReadinessNeverStartsIt() async {
+        let host = FakeLaunchingHost()
+        #expect(await driver(host).readiness(udid) == .ready)
+        #expect(!host.ops.contains("launch"), "a status check never opens iPhone Mirroring")
+    }
+
+    @Test func aTapStartsMirroringOnceThenPosts() async throws {
+        let host = FakeLaunchingHost()
+        let driver = driver(host)
+        try await driver.send(.tap(PhonePoint(x: 220, y: 478)), to: udid)
+        try await driver.send(.tap(PhonePoint(x: 10, y: 10)), to: udid)
+        #expect(host.ops.filter { $0 == "launch" }.count == 1)
+        #expect(host.ops.first == "window" && host.ops[1] == "launch")
+        #expect(host.ops.filter { $0 == "perform" }.count == 2)
+    }
+
+    @Test func aScreenshotStartsMirroringThenCaptures() async throws {
+        let host = FakeLaunchingHost()
+        try await driver(host).screenshot(udid, to: URL(fileURLWithPath: "/tmp/x.png"))
+        #expect(host.ops == ["screenshot", "launch", "screenshot"])
+    }
+
+    @Test func aStartedMirrorThatAsksToConnectIsASetupStepNotARawError() async {
+        let host = FakeLaunchingHost(prompt: "connect")
+        await #expect(throws: PhoneError.driverNotReady(kind: .mirroring, why: .needsSetup(MirroringStrings.connect))) {
+            try await driver(host).send(.tap(PhonePoint(x: 10, y: 10)), to: udid)
+        }
+        #expect(!host.ops.contains("perform"), "nothing is posted onto a connect prompt")
+    }
+
+    @Test func aStartFailureSaysToOpenIt() async {
+        let host = FakeLaunchingHost(launchRefusal: MirroringHostError(code: "mirroring_no_window", message: "iPhone Mirroring has no window"))
+        await #expect(throws: PhoneError.driverNotReady(kind: .mirroring, why: .needsSetup(MirroringStrings.open))) {
+            try await driver(host).send(.button(.home), to: udid)
+        }
+    }
+
+    @Test func anUnlockedPhoneSaysToLockIt() async {
+        // Paused while the agent works: the helper refuses with mirroring_in_use.
+        let paused = FakeLaunchingHost(pausedAfterLaunch: true)
+        await #expect(throws: PhoneError.mirroringPaused) { try await driver(paused).send(.button(.home), to: udid) }
+        await #expect(throws: PhoneError.mirroringPaused) {
+            try await driver(paused).screenshot(udid, to: URL(fileURLWithPath: "/tmp/x.png"))
+        }
+        // Started into the paused prompt.
+        let inUse = FakeLaunchingHost(prompt: "in_use")
+        await #expect(throws: PhoneError.mirroringPaused) { try await driver(inUse).send(.tap(PhonePoint(x: 10, y: 10)), to: udid) }
+        #expect(await driver(inUse).readiness(udid) == .needsSetup(MirroringStrings.lockPhone))
+        #expect(PhoneErrorCopy.sentence(PhoneError.mirroringPaused) == "Lock the iPhone to mirror it.")
+        #expect(MirroringIPhoneDriver.readiness(for: .parse("mirroring_in_use: paused")) == .needsSetup(MirroringStrings.lockPhone))
     }
 }

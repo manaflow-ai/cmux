@@ -20,7 +20,12 @@ import Foundation
 ///   pixels in a capture, window points).
 /// - `screenshot {path, crop}`: a PNG of the window (`crop`: of the phone's screen only), with that rectangle.
 /// - `perform {steps}`: mouse steps at window points, waits, keys, menu shortcuts, scrolls.
-/// - `launch`: starts the app in the background (`open -g -j`), never fronting it.
+/// - `launch {wait_ms}`: starts the app hidden and in the background when it is not running, never
+///   fronting it, and answers with its window (as `window`) once one shows and its prompt has settled
+///   (``MirroringLaunch``).
+///
+/// `window` and `screenshot` answer `prompt_kind` (``MirroringPrompt``); `perform` refuses a window that
+/// shows no phone (`mirroring_in_use`: the phone is unlocked and in use; `mirroring_not_connected`).
 struct IPhoneMirroring: Sendable {
     static let bundleID = "com.apple.ScreenContinuity"
     /// The main window's accessibility identifier (iPhone Mirroring 2.0, macOS 27).
@@ -29,6 +34,10 @@ struct IPhoneMirroring: Sendable {
     enum Failure: Error, CustomStringConvertible, Equatable {
         case notRunning
         case noWindow
+        /// The person is using the phone (it is unlocked): iPhone Mirroring paused until it is locked.
+        case inUse
+        /// The window shows a prompt (connect, unlock, connecting), not the phone's screen.
+        case notConnected
         case permission(String)
         case badRequest(String)
         case failed(String)
@@ -37,6 +46,8 @@ struct IPhoneMirroring: Sendable {
             switch self {
             case .notRunning: "mirroring_not_running"
             case .noWindow: "mirroring_no_window"
+            case .inUse: "mirroring_in_use"
+            case .notConnected: "mirroring_not_connected"
             case .permission: "permission"
             case .badRequest: "bad_request"
             case .failed: "failed"
@@ -47,6 +58,8 @@ struct IPhoneMirroring: Sendable {
             switch self {
             case .notRunning: "iPhone Mirroring is not running"
             case .noWindow: "iPhone Mirroring has no window"
+            case .inUse: "iPhone Mirroring paused because the iPhone is unlocked and in use; lock it to mirror it"
+            case .notConnected: "iPhone Mirroring shows no phone (it is connecting or waiting for the person)"
             case .permission(let what): "\(what) permission is not granted to cmux Remote"
             case .badRequest(let why): why
             case .failed(let why): why
@@ -70,7 +83,9 @@ struct IPhoneMirroring: Sendable {
             let steps = raw.compactMap(MirroringEventStep.init(fields:))
             guard steps.count == raw.count else { return .failure(.badRequest("perform has a step this worker cannot read")) }
             return perform(steps)
-        case "launch": return launch()
+        case "launch":
+            let wait = (request["wait_ms"] as? NSNumber)?.doubleValue ?? MirroringLaunch.defaultWaitMilliseconds
+            return MirroringLaunch.live.run(timeout: min(max(wait, 0), MirroringLaunch.maxWaitMilliseconds) / 1000)
         case let op: return .failure(.badRequest("unknown iphone-mirroring op \(op ?? "nil")"))
         }
     }
@@ -87,10 +102,13 @@ struct IPhoneMirroring: Sendable {
         var connected: Bool
         /// The prompt's text when not connected ("Unlock Your iPhone ...").
         var prompt: [String]
+        /// What the prompt asks of the person (``MirroringPrompt/none`` when the phone shows).
+        var promptKind: MirroringPrompt = .none
 
         var fields: [String: Any] {
             [
                 "pid": Int(pid), "window": Int(window), "on_screen": onScreen, "connected": connected, "prompt": prompt,
+                "prompt_kind": promptKind.rawValue,
                 "frame": ["x": frame.minX, "y": frame.minY, "width": frame.width, "height": frame.height],
             ]
         }
@@ -118,8 +136,9 @@ struct IPhoneMirroring: Sendable {
             ?? candidates.filter { $0.1.height > $0.1.width }.max { $0.1.width * $0.1.height < $1.1.width * $1.1.height }
         guard let (number, frame, onScreen) = chosen else { return .failure(.noWindow) }
         let prompt = ax?.texts ?? []
+        let kind = ax.map { MirroringPrompt.of(texts: $0.texts, hasButton: $0.hasButton) } ?? .unknown
         return .success(WindowState(pid: pid, window: number, frame: frame, onScreen: onScreen,
-                                    connected: ax != nil && prompt.isEmpty && !(ax?.hasButton ?? false), prompt: prompt))
+                                    connected: kind == .none, prompt: prompt, promptKind: kind))
     }
 
     private static func close(_ a: CGRect, _ b: CGRect) -> Bool {
@@ -227,26 +246,13 @@ struct IPhoneMirroring: Sendable {
         case .failure(let failure): return .failure(failure)
         case .success(let found): state = found
         }
+        // A prompt is not the phone: a tap there could press the person's Connect button.
+        guard state.connected else { return .failure(state.promptKind == .inUse ? .inUse : .notConnected) }
         let poster = MirroringEventPoster(pid: state.pid, window: state.window, origin: state.frame.origin)
         for step in steps {
             if case .failure(let failure) = poster.post(step) { return .failure(failure) }
         }
         return .success(["posted": steps.count, "pid": Int(state.pid)])
-    }
-
-    // MARK: Launch
-
-    /// Starts iPhone Mirroring hidden and in the background (`open -g -j`): never fronts it. A running
-    /// app is left as it is.
-    func launch() -> Result<[String: Any], Failure> {
-        if let app = Self.runningApp() { return .success(["pid": Int(app.processIdentifier), "launched": false]) }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        process.arguments = ["-g", "-j", "-b", Self.bundleID]
-        do { try process.run() } catch { return .failure(.failed("could not start iPhone Mirroring: \(error)")) }
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return .failure(.failed("open -b \(Self.bundleID) exited \(process.terminationStatus)")) }
-        return .success(["launched": true])
     }
 }
 

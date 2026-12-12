@@ -147,6 +147,11 @@ bluetooth, mirroring) whatever order they register in.
   computer_use.iphone_mirroring` / `computer_use.iphone_bluetooth` (`remote_host_command.rs`: the verified app only,
   known ops only) -> cmux Remote host (`RemoteHost.swift`) -> worker control line `iphone-mirroring` /
   `iphone-bluetooth` (`WorkerWire.swift`) -> `IPhoneMirroring` / `IPhoneBluetooth` in `CmuxRemoteComputerUse`.
+- mirroring that is not running reads as ready: the first screenshot or action sends `launch {wait_ms}`, which
+  starts iPhone Mirroring hidden and inactive (Launch Services, never fronted) and answers its window once its prompt
+  settles, woken by the app's accessibility notifications. `window` and `screenshot` carry `prompt_kind` (`none`,
+  `in_use`, `unlock`, `connect`, `unknown`); `perform` refuses a window that shows no phone (`mirroring_in_use`: the
+  phone is unlocked and in use, the tab says "Lock the iPhone to mirror it."; `mirroring_not_connected`).
 - bluetooth ops: `start {record}` publishes the HID record once (`ClassicHIDDevice`), `connect {address}` opens the
   HID channels (waits at most 4 s), `write {steps: [{report, after_ms}]}` writes a planned gesture's reports with its
   timing (bounded: 4000 steps, 16-byte reports, 10 s per gap, 15 s in all, inside the daemon's 20 s host call), `capture {udid, device_name, path}` reads the phone's
