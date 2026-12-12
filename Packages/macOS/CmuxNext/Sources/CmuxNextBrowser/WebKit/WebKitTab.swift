@@ -176,7 +176,7 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
         startLoad(url)
     }
     public func goBack() { if webView.canGoBack || !restored.step(by: -1) { startGoBack() } }
-    public func goForward() { if webView.canGoBack || !restored.step(by: 1) { startGoForward() } }
+    public func goForward() { if webView.canGoForward || !restored.step(by: 1) { startGoForward() } }
     public func reload() { startReload() }
 
     public func stop() {
