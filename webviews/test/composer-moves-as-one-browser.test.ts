@@ -152,7 +152,9 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
         mutations += records.length;
         for (const record of records) {
           const node = record.target as Element;
-          const key = `${record.type}:${record.attributeName ?? ""}:${node.nodeType === 1 ? `${node.tagName}.${String(node.className).split(" ")[0]}` : node.parentElement?.className}`;
+          const flag =
+            record.attributeName === "data-layout-flag" ? `=${(node as HTMLElement).dataset?.layoutFlag ?? "-"}` : "";
+          const key = `${record.type}:${record.attributeName ?? ""}${flag}:${node.nodeType === 1 ? `${node.tagName}.${String(node.className).split(" ")[0]}` : node.parentElement?.className}`;
           who[key] = (who[key] ?? 0) + 1;
         }
       }).observe(scroller.parentElement ?? scroller, {
