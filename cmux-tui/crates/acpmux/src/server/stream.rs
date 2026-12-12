@@ -513,8 +513,11 @@ async fn write_lines_fenced<W: AsyncWrite + Unpin>(
         if next == super::conn_handover::FENCE
             && let Some(movable) = movable
         {
-            movable.fenced();
-            break 'lines;
+            if movable.fenced() {
+                break 'lines;
+            }
+            // The capture was given up: the fence is no stop, and what follows it is written.
+            continue;
         }
         // `write` takes nothing when it is cancelled, so a line half written is finished before
         // the last one goes.
