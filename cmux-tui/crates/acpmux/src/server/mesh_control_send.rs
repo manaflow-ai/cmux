@@ -274,12 +274,25 @@ pub(super) async fn handle(
         ..Sender::default()
     };
     let relay = MeshControlRelay::new(mesh.clone(), sender);
-    let receipt = crate::mesh_control::submit(&relay, &request).await.map_err(error)?;
+    // The keyed control is safe to post again (the hub answers a resend with the same message), so
+    // a hub blip it passes is tried again, as every other keyed send is (`mesh_retry::retry_send`).
+    // Before, one `503 mesh.unavailable` failed `acpmux session stop --mesh` outright and the CLI
+    // said to reuse the key by hand (2026-12-01 06:50Z: an offload probe's target purge so).
+    let receipt = post(&relay, &request).await.map_err(error)?;
     let mut reply = serde_json::to_value(receipt).map_err(|e| RpcError::internal(e.to_string()))?;
     if let Some(reply) = reply.as_object_mut() {
         reply.insert("idempotencyKey".into(), json!(key));
     }
     Ok(reply)
+}
+
+/// `request` posted to the hub, tried again on a failure that passes (`mesh_retry::retry_send`):
+/// its idempotency key makes a resend the same message.
+async fn post(
+    relay: &MeshControlRelay,
+    request: &ControlRequest,
+) -> Result<crate::mesh::Receipt, HubError> {
+    crate::mesh_retry::retry_send(|| crate::mesh_control::submit(relay, request)).await
 }
 
 /// How long a `new` started through the hub waits for the machine there to say it started.
