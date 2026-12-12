@@ -2677,6 +2677,18 @@ export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** A create the platform refused because the team holds its active-machine cap or its machine count (a refusal makes no machine). */
 export const ROOM_REFUSAL = /cloud\.quota\.(exceeded|vm_limit)\b/;
+/**
+ * The team's hourly create limit (`cloud.rate_limited`, "too many machine creates for this team in the last hour; retry
+ * later", details.retry_after_ms). The nightly Claude matrix (run 46519407901, 2026-11-30 21:51Z) makes two machines a
+ * row on a team other journeys share, and three rows' creates were refused with retry_after_ms 13 to 28 s, so a cell
+ * failed that a short wait would have passed. createWithRoom waits the time the refusal names, within its budget.
+ */
+export const RATE_REFUSAL = /"code"\s*:\s*"cloud\.rate_limited"/;
+/** details.retry_after_ms of a RATE_REFUSAL, or null when it names none. */
+export function retryAfterMs(refusal: string): number | null {
+  const m = /"retry_after_ms"\s*:\s*(\d+)/.exec(refusal);
+  return m ? Number(m[1]) : null;
+}
 /** How long a journey create that hits ROOM_REFUSAL waits for room before it fails: CLOUD_JOURNEY_ROOM_WAIT_MS, default 4 min. */
 export const ROOM_WAIT_MS = 240_000;
 const ROOM_POLL_MS = 15_000;
@@ -2699,12 +2711,15 @@ export async function createWithRoom<T>(create: (attempt: number) => Promise<T>,
       return { value: await create(attempt), waitedMs: now() - t0, refusals: attempt };
     } catch (e) {
       const m = String((e as Error)?.message ?? e);
-      if (!ROOM_REFUSAL.test(m)) throw e;
+      const rated = RATE_REFUSAL.test(m);
+      if (!rated && !ROOM_REFUSAL.test(m)) throw e;
       // A refusal no wait can lift (the total machine cap held by machines no journey deletes soon) ends at once.
-      const stop = noRoomComing ? await noRoomComing(m).catch(() => null) : null;
+      const stop = !rated && noRoomComing ? await noRoomComing(m).catch(() => null) : null;
       if (stop) throw new Error(`${m.slice(0, 600)} (no room coming: ${stop}; ${attempt + 1} refusals)`);
-      if (now() - t0 >= budgetMs) throw new Error(`${m.slice(0, 600)} (no room after ${Math.round((now() - t0) / 1000)} s, ${attempt + 1} refusals)`);
-      await pause(ROOM_POLL_MS);
+      // A rate refusal names when to ask again; one that would wait past the budget fails now, with the time it named.
+      const wait = rated ? Math.max(1_000, (retryAfterMs(m) ?? ROOM_POLL_MS) + 1_000) : ROOM_POLL_MS;
+      if (now() - t0 >= budgetMs || (rated && now() - t0 + wait > budgetMs)) throw new Error(`${m.slice(0, 600)} (no room after ${Math.round((now() - t0) / 1000)} s, ${attempt + 1} refusals)`);
+      await pause(wait);
     }
   }
 }
