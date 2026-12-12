@@ -304,6 +304,9 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-administration: read
+          # The glaeda-minis org runner group: without it the listing 403s and admission counts
+          # CI_OWNED_POOL_SLOTS (a family's max) instead of the online runners, so reserved hosts look free.
+          permission-organization-self-hosted-runners: read
 
       # The one routing source (docs/ci-runners.md "Runner pools"): point each pool in
       # RUNNER_POOLS at its first member that is not dead, from the probe's per-label health
