@@ -81,13 +81,13 @@ jobs:
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ inputs.sha || '' }}
+          ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
           fetch-depth: 2
       - name: "Pool mirror: checkout the merge commit and the base tip"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
         env:
-          SHA: ${{ github.sha }}
+          SHA: ${{ inputs.sha || github.sha }}
           TOKEN: ${{ github.token }}
         # As cmux-next-guards.yml: a pool VM fetches the two commits on top of its local git mirror. actions/checkout
         # over the network held pool jobs 10-22 min on 2026-11-25 (jobs 139566604071, 139582651582) until the runner
