@@ -277,6 +277,19 @@ SLOW=1 SLOW_TERM_SAYS_COMPILE=1 CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S=2 CARGO_AR
 (( $(date +%s) - start < 20 )) || fail "a bless past its budget must be stopped"
 grep -q '^left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 .*ran past its 2s budget' "$tmp/out" || fail "a budget kill that stops rustc must be reported as the budget: $(cat "$tmp/out")"
 ! grep -q 'stopped with no compile error' "$tmp/out" || fail "a budget kill must not read as a killed runner"
+# CMUX_BASE_AUTOFIX_CARGO_DEADLINE caps every step's budget at the time left, so the cargo-repairs job's six 900 s steps
+# end before its timeout and it records what it built (run 49002351778 was cancelled mid-build and kept nothing).
+start=$(date +%s)
+SLOW=1 CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S=900 CMUX_BASE_AUTOFIX_CARGO_DEADLINE=$((start + 3)) CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the bless runs past the deadline"
+(( $(date +%s) - start < 20 )) || fail "a bless past the job's cargo deadline must be stopped"
+[[ -z "$(git -C "$ir" status --porcelain)" ]] || fail "a bless past the deadline must leave both files as they were"
+grep -q '^left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 .*ran past its [1-3]s budget' "$tmp/out" || fail "a bless past the deadline must be reported as its budget: $(cat "$tmp/out")"
+# A deadline already passed: the step does not start cargo at all.
+rm -f "$tmp/cargo-args"
+CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S=900 CMUX_BASE_AUTOFIX_CARGO_DEADLINE=$(($(date +%s) - 1)) CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed past the deadline"
+[[ ! -e "$tmp/cargo-args" ]] || fail "a step past the job's cargo deadline must not start cargo"
+grep -q '^left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 .*ran past its 0s budget' "$tmp/out" || fail "a step past the deadline must be left: $(cat "$tmp/out")"
+[[ -z "$(git -C "$ir" status --porcelain)" ]] || fail "a step past the deadline must leave both files as they were"
 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed blessing the IR"
 grep -qx "$ir/cmux-tui 1 test --locked -p acpmux --lib -- protocol::" "$tmp/cargo-args" || fail "the bless must be acpmux's protocol tests in cmux-tui: $(cat "$tmp/cargo-args")"
 for f in acpmux-protocol.json acpmux-abi.surface.json; do
