@@ -186,7 +186,7 @@ def main() -> int:
     args = ap.parse_args()
     dry = args.dry_run
 
-    layer_of, _ = acpmux_layers.load()
+    layer_of = acpmux_layers.load()
     lib_path = SRC / "lib.rs"
     lib = lib_path.read_text()
     decls = lib_decls(lib)
