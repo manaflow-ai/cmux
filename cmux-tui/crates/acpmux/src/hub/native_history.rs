@@ -271,22 +271,16 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
         which_transcript(hub, &session, &meta, home.clone(), mark, &full).await?;
     // Where paging goes on once this transcript is read to its start (`native_history_chain.rs`),
     // and where its own work starts.
-    let (older, floor): (Vec<chain::Older>, u64) = match depth {
-        // The current transcript (or a watched one): the whole chain is before it.
-        0 if seed.is_none() || seed == meta.agent_session_id => (full.clone(), seed_floor),
-        // A seed recorded earlier (the chat has resumed since): what is before it.
-        0 => match full.iter().position(|o| Some(&o.id) == seed.as_ref()) {
-            Some(at) => (full[at + 1..].to_vec(), full[at].floor),
-            None => (Vec::new(), 0),
-        },
-        depth => {
-            let at = depth as usize;
-            (
-                full.get(at..).map(<[_]>::to_vec).unwrap_or_default(),
-                full.get(at - 1).map_or(0, |o| o.floor),
-            )
-        }
-    };
+    // The transcripts before this one: by its place in the chain (ids in a chain are distinct);
+    // the current or a watched transcript has the whole chain before it.
+    let (older, floor): (Vec<chain::Older>, u64) =
+        match seed.as_ref().filter(|_| depth > 0 || seed != meta.agent_session_id) {
+            None => (full.clone(), seed_floor),
+            Some(id) => match full.iter().position(|o| &o.id == id) {
+                Some(at) => (full[at + 1..].to_vec(), full[at].floor),
+                None => (Vec::new(), 0),
+            },
+        };
     let _turn = READS.acquire().await.map_err(|e| RpcError::internal(e.to_string()))?;
     let session = session.clone();
     let hub = hub.clone();
@@ -386,7 +380,7 @@ async fn which_transcript(
     if let Some(chained) = mark.as_deref().and_then(chain::parse) {
         // A chained cursor names one of the chat's own earlier transcripts at its place in the
         // chain: a recorded id, or a transcript of its fork lineage, whose file is known.
-        let listed = full.get(chained.depth as usize - 1).filter(|o| o.id == chained.id);
+        let listed = full.iter().find(|o| o.id == chained.id);
         if let Some(file) = listed.and_then(|o| o.file.clone()) {
             return Ok((file, chained.depth, Some(chained.id), Some(chained.inner)));
         }
