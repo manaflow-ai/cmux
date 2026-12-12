@@ -199,6 +199,11 @@ export function resetAnnotationStore() {
   drafts.clear();
   dirty.clear();
   loaded = false;
+  pendingSent.clear();
+  sentById.clear();
+  lastSent = [];
+  pendingVersion++;
+  for (const listener of pendingListeners) listener();
 }
 
 /** Writes the chats this pane changed into the shared record, leaving every other chat's as stored
@@ -424,11 +429,14 @@ export function applyViewerAnnotation(session: string, change: ViewerAnnotationC
 }
 
 /** The draft's annotations made in viewers, for the host to show in them. */
-export function viewerAnnotations(draft: AnnotationDraft): (ResponseAnnotation & { number: number })[] {
+export function viewerAnnotations(
+  draft: AnnotationDraft,
+  session?: string,
+): (ResponseAnnotation & { number: number })[] {
   // Each keeps its number in the whole draft, the one the agent reads, so a viewer's marker shows it.
   // A crop and files stay in the chat: the viewers need the place and the number, not the bytes.
-  return draft.annotations.flatMap(({ image: _, attachments: __, ...item }, index) =>
-    item.where ? [{ ...item, number: index + 1 }] : [],
+  return numberedAnnotations(draft.annotations, session).flatMap(({ image: _, attachments: __, ...item }) =>
+    item.where ? [item] : [],
   );
 }
 
