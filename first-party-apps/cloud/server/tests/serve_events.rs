@@ -65,6 +65,35 @@ fn a_link_exit_reaches_the_host_with_no_op_after_it() {
 }
 
 #[test]
+fn a_signed_out_status_closes_an_open_link_and_its_forward() {
+    let mut host = Host::start(FIXTURES);
+    let forward =
+        host.op("1", "cloud.port.forward", json!({"machine": "vm_alpha01", "port": 3000}), "f-1");
+    let addr = local(&forward);
+    TcpStream::connect(addr).expect("the forward listens while signed in");
+
+    host.cloud.wire.signed_in = false;
+    let result = host.result("2", "cloud.auth.status", json!({}), None);
+    assert_eq!(result["result"]["signedIn"], false, "{result}");
+    assert_eq!(host.spawner.log().terminated.len(), 1, "the carrier process ended");
+
+    let mut saw_link_down = false;
+    loop {
+        let line = host.next().expect("the signed-out status closes the forward");
+        if link_changed(&line) && payload(&line)["state"] == "down" {
+            assert_eq!(payload(&line)["machine"], "vm_alpha01");
+            saw_link_down = true;
+        }
+        if port_changed(&line) && payload(&line)["state"] == "down" {
+            assert_eq!(payload(&line)["localPort"], forward["localPort"]);
+            break;
+        }
+    }
+    assert!(saw_link_down, "the link went down before its forward");
+    assert!(TcpStream::connect(addr).is_err(), "the forward stopped listening");
+}
+
+#[test]
 fn a_forward_on_a_dead_link_closes_with_no_op_after_the_death() {
     let mut host = Host::start(FIXTURES);
     let forward =
