@@ -61,10 +61,12 @@ INPUTS = [
     "scripts/cmux-next/web-bundle-key.py",
     ".node-version",
     ":(glob)Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
+    ":(glob)Packages/macOS/CmuxNext/Sources/**/*.xcstrings.d/**",
 ]
 # The key hashes every CmuxNext catalog (a superset is safe for a cache key); the web CI routing
 # narrows it to the catalogs gen-strings.mjs names (gen_strings_catalogs below).
 CATALOG_GLOB = ":(glob)Packages/macOS/CmuxNext/Sources/**/*.xcstrings"
+CATALOG_DIR_GLOB = ":(glob)Packages/macOS/CmuxNext/Sources/**/*.xcstrings.d/**"
 GEN_STRINGS = "webviews/scripts/pages/gen-strings.mjs"
 # A catalog is a file or a one-file-per-key directory (`<Table>.xcstrings.d`, scripts/cmux-next/string_catalogs.py);
 # a directory is a pathspec of every file in it.
@@ -436,7 +438,7 @@ def routed_inputs(root):
     catalogs = gen_strings_catalogs(root)
     if catalogs is None:
         return inputs
-    return [p for p in inputs if p != CATALOG_GLOB] + catalogs
+    return [p for p in inputs if p not in (CATALOG_GLOB, CATALOG_DIR_GLOB)] + catalogs
 
 
 # A repository path a webviews file (a test included) names as a quoted literal: a test that reads a Swift source, a

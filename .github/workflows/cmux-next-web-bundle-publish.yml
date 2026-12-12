@@ -94,6 +94,7 @@ on:
       - "scripts/cmux-next/web-ota-pointer.py"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json"
       - "Packages/macOS/CmuxNext/Sources/**/*.xcstrings"
+      - "Packages/macOS/CmuxNext/Sources/**/*.xcstrings.d/**"
       - ".github/workflows/cmux-next-web-bundle-publish.yml"
       - "schemas/surface-roles/surface-roles.json"
       - "schemas/type-scale/scene-type.json"
@@ -194,6 +195,7 @@ jobs:
             /Resources/markdown-viewer/
             /release-notes/
             /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
+            /Packages/macOS/CmuxNext/Sources/**/*.xcstrings.d/
             /cmux-tui/crates/*/spec/
       # Every input the key hashes, followed until none is left out (an input outside the dirs above can import
       # another). source_key skips a file the worktree lacks, so a missing input would publish under a key no app

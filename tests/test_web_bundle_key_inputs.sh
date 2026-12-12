@@ -52,6 +52,18 @@ expect_moves webviews/src/agent-session/acpmux/modelCatalogData.ts
 # A What's New highlight: gen-feature-tips.mjs makes the agent pane's tips from them.
 expect_moves release-notes/next/highlights/agents-drive-visible-browser-tabs.md
 
+# Split native catalogs are read by gen-strings.mjs just like monolithic catalogs.
+# Check additions, edits and deletion of individual keys before the catalog is committed.
+catalog="$src/Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings.d"
+mkdir -p "$catalog"
+printf '{"value":"one"}\n' > "$catalog/example.json"
+split_key=$(key)
+[ "$split_key" != "$base" ] || fail "adding a split native catalog did not move the web bundle key"
+printf '{"value":"two"}\n' > "$catalog/example.json"
+[ "$(key)" != "$split_key" ] || fail "editing a split catalog entry did not move the web bundle key"
+rm -rf "$catalog"
+[ "$(key)" = "$base" ] || fail "removing the split catalog did not restore the web bundle key"
+
 # Unrelated files: a tracked edit outside the inputs and a new untracked file.
 printf '\nunrelated\n' >>"$src/README.md"
 mkdir -p "$src/web/other"
