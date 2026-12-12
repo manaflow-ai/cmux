@@ -300,11 +300,31 @@ export type HomePart =
       session?: string;
     }
   | HomeAttachment
+  | HomeCard
   | HomeQuestion
   | HomeLinkPreviewPart
   | HomeLocation
   | HomeWidgetPart
   | { type: "other"; text: string };
+
+/**
+ * A `card` part only a Chief posts (https://github.com/manaflow-ai/cmux/issues/25830): a live browser
+ * or computer-use card (its screenshot is an attachment record of the conversation), a Secure Store
+ * sign-in card, or next-step chips.
+ */
+export type HomeCard =
+  | {
+      type: "card";
+      kind: "browser";
+      surface: "browser" | "computer";
+      step: string;
+      live: boolean;
+      url?: string;
+      target?: string;
+      image?: HomeAttachment;
+    }
+  | { type: "card"; kind: "sign_in"; site: string; url?: string }
+  | { type: "card"; kind: "next_steps"; choices: string[] };
 
 /** An agent's chat widget (`Part::Widget`, cmux-conversation `widget.rs`;
  * plans/cmux-next/chat-widgets-DESIGN.md section 3): a Mac with the app draws a card from its

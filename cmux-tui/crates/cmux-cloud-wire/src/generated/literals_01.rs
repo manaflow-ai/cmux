@@ -21,6 +21,14 @@ wire_literal! {
 }
 
 wire_literal! {
+    LitBrowser = "browser"
+}
+
+wire_literal! {
+    LitCard = "card"
+}
+
+wire_literal! {
     LitCeiling = "ceiling"
 }
 
@@ -77,6 +85,10 @@ wire_literal! {
 }
 
 wire_literal! {
+    LitNextSteps = "next_steps"
+}
+
+wire_literal! {
     LitNone = "none"
 }
 
@@ -102,6 +114,10 @@ wire_literal! {
 
 wire_literal! {
     LitRunaway = "runaway"
+}
+
+wire_literal! {
+    LitSignIn = "sign_in"
 }
 
 wire_literal! {

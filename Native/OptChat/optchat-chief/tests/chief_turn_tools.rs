@@ -150,6 +150,7 @@ fn line_of(h: &Harness, seq: u64) -> u64 {
 
 fn send(text: &str) -> SendCall {
     SendCall {
+        sign_in: None,
         text: Some(text.to_owned()),
         ..SendCall::default()
     }
@@ -242,6 +243,92 @@ fn turn_tools_send_with_a_delay_queues_it_on_the_owner_and_posts_nothing_now() {
         Call::parse("send", &json!({"text": "soon", "delay_seconds": 5})).is_err(),
         "under a minute is refused"
     );
+    // A sign-in card rides the outbox entry, not the op the owner holds: never later.
+    let Ok(Call::Send(sign_in)) = Call::parse(
+        "send",
+        &json!({"sign_in": {"site": "linkedin.com"}, "delay_seconds": 600}),
+    ) else {
+        panic!("a send call");
+    };
+    let sp = spawner(&h);
+    let refused = run(&mut h, move || sp.send(sign_in));
+    assert!(
+        refused.is_err_and(|e| e.contains("sign-in card")),
+        "nothing queued"
+    );
+    assert_eq!(h.owner.lock().unwrap().scheduled.len(), 1, "nothing queued");
+    // Next-step chips go with the scheduled message, as a card after its text.
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.send(SendCall {
+            delay_seconds: Some(7_200),
+            ..send("Check in on the deploy.\n[next: Show the deploy log]")
+        })
+    })
+    .expect("send answers");
+    let scheduled = h.owner.lock().unwrap().scheduled.clone();
+    let Op::MessageSend { parts, .. } = &scheduled[1].1 else {
+        panic!("a message.send");
+    };
+    assert_eq!(texts(parts), "Check in on the deploy.");
+    assert!(
+        parts.iter().any(|p| matches!(p, Part::Card(_))),
+        "the chips are scheduled too: {parts:?}"
+    );
+}
+
+/// A send with URL attachments keeps its `[next: …]` lines as chips: the URL
+/// lines go after the prose, not after the chips (review of cmux #25858).
+#[test]
+fn turn_tools_send_with_a_url_keeps_its_next_steps_as_chips() {
+    let mut h = Harness::new(default_script());
+    running(&mut h, "send me the link");
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.send(SendCall {
+            attachments: vec!["https://example.com/report".into()],
+            ..send("Here is the report.\n[next: Retry the export]")
+        })
+    })
+    .expect("send answers");
+    let posted = wait_send(&mut h, "Here is the report.");
+    let text = texts(&posted[0].1);
+    assert!(text.contains("https://example.com/report"), "{text}");
+    assert!(
+        !text.contains("[next:"),
+        "the chip line left the text: {text}"
+    );
+    assert!(
+        posted[0].1.iter().any(|p| matches!(p, Part::Card(_))),
+        "{posted:?}"
+    );
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+}
+
+/// `[next: …]` lines leave the text as chips, so the length gate counts only the prose.
+#[test]
+fn turn_tools_next_step_lines_do_not_count_against_the_length_gate() {
+    let mut h = Harness::new(default_script());
+    running(&mut h, "what next?");
+    let prose = "The deploy finished and the smoke test passed on every region.";
+    let chips = (0..3)
+        .map(|i| {
+            format!(
+                "[next: Show me the full deploy log for region number {i} with every line in it]"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let sp = spawner(&h);
+    let text = format!("{prose}\n{chips}");
+    let answer =
+        run(&mut h, move || sp.send(send(&text))).expect("short prose posts the first time");
+    assert!(answer.starts_with("outcome:"), "{answer}");
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
 }
 
 #[test]
@@ -819,6 +906,38 @@ fn turn_tools_send_marked_long_posts_on_the_first_try() {
     assert!(answer.starts_with("outcome: done"), "{answer}");
     let posted = wait_send(&mut h, "item item");
     assert_eq!(posted.len(), 1, "{posted:?}");
+}
+
+/// `send` with files and no text posts the files (review of cmux #25858: the
+/// sign-in card's empty-parts entry took a files-only send and posted nothing).
+#[test]
+fn turn_tools_send_with_files_and_no_text_posts_the_files() {
+    let mut h = Harness::new(default_script());
+    h.connect();
+    h.say("user_local", "send me the report");
+    h.settle_posts();
+    let report = h.dir.path().join("ONLY.pdf");
+    std::fs::write(&report, b"%PDF-1.4 fake").unwrap();
+    let sp = spawner(&h);
+    let call = SendCall {
+        attachments: vec![report.display().to_string()],
+        sign_in: None,
+        ..SendCall::default()
+    };
+    let answer = run(&mut h, move || sp.send(call)).expect("send answers");
+    // The upload holds it in the outbox first ("queued"); wait_send sees it posted.
+    assert!(
+        answer.starts_with("outcome: done") || answer.starts_with("outcome: queued"),
+        "{answer}"
+    );
+    let posted = wait_send(&mut h, "ONLY.pdf");
+    assert!(
+        posted[0]
+            .1
+            .iter()
+            .any(|p| matches!(p, Part::Attachment { name, .. } if name == "ONLY.pdf")),
+        "{posted:?}"
+    );
 }
 
 /// A follow-up the Chief set for a loop fires on time as a wake run; the run

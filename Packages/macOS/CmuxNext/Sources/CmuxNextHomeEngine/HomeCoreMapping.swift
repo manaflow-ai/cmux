@@ -83,7 +83,7 @@ public nonisolated enum HomeCoreMapping {
     static func plainTexts(_ parts: [MessagePart]) -> [String?] {
         parts.map { part in
             switch part {
-            case .approval, .location, .question: part.plainText
+            case .approval, .location, .question, .card: part.plainText
             case .text, .work, .attachment, .linkPreview: nil
             }
         }

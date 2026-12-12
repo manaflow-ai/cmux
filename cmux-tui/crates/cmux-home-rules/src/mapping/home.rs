@@ -149,6 +149,12 @@ pub enum MessagePart {
         #[serde(rename = "_0")]
         location: Value,
     },
+    /// A Chief's card (cmux issue 25830): the owner's `card` part whole (Swift's `ChiefCard`
+    /// decodes it).
+    Card {
+        #[serde(rename = "_0")]
+        card: Value,
+    },
 }
 
 impl MessagePart {

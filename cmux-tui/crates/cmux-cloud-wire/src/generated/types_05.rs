@@ -4,6 +4,89 @@
 #[allow(unused_imports)]
 use super::*;
 
+wire_enum! {
+    TeamProviderKeyProvider {
+        E2b = "e2b",
+        Daytona = "daytona",
+        Freestyle = "freestyle",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamProviderKeyState {
+    pub provider: TeamProviderKeyProvider,
+    pub set: bool,
+    pub generation: i64,
+    pub updated_at: Option<i64>,
+    pub updated_by: Option<UserId>,
+    pub hint: Option<String>,
+}
+
+wire_enum! {
+    TeamRole {
+        Owner = "owner",
+        Admin = "admin",
+        Member = "member",
+        Billing = "billing",
+        Guest = "guest",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamVmAccountUser {
+    pub user: String,
+    pub uid: i64,
+    pub class: SshCertClass,
+    pub principals: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamVmError {
+    pub code: String,
+    pub message: String,
+    pub at: i64,
+}
+
+pub type TeamVmLeaseId = String;
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamVmRetired {
+    pub vm: String,
+    pub epoch: i64,
+    pub state: TeamVmRetiredState,
+    pub at: i64,
+    pub by: String,
+    pub tainted_by: Vec<String>,
+}
+
+wire_enum! {
+    TeamVmRetiredState {
+        Pausing = "pausing",
+        Paused = "paused",
+    }
+}
+
+wire_enum! {
+    /// Last observed state of the team VM. `none`: never created. `failed`: the last provider call failed for good; the next ensure_awake retries.
+    TeamVmStatus {
+        None = "none",
+        Provisioning = "provisioning",
+        Starting = "starting",
+        Running = "running",
+        Paused = "paused",
+        Failed = "failed",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamVmTaint {
+    pub epoch: i64,
+    pub at: i64,
+    pub users: Vec<String>,
+    pub accepted_by: Option<String>,
+    pub accepted_at: Option<i64>,
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TriggerInputWebhook {
     pub r#type: LitWebhook,

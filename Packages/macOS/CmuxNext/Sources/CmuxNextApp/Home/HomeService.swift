@@ -77,6 +77,8 @@ final class HomeService {
     /// Its `ensure_home` requests: in flight, answered, and whether the launch waits for Home (`HomeEnsureState`).
     @ObservationIgnored let ensure = HomeEnsureState()
     @ObservationIgnored var homeWorkspaceTask: Task<Void, Never>?
+    /// A Chief's cards (cmux issue 25830): their buttons, and the Secure Store sites every Home transcript reads.
+    @ObservationIgnored let chiefCards = HomeChiefCardActions()
     @ObservationIgnored let ensureOwner = HomeEnsureOwnerWait() // the ensure whose Chief tab step is on the owner
     /// The last step the home workspace setup reached, for `debug.home`.
     @ObservationIgnored var homeWorkspaceStep = "not started"

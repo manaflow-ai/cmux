@@ -1615,6 +1615,7 @@ impl Brain {
             return;
         }
         self.cuts = 0;
+        self.browser_turn_ended(key);
         // A send the length gate refused and the turn never sent again
         // (it stopped, or a new message cut it short) posts now, as is.
         self.post_refused_send();
@@ -2201,6 +2202,7 @@ impl Brain {
 
     fn turn_cut(&mut self, key: &str, outcome: TurnOutcome, cut: Cut) {
         self.cuts += 1;
+        self.browser_turn_ended(key);
         // A cut wake run goes on in its resume turn (memory.rs).
         self.cut_wake_run = self.wake_run.take();
         let error = outcome.error.clone().unwrap_or_default();

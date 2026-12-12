@@ -386,6 +386,18 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                     wanted.append(WantedBytes(key: key, hash: hash, variant: video ? "poster" : "original", seq: seq))
                 }
             }
+            // Browser-card screenshots are content-addressed attachment bytes too.
+            for part in object["parts"] as? [[String: Any]] ?? [] where part["type"] as? String == "card" {
+                guard let hash = ChiefWire.byteHash(part), attachmentBytes[hash] == nil else { continue }
+                if let kept = keptBytes.data(hash) {
+                    attachmentBytes[hash] = kept
+                    continue
+                }
+                missing = true
+                if bytesAsked.insert(hash).inserted {
+                    wanted.append(WantedBytes(key: hash, hash: hash, variant: "original", seq: seq))
+                }
+            }
             // The newest form waits (an edit or unsend replaces it); a page never replaces an
             // event's form, which may be newer.
             if missing {
@@ -418,11 +430,14 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             for (id, object) in waitingForBytes {
                 var names = false
                 var whole = true
-                for part in object["parts"] as? [[String: Any]] ?? [] where part["type"] as? String == "attachment" {
-                    let video = (part["mime_type"] as? String ?? "").hasPrefix("video/")
-                    guard let partKey = video ? ChiefWire.posterHash(part) : part["hash"] as? String else { continue }
-                    if partKey == key { names = true }
-                    if attachmentBytes[partKey] == nil { whole = false }
+                for part in object["parts"] as? [[String: Any]] ?? [] {
+                    guard let partKey = ChiefWire.byteHash(part) else { continue }
+                    // Video rows use the poster bytes for initial rendering.
+                    let video = (part["type"] as? String) == "attachment" && (part["mime_type"] as? String ?? "").hasPrefix("video/")
+                    let wantedKey = video ? ChiefWire.posterHash(part) : partKey
+                    guard let wantedKey else { continue }
+                    if wantedKey == key { names = true }
+                    if attachmentBytes[wantedKey] == nil { whole = false }
                 }
                 guard names else { continue }
                 if whole { waitingForBytes[id] = nil }

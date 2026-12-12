@@ -109,6 +109,21 @@ final class HomeProjection: @preconcurrency ChatIntents {
     var deleting: Set<MessageID> = []
     /// Cancel Upload (`HomeStoreBinding.cancelSend`).
     var onCancelSend: (IdempotencyKey) -> Bool = { _ in false }
+    /// A Chief card's Open browser or Open desktop (cmux issue 25830): the host opens the target,
+    /// with the card's page URL. Nil: the button opens nothing.
+    var onChiefCardOpen: ((ChiefCard.Target, String?) -> Void)?
+    /// A sign-in card's Add: the host asks for the sign-in and saves it in the Secure Store, then
+    /// calls `done(true)`; the projection then sends the Added message. Nil: Add does nothing.
+    var onChiefSecureStoreSignIn: ((_ site: String, _ url: String?, _ done: @escaping @MainActor (Bool) -> Void) -> Void)?
+    /// The Secure Store's sites (the host's, shared by its transcripts): a sign-in card for one says
+    /// Added, and a change redraws the shown cards (``HomeChiefCardStateObserver``). Nil: none is Added.
+    var cardState: HomeChiefCardState? {
+        didSet {
+            oldValue?.stopObserving(self)
+            cardState?.observe(self)
+            refreshCards()
+        }
+    }
     /// Bubble pictures and originals.
     let media = HomeMedia()
     /// Thumbnails of the pictures agent tables name by path or web address.
@@ -225,6 +240,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
         agentClock = nil
         turnPopover?.close()
         controller.intents = nil
+        cardState?.stopObserving(self)
         controller.approvalDecision = nil
         controller.turnFailureAction = nil
         webVideos.stop()
@@ -765,6 +781,11 @@ final class HomeProjection: @preconcurrency ChatIntents {
                     refreshLinkPicture(link, in: message)
                     continue
                 }
+                if case .card(let card) = part {
+                    // A browser card's screenshot: `refreshCards` puts it in once it is ready.
+                    if let image = card.image { media.request(image.attachmentRef) }
+                    continue
+                }
                 guard case .attachment(let ref) = part else { continue }
                 media.request(ref)
                 guard !tableHashes(item).contains(ref.hash), refreshed.insert(ref.hash).inserted else { continue }
@@ -778,6 +799,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
                 }
             }
         }
+        refreshCards()
     }
 
     /// The attachment hashes `item`'s agent tables show in their cells (``HomeMapping/tableAttachmentHashes(_:)``).

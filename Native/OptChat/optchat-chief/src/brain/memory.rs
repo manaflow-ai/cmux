@@ -401,6 +401,7 @@ impl Brain {
                     attachments: Vec::new(),
                     reply_to: None,
                     long: true,
+                    sign_in: None,
                     delay_seconds: None,
                 })?;
                 if let Some(run) = self.wake_run.as_mut() {
