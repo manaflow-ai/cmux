@@ -7904,6 +7904,13 @@ jobs:
           CMUX_PRODUCT_PRODUCER_RUN_ID: ${{ github.run_id }}
           CMUX_PRODUCT_PRODUCER_RUN_ATTEMPT: ${{ github.run_attempt }}
         run: python3 scripts/ci/node_product_cache.py seed-nightly prebuilt-app-handoff/cmux-prebuilt-app.tar.gz
+      # Upload and retry read the packed handoff, so the next build can use DerivedData now.
+      - name: Release the prebuild tree before upload
+        id: release-prebuild-tree
+        if: ${{ !env.LEFT_SLOT && steps.prebuild-pack.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        run: if [ -n "${RUNNER_TRACKING_ID:-}" ]; then python3 -I "$PUBLISH_TOOLING/ci/nightly_build_state.py" release; fi
       - name: Upload the prebuilt app
         if: ${{ !env.LEFT_SLOT }}
         id: up_app
