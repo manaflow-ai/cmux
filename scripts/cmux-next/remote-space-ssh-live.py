@@ -423,15 +423,22 @@ def capture_cli_env():
     # there. A new workspace of the Default Space (This Mac's) starts on This Mac's daemon; newTab takes no machine.
     sessions = (rpc("snapshot.get").get("topology") or {}).get("sessions") or []
     home = next((x.get("id") for x in sessions if x.get("home")), None)
+    # The new workspace with a terminal tab: another one can appear at the same time (rs-int-17 run 5: the app's
+    # Chief workspace, made at a launch, was taken, and the CLI got no environment).
+    def local_made(before):
+        ws = workspaces()
+        new = sorted(set(ws) - before)
+        with_term = [m for m in new if any(t.get("kind") in ("terminal", "pty") for t in tabs(ws.get(m)))]
+        return with_term + [m for m in new if m not in with_term] if with_term else None
     act("space.newWorkspace", {"space": "default"}, focus=False)
-    made = wait(lambda: sorted(set(workspaces()) - before), "a local workspace", 30) or []
+    made = wait(lambda: local_made(before), "a local workspace", 30) or sorted(set(workspaces()) - before)
     # A workspace of This Mac names no machine (a host's names its ssh machine).
     if not made or workspaces().get(made[0], {}).get("machine") is not None:
         note("space.newWorkspace of the Default Space gave no workspace on This Mac; trying Cmd-N",
              made={m: workspaces().get(m) for m in made}, home=home)
         before = set(workspaces())
         act("newTab", {"focus": False})
-        made = wait(lambda: sorted(set(workspaces()) - before), "a local workspace", 30) or []
+        made = wait(lambda: local_made(before), "a local workspace", 30) or sorted(set(workspaces()) - before)
     note("This Mac's workspace for the CLI environment", home=home, made={m: workspaces().get(m) for m in made})
     # The workspace can reach the topology before its terminal tab does (run 19): wait for the tab.
     term = wait(lambda: next((t["id"] for t in tabs(workspaces().get(made[0] if made else None))
