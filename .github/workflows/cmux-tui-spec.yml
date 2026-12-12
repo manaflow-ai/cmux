@@ -686,7 +686,7 @@ jobs:
     # Not a cmux-linux pool slot: the acpmux lib test rustc alone peaks at 18.3 GB RSS at CARGO_BUILD_JOBS=1,
     # incremental off (measured 2026-11-29 on 1bf7a537, /usr/bin/time -v), over a slot's 14 GiB memory.max, so run
     # 46181076635 SIGKILLed it and these went red on base (cmux#65898: 19.04 GiB peak at -j1 on a pull request).
-    # Every same-repo run takes cmux-lane-host-linux, the lane hosts' own runners, the label the cmux-next.yml Linux
+    # Same-repo runs used to take cmux-lane-host-linux, the lane hosts' own runners, the label the cmux-next.yml Linux
     # jobs use. These jobs used to take cmux-gcp-build-jit-x64 and
     # cmux-gcp-nightly-jit-x64, but the GCP CI ceiling is now zero (Leo: "yeah we dont need this we can just use our
     # own servers"), so those labels start nothing and a job on them waits until it times out.
@@ -939,7 +939,7 @@ jobs:
     # Not a cmux-linux pool slot: the acpmux lib test rustc alone peaks at 18.3 GB RSS at CARGO_BUILD_JOBS=1,
     # incremental off (measured 2026-11-29 on 1bf7a537, /usr/bin/time -v), over a slot's 14 GiB memory.max, so run
     # 46181076635 SIGKILLed it and these went red on base (cmux#65898: 19.04 GiB peak at -j1 on a pull request).
-    # Every same-repo run takes cmux-lane-host-linux, the lane hosts' own runners, the label the cmux-next.yml Linux
+    # Same-repo runs used to take cmux-lane-host-linux, the lane hosts' own runners, the label the cmux-next.yml Linux
     # jobs use. These jobs used to take cmux-gcp-build-jit-x64 and
     # cmux-gcp-nightly-jit-x64, but the GCP CI ceiling is now zero (Leo: "yeah we dont need this we can just use our
     # own servers"), so those labels start nothing and a job on them waits until it times out.

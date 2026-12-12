@@ -45,9 +45,9 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         for name in ("fast-check-route", "security-holes", "workflow-start-lint"):
             with self.subTest(job=name):
                 runs_on = jobs[name]["runs-on"]
-                # The classifier is a small control-plane read on the lane-host pool. The other control jobs stay
-                # on the persistent cmux-linux pool.
-                expected = "cmux-lane-host-linux" if name == "fast-check-route" else "cmux-linux"
+                # The classifier and security-holes stay on the persistent cmux-linux pool; workflow-start-lint is one
+                # of the per-PR guard jobs on the owned ctl-linux slots (#78308).
+                expected = "cmux-ctl-linux-x64" if name == "workflow-start-lint" else "cmux-linux"
                 expected_suffix = f"|| '{expected}' " + "}}"
                 self.assertTrue(runs_on.endswith(expected_suffix), runs_on)
                 self.assertIn("github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'", runs_on)
@@ -419,9 +419,10 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         sys.path.insert(0, str(ROOT / "tests"))
         import workflow_jobs  # noqa: PLC0415
 
+        # Own branches take the owned ctl-linux slots (#78308), read through vars.CI_CTL_LINUX.
         values, unresolved = workflow_jobs.runs_on_values(job)
-        self.assertEqual(values, {"ubuntu-24.04", "cmux-linux"})
-        self.assertEqual(unresolved, {"vars.CI_OVERFLOW_LINUX"})
+        self.assertEqual(values, {"ubuntu-24.04", "cmux-ctl-linux-x64"})
+        self.assertEqual(unresolved, {"vars.CI_CTL_LINUX"})
         runs = [s.get("run", "") for s in job["steps"]]
         self.assertIn("python3 -I tests/test_ci_spec_checks.py", runs)
         self.assertTrue(any('python3 -I scripts/ci/spec_checks.py run "${base[@]}"' in r and "--base HEAD^1" in r
@@ -452,12 +453,15 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
              "true"),
         ]
         spec_checks = (ROOT / "scripts/ci/spec_checks.py").read_text()
+        # spec_checks.py imports its sibling ci_process_tree (run_bounded); without it the route step fails open.
+        process_tree = (ROOT / "scripts/ci/ci_process_tree.py").read_text()
         for event, changed, want in cases:
             with self.subTest(event=event, changed=changed), tempfile.TemporaryDirectory() as tmp:
                 git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
                 subprocess.run(["git", "init", "-q", tmp], check=True)
                 Path(tmp, "scripts/ci").mkdir(parents=True)
                 Path(tmp, "scripts/ci/spec_checks.py").write_text(spec_checks)
+                Path(tmp, "scripts/ci/ci_process_tree.py").write_text(process_tree)
                 moved = changed.split(":")[1:] if changed.startswith("rename:") else None
                 body = "".join(f"fn f{i}() {{}}\n" for i in range(40))
                 if moved:

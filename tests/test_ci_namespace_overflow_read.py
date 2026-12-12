@@ -85,7 +85,7 @@ OWNED_GATE_JOBS: dict[str, tuple[str, ...]] = {
 # Credential-free lane-host jobs re-run on the vendor gate (cmux#78052): attempt 1 asks the owned lane hosts, a later
 # attempt reads the gate switch, else the 4-core overflow pool. Same switch, read only where listed.
 NS_RERUN_SWITCH = re.compile(r"\|\|\s*github\.run_attempt\s*>\s*1\s*&&\s*\(vars\.CI_GATE_LINUX\s*\|\|\s*"
-                             r"fromJSON\(vars\.RUNNER_POOLS\)\.linux_\d+\)\s*\|\|\s*'cmux-lane-host-linux'\s*}}\s*$")
+                             r"fromJSON\(vars\.RUNNER_POOLS\)\.linux_\d+\)\s*\|\|\s*'cmux-linux'\s*}}\s*$")
 NS_RERUN_JOBS: dict[str, tuple[str, ...]] = {
     "ci-guards.yml": ("workflow-guard-submodule-forward-only", "workflow-guard-history", "workflow-guard-source-lints", "guard-status"),
     "ci-web.yml": ("web-subarea-scope", "react-apps-check", "webviews-test-durations", "web-status"),
@@ -187,7 +187,9 @@ class LinuxOverflowNamespaceRead(unittest.TestCase):
             for number, line in enumerate(lines, 1):
                 if not re.match(r"^\s*runs-on:", line):
                     continue
-                if "# frozen-label:" in line:  # a credentialed job frozen to one label, said on the line
+                # A credentialed job frozen to one label, or a root/secret job that needs a fresh one-job VM, said on
+                # the line (the same marks scripts/ci/check_runs_on_pools.py EPHEMERAL_MARK reads; #81086, RFD 0185).
+                if re.search(r"#\s*(?:frozen-label|ephemeral-required):", line):
                     continue
                 # A block-list runs-on continues on deeper-indented `- label` lines.
                 block = [line.split(" #", 1)[0]]
