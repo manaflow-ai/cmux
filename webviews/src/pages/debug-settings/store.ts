@@ -240,8 +240,8 @@ function failure(error: unknown): Partial<DebugSettingsSnapshot> {
  * older app FFI pin): the page then draws no knobs and says why, never a blank page.
  */
 export function normalizeDevKnobs(raw: Partial<DevKnobsState>): DevKnobsState {
-  const catalog: Partial<DevKnobsCatalog> = isObject(raw.catalog) ? raw.catalog : {};
-  const read: Partial<DevKnobsRead> = isObject(raw.read) ? raw.read : {};
+  const catalog: Partial<DevKnobsCatalog> = isObject<Partial<DevKnobsCatalog>>(raw.catalog) ? raw.catalog : {};
+  const read: Partial<DevKnobsRead> = isObject<Partial<DevKnobsRead>>(raw.read) ? raw.read : {};
   const sections = Array.isArray(catalog.sections) ? catalog.sections : [];
   const notes = Array.isArray(raw.notes) ? raw.notes.filter((note) => typeof note === "string") : [];
   if (sections.length === 0) notes.unshift(DEV_KNOBS_NO_CATALOG);
@@ -252,8 +252,8 @@ export function normalizeDevKnobs(raw: Partial<DevKnobsState>): DevKnobsState {
       presets: Array.isArray(catalog.presets) ? catalog.presets : [],
     },
     read: {
-      values: isObject(read.values) ? read.values : {},
-      changed: isObject(read.changed) ? read.changed : {},
+      values: isObject<Record<string, DevKnobValue>>(read.values) ? read.values : {},
+      changed: isObject<Record<string, DevKnobValue>>(read.changed) ? read.changed : {},
       preset: typeof read.preset === "string" ? read.preset : null,
       active: read.active === true,
       problems: Array.isArray(read.problems) ? read.problems : [],

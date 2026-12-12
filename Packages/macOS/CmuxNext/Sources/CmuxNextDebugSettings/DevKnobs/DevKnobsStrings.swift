@@ -9,7 +9,7 @@ enum DevKnobsStrings {
 
     static var paletteOff: String { "Dev Knobs: Off" }
     static var paletteHighLoad: String { "Dev Knobs: High Load" }
-    static var paletteOffline: String { "Dev Knobs: Offline" }
+    static var paletteOffline: String { "Dev Knobs: Airplane Mode" }
     static var paletteFlakyNetwork: String { "Dev Knobs: Flaky Network" }
     static var paletteSlowDaemon: String { "Dev Knobs: Slow Daemon" }
     static var paletteShowHUD: String { "Dev Knobs: Show HUD" }

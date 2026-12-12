@@ -2,6 +2,8 @@
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextDesignTokens
+import CmuxNextWakeups
 import Foundation
 
 /// `dev.faults.set {delay_ms, fail_pct, stall, log}`: the terminal daemon's injected faults (cmux-tui,
@@ -33,6 +35,7 @@ final class DevKnobsDaemonFaults {
 
     private let daemon: DaemonService
     private var wanted = Faults()
+    private let offlineHold = QuietHold(owner: "dev-knobs.daemon-connection", delay: NoticeTiming.connectionQuiet)
     /// The connection the last send went to, and what it sent; nil after a failed send.
     private var sent: (connection: ObjectIdentifier, faults: Faults)?
     private var watch: Task<Void, Never>?
@@ -62,9 +65,23 @@ final class DevKnobsDaemonFaults {
 
     private func send() {
         guard let connection = daemon.connection else {
-            setNote(wanted.isOff ? nil : DevKnobsStrings.noteDaemonOffline)
+            guard !wanted.isOff else {
+                offlineHold.update(false, onShow: {})
+                setNote(nil)
+                return
+            }
+            offlineHold.update(true) { [weak self] in
+                guard let self, self.daemon.connection == nil, !self.wanted.isOff else { return }
+                self.setNote(DevKnobsStrings.noteDaemonOffline)
+            }
+            if case .shown = offlineHold.phase {
+                setNote(DevKnobsStrings.noteDaemonOffline)
+            } else {
+                setNote(nil)
+            }
             return
         }
+        offlineHold.update(false, onShow: {})
         let id = ObjectIdentifier(connection)
         let faults = wanted
         if let sent, sent.connection == id, sent.faults == faults { return }

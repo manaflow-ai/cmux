@@ -23,6 +23,7 @@ final class DevKnobsProcesses {
 
     private var entries: [String: Entry] = [:]
     private let folder: URL?
+    private let launcher = ProcessLauncher(label: "com.cmuxterm.next.dev-knobs", priority: .utility)
     /// After a process starts, stops or exits.
     var onChange: @MainActor () -> Void = {}
 
@@ -57,6 +58,7 @@ final class DevKnobsProcesses {
     private func launch(_ id: String, argv: [String]) {
         guard !argv.isEmpty else { return }
         let log = folder?.appending(path: "dev-knobs-\(id).log", directoryHint: .notDirectory).path ?? "/dev/null"
+        // main-actor-ok(NSProcess): ProcessLauncher configures and spawns this helper on its utility queue.
         let process = Process()
         // `sh -c SCRIPT LOG ARGV...`: $0 is the log, "$@" the helper; exec keeps the helper's pid the one recorded here.
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -71,15 +73,15 @@ final class DevKnobsProcesses {
             // Foundation calls this on a thread of its own: the exit is recorded on the main thread.
             MainDelivery().run { [weak self] in self?.exited(id, tag, status: status, signaled: signaled) }
         }
-        var entry = Entry(argv: argv, process: process, error: nil)
-        do {
-            // main-actor-ok: one posix_spawn of a DEV helper when a knob changes
-            try process.run()
-        } catch {
-            entry.process = nil
-            entry.error = String(describing: error)
+        entries[id] = Entry(argv: argv, process: process, error: nil)
+        launcher.launch(process) { [weak self] error in
+            MainDelivery().run { [weak self] in
+                guard let self else { return }
+                self.entries[id]?.process = nil
+                self.entries[id]?.error = String(describing: error)
+                self.onChange()
+            }
         }
-        entries[id] = entry
     }
 
     private func terminate(_ id: String) {

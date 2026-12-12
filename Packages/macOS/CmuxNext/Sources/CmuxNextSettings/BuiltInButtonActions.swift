@@ -3,6 +3,12 @@
 public struct BuiltInButtonActions {
     public init() {}
     public struct Entry: Sendable, Hashable {
+        public init(configID: String, actionID: String, symbol: String) {
+            self.configID = configID
+            self.actionID = actionID
+            self.symbol = symbol
+        }
+
         /// Canonical config ID, used as the button id.
         public var configID: String
         /// Catalog action the button runs.

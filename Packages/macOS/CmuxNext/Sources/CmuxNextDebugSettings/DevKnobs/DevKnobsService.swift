@@ -186,7 +186,7 @@ public final class DevKnobsService {
         if let fileURL {
             let data = Data(newText.utf8)
             fileExists = true
-            writes.async { try? data.blockingWrite(to: fileURL, options: .atomic) }
+            writes.async { Self.write(data, to: fileURL) }
         }
         apply()
     }
@@ -230,12 +230,17 @@ public final class DevKnobsService {
         // The line, written then renamed into place (`.atomic`); no file is a healthy disk. The file is the app's own switch.
         let line = plan["disk"]?.stringValue
         writes.async {
-            if let line {
-                try? Data((line + "\n").utf8).blockingWrite(to: diskSwitch, options: .atomic)
-            } else {
-                try? FileManager.checked.removeItem(at: diskSwitch)
-            }
+            if let line { Self.write(Data((line + "\n").utf8), to: diskSwitch) }
+            else { Self.remove(diskSwitch) }
         }
+    }
+
+    private nonisolated static func write(_ data: Data, to url: URL) {
+        try? data.blockingWrite(to: url, options: .atomic)
+    }
+
+    private nonisolated static func remove(_ url: URL) {
+        try? FileManager.checked.removeItem(at: url)
     }
 
     private func applyNetwork() {
