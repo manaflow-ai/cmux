@@ -120,6 +120,18 @@ class ControllerLandGatesTest(unittest.TestCase):
         self.assertEqual(ci_steps.controller_land_gates(ci_steps.load(), ["docs/x.md"]), [])
 
 
+    def test_runner_label_change_runs_the_runner_set_test_before_land(self) -> None:
+        # cmux#80765 changed 21 workflows' runs-on labels and tests/test_ci_runner_set.py and merged with that test red:
+        # workflow-runner-guards, the step that runs it, was no land gate, so a landing head never started it, and
+        # python-tests-reading-changes left it out past its time budget. Every feat-cmux-next lane then saw it red.
+        # A runs-on change, the test or the spill rules it imports must start a land gate that runs it whole.
+        table = ci_steps.load()
+        test = "tests/test_ci_runner_set.py"
+        for path in (".github/workflows/ci.yml", test, "scripts/ci/owned_linux_spill.py", "tests/fork_pool.py"):
+            with self.subTest(path=path):
+                runs = [n for n in ci_steps.controller_land_gates(table, [path]) if test in table.steps[n].run]
+                self.assertTrue(runs, f"a change to {path} starts no land gate that runs {test}")
+
 
 class LandGateStepsInThePrTierTest(unittest.TestCase):
     """A land_gate step runs whenever pr-pipeline's linux job runs a pull request's route, whatever its tier.
