@@ -36,6 +36,7 @@ let package = Package(
                 .product(name: "CmuxNextUiLayerPreview", package: "CmuxNext"),
                 // The UI shell's scenes (--shoot): the modules' own playground windows.
                 .product(name: "CmuxNextUiShellModules", package: "CmuxNext"),
+                .product(name: "CmuxNextUiWindowChromeModules", package: "CmuxNext"),
                 "UiShellScenes",
                 "UiShellShootKit",
             ],
@@ -46,6 +47,7 @@ let package = Package(
             name: "UiShellScenes",
             dependencies: [
                 .product(name: "CmuxNextUiShellModules", package: "CmuxNext"),
+                .product(name: "CmuxNextUiWindowChromeModules", package: "CmuxNext"),
                 "UiShellShootKit",
             ],
             path: "Sources/UiShellScenes"
