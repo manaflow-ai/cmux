@@ -163,6 +163,15 @@ export function categoryHidden(id: string, anyRelease = false): boolean {
   return HIDDEN_CATEGORIES.has(id) || (!anyRelease && CLOUD_CATEGORIES.has(id) && !releaseFlagOn("cloudRelease"));
 }
 
+/** Hidden categories another page draws: MCP Servers card and its chats switch live on Agents
+ * (phase1Layout.json, PHASE1_CARDS), so a link to them opens Agents, not the default category. */
+const FOLDED_INTO: Readonly<Record<string, string>> = { mcpServers: "agents" };
+
+/** The page that draws hidden category SECTION, or null when no page does. */
+export function foldedInto(section: string): string | null {
+  return FOLDED_INTO[section] ?? null;
+}
+
 /** The categories this build shows: DEV-only ones (Development) only when `devBuild`, never hidden ones. */
 export function shownCategories(devBuild: boolean, anyRelease = false): readonly Category[] {
   return categories.filter((category) => !categoryHidden(category.id, anyRelease) && (devBuild || !category.devOnly));
@@ -172,7 +181,7 @@ export function shownCategories(devBuild: boolean, anyRelease = false): readonly
  * --section development`, a focused key) opens the default category instead of an empty page. */
 export function shownSection(section: string, devBuild: boolean): string {
   const category = categoryById(section);
-  if (categoryHidden(category.id)) return defaultCategory;
+  if (categoryHidden(category.id)) return foldedInto(category.id) ?? defaultCategory;
   return category.devOnly && !devBuild ? defaultCategory : section;
 }
 

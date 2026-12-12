@@ -163,7 +163,7 @@ export function McpServersCard() {
   return (
     <>
       <section className="group" data-card="mcpServers">
-        <div className="group-title">{t("settingsWindow.mcpServers.title")}</div>
+        {/* No title: the card sits under Agents' "MCP Servers" group (its chats switch), so the page names it once. */}
         <div className="row-help">{t("settingsWindow.mcpServers.help")}</div>
         <div className="row-help" data-mcp-connect-how="">
           {t("settingsWindow.mcpServers.connectHow")}

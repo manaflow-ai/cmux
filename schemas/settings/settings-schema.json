@@ -1765,6 +1765,16 @@
               "key" : "settings.group.agentTools",
               "text" : "cmux Tools"
             }
+          },
+          {
+            "key" : "settings.group.mcpServers",
+            "rows" : [
+              "agents.mcpServers.enabled"
+            ],
+            "title" : {
+              "key" : "settings.group.mcpServers",
+              "text" : "Agent Chats"
+            }
           }
         ],
         "id" : "agents",
@@ -2457,16 +2467,7 @@
 
         ],
         "groups" : [
-          {
-            "key" : "settings.group.mcpServers",
-            "rows" : [
-              "agents.mcpServers.enabled"
-            ],
-            "title" : {
-              "key" : "settings.group.mcpServers",
-              "text" : "Agent Chats"
-            }
-          }
+
         ],
         "id" : "mcpServers",
         "lead" : [

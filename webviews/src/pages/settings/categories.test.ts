@@ -161,6 +161,13 @@ test("the Customize category is hidden from Settings navigation and redirects to
   expect(shownSection("customize", true)).toBe(defaultCategory);
 });
 
+test("MCP Servers is hidden from navigation and its links open Agents, which draws its card and switch", () => {
+  const ids = (devBuild: boolean) => shownCategories(devBuild).map((category) => category.id);
+  expect(ids(false)).not.toContain("mcpServers");
+  expect(shownSection("mcpServers", false)).toBe("agents");
+  expect(shownSection("mcpServers", true)).toBe("agents");
+});
+
 test("Devices shows in every build: NIGHTLY and Release use the built-in device hub", () => {
   // Mac Screen's sharing switch, device permissions and relays live only in Settings > Devices.
   const ids = (devBuild: boolean) => shownCategories(devBuild).map((category) => category.id);
