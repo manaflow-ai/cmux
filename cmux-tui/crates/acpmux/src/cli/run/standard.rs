@@ -340,6 +340,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // (`cli/place.rs` `new_target`); the app's chats never come through here.
             let interactive = crate::cli::place::here_is_interactive();
             let folder_named = args.cwd.is_some() || launch.worktree.is_some();
+            // `--machine local` / `--stay` named this machine: never asked to be placed elsewhere.
+            let pinned_here = pinned_here(args.host.as_deref());
             let agent = crate::cli_caller::in_session_env(crate::tool_env::var);
             let target = crate::cli::place::new_target(
                 args.host.as_deref(),
@@ -495,14 +497,16 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // A lane host with no room starts it on the peer its placement picks
             // (`hub/admission_redirect.rs`): asked only of a daemon that lists it, so an
             // older daemon gets the create it always did.
-            if asks_place_redirect(
-                host.as_deref(),
-                placed,
-                interactive,
-                folder_named,
-                ephemeral || probe,
-                launch.reuse,
-            ) && client.daemon_lists(crate::hub::admission_redirect::CAPABILITY)
+            if !pinned_here
+                && asks_place_redirect(
+                    host.as_deref(),
+                    placed,
+                    interactive,
+                    folder_named,
+                    ephemeral || probe,
+                    launch.reuse,
+                )
+                && client.daemon_lists(crate::hub::admission_redirect::CAPABILITY)
             {
                 meta.set(crate::hub::admission_redirect::FIELD, json!(1));
             }
@@ -1620,6 +1624,15 @@ fn asks_place_redirect(
     reuse: bool,
 ) -> bool {
     host.is_none() && !placed && !interactive && !folder_named && !throwaway && !reuse
+}
+
+/// Whether `--machine` (or `--stay`) named this machine: `local` keeps the session here, as
+/// `new --help` says, so the create never asks the daemon to place it on a peer. 2026-12-03:
+/// starts pinned with `--stay` on a host over its cap asked to be placed, the daemon logged
+/// `admission-place {"outcome":"redirected","reason":"over-cap"}`, and they died on their
+/// first turn on a peer that had been taken out of service.
+fn pinned_here(host_arg: Option<&str>) -> bool {
+    host_arg == Some("local")
 }
 
 /// The peer the daemon placed a create on (`_meta.acpmux.placedOn`): the `peer` its
