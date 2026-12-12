@@ -106,99 +106,18 @@ public nonisolated struct SidebarRegionLayout: Hashable, Sendable {
 
     public func row(at point: CGPoint) -> SidebarRegionRow? { rows.first { $0.frame.contains(point) } }
 
+    /// The band's frames, laid out by the Rust op `sidebar_region_layout` (cmux-layout-reducer
+    /// `sidebar_region_layout.rs`); empty when the bridge refuses the request.
     public static func make(sections: [LayoutSection], width: CGFloat, look: SectionsLookVariant,
                             collapsed: Set<LayoutSectionID>, metrics m: SidebarRegionMetrics,
                             labelWidths: [LayoutItemID: CGFloat] = [:], appHeights: [LayoutSectionID: CGFloat] = [:],
                             iconWidths: [LayoutItemID: CGFloat] = [:]) -> SidebarRegionLayout {
-        // An app section shows only with content (a height from its provider).
-        let shown = sections.filter { section in
-            switch section.content {
-            case .items: !section.items.isEmpty || header(section, look) != nil || emptyTitle(section) != nil
-            case .app: (appHeights[section.id] ?? 0) > 0
-            default: false
-            }
-        }
-        guard !shown.isEmpty else { return .empty }
-        var result = SidebarRegionLayout.empty
-        var y = m.topPadding ?? m.padding
-        var capped = y
-        if m.leadingSeparator, look.separatesSections {
-            result.separators.append(CGRect(x: 0, y: (y - m.lineWidth) / 2, width: width, height: m.lineWidth))
-            result.separatorKeys.append(leadingSeparatorKey)
-        }
-        for (index, section) in shown.enumerated() {
-            if index > 0 {
-                // No line under Home's section (Lawrence 2026-11-13: "get rid of line under "home""); its gap stays.
-                if look.separatesSections, shown[index - 1].id != SidebarLayoutDocument.topSectionID {
-                    result.separators.append(CGRect(x: 0, y: y + (m.sectionGap - m.lineWidth) / 2, width: width, height: m.lineWidth))
-                    result.separatorKeys.append(section.id.rawValue)
-                }
-                y += m.sectionGap
-                capped += m.sectionGap
-            }
-            // A tiles section sits on its own card in every look: the tonal
-            // step, plus a section gap below it, sets it apart from the list.
-            let tiled = if case .tiles = SectionFlow.mode(section, look: look) { true } else { false }
-            let carded = isCarded(section, look: look)
-            let x = carded ? m.inset : 0
-            let innerWidth = max(0, width - x * 2)
-            let top = y
-            if carded { y += m.cardPadding }
-            var sectionCapped: CGFloat = carded ? m.cardPadding * 2 : 0
-            let title = header(section, look) ?? emptyTitle(section)
-            if title != nil {
-                result.rows.append(SidebarRegionRow(kind: .header(section.id), frame: CGRect(x: x, y: y, width: innerWidth, height: m.headerHeight)))
-                y += m.headerHeight
-                sectionCapped += m.headerHeight
-            }
-            if !(title != nil && collapsed.contains(section.id)) {
-                if section.content == .app, let height = appHeights[section.id] {
-                    result.rows.append(SidebarRegionRow(kind: .app(section.id), frame: CGRect(x: x, y: y, width: innerWidth, height: height)))
-                    y += height
-                    sectionCapped += height
-                } else if let mode = SectionFlow.mode(section, look: look) {
-                    let flowInset = tiled ? m.cardPadding : m.inset
-                    let flow = SectionFlow.place(section, mode: mode, x: x + flowInset, y: y, width: max(0, innerWidth - flowInset * 2),
-                                                 labelWidths: labelWidths, iconWidths: iconWidths, metrics: m)
-                    result.rows += flow.rows
-                    y += flow.height
-                    let lines = min(flow.lines, section.maxRows ?? flow.lines)
-                    sectionCapped += CGFloat(lines) * flow.lineHeight + CGFloat(max(0, lines - 1)) * flow.gap
-                } else {
-                    for (index, item) in section.items.enumerated() {
-                        if index > 0 { y += m.rowGap }
-                        result.rows.append(SidebarRegionRow(kind: .item(item.id, section: section.id),
-                                                            frame: CGRect(x: x, y: y, width: max(0, innerWidth - itemTrailingTrim(section, look: look, metrics: m)),
-                                                                          height: m.rowHeight)))
-                        y += m.rowHeight
-                    }
-                    let lines = min(section.items.count, section.maxRows ?? section.items.count)
-                    sectionCapped += CGFloat(lines) * m.rowHeight + CGFloat(max(0, lines - 1)) * m.rowGap
-                }
-            }
-            if carded {
-                y += m.cardPadding
-                if tiled { result.tiledCards.insert(result.cards.count) }
-                result.cards.append(CGRect(x: x, y: top, width: innerWidth, height: y - top))
-                result.cardSections.append(section.id)
-            }
-            result.sectionFrames.append(CGRect(x: 0, y: top, width: width, height: y - top))
-            result.sectionIDs.append(section.id)
-            capped += sectionCapped
-            if tiled {
-                y += m.sectionGap
-                capped += m.sectionGap
-            }
-        }
-        y += m.bottomPadding ?? m.padding
-        capped += m.bottomPadding ?? m.padding
-        result.height = y
-        result.cappedHeight = min(capped, y)
-        return result
+        let request = RustSidebarRegion.Request(sections: sections, width: width, look: look, collapsed: collapsed, metrics: m,
+                                                labelWidths: labelWidths, appHeights: appHeights, iconWidths: iconWidths)
+        guard let reply = RustSidebarClient.call(RustSidebarRegion.layoutOp, request, as: RustSidebarRegion.Reply.self) else { return .empty }
+        return reply.layout.swiftValue
     }
 
-    /// An empty titled section's title: it draws it in every look, so the section stays in sight and takes a drop
-    /// there (an empty section with no title takes no space).
     /// A tiles section sits on its own card in every look, and every section does in the card look.
     static func isCarded(_ section: LayoutSection, look: SectionsLookVariant) -> Bool {
         if look == .card { return true }
@@ -210,22 +129,6 @@ public nonisolated struct SidebarRegionLayout: Hashable, Sendable {
     /// rows keep the card's width). The header centers its chevron on its rows' trailing column with it.
     static func itemTrailingTrim(_ section: LayoutSection, look: SectionsLookVariant, metrics: SidebarRegionMetrics) -> CGFloat {
         isCarded(section, look: look) ? 0 : metrics.trailingTrim
-    }
-
-    static func emptyTitle(_ section: LayoutSection) -> String? {
-        section.content == .items && section.items.isEmpty ? section.headerTitle : nil
-    }
-
-    /// The header a section draws in `look`, or nil.
-    static func header(_ section: LayoutSection, _ look: SectionsLookVariant) -> String? {
-        look.showsHeaders ? section.headerTitle : nil
-    }
-
-    /// The height a pinned region takes: its content, capped by the
-    /// sections' `maxRows` and by `share` of the sidebar's `available`
-    /// height. Beyond that the region scrolls inside.
-    public func pinnedHeight(available: CGFloat, share: CGFloat) -> CGFloat {
-        min(cappedHeight, max(0, available * share))
     }
 }
 

@@ -48,44 +48,19 @@ afterEach(() => {
   delete scope[PAINT_AFTER_NAME];
 });
 
-test("Settings reports its first frame only once every sidebar icon it draws is loaded", async () => {
+test("Settings renders every sidebar category icon inline on the first frame", async () => {
   const root = document.createElement("div");
   document.body.append(root);
-  let reported = false;
   await act(async () => {
     void mountSettingsPage(root, createMockClient().client).then((stop) => (unmount = stop));
   });
   const gate = scope[PAINT_AFTER_NAME] as Promise<unknown> | undefined;
   expect(gate).toBeDefined();
-  void gate!.then(() => (reported = true));
-  // Let the page's reads answer and React draw the sidebar.
-  // fixed-wait: polls the sidebar-drawn condition in 5 ms act() turns, at most 50, not a fixed delay.
-  for (let turn = 0; turn < 50 && document.querySelectorAll(".section-symbol").length === 0; turn++)
-    await act(async () => await new Promise((resolve) => setTimeout(resolve, 5)));
-  const icons = () => [...document.querySelectorAll<HTMLElement>(".section-symbol")];
-  const drawn = icons().map((icon) => icon.dataset.symbol);
-  expect(drawn.length).toBeGreaterThan(10);
-  // No row asks for its icon on its own before the page loaded them: a parked spare (no host drawing to
-  // read yet) got 404s that WebKit kept, and those rows never showed an icon.
-  expect(
-    icons()
-      .filter((icon) => icon.style.maskImage !== "")
-      .map((icon) => icon.dataset.symbol),
-  ).toEqual([]);
-  // fixed-wait: proves an absence (no first frame before the icons answer); no event marks "did not happen".
-  await act(async () => await new Promise((resolve) => setTimeout(resolve, 20)));
-  expect(reported).toBe(false);
-  // The host answers every icon: the first frame comes, with each icon the sidebar draws.
   await act(async () => {
-    for (const answer of pending.splice(0)) answer();
     await gate;
   });
-  expect(reported).toBe(true);
-  const loaded = [...decoded].map((src) => decodeURIComponent(decodeURIComponent(src.replace(/^.*symbol-bold\//, ""))));
-  expect(drawn.filter((symbol) => !loaded.includes(symbol!))).toEqual([]);
-  expect(
-    icons()
-      .filter((icon) => !icon.style.maskImage.includes("symbol-bold/"))
-      .map((icon) => icon.dataset.symbol),
-  ).toEqual([]);
+  const svgs = [...document.querySelectorAll<SVGElement>(".section-icon svg.icon")];
+  expect(svgs.length).toBeGreaterThan(15);
+  expect(document.querySelectorAll(".section-symbol").length).toBe(0);
+  expect(pending.length).toBe(0);
 });

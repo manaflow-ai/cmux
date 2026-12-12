@@ -35,12 +35,12 @@ run_checks() {
   }
   # These run inside `if`, where set -e does not apply: every command returns on failure.
   version_surfaces() {
-    [[ "$TRACK" != nightly-next ]] && return 0
+    [[ "$TRACK" != nightly-next && "$TRACK" != rc ]] && return 0
     ./scripts/cmux-next/check-version-surfaces.sh "$app"
   }
   # verify-signed-nightly's "Verify bundled CLI commands run from the bundle alone".
   bundled_cli_commands() {
-    [[ "$TRACK" != nightly-next ]] && return 0
+    [[ "$TRACK" != nightly-next && "$TRACK" != rc ]] && return 0
     [[ -f scripts/cmux-next/check-bundled-cli-commands.sh ]] || { echo "the build commit has no check-bundled-cli-commands.sh"; return 0; }
     local archs
     archs="$(lipo -archs "$app/Contents/Resources/bin/cmux")" || return
@@ -56,11 +56,10 @@ run_checks() {
     ./scripts/verify-diff-sidecar-artifact.sh "$app/Contents/Resources/bin/cmux-diff-sidecar" \
       --archs "$archs" --require-signed
   }
-  # verify-signed-nightly runs it only when the build commit has the script (hashFiles); a
-  # pool-signed app's Computer Use helper carries its own ticket.
-  entitlements_and_helper_ticket() {
+  # verify-signed-nightly runs it only when the build commit has the script (hashFiles).
+  signed_app_entitlements() {
     [[ -f scripts/ci/nightly-steps/verify-signed-app-checks.sh ]] || { echo "the build commit has no verify-signed-app-checks.sh"; return 0; }
-    CHANNEL_APP_PATH="$app" REQUIRE_HELPER_TICKET=true bash scripts/ci/nightly-steps/verify-signed-app-checks.sh
+    CHANNEL_APP_PATH="$app" bash scripts/ci/nightly-steps/verify-signed-app-checks.sh
   }
   theme_picker_helper() {
     CMUX_APP_PATH="$app" ./tests/test_bundled_ghostty_theme_picker_helper.sh
@@ -69,7 +68,9 @@ run_checks() {
     local args=()
     [[ "$BUNDLE_REMOTE_DAEMON_ASSETS" == true ]] && args+=(--require-bundled-assets)
     # cmux-next bundles the Rust CLI, which has no classic remote-daemon-status command.
-    [[ "$CHANNEL_RELEASE_TAG" == nightly-next ]] || args+=(--verify-cli)
+    if [[ "$CHANNEL_RELEASE_TAG" != nightly-next && "$(readlink "$app/Contents/Resources/bin/cmux-tui" || true)" != cmux ]]; then
+      args+=(--verify-cli)
+    fi
     python3 scripts/verify_remote_daemon_release.py \
       --manifest "remote-daemon-assets/cmuxd-remote-manifest-${NIGHTLY_BUILD}.json" \
       --assets-dir remote-daemon-assets --app "$app" ${args[@]+"${args[@]}"}
@@ -77,7 +78,7 @@ run_checks() {
   step "Verify version surfaces" version_surfaces
   step "Verify bundled CLI commands run from the bundle alone" bundled_cli_commands
   step "Verify signed diff sidecar protocol contract" sidecar_contract
-  step "Verify signed app entitlements and the Computer Use helper ticket" entitlements_and_helper_ticket
+  step "Verify signed app entitlements" signed_app_entitlements
   step "Run bundled Ghostty theme picker helper regression" theme_picker_helper
   step "Verify signed app SSH daemon contract" ssh_daemon_contract
   if [[ "${#failed[@]}" -gt 0 ]]; then

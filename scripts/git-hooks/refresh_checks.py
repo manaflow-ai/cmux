@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
-"""Refresh the clone's installed cmux-next checks from the fetched feat-cmux-next before a push to it.
+"""Refresh the clone's installed cmux-next checks from the fetched feat-cmux-next before a push to manaflow-ai/cmux.
 
 The pre-push gate runs the copy of scripts/cmux-next that install-git-hooks.sh put in the clone's hook folder
 (cmux-next-checks, a link to a versioned copy). post-merge reinstalls it only in a checkout fast-forwarded to
 exactly feat-cmux-next, and agents fetch and rebase in worktrees, so their copy stayed at the last pull: the
 per-symbol compile trailer rule (2026-10-28) landed and no agent's push ran it. So pre-push runs this first.
 
-On a push to feat-cmux-next of the canonical manaflow-ai/cmux remote, when what the copy is made from (every path
+It refreshes on a push of any ref (a branch or a tag), not only of feat-cmux-next: agents push feature branches and
+almost never feat-cmux-next, so a refresh tied to that branch never reached their pushes. On 2026-12-02 the gate fix
+#72925 (SwiftLint run with Xcode's DEVELOPER_DIR when xcode-select names the Command Line Tools) landed, and
+feature-branch pushes from a clone whose copy predated it went on passing with SwiftLint crashed and unjudged. The
+pushed commits are never where a copy comes from: only the fetched feat-cmux-next is.
+
+On a push of any ref to the canonical manaflow-ai/cmux remote, when what the copy is made from (every path
 scripts/git-hooks/checks-copy-inputs lists, read at the fetched refs/remotes/<remote>/feat-cmux-next of a remote
 with the canonical URL) differs from what the installed copy was made from (its .source stamp), and the stamp's
 commit does not already contain that commit, this writes a new copy from that commit's blobs, never from the
@@ -21,6 +27,12 @@ and writes them into the copy as .pairs, so a file can never be copied without b
 scripts/cmux-next tree alone, so a feat-cmux-next that changed only tests/workflow_jobs.py, which the copy also
 carries, never reached an installed hook (Codex on #40894).
 
+An install stamps its HEAD only when the fetched feat-cmux-next contains it (reviewed); any other install, from a
+dirty tree or from a commit of a branch's own, is stamped "worktree", which the next push replaces. It used to stamp
+any clean HEAD, and a copy whose commit contains the fetched feat-cmux-next is kept (never back to an older rule), so
+setup.sh in a worktree whose branch changed a check on top of feat-cmux-next kept that branch's own checks judging its
+pushes until feat-cmux-next moved (review of #73074).
+
 Every entry is confined (Codex on #40894, F1): a source must stay in the repository and a destination in the copy.
 parse_inputs refuses an empty, absolute or `..` path in the list itself, and confine_pairs, which the install, a
 refresh and post-merge (--sources) all go through before they write anything, resolves each through its symlinks
@@ -29,6 +41,7 @@ refresh and post-merge (--sources) all go through before they write anything, re
 from __future__ import annotations
 
 import argparse
+import ctypes
 import fcntl
 import hashlib
 import os
@@ -50,7 +63,7 @@ CANONICAL = (
 BRANCH = "feat-cmux-next"
 CHECKS = "cmux-next-checks"
 INPUTS = "scripts/git-hooks/checks-copy-inputs"  # what the copy is made from: the installer's list and this one's
-STAMP = ".source"  # "<commit> <digest of the copied pairs>" of the copy, or "worktree" for an install from a dirty tree
+STAMP = ".source"  # "<commit> <digest of the copied pairs>" of the copy, or "worktree" for an unreviewed install
 PAIRS = ".pairs"  # the copy's (source, destination) pairs, as the install or refresh copied them
 ENTRY_POINTS = {"prepush-gate.py": "cmux_next_prepush_gate.py", "git_batch.py": "git_batch.py",
                 "github_release_download.py": "github_release_download.py", "deadline_http.py": "deadline_http.py"}
@@ -80,6 +93,22 @@ def trusted_commit(repo: Path) -> str | None:
             if sha:
                 return sha
     return None
+
+
+def reviewed(repo: Path, commit: str) -> bool:
+    """True when a fetched feat-cmux-next of a remote with the canonical URL contains COMMIT: a commit of the reviewed
+    branch, not one of a branch's own on top of it or beside it, nor one of a clone with no canonical remote. Any such
+    remote, as post-merge accepts, not only the first (trusted_commit): of two fetched at different times, an install at
+    the newer one's is kept, never sent back to the older one. A git error is False: the install is then stamped
+    "worktree", and the next push replaces it, which never fails an install."""
+    try:
+        for remote in git(repo, "remote").decode().split():
+            url = git(repo, "remote", "get-url", remote, check=False).decode().strip()
+            if url in CANONICAL and ok(repo, "merge-base", "--is-ancestor", commit, f"refs/remotes/{remote}/{BRANCH}"):
+                return True
+        return False
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return False
 
 
 class UnsafeCopyInput(ValueError):
@@ -229,9 +258,43 @@ def pairs_text(pairs: list[tuple[str, str]]) -> str:
     return "".join(f"{source}\t{destination}\n" for source, destination in pairs)
 
 
+_CLONEFILE = None  # libc clonefile(2) on macOS, looked up once (False: none)
+FICLONE = 0x40049409  # Linux ioctl: share the source's extents (btrfs, xfs)
+
+
+def clone_file(source: Path, destination: Path) -> None:
+    """Copy SOURCE to DESTINATION as shutil.copy2 does, sharing SOURCE's disk blocks where the file system can: an
+    APFS clone (clonefile) on macOS, a reflink (FICLONE) on Linux, a plain copy elsewhere. Every install wrote a full
+    copy of the checks (1,274 files, 23 MB) into each clone's hook folder, and every prepush-gate test fixture installs
+    one, so a test run wrote hundreds of them and filled a Mac's disk (2026-12-11). A clone is
+    copy-on-write, never a hardlink: a later edit of the checkout's file never reaches the trusted copy."""
+    global _CLONEFILE
+    if sys.platform == "darwin":
+        if _CLONEFILE is None:
+            try:
+                _CLONEFILE = ctypes.CDLL(None, use_errno=True).clonefile
+                _CLONEFILE.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32]
+            except (AttributeError, OSError):
+                _CLONEFILE = False
+        if _CLONEFILE and _CLONEFILE(os.fsencode(source), os.fsencode(destination), 0) == 0:  # follows links, as copy2
+            return  # a clone keeps the mode and times, as copy2 does
+    elif sys.platform.startswith("linux"):
+        with open(source, "rb") as src, open(destination, "xb") as dst:
+            try:
+                fcntl.ioctl(dst.fileno(), FICLONE, src.fileno())
+                cloned = True
+            except OSError:
+                cloned = False  # no reflinks here: copy2 below writes into the file this made
+        if cloned:
+            shutil.copystat(source, destination)
+            return
+    shutil.copy2(source, destination)
+
+
 def install_copy(repo: Path, stage: Path) -> list[tuple[str, str]]:
     """install-git-hooks.sh's copy: every pair of the working tree's INPUTS into STAGE, then its .pairs and its
-    .source stamp from exactly those pairs ("worktree" unless every copied file and the list match HEAD). Folder
+    .source stamp from exactly those pairs ("worktree" unless every copied file and the list match HEAD and the
+    fetched feat-cmux-next contains HEAD: a branch's own commit is not a reviewed rule, module docstring). Folder
     entries read tracked files only; a file entry is copied when it exists. Directories are made only below the
     open STAGE, so a stage removed meanwhile fails the install instead of coming back without its .in-use; a
     tracked file missing from the checkout fails it too. An entry that leaves the repository or the copy is refused
@@ -257,7 +320,7 @@ def install_copy(repo: Path, stage: Path) -> list[tuple[str, str]]:
                     os.mkdir("/".join(parts[:depth]), dir_fd=stage_fd)
                 except FileExistsError:
                     pass
-            shutil.copy2(source_path, destination_path)
+            clone_file(source_path, destination_path)  # shares the checkout's blocks: no 23 MB per install
     finally:
         os.close(stage_fd)
     (stage / PAIRS).write_text(pairs_text(pairs))
@@ -268,7 +331,7 @@ def install_copy(repo: Path, stage: Path) -> list[tuple[str, str]]:
         sources = [source for source, _ in pairs]
         clean = (inputs_at(repo, head) == inputs and all(source in entries for source in sources)
                  and ok(repo, "diff", "--quiet", "HEAD", "--", INPUTS, *(s for s, _ in inputs)))
-        if clean:
+        if clean and reviewed(repo, head):
             stamp = stamp_of(head, pairs, entries)
     (stage / STAMP).write_text(f"{stamp}\n")
     return pairs
@@ -308,7 +371,7 @@ def stale(repo: Path, hook_dir: Path, commit: str, tree: str) -> bool:
     except OSError:
         return True  # an install from before the stamp
     if len(stamp) != 2:
-        return True  # an install from a dirty tree: the fetched feat-cmux-next is the reviewed rule
+        return True  # an unreviewed install (dirty, or a branch's own commit): the fetched feat-cmux-next is the rule
     if stamp[1] == tree:
         return False
     if not ok(repo, "cat-file", "-e", f"{stamp[0]}^{{commit}}"):
@@ -432,7 +495,9 @@ def main() -> int:
     try:
         if args.remote_url not in CANONICAL:
             return 0
-        if not any(len(row.split()) == 4 and row.split()[2] == f"refs/heads/{BRANCH}" for row in lines):
+        # Any pushed ref, not only feat-cmux-next: agents push feature branches (docstring), and the copy is always
+        # the fetched feat-cmux-next's, whichever ref the push sends.
+        if not any(len(row.split()) == 4 for row in lines):
             return 0
         commit = trusted_commit(args.repo)
         if commit is None:

@@ -1,8 +1,8 @@
 // l10n-allow-file: gallery fixtures (commands, their output, task titles), not shipped UI.
-// A background command in the Background tasks panel, rendered as Claude Desktop's panel renders it
-// (Leo, 2026-11-07: "only showing the terminal thing, I don't think is very useful ... They have it
-// as a properly rendered thing"): "Running N" with each running command as a card, open, its full
-// command in mono, wrapped, then its output streaming or "No output yet"; then "Finished N", folded.
+// A background command in the Background tasks panel, opened in place on the list's grid (Lucas,
+// 2026-11-28): "Running N" with each running command open, its full command in mono, wrapped, its $
+// under the row's glyph, then its output streaming (nothing under the command until it prints); then
+// "Finished N", folded.
 // The output comes through the reader the composer hat's tail polls (BackgroundTaskOutputContext),
 // answered here by a fixture. Light and dark come from the gallery's appearance axis.
 import { componentEntry } from "../../../gallery/format";
@@ -111,23 +111,23 @@ const openFinished = async (ctx: PlayContext) => {
 
 export default componentEntry<Props>({
   id: "agent-pane.background-task-card",
-  title: "Background tasks: a command as a card",
+  title: "Background tasks: a command opened in place",
   area: "Agent pane",
   pane: true,
   height: 520,
   widths: { narrow: 360, normal: 640 },
   covers: [
-    "agent-session/acpmux/backgroundTasks/BackgroundTaskCard.tsx",
-    "agent-session/acpmux/backgroundTasks/backgroundTaskCard.css",
+    "agent-session/acpmux/backgroundTasks/BackgroundTasksPanel.tsx",
+    "agent-session/acpmux/backgroundTasks/backgroundTasks.css",
   ],
   load: async () => GalleryCardPanel,
   variants: {
     "running-no-output": {
-      note: "A command that has printed nothing yet: Running 1, its card open with the full command and No output yet.",
+      note: "A command that has printed nothing yet: Running 1, open, with the full command in the Shell block and no filler line.",
       props: { shape: "empty" },
     },
     "running-output": {
-      note: "A command streaming output: its card shows the command, then the last lines it printed, the newest in view.",
+      note: "A command streaming output: it shows the command, then the last lines it printed, the newest in view.",
       props: { shape: "output" },
     },
     "long-command": {
@@ -135,11 +135,11 @@ export default componentEntry<Props>({
       props: { shape: "long" },
     },
     "finished-collapsed": {
-      note: "One running and three finished: Finished 3 is folded under Running 1, with Clear finished in the header.",
+      note: "One running and three finished: Finished 3 is folded under Running 1, with Clear finished on the Finished heading (shown on its hover).",
       props: { shape: "finished" },
     },
     "finished-expanded": {
-      note: "Finished 3 opened: each finished command is a card, folded, with how long it took.",
+      note: "Finished 3 opened: each finished command is a row, folded, with how long it took.",
       props: { shape: "finished" },
       play: openFinished,
     },

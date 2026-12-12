@@ -14,6 +14,18 @@ final class RemoteHoverToolbar: NSView {
     var onStop: (() -> Void)?
     /// A per-kind share button: start sharing, or stop an active kind.
     var onUpstream: ((RemoteUpstreamKind) -> Void)?
+    /// More › Keep Toolbar Shown (``RemoteTopBarRules/pin``).
+    var onKeepShown: (() -> Void)?
+    /// More offers Keep Toolbar Shown (the reveal has a pin).
+    var showsKeepShown = false {
+        didSet { moreButton.isHidden = !showsKeepShown }
+    }
+    /// Keep Toolbar Shown's checkmark.
+    var keepsShown = false
+    /// Stop sits apart from the other controls (``RemoteTopBarRules/leaveApart``), so a click meant for More never ends it.
+    var leavesStopApart = false {
+        didSet { spaceStop() }
+    }
 
     static let height: CGFloat = 38
     let surface = Glass.makeOverlayPanel(cornerRadius: RemoteHoverToolbar.height / 2, tone: .neutralGlass(.transient))
@@ -28,6 +40,13 @@ final class RemoteHoverToolbar: NSView {
     private let displayButton = RemoteChromeButton(title: RemoteViewStrings.display(1), symbol: "chevron.down")
     private let qualityButton = RemoteChromeButton(title: RemoteViewStrings.quality(.auto), symbol: "dial.medium")
     private let stopButton = RemoteChromeButton(title: RemoteViewStrings.stop, symbol: "stop.fill")
+    /// More: Keep Toolbar Shown (and room for what the bar shows as buttons).
+    private let moreButton = RemoteChromeButton(title: "", symbol: "ellipsis.circle")
+    /// The bar's one row.
+    private let row: NSStackView
+    static let spacing: CGFloat = 8
+    /// The gap before Stop when it sits apart: the 8 pt row spacing and 6 pt more (Mac Screen's `Metrics.space3`).
+    static let stopApartSpacing: CGFloat = 14
     private let dividers = [RemoteChrome.divider(), RemoteChrome.divider(), RemoteChrome.divider()]
     private let upstreamButtons: [RemoteUpstreamKind: RemoteChromeButton] = Dictionary(
         uniqueKeysWithValues: RemoteUpstreamKind.allCases.map { ($0, RemoteChromeButton(title: "", symbol: RemoteUpstreamIndicator.symbol($0))) }
@@ -39,11 +58,17 @@ final class RemoteHoverToolbar: NSView {
     private var quality = RemoteQualityPreset.auto
 
     override init(frame: NSRect) {
-        super.init(frame: frame)
-        let row = RemoteChrome.row(
+        // Built from stored properties only (no computed one reads self before super.init).
+        let buttons = upstreamButtons
+        var upstream: [NSView] = [dividers[2]]
+        for kind in RemoteUpstreamKind.allCases {
+            if let button = buttons[kind] { upstream.append(button) }
+        }
+        row = RemoteChrome.row(
             [icon, hostLabel, badge, dividers[0], toggle, takeOverButton, dividers[1], displayButton, qualityButton]
-                + upstreamViews + [stopButton],
-            spacing: 8, insets: NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 6))
+                + upstream + [moreButton, stopButton],
+            spacing: Self.spacing, insets: NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 6))
+        super.init(frame: frame)
         row.setCustomSpacing(6, after: icon)
         surface.contentView.addSubview(row)
         surface.translatesAutoresizingMaskIntoConstraints = true
@@ -63,6 +88,11 @@ final class RemoteHoverToolbar: NSView {
         stopButton.onPress = { [weak self] in self?.onStop?() }
         displayButton.onPress = { [weak self] in self?.showDisplayMenu() }
         qualityButton.onPress = { [weak self] in self?.showQualityMenu() }
+        moreButton.onPress = { [weak self] in self?.showMoreMenu() }
+        moreButton.isHidden = true
+        moreButton.setAccessibilityLabel(RemoteViewStrings.more)
+        moreButton.setAccessibilityIdentifier("remote.toolbar.more")
+        moreButton.themedToolTip = RemoteViewStrings.more
         for (kind, button) in upstreamButtons {
             button.onPress = { [weak self] in self?.onUpstream?(kind) }
         }
@@ -88,7 +118,7 @@ final class RemoteHoverToolbar: NSView {
         hostLabel.textColor = colors.textPrimary
         icon.contentTintColor = colors.textSecondary
         badge.isHidden = !settings.showPathBadge
-        badge.update(status: state.status, ended: state.isEnded, colors: colors)
+        badge.update(status: state.status, ended: state.isEnded, connectionQuiet: state.quietConnecting, colors: colors)
         for view in sessionViews { view.isHidden = !state.showsSessionControls }
         let takesOver = state.modeControl == .takeOver
         toggle.isHidden = !state.showsSessionControls || takesOver
@@ -97,7 +127,8 @@ final class RemoteHoverToolbar: NSView {
         updateTakeOver(state: state, colors: colors)
         for divider in dividers { divider.layer?.backgroundColor = colors.separator.cgColor }
         qualityButton.title = RemoteViewStrings.quality(settings.quality)
-        for button in [displayButton, qualityButton] {
+        moreButton.isHidden = !showsKeepShown || !state.showsSessionControls
+        for button in [displayButton, qualityButton, moreButton] {
             button.apply(text: colors.textSecondary, hover: colors.hoverFill)
         }
         stopButton.apply(text: colors.danger, hover: colors.hoverFill)
@@ -111,6 +142,24 @@ final class RemoteHoverToolbar: NSView {
             button.themedToolTip = label
         }
         setAccessibilityLabel(RemoteViewStrings.accessibilityPane(state.hostName))
+        spaceStop()
+    }
+
+    /// The gap before Stop: a stack view drops the spacing after a hidden view, so it goes after the shown one before Stop.
+    private func spaceStop() {
+        let views = row.arrangedSubviews
+        guard let stop = views.firstIndex(of: stopButton) else { return }
+        for view in views[..<stop] where view !== icon { row.setCustomSpacing(Self.spacing, after: view) }
+        guard leavesStopApart, !stopButton.isHidden,
+              let before = views[..<stop].last(where: { !$0.isHidden }) else { return }
+        row.setCustomSpacing(Self.stopApartSpacing, after: before)
+    }
+
+    /// The gap before Stop (tests).
+    var stopGap: CGFloat? {
+        let views = row.arrangedSubviews
+        guard let stop = views.firstIndex(of: stopButton), let before = views[..<stop].last(where: { !$0.isHidden }) else { return nil }
+        return row.customSpacing(after: before)
     }
 
     static let takeOverSymbol = "hand.raised"
@@ -174,21 +223,33 @@ final class RemoteHoverToolbar: NSView {
         let placeholder = NSMenuItem(title: RemoteViewStrings.displayPlaceholder, action: nil, keyEquivalent: "")
         placeholder.isEnabled = false
         menu.addItem(placeholder)
-        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: displayButton, gap: 4), in: displayButton)
+        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: displayButton, gap: PopupPlacement.defaultGap), in: displayButton)
     }
+
+    /// More: Keep Toolbar Shown, checked while it is on.
+    private func showMoreMenu() {
+        let menu = NSMenu()
+        let keep = RemoteMenuTarget.item(title: RemoteViewStrings.keepToolbarShown) { [weak self] in self?.onKeepShown?() }
+        keep.state = keepsShown ? .on : .off
+        keep.setAccessibilityIdentifier("remote.keepToolbarShown")
+        menu.addItem(keep)
+        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: moreButton, gap: PopupPlacement.defaultGap), in: moreButton)
+    }
+
+    /// Presses More › Keep Toolbar Shown (tests).
+    func pressKeepShown() { onKeepShown?() }
+
+    /// Whether More shows (tests).
+    var showsMore: Bool { !moreButton.isHidden }
 
     private func showQualityMenu() {
         let menu = NSMenu()
         for preset in RemoteQualityPreset.allCases {
-            let target = RemoteMenuTarget { [weak self] in self?.onSelectQuality?(preset) }
-            let item = NSMenuItem(title: RemoteViewStrings.quality(preset), action: #selector(RemoteMenuTarget.run), keyEquivalent: "")
-            item.target = target
-            // The menu item keeps its target alive while the menu exists.
-            item.representedObject = target
+            let item = RemoteMenuTarget.item(title: RemoteViewStrings.quality(preset)) { [weak self] in self?.onSelectQuality?(preset) }
             item.state = preset == quality ? .on : .off
             menu.addItem(item)
         }
-        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: qualityButton, gap: 4), in: qualityButton)
+        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: qualityButton, gap: PopupPlacement.defaultGap), in: qualityButton)
     }
 }
 
@@ -202,4 +263,15 @@ final class RemoteMenuTarget: NSObject {
     }
 
     @objc func run() { handler() }
+
+    /// A row that runs `handler`: the toolbar's own view state (quality, keep shown), which no registry action owns.
+    /// The one closure row this file's baseline allows (scripts/cmux-next/check-menu-actions-baseline.txt).
+    static func item(title: String, handler: @escaping () -> Void) -> NSMenuItem {
+        let target = RemoteMenuTarget(handler: handler)
+        let item = NSMenuItem(title: title, action: #selector(RemoteMenuTarget.run), keyEquivalent: "")
+        item.target = target
+        // The menu item keeps its target alive while the menu exists.
+        item.representedObject = target
+        return item
+    }
 }

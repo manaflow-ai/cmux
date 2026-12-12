@@ -264,7 +264,21 @@ pub enum Control {
     #[serde(rename = "rb.vsync")]
     Vsync { timebase_us: u64, interval_us: u32 },
     #[serde(rename = "rb.page")]
-    Page { url: String, title: String, loading: bool, can_go_back: bool, can_go_forward: bool },
+    Page {
+        url: String,
+        title: String,
+        loading: bool,
+        can_go_back: bool,
+        can_go_forward: bool,
+        /// The page's own background (`#rrggbb`, opaque sRGB): the color the page paints
+        /// behind its content, read from the page itself (`<html>`, else `<body>`, else
+        /// `<meta name="theme-color">`, else the color scheme's canvas color). A host that
+        /// reads it always writes the key: `null` until the page first reports it, then the
+        /// last value, which a navigation keeps until the new document reports its own. A
+        /// host that predates it leaves the key out (a viewer tells the two apart by it).
+        #[serde(default)]
+        background: Option<String>,
+    },
     #[serde(rename = "rb.history")]
     History { op: HistoryOp },
     /// The viewer's omnibar or an opened tab: load `url` in the page.

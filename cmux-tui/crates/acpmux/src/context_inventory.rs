@@ -5,7 +5,7 @@
 //! returned only for cmux-owned additions (or a verified local preset file).
 
 use crate::config::Config;
-use crate::store::SessionMeta;
+use crate::store::{SessionMeta, SharedText};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -30,8 +30,9 @@ pub struct ContextPart {
     /// Delivery channel, when known. Describing a source never injects it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
+    /// One copy for every chat that captured the same text (guidance, rules, a preset's prompt).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
+    pub text: Option<SharedText>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -205,7 +206,7 @@ pub fn redact_for_remote(inventory: &mut ContextInventory) {
 /// Build an inventory from the latest harness report and cmux-owned state.
 pub fn inventory(meta: &SessionMeta, cfg: &Config) -> ContextInventory {
     let mut parts = Vec::new();
-    let breakdown = meta.context_breakdown.as_ref();
+    let breakdown = meta.context_breakdown.as_deref();
     if let Some(breakdown) = breakdown {
         push_breakdown(&mut parts, breakdown);
     }
@@ -287,12 +288,14 @@ pub fn override_block(text: &str, scope: &str) -> Value {
 /// Capture preset bytes as well as the injected addition so later config edits do not
 /// change the effective text reported for an existing chat.
 pub fn snapshot_session(meta: &SessionMeta, cfg: &Config) -> Vec<ContextPart> {
-    let mut parts = snapshot_for(cfg, &meta.cwd, &meta.harness, meta.remote_origin);
+    let mut parts = snapshot_with(cfg, &meta.cwd, &meta.harness, meta.remote_origin, false);
     // A folder set up for another harness: its instructions, which this one does not read itself.
     let family = family_for_folder(cfg, &meta.harness);
     parts.extend(crate::folder_instructions::part(&family, &meta.cwd));
     // A partial copy of a Mac folder (a Cloud chat's first pass): what stayed on the Mac.
     parts.extend(crate::left_on_mac::part(&meta.cwd));
+    // A Cloud machine whose create found GitHub not usable here: why, and how to connect it.
+    parts.extend(crate::github_arrival::part());
     if let Some(default) = verified_prompt_text(meta, cfg) {
         let text = meta.cmux_preset_prompt.clone().unwrap_or(default);
         parts.push(ContextPart {
@@ -305,7 +308,7 @@ pub fn snapshot_session(meta: &SessionMeta, cfg: &Config) -> Vec<ContextPart> {
             measurement: "estimated".into(),
             source_bytes: Some(text.len() as u64),
             channel: Some("system-prompt-file".into()),
-            text: Some(text),
+            text: Some(text.into()),
         });
     }
     parts
@@ -322,7 +325,7 @@ fn preset_part(text: String) -> ContextPart {
         measurement: "estimated".into(),
         source_bytes: Some(text.len() as u64),
         channel: Some("system-prompt-file".into()),
-        text: Some(text),
+        text: Some(text.into()),
     }
 }
 
@@ -354,6 +357,12 @@ pub const APPEND_SYSTEM_PROMPT: &str = "append-system-prompt";
 /// Codex's `developer_instructions` (`codex app-server -c developer_instructions=...`): the
 /// developer message Codex puts ahead of the first user message of each thread it starts.
 pub const DEVELOPER_INSTRUCTIONS: &str = "developer-instructions";
+/// Antigravity's system prompt addition, given once with `session/new`
+/// (`_meta.antigravity.systemPrompt.append`): `agy` keeps it with the conversation, so a later
+/// `session/load` and a resume in a terminal have it again, and it is never in the transcript.
+/// In the first message it was part of the person's prompt as `agy` draws it, so a chat handed
+/// to a terminal showed all of it there (checked on Antigravity 1.5.23).
+pub const SESSION_SYSTEM_PROMPT: &str = "session-system-prompt";
 
 /// The channel cmux's rules (the default rule or its override, and the chat guidance) take
 /// for a new chat of profile `harness` in `cwd`: the harness's own system-level instructions
@@ -374,7 +383,67 @@ pub fn rules_channel(cfg: &Config, cwd: &Path, harness: &str) -> &'static str {
     {
         return DEVELOPER_INSTRUCTIONS;
     }
+    if takes_session_rules(harness, profile) {
+        return SESSION_SYSTEM_PROMPT;
+    }
     USER_CONTEXT
+}
+
+/// Whether profile `harness` takes cmux's rules with its `session/new`
+/// ([`SESSION_SYSTEM_PROMPT`]): Antigravity.
+fn takes_session_rules(harness: &str, profile: &crate::config::HarnessProfile) -> bool {
+    profile.kind == crate::config::HarnessKind::Acp
+        && crate::config::store_family(harness, profile) == "antigravity"
+}
+
+/// The rules a `session/new` of profile `harness` carries for a chat that captured `parts`
+/// ([`SESSION_SYSTEM_PROMPT`]): one text, which has no length bound as a launch argument has.
+pub fn session_rules(
+    parts: Option<&[ContextPart]>,
+    harness: &str,
+    profile: &crate::config::HarnessProfile,
+) -> Option<String> {
+    takes_session_rules(harness, profile)
+        .then(|| rules_text(parts.unwrap_or_default(), SESSION_SYSTEM_PROMPT))
+        .flatten()
+}
+
+/// The rules the `session/new` of `meta`'s chat carries ([`session_rules`]), once and never in a
+/// message. A remote-origin chat captures none, and one whose transcript has them keeps them
+/// there, as a launch does (`spawn_profile_with`).
+pub fn new_session_rules(
+    meta: &SessionMeta,
+    profile: &crate::config::HarnessProfile,
+) -> Option<String> {
+    (!meta.remote_origin && !meta.cmux_rules_in_transcript)
+        .then(|| session_rules(meta.cmux_context.as_deref(), &meta.harness, profile))
+        .flatten()
+}
+
+/// Puts `rules` into the params of a `session/new` ([`session_rules`]).
+pub fn send_session_rules(params: &mut Value, rules: String) {
+    /// The object at `key` in `parent`, made when it is missing or null; None when it holds another value.
+    fn object_at<'a>(parent: &'a mut Value, key: &str) -> Option<&'a mut Value> {
+        if parent.is_null() {
+            *parent = json!({});
+        }
+        let child = parent.as_object_mut()?.entry(key).or_insert(Value::Null);
+        if child.is_null() {
+            *child = json!({});
+        }
+        child.is_object().then_some(child)
+    }
+    if let Some(antigravity) =
+        object_at(params, "_meta").and_then(|meta| object_at(meta, "antigravity"))
+        && let Some(fields) = antigravity.as_object_mut()
+    {
+        fields.insert("systemPrompt".into(), json!({"append": rules}));
+    }
+}
+
+/// Whether the params of a `session/new` carry the rules ([`send_session_rules`]).
+pub fn sends_session_rules(params: &Value) -> bool {
+    params.pointer("/_meta/antigravity/systemPrompt/append").is_some()
 }
 
 /// Whether a Codex `profile` started in `cwd` may set `developer_instructions` itself: on its
@@ -421,8 +490,16 @@ fn rules_text(parts: &[ContextPart], channel: &str) -> Option<String> {
 /// Whether `part` is one of cmux's rules: the default rule or the person's override of it,
 /// or the chat guidance.
 fn is_rule(part: &ContextPart) -> bool {
-    matches!(part.source.as_str(), "cmux-default" | "cmux-user" | "cmux-project" | GUIDANCE_SOURCE)
+    RULE_SOURCES.contains(&part.source.as_str())
 }
+
+/// Every `contextSource` of a hidden cmux block: each goes out as `<SOURCE-context>` and the
+/// transcript hides it. The acpmux test fakes strip exactly these, from each fake's own
+/// `GUIDANCE_SOURCES` line; `context_inventory_tests` fails when one differs, so a new
+/// block cannot reach the fakes unstripped (cmux#56653 added `cmux-card` and the session-move
+/// matrix went red after merge).
+pub const RULE_SOURCES: [&str; 5] =
+    ["cmux-default", "cmux-user", "cmux-project", GUIDANCE_SOURCE, crate::agent_card::SOURCE];
 
 /// The words a spawn of `profile` (as resolved for this start: its presets, route and
 /// expanded env) in `cwd` adds for the captured rules on a system-level channel
@@ -465,31 +542,38 @@ fn codex_args(text: String) -> Vec<String> {
 }
 
 /// Whether the agent started with `argv` (the chat's `spawn_argv`) carries `parts`' rules on
-/// their system-level channel, as [`launch_args`] gives them.
-fn carried(parts: &[ContextPart], argv: &[String]) -> bool {
+/// their system-level channel, as [`launch_args`] gives them. `in_session`: the agent's session
+/// has them from its `session/new` (`SessionMeta::rules_in_session`).
+fn carried(parts: &[ContextPart], argv: &[String], in_session: bool) -> bool {
     let has = |words: Vec<String>| argv.windows(2).any(|w| w == words.as_slice());
     let claude = rules_text(parts, APPEND_SYSTEM_PROMPT).is_none_or(|t| has(claude_args(t)));
     let codex = rules_text(parts, DEVELOPER_INSTRUCTIONS).is_none_or(|t| has(codex_args(t)));
-    claude && codex
+    let session = in_session || rules_text(parts, SESSION_SYSTEM_PROMPT).is_none();
+    claude && codex && session
 }
 
 /// The rules captured on a system-level channel that the running agent's start (`spawn_argv`)
 /// did not carry, appended as hidden blocks like the first message's: a start with its own
 /// value, rules too long for one argument, a chat moved under a guard (`transfer_guard.rs`,
-/// which starts with no cmux words). True when it appended any; the caller records that they
-/// are in the transcript (`cmux_rules_in_transcript`), so they go once.
+/// which starts with no cmux words), an agent session no `session/new` of this chat made
+/// (`in_session` false: a conversation taken from a terminal). True when it appended any; the
+/// caller records that they are in the transcript (`cmux_rules_in_transcript`), so they go once.
 pub fn append_owed_rules(
     parts: Option<&[ContextPart]>,
     spawn_argv: Option<&[String]>,
+    in_session: bool,
     blocks: &mut Vec<Value>,
 ) -> bool {
     let parts = parts.unwrap_or_default();
-    if carried(parts, spawn_argv.unwrap_or_default()) {
+    if carried(parts, spawn_argv.unwrap_or_default(), in_session) {
         return false;
     }
     let before = blocks.len();
     let system = |p: &&ContextPart| {
-        matches!(p.channel.as_deref(), Some(APPEND_SYSTEM_PROMPT | DEVELOPER_INSTRUCTIONS))
+        matches!(
+            p.channel.as_deref(),
+            Some(APPEND_SYSTEM_PROMPT | DEVELOPER_INSTRUCTIONS | SESSION_SYSTEM_PROMPT)
+        )
     };
     push_blocks(parts.iter().filter(|p| p.included && is_rule(p)).filter(system), blocks);
     blocks.len() > before
@@ -521,7 +605,8 @@ pub fn append_snapshot(parts: Option<&[ContextPart]>, blocks: &mut Vec<Value>) {
             p.included
                 && (is_rule(p)
                     || p.source == crate::folder_instructions::SOURCE
-                    || p.source == crate::left_on_mac::SOURCE)
+                    || p.source == crate::left_on_mac::SOURCE
+                    || p.source == crate::github_arrival::SOURCE)
                 && p.channel.as_deref().is_none_or(|channel| channel == USER_CONTEXT)
         }),
         blocks,
@@ -552,23 +637,39 @@ pub const GUIDANCE_SOURCE: &str = "cmux-guidance";
 /// its own part, so a person's guidance override (which replaces the default rule) keeps it;
 /// the `agents.guidance.*` settings turn it off.
 /// Both take the channel [`rules_channel`] picks for the harness, or the first message when
-/// they are longer than one launch argument may carry ([`MAX_LAUNCH_RULES_BYTES`]).
+/// that channel is a launch argument and they are longer than one may carry
+/// ([`MAX_LAUNCH_RULES_BYTES`]).
+/// The "where you are" card ([`crate::agent_card`]) comes last, so its numbers end the text.
 pub fn snapshot_for(
     cfg: &Config,
     cwd: &Path,
     harness: &str,
     remote_origin: bool,
 ) -> Vec<ContextPart> {
+    snapshot_with(cfg, cwd, harness, remote_origin, false)
+}
+
+/// [`snapshot_for`] for a chat whose Auto is `auto` (an AutoCloud chat's card says so).
+pub fn snapshot_with(
+    cfg: &Config,
+    cwd: &Path,
+    harness: &str,
+    remote_origin: bool,
+    auto: bool,
+) -> Vec<ContextPart> {
     let guidance = crate::agent_guidance::for_session(cfg, harness, remote_origin);
+    let card = crate::agent_card::for_session(cfg, harness, cwd, remote_origin, auto);
     let on = |channel: &str| {
         let mut parts = snapshot_on(cfg, cwd, channel);
         parts.extend(guidance.clone().map(|t| guidance_part_on(t, channel)));
+        parts.extend(card.clone().map(|t| crate::agent_card::part_on(t, channel)));
         parts
     };
     let channel = rules_channel(cfg, cwd, harness);
     let parts = on(channel);
     let too_long = rules_text(&parts, channel).is_some_and(|t| t.len() > MAX_LAUNCH_RULES_BYTES);
-    if channel != USER_CONTEXT && too_long { on(USER_CONTEXT) } else { parts }
+    let argument = matches!(channel, APPEND_SYSTEM_PROMPT | DEVELOPER_INSTRUCTIONS);
+    if argument && too_long { on(USER_CONTEXT) } else { parts }
 }
 
 /// The guidance part on the first-message channel.
@@ -579,7 +680,7 @@ pub fn guidance_part(text: String) -> ContextPart {
 /// Where the Context viewer says a part goes.
 fn channel_label(channel: &str) -> &'static str {
     match channel {
-        APPEND_SYSTEM_PROMPT => "system prompt",
+        APPEND_SYSTEM_PROMPT | SESSION_SYSTEM_PROMPT => "system prompt",
         DEVELOPER_INSTRUCTIONS => "developer instructions",
         _ => "first-turn context",
     }
@@ -596,7 +697,7 @@ pub fn guidance_part_on(text: String, channel: &str) -> ContextPart {
         measurement: "estimated".into(),
         source_bytes: Some(text.len() as u64),
         channel: Some(channel.into()),
-        text: Some(text),
+        text: Some(text.into()),
     }
 }
 
@@ -635,354 +736,18 @@ fn snapshot_on(cfg: &Config, cwd: &Path, channel: &str) -> Vec<ContextPart> {
         measurement: "estimated".into(),
         source_bytes: Some(text.len() as u64),
         channel: Some(channel.into()),
-        text: Some(text.to_owned()),
+        text: Some(text.into()),
     }]
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::ContextOverrides;
-
-    #[test]
-    fn inventory_preserves_harness_counts_and_marks_cmux_text_editable() {
-        let mut meta: SessionMeta = serde_json::from_value(json!({"schema":"acpmux.session.v1","id":"s","name":"s","harness":"claude","cwd":"/repo","status":"idle","createdAt":0,"updatedAt":0})).unwrap();
-        meta.context_breakdown = Some(
-            json!({"categories":[{"id":"system_prompt","name":"System prompt","tokens":20,"kind":"used"}],"totalTokens":20,"maxTokens":100}),
-        );
-        let mut cfg = Config::default();
-        cfg.context_overrides.user = Some("read concurrently".into());
-        meta.cmux_context = Some(snapshot(&cfg, &meta.cwd));
-        let got = inventory(&meta, &cfg);
-        assert_eq!(got.total_tokens, 20);
-        assert_eq!(got.provider_total_tokens, Some(20));
-        assert!(got.parts.iter().any(|p| p.source == "harness" && p.tokens == 20 && !p.editable));
-        assert!(got.parts.iter().any(|p| p.source == "cmux-user" && p.editable));
-    }
-
-    #[test]
-    fn a_remote_viewer_gets_counts_but_no_local_paths_or_cmux_text() {
-        let mut meta: SessionMeta = serde_json::from_value(json!({"schema":"acpmux.session.v1","id":"s","name":"s","harness":"claude","cwd":"/Users/me/repo","status":"idle","createdAt":0,"updatedAt":0})).unwrap();
-        meta.context_breakdown = Some(json!({
-            "categories":[{"id":"memory","name":"Memory files","tokens":30,"kind":"used"}],
-            "memoryFiles":[{"path":"/Users/me/.claude/CLAUDE.md","tokens":30}],
-            "totalTokens":30,"maxTokens":100
-        }));
-        let mut cfg = Config::default();
-        cfg.context_overrides.user = Some("read concurrently".into());
-        meta.cmux_context = Some(snapshot(&cfg, &meta.cwd));
-        let mut got = inventory(&meta, &cfg);
-        redact_for_remote(&mut got);
-        let memory = got.parts.iter().find(|p| p.source == "memory").expect("memory part");
-        assert_eq!(memory.tokens, 30);
-        assert_eq!(memory.label, "CLAUDE.md");
-        let wire = serde_json::to_string(&got).unwrap();
-        assert!(!wire.contains("/Users/me"), "a local path reached a remote viewer: {wire}");
-        assert!(!wire.contains("read concurrently"), "cmux text reached a remote viewer: {wire}");
-        assert!(!got.can_edit_overrides);
-    }
-
-    #[test]
-    fn inventory_keeps_snapshot_and_does_not_sum_overlapping_details() {
-        let mut meta: SessionMeta = serde_json::from_value(json!({"schema":"acpmux.session.v1","id":"s","name":"s","harness":"codex","cwd":"/repo","status":"idle","createdAt":0,"updatedAt":0})).unwrap();
-        let mut cfg = Config::default();
-        cfg.context_overrides.user = Some("user text".into());
-        cfg.context_overrides.set("project", Some(&meta.cwd), Some("project text".into())).unwrap();
-        meta.cmux_context = Some(snapshot(&cfg, &meta.cwd));
-        cfg.context_overrides.set("project", Some(&meta.cwd), Some("future text".into())).unwrap();
-        meta.context_breakdown = Some(
-            json!({"categories":[{"id":"skills","name":"Skills","tokens":10}],"skills":[{"name":"reading","tokens":10}],"totalTokens":10}),
-        );
-        let got = inventory(&meta, &cfg);
-        assert_eq!(got.total_tokens, 10);
-        assert_eq!(got.provider_total_tokens, Some(10));
-        assert_eq!(got.cmux_tokens, estimated_tokens("project text"));
-        assert!(got.parts.iter().any(|p| p.source == "skill" && p.tokens == 10));
-        assert!(!got.parts.iter().any(|p| p.source == "cmux-user"));
-        assert!(got.parts.iter().any(|p| p.text.as_deref() == Some("project text")));
-        assert_eq!(got.overrides.project.as_deref(), Some("future text"));
-        // ACP harnesses such as Codex can report aggregate usage without a breakdown.
-        meta.context_breakdown = None;
-        meta.usage = Some(json!({"used":42,"size":200000}));
-        let usage = inventory(&meta, &cfg);
-        assert_eq!(usage.provider_total_tokens, Some(42));
-        assert_eq!(usage.total_tokens, 42);
-        assert_eq!(usage.max_tokens, Some(200000));
-        assert!(usage.parts.iter().any(|p| p.measurement == "unavailable"));
-    }
-
-    #[test]
-    fn override_block_is_hidden_context_and_has_approximate_tokens() {
-        let mut cfg = Config::default();
-        cfg.context_overrides.user = Some("read concurrently".into());
-        let captured = snapshot(&cfg, Path::new("/repo"));
-        let mut blocks = vec![json!({"type":"text", "text":"user words"})];
-        append_snapshot(Some(&captured), &mut blocks);
-        assert_eq!(blocks.len(), 2);
-        let block = &blocks[1];
-        assert!(crate::prompt_context::is_context(block));
-        assert!(crate::prompt_context::is_context_text(block["text"].as_str().unwrap()));
-        assert_eq!(estimated_tokens("12345678"), 2);
-    }
-
-    #[test]
-    fn project_override_uses_one_key_for_lexical_and_symlink_paths() {
-        let dir = cmux_unix_socket::short_test_dir("context-project-key");
-        let cwd = dir.path();
-        let lexical = cwd.join(".");
-        let mut overrides = ContextOverrides::default();
-        overrides.set("project", Some(cwd), Some("project text".into())).unwrap();
-        assert_eq!(overrides.for_project(&lexical), Some(("project", "project text")));
-        #[cfg(unix)]
-        {
-            let link = cwd.join("link");
-            std::os::unix::fs::symlink(cwd, &link).unwrap();
-            assert_eq!(overrides.for_project(&link), Some(("project", "project text")));
-        }
-    }
-
-    #[test]
-    fn new_sessions_capture_default_guidance_and_empty_text_disables_it() {
-        let cfg = Config::default();
-        let captured = snapshot(&cfg, Path::new("/repo"));
-        assert_eq!(captured.len(), 1);
-        assert_eq!(captured[0].source, "cmux-default");
-        assert!(captured[0].included);
-        assert_eq!(captured[0].text.as_deref(), Some(crate::agent_tools::CONCURRENT_WORK_RULE));
-        let mut blocks = Vec::new();
-        append_snapshot(Some(&captured), &mut blocks);
-        assert_eq!(blocks.len(), 1);
-        assert_eq!(captured[0].channel.as_deref(), Some("user-context"));
-        assert!(
-            blocks[0]["text"].as_str().unwrap().contains(crate::agent_tools::CONCURRENT_WORK_RULE)
-        );
-
-        let mut disabled = Config::default();
-        disabled.context_overrides.user = Some(String::new());
-        let captured = snapshot(&disabled, Path::new("/repo"));
-        assert_eq!(captured[0].source, "cmux-user");
-        assert!(!captured[0].included);
-        assert_eq!(captured[0].text.as_deref(), Some(""));
-        let mut blocks = Vec::new();
-        append_snapshot(Some(&captured), &mut blocks);
-        assert!(blocks.is_empty());
-    }
-
-    #[test]
-    fn chat_guidance_is_its_own_first_turn_block_beside_a_persons_override() {
-        let mut cfg = Config::default();
-        cfg.context_overrides.user = Some("my rule".into());
-        let mut parts = snapshot(&cfg, Path::new("/repo"));
-        parts.push(guidance_part(crate::agent_guidance::AGENT_GUIDANCE.into()));
-        let mut blocks = Vec::new();
-        append_snapshot(Some(&parts), &mut blocks);
-        assert_eq!(blocks.len(), 2, "{blocks:?}");
-        let text = blocks[1]["text"].as_str().unwrap();
-        assert!(
-            text.starts_with("<cmux-guidance-context>") && text.contains("update_plan"),
-            "{text}"
-        );
-        assert_eq!(blocks[1]["_meta"]["acpmux"]["contextSource"], "cmux-guidance");
-        assert!(blocks[0]["text"].as_str().unwrap().contains("my rule"));
-    }
-
-    #[test]
-    fn overrides_choose_project_over_user_and_clear() {
-        let mut overrides = ContextOverrides { user: Some("u".into()), ..Default::default() };
-        let cwd = Path::new("/repo");
-        overrides.set("project", Some(cwd), Some("p".into())).unwrap();
-        assert_eq!(overrides.for_project(cwd), Some(("project", "p")));
-        overrides.set("project", Some(cwd), None).unwrap();
-        assert_eq!(overrides.for_project(cwd), Some(("user", "u")));
-    }
-    #[test]
-    fn tool_source_snapshots_are_replaced_without_reinjecting_or_replacing_guidance() {
-        let mut meta: SessionMeta = serde_json::from_value(json!({"schema":"acpmux.session.v1","id":"s","name":"s","harness":"claude","cwd":"/repo","status":"idle","createdAt":0,"updatedAt":0})).unwrap();
-        let mut cfg = Config::default();
-        cfg.context_overrides.user = Some("read concurrently".into());
-        meta.cmux_context = Some(snapshot(&cfg, &meta.cwd));
-        let mut description = meta.cmux_context.as_ref().unwrap()[0].clone();
-        description.id = "cmux-source-skill-example".into();
-        description.source = "cmux-skill-listing".into();
-        description.editable = false;
-        description.text = Some("name: example\ndescription: skill listing only".into());
-        description.channel = Some("skill-listing".into());
-        record_tool_sources(&mut meta, vec![description.clone()]);
-        record_tool_sources(&mut meta, vec![description]);
-        let snapshot = meta.cmux_context.as_deref().unwrap();
-        assert_eq!(snapshot.len(), 2);
-        let mut blocks = Vec::new();
-        append_snapshot(Some(snapshot), &mut blocks);
-        assert_eq!(blocks.len(), 1);
-        assert!(blocks[0]["text"].as_str().unwrap().contains("read concurrently"));
-        record_tool_sources(&mut meta, Vec::new());
-        assert_eq!(meta.cmux_context.as_ref().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn preset_context_follows_actual_launch_file_after_edits_and_removal() {
-        let mut meta: SessionMeta = serde_json::from_value(json!({"schema":"acpmux.session.v1","id":"s","name":"s","harness":"claude","cwd":"/repo","status":"idle","createdAt":0,"updatedAt":0})).unwrap();
-        let dir =
-            std::env::temp_dir().join(format!("context-source-preset-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("prompt.md");
-        let argv =
-            vec!["claude".into(), "--system-prompt-file".into(), path.to_string_lossy().into()];
-        std::fs::write(&path, "first preset").unwrap();
-        record_preset_source(&mut meta, preset_source(&argv));
-        assert_eq!(meta.cmux_context.as_ref().unwrap()[0].text.as_deref(), Some("first preset"));
-        // A settings/file edit alone cannot change what the current launch received.
-        std::fs::write(&path, "next preset").unwrap();
-        assert_eq!(meta.cmux_context.as_ref().unwrap()[0].text.as_deref(), Some("first preset"));
-        record_preset_source(&mut meta, preset_source(&argv));
-        assert_eq!(meta.cmux_context.as_ref().unwrap()[0].text.as_deref(), Some("next preset"));
-        record_preset_source(&mut meta, preset_source(&["claude".into()]));
-        assert!(meta.cmux_context.as_ref().unwrap().is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    fn profile(json: Value) -> crate::config::HarnessProfile {
-        serde_json::from_value(json).unwrap()
-    }
-
-    fn rules_on(channel: &str) -> Vec<ContextPart> {
-        let mut parts = snapshot_on(&Config::default(), Path::new("/repo"), channel);
-        parts.push(guidance_part_on(crate::agent_guidance::CLAUDE_GUIDANCE.into(), channel));
-        parts
-    }
-
-    #[test]
-    fn claude_gets_the_rules_in_its_system_prompt_and_none_after_the_prompt() {
-        let claude = profile(json!({"kind":"claude-stdio","argv":["claude"]}));
-        let mut cfg = Config::default();
-        cfg.harnesses.insert("claude".into(), claude.clone());
-        assert_eq!(rules_channel(&cfg, Path::new("/repo"), "claude"), APPEND_SYSTEM_PROMPT);
-        let parts = rules_on(APPEND_SYSTEM_PROMPT);
-        assert!(parts.iter().all(|p| p.label.ends_with("(system prompt)")), "{parts:?}");
-        let mut blocks = vec![json!({"type":"text","text":"my words"})];
-        append_snapshot(Some(&parts), &mut blocks);
-        assert_eq!(blocks, vec![json!({"type":"text","text":"my words"})]);
-        let want = format!(
-            "{}\n\n{}",
-            crate::agent_tools::CONCURRENT_WORK_RULE,
-            crate::agent_guidance::CLAUDE_GUIDANCE
-        );
-        assert_eq!(
-            launch_args(Some(&parts), &claude, Path::new("/repo")),
-            vec!["--append-system-prompt".to_owned(), want]
-        );
-        // Not a Claude Code command line (the profile changed since): nothing it cannot read.
-        let other = profile(json!({"argv":["python3","agent.py"]}));
-        assert!(launch_args(Some(&parts), &other, Path::new("/repo")).is_empty());
-        // The person's own appended prompt stays theirs, and the rules stay in the first message.
-        let own = profile(
-            json!({"kind":"claude-stdio","argv":["claude","--append-system-prompt","mine"]}),
-        );
-        cfg.harnesses.insert("claude".into(), own.clone());
-        assert_eq!(rules_channel(&cfg, Path::new("/repo"), "claude"), USER_CONTEXT);
-        assert!(launch_args(Some(&parts), &own, Path::new("/repo")).is_empty());
-    }
-
-    #[test]
-    fn codex_gets_the_rules_as_developer_instructions_unless_it_has_its_own() {
-        let home = tempfile::tempdir().unwrap();
-        let codex = profile(json!({"argv":["codex","app-server"],
-            "env":{"CODEX_HOME": home.path().to_string_lossy()}}));
-        let mut cfg = Config::default();
-        cfg.harnesses.insert("codex".into(), codex.clone());
-        assert_eq!(rules_channel(&cfg, home.path(), "codex"), DEVELOPER_INSTRUCTIONS);
-        let parts = rules_on(DEVELOPER_INSTRUCTIONS);
-        let mut blocks = Vec::new();
-        append_snapshot(Some(&parts), &mut blocks);
-        assert!(blocks.is_empty(), "{blocks:?}");
-        let args = launch_args(Some(&parts), &codex, home.path());
-        assert_eq!(args[0], "-c");
-        // Codex parses the value as TOML: it reads back as the rules, quotes and newlines intact.
-        let table: toml::Table = args[1].parse().unwrap();
-        let text = table["developer_instructions"].as_str().unwrap();
-        assert!(text.starts_with(crate::agent_tools::CONCURRENT_WORK_RULE), "{text}");
-        assert!(text.ends_with(crate::agent_guidance::CLAUDE_GUIDANCE), "{text}");
-        let mut argv = codex.argv.clone();
-        argv.extend(args);
-        assert!(crate::codex_app_server::is_profile_launch(&argv), "{argv:?}");
-        // The start carried them: nothing is owed to a message.
-        let mut blocks = Vec::new();
-        assert!(!append_owed_rules(Some(&parts), Some(argv.as_slice()), &mut blocks), "{blocks:?}");
-        // The person's own developer instructions are never replaced, nor read into cmux's
-        // value (a project's config may not be one Codex trusts): a new chat keeps the first
-        // message, and a start that finds theirs (its real `CODEX_HOME`) carries no rules and
-        // owes them to the next message.
-        std::fs::write(home.path().join("config.toml"), "developer_instructions = \"mine\"\n")
-            .unwrap();
-        assert_eq!(rules_channel(&cfg, home.path(), "codex"), USER_CONTEXT);
-        assert!(launch_args(Some(&parts), &codex, home.path()).is_empty());
-        assert!(append_owed_rules(Some(&parts), Some(codex.argv.as_slice()), &mut blocks));
-        assert_eq!(blocks.len(), 2, "{blocks:?}");
-        assert!(blocks[0]["text"].as_str().unwrap().starts_with("<cmux-default-context>"));
-        // A moved chat's start (no command line recorded): owed too.
-        let mut blocks = Vec::new();
-        assert!(append_owed_rules(Some(&parts), None, &mut blocks));
-        // Codex's compact `-ckey=value` form counts as their own too.
-        let mut compact = codex.clone();
-        std::fs::remove_file(home.path().join("config.toml")).unwrap();
-        compact.argv.push("-cdeveloper_instructions=\"mine\"".into());
-        cfg.harnesses.insert("codex".into(), compact.clone());
-        assert_eq!(rules_channel(&cfg, home.path(), "codex"), USER_CONTEXT);
-        assert!(launch_args(Some(&parts), &compact, home.path()).is_empty());
-        // Any other ACP agent: the first message.
-        cfg.harnesses.insert("fake".into(), profile(json!({"argv":["python3","agent.py"]})));
-        assert_eq!(rules_channel(&cfg, Path::new("/repo"), "fake"), USER_CONTEXT);
-        let parts = rules_on(USER_CONTEXT);
-        assert!(parts.iter().all(|p| p.label.ends_with("(first-turn context)")), "{parts:?}");
-        let mut blocks = vec![json!({"type":"text","text":"my words"})];
-        append_snapshot(Some(&parts), &mut blocks);
-        assert_eq!(blocks.len(), 3);
-        assert_eq!(blocks[0]["text"], "my words");
-        assert!(blocks[1]["text"].as_str().unwrap().starts_with("<cmux-default-context>"));
-        assert!(launch_args(Some(&parts), &codex, home.path()).is_empty());
-    }
-
-    #[test]
-    fn rules_too_long_for_one_launch_argument_stay_in_the_first_message() {
-        let mut cfg = Config::default();
-        cfg.harnesses
-            .insert("claude".into(), profile(json!({"kind":"claude-stdio","argv":["claude"]})));
-        cfg.context_overrides.user = Some("x".repeat(MAX_LAUNCH_RULES_BYTES + 1));
-        let parts = snapshot_for(&cfg, Path::new("/repo"), "claude", false);
-        assert!(parts.iter().all(|p| p.channel.as_deref() == Some(USER_CONTEXT)), "{parts:?}");
-        let mut blocks = vec![json!({"type":"text","text":"my words"})];
-        append_snapshot(Some(&parts), &mut blocks);
-        assert!(blocks.len() >= 2, "{blocks:?}");
-        assert!(launch_args(Some(&parts), &cfg.harnesses["claude"], Path::new("/repo")).is_empty());
-    }
-
-    #[test]
-    fn a_switched_off_rule_reaches_no_channel() {
-        let claude = profile(json!({"kind":"claude-stdio","argv":["claude"]}));
-        let mut cfg = Config::default();
-        cfg.context_overrides.user = Some(String::new());
-        let parts = snapshot_on(&cfg, Path::new("/repo"), APPEND_SYSTEM_PROMPT);
-        assert!(!parts[0].included);
-        assert!(launch_args(Some(&parts), &claude, Path::new("/repo")).is_empty());
-        let mut blocks = Vec::new();
-        append_snapshot(Some(&parts), &mut blocks);
-        assert!(blocks.is_empty());
-    }
-
-    #[test]
-    fn a_fork_keeps_the_rules_only_when_cut_after_the_turn_that_carried_them() {
-        let mut meta: SessionMeta = serde_json::from_value(json!({"schema":"acpmux.session.v1","id":"s","name":"s","harness":"claude","cwd":"/repo","status":"idle","createdAt":0,"updatedAt":0})).unwrap();
-        assert!(!fork_keeps_rules(meta.cmux_rules_in_transcript, meta.cmux_rules_seq, 100));
-        record_rules_in_transcript(&mut meta, 40);
-        // A later message does not move where they entered.
-        record_rules_in_transcript(&mut meta, 90);
-        assert_eq!(meta.cmux_rules_seq, Some(40));
-        assert!(fork_keeps_rules(meta.cmux_rules_in_transcript, meta.cmux_rules_seq, 100));
-        assert!(fork_keeps_rules(meta.cmux_rules_in_transcript, meta.cmux_rules_seq, 40));
-        // Cut through an earlier turn: its transcript has neither the rules nor their record.
-        assert!(!fork_keeps_rules(meta.cmux_rules_in_transcript, meta.cmux_rules_seq, 39));
-        // Recorded before the seq was kept: kept, as before.
-        meta.cmux_rules_seq = None;
-        assert!(fork_keeps_rules(meta.cmux_rules_in_transcript, meta.cmux_rules_seq, 0));
+impl SessionMeta {
+    /// Whether the agent session this chat runs has cmux's rules from its `session/new`
+    /// (`cmux_rules_session`).
+    pub fn rules_in_session(&self) -> bool {
+        self.cmux_rules_session.is_some() && self.cmux_rules_session == self.agent_session_id
     }
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "context_inventory_tests.rs"]
+mod tests;

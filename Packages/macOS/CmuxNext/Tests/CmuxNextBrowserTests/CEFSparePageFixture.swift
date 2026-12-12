@@ -104,6 +104,7 @@ extension CEFSparePageSuites.CEFSparePageTests {
 /// `Page.setWebLifecycleState` (`cmux_shim_devtools_call`) are logged as freezes and thaws;
 /// `cmux_shim_fork_api_version` is `forkAPI` (27 by default: layer hosting, no renderer paths);
 /// `cmux_shim_tab_set_webauthn_mode` is recorded and logged (`webauthn <b> <mode>`);
+/// `cmux_shim_tab_set_history_actor` is recorded and logged (`history <b> <is_agent>`);
 /// `cmux_shim_popup_window_attach` answers `popupAttachAnswer`;
 /// every other function does nothing and returns 0.
 nonisolated enum SpareSpy {
@@ -115,6 +116,8 @@ nonisolated enum SpareSpy {
     nonisolated(unsafe) static var createWindowCalls = 0
     /// Each `cmux_shim_tab_set_webauthn_mode` call: the browser and the mode (1: refuse).
     nonisolated(unsafe) static var webAuthnModes: [(browser: Int32, mode: Int32)] = []
+    /// Each `cmux_shim_tab_set_history_actor` call: the browser and 1 for an agent's.
+    nonisolated(unsafe) static var historyActors: [(browser: Int32, isAgent: Int32)] = []
     /// What `cmux_shim_popup_window_attach` answers (1: the fork attached the popup window).
     nonisolated(unsafe) static var popupAttachAnswer: Int32 = 1
     /// The URL each `cmux_shim_create_window` was given, in order.
@@ -123,6 +126,10 @@ nonisolated enum SpareSpy {
     nonisolated(unsafe) static var nextBrowser: Int32 = 30
     /// Every page-state call in order: `freeze <b>`, `thaw <b>` (either freeze path), `move <b>`, `activate <b>`, `load <b>`.
     nonisolated(unsafe) static var log: [String] = []
+    /// Each `cmux_shim_devtools_call`: the browser, method, parameters and the message id it answered (unique,
+    /// as Chromium's are, so one call's answer never ends another's wait).
+    nonisolated(unsafe) static var devToolsSent: [(browser: Int32, method: String, params: String, message: Int32)] = []
+    nonisolated(unsafe) static var nextDevToolsMessage: Int32 = 1
     /// What `cmux_shim_tab_set_frozen` answers (1: the renderer-path freeze took the page).
     nonisolated(unsafe) static var setFrozenAnswer: Int32 = 1
     nonisolated(unsafe) static var forkAPI: Int32 = 27
@@ -156,8 +163,11 @@ nonisolated enum SpareSpy {
         activated = []
         closed = []
         loads = []
+        devToolsSent = []
+        nextDevToolsMessage = 1
         log = []
         webAuthnModes = []
+        historyActors = []
         createWindowCalls = 0
         createdURLs = []
     }
@@ -209,14 +219,23 @@ nonisolated enum SpareSpy {
         }
         let devToolsCall: @convention(c) (Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32 = { browser, method, params in
             let text = params.map { String(cString: $0) } ?? ""
-            if method.map({ String(cString: $0) }) == "Page.setWebLifecycleState" {
+            let name = method.map { String(cString: $0) } ?? ""
+            if name == "Page.setWebLifecycleState" {
                 SpareSpy.log.append("\(text.contains("frozen") ? "freeze" : "thaw") \(browser) devtools")
             }
-            return 1
+            let message = SpareSpy.nextDevToolsMessage
+            SpareSpy.nextDevToolsMessage += 1
+            SpareSpy.devToolsSent.append((browser, name, text, message))
+            return message
         }
         let setWebAuthnMode: @convention(c) (Int32, Int32) -> Int32 = { browser, mode in
             SpareSpy.webAuthnModes.append((browser, mode))
             SpareSpy.log.append("webauthn \(browser) \(mode)")
+            return 1
+        }
+        let setHistoryActor: @convention(c) (Int32, Int32) -> Int32 = { browser, isAgent in
+            SpareSpy.historyActors.append((browser, isAgent))
+            SpareSpy.log.append("history \(browser) \(isAgent)")
             return 1
         }
         let popupAttach: @convention(c) (Int32, UnsafeMutableRawPointer?, Int32, Int32) -> Int32 = { _, _, _, _ in SpareSpy.popupAttachAnswer }
@@ -235,6 +254,7 @@ nonisolated enum SpareSpy {
             case "cmux_shim_devtools_call": unsafeBitCast(devToolsCall, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_fork_api_version": unsafeBitCast(forkAPIVersion, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_tab_set_webauthn_mode": unsafeBitCast(setWebAuthnMode, to: UnsafeMutableRawPointer.self)
+            case "cmux_shim_tab_set_history_actor": unsafeBitCast(setHistoryActor, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_popup_window_attach": unsafeBitCast(popupAttach, to: UnsafeMutableRawPointer.self)
             default: unsafeBitCast(nothing, to: UnsafeMutableRawPointer.self)
             }

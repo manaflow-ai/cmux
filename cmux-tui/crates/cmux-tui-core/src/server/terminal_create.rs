@@ -56,6 +56,9 @@ struct CreationSlot {
     seq: u64,
     /// A split: it may start beside earlier splits that joined their group.
     groupable: bool,
+    /// RAII permit transferred from the pool job once prelaunch finishes, so
+    /// `active_creations` / `active_layout_creations` always release on drop.
+    permit: Mutex<Option<CreationPermit>>,
     request: Mutex<Option<PendingSurfaceRequest>>,
     /// `None` until the slot's launch step finished; then the terminal id of
     /// its prelaunched host, if it has one.
@@ -81,6 +84,86 @@ impl Command {
                 | Self::NewScreen(_)
                 | Self::NewWorkspace { .. }
                 | Self::CreateTerminal { .. }
+        )
+    }
+
+    /// Off-dispatcher terminal creates that mutate layout structure (splits,
+    /// columns, screens) and therefore hold the per-connection split barrier
+    /// against later inline layout/structural commands.
+    pub(super) fn creates_layout_pane(&self) -> bool {
+        matches!(
+            self,
+            Self::Split(_) | Self::NewPane { .. } | Self::NewPaneRight(_) | Self::NewScreen(_)
+        )
+    }
+
+    /// Inline structural or layout mutations on the connection dispatcher that
+    /// must wait for any earlier in-flight layout creation on the same
+    /// connection to commit before executing.
+    pub(super) fn requires_split_barrier(&self) -> bool {
+        match self {
+            Self::SwapPane { .. }
+            | Self::ZoomPane { .. }
+            | Self::ClosePane { .. }
+            | Self::CloseSurface { .. }
+            | Self::CloseTabs { .. }
+            | Self::CloseScreen { .. }
+            | Self::CloseWorkspace { .. }
+            | Self::CloseTabGroup { .. }
+            | Self::SetSplitRatio { .. }
+            | Self::SetRatio { .. }
+            | Self::SetLayoutSizes { .. }
+            | Self::SetViewportPaneWidth { .. }
+            | Self::SetRowHeights(_)
+            | Self::SetColumnDock { .. }
+            | Self::SetDividerVisible { .. }
+            | Self::MoveTab { .. }
+            | Self::MoveTabToSplit(_)
+            | Self::MoveTabToColumn(_)
+            | Self::MoveTabToWorkspace { .. }
+            | Self::MoveTabToNewWorkspace { .. }
+            | Self::MoveTabGroup { .. }
+            | Self::MoveTabGroupToSplit { .. }
+            | Self::MoveTabGroupToColumn { .. }
+            | Self::MoveTabGroupToNewWorkspace { .. }
+            | Self::MoveColumn(_)
+            | Self::FloatPane(_)
+            | Self::QuickTerminal(_)
+            | Self::UndoLayout { .. }
+            | Self::ApplyLayout { .. }
+            | Self::FocusPane { .. }
+            | Self::FocusDirection { .. }
+            | Self::NewRow(_) => true,
+            Self::NewConversationTab(params) => params.is_split(),
+            Self::NewFrontendBrowserTab(params) => params.is_split(),
+            _ => false,
+        }
+    }
+
+    pub(super) fn is_clear_history(&self) -> bool {
+        matches!(self, Self::ClearHistory { .. })
+    }
+
+    pub(super) fn can_overtake_clear_barrier(&self) -> bool {
+        matches!(
+            self,
+            Self::ClearHistory { .. }
+                | Self::Send(_)
+                | Self::SendKey { .. }
+                | Self::BrowserFramePresented { .. }
+                | Self::BrowserMouse { .. }
+                | Self::BrowserMouseGuarded { .. }
+                | Self::BrowserWheel { .. }
+                | Self::BrowserWheelGuarded { .. }
+                | Self::BrowserKey { .. }
+                | Self::BrowserKeyPress { .. }
+                | Self::BrowserInsertText { .. }
+                | Self::BrowserNavigate { .. }
+                | Self::BrowserBack { .. }
+                | Self::BrowserForward { .. }
+                | Self::BrowserReload { .. }
+                | Self::BrowserActivate { .. }
+                | Self::ScrollSurface { .. }
         )
     }
 }
@@ -196,7 +279,21 @@ impl ConnectionSurfaceScheduler {
         // On the dispatcher thread of the connection, which runs its requests
         // in the order of their arrival: a page's request takes its slot there too.
         let hole = pending.request.cmd.admit_tab_place(mux, client);
-        let prelaunch = PrelaunchRequest::of(&pending.request.cmd, frontend_shell(mux, client));
+        let frontend_shell = frontend_shell(mux, client);
+        // A plain-shell new tab that may start lazily launches no host ahead
+        // (mux/terminal_respawn/lazy.rs): the create decides.
+        let lazy_tab = match &pending.request.cmd {
+            Command::NewTab(params) => {
+                params.may_start_lazily(frontend_shell)
+                    && !crate::mux::terminal_respawn::lazy::actor_shows_what_it_creates(
+                        &origin_gate::connection_actor(mux, client),
+                    )
+                    && mux.lazy_tab_skips_prelaunch(params.pane)
+            }
+            _ => false,
+        };
+        let prelaunch =
+            PrelaunchRequest::of(&pending.request.cmd, frontend_shell).filter(|_| !lazy_tab);
         let label = match (&pending.request.cmd, prelaunch.is_some()) {
             (Command::NewTab { .. }, true) => "new-tab",
             (_, true) => "pane-create",
@@ -208,12 +305,14 @@ impl ConnectionSurfaceScheduler {
                 .map(|generation| (terminal_id, generation))
         });
         let groupable = matches!(pending.request.cmd, Command::Split(_) | Command::NewPane { .. });
+        let tracks_layout_barrier = pending.request.cmd.creates_layout_pane();
         let mut queue = self.creations.state.lock().recover_poison();
         let seq = queue.next_seq;
         queue.next_seq += 1;
         let slot = Arc::new(CreationSlot {
             seq,
             groupable,
+            permit: Mutex::new(None),
             request: Mutex::new(Some(pending)),
             launched: Mutex::new(None),
             trace: Mutex::new(None),
@@ -222,21 +321,32 @@ impl ConnectionSurfaceScheduler {
         });
         queue.slots.push_back(slot.clone());
         drop(queue);
-        self.begin_creation();
+        let mut permit = Some(CreationPermit::acquire(self, tracks_layout_barrier));
         let scheduler = self.clone();
         let job_mux = mux.clone();
         let job_writer = writer.clone();
         let job: Box<dyn FnOnce() + Send> = Box::new(move || {
             crate::debug_spans::install(trace);
             crate::debug_spans::mark("job.start");
-            let unlaunched = Unlaunched { mux: &job_mux, hole: slot.hole };
+            let mut unlaunched = Unlaunched {
+                mux: &job_mux,
+                scheduler: &scheduler,
+                client,
+                writer: &job_writer,
+                permit: &mut permit,
+                seq,
+                hole: slot.hole,
+                completed: false,
+            };
             let launched = prelaunch.and_then(|prelaunch| prelaunch.launch(&job_mux));
             crate::debug_spans::mark("prelaunch.done");
             let trace = crate::debug_spans::take();
             *slot.trace.lock().recover_poison() = trace;
             job_mux.run_creation_launch_hook(seq, false);
-            *slot.launched.lock().recover_poison() = Some(launched);
+            unlaunched.launched_cleanly();
             drop(unlaunched);
+            *slot.permit.lock().recover_poison() = permit.take();
+            *slot.launched.lock().recover_poison() = Some(launched);
             scheduler.commit_ready_creations(&job_mux, client, &job_writer);
             job_mux.run_creation_launch_hook(seq, true);
         });
@@ -442,13 +552,20 @@ impl ConnectionSurfaceScheduler {
         keep_open
     }
 
-    fn begin_creation(&self) {
-        self.state.lock().recover_poison().active_creations += 1;
+    fn begin_creation(&self, tracks_layout_barrier: bool) {
+        let mut state = self.state.lock().recover_poison();
+        state.active_creations += 1;
+        if tracks_layout_barrier {
+            state.active_layout_creations += 1;
+        }
     }
 
-    fn finish_creation(&self) {
+    fn finish_creation(&self, tracks_layout_barrier: bool) {
         let mut state = self.state.lock().recover_poison();
-        state.active_creations -= 1;
+        state.active_creations = state.active_creations.saturating_sub(1);
+        if tracks_layout_barrier {
+            state.active_layout_creations = state.active_layout_creations.saturating_sub(1);
+        }
         self.changed.notify_all();
     }
 }
@@ -482,17 +599,71 @@ impl Drop for CreateCleanup<'_> {
     }
 }
 
+/// RAII permit guaranteeing `active_creations` and `active_layout_creations`
+/// always decrement and wake barrier waiters even if prelaunch panics or the
+/// terminal work pool drops an unstarted job.
+struct CreationPermit {
+    scheduler: Arc<ConnectionSurfaceScheduler>,
+    tracks_layout_barrier: bool,
+}
+
+impl CreationPermit {
+    fn acquire(scheduler: &Arc<ConnectionSurfaceScheduler>, tracks_layout_barrier: bool) -> Self {
+        scheduler.begin_creation(tracks_layout_barrier);
+        Self { scheduler: scheduler.clone(), tracks_layout_barrier }
+    }
+}
+
+impl Drop for CreationPermit {
+    fn drop(&mut self) {
+        self.scheduler.finish_creation(self.tracks_layout_barrier);
+    }
+}
+
 /// A launch step that panics has no commit, so no [`CreateCleanup`]: the
-/// slot of its `new-tab` (`tab-create-place-v1`) leaves here.
+/// slot of its `new-tab` (`tab-create-place-v1`), its permit, and its queued
+/// slot leave here, and any newly unblocked head slots behind it drain so
+/// later creations never strand their `CreationPermit` on the layout barrier.
 struct Unlaunched<'a> {
-    mux: &'a Mux,
+    mux: &'a Arc<Mux>,
+    scheduler: &'a Arc<ConnectionSurfaceScheduler>,
+    client: u64,
+    writer: &'a MessageWriter,
+    permit: &'a mut Option<CreationPermit>,
+    seq: u64,
     hole: Option<u64>,
+    completed: bool,
+}
+
+impl Unlaunched<'_> {
+    fn launched_cleanly(&mut self) {
+        self.completed = true;
+    }
 }
 
 impl Drop for Unlaunched<'_> {
     fn drop(&mut self) {
-        if std::thread::panicking() {
+        if !self.completed && std::thread::panicking() {
             self.mux.end_tab_creation(self.hole, None);
+            drop(self.permit.take());
+            let mut queue = self.scheduler.creations.state.lock().recover_poison();
+            queue.slots.retain(|slot| slot.seq != self.seq);
+            if self.seq == queue.next_reply {
+                queue.next_reply += 1;
+                loop {
+                    let next = queue.next_reply;
+                    if !queue.ended_early.remove(&next) {
+                        break;
+                    }
+                    queue.next_reply += 1;
+                }
+                self.scheduler.creations.replied.notify_all();
+            } else {
+                queue.ended_early.insert(self.seq);
+            }
+            drop(queue);
+            let _ =
+                self.scheduler.commit_ready_creations_catching(self.mux, self.client, self.writer);
         }
     }
 }
@@ -507,7 +678,7 @@ struct SlotEnd<'a> {
 impl Drop for SlotEnd<'_> {
     fn drop(&mut self) {
         self.scheduler.finish_slot(self.slot, self.joined.load(Ordering::Acquire));
-        self.scheduler.finish_creation();
+        let _ = self.slot.permit.lock().recover_poison().take();
     }
 }
 
@@ -611,19 +782,5 @@ impl MessageSink for OrderedReplySink {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The prelaunched host runs the program the create commits, so it
-    /// resolves `terminal-frontend-shell-integration-v1` the same way.
-    #[test]
-    fn prelaunch_follows_the_frontend_shell_flag() {
-        let command: Command = serde_json::from_value(json!({
-            "cmd": "new-tab", "env": {"SHELL": "/opt/frontend/bin/zsh"},
-        }))
-        .unwrap();
-        let frontend = PrelaunchRequest::of(&command, true).unwrap();
-        assert_eq!(frontend.argv, Some(vec!["/opt/frontend/bin/zsh".to_string()]));
-        assert_eq!(PrelaunchRequest::of(&command, false).unwrap().argv, None);
-    }
-}
+#[path = "terminal_create_tests.rs"]
+mod tests;

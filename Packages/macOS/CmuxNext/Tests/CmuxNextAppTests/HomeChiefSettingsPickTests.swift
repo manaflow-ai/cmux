@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextDaemon
 import CmuxNextHomeModel
+import CmuxNextSettings
 @testable import CmuxNextHomeEngine
 import Testing
 
@@ -36,16 +37,37 @@ import Testing
     }
 
     /// The Harness popup reads this Mac's acpmux harnesses at each refresh (a harness added to
-    /// acpmux shows the next time the card opens) for a Chief whose brain runs here.
-    @Test func theHarnessPopupOffersEveryAcpmuxHarness() async throws {
+    /// acpmux shows the next time the card opens) for a Chief whose brain runs here, as Settings >
+    /// Chief's Backend menu lists them: every harness the model picker lists that a Chief can run
+    /// on, with no Settings > Models connection needed (#79893), then Connect other models….
+    @Test func theHarnessPopupIsSettingsBackendMenu() async throws {
         let (_, continuation) = AsyncStream.makeStream(of: [String: String?].self)
         let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: RecordingChief(writes: continuation))
-        view.listHarnesses = { ["claude", "opencode", "gemini"] }
+        let listed: CmuxNextSettings.JSONValue = ["defaultHarness": "claude", "harnesses": [
+            "claude": ["family": "claude"], "codex-acp": ["family": "codex"], "gemini": ["family": "gemini"], "opencode": ["family": "opencode"],
+        ]]
+        view.listHarnesses = { listed }
         await view.refresh().value
-        let offered = view.harness.itemArray.compactMap { $0.representedObject as? String }
-        #expect(offered.contains("opencode"), "offered: \(offered)")
-        #expect(offered.contains("gemini"), "offered: \(offered)")
-        #expect(offered.filter { $0 == "claude" }.count == 1)
+        var offered = view.harness.itemArray.compactMap { $0.representedObject as? String }
+        #expect(offered == ["claude", "gemini", "opencode", HomeChiefSettingsView.connectModels], "offered: \(offered)")
+        #expect(view.harness.itemArray.dropLast().last?.isSeparatorItem == true)
+        #expect(view.harness.itemArray.first?.title == "Claude Code")
+        // A harness the person added to acpmux shows at the next refresh, signed in to Models or not.
+        let added: CmuxNextSettings.JSONValue = ["defaultHarness": "claude", "harnesses": [
+            "claude": ["family": "claude"], "claude-sr2": ["family": "claude", "source": "user-file"], "unii": ["family": "unii"],
+        ]]
+        view.listHarnesses = { added }
+        await view.refresh().value
+        offered = view.harness.itemArray.compactMap { $0.representedObject as? String }
+        #expect(offered == ["claude", "claude-sr2", "unii", HomeChiefSettingsView.connectModels], "offered: \(offered)")
+        #expect(view.harness.selectedItem?.representedObject as? String == "claude")
+        // Connect other models… opens Settings > Models and keeps the harness shown.
+        var connected = false
+        view.onConnectModels = { connected = true }
+        view.harness.selectItem(at: view.harness.numberOfItems - 1)
+        view.picked(view.harness)
+        #expect(connected)
+        #expect(view.harness.selectedItem?.representedObject as? String == "claude")
     }
 
     /// Picking by name the harness Default already runs keeps the model and effort chosen for it.

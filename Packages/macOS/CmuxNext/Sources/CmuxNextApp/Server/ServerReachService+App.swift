@@ -53,22 +53,27 @@ extension ServerMenuBarController {
             return CloudPairingSource.app(feed: services.feed, auth: services.cloud.auth, cli: services.bundledCLI,
                                    chiefPlaced: { [weak services] in services?.home.refreshChiefTab() })
         }, makeAddServer: { [person = PersonInputCheck(sources: services.personInput.sources)] in AddServerDialog(model: $0, isPersonEvent: person.isPerson) },
-        makeInvite: { [weak services] in services.map(PairInviteDialog.app) },
+        makeInvite: { [weak services] in
+            guard let services else { return nil }
+            let d = PairInviteDialog(model: PairInviteModel.app(services: services))
+            d.isPersonEvent = { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) }
+            return d
+        },
         qr: { [qrCode = PairingQRCode()] in qrCode.pngDataURL(for: $0) })
     }
 }
 
-extension PairInviteDialog {
-    /// The App's Pair Another Machine card: the invite minted and watched as the signed-in user; its arrived machine
-    /// previewed and approved by Add Server's own cloud source.
+extension PairInviteModel {
+    /// The App's Pair Another Machine model: the invite minted and watched as the signed-in user;
+    /// its arrived machine previewed and approved by Add Server's own cloud source.
     @MainActor
-    static func app(services: AppServices) -> PairInviteDialog {
+    static func app(services: AppServices) -> PairInviteModel {
         let pairing = CloudPairingSource.app(feed: services.feed, auth: services.cloud.auth, cli: services.bundledCLI, inner: NoLocalServerSource(),
                                              chiefPlaced: { [weak services] in services?.home.refreshChiefTab() })
         let approver = ServerModel(source: pairing)
         approver.start()
         let qrCode = PairingQRCode()
-        let dialog = PairInviteDialog(model: PairInviteModel(
+        return PairInviteModel(
             service: .cloud(
                 team: { try await pairing.workerTeam()?.id },
                 call: { try CloudPairingSource.okValue(try await pairing.call($0, $1)) },
@@ -76,12 +81,10 @@ extension PairInviteDialog {
                     failed: { RefusalStrings.format("refusal.server.inviteFailed", "Could not make a pairing code: %@", $0) },
                     unreachable: RefusalStrings.text("refusal.server.pairUnreachable", "Could not reach cmux. Check the connection and try again."),
                     notMade: RefusalStrings.text("refusal.server.inviteNotMade", "cmux could not make a pairing code. Try again.")),
-                apiBaseURL: services.feed.apiBaseURL),
+                apiBaseURL: services.feed.apiBaseURL, buildSpace: services.cloud.configuration.buildSpace, lines: CloudCLICall(cli: services.bundledCLI).lines(timeout: PairInviteService.watchLimit)),
             approver: approver,
             // A single-use code: marked concealed and transient (nspasteboard.org) so clipboard managers do not keep it.
             copy: { SystemPasswordPasteboard().write($0, markers: [ConcealedPasteboard.concealedType, ConcealedPasteboard.transientType]) },
-            qr: { qrCode.pngData(for: $0) }))
-        dialog.isPersonEvent = { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) }
-        return dialog
+            qr: { qrCode.pngData(for: $0) })
     }
 }

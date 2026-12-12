@@ -25,16 +25,13 @@ enum FirstPartyPageSchemes {
         case outsideBundle(String)
     }
 
-    /// The agent pane's bundled page folder (`agent-pane`).
-    @MainActor static var agentPaneRoot: URL? { AgentPaneView.bundledPage?.deletingLastPathComponent() }
-
     /// The bundled root of each first-party page that ships one.
     ///
     /// - Parameter registered: The root another module registered for a page id (the viewer pages'
     ///   shared `webviews-app` folder in the app's resources, `PageID.bundledRoot(for:)`).
     @MainActor static func bundledRoots(registered: (String) -> URL? = PageID.bundledRoot(for:)) -> [String: URL] {
         var roots: [String: URL] = [:]
-        roots[PageDescriptor.agent.id] = agentPaneRoot
+        roots[PageDescriptor.agent.id] = AgentPaneView.bundledPage?.deletingLastPathComponent()
         for page in descriptors where page != .agent { roots[page.id] = page.pagesBundleRoot ?? registered(page.id) }
         return roots.filter { id, _ in descriptors.contains { $0.id == id } }
     }
@@ -56,6 +53,7 @@ enum FirstPartyPageSchemes {
     /// and the app's other `cmux.` pages, so each can show in Chromium (`PageEnginePolicy` still
     /// keeps a page that cannot on WebKit, with its reason).
     static let descriptors: [PageDescriptor] = [
+        .addDevice,
         .agent,
         .agentActivity,
         .apps,
@@ -65,24 +63,19 @@ enum FirstPartyPageSchemes {
         .chiefInspector,
         .chiefUsage,
         .cloud,
-        .cloudProgress,
-        .coderouter,
+        .cloudPricing,
         .debugSettings,
         .diff,
         .editor,
         .feed,
         .files,
-        .github,
+        .github, .glassParity,
         .groupEditor,
         .history,
         .homeChannels,
-        .homeMessages,
         .iconPicker,
-        .importHistory,
         .keybindings,
-        .machines,
         .markdown,
-        .mobilePairing,
         .onboarding,
         .passwords,
         .serverCards,
@@ -91,6 +84,7 @@ enum FirstPartyPageSchemes {
         .stats,
         .taskManager,
         .tasks,
+        .terminalHistory,
     ]
 
     /// The accepted entries of `roots`, each with its page's own CSP.
@@ -98,7 +92,7 @@ enum FirstPartyPageSchemes {
         var out: [String: CEFPageSchemes.Entry] = [:]
         for (id, root) in accepted(roots: roots, bundleResources: bundleResources) {
             guard let page = descriptors.first(where: { $0.id == id }) else { continue }
-            out[id] = CEFPageSchemes.Entry(root: root, csp: page.csp.header, dynamicPrefixes: page.dynamicPrefixes.union(["__shared"]).sorted(),
+            out[id] = CEFPageSchemes.Entry(root: root, csp: page.csp.header, dynamicPrefixes: page.dynamicPrefixes.union(PageArtifactFrame.extraDynamicPrefixes(for: id)).sorted(),
                                            entry: page.entry)
         }
         return out

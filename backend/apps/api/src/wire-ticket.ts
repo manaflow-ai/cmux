@@ -1,7 +1,8 @@
+import { envForObject } from "./build-space.ts"
 import type { Principal } from "@cmux/ownership"
 import { DurableObject } from "cloudflare:workers"
 import { authenticate } from "./auth.ts"
-import type { Env } from "./env.ts"
+import type { Env, RawEnv } from "./env.ts"
 import { isMachineInstallKind } from "./machine-installs.ts"
 
 /**
@@ -51,6 +52,10 @@ interface TicketRecord {
  * one ticket opens at most one socket. The alarm deletes tickets that were never spent.
  */
 export class WireTicketDO extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, raw: RawEnv) {
+    super(ctx, envForObject(ctx, raw))
+  }
+
   async put(key: string, record: TicketRecord): Promise<void> {
     await this.ctx.storage.put(key, record)
     const alarm = await this.ctx.storage.getAlarm()
@@ -135,6 +140,21 @@ export const handleWireTicket = async (request: Request, env: Env): Promise<Resp
   const { stub, key } = await shardOf(env, ticket)
   await stub.put(key, { principal, expires_at, scope })
   return Response.json({ ticket, expires_at, scope }, { headers: { "cache-control": "no-store" } })
+}
+
+/**
+ * A fresh ticket for the principal and scope of one the front Worker spent (front.ts): it forwards an `unchecked`
+ * socket to the API, which must spend a ticket of its own. Undefined for a spent-nothing or expired principal.
+ */
+export const reissueTicket = async (env: Env, spent: SpentTicket): Promise<string | undefined> => {
+  if (!spent.principal) return undefined
+  const now = Date.now()
+  const expires_at = Math.min(now + WIRE_TICKET_TTL_MS, spent.principal.expires_at ?? Number.POSITIVE_INFINITY)
+  if (expires_at <= now) return undefined
+  const ticket = b64u(crypto.getRandomValues(new Uint8Array(32)))
+  const { stub, key } = await shardOf(env, ticket)
+  await stub.put(key, { principal: spent.principal, expires_at, scope: spent.scope ?? "user" })
+  return ticket
 }
 
 export type WireCredential = { readonly ok: true; readonly principal: Principal | undefined; readonly protocols: ReadonlyArray<string> } | { readonly ok: false; readonly response: Response }

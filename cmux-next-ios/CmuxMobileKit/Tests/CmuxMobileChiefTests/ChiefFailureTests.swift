@@ -45,6 +45,9 @@ let gatewayOutage = "(turn failed on claude: API Error: 503 no non-exhausted cla
             ("Repeated 529 Overloaded errors. The API is at capacity — this is usually temporary. Try again in a moment.", .modelBusy),
             ("API Error: 429 rate limit exceeded", .modelBusy),
             ("API Error: 401 {\"type\":\"authentication_error\"}", .modelSignIn),
+            ("Failed to authenticate: OAuth session expired and could not be refreshed", .modelSignIn),
+            ("HTTP 502: Failed to authenticate: OAuth session expired and could not be refreshed", .modelUnreachable),
+            ("API Error: 504 Gateway Timeout: authentication_error", .modelUnreachable),
             ("the harness exited with status 2", .other),
             // A port is not a status code.
             ("harness crashed at 10.0.0.4:14290", .other),
@@ -311,5 +314,31 @@ final class ScriptedChiefMac: @unchecked Sendable {
         }
         // Once tried again, the bar no longer offers it.
         if case .failure? = session.barItem { Issue.record("Try Again offered twice") }
+    }
+
+    /// A reader far up a long history holds a window away from the newest messages: the failed
+    /// turn is not in it. The bar still offered Try Again (it follows the newest message in
+    /// memory), and the tap looked the turn up in the window and sent nothing.
+    @Test func tryAgainWorksWithTheWindowAwayFromTheNewestMessages() async throws {
+        let mac = ScriptedChiefMac([(true, ScriptedChiefMac.report)])
+        let session = try await session(mac, preferences: ChiefPreferences(defaults: defaults()), macID: "mac-1")
+        try await waitUntil("Chief to connect") { session.isConnected }
+        session.store.send(text: "summarize the open PRs")
+        try await waitUntil("Chief's reply") { session.store.messages.contains(where: { $0.text == "On it." }) }
+        mac.daemon.queueChiefMessage(gatewayOutage)
+        _ = try await (session.backend as! ChiefDaemonBackend).history(beforeSeq: nil, limit: 50)
+        try await waitUntil("the failed turn to reach the session") { session.lastTurnFailure != nil }
+        try await waitUntil("my message acknowledged") { session.store.messages.first?.seq != nil }
+        // The window keeps its oldest message alone: the reply and the failed turn are below it.
+        #expect(session.store.trimNewer(keepingOldest: 1))
+        #expect(!session.store.isAtNewest)
+        guard case .failure? = session.barItem else {
+            Issue.record("expected Try Again on the bar")
+            return
+        }
+        session.retryFailedTurn()
+        try await waitUntil("Try Again to resend") { mac.daemon.ops.filter({ $0["kind"] as? String == "message.send" }).count >= 2 }
+        let parts = try #require(mac.daemon.ops.last(where: { $0["kind"] as? String == "message.send" })?["parts"] as? [[String: Any]])
+        #expect(parts.first(where: { $0["type"] as? String == "text" })?["text"] as? String == "summarize the open PRs")
     }
 }

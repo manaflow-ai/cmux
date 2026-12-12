@@ -52,6 +52,7 @@ final class DiffPageService: InternalPageProvider {
         var creating = false
         var surface: SurfaceID?
         var completions: [Completion] = []
+        var route: DiffTabRoute? // a chat patch's (its saved copy's id), or the one it came back on (#76283)
     }
 
     private struct Completion {
@@ -64,6 +65,7 @@ final class DiffPageService: InternalPageProvider {
     /// Made on the first tab (tests pass their own).
     private lazy var runtime = DiffPageRuntime(git: services.agentGit.local)
     private lazy var recentsStore = DiffRecents(url: DiffRecents.standardURL(launch: services.environment.launch))
+    private(set) lazy var patchStore = DiffChatPatchStore(folder: DiffChatPatchStore.standardURL(recents: recentsStore.url)) // chat patches kept (#76283)
     /// Prefs (`diff.*` settings) and viewed marks (next to the recents), shared by every tab.
     private lazy var stores = DiffPageStores(prefs: SettingsDiffPrefs { [weak services] in services?.settings },
                                              viewed: DiffViewedFiles(url: DiffViewedFiles.standardURL(recents: recentsStore.url)))
@@ -118,7 +120,7 @@ final class DiffPageService: InternalPageProvider {
     var icon: IconName? { .diffFile }
     var recents: DiffRecents { recentsStore }
 
-    func title(for key: String) -> String { tabs[key]?.repository?.name ?? tabs[key]?.source.chatPatch?.title ?? title }
+    func title(for key: String) -> String { tabs[key]?.repository?.name ?? tabs[key]?.source.chatPatch?.title ?? tabs[key]?.route?.title ?? title }
 
     /// Opens a diff tab for the repository `folder` is in, comparing `source`
     /// first, after `pane`'s selected tab, or selects the tab of `pane`'s
@@ -126,13 +128,13 @@ final class DiffPageService: InternalPageProvider {
     /// it. Throws ``DiffOpenFailure/notRepository`` and opens nothing when the
     /// folder is in no repository.
     /// A chat's open names its `turn` (D1, D2): the tab offers it as Last turn, and with `source`
-    /// `.turn` (an edited-files card) opens on it, at its file.
+    /// `.turn` (an edited-files card) opens on it, at its file. The chat is read before any await (a switch can't take the Send).
     @discardableResult
     func open(folder: URL, source: DiffOpenSource = .default, turn: DiffTurn? = nil, in pane: PaneController,
               focus: Bool, on machine: DaemonService? = nil,
               created: (@MainActor (SurfaceID) -> Void)? = nil,
               failed: (@MainActor ((any Error)?) -> Void)? = nil) async throws(DiffOpenFailure) -> String {
-        let paneLink = machine.flatMap { $0.isLocal ? nil : services.agentGit.link(for: $0) }
+        let paneLink = machine.flatMap { $0.isLocal ? nil : services.agentGit.link(for: $0) }, session = pane.selectedTab?.agentSession?.session
         if let machine, let link = paneLink, readsOnPaneMachine(link, selected: pane.selectedTab) {
             // A Cloud workspace's folder (#25581): that machine's session host reads it.
             let repository: DiffRepository?
@@ -144,12 +146,12 @@ final class DiffPageService: InternalPageProvider {
             }
             guard let repository else { throw .notRepository }
             return open(repository: repository, source: source, turn: turn, gitLink: link, runtime: runtime(for: link),
-                        in: pane, focus: focus, on: machine, chat: DiffTabChat.of(session: pane.selectedTab?.agentSession?.session, on: link, replies: replies, environment: QuitAgents.environment(services)), created: created, failed: failed)
+                        in: pane, focus: focus, on: machine, chat: DiffTabChat.of(session: session, on: link, replies: replies, environment: QuitAgents.environment(services)), created: created, failed: failed)
         }
         guard let link = gitLink(for: pane.selectedTab) else { throw .notRepository }
         let tabRuntime = runtime(for: link)
         guard let repository = await tabRuntime.repository(at: folder) else { throw .notRepository }
-        let chat = DiffTabChat.of(session: pane.selectedTab?.agentSession?.session, on: link, replies: replies, environment: QuitAgents.environment(services))
+        let chat = DiffTabChat.of(session: session, on: link, replies: replies, environment: QuitAgents.environment(services))
         return open(repository: repository, source: source, turn: turn, gitLink: link, runtime: tabRuntime,
                     in: pane, focus: focus, chat: chat, created: created, failed: failed)
     }
@@ -209,9 +211,9 @@ final class DiffPageService: InternalPageProvider {
     func open(chatPatch patch: DiffChatPatch, in pane: PaneController, focus: Bool, created: (@MainActor (SurfaceID) -> Void)? = nil,
               failed: (@MainActor ((any Error)?) -> Void)? = nil) -> String {
         let before = Set(tabs.keys)
-        let key = show(in: pane, focus: focus, Tab(repository: nil, source: .chat(patch)), created: created, failed: failed) {
-            $0.source.chatPatch != nil
-        }
+        let key = show(in: pane, focus: focus, Tab(repository: nil, source: .chat(patch), route: .chatPatch(title: patch.title, saved: UUID().uuidString.lowercased())),
+                       created: created, failed: failed) { $0.source.chatPatch != nil || $0.route?.isChatPatch == true }
+        if !before.contains(key) || tabs[key]?.source.chatPatch != patch, let id = tabs[key]?.route?.savedPatch { patchStore.enqueue(patch, as: id) } // its route's copy
         guard before.contains(key), tabs[key]?.source.chatPatch != patch else { return key }
         tabs[key]?.source = .chat(patch)
         tabs[key]?.provider?.show(patch, from: tabs[key]?.runtime ?? runtime) { [weak page = tabs[key]?.page] in page?.reload() }
@@ -305,18 +307,19 @@ final class DiffPageService: InternalPageProvider {
         Task { await recents.record(repository, source: source) }
     }
 
-    /// The repository root the tab opened on (page-tab-route-v1).
+    /// What tab `key` shows (page-tab-route-v1, ``DiffTabRoute/of(root:remote:chatPatch:saved:restored:)``, #76283).
     func route(for key: String) -> String? {
-        tabs[key]?.gitLink?.isLocal == false || tabs[key]?.source.chatPatch != nil ? nil : tabs[key]?.repository?.root
+        tabs[key].flatMap { DiffTabRoute.of(root: $0.machine == nil ? $0.repository?.root : nil, remote: $0.gitLink.flatMap { $0.isLocal ? nil : $0.machineID }, chatPatch: $0.source.chatPatch, saved: $0.route?.savedPatch, restored: $0.route)?.encoded }
     }
 
-    /// A store tab came back on repository root `route` (Reopen Closed,
-    /// relaunch): it shows that root against its default base.
+    /// A store tab came back on `route` (Reopen Closed, relaunch): it shows what that names, read again with its view.
     func restore(_ route: String, for key: String) {
-        guard tabs[key] == nil, route.hasPrefix("/") else { return }
-        tabs[key] = Tab(repository: DiffRepository(root: route, branch: nil, base: nil), source: .default,
-                         gitLink: services.agentGit.local, runtime: runtime)
+        guard tabs[key] == nil else { return }
+        let restored = DiffTabRoute(route), link = restored?.machineID.flatMap { services.machines.daemon(machine: $0) }.flatMap { $0.isLocal ? nil : services.agentGit.link(for: $0) }
+        tabs[key] = Tab(repository: restored?.repository(reachable: link != nil), source: .default, gitLink: link ?? services.agentGit.local,
+                        runtime: runtime(for: link ?? services.agentGit.local), route: restored)
     }
+    func title(forRoute route: String) -> String? { DiffTabRoute(route)?.title }
 
     /// The diff page of `key`, nil for any other tab or before its view exists.
     func pageView(_ key: String) -> PageWebView? { tabs[key]?.page }
@@ -409,25 +412,32 @@ final class DiffPageService: InternalPageProvider {
     // MARK: InternalPageProvider
 
     func makeView(for key: String, in window: WindowController?) -> NSView {
-        // A store tab restored without its repository (the daemon keeps only
-        // its page) shows the empty state: recents and a folder chooser.
+        // A store tab back without what it showed (#76283) shows the empty state saying why: recents, a folder chooser.
         var tab = tabs[key] ?? Tab(repository: nil, source: .default)
         let host = DiffTabHost(service: self, key: key)
         let tabRuntime = tab.runtime ?? runtime
         // A chat patch tab (``open(chatPatch:in:focus:created:failed:)``) needs no sidecar and no git.
-        let chat = tab.source.chatPatch, ready = chat.map { tabRuntime.prepare(chatPatch: $0) }
-            ?? tab.repository.map { tabRuntime.prepare(repository: $0, source: tab.source, turn: tab.turn) }
-        let tabGit: (any DiffGitRunning)? = chat != nil ? nil : tab.gitLink.map { DiffAgentGit(link: $0) } ?? diffGit
-        let provider = DiffPageProvider(ready: ready, sidecar: chat != nil ? nil : tabRuntime.sidecar, languages: tabRuntime.languages, host: host,
-                                        stores: stores, git: tabGit, machine: tab.machine.map { machineName($0) }, chatPatch: chat != nil)
+        let (ready, lost) = tabRuntime.prepare(tab: tab.repository, source: tab.source, turn: tab.turn, restored: tab.route, patches: patchStore) { self.services.machines.machineName($0) ?? $0 }
+        let chat = tab.route?.isChatPatch == true && lost == nil // a lost one takes a dropped folder like any empty tab
+        let tabGit: (any DiffGitRunning)? = chat ? nil : tab.gitLink.map { DiffAgentGit(link: $0) } ?? diffGit
+        let provider = DiffPageProvider(ready: ready, sidecar: chat ? nil : tabRuntime.sidecar, languages: tabRuntime.languages, host: host,
+                                        stores: stores, git: tabGit, machine: tab.machine.map { machineName($0) }, chatPatch: chat, lost: lost)
         let native = AppPageNativeProvider(services: services, page: .diff)
+        // The page keeps its annotations of selected code until its send dock sends them (ViewerSendPageProvider).
+        let send = services.agentTabs.paneShared.viewerAnnotations.map {
+            ViewerSendPageProvider(services: services, relay: $0, namespace: "cmux.diff", key: key,
+                                   scope: { [weak self] in self?.tabs[key]?.repository.map { .diff(root: $0.root) } },
+                                   owner: { [weak self] in self?.tabs[key]?.chat.map { .session($0.session) } })
+        }
         let routes = [PageRoute(prefix: "cmux.diff.", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)]
+            + (send.map { [PageRoute(prefix: "cmux.diff.send", provider: $0)] } ?? [])
         guard let page = PageWebView(descriptor: .diff, routes: routes, options: Self.engineOptions, surface: .diff,
                                      dynamicResources: DiffPatchSource { [weak provider] in provider?.ready }) else {
             ready?.cancel()
             return NSView()
         }
         native.anchor = { [weak page] in page }
+        send?.window = { [weak page] in page?.window }
         provider.confirmRevert = { [weak page] prompt in await DiffPageService.confirmRevert(prompt, over: page) }
         page.fileDrop = provider.folderDrop(page: page)
         provider.timeline = timeline
@@ -495,16 +505,9 @@ final class DiffTabHost: DiffTabHosting {
     }
 
     func recents() async -> JSONValue { await service?.recents.page() ?? ["items": .array([])] }
-
     func chooseFolder(start: URL?) async -> URL? { await service?.chooseFolder(start: start, for: key) }
-
-    func opened(_ repository: DiffRepository, source: DiffOpenSource) {
-        service?.opened(repository, source: source, in: key)
-    }
-
-    func openFile(_ file: URL, line: Int?, target: DiffFileTarget) -> Bool {
-        service?.openFile(file, line: line, target: target, from: key) ?? false
-    }
+    func opened(_ repository: DiffRepository, source: DiffOpenSource) { service?.opened(repository, source: source, in: key) }
+    func openFile(_ file: URL, line: Int?, target: DiffFileTarget) -> Bool { service?.openFile(file, line: line, target: target, from: key) ?? false }
     func turn(for repository: String) -> DiffTurn? { service?.turn(for: key, in: repository) }
 }
 

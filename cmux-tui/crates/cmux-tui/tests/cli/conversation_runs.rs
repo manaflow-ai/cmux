@@ -136,6 +136,31 @@ fn conversation_run_pages_keep_timestamp_ties_across_agents() {
 }
 
 #[test]
+fn a_run_keeps_more_steps_than_the_old_cap() {
+    // The owner once refused a run's 2001st step (`run_full`).
+    let config = json!({"server": {"ws": "127.0.0.1:0", "ws_token": TOKEN}}).to_string();
+    let server = HeadlessServer::start_with_config("conversation-run-many-steps", Some(&config));
+    let mut page = Ws::open(&ws_addr(&server));
+    let channel = page.create_channel("run-many-steps-channel", "release");
+    let mut home = Unix::open(&server.socket);
+    let mut chief = bound(&server, &mut home, "agent_mux");
+    let total = 2_100;
+    let batch = 50;
+    let mut last = Value::Null;
+    for start in (0..total).step_by(batch) {
+        let steps: Vec<Value> = (start..(start + batch).min(total))
+            .map(|index| json!({"id": format!("talk:{index}"), "kind": "talk", "text": "step"}))
+            .collect();
+        last = chief.request(
+            "conversation-run-append",
+            append(&channel, json!({"id": "turn:many", "status": "running"}), json!(steps)),
+        );
+    }
+    assert_eq!(last["run"]["step_count"], total, "{last}");
+    assert_eq!(last["steps"].as_array().unwrap().last().unwrap()["seq"], total, "{last}");
+}
+
+#[test]
 fn a_chief_writes_its_run_and_a_page_streams_reads_and_pages_it() {
     let config = json!({"server": {"ws": "127.0.0.1:0", "ws_token": TOKEN}}).to_string();
     let server = HeadlessServer::start_with_config("conversation-runs", Some(&config));
@@ -305,7 +330,8 @@ fn a_chief_writes_its_run_and_a_page_streams_reads_and_pages_it() {
     );
     refused(&nowhere, "unknown_conversation");
 
-    // A conversation keeps its newest 200 runs: a new run past them drops the oldest finished one.
+    // A conversation keeps its newest 200 whole runs: a new run past them drops the oldest finished
+    // one that holds no agent message (one that does is trimmed to them; the test below).
     for index in 0..200 {
         chief.request(
             "conversation-run-append",
@@ -322,4 +348,120 @@ fn a_chief_writes_its_run_and_a_page_streams_reads_and_pages_it() {
     let oldest =
         page.reply("conversation-run", json!({"conversation": channel, "run": "turn:bulk:0"}));
     refused(&oldest, "unknown_run");
+}
+
+#[test]
+fn an_old_run_past_the_cap_keeps_the_agent_messages_home_draws_pills_from() {
+    // User 2026-12-07: after an update, older messages had lost their agent pills. Home draws a
+    // reply's pills from its run's spawn and tell calls and report notes; the 200-run cap
+    // dropped the whole run, so a restart read nothing for any reply older than ~200 turns.
+    let config = json!({"server": {"ws": "127.0.0.1:0", "ws_token": TOKEN}}).to_string();
+    let server = HeadlessServer::start_with_config("conversation-run-trim", Some(&config));
+    let mut page = Ws::open(&ws_addr(&server));
+    let channel = page.create_channel("run-trim-channel", "release");
+    let mut home = Unix::open(&server.socket);
+    let mut chief = bound(&server, &mut home, "agent_mux");
+    let old = "turn:optchat:66000:202612061029192090800";
+    chief.request(
+        "conversation-run-append",
+        append(
+            &channel,
+            json!({"id": old, "turn": old, "answers": ["msg_old_ask"], "status": "done", "started_at": 1_000}),
+            json!([
+                {"id": "thought:0", "kind": "thought", "text": "plan"},
+                {"id": "tool:bash", "kind": "tool", "status": "done",
+                 "tool": {"name": "Bash", "input": {"command": "ls"}, "output": "a\nb"}},
+                {"id": "tool:spawn", "kind": "tool", "status": "done",
+                 "tool": {"name": "mcp__optchat__spawn", "input": {"tasks": ["Title: Fix pills\nDo it."]},
+                          "output": "- a1545: started"}},
+                {"id": "tool:tell", "kind": "tool", "status": "done",
+                 "tool": {"name": "tell", "input": {"id": "a1542", "message": "check the log"},
+                          "output": "outcome: done."}},
+                {"id": "tool:codex-tell", "kind": "tool", "status": "done",
+                 "tool": {"name": "mcp_tool_call",
+                          "input": {"server": "optchat", "tool": "tell",
+                                    "arguments": {"id": "a1543", "message": "resume it"}}}},
+                {"id": "report:a1542:1", "kind": "note", "text": "[a1542] fixed at the cause"},
+                {"id": "talk:0", "kind": "talk", "text": "Starting an agent."}
+            ]),
+        ),
+    );
+    // 200 newer finished runs: the old one is past the cap.
+    for index in 0..200 {
+        chief.request(
+            "conversation-run-append",
+            append(
+                &channel,
+                json!({"id": format!("turn:bulk:{index}"), "status": "done", "started_at": 2_000 + index}),
+                json!([{"id": "thought:0", "kind": "thought", "text": "x"}]),
+            ),
+        );
+    }
+    // A restarted Home finds the old reply's run by its key and reads its agent messages; the
+    // rest of its trajectory is gone.
+    let found = page.request("conversation-runs", json!({"conversation": channel, "turns": [old]}));
+    assert_eq!(found["runs"][0]["id"], old, "{found}");
+    let steps = page.request("conversation-run", json!({"conversation": channel, "run": old}));
+    let ids: Vec<&str> =
+        steps["steps"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["tool:spawn", "tool:tell", "tool:codex-tell", "report:a1542:1"], "{steps}");
+    // The run says it was trimmed; its step count stays what it had.
+    assert_eq!(steps["run"]["trimmed"], true, "{steps}");
+    assert_eq!(steps["run"]["step_count"], 7, "{steps}");
+    // A silent report's run is found by the message it answers too (`answers`).
+    let by_answer = page.request(
+        "conversation-runs",
+        json!({"conversation": channel, "answers": ["msg_none", "msg_old_ask"]}),
+    );
+    let answered: Vec<&str> =
+        by_answer["runs"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+    assert_eq!(answered, [old], "{by_answer}");
+    // A trimmed run no longer counts: 200 more runs keep it and trim the first 200 bulk runs.
+    for index in 200..400 {
+        chief.request(
+            "conversation-run-append",
+            append(
+                &channel,
+                json!({"id": format!("turn:bulk:{index}"), "status": "done", "started_at": 2_000 + index}),
+                json!([{"id": "thought:0", "kind": "thought", "text": "x"}]),
+            ),
+        );
+    }
+    let again = page.request("conversation-run", json!({"conversation": channel, "run": old}));
+    assert_eq!(again["steps"].as_array().unwrap().len(), 4, "{again}");
+    // A run with no agent message still goes whole.
+    let gone =
+        page.reply("conversation-run", json!({"conversation": channel, "run": "turn:bulk:0"}));
+    refused(&gone, "unknown_run");
+    let kept = page.request("conversation-runs", json!({"conversation": channel, "limit": 200}));
+    assert_eq!(kept["runs"].as_array().unwrap().len(), 200, "{kept}");
+    assert_eq!(kept["has_more"], true, "{kept}");
+    // A trimmed run written again counts toward the cap again: the next new run past the cap
+    // trims it once more and keeps its agent messages, old and new.
+    chief.request(
+        "conversation-run-append",
+        append(
+            &channel,
+            json!({"id": old, "status": "done"}),
+            json!([{"id": "tool:tell-2", "kind": "tool", "status": "done",
+                    "tool": {"name": "optchat.tell", "input": {"id": "a1542", "message": "again"}}},
+                   {"id": "thought:1", "kind": "thought", "text": "y"}]),
+        ),
+    );
+    chief.request(
+        "conversation-run-append",
+        append(
+            &channel,
+            json!({"id": "turn:bulk:400", "status": "done", "started_at": 2_400}),
+            json!([]),
+        ),
+    );
+    let retried = page.request("conversation-run", json!({"conversation": channel, "run": old}));
+    let ids: Vec<&str> =
+        retried["steps"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
+    assert_eq!(
+        ids,
+        ["tool:spawn", "tool:tell", "tool:codex-tell", "report:a1542:1", "tool:tell-2"],
+        "{retried}"
+    );
 }

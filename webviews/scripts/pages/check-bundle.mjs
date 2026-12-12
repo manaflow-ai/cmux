@@ -23,6 +23,7 @@ if (!pages.length) throw new Error("No built page documents found");
 // This is the production set emitted by build-pages-web.sh. Refusing a partial directory keeps
 // a validation run from looking green while silently skipping a newly shipped page.
 const expectedPages = new Set([
+  "add-device",
   "apps",
   "artifacts",
   "bookmarks",
@@ -32,22 +33,18 @@ const expectedPages = new Set([
   "chief-usage",
   "chief-views",
   "cloud",
-  "cloud-progress",
-  "coderouter",
-  "cookie-import",
+  "cloud-pricing",
   "debug-settings",
   "feed",
   "files",
+  "forum",
   "github",
+  "glass-parity",
   "group-editor",
   "history",
   "home-channels",
-  "home-messages",
   "icon-picker",
-  "import-history",
   "keybindings",
-  "machines",
-  "mobile-pairing",
   "onboarding",
   "passwords",
   "server-cards",
@@ -71,12 +68,6 @@ const hostStates = {
   "site-settings": siteSettings,
   "site-data": siteData,
   certificate: certificateChain,
-  "cookie-import": {
-    title: "Import Cookies",
-    importTitle: "Import…",
-    notNowTitle: "Not Now",
-    neverTitle: "Don't Show Again",
-  },
 };
 try {
   for (const name of pages) {

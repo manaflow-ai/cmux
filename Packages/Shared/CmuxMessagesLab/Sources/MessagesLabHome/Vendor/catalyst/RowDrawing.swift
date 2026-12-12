@@ -88,9 +88,9 @@ enum RowDraw {
             }
             return uncut(a, p.size.width) && uncut(b, q.size.width)
         case let (.replies(n, root, o), .replies(m, root2, o2)):
-            return !o && !o2 && n == m && root == root2
+            return !o && !o2 && n == m && root == root2 && a.cmuxIndent == b.cmuxIndent
         case let (.label(t, o, c), .label(t2, o2, c2)):
-            return !o && !o2 && t == t2 && c == c2
+            return !o && !o2 && t == t2 && c == c2 && a.cmuxIndent == b.cmuxIndent
         case let (.threadPreview(x), .threadPreview(y)):
             return !x.outgoing && x == y
         default:
@@ -456,6 +456,8 @@ enum PartRenderer {
                 tri.close()
                 UIColor(white: 1, alpha: 0.85).setFill()
                 tri.fill()
+                // cmux: a web video's length (HomeWebVideos), as the agent pane shows it.
+                if HomeWebVideos.source(a.id) != nil, let seconds = a.durationSeconds { HomeWebVideos.drawLength(seconds, ctx, body: body) }
             }
             // cmux: no save button drawn beside the picture: it did nothing when clicked and sat at a different x for
             // every width (user 2026-11-16). Save As… is on hover (HomeMediaSaveHover) and in the menu.
@@ -605,7 +607,7 @@ enum PartRenderer {
                 Fixture.connector.setFill()
                 UIBezierPath(roundedRect: CGRect(x: disc.midX - w / 2, y: lineTop, width: w, height: lineEnd - lineTop), cornerRadius: w / 2).fill()
             }
-        } else {
+        } else if !pv.cmuxSkipStub {
             UIBezierPath(roundedRect: CGRect(x: 32.5, y: box.maxY + pv.stubGap, width: 2.5, height: pv.stubHeight), cornerRadius: 1.25).fill()
         }
         if pv.count >= 2 {
@@ -640,16 +642,19 @@ enum PartRenderer {
     static func drawQuoteBubble(_ ctx: CGContext, _ pv: ThreadPreview, box: CGRect) {
         var out = pv.outgoing
         // cmux: a quoted file card keeps the card's neutral fill on either side (HomeFileCard, #26395).
-        if case let .attachment(a) = pv.part, HomeFileCard.isCard(a) { out = false }
-        // cmux (2026-10-29, Messages group reference): a group's quote of another person is outlined too, in grey.
-        let outlined = out || pv.cmuxGroup
-        let fill = out ? Fixture.quoteOutline : pv.cmuxGroup ? Fixture.groupQuoteOutline : Fixture.incoming
-        // cmux (2026-10-27, Lawrence's 5:54 PM reference; 2026-10-28, macOS 27 Messages at 2x): my root is outlined
-        // 1 pt in Messages' dim quote blue with its blue text, a small tail on its side; the Chief's root keeps its gray fill.
+        let isCard: Bool = {
+            if case let .attachment(a) = pv.part, HomeFileCard.isCard(a) { return true }
+            return false
+        }()
+        if isCard { out = false }
+        // cmux (2026-10-29, Messages group reference; 2026-12-08, Lawrence's iMessage reply screenshots):
+        // text quotes on either side are outlined 1 pt with their small tail (blue for mine, muted gray for others).
+        let outlined = out || pv.cmuxGroup || (pv.isText && !isCard)
+        let fill = out ? Fixture.quoteOutline : outlined ? Fixture.groupQuoteOutline : Fixture.incoming
         let ink = out ? Fixture.quoteText : Fixture.incomingText
         let shape = pv.outline(in: outlined ? box.insetBy(dx: 0.5, dy: 0.5) : box)
         ctx.saveGState()
-        ctx.setAlpha(out ? 1 : pv.cmuxGroup ? ThreadPreview.cmuxGroupOpacity : ThreadPreview.quoteOpacity)
+        ctx.setAlpha(out ? 1 : outlined ? ThreadPreview.cmuxGroupOpacity : ThreadPreview.quoteOpacity)
         // The tail hangs 4 pt under the quote.
         ctx.beginTransparencyLayer(in: box.insetBy(dx: -2, dy: -2).union(box.offsetBy(dx: 0, dy: 6)), auxiliaryInfo: nil)
         if outlined {
@@ -676,20 +681,38 @@ enum PartRenderer {
                               baseline: box.minY + first + ThreadPreview.textLinePitch * CGFloat(i), in: ctx)
             }
         } else {
+            // cmux (Lawrence 2026-11-20): the square shows a real picture (a link's image, a table's first shot) or is
+            // not drawn at all; an empty grey box read as broken. A one-line card centres its line (HomeQuotePreview).
             let thumb = CGRect(x: box.minX + 8, y: box.minY + 11.25, width: 26, height: 26)
-            ctx.saveGState()
-            UIBezierPath(roundedRect: thumb, cornerRadius: 6).addClip()
-            ink.withAlphaComponent(0.25).setFill()
-            ctx.fill(thumb)
-            if case let .link(_, _, _, image?, _) = pv.part, let img = Images.load(image) {
-                let s = max(thumb.width / img.size.width, thumb.height / img.size.height)
-                let w = img.size.width * s, h = img.size.height * s
-                img.draw(in: CGRect(x: thumb.midX - w / 2, y: thumb.midY - h / 2, width: w, height: h))
+            if HomeQuotePreview.hasPicture(pv.part) {
+                ctx.saveGState()
+                UIBezierPath(roundedRect: thumb, cornerRadius: 6).addClip()
+                ink.withAlphaComponent(0.25).setFill()
+                ctx.fill(thumb)
+                if case let .link(_, _, _, image?, _) = pv.part, let img = Images.load(image) {
+                    let s = max(thumb.width / img.size.width, thumb.height / img.size.height)
+                    let w = img.size.width * s, h = img.size.height * s
+                    img.draw(in: CGRect(x: thumb.midX - w / 2, y: thumb.midY - h / 2, width: w, height: h))
+                } else if let picture = HomeQuotePreview.thumbnail(pv.part) {
+                    let pw = CGFloat(picture.width), ph = CGFloat(picture.height)
+                    let s = max(thumb.width / pw, thumb.height / ph)
+                    let w = pw * s, h = ph * s
+                    // Flipped context: draw the picture upright.
+                    ctx.translateBy(x: 0, y: thumb.midY * 2)
+                    ctx.scaleBy(x: 1, y: -1)
+                    ctx.interpolationQuality = .high
+                    ctx.draw(picture, in: CGRect(x: thumb.midX - w / 2, y: thumb.midY - h / 2, width: w, height: h))
+                }
+                ctx.restoreGState()
             }
-            ctx.restoreGState()
             let (title, sub) = pv.lines
-            TextDraw.line(title, font: ThreadPreview.titleFont, color: ink, x: box.minX + 39, baseline: box.minY + 21, in: ctx)
-            TextDraw.line(sub, font: ThreadPreview.subFont, color: ink.withAlphaComponent(0.7), x: box.minX + 39, baseline: box.minY + 34, in: ctx)
+            let x = box.minX + HomeQuotePreview.textInset(pv.part)
+            if sub.isEmpty {
+                TextDraw.line(title, font: ThreadPreview.titleFont, color: ink, x: x, baseline: box.minY + 28.5, in: ctx)
+            } else {
+                TextDraw.line(title, font: ThreadPreview.titleFont, color: ink, x: x, baseline: box.minY + 21, in: ctx)
+                TextDraw.line(sub, font: ThreadPreview.subFont, color: ink.withAlphaComponent(0.7), x: x, baseline: box.minY + 34, in: ctx)
+            }
         }
         ctx.endTransparencyLayer()
         ctx.restoreGState()
@@ -1025,7 +1048,8 @@ final class RowBitmaps {
     /// holds them during each page slide, so rows slide in without text and the bench's empty-row
     /// check must find them.
     static var testHold = false
-    private var held: [(Key, CGImage, Int, PaletteBox?)] = []
+    /// The finished bitmaps held while `testHold` is set, in the order they finished (a test may reorder them).
+    var held: [(Key, CGImage, Int, PaletteBox?)] = []
     func releaseHeld() {
         guard !held.isEmpty else { return }
         let batch = held

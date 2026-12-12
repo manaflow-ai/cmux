@@ -15,7 +15,8 @@ pub use crate::sidebar_layout::{Alignment, ArrangementLayout, Look, Region};
 pub type SectionId = String;
 pub type ItemId = String;
 
-/// `Item::extra` key: a group member pinned inside its group.
+/// `Item::extra` key: a group member pinned inside its group (Pin on a
+/// workspace that is a member of a group; plans/cmux-next/pinning-DESIGN.md).
 pub const PINNED_IN_GROUP_KEY: &str = "pinned";
 /// `Item::extra` key: where a top-level item pinned to the Pinned band goes
 /// back on Unpin (`{"section": id, "after": id or null}`).
@@ -66,8 +67,6 @@ pub const MAX_TITLE_CHARS: usize = 80;
 /// walks stay finite and the view's `u8` depth never overflows. The sidebar
 /// stops indenting after a few levels (`SidebarIndent`); nesting goes on.
 pub const MAX_GROUP_DEPTH: usize = 16;
-pub const MAX_SECTIONS: usize = 64;
-pub const MAX_ITEMS: usize = 20_000;
 /// The space between a section's rows or tiles, in points (as the old
 /// layout's `arrangement.gap`).
 pub const GAP_RANGE: std::ops::RangeInclusive<i64> = 0..=32;
@@ -881,6 +880,15 @@ pub enum Op {
     /// reopened on click).
     #[serde(rename = "close")]
     Close { refs: Vec<WorkspaceRef> },
+    /// A machine that is gone for good (a deleted Cloud machine, a
+    /// forgotten SSH computer or server): its machine section goes with
+    /// everything in it, and so does every item that places one of its
+    /// workspaces elsewhere (Pinned, a custom section), with each group that
+    /// leaves empty, up the tree. A no-op when the document holds nothing of
+    /// it. Without it a machine's section outlived the machine: one Mac
+    /// held 55 sections of deleted Cloud machines (issue 74711).
+    #[serde(rename = "machine.forget")]
+    MachineForget { session_id: String },
     /// The default sections again (the old layout's `layout.reset`): Home
     /// and App Store on top (`sec_top`), an empty Pinned, every machine
     /// section with its default look (its title, the machine name, stays),
@@ -918,7 +926,7 @@ pub enum Refusal {
     NoMachine,
     InvalidTitle,
     InvalidValue,
-    TooMany,
+    Pinned,
 }
 
 impl Refusal {
@@ -936,7 +944,7 @@ impl Refusal {
             Refusal::NoMachine => "no_machine",
             Refusal::InvalidTitle => "invalid_title",
             Refusal::InvalidValue => "invalid_value",
-            Refusal::TooMany => "too_many",
+            Refusal::Pinned => "pinned",
         }
     }
 }
@@ -962,7 +970,7 @@ impl Refusal {
         Refusal::NoMachine,
         Refusal::InvalidTitle,
         Refusal::InvalidValue,
-        Refusal::TooMany,
+        Refusal::Pinned,
     ];
 
     /// The refusal a wire reason names; None for one this build does not know.
@@ -988,7 +996,9 @@ impl Refusal {
             Refusal::NoMachine => "Its machine is no longer in the sidebar.",
             Refusal::InvalidTitle => "A name needs 1 to 80 characters.",
             Refusal::InvalidValue => "The sidebar doesn’t take that setting.",
-            Refusal::TooMany => "The sidebar is full: 64 sections and 20,000 items at most.",
+            Refusal::Pinned => {
+                "Pinned workspaces stay pinned. Use Pin or Unpin in the workspace’s menu."
+            }
         }
     }
 }

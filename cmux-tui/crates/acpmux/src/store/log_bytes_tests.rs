@@ -155,6 +155,43 @@ fn a_line_larger_than_a_chunk_is_one_chunk_of_its_own() {
 }
 
 #[test]
+fn a_filtered_read_keeps_next_as_the_emitted_cursor_and_marks_scan_progress() {
+    let path = std::env::temp_dir().join(format!("acpmux-log-bytes-{}", uuid::Uuid::now_v7()));
+    let _home = Home(path.clone());
+    let store = LocalStore::new(path.join("sessions"), 8 << 20).unwrap();
+    for seq in 1..=2 {
+        store
+            .append(
+                "c",
+                &EventRecord {
+                    seq,
+                    at: seq,
+                    dir: "mux".into(),
+                    kind: "status".into(),
+                    msg: serde_json::json!({}),
+                    host_seq: None,
+                },
+            )
+            .unwrap();
+    }
+    let mut marks = LogMarks::default();
+    let mut out = Vec::new();
+    let chunk = store
+        .read_log_bytes(
+            "c",
+            1,
+            LogFilter { through: 2, kinds: Some(&["user_message"]) },
+            0,
+            &mut marks,
+            &mut out,
+        )
+        .unwrap();
+    assert!(out.is_empty() && chunk.at_end);
+    assert_eq!(chunk.next, 1, "next is the place after emitted lines");
+    assert_eq!(marks.end_seq(), Some(3), "the mark records the scan cursor");
+}
+
+#[test]
 fn compaction_and_a_restore_cut_bump_the_count_twice_and_a_cold_archive_does_not() {
     let (_home, store, last) = Home::chat("c", 200, 2 << 20);
     assert_eq!(store.read_stamp("c").unwrap(), 0);
@@ -282,4 +319,38 @@ fn a_mark_from_before_a_compaction_is_not_used_after_it() {
         .read_log_bytes("d", chunk.next, LogFilter::ALL, 0, &mut LogMarks::default(), &mut fresh)
         .unwrap();
     assert_eq!(out, fresh);
+}
+
+/// The grow hook counts the whole log, not the open segment: with log segments smaller than a
+/// mark, or no multiple of one, it is still called once per `GROWN_EVERY` bytes of log.
+#[test]
+fn the_grow_hook_is_called_at_every_mark_of_the_whole_log() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    for segment in [1_u64 << 20, 3 << 20, 8 << 20] {
+        let path = std::env::temp_dir().join(format!("acpmux-grow-hook-{}", uuid::Uuid::now_v7()));
+        let home = Home(path);
+        let store = LocalStore::new(home.0.join("sessions"), segment).unwrap();
+        let calls = std::sync::Arc::new(AtomicU64::new(0));
+        let counted = calls.clone();
+        Store::on_log_grown(
+            &store,
+            std::sync::Arc::new(move |_: &str| {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }),
+        );
+        crate::god_fixture::append_log(&store, "c", 400, 13 << 20).unwrap();
+        let bytes: u64 = store
+            .segments("c")
+            .unwrap()
+            .into_iter()
+            .map(|(_, path)| std::fs::metadata(path).unwrap().len())
+            .sum();
+        let (marks, calls) = (bytes / GROWN_EVERY, calls.load(Ordering::SeqCst));
+        assert!(marks >= 3, "the log is {bytes} bytes");
+        // A segment closes a line past its size, so the count runs a little behind the bytes.
+        assert!(
+            calls == marks || calls + 1 == marks,
+            "{segment}-byte segments: {calls} calls for {marks} marks in {bytes} bytes"
+        );
+    }
 }

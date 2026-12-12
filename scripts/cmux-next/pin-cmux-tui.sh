@@ -82,7 +82,7 @@
 #   none (tree mode records `none` in cmux-app-host.sha256; a pin without the
 #   app_host fields stays valid), and the daemon then does not serve apps-v1.
 #   The first-party Cloud app server rides the same way: cmux-tui-cloud-server-<target>
-#   goes beside it as cmux-cloud (cmux-cloud.sha256; cloud_server_url= and
+#   goes beside it as cmux-cloud-plugin (cmux-cloud-plugin.sha256; cloud_server_url= and
 #   cloud_server_sha256= in the pin); without it the supervisor answers
 #   apps.server_missing for cmux/cloud.
 #   The browser host rides the same way too: cmux-tui-browser-host-<target> goes
@@ -101,15 +101,21 @@
 #   terminal holder too: cmux-tui-holder-<target> goes beside it as cmux-holder
 #   (cmux-holder.sha256), which the daemon starts every holder from; without it
 #   the holder built into cmux-tui-host runs.
+#   The optional login-time pre-read rides the same way: cmux-tui-launch-preread-<target>
+#   goes beside it as cmux-launch-preread (cmux-launch-preread.sha256;
+#   launch_preread_url= and launch_preread_sha256= in the pin). Older
+#   publications without the reader bundle none.
 #
 # No mode needs GitHub credentials: downloads are public and sha256-checked.
 #
 # Usage: pin-cmux-tui.sh fetch [--tree|--pin] | fetch-acpmux | path [--tree|--pin] | key [--version v1|v2|v2-legacy] [--rev <rev>]
 #        | app-host-path [--tree|--pin] (where fetch puts the app host)
-#        | cloud-server-path [--tree|--pin] (where fetch puts cmux-cloud)
+#        | cloud-server-path [--tree|--pin] (where fetch puts cmux-cloud-plugin)
 #        | browser-host-path [--tree|--pin] (where fetch puts cmux-browser-host)
 #        | agent-screen-detection-path [--tree|--pin] (where fetch puts cmux-agent-screen-detection)
-#        | acpmux-path (where a tree fetch puts acpmux)
+#        | launch-preread-path [--tree|--pin] (where fetch puts cmux-launch-preread)
+#        | acpmux-path (where a tree fetch puts acpmux; CMUX_TUI_TREE_TARGET=x86_64-apple-darwin:
+#          its x86_64 slice, which fetch-acpmux brings when CMUX_NEXT_ACPMUX_ARCHS asks for x86_64)
 #        | resolve-commit (the commit that published this tree; waits for it)
 #        | resolve-exact (release and RC builds: resolve-commit for HEAD itself, printed
 #          as commit=, key=, source_commit= (HEAD), tip_key=, behind=0 and behind_hours=0
@@ -122,13 +128,25 @@
 #          no Mac Release compile is required: the nightly compiles the app itself)
 #        | runs-state <commit> (its cmux-tui artifacts runs: active, none, unknown, or "ended <conclusions>")
 #        | active-publisher <key> (the head commit of an active cmux-tui artifacts run whose
-#          commit has tree <key>; nothing when none; "unknown" when the runs cannot all be read)
+#          commit has tree <key>; nothing when none; "unknown" when the runs cannot all be read;
+#          CMUX_TUI_TREE_SKIP_PUBLISHERS, space-separated commits, are passed over)
+#        | run-progress <commit> (its active cmux-tui artifacts runs, from their jobs:
+#          building, rebuilding, "failed <job>: <url>", "stalled <what>", none or unknown)
+#        | tree-publisher <key> <candidate>... (who will publish tree <key>, the nightly's one
+#          reading for resolve-tree-pending.sh and await-tree-client.sh: "building <commit>",
+#          "rebuilding <commit>", "stuck <why>", ended, none or unknown; see tree_publisher)
 #        | verify-key <key> (commit=<publishing commit> when tree <key> is published and its
 #          manifest sha256 verifies; exit 1 not published (a 404), 3 a read failure or unverifiable)
 #        | wait (wait for the tree; superseded=true output for a superseded commit)
 #        | fallback-key (fleet suites: when HEAD has the tree of its base,
 #          CMUX_TUI_TREE_FALLBACK_BASE (default origin/feat-cmux-next), print the newest
 #          published tree's key, as CI's CMUX_TUI_TREE_BASE_FALLBACK; else exit 1)
+#        | same-daemon-key (warm-slot DEV builds, loop.py: HEAD's own tree is not
+#          published, so print the key of the newest published tree whose commit has
+#          HEAD's copy of every tree input but the test-time ones (TEST_ONLY_TREE_INPUTS):
+#          its cmux-tui, acpmux and hosts are the binaries HEAD's tree would build.
+#          Exit 0 printed; 3 HEAD's own tree is published (use it); 1 none, so build
+#          the daemons locally; 4 could not tell (a read failure))
 #        With CMUX_TUI_TREE_DISPATCH=1, a missing tree is reported for trusted
 #        publication or a local build; no helper ref is created.
 #        | probe (the cmux-next same-tree check: look once, never wait; writes tree_state=
@@ -137,6 +155,8 @@
 #        | local-build <binary> (exit 0 when that build has this checkout's key)
 #        | show | pin --commit <sha> [--verified-run <id>]
 set -euo pipefail
+# A stalled git transfer (under 1 KB/s for 120 s) ends instead of holding the nightly (run 44232805509).
+export GIT_HTTP_LOW_SPEED_LIMIT="${GIT_HTTP_LOW_SPEED_LIMIT:-1}" GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-120}"
 
 # The binary the cmux-next app bundles and the gate commands (probe, wait,
 # resolve-commit, resolve-newest-published, pin) read on any host.
@@ -186,6 +206,12 @@ read_pin() {
     [[ "$pin_agent_screen_detection_url" == https://* && "$pin_agent_screen_detection_sha256" =~ ^[0-9a-f]{64}$ ]] || {
       echo "error: malformed pin $pin_file (agent_screen_detection_url= and agent_screen_detection_sha256= go together)" >&2; exit 1; }
   fi
+  pin_launch_preread_url="$(pin_field launch_preread_url)"
+  pin_launch_preread_sha256="$(pin_field launch_preread_sha256)"
+  if [[ -n "$pin_launch_preread_url$pin_launch_preread_sha256" ]]; then
+    [[ "$pin_launch_preread_url" == https://* && "$pin_launch_preread_sha256" =~ ^[0-9a-f]{64}$ ]] || {
+      echo "error: malformed pin $pin_file (launch_preread_url= and launch_preread_sha256= go together)" >&2; exit 1; }
+  fi
 }
 
 # Downloads $1 to $2 with retries; never follows to a non-HTTPS URL.
@@ -194,12 +220,21 @@ read_pin() {
 # a published manifest, then lost the fourth download to one timed-out TLS read
 # and failed the job (cx-4pdg, 2026-10-11). So every failure except an HTTP
 # error (exit 22: the object is not there, which callers poll for) is retried
-# here, with a short backoff.
+# here, with a short backoff. The HTTP status decides what is an HTTP error, not
+# the exit code: macOS curl 8.7.1 over HTTP/2 exits 56, not 22, on a --fail 404,
+# so every unpublished key cost 4 attempts and 12 s of backoff, and the nightly's
+# fallback search (resolve-tree-pending.sh) spent 6 to 12 min of each build
+# walking 24 to 48 of them (nightly-next runs 44990363506, 44992267457,
+# 44993740115). A 4xx returns 22 at once (curl's --retry already retried 408
+# and 429); a transfer that failed with no status (000) or a 2xx is retried.
 download() {
-  local attempt=1 rc=0
+  local attempt=1 rc=0 code=""
   while :; do
     rc=0
-    curl -fsSL --proto '=https' --retry 4 --retry-delay 2 --connect-timeout 20 --max-time 600 -o "$2" "$1" || rc=$?
+    # --retry-max-time with --max-time bounds each call (Retry-After overrides --retry-delay).
+    code="$(curl -fsSL --proto '=https' --retry 4 --retry-delay 2 --connect-timeout 20 --max-time 600 --retry-max-time 300 \
+      -w '%{http_code}' -o "$2" "$1")" || rc=$?
+    if (( rc != 0 )) && [[ "$code" =~ ^4[0-9][0-9]$ ]]; then return 22; fi
     (( rc == 0 || rc == 22 || attempt >= ${CMUX_TUI_DOWNLOAD_ATTEMPTS:-4} )) && return "$rc"
     echo "warning: download of $1 failed (curl exit $rc, attempt $attempt); retrying" >&2
     sleep "$(( attempt * ${CMUX_TUI_DOWNLOAD_BACKOFF_SECONDS:-2} ))"
@@ -211,13 +246,49 @@ download() {
 # cmux-tui-tree-inputs.txt, so changes such as the layout-reducer FFI build
 # script cannot silently reuse a stale publication.
 tree_key() {
-  python3 "$repo_root/scripts/ci/cmux_tui_tree_key.py" --version v2 "${1:-HEAD}"
+  tree_key_of v2 "${1:-HEAD}"
 }
 # The compatibility key of <rev> using the pre-docs v2 algorithm. Trees
 # published before docs-only filtering may exist only under this key.
 legacy_tree_key() {
-  python3 "$repo_root/scripts/ci/cmux_tui_tree_key.py" --version v2-legacy "${1:-HEAD}" 2>/dev/null || true
-  python3 "$repo_root/scripts/ci/cmux_tui_tree_key.py" --version v1 "${1:-HEAD}" 2>/dev/null || true
+  tree_key_of v2-legacy "${1:-HEAD}" 2>/dev/null || true
+  tree_key_of v1 "${1:-HEAD}" 2>/dev/null || true
+}
+# tree_key_of <version> <rev>: cmux_tui_tree_key.py's key, memoized in CMUX_TUI_TREE_KEY_CACHE (a
+# directory; scripts/reload.sh sets it) when that is set. A key is a function of the commit, the
+# key script and the checkout's inputs list (read for a revision without its own), so the cache is
+# addressed by all three and a change to any of them computes afresh. One reload computed the same
+# keys about ten times (fetch, fetch-acpmux, the bundle phase's key and path), each a Python and git
+# pass of most of a second (dev-loop-ceiling startup_loop: "Python 12.6 s" unattributed per round).
+# Unset (tests, CI, a hand run), every call runs the script as before.
+tree_key_cache_tag=""
+tree_key_of() {
+  local version="$1" rev="$2" dir="${CMUX_TUI_TREE_KEY_CACHE:-}" commit file key tmp
+  local script="$repo_root/scripts/ci/cmux_tui_tree_key.py"
+  if [[ -n "$dir" ]] && commit="$(GIT_NO_LAZY_FETCH=1 git -C "$repo_root" rev-parse -q --verify "$rev^{commit}" 2>/dev/null)" &&
+    [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+    if [[ -z "$tree_key_cache_tag" ]]; then
+      tree_key_cache_tag="$(git -C "$repo_root" hash-object "$script" "$repo_root/scripts/cmux-next/cmux-tui-tree-inputs.txt" 2>/dev/null |
+        tr '\n' '-')" || tree_key_cache_tag=""
+      [[ "$tree_key_cache_tag" =~ ^[0-9a-f]{40}-[0-9a-f]{40}-$ ]] || tree_key_cache_tag=none
+    fi
+    if [[ "$tree_key_cache_tag" != none ]]; then
+      file="$dir/$tree_key_cache_tag$version-$commit"
+      if [[ -f "$file" ]] && key="$(cat "$file" 2>/dev/null)" && [[ "$key" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "$key"
+        return 0
+      fi
+      local rc=0
+      key="$(python3 "$script" --version "$version" "$commit")" || rc=$?
+      [[ -z "$key" ]] || echo "$key"
+      (( rc == 0 )) || return "$rc"
+      if [[ "$key" =~ ^[0-9a-f]{40}$ ]] && mkdir -p "$dir" 2>/dev/null && tmp="$(mktemp "$dir/.key.XXXXXX" 2>/dev/null)"; then
+        printf '%s\n' "$key" > "$tmp" && mv -f "$tmp" "$file" 2>/dev/null || rm -f "$tmp"
+      fi
+      return 0
+    fi
+  fi
+  python3 "$script" --version "$version" "$rev"
 }
 # The tree this checkout fetches and bundles: its own, or CMUX_TUI_TREE_KEY.
 # cmux-next path routing sets that for a pull request that changes no
@@ -273,11 +344,15 @@ exe_suffix() { [[ "$TARGET" == *-windows-* ]] && echo .exe || true; }
 tree_asset() { echo "cmux-tui-$TARGET$(exe_suffix)"; }
 tree_binary_file() { echo "cmux-tui$(exe_suffix)"; }
 
+# CMUX_TUI_TREE_STORE=DIR keeps the fetched trees in DIR/<key> instead of this checkout's target dir: one copy per
+# Mac, shared by every checkout on it (the warm slots set it, scripts/cmux-next/loop.py TREE_STORE). A tree key is
+# the hash of the cmux-tui source, so a key fetched once is never fetched again on that Mac.
 tree_dir() {
+  local root="${CMUX_TUI_TREE_STORE:-$repo_root/cmux-tui/target/hosted/tree}"
   if [[ "$TARGET" == "$GATE_TARGET" ]]; then
-    echo "$repo_root/cmux-tui/target/hosted/tree/$1"
+    echo "$root/$1"
   else
-    echo "$repo_root/cmux-tui/target/hosted/tree/$1/$TARGET"
+    echo "$root/$1/$TARGET"
   fi
 }
 
@@ -334,6 +409,10 @@ refuse_dirty_source() {
   exit 1
 }
 
+# The job's deadline (JOB_END_EPOCH): no rate-limit wait sleeps into the runner's kill.
+[ -f "$(dirname "${BASH_SOURCE[0]}")/../ci/job_deadline.sh" ] && . "$(dirname "${BASH_SOURCE[0]}")/../ci/job_deadline.sh"
+type job_deadline_fits >/dev/null 2>&1 || job_deadline_fits() { return 0; }
+
 # GitHub API rate limits wait instead of failing. The installation's REST
 # budget is shared by every workflow; when it hit 0 (2026-10-30, 06:48Z to
 # 07:25Z), every feat-cmux-next push's path routing read the artifacts runs as
@@ -383,9 +462,15 @@ print(max(1, wait))
 # github_get <url>: one GitHub REST GET (with GH_TOKEN when set), the body on
 # stdout. Exit 0 read; 1 any other failure, as a plain `curl -f` read; 4 still
 # refused for the rate limit because its reset is past rate_limit_deadline.
+# RATE_LIMIT_MOVES_TO_A_SPARE: a rate-limited read goes out again at once on the
+# next token of GH_TOKEN_SPARES (space-separated; the CI pool's tokens) before it
+# waits. Nightly 46095639816 read the runs on github.token alone; the installation's
+# hour was spent ("API rate limit exceeded for installation", 02:35Z), so every
+# check for 25 min answered unknown while the tree's run was building.
 github_get() {
-  local url="$1" headers body rc status wait auth=()
+  local url="$1" headers body rc status wait auth=() spares=() spare_at=0
   [[ -n "${GH_TOKEN:-}" ]] && auth=(-H "Authorization: Bearer $GH_TOKEN")
+  read -r -a spares < <(printf '%s\n' "${GH_TOKEN_SPARES:-}") || true
   headers="$(mktemp "${TMPDIR:-/tmp}/cmux-tui-api.XXXXXX")" || return 1
   while :; do
     : > "$headers"
@@ -398,10 +483,19 @@ github_get() {
     if (( rc == 0 )) && [[ -z "$status" || "$status" == 2?? ]]; then
       rm -f "$headers"; printf '%s\n' "$body"; return 0
     fi
-    if (( rc != 0 )) || ! wait="$(rate_limit_wait "$status" "$headers" <<<"$body")"; then
+    if (( rc != 0 )) || ! wait="$(rate_limit_wait "$status" "$headers" < <(printf '%s\n' "$body"))"; then
       rm -f "$headers"; return 1
     fi
-    if (( $(date +%s) + wait > rate_limit_deadline )); then
+    while (( spare_at < ${#spares[@]} )) && [[ -z "${spares[$spare_at]}" || "${spares[$spare_at]}" == "${GH_TOKEN:-}" ]]; do
+      spare_at=$(( spare_at + 1 ))
+    done
+    if (( spare_at < ${#spares[@]} )); then
+      echo "note: GitHub API rate limit (HTTP $status) on ${url%%\?*}; reading again on spare token $(( spare_at + 1 )) of ${#spares[@]}" >&2
+      auth=(-H "Authorization: Bearer ${spares[$spare_at]}")
+      spare_at=$(( spare_at + 1 ))
+      continue
+    fi
+    if (( $(date +%s) + wait > rate_limit_deadline )) || ! job_deadline_fits "$wait" "GitHub read ${url%%\?*}"; then
       echo "note: GitHub API rate limit (HTTP $status) on ${url%%\?*}: it resets in ${wait}s, past this check's rate-limit wait (CMUX_TUI_TREE_RATE_LIMIT_WAIT_SECONDS=$rate_limit_budget)" >&2
       rm -f "$headers"; return 4
     fi
@@ -446,7 +540,258 @@ elif any(r.get("status") != "completed" for r in runs):
     print("active")
 else:
     print("ended " + ", ".join("%s: %s" % (r.get("conclusion") or "unknown", r.get("html_url") or r.get("id")) for r in runs))
-' <<<"$body" 2>/dev/null || echo unknown
+' < <(printf '%s\n' "$body") 2>/dev/null || echo unknown
+}
+
+# Prints how cmux-tui artifacts runs of commit <sha> are doing, one line,
+# from their jobs, so a waiter follows the run's live state instead of only "active":
+#   building             a run is making progress: nothing below holds for it
+#   compiling            as building, while a preflight or build job is unfinished; only with
+#                        CMUX_TUI_TREE_REPORT_COMPILING=1 (else such a run reads "building")
+#   rebuilding           as building, but its primary macOS leg failed (a runner shutdown, mostly)
+#                        and build-darwin-fallback is rebuilding it, so the tree lands about
+#                        30 min later than a clean run's; await-tree-client.sh waits for it
+#   failed <job> (<rustc error>; ...) (the last attempt): <url>
+#                        an active run's build leg failed on a compile error of the source's, on any
+#                        attempt: no re-run changes it, so the waiter stops at once and names it
+#   failed <job>: <url>  every active run has a failed preflight, build or publish job on its last
+#                        retry attempt, so none publishes the tree; "<job> (the last attempt): <url>"
+#                        when that run is on attempt MAX_ATTEMPTS, so no retry follows either
+#   stalled <what>       every active run is stuck: a job (or the run itself, with no
+#                        jobs yet) has waited for a runner longer than
+#                        CMUX_TUI_TREE_RUNNER_STALL_SECONDS (default 900)
+#   none                 no run, or the newest completed run has no required-job failure
+#   unknown              the runs or a run's jobs could not be read (keep waiting)
+# A queued job is one with no runner: GitHub lists it before any runner takes it.
+artifacts_run_progress() {
+  local sha="$1" api runs body ids id jobs_dir verdicts=() stall now
+  stall="${CMUX_TUI_TREE_RUNNER_STALL_SECONDS:-900}"
+  [[ "$stall" =~ ^[1-9][0-9]*$ ]] || stall=900
+  now="$(date +%s)"; now="${now%%.*}"
+  api="${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY:-manaflow-ai/cmux}"
+  runs="$(github_get "$api/actions/workflows/cmux-tui-artifacts.yml/runs?head_sha=$sha&per_page=20")" || { echo unknown; return 0; }
+  ids="$(python3 -c '
+import json, sys
+try:
+    runs = json.loads(sys.stdin.read())["workflow_runs"]
+except Exception:
+    print("unknown"); sys.exit(0)
+assert isinstance(runs, list) and all(isinstance(r, dict) for r in runs)
+active = [r for r in runs if r.get("status") != "completed"]
+# Active retries take precedence over older terminal attempts. With none active,
+# inspect the newest run so a completed preflight failure keeps its job and URL.
+for r in active or runs[:1]:
+    print(r.get("id"))
+' < <(printf '%s\n' "$runs") 2>/dev/null || echo unknown)"
+  [[ "$ids" != unknown ]] || { echo unknown; return 0; }
+  [[ -n "$ids" ]] || { echo none; return 0; }
+  jobs_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-tui-jobs.XXXXXX")" || { echo unknown; return 0; }
+  mkdir -p "$jobs_dir/jobs"
+  printf '%s\n' "$runs" > "$jobs_dir/runs.json"
+  while read -r id; do
+    [[ "$id" =~ ^[0-9]+$ ]] || { rm -rf "$jobs_dir"; echo unknown; return 0; }
+    body="$(github_get "$api/actions/runs/$id/jobs?filter=latest&per_page=100")" || { rm -rf "$jobs_dir"; echo unknown; return 0; }
+    printf '%s\n' "$body" > "$jobs_dir/jobs/$id"
+  done < <(printf '%s\n' "$ids")
+  CMUX_TUI_CI_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../ci" 2>/dev/null && pwd)" python3 - "$jobs_dir" "$now" "$stall" "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-manaflow-ai/cmux}" <<'PY' 2>/dev/null || echo unknown
+import datetime, json, os, re, sys
+jobs_dir, now, stall, web = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+runs = {str(r.get("id")): r for r in json.load(open(os.path.join(jobs_dir, "runs.json")))["workflow_runs"] if isinstance(r, dict)}
+# Jobs whose failure means the run publishes no tree: preflight, builds and publish. The
+# primary macOS leg is left out: build-darwin-fallback rebuilds it when it fails.
+REQUIRED = re.compile(r"^(cmux-tui tree preflight$|build(-linux|-linux-retry|-darwin-fallback)?( / |$)|plan the (Intel )?macOS fallback build$|publish (to R2|tree-addressed))")
+DARWIN_PRIMARY = re.compile(r"^build / .*-apple-darwin")
+PREBUILD = re.compile(r"^(cmux-tui tree preflight$|build(-linux|-linux-retry|-darwin-fallback)?( / |$))")
+# cmux-tui-artifacts-retry re-runs a failed run's failed jobs until attempt MAX_ATTEMPTS
+# (scripts/ci/cmux_tui_artifacts_retry.py): an active attempt before the last is not final.
+# A completed failure retains its error; callers give retries two observations to start.
+# (tree 453a2f94 published on such a retry, 2026-11-18).
+MAX_ATTEMPTS = 3
+def age(stamp):
+    if not stamp:
+        return 0
+    t = datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    return now - int(t.timestamp())
+STOPPED = "stop the Linux legs: the commit does not compile"
+leg_class = None
+try:
+    import importlib.util
+    _spec = importlib.util.spec_from_file_location("cmux_tui_linux_retry_plan", os.path.join(os.environ.get("CMUX_TUI_CI_DIR", ""), "cmux_tui_linux_retry_plan.py"))
+    leg_class = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(leg_class)
+except Exception:
+    leg_class = None
+def job_log(job):
+    """The job's log through gh, or None (no gh, no token, a log GitHub does not serve)."""
+    import subprocess
+    repo = os.environ.get("GITHUB_REPOSITORY") or "manaflow-ai/cmux"
+    try:
+        done = subprocess.run(["gh", "api", f"repos/{repo}/actions/jobs/{job.get('id')}/logs"],
+                              capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    except Exception:
+        return None
+    return done.stdout if done.returncode == 0 else None
+failed, stalled = [], []
+for run_id in sorted(os.listdir(os.path.join(jobs_dir, "jobs"))):
+    run = runs.get(run_id, {})
+    jobs = json.load(open(os.path.join(jobs_dir, "jobs", run_id)))["jobs"]
+    url = run.get("html_url") or f"{web}/actions/runs/{run_id}"
+    bad = [j for j in jobs if j.get("conclusion") in ("failure", "timed_out", "cancelled")
+           and REQUIRED.match(j.get("name", "")) and not DARWIN_PRIMARY.match(j.get("name", ""))]
+    # COMPILE_ERROR_ENDS_THE_WAIT: a leg of an active run that failed in its compile step on a rustc
+    # error of the source's fails again on every re-run (cmux_tui_artifacts_retry.py never re-runs it),
+    # so it is final now, on any attempt, and the waiter stops at this check with the error named
+    # instead of counting the run's other legs as progress. One log read per such leg; a log that
+    # cannot be read is no evidence and the run reads as before. A leg that lost its runner or failed
+    # in setup is built again in the same run (build-linux-retry), so it stays "building".
+    compile_red = ""
+    if bad and run.get("status") != "completed" and leg_class is not None:
+        for j in bad:
+            if " / build " not in j.get("name", "") or not any(
+                    (s.get("name") or "").startswith(leg_class.VERDICT_STEPS) and s.get("conclusion") == "failure"
+                    for s in j.get("steps") or []):
+                continue
+            kind, why = leg_class.classify(j, job_log(j))
+            if kind == "compile-error":
+                compile_red = f"{j['name']} ({why}; no re-run changes a compile error) (the last attempt): {url}"
+                break
+    # The warm compile check beside the legs (cmux-tui-artifacts.yml compile-check-fleet) found a compile error and
+    # cancelled the Linux legs: final on any attempt, as above.
+    if not compile_red and any(j.get("name") == STOPPED and j.get("conclusion") == "failure" for j in jobs):
+        compile_red = f"{STOPPED} (its warm compile check names the error; no re-run changes a compile error) (the last attempt): {url}"
+    if compile_red:
+        failed.append(compile_red)
+        continue
+    if bad and (run.get("status") == "completed" or int(run.get("run_attempt") or 1) >= MAX_ATTEMPTS):
+        # "the last attempt": no retry follows, so await-tree-client.sh ends at this check.
+        last = " (the last attempt)" if int(run.get("run_attempt") or 1) >= MAX_ATTEMPTS else ""
+        failed.append(f"{bad[0]['name']}{last}: {url}")
+        continue
+    if run.get("status") == "completed":
+        continue
+    # Preflight, build and publish jobs hold the tree back; a shadow or upload job may queue.
+    waiting = [j for j in jobs if j.get("status") in ("queued", "waiting", "pending") and not j.get("runner_name")
+               and REQUIRED.match(j.get("name", ""))]
+    late = [j for j in waiting if age(j.get("created_at")) >= stall]
+    if late:
+        j = max(late, key=lambda j: age(j.get("created_at")))
+        labels = ",".join(j.get("labels") or []) or "no label"
+        stalled.append(f"{j.get('name')} queued {age(j.get('created_at')) // 60} min for {labels}: {url}")
+        continue
+    if not jobs and age(run.get("created_at")) >= stall:
+        stalled.append(f"run pending {age(run.get('created_at')) // 60} min with no job started: {url}")
+        continue
+    # 2026-11-27: the primary macOS leg of run 46057516735 (tree 8ddb82e1, 03fefcf7) got a runner
+    # shutdown 28 min in; build-darwin-fallback published the tree 38 min later, 13 min after
+    # NIGHTLY 46057516701 stopped waiting and bundled the older tree of 2bfbcf5a.
+    if any(DARWIN_PRIMARY.match(j.get("name", "")) and j.get("conclusion") in ("failure", "timed_out", "cancelled")
+           for j in jobs):
+        print("rebuilding"); sys.exit(0)
+    # CMUX_TUI_TREE_REPORT_COMPILING=1 (await-tree-client.sh with CMUX_TUI_TREE_CLIENT_COMPILING_ENDS=1):
+    # "compiling" while a preflight or build job is unfinished, or none is listed yet, so the tree is
+    # still a build plus a publish away; "building" once only publishing is left. 2026-11-29: NIGHTLY
+    # 46207768934 (48c3f00f) waited the signer's full 240 s at 01:03Z on tree 78556a30, whose
+    # artifacts run 46207769022 was still compiling and ended failed at 01:52Z.
+    if os.environ.get("CMUX_TUI_TREE_REPORT_COMPILING") == "1":
+        pre = [j for j in jobs if PREBUILD.match(j.get("name", ""))]
+        if not pre or any(j.get("status") != "completed" for j in pre):
+            print("compiling"); sys.exit(0)
+    print("building"); sys.exit(0)
+# A queued alternate publisher can still finish. Its stall is not proof of terminal failure.
+print(("stalled " + stalled[0]) if stalled else ("failed " + failed[0]) if failed else "none")
+PY
+  rm -rf "$jobs_dir"
+}
+
+# Prints who will publish tree <key>, given <candidate>... (the commits whose
+# artifacts runs build it, oldest first), one line:
+#   building <commit>  an active run of <commit> (a candidate's first, then any
+#                      same-key run) is making progress (artifacts_run_progress)
+#   rebuilding <commit> as building, while that run rebuilds its failed primary macOS leg
+#   compiling <commit>  as building, while that run still compiles (CMUX_TUI_TREE_REPORT_COMPILING=1)
+#   stuck <why>        active runs exist, and none of them is making progress: a
+#                      build failed on its last retry attempt, or waits for a runner
+#                      past CMUX_TUI_TREE_RUNNER_STALL_SECONDS
+#   ended              no active run, and a candidate's runs ended
+#   none               no active run, and no candidate has a run yet
+#   unknown            a runs list or a run's jobs could not be read
+# resolve-tree-pending.sh and await-tree-client.sh both read this, so the nightly
+# that decides to wait for a tree and the wait itself judge a publisher alike
+# (2026-11-18: the resolver took owner 44223233076, whose builds had sat queued with
+# no runner since 02:32Z, as a publisher; nightly 44235456054 then waited 45 min on it).
+tree_publisher() {
+  local key="$1" candidate state progress found scan stuck="" skip="" unknown=false ended=false
+  shift
+  for candidate in "$@"; do
+    state="$(artifacts_runs_state "$candidate")"
+    case "$state" in
+      active|ended\ *)
+        [[ "$state" == active ]] || ended=true
+        progress="$(artifacts_run_progress "$candidate")"
+        case "$progress" in
+          building|rebuilding|compiling) echo "$progress $candidate"; return 0 ;;
+          unknown) unknown=true ;;
+          # The first read observed an active run; preserve it across list lag.
+          none) [[ "$state" != active ]] || { echo "building $candidate"; return 0; } ;;
+          *) stuck="the run of ${candidate:0:12} is $progress"; skip="$skip $candidate" ;;
+        esac ;;
+      unknown) unknown=true ;;
+    esac
+  done
+  if [[ "$unknown" == true ]]; then echo unknown; return 0; fi
+  # Inspect alternatives within a finite bound. An incomplete scan cannot prove
+  # that no publisher can finish the tree.
+  for ((scan = 0; scan < 20; scan++)); do
+    found="$(CMUX_TUI_TREE_SKIP_PUBLISHERS="$skip" active_publisher_for_key "$key")"
+    case "$found" in
+      unknown) echo unknown; return 0 ;;
+      "") break ;;
+      *)
+        progress="$(artifacts_run_progress "$found")"
+        case "$progress" in
+          rebuilding|compiling) echo "$progress $found"; return 0 ;;
+          building|none) echo "building $found"; return 0 ;;
+          unknown) echo unknown; return 0 ;;
+          *) stuck="the run of ${found:0:12} is $progress"; skip="$skip $found" ;;
+        esac ;;
+    esac
+  done
+  if (( scan >= 20 )); then echo unknown
+  elif [[ -n "$stuck" ]]; then echo "stuck $stuck"
+  elif [[ "$ended" == true ]]; then echo ended
+  else echo none
+  fi
+}
+
+# Succeeds when every cmux-tui artifacts run of <sha> ended because it was coalesced: its coalesce
+# job (base-coalesce.yml, "coalesce / coalesce") succeeded and its tree preflight was skipped, so it
+# built and published nothing by design (cmux-tui-artifacts.yml builds one feat-cmux-next tree per
+# window). Such a run may end cancelled as well as success: its "keep the feat-cmux-next channel"
+# job shares a concurrency group with the next push's, and GitHub cancels the pending one (run
+# 46270917871 at dff8aab4, 2026-11-29 14:06Z: coalesced, ended cancelled, and the tip's same-tree
+# cmux-tui went red). Fails on any other run, or when a runs or jobs list is unreadable.
+artifacts_runs_coalesced() {
+  local sha="$1" api runs ids id jobs
+  api="${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY:-manaflow-ai/cmux}"
+  runs="$(github_get "$api/actions/workflows/cmux-tui-artifacts.yml/runs?head_sha=$sha&per_page=20")" || return 1
+  ids="$(python3 -c '
+import json, sys
+runs = json.loads(sys.stdin.read())["workflow_runs"]
+if not runs or any(r.get("status") != "completed" or r.get("conclusion") not in ("success", "cancelled") for r in runs):
+    sys.exit(1)
+for r in runs:
+    print(int(r["id"]))
+' < <(printf '%s\n' "$runs") 2>/dev/null)" || return 1
+  while read -r id; do
+    jobs="$(github_get "$api/actions/runs/$id/jobs?filter=latest&per_page=100")" || return 1
+    python3 -c '
+import json, sys
+jobs = json.loads(sys.stdin.read())["jobs"]
+coalesce = [j.get("conclusion") for j in jobs if j.get("name") == "coalesce" or str(j.get("name")).startswith("coalesce /")]
+preflight = [j.get("conclusion") for j in jobs if j.get("name") == "cmux-tui tree preflight"]
+sys.exit(0 if "success" in coalesce and preflight and all(c == "skipped" for c in preflight) else 1)
+' < <(printf '%s\n' "$jobs") 2>/dev/null || return 1
+  done < <(printf '%s\n' "$ids")
 }
 
 # Prints the newer head of the pushed branch (GITHUB_REF) when <sha> was
@@ -502,7 +847,7 @@ active_publisher_for_key() {
 import json, sys
 runs = json.loads(sys.stdin.read())["workflow_runs"]
 assert isinstance(runs, list) and all(isinstance(r, dict) and isinstance(r.get("status"), str) for r in runs)
-' <<<"$body" 2>/dev/null || {
+' < <(printf '%s\n' "$body") 2>/dev/null || {
     echo "note: the cmux-tui artifacts runs list is unreadable: a same-tree run is unknown" >&2; echo unknown; return 0; }
   # Depth 1 only in a shallow checkout: in a full clone --depth writes
   # .git/shallow and truncates history for every worktree sharing it. The blob
@@ -522,7 +867,8 @@ try:
     runs = json.loads(sys.stdin.read()).get("workflow_runs", [])
 except Exception:
     runs = []
-active = [r for r in runs if r.get("status") != "completed"]
+skip = set(sys.argv[1].split())
+active = [r for r in runs if r.get("status") != "completed" and r.get("head_sha") not in skip]
 # The cmux-next branches publish the trees other runs wait for: compare them first.
 active.sort(key=lambda r: r.get("head_branch") not in ("feat-cmux-next", "feat-cmux-next-acpmux"))
 seen = set()
@@ -531,7 +877,7 @@ for run in active:
     if sha not in seen:
         seen.add(sha)
         print(sha)
-' <<<"$body")
+' "${CMUX_TUI_TREE_SKIP_PUBLISHERS:-}" < <(printf '%s\n' "$body"))
   (( ${#candidates[@]} > 0 )) || return 0
   deadline=$(( $(date +%s) + budget ))
   if (( ${#missing[@]} > 0 )); then
@@ -833,6 +1179,9 @@ wait_for_tree() {
         echo "  on a trusted pushed commit of feat-cmux-next or feat-cmux-next-acpmux."
         echo "  Check its runs: https://github.com/manaflow-ai/cmux/actions/workflows/cmux-tui-artifacts.yml"
         echo "  This tree has no artifact yet; re-run after a trusted feat-cmux-next publication."
+        echo "  Only coalesced window runs publish: a 'success' artifacts run at a commit may just be superseded,"
+        echo "  so check the sha256 URL above, not the run's conclusion. A run started at a branch head (a dispatch"
+        echo "  at a pull request) needs that head's tree published: base the branch on a commit whose tree is."
         echo "  A fleet app build can bundle its own daemon without publishing the PR tree."
         echo "  A pull request checks its merge with the base; do not publish a synthetic merge commit from the PR context."
         echo "  When the last trusted run for this tree failed, rerun it from feat-cmux-next."
@@ -873,6 +1222,8 @@ pull_request_base_key() {
 # origin has now are checked too.
 refuse_unpushed_source() {
   [[ -n "${GITHUB_ACTIONS:-}" || -n "${CI_JOB_DIR:-}" ]] && return 0
+  # An explicit CMUX_TUI_TREE_KEY names a published tree to bundle: nothing waits on this commit being published.
+  [[ -n "${CMUX_TUI_TREE_KEY:-}" ]] && return 0
   [[ "$(git -C "$repo_root" rev-parse --is-shallow-repository 2>/dev/null)" == false ]] || return 0
   [[ -n "$(git -C "$repo_root" for-each-ref --count=1 refs/remotes 2>/dev/null)" ]] || return 0
   local last
@@ -902,8 +1253,8 @@ on_origin_branch() {
   descendants="$(git -C "$repo_root" rev-list --ancestry-path "^$commit" --all HEAD 2>/dev/null)" || return 1
   descendants+=$'\n'"$commit"
   for branch in feat-cmux-next feat-cmux-next-acpmux; do
-    sha="$(awk -v ref="refs/heads/$branch" '$2 == ref { print $1 }' <<<"$heads")"
-    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && grep -qxF "$sha" <<<"$descendants" && return 0
+    sha="$(awk -v ref="refs/heads/$branch" '$2 == ref { print $1 }' < <(printf '%s\n' "$heads"))"
+    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && grep -qxF "$sha" < <(printf '%s\n' "$descendants") && return 0
   done
   [[ -n "$heads" ]] || return 1
   # Full SHAs only on both sides: an empty line must never match.
@@ -915,17 +1266,21 @@ on_origin_branch() {
 # True when <binary> reports a build commit whose tree key is this
 # checkout's: the fleet compiled it from this source.
 local_build_matches() {
-  local binary="$1" commit
+  local binary="$1" commit built_key head_key
   [[ -n "$binary" && -x "$binary" ]] || return 1
   commit="$("$binary" --version 2>/dev/null | head -n 1 | sed -n 's/.*(\([0-9a-f]\{40\}\).*/\1/p')"
   [[ -n "$commit" ]] || return 1
-  [[ "$(tree_key "$commit" 2>/dev/null)" == "$(tree_key HEAD)" ]]
+  # A missing object, partial clone or failed key process is a cache miss.
+  # Comparing substitutions directly accepted two empty (failed) keys.
+  built_key="$(tree_key "$commit" 2>/dev/null)" || return 1
+  head_key="$(tree_key HEAD)" || return 1
+  [[ "$built_key" =~ ^[0-9a-f]{40}$ && "$head_key" == "$built_key" ]]
 }
 
 # Fetches a companion binary of tree <key> into <dir>: cmux-tui-<artifact>-<target>
-# (app-host -> cmux-app-host, cloud-server -> cmux-cloud, browser-host ->
+# (app-host -> cmux-app-host, cloud-server -> cmux-cloud-plugin, browser-host ->
 # cmux-browser-host, host -> cmux-tui-host, holder -> cmux-holder, agent-screen-detection ->
-# cmux-agent-screen-detection) that
+# cmux-agent-screen-detection, launch-preread -> cmux-launch-preread) that
 # the commit named by
 # <dir>/source.json published in its attested commit-addressed manifest. Records its
 # sha256, or `none` when that build published none, in <dir>/<file>.sha256.
@@ -1017,11 +1372,12 @@ fetch_tree_companions() {
     return 0
   fi
   fetch_tree_companion "$1" "$2" app-host cmux-app-host
-  fetch_tree_companion "$1" "$2" cloud-server cmux-cloud
+  fetch_tree_companion "$1" "$2" cloud-server cmux-cloud-plugin
   fetch_tree_companion "$1" "$2" browser-host cmux-browser-host
   fetch_tree_companion "$1" "$2" host cmux-tui-host
   fetch_tree_companion "$1" "$2" holder cmux-holder
   fetch_tree_companion "$1" "$2" agent-screen-detection cmux-agent-screen-detection
+  fetch_tree_companion "$1" "$2" launch-preread cmux-launch-preread
   # The app bundles acpmux too; a tree published before its build carried
   # acpmux has none, and the app build compiles it (build-acpmux.sh).
   fetch_tree_companion "$1" "$2" acpmux acpmux
@@ -1131,7 +1487,31 @@ fetch_tree_acpmux() {
     exit 1
   }
   echo "using attested same-tree acpmux companion: $dir/acpmux"
+  # The arm64 companion above is thin. A universal build (a Release reload:
+  # CMUX_NEXT_ACPMUX_ARCHS="arm64 x86_64") also needs the owner's x86_64 slice,
+  # attested by the same manifest; build-acpmux.sh joins the two. Only main and
+  # rc/** publish it, so elsewhere it is recorded as none and build-acpmux.sh
+  # names the missing architecture instead of a failed fetch (a developer Mac's
+  # RAM bench at 7802ece0, 2026-11-22: the fetch succeeded, reload.sh then said
+  # "no published acpmux of its cmux-tui tree could be fetched").
+  if acpmux_wants_x86_64; then
+    local x86_dir
+    TARGET=x86_64-apple-darwin
+    x86_dir="$(tree_dir "$key")"
+    mkdir -p "$x86_dir"
+    cp -f "$source_file" "$x86_dir/source.json"
+    fetch_tree_companion "$key" "$x86_dir" acpmux acpmux
+    TARGET="$GATE_TARGET"
+    if [[ -x "$x86_dir/acpmux" && "$(cat "$x86_dir/acpmux.sha256")" != none ]]; then
+      echo "using attested same-tree x86_64 acpmux companion: $x86_dir/acpmux"
+    else
+      echo "note: tree $key has no x86_64 acpmux (published on main and rc/** only)"
+    fi
+  fi
 }
+
+# Whether the acpmux build asks for an x86_64 slice (build-acpmux.sh reads the same variables).
+acpmux_wants_x86_64() { [[ "${CMUX_NEXT_ACPMUX_ARCHS:-${ARCHS:-}}" =~ x86_64|amd64 ]]; }
 
 # The cmux-next gate: waits for this checkout's tree like fetch, without
 # downloading the binary. A commit superseded by a newer branch head (its
@@ -1181,10 +1561,16 @@ tree_published() {
 #                          it ends, scripts/ci/cmux_next_tree_notify.py starts
 #                          the tree jobs (cmux-next same-tree mode)
 #   tree_state=superseded  a push whose artifacts runs were cancelled or skipped
-#                          while the branch moved on: nothing to test
+#                          while the branch moved on: nothing to test (with
+#                          CMUX_TUI_TREE_TIP_SUITE set, a tip suite, deferred
+#                          instead: no newer run tests this exact commit)
 #   tree_state=failed      nothing will publish it (tree_reason says why)
 #   tree_state=skipped     CMUX_TUI_TREE_BASE_FALLBACK=1 and no tree in the
 #                          history is published: the tree jobs do not run
+# plus tree_refill=1 and tree_source=<publisher sha> when a deferred or failed
+# tree may have no live run to fill it (the publisher's runs were unread for the
+# rate limit, or ended without publishing): cmux-next's same-tree-refill job
+# (scripts/ci/cmux_next_tree_refill.py) then makes sure one does.
 # With CMUX_TUI_TREE_BASE_FALLBACK=1 a tree that is not ready is replaced by
 # the newest published one in the history (resolve-newest-published): ready,
 # with tree_fetch_key= for the tree jobs' CMUX_TUI_TREE_KEY.
@@ -1209,7 +1595,7 @@ tree_published() {
 probe_checkout_tree() {
   local key legacy publisher="${CMUX_TUI_TREE_PUBLISHER_SHA:-}"
   local base_key="" source="" state="" reason="" recheck="${CMUX_TUI_TREE_RECHECK_SECONDS:-20}" superseded=""
-  local fetch_key="" resolved="" publisher_unknown="" head_sha=""
+  local fetch_key="" resolved="" publisher_unknown="" head_sha="" refill=""
   key="$(tree_key HEAD)"
   legacy="$(legacy_tree_key HEAD)"
   [[ "$legacy" == "$key" ]] && legacy=""
@@ -1281,12 +1667,34 @@ probe_checkout_tree() {
     ended\ *)
       superseded=""
       [[ "$source" == commit:* && -n "$publisher" ]] && superseded="$(superseded_by "$publisher" "$state")"
-      if [[ -n "$superseded" ]]; then
+      if [[ -n "$superseded" && -n "${CMUX_TUI_TREE_TIP_SUITE:-}" ]]; then
+        # A tip suite (cmux-next.yml tip_daemon_suite) is the base's verdict for this exact commit, and in a
+        # landing burst the push that would publish its tree is always cancelled by the next one: until
+        # 2026-11-27 every such run read superseded and skipped daemon-test (one daemon-test verdict in 14
+        # tip daemon suite runs from 21:54Z to 05:23Z). No other run tests this commit's daemon tree, so
+        # the newer head being tested does not apply. Its wait marker (tip_suite, which
+        # cmux_next_tree_notify.is_current keeps past a moved tip) waits for the tree's next publish: the
+        # next window's push with this key, or cmux-tui-tree-request.yml.
+        state=deferred
+        reason="the cmux-tui artifacts run for ${source#*:} was cancelled by a newer push ($superseded), and this tip suite tests this exact commit; tree $key's next publish starts the tree jobs"
+      elif [[ -n "$superseded" ]]; then
         state=superseded
         reason="$(git -C "$repo_root" rev-parse HEAD) was superseded by $superseded on ${GITHUB_REF#refs/heads/}: its tree $key was not published, and the newer head is tested"
+      elif [[ "$source" == commit:* && -n "$publisher" ]] && artifacts_runs_coalesced "$publisher"; then
+        # A coalesced push (cmux-tui-artifacts.yml's coalesce job: one feat-cmux-next build per
+        # window, #48943) builds nothing by design, so its success is no failed publish. Until
+        # 2026-11-22 the tip read it as one, and every coalesced tip's same-tree cmux-tui was red
+        # (run 44988509777 at 80e3d5099479: "ended without publishing tree 3c101a06 (success)").
+        # The wait marker stays: the tree's next publish (the next window's push with this key, a
+        # re-run of this run, or cmux-tui-tree-request.yml) starts the tree jobs.
+        state=deferred
+        reason="the cmux-tui artifacts run for ${source#*:} was coalesced (one feat-cmux-next build per window, base-coalesce.yml), so it builds no tree; tree $key's next publish starts the tree jobs"
       else
         reason="the cmux-tui artifacts runs for ${source#*:} ended without publishing tree $key (${state#ended }). Re-run that run, or for an unmerged commit: $(pin_push_hint)"
         state=failed
+        # DEFERRED_TREE_HAS_A_FILLER (cmux#51086): no live run will publish the tree; the run's
+        # same-tree-refill job re-runs that publisher once, or reports the tier red (tree_refill).
+        refill=1
       fi ;;
     none)
       if [[ -z "$source" && -n "$publisher_unknown" && "${GITHUB_EVENT_NAME:-}" == pull_request ]]; then
@@ -1317,7 +1725,12 @@ probe_checkout_tree() {
       # artifacts run, when it ends, starts the tree jobs through the wait
       # marker (published) or reports the miss (cmux_next_tree_notify.py).
       state=deferred
-      reason="the GitHub API rate limit refused reading the cmux-tui artifacts runs for ${source#*:} and resets after this check's wait, so this run does not wait for tree $key: its publisher's artifacts run starts the tree jobs when it publishes, or reports the miss when it ends without publishing" ;;
+      # DEFERRED_TREE_HAS_A_FILLER (cmux#51086): an unread publisher may already have ended unpublished
+      # (cmux#50471 at 0d0b49cc: run 45060021944 hung in a download, its notify was refused, and every re-run
+      # of the pull request's run deferred to it again). tree_refill=1 has the run's same-tree-refill job wait
+      # out the limit and read it: published, live, re-run once, or reported red. Never a wait on nothing.
+      refill=1
+      reason="the GitHub API rate limit refused reading the cmux-tui artifacts runs for ${source#*:} and resets after this check's wait, so this run does not wait for tree $key: its publisher's artifacts run starts the tree jobs when it publishes, or reports the miss when it ends without publishing; same-tree-refill reads it once the limit resets" ;;
     *) state=failed
       reason="could not read the cmux-tui artifacts runs for ${source#*:} (GitHub API), so no publisher of tree $key is known; re-run this check" ;;
   esac
@@ -1327,8 +1740,8 @@ probe_checkout_tree() {
   # tree in its history, or are skipped when there is none. Never failed.
   if [[ "$state" != ready && "${CMUX_TUI_TREE_BASE_FALLBACK:-}" == 1 ]]; then
     if resolved="$(CMUX_TUI_TREE_DISPATCH='' GITHUB_STEP_SUMMARY='' resolve_newest_published_tree)"; then
-      fetch_key="$(awk -F= '$1 == "key" { print $2 }' <<<"$resolved")"
-      reason="this pull request changes no cmux-tui or ghostty-next path; its tree $key is $state, so the tree jobs use the newest published tree $fetch_key (from $(awk -F= '$1 == "source_commit" { print substr($2, 1, 12) }' <<<"$resolved"))"
+      fetch_key="$(awk -F= '$1 == "key" { print $2 }' < <(printf '%s\n' "$resolved"))"
+      reason="this pull request changes no cmux-tui or ghostty-next path; its tree $key is $state, so the tree jobs use the newest published tree $fetch_key (from $(awk -F= '$1 == "source_commit" { print substr($2, 1, 12) }' < <(printf '%s\n' "$resolved")))"
       state=ready
     else
       reason="this pull request changes no cmux-tui or ghostty-next path, its tree $key is $state, and no tree in its recent history is published; the tree jobs are skipped"
@@ -1350,7 +1763,11 @@ probe_checkout_tree() {
       echo "tree_key=$key"
       [[ -z "$fetch_key" ]] || echo "tree_fetch_key=$fetch_key"
       echo "tree_state=$state"
-      echo "tree_reason=$(tr -d '\r\n' <<<"$reason")"
+      echo "tree_reason=$(tr -d '\r\n' < <(printf '%s\n' "$reason"))"
+      if [[ -n "$refill" && "$state" != ready && "$state" != skipped && "$source" == commit:* ]]; then
+        echo "tree_refill=1"
+        echo "tree_source=${source#commit:}"
+      fi
     } >> "$GITHUB_OUTPUT"
   fi
   return 0
@@ -1413,6 +1830,33 @@ resolve_exact_tree() {
 # (no sha256; a failed read counts as not published), 2 published but
 # unverifiable. resolve-newest-published and verify-key (the tree-commit
 # marker writer, scripts/cmux-next/tree-commit-marker.sh) share it.
+manifest_has_universal_darwin() {
+  python3 -c '
+import json, re, sys
+bins = json.load(open(sys.argv[1])).get("binaries") or {}
+for name in ("cmux-tui-aarch64-apple-darwin", "cmux-tui-x86_64-apple-darwin"):
+    v = bins.get(name, "")
+    if not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{64}", v):
+        raise SystemExit(1)
+' "$1" 2>/dev/null
+}
+
+verify_commit_manifest_universal() {
+  local rev="$1" dir="$2" had_manifest=0
+  if download "$BASE/$rev/manifest.json?t=$(date +%s)" "$dir/commit-manifest.json" 2>/dev/null; then
+    had_manifest=1
+    if manifest_has_universal_darwin "$dir/commit-manifest.json"; then
+      return 0
+    fi
+  fi
+  if download "$BASE/$rev/manifest-universal.json?t=$(date +%s)" "$dir/commit-manifest-universal.json" 2>/dev/null \
+    && manifest_has_universal_darwin "$dir/commit-manifest-universal.json"; then
+    return 0
+  fi
+  (( had_manifest )) && return 2
+  return 1
+}
+
 verify_published_key() {
   local key="$1" dir="$2"
   verified_commit="" verified_sha="" verified_manifest_sha=""
@@ -1428,6 +1872,37 @@ verify_published_key() {
     verified_manifest_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["binaries"].get(sys.argv[2], ""))' "$dir/manifest.json" "cmux-tui-$TARGET" 2>/dev/null || true)"
   fi
   [[ -n "$verified_manifest_sha" && "$verified_manifest_sha" == "$verified_sha" ]] || return 2
+  if [[ "${CMUX_TUI_TREE_REQUIRE_X86_64:-}" == 1 ]]; then
+    if manifest_has_universal_darwin "$dir/manifest.json"; then
+      return 0
+    fi
+    if download "$BASE/$verified_commit/manifest-universal.json?t=$(date +%s)" "$dir/manifest-universal.json" 2>/dev/null \
+      && manifest_has_universal_darwin "$dir/manifest-universal.json"; then
+      return 0
+    fi
+    # Check tree-level universal marker written by an earlier RC run on the same cmux-tui tree.
+    local u_commit="" u_manifest="" u_arm_sha="" u_actual_sha=""
+    if download "$BASE/tree/$key/universal.json?t=$(date +%s)" "$dir/universal.json" 2>/dev/null; then
+      read -r u_commit u_manifest u_arm_sha < <(python3 -c '
+import json, re, sys
+d = json.load(open(sys.argv[1]))
+k, c, m = d.get("key"), d.get("commit"), d.get("manifest")
+arm = (d.get("binaries") or {}).get("cmux-tui-" + sys.argv[3], "")
+if k == sys.argv[2] and isinstance(c, str) and re.fullmatch(r"[0-9a-f]{40}", c) and m in ("manifest.json", "manifest-universal.json") and isinstance(arm, str) and re.fullmatch(r"[0-9a-f]{64}", arm):
+    print(c, m, arm)
+' "$dir/universal.json" "$key" "$TARGET" 2>/dev/null || true)
+      if [[ "$u_commit" =~ ^[0-9a-f]{40}$ ]] \
+        && download "$BASE/$u_commit/$u_manifest?t=$(date +%s)" "$dir/u-manifest.json" 2>/dev/null \
+        && manifest_has_universal_darwin "$dir/u-manifest.json"; then
+        u_actual_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["binaries"].get(sys.argv[2], ""))' "$dir/u-manifest.json" "cmux-tui-$TARGET" 2>/dev/null || true)"
+        if [[ -n "$u_actual_sha" && "$u_actual_sha" == "$u_arm_sha" ]]; then
+          verified_commit="$u_commit"
+          return 0
+        fi
+      fi
+    fi
+    return 3
+  fi
 }
 
 # Prints commit=<publishing commit> for a verified published tree <key>
@@ -1455,6 +1930,80 @@ verify_key_command() {
   esac
 }
 
+# The tree inputs (cmux-tui-tree-inputs.txt) that no published binary compiles in: cmux-tui crates read them
+# only in their tests, which the artifacts workflow runs before it publishes, so they are key inputs, but a change
+# to them alone leaves every binary of the tree as it was. Each is read at test time and named so in its crate:
+# the Settings window's string table (cmux-config language_tests.rs: "so it is read at test time"), the sidebar
+# layout cases (cmux-layout-reducer sidebar_layout_tests.rs, tests/sidebar_layout_app.rs) and the v2 gate lines
+# (acpmux benches/v2/tests.rs). pin-cmux-tui-same-daemon-key.test.sh fails when one leaves the inputs list.
+TEST_ONLY_TREE_INPUTS=(
+  "tree Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d"
+  "blob Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json"
+  "tree scripts/cmux-next/v2-gates.d"
+)
+
+# same-daemon-key: what a warm slot's DEV build (scripts/cmux-next/loop.py) bundles when HEAD's own tree is
+# not published. A lane that adds a Settings string changes Localizable.xcstrings.d, a test-time key input, so
+# its tree has a key of its own, published only once it merges: lane/wallpaper-finder-picker (Swift, webviews and
+# three Settings strings, no Rust) failed at once in its slot ("cmux-tui for this checkout's tree 5e448ed0... is
+# not published ... CMUX_TUI_TREE_WAIT_SECONDS=0 does not wait for it", 2026-12-10). Its base's tree 57af9b43 has
+# the same binaries. The newest published tree in HEAD's history (resolve-newest-published, within
+# CMUX_TUI_TREE_SEARCH_COMMITS (200) commits and CMUX_TUI_TREE_MAX_AGE_HOURS (168)) is printed when its commit
+# has HEAD's copy of every input but TEST_ONLY_TREE_INPUTS; an older tree cannot match when that one does not
+# (an input changed after it, and so after every older one). Exit 3 when HEAD's own tree is published, 1 when no
+# tree matches (the slot builds the daemons with cargo), 4 when publication could not be read.
+same_daemon_key() {
+  local own rc=0 out key from
+  own="$(tree_key HEAD)" || { echo "same-daemon-key: no tree key for HEAD" >&2; exit 4; }
+  (verify_key_command "$own") >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0) echo "same-daemon-key: HEAD's own tree $own is published" >&2; exit 3 ;;
+    1) ;;
+    *) echo "same-daemon-key: could not tell whether HEAD's tree $own is published (verify-key exit $rc)" >&2; exit 4 ;;
+  esac
+  out="$(CMUX_TUI_TREE_DISPATCH='' GITHUB_STEP_SUMMARY='' CMUX_TUI_TREE_SAME_PATHS='' \
+    CMUX_TUI_TREE_SEARCH_COMMITS="${CMUX_TUI_TREE_SEARCH_COMMITS:-200}" \
+    CMUX_TUI_TREE_MAX_AGE_HOURS="${CMUX_TUI_TREE_MAX_AGE_HOURS:-168}" resolve_newest_published_tree)" || {
+    echo "same-daemon-key: HEAD's tree $own is not published, and no tree in its history is" >&2
+    exit 1
+  }
+  key="$(awk -F= '$1 == "key" { print $2 }' < <(printf '%s\n' "$out"))"
+  from="$(awk -F= '$1 == "source_commit" { print $2 }' < <(printf '%s\n' "$out"))"
+  [[ "$key" =~ ^[0-9a-f]{40}$ && "$from" =~ ^[0-9a-f]{40}$ ]] || { echo "same-daemon-key: the resolver printed no key" >&2; exit 4; }
+  # The key over HEAD's inputs list less TEST_ONLY_TREE_INPUTS, for both commits: the tree key's own hashing (a
+  # `tree` input with listed blobs under it hashes those blobs), so this is the key the test-time inputs leave.
+  local compiled_head compiled_from
+  compiled_head="$(compiled_inputs_key HEAD)" && compiled_from="$(compiled_inputs_key "$from")" || {
+    echo "same-daemon-key: could not key the compiled inputs of HEAD and ${from:0:12}" >&2; exit 4; }
+  if [[ "$compiled_head" != "$compiled_from" ]]; then
+    echo "same-daemon-key: HEAD's tree $own is not published, and HEAD changes a compiled tree input since ${from:0:12}, whose tree $key is the newest published" >&2
+    exit 1
+  fi
+  echo "same-daemon-key: HEAD's tree $own is not published; tree $key of ${from:0:12} has HEAD's compiled inputs (only test-time inputs differ)" >&2
+  echo "$key"
+}
+
+# compiled_inputs_key <rev>: cmux_tui_tree_key.py's v2 key of <rev> over this checkout's inputs list without
+# TEST_ONLY_TREE_INPUTS.
+compiled_inputs_key() {
+  python3 -I - "$repo_root/scripts/ci/cmux_tui_tree_key.py" "$script_dir/cmux-tui-tree-inputs.txt" "$1" \
+    "${TEST_ONLY_TREE_INPUTS[@]}" <<'PY'
+import importlib.util, sys, tempfile
+from pathlib import Path
+script, inputs, rev, *excluded = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cmux_tui_tree_key", script)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+drop = {" ".join(e.split()) for e in excluded}
+kept = [line for line in Path(inputs).read_text(encoding="utf-8").splitlines() if " ".join(line.split()) not in drop]
+with tempfile.NamedTemporaryFile("w", suffix=".txt") as listed:
+    listed.write("\n".join(kept) + "\n")
+    listed.flush()
+    module.INPUTS = Path(listed.name)
+    print(module.tree_key(rev, "v2"))
+PY
+}
+
 # The nightly's resolver: the newest commit within the last
 # CMUX_TUI_TREE_SEARCH_COMMITS (default 50) commits of HEAD whose v2 tree is
 # published and whose publishing commit's attested manifest carries the same
@@ -1469,17 +2018,126 @@ verify_key_command() {
 # No commit needs a green "cmux-next Release compile (Xcode 26)": the nightly
 # compiles the app at the resolved commit itself and publishes nothing when
 # that fails, so the feed keeps its last good build (the same rule as the
-# promote guard since #25786). Leo, 2026-10-26: "SKIP THE OLD FUCKING NIGHTLY
-# BUILDS THEN WE'RE JSUT BUILDING FROM THE TIP" and "Just fucking compile on
+# promote guard since #25786). Leo, 2026-10-26: "Skip the old nightly
+# builds then we're jsut building from the tip" and "Just compile on
 # Linux." CMUX_TUI_TREE_REQUIRE_RELEASE_GREEN, which nightly.yml set to make a
 # fallback commit wait for that Mac job, is ignored with a notice: nightly-next
 # run 40427307041 failed here when the only published tree in the window,
 # fb384d011b85's, had no such job. Every skipped commit and its reason is
 # listed on a miss.
+# The tick's promotion walk (nightly-next-tick.yml) calls this resolver once per
+# commit it walks back, and each call searched the same 50-commit window again:
+# tick 45774766096 (2026-11-26) spent 366 s in its request step for 5 commits,
+# 46-87 s each, almost all of it recomputing three tree keys per commit and probing
+# the same ~39 unpublished trees. CMUX_TUI_TREE_PROBE_CACHE (a directory; set by
+# default only inside that workflow, under its job's RUNNER_TEMP) keeps across the
+# calls of one job:
+#   - every commit's tree keys (a pure function of the commit and of the key script,
+#     whose blob names the file), and
+#   - each probe's verdict: a verified tree for good, "not published" for
+#     CMUX_TUI_TREE_PROBE_CACHE_TTL seconds (default 300), so a tree that publishes
+#     mid-tick is seen by the next tick at the latest. An unverifiable tree is
+#     never kept. The nightly's second search after its wait never reads it.
+if [[ -z "${CMUX_TUI_TREE_PROBE_CACHE+x}" && "${GITHUB_WORKFLOW_REF:-}" == */.github/workflows/nightly-next-tick.yml@* && -n "${RUNNER_TEMP:-}" ]]; then
+  CMUX_TUI_TREE_PROBE_CACHE="$RUNNER_TEMP/cmux-tui-tree-probes"
+fi
+probe_cache_dir() {
+  local dir="${CMUX_TUI_TREE_PROBE_CACHE:-}"
+  [[ -n "$dir" ]] || return 1
+  mkdir -p "$dir" 2>/dev/null || return 1
+  printf '%s' "$dir"
+}
+# probe_cache_keys <rev>: prints the cached "v2 legacy..." keys of <rev>; 1 on a miss.
+probe_cache_keys() {
+  local dir file
+  dir="$(probe_cache_dir)" || return 1
+  file="$dir/keys-$(git -C "$repo_root" hash-object "$repo_root/scripts/ci/cmux_tui_tree_key.py" 2>/dev/null || echo none).tsv"
+  [[ -f "$file" ]] || return 1
+  awk -F '\t' -v r="$1" '$1 == r { print $2; found=1; exit } END { exit !found }' "$file"
+}
+probe_cache_put_keys() { # <rev> <keys...>
+  local dir rev="$1"; shift
+  dir="$(probe_cache_dir)" || return 0
+  printf '%s\t%s\n' "$rev" "$*" >> "$dir/keys-$(git -C "$repo_root" hash-object "$repo_root/scripts/ci/cmux_tui_tree_key.py" 2>/dev/null || echo none).tsv" 2>/dev/null || true
+}
+probe_cache_file() {
+  local dir
+  dir="$(probe_cache_dir)" || return 1
+  printf '%s/probes-%s-%s%s.tsv' "$dir" "$TARGET" "${CMUX_TUI_TREE_REQUIRE_X86_64:+x86_64-}" "$(printf '%s' "$BASE" | cksum | cut -d' ' -f1)"
+}
+# probe_cache_get <key>: prints "good <commit>" or "absent" for a usable verdict; 1 on a miss.
+probe_cache_get() {
+  local file now ttl
+  file="$(probe_cache_file)" || return 1
+  [[ -f "$file" ]] || return 1
+  now="$(date +%s)" ttl="${CMUX_TUI_TREE_PROBE_CACHE_TTL:-300}"
+  [[ "$ttl" =~ ^[0-9]+$ ]] || ttl=300
+  awk -F '\t' -v k="$1" -v now="$now" -v ttl="$ttl" '
+    $1 == k && $2 == "good" { v = "good " $3 }
+    $1 == k && $2 == "absent" && now - $4 < ttl && v == "" { v = "absent" }
+    END { if (v == "") exit 1; print v }' "$file"
+}
+probe_cache_put() { # <key> good <commit> | <key> absent
+  local file
+  file="$(probe_cache_file)" || return 0
+  printf '%s\t%s\t%s\t%s\n' "$1" "$2" "${3:-}" "$(date +%s)" >> "$file" 2>/dev/null || true
+}
+
+# resolve_channel_tree <tip> <tip_time> <tip_key> <max_age_hours> <temp_dir>: the last look after a
+# window miss (CMUX_TUI_TREE_CHANNEL_LOOK=1). The commit window counts commits, not hours: at about
+# 60 merges an hour, 300 commits are 5 h. Nightly 46157002388 (2026-11-28, tip 1708b0ea) found no
+# fallback when cmux-tui-artifacts builds had failed for 8 h: the newest published tree, c6cd14b5's,
+# was 384 commits back, under the 24 h bound, and the nightly failed at "Bundle the cmux-tui client"
+# after its 45 min wait. The channel pointer (channels/$CMUX_TUI_TREE_CHANNEL.json, default
+# feat-cmux-next, moved by scripts/ci/cmux_tui_channel_keeper.py only to a published, daemon-tested
+# tree) names one such tree at one read. It is used when its commit is in the tip's history (when the
+# checkout has that history), within the age bound, and its tree verifies against the commit's
+# manifest like every other candidate. Prints the same lines as the window search.
+resolve_channel_tree() {
+  local tip="$1" tip_time="$2" tip_key="$3" max_age="$4" dir="$5" channel commit key rev_time behind_hours behind
+  channel="${CMUX_TUI_TREE_CHANNEL:-feat-cmux-next}"
+  download "$BASE/channels/$channel.json?t=$(date +%s)" "$dir/channel.json" 2>/dev/null \
+    || { echo "channel $channel: unreadable; no channel fallback" >&2; return 1; }
+  read -r commit key < <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("commit") or "-", d.get("key") or "-")' "$dir/channel.json" 2>/dev/null) || true
+  [[ "${commit:-}" =~ ^[0-9a-f]{40}$ && "${key:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "channel $channel: no commit and key; no channel fallback" >&2; return 1; }
+  if ! git cat-file -e "$commit^{commit}" 2>/dev/null; then
+    git fetch --no-recurse-submodules -q --no-tags --depth=1 origin "$commit" 2>/dev/null || true
+  fi
+  rev_time="$(git log -1 --format=%ct "$commit" 2>/dev/null)" \
+    || { echo "channel $channel: commit ${commit:0:12} is not readable here; no channel fallback" >&2; return 1; }
+  if [[ "$(git rev-parse --is-shallow-repository)" != true ]] && ! git merge-base --is-ancestor "$commit" "$tip" 2>/dev/null; then
+    echo "channel $channel: commit ${commit:0:12} is not in the history of the tip ${tip:0:12}; no channel fallback" >&2
+    return 1
+  fi
+  behind_hours=$(( (tip_time - rev_time) / 3600 ))
+  (( behind_hours < 0 )) && behind_hours=0
+  if (( tip_time - rev_time > max_age * 3600 )); then
+    echo "channel $channel: tree $key of ${commit:0:12} is ${behind_hours} h behind the tip (bound ${max_age} h); no channel fallback" >&2
+    return 1
+  fi
+  if ! verify_published_key "$key" "$dir"; then
+    echo "channel $channel: tree $key does not verify (manifest of ${verified_commit:-none}); no channel fallback" >&2
+    return 1
+  fi
+  behind="$(git rev-list --count "$commit..$tip" 2>/dev/null || echo 0)"
+  echo "resolved cmux-tui tree $key from the $channel channel (${commit:0:12}, $behind commits and $behind_hours h behind the tip ${tip:0:12}, tip tree ${tip_key:-unknown}); published by $verified_commit" >&2
+  printf 'commit=%s\nkey=%s\nsource_commit=%s\ntip_key=%s\nbehind=%s\nbehind_hours=%s\n' "$verified_commit" "$key" "$commit" "$tip_key" "$behind" "$behind_hours"
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    {
+      echo "### cmux-tui client"
+      echo "- tree: \`$key\` from the \`$channel\` channel (tip tree \`${tip_key:-unknown}\`)"
+      echo "- build commit (app and daemon): \`$commit\` ($behind commits and $behind_hours h behind the tip \`$tip\`)"
+      echo "- publishing commit (manifest sha256 verified): \`$verified_commit\`"
+    } >> "$GITHUB_STEP_SUMMARY"
+  fi
+}
+
 resolve_newest_published_tree() {
   local limit max_age temp_dir rev rev_time tip_time behind_hours key candidate commit vrc tip tip_key behind=0 checked=0 distinct=0
   local bad_keys=" " good_keys=" " skips=""
   local i same_path skewed skipped_skew=0 same_paths=() tip_blobs=()
+  local cached cached_keys legacy_keys
   if [[ -n "${CMUX_TUI_TREE_REQUIRE_RELEASE_GREEN:-}" ]]; then
     echo "notice: CMUX_TUI_TREE_REQUIRE_RELEASE_GREEN is ignored: the nightly's own compile is the gate (#25786), so a published tree needs no Mac Release compile" >&2
   fi
@@ -1500,23 +2158,33 @@ resolve_newest_published_tree() {
   # The nightly runs the TIP's workflow but checks out the resolved commit, so
   # that commit must carry the tip's copy of these paths (the workflow file):
   # otherwise the workflow calls scripts the build commit does not have.
-  read -r -a same_paths <<<"${CMUX_TUI_TREE_SAME_PATHS:-}"
+  read -r -a same_paths < <(printf '%s\n' "${CMUX_TUI_TREE_SAME_PATHS:-}")
   for same_path in ${same_paths[@]+"${same_paths[@]}"}; do
     tip_blobs+=("$(git rev-parse -q --verify "HEAD:$same_path" 2>/dev/null || echo missing)")
   done
-  # A depth-1 CI checkout holds no window; deepen once (best effort). Only
-  # this commit's history: a bare `fetch --deepen` deepens every branch of
-  # origin, which outlasted path routing's 5 minutes (#18698).
-  if [[ "$(git rev-parse --is-shallow-repository)" == true ]] && (( $(git rev-list --count HEAD) < limit )); then
-    git fetch -q --no-tags --deepen="$limit" origin "$tip" 2>/dev/null \
-      || echo "warning: could not deepen the shallow checkout; searching the history it has" >&2
-  fi
   temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-tui-tree.XXXXXX")"
   # shellcheck disable=SC2064 # expand now: the trap must remove this temp dir
   trap "rm -rf '$temp_dir'" EXIT
-  # Commit-date order covers both parents of a merge (a safe-push auto-merge
-  # puts the previous branch tip on the second parent).
-  while read -r rev; do
+  # HEAD is always first in a single-tip date-ordered walk. Probe it before
+  # fetching any history: a verified tip needs no ancestor, especially on
+  # a hosted RC runner with only a depth-64 checkout and a 300-commit window.
+  local index revs=("$tip") ancestor
+  for ((index = 0; index < limit; index++)); do
+    if (( index == 1 )); then
+      # Only a tip miss needs the history. Deepen this tip once, best effort;
+      # a bare fetch --deepen would fetch every branch (#18698).
+      if [[ "$(git rev-parse --is-shallow-repository)" == true ]] && (( $(git rev-list --count "$tip") < limit )); then
+        git fetch --no-recurse-submodules -q --no-tags --deepen="$limit" origin "$tip" 2>/dev/null \
+          || echo "warning: could not deepen the shallow checkout; searching the history it has" >&2
+      fi
+      # Preserve date order over both parents of merges, and exclude the
+      # already-probed tip. Never fetch past the original candidate bound.
+      while IFS= read -r ancestor; do
+        [[ "$ancestor" == "$tip" ]] || revs+=("$ancestor")
+      done < <(git rev-list --date-order --max-count="$limit" "$tip")
+    fi
+    (( index < ${#revs[@]} )) || break
+    rev="${revs[$index]}"
     checked=$((checked + 1))
     rev_time="$(git log -1 --format=%ct "$rev")"
     behind_hours=$(( (tip_time - rev_time) / 3600 ))
@@ -1537,23 +2205,50 @@ resolve_newest_published_tree() {
       skips+="  ${rev:0:12}: $skewed differs from the tip"$'\n'
       skipped_skew=$((skipped_skew + 1)); behind=$((behind + 1)); continue
     fi
-    key="$(tree_key "$rev" 2>/dev/null)" || { skips+="  ${rev:0:12}: no tree key"$'\n'; behind=$((behind + 1)); continue; }
+    if cached_keys="$(probe_cache_keys "$rev")"; then
+      read -r key legacy_keys < <(printf '%s\n' "$cached_keys")
+    else
+      key="$(tree_key "$rev" 2>/dev/null)" || { skips+="  ${rev:0:12}: no tree key"$'\n'; behind=$((behind + 1)); continue; }
+      legacy_keys="$(legacy_tree_key "$rev" | tr '\n' ' ')"
+      probe_cache_put_keys "$rev" "$key" $legacy_keys
+    fi
     # The v2 key first, then this commit's compatibility keys (v2-legacy, v1):
     # trees published before docs-only filtering exist only under those, and
     # they stay valid fallbacks for the nightly. key becomes the key actually
     # published, as fetch and resolve-commit report it.
     commit=""
-    for candidate in "$key" $(legacy_tree_key "$rev"); do
+    # When universal darwin binaries are required (RC / Intel builds), a commit's own
+    # published manifest (built on rc/* or main with CMUX_TUI_DARWIN_X86_64=1) carries
+    # both arm64 and x86_64 even if the shared tree/<key>/source.json was first written
+    # by an arm64-only feat-cmux-next commit.
+    if [[ "${CMUX_TUI_TREE_REQUIRE_X86_64:-}" == 1 ]] && verify_commit_manifest_universal "$rev" "$temp_dir"; then
+      commit="$rev"
+    fi
+    for candidate in "$key" $legacy_keys; do
+      [[ -z "$commit" ]] || break
       [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] || continue
       [[ "$bad_keys" == *" $candidate "* ]] && continue
       # A verified tree is checked once.
-      commit="$(tr ' ' '\n' <<<"$good_keys" | awk -F= -v k="$candidate" '$1 == k { print $2; exit }')"
+      commit="$(tr ' ' '\n' < <(printf '%s\n' "$good_keys") | awk -F= -v k="$candidate" '$1 == k { print $2; exit }')"
       [[ -n "$commit" ]] && { key="$candidate"; break; }
       distinct=$((distinct + 1))
       vrc=0
-      verify_published_key "$candidate" "$temp_dir" || vrc=$?
+      if cached="$(probe_cache_get "$candidate")"; then
+        if [[ "$cached" == good\ * ]]; then verified_commit="${cached#good }"; else vrc=1; fi
+      else
+        verify_published_key "$candidate" "$temp_dir" || vrc=$?
+        case "$vrc" in
+          0) probe_cache_put "$candidate" good "$verified_commit" ;;
+          1) probe_cache_put "$candidate" absent ;;
+        esac
+      fi
       if (( vrc == 1 )); then
         echo "tree $candidate (${rev:0:12}): not published" >&2
+        bad_keys+="$candidate "; continue
+      fi
+      if (( vrc == 3 )); then
+        echo "tree $candidate (${rev:0:12}): arm64-only (manifest of ${verified_commit:0:12} lacks cmux-tui-x86_64-apple-darwin); skipping" >&2
+        skips+="  ${rev:0:12}: tree ${candidate:0:12} arm64-only (no x86_64-apple-darwin)"$'\n'
         bad_keys+="$candidate "; continue
       fi
       if (( vrc != 0 )); then
@@ -1579,7 +2274,10 @@ resolve_newest_published_tree() {
       } >> "$GITHUB_STEP_SUMMARY"
     fi
     return 0
-  done < <(git rev-list --date-order --max-count="$limit" HEAD)
+  done
+  if [[ "${CMUX_TUI_TREE_CHANNEL_LOOK:-}" == 1 ]] && resolve_channel_tree "$tip" "$tip_time" "$tip_key" "$max_age" "$temp_dir"; then
+    return 0
+  fi
   echo "error: no published cmux-tui tree in the last $limit commits of ${tip:0:12} ($checked checked, $distinct distinct trees, $skipped_skew skipped because ${CMUX_TUI_TREE_SAME_PATHS:-no path} differs from the tip): no commit there has a tree under $BASE/tree/<key>/ whose publishing commit's manifest sha256 matches. Publish one (pin-cmux-tui.sh --help) or raise CMUX_TUI_TREE_SEARCH_COMMITS." >&2
   [[ -z "$skips" ]] || printf 'skipped commits, newest first:\n%s' "$skips" >&2
   exit 1
@@ -1597,6 +2295,23 @@ resolve_newest_published_tree() {
 # run for the tip, or an active run of the same tree, exists; it fails at once
 # when none does (this job holds actions: read, so it starts no publisher), when
 # the publisher ends without publishing, or when the bound is hit.
+# Universal clients need the job-level verdict as well as the workflow state.
+# The workflow can remain "active" while unrelated sibling jobs finish, even
+# when every publisher is known unable to produce the required artifact.
+# Reuse the retry/fallback-aware classifier; stalls and unreadable results
+# are not terminal. Do not spend extra time waiting on API quota for this probe.
+universal_artifacts_wait_state() {
+  local sha="$1" state progress
+  state="$(artifacts_runs_state "$sha")"
+  if [[ "$state" == active ]]; then
+    progress="$(CMUX_TUI_TREE_RATE_LIMIT_WAIT_SECONDS=0 artifacts_run_progress "$sha")"
+    case "$progress" in
+      failed\ *) state="ended $progress" ;;
+    esac
+  fi
+  echo "$state"
+}
+
 resolve_newest_published_or_await_tip() {
   local wait_seconds rc=0 tip key state sha_file
   if [[ "${GITHUB_WORKFLOW_REF:-}" == */.github/workflows/nightly.yml@* ]]; then
@@ -1617,6 +2332,54 @@ resolve_newest_published_or_await_tip() {
   (( rc == 1 )) || exit "$rc"
   tip="$(git -C "$repo_root" rev-parse HEAD)"
   key="$(tree_key HEAD)" || { echo "error: cannot compute the tree key of the tip ${tip:0:12}" >&2; exit 1; }
+  if [[ "${CMUX_TUI_TREE_REQUIRE_X86_64:-}" == 1 ]]; then
+    local wait_dir deadline waited=0 poll=20 check_every="${CMUX_TUI_TREE_RUN_CHECK_SECONDS:-300}" next_check
+    wait_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-tui-tip-x86.XXXXXX")"
+    # Universal binaries can land as cmux-tui/$tip/manifest.json, cmux-tui/$tip/manifest-universal.json
+    # (supplementing an arm64-only commit manifest from feat-cmux-next), or tree/$key/universal.json.
+    universal_ready() {
+      verify_commit_manifest_universal "$tip" "$wait_dir" || verify_published_key "$key" "$wait_dir"
+    }
+    if ! universal_ready; then
+      state="$(universal_artifacts_wait_state "$tip")"
+      if [[ "$state" != active && "$state" != unknown ]]; then
+        rm -rf "$wait_dir"
+        {
+          echo "error: the tip ${tip:0:12} has no universal (arm64 + x86_64) cmux-tui manifest and no cmux-tui artifacts run is publishing it."
+          case "$state" in
+            none) echo "  No cmux-tui artifacts run exists for $tip." ;;
+            *) echo "  Its runs ended without publishing a universal manifest: ${state#ended }." ;;
+          esac
+        } >&2
+        exit 1
+      fi
+      echo "waiting up to ${wait_seconds}s for universal (arm64 + x86_64) cmux-tui manifest of tip ${tip:0:12} (artifacts runs: $state)" >&2
+      deadline=$((SECONDS + wait_seconds))
+      next_check=$((SECONDS + check_every))
+      while ! universal_ready; do
+        if (( SECONDS >= deadline )); then
+          rm -rf "$wait_dir"
+          echo "error: timed out after ${wait_seconds}s waiting for universal cmux-tui manifest of ${tip:0:12}" >&2
+          exit 1
+        fi
+        if (( SECONDS >= next_check )); then
+          state="$(universal_artifacts_wait_state "$tip")"
+          if [[ "$state" != active && "$state" != unknown ]]; then
+            rm -rf "$wait_dir"
+            echo "error: cmux-tui artifacts run for ${tip:0:12} ended without publishing a universal manifest (${state#ended })" >&2
+            exit 1
+          fi
+          next_check=$((SECONDS + check_every))
+        fi
+        sleep "$poll"
+        waited=$((waited + poll))
+      done
+    fi
+    rm -rf "$wait_dir"
+    echo "the tip's universal cmux-tui manifest for ${tip:0:12} is published; resolving again" >&2
+    CMUX_TUI_TREE_PROBE_CACHE="" resolve_newest_published_tree
+    return 0
+  fi
   if ! tree_published "$key"; then
     state="$(artifacts_runs_state "$tip")"
     # Fail fast only on a confirmed miss: the tip's runs read and none active, and
@@ -1641,7 +2404,7 @@ resolve_newest_published_or_await_tip() {
     rm -f "$sha_file"
   fi
   echo "the tip's tree $key is published; resolving again" >&2
-  resolve_newest_published_tree
+  CMUX_TUI_TREE_PROBE_CACHE="" resolve_newest_published_tree
 }
 
 # fetch_pinned <url> <sha256> <destination> <label>
@@ -1681,10 +2444,12 @@ fetch_pin() {
     rm -f "$dir/cmux-app-host"
   fi
   if [[ -n "$pin_cloud_server_url" ]]; then
-    fetch_pinned "$pin_cloud_server_url" "$pin_cloud_server_sha256" "$dir/cmux-cloud" cmux-cloud
+    fetch_pinned "$pin_cloud_server_url" "$pin_cloud_server_sha256" "$dir/cmux-cloud-plugin" cmux-cloud-plugin
   else
-    rm -f "$dir/cmux-cloud"
+    rm -f "$dir/cmux-cloud-plugin"
   fi
+  # Its name before CMUX-938: cmux-cloud is the cmux Cloud CLI that people type.
+  rm -f "$dir/cmux-cloud"
   if [[ -n "$pin_browser_host_url" ]]; then
     fetch_pinned "$pin_browser_host_url" "$pin_browser_host_sha256" "$dir/cmux-browser-host" cmux-browser-host
   else
@@ -1694,6 +2459,11 @@ fetch_pin() {
     fetch_pinned "$pin_agent_screen_detection_url" "$pin_agent_screen_detection_sha256" "$dir/cmux-agent-screen-detection" cmux-agent-screen-detection
   else
     rm -f "$dir/cmux-agent-screen-detection"
+  fi
+  if [[ -n "$pin_launch_preread_url" ]]; then
+    fetch_pinned "$pin_launch_preread_url" "$pin_launch_preread_sha256" "$dir/cmux-launch-preread" cmux-launch-preread
+  else
+    rm -f "$dir/cmux-launch-preread"
   fi
 }
 
@@ -1717,12 +2487,12 @@ case "$cmd" in
     manifest_url="$BASE/$commit/manifest.json"
     download "$manifest_url" "$temp_dir/manifest.json" || {
       echo "error: $manifest_url is not published; run the cmux-tui artifacts workflow on $commit (see --help)" >&2; exit 1; }
-    read -r manifest_commit sha256 run app_host_sha256 cloud_server_sha256 browser_host_sha256 agent_screen_detection_sha256 < <(python3 - "$temp_dir/manifest.json" "cmux-tui-$TARGET" "cmux-tui-app-host-$TARGET" "cmux-tui-cloud-server-$TARGET" "cmux-tui-browser-host-$TARGET" "cmux-tui-agent-screen-detection-$TARGET" <<'PY'
+    read -r manifest_commit sha256 run app_host_sha256 cloud_server_sha256 browser_host_sha256 agent_screen_detection_sha256 launch_preread_sha256 < <(python3 - "$temp_dir/manifest.json" "cmux-tui-$TARGET" "cmux-tui-app-host-$TARGET" "cmux-tui-cloud-server-$TARGET" "cmux-tui-browser-host-$TARGET" "cmux-tui-agent-screen-detection-$TARGET" "cmux-tui-launch-preread-$TARGET" <<'PY'
 import json, re, sys
 m = json.load(open(sys.argv[1]))
 run = re.search(r"/actions/runs/(\d+)", m.get("attestationUrl") or "")
 binaries = m.get("binaries", {})
-print(m.get("sourceCommit", ""), binaries.get(sys.argv[2], ""), run.group(1) if run else "-", binaries.get(sys.argv[3], "") or "-", binaries.get(sys.argv[4], "") or "-", binaries.get(sys.argv[5], "") or "-", binaries.get(sys.argv[6], "") or "-")
+print(m.get("sourceCommit", ""), binaries.get(sys.argv[2], ""), run.group(1) if run else "-", binaries.get(sys.argv[3], "") or "-", binaries.get(sys.argv[4], "") or "-", binaries.get(sys.argv[5], "") or "-", binaries.get(sys.argv[6], "") or "-", binaries.get(sys.argv[7], "") or "-")
 PY
 )
     [[ "$run" == - ]] && run=""
@@ -1730,6 +2500,7 @@ PY
     [[ "$cloud_server_sha256" == - ]] && cloud_server_sha256=""
     [[ "$browser_host_sha256" == - ]] && browser_host_sha256=""
     [[ "$agent_screen_detection_sha256" == - ]] && agent_screen_detection_sha256=""
+    [[ "$launch_preread_sha256" == - ]] && launch_preread_sha256=""
     [[ "$manifest_commit" == "$commit" && "$sha256" =~ ^[0-9a-f]{64}$ ]] || {
       echo "error: $manifest_url does not describe cmux-tui-$TARGET for $commit" >&2; exit 1; }
     url="$BASE/$commit/cmux-tui-$TARGET"
@@ -1750,11 +2521,11 @@ PY
     cloud_server_url=""
     if [[ "$cloud_server_sha256" =~ ^[0-9a-f]{64}$ ]]; then
       cloud_server_url="$BASE/$commit/cmux-tui-cloud-server-$TARGET"
-      download "$cloud_server_url" "$temp_dir/cmux-cloud"
-      [[ "$(sha256_of "$temp_dir/cmux-cloud")" == "$cloud_server_sha256" ]] || {
+      download "$cloud_server_url" "$temp_dir/cmux-cloud-plugin"
+      [[ "$(sha256_of "$temp_dir/cmux-cloud-plugin")" == "$cloud_server_sha256" ]] || {
         echo "error: $cloud_server_url does not match its manifest" >&2; exit 1; }
     else
-      echo "note: $commit published no cmux-cloud; the pin bundles none"
+      echo "note: $commit published no Cloud app server; the pin bundles none"
     fi
     browser_host_url=""
     if [[ "$browser_host_sha256" =~ ^[0-9a-f]{64}$ ]]; then
@@ -1773,6 +2544,15 @@ PY
         echo "error: $agent_screen_detection_url does not match its manifest" >&2; exit 1; }
     else
       echo "note: $commit published no cmux-agent-screen-detection; the pin bundles none"
+    fi
+    launch_preread_url=""
+    if [[ "$launch_preread_sha256" =~ ^[0-9a-f]{64}$ ]]; then
+      launch_preread_url="$BASE/$commit/cmux-tui-launch-preread-$TARGET"
+      download "$launch_preread_url" "$temp_dir/cmux-launch-preread"
+      [[ "$(sha256_of "$temp_dir/cmux-launch-preread")" == "$launch_preread_sha256" ]] || {
+        echo "error: $launch_preread_url does not match its manifest" >&2; exit 1; }
+    else
+      echo "note: $commit published no cmux-launch-preread; the pin bundles none"
     fi
     {
       echo "# Hosted cmux-tui that release and RC builds bundle (dogfood builds use the same-tree binary). Refresh: scripts/cmux-next/pin-cmux-tui.sh --help"
@@ -1796,6 +2576,10 @@ PY
       if [[ -n "$agent_screen_detection_url" ]]; then
         echo "agent_screen_detection_url=$agent_screen_detection_url"
         echo "agent_screen_detection_sha256=$agent_screen_detection_sha256"
+      fi
+      if [[ -n "$launch_preread_url" ]]; then
+        echo "launch_preread_url=$launch_preread_url"
+        echo "launch_preread_sha256=$launch_preread_sha256"
       fi
     } > "$pin_file"
     echo "pinned $commit ($version)"
@@ -1834,10 +2618,10 @@ PY
     mode_from_args "$@"
     [[ "$mode" == tree ]] && TARGET="$(host_tree_target)"
     if [[ "$mode" == tree ]]; then
-      echo "$(tree_dir "$(checkout_tree_key)")/cmux-cloud"
+      echo "$(tree_dir "$(checkout_tree_key)")/cmux-cloud-plugin"
     else
       read_pin
-      echo "$repo_root/cmux-tui/target/hosted/$pin_commit/cmux-cloud"
+      echo "$repo_root/cmux-tui/target/hosted/$pin_commit/cmux-cloud-plugin"
     fi
     ;;
   acpmux-path)
@@ -1865,6 +2649,16 @@ PY
       echo "$repo_root/cmux-tui/target/hosted/$pin_commit/cmux-agent-screen-detection"
     fi
     ;;
+  launch-preread-path)
+    mode_from_args "$@"
+    [[ "$mode" == tree ]] && TARGET="$(host_tree_target)"
+    if [[ "$mode" == tree ]]; then
+      echo "$(tree_dir "$(checkout_tree_key)")/cmux-launch-preread"
+    else
+      read_pin
+      echo "$repo_root/cmux-tui/target/hosted/$pin_commit/cmux-launch-preread"
+    fi
+    ;;
   resolve-commit)
     resolve_tree_commit
     ;;
@@ -1882,8 +2676,22 @@ PY
     [[ "${1:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "error: active-publisher takes a 40-hex tree key" >&2; exit 2; }
     active_publisher_for_key "$1"
     ;;
+  run-progress)
+    [[ "${1:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "error: run-progress takes a 40-hex commit" >&2; exit 2; }
+    artifacts_run_progress "$1"
+    ;;
+  tree-publisher)
+    [[ "${1:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "error: tree-publisher takes a 40-hex tree key" >&2; exit 2; }
+    for candidate in "${@:2}"; do
+      [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] || { echo "error: tree-publisher candidate $candidate is not a 40-hex commit" >&2; exit 2; }
+    done
+    tree_publisher "$@"
+    ;;
   resolve-exact)
     resolve_exact_tree
+    ;;
+  same-daemon-key)
+    same_daemon_key
     ;;
   fallback-key)
     # A head that changes no tree input (its key equals its base's) tests the
@@ -1908,10 +2716,10 @@ PY
       fallback_refs+=("$(git -C "$repo_root" rev-parse HEAD)")
       [[ -z "$(git -C "$repo_root" rev-parse -q --verify "$fallback_base^{commit}")" ]] \
         || fallback_refs+=("+refs/heads/${fallback_base#origin/}:refs/remotes/$fallback_base")
-      git -C "$repo_root" fetch -q --no-tags --depth="$fallback_depth" "$fallback_remote" "${fallback_refs[@]}" \
+      git -C "$repo_root" fetch --no-recurse-submodules -q --no-tags --depth="$fallback_depth" "$fallback_remote" "${fallback_refs[@]}" \
         || echo "fallback-key: could not deepen the shallow checkout; using the history it has" >&2
     elif (( ${#fallback_refs[@]} )); then
-      git -C "$repo_root" fetch -q --no-tags "$fallback_remote" "${fallback_refs[@]}" \
+      git -C "$repo_root" fetch --no-recurse-submodules -q --no-tags "$fallback_remote" "${fallback_refs[@]}" \
         || echo "fallback-key: could not fetch $fallback_base" >&2
     fi
     if ! fallback_rev="$(git -C "$repo_root" merge-base HEAD "$fallback_base" 2>/dev/null)"; then
@@ -1928,7 +2736,7 @@ PY
       exit 1
     fi
     resolved="$(CMUX_TUI_TREE_DISPATCH='' GITHUB_STEP_SUMMARY='' resolve_newest_published_tree)" || exit 1
-    awk -F= '$1 == "key" { print $2 }' <<<"$resolved" | grep .
+    awk -F= '$1 == "key" { print $2 }' < <(printf '%s\n' "$resolved") | grep .
     ;;
   wait)
     wait_for_checkout_tree
@@ -1950,7 +2758,7 @@ PY
       esac
     done
     if [[ -z "$rev" && "$version" == v2 ]]; then checkout_tree_key; exit 0; fi
-    python3 "$repo_root/scripts/ci/cmux_tui_tree_key.py" --version "$version" "${rev:-HEAD}"
+    tree_key_of "$version" "${rev:-HEAD}"
     ;;
   show)
     read_pin

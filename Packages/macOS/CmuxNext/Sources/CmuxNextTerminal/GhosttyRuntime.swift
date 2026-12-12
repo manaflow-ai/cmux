@@ -4,7 +4,7 @@ public import CmuxNextDesign
 import CmuxNextWakeups
 import GhosttyNextKit
 import os
-import CmuxNextCompat
+public import CmuxNextCompat
 
 /// Process-wide libghostty app (`ghostty_app_t`) plus the user's Ghostty
 /// configuration.
@@ -18,6 +18,9 @@ import CmuxNextCompat
 /// Created lazily; the first access to ``shared`` runs `ghostty_init`.
 public final class GhosttyRuntime {
     public static let shared = GhosttyRuntime()
+
+    /// Where a BEL's audio file loads and plays, off the main thread (``GhosttyBellSettings/ring(on:)``, #79960).
+    public let bellSounds = SoundLane()
 
     /// Nil when libghostty failed to initialize; surfaces then stay blank.
     private(set) var app: ghostty_app_t?
@@ -65,6 +68,8 @@ public final class GhosttyRuntime {
     let hostKeybindCache = HostKeybindCache()
     private var observers: [any NSObjectProtocol] = []
     private var appearanceObservation: NSKeyValueObservation?
+    var paddingObservation: Task<Void, Never>?
+    var loadedChromePaddingFloor: Int?
 
     private init() {
         var phase = ContinuousClock.now
@@ -85,7 +90,9 @@ public final class GhosttyRuntime {
             return
         }
         mark("ghostty_init")
+        let initialPaddingFloor = Int(Metrics.terminalChromePaddingFloor)
         guard let config = Self.loadConfig(diagnostics: &configDiagnostics, opacity: &configuredBackgroundOpacity) else { return }
+        loadedChromePaddingFloor = initialPaddingFloor
         mark("config_load")
         self.config = config
         refreshConfiguredWorkingDirectory()
@@ -122,7 +129,9 @@ public final class GhosttyRuntime {
         guard let app else { return }
         var diagnostics: [String] = []
         var opacity: Double = 1
+        let nextPaddingFloor = Int(Metrics.terminalChromePaddingFloor)
         guard let fresh = Self.loadConfig(diagnostics: &diagnostics, opacity: &opacity) else { return }
+        loadedChromePaddingFloor = nextPaddingFloor
         configuredBackgroundOpacity = opacity
         adoptedDuringReload = false
         applyColorTransitionToSurfaces()
@@ -227,7 +236,7 @@ public final class GhosttyRuntime {
         }
         let fallbackFamilies = fontOverride.family == nil ? [] : GhosttyConfigFontFamily.families(
             inFiles: finalizedLoadedFiles(of: config))
-        for line in fontOverrideLines(fontOverride, fallbackFamilies: fallbackFamilies) {
+        for line in fontOverrideLines(fontOverride, fallbackFamilies: fallbackFamilies) + fontOverride.cursorLines {
             line.withCString { ghostty_config_load_string(config, $0, UInt(line.utf8.count), "cmux.json") }
         }
         return finalizeConfig(config, diagnostics: &diagnostics, opacity: &opacity, theme: theme)
@@ -267,11 +276,19 @@ public final class GhosttyRuntime {
         let backgroundImageOpacity = configGet(config, &imagePath, key: "background-image") ? Double(imageOpacity) : nil
         opacity = min(max(configured, 0), 1)
         seeThroughLoaded = seeThroughShown
+        let ownerPaintsBackground = Self.terminalBackgroundOverridden || Self.seeThroughShown
         if let line = GhosttyRuntimeSurfacePolicy.override(configuredOpacity: opacity, opacityCells: opacityCells,
-                                                           ownerPaintsBackground: Self.terminalBackgroundOverridden || Self.seeThroughShown,
+                                                           ownerPaintsBackground: ownerPaintsBackground,
                                                            backgroundImageOpacity: backgroundImageOpacity) {
             line.withCString { ghostty_config_load_string(config, $0, UInt(line.utf8.count), "cmux-next") }
         }
+        // `appearance.terminalCellBackgrounds`: a program's explicit cell backgrounds over the translucent sheet.
+        let cellMode = Self.backgroundOverride.cellBackgrounds
+        for line in GhosttyRuntimeSurfacePolicy.cellBackgroundLines(mode: cellMode, configuredOpacity: opacity,
+                                                                    ownerPaintsBackground: ownerPaintsBackground) {
+            line.withCString { ghostty_config_load_string(config, $0, UInt(line.utf8.count), "cmux-next") }
+        }
+        applyChromePaddingFloor(to: config)
         ghostty_config_finalize(config)
         loadImageStorageDefaultIfUnset(into: config)
         let count = ghostty_config_diagnostics_count(config)
@@ -355,6 +372,7 @@ public final class GhosttyRuntime {
                 MainDelivery().run { self?.applyColorScheme(application.effectiveAppearance) }
             }
         }
+        installPaddingObserver()
     }
 
     /// Forward app activation so Ghostty can dim unfocused cursors.
@@ -474,5 +492,25 @@ nonisolated enum GhosttyRuntimeSurfacePolicy {
         guard let imageOpacity = backgroundImageOpacity else { return "background-opacity = 0" }
         let raised = imageOpacity * min(max(configuredOpacity, 0), 1) / imageCarrierOpacity
         return "background-opacity = \(imageCarrierOpacity)\nbackground-image-opacity = \(raised)"
+    }
+
+    /// How far an explicit cell background's lightness may be from the theme background before it is fully drawn,
+    /// under `tint` (Ghostty's `background-cells-neutral-fade`).
+    static let cellNeutralFade = 0.5
+
+    /// The config lines for `appearance.terminalCellBackgrounds`; empty for `opaque`.
+    ///
+    /// - Parameter mode: The setting.
+    /// - Parameter configuredOpacity: The resolved `background-opacity`.
+    /// - Parameter ownerPaintsBackground: As in ``override(configuredOpacity:opacityCells:ownerPaintsBackground:backgroundImageOpacity:)``.
+    /// - Returns: Lines for `ghostty_config_load_string`. `window` takes the window's opacity only while the window
+    ///   is translucent or see-through.
+    static func cellBackgroundLines(mode: TerminalCellBackgrounds, configuredOpacity: Double,
+                                    ownerPaintsBackground: Bool) -> [String] {
+        let opacity = min(max(configuredOpacity, 0), 1)
+        let window = (mode == .window || mode == .tintWindow) && (opacity < 1 || ownerPaintsBackground)
+        let tint = mode == .tint || mode == .tintWindow
+        return (window ? ["background-cells-opacity = \(opacity)"] : [])
+            + (tint ? ["background-cells-neutral-fade = \(cellNeutralFade)"] : [])
     }
 }

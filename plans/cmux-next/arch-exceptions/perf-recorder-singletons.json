@@ -1,0 +1,11 @@
+{
+  "date": "2026-11-28",
+  "row": "stateful_singletons",
+  "allow": 3,
+  "why": "The DEBUG and bench flight recorder (debug.perf): PerfRecorder.shared is the one per-process ring that every resize step, phase, tick, busy span and mark appends to. Its record bodies are #if DEBUG || CMUX_BENCH_HOOKS, so a Release build appends nothing to it. ResizeCommitMarks.shared and ResizeGestureTicks.shared are the per-gesture commit probe and display-tick client. They come with the views-window lane's ResizeStepLog (913a9f13) and compile in every build. In Release they keep state only while someone streams the live-resize debug log, and the commit probe leaves its window when the stream stops. All three are fed from static call sites (ShellWindow.setFrame, the layout's frame tick, the pane springs) that have no init path to inject through.",
+  "author": "perf-recorder lane (claude opus)",
+  "owner": "perf-recorder lane (moves the recorder's state into an instance AppServices injects into ResizeStepTimes' callers when the resize call sites get an injection path)",
+  "receipt": "Review (independent Claude Opus subagent, not the author): SHIP at 5335b0e90edc2cddb630c403e762bd058a330ae5",
+  "expiry": "2026-12-28",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
+}
