@@ -86,7 +86,8 @@ compile_app_ffi_zip() {
   command -v cargo >/dev/null 2>&1 || { echo "error: cargo is not available to build CCmuxAppFFI from source" >&2; exit 1; }
   if [[ "${CMUX_NIGHTLY_APP_FFI_ARCHS:-}" == *x86_64* ]]; then
     # build-app-ffi.sh refuses a Rust target the toolchain lacks; an arm64 builder has no x86_64 std by default.
-    (cd cmux-tui && rustup target add x86_64-apple-darwin aarch64-apple-darwin) >&2
+    # shellcheck source=../lib/rust-targets.sh
+    (cd cmux-tui && source "$root/scripts/lib/rust-targets.sh" && ensure_rust_targets x86_64-apple-darwin aarch64-apple-darwin) >&2
   fi
   out="${CMUX_NIGHTLY_APP_FFI_OUT:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nightly-app-ffi-$$}"
   rm -rf "$out"
@@ -214,6 +215,9 @@ while IFS= read -r path; do specs+=(":(exclude,literal)$path"); done < <(bash sc
 # wait; one blobless --shallow-since='3 days ago' fetch took 252 s in all and found the commit's parent).
 deepen_since() {
   local tip
+  # Only an already shallow checkout is deepened: --shallow-since in a full clone would write .git/shallow
+  # (tests/test_ci_no_shallow_dev_fetch.py). The loop below checks it too before calling this.
+  [[ "$(git rev-parse --is-shallow-repository)" == true ]] || return 1
   tip="$(git rev-parse "$rev")"
   git fetch --no-recurse-submodules --no-tags --quiet --filter=blob:none --shallow-since="$1" "$remote" "$tip" 2>/dev/null \
     || git fetch --no-recurse-submodules --no-tags --quiet --shallow-since="$1" "$remote" "$tip" 2>/dev/null

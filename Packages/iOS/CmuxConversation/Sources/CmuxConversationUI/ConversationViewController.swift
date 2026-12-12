@@ -224,13 +224,18 @@ public final class ConversationViewController: UIViewController {
     var scrollProbe: ConversationScrollProbe?
     /// DEBUG lab: transcript dynamics or a held 120 Hz, for device A/B runs.
     var transcriptDynamics: ConversationTranscriptDynamicsDriver?
+    /// DEBUG bench: told of every transcript update (`benchOnUpdate`, +Bench).
+    var benchUpdateObserver: ((ConversationBenchUpdate) -> Void)?
     #endif
     /// Draws the frame UIKit skips when a fling starts.
     private(set) lazy var decelerationFill = ConversationDecelerationFillDriver(collectionView: collectionView)
-    /// A status-bar tap's animated scroll to the top is running. Messages
-    /// loads history only once it comes to rest at the spinner, so a page
-    /// never lands under (and is never chased by) that animation.
-    var isScrollingToTop = false
+    /// A status-bar tap's animated scroll to the top (`ConversationScrollToTop`).
+    /// Messages loads history only once it comes to rest at the spinner, so a
+    /// page never lands under (and is never chased by) that animation.
+    var scrollToTop = ConversationScrollToTop()
+    var isScrollingToTop: Bool { scrollToTop.isRunning }
+    /// Watches a running scroll to the top for the rest nothing reports.
+    private let scrollToTopFrames = ConversationLiveFramePacer()
     /// Each side's own layout margin: the system margin plus that side's
     /// safe-area inset. Rows place incoming bubbles on the left one and
     /// outgoing bubbles on the right one; an iPhone Duo's vertical system
@@ -330,6 +335,10 @@ public final class ConversationViewController: UIViewController {
     required init?(coder: NSCoder) { fatalError() }
 
     public override func viewDidLoad() {
+        #if DEBUG
+        let benchOpenStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("open transcript viewDidLoad", since: benchOpenStart) }
+        #endif
         super.viewDidLoad()
         ConversationFirstUseWarmUp.start()
         if traitCollection.displayScale > 0 { ConversationTheme.displayScale = traitCollection.displayScale }
@@ -366,6 +375,7 @@ public final class ConversationViewController: UIViewController {
         composer.translatesAutoresizingMaskIntoConstraints = false
         composer.delegate = self
         composer.onOpenAttachment = { [weak self] id, view in self?.openComposerAttachment(id, from: view) }
+        composer.fieldFrameDidChange = { [weak self] in self?.updateComposerBacking() }
         composer.linkPreview.fetch = { [weak store] url in await store?.fetchLinkPreview(for: url) }
         if let placeholder = options.placeholder { composer.placeholderText = placeholder }
         composerContainer.addSubview(composer)
@@ -455,6 +465,11 @@ public final class ConversationViewController: UIViewController {
         installCatchUp()
         observeKeyboardFrames()
         installTranslation()
+        // A conversation opens on its newest message. The store can outlive its screen (a
+        // Chief's session keeps it), and a reader who left from far up in history left the
+        // window there: the next screen would open on that window's last message as if it were
+        // the newest, with the new ones arriving out of sight below it.
+        store.showNewest()
         store.claimPrimary(self) { [weak self] change in self?.storeDidChange(change) }
         store.prepareLiveMessage = { [weak self] message in self?.bubbleTextPreparation(for: message) }
         store.start()
@@ -588,6 +603,10 @@ public final class ConversationViewController: UIViewController {
     }
 
     public override func viewDidLayoutSubviews() {
+        #if DEBUG
+        let benchOpenStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("transcript viewDidLayoutSubviews", since: benchOpenStart) }
+        #endif
         super.viewDidLayoutSubviews()
         keyboardDock.refresh()
         // With the keyboard up Messages insets the composer by the system
@@ -610,6 +629,7 @@ public final class ConversationViewController: UIViewController {
         composer.maximumFieldHeight = max(ConversationTheme.composerMinHeight, fieldBottom - contentTop - 3.3)
         restoreSideInsetPin()
         layoutReplyOverlay()
+        updateComposerBacking()
     }
 
     public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -691,7 +711,8 @@ public final class ConversationViewController: UIViewController {
         // Resting on the newest message counts as following it, whatever the
         // flag says (an interactive keyboard dismissal drags the content away
         // from the bottom mid-gesture, then settles back onto it).
-        if !collectionView.isTracking, !collectionView.isDecelerating, hasPositionedInitially, isNearBottom(tolerance: 2) {
+        // (The end of a window that is away from the newest messages is not the bottom.)
+        if !collectionView.isTracking, !collectionView.isDecelerating, hasPositionedInitially, store.isAtNewest, isNearBottom(tolerance: 2) {
             isPinnedToBottom = true
         }
         // Wherever the reader is, what sits right above the composer stays
@@ -983,6 +1004,15 @@ public final class ConversationViewController: UIViewController {
         collectionView.contentOffset.y >= bottomOffset.y - tolerance
     }
 
+    /// Tells the composer whether messages are behind its field now (`ConversationComposerBacking`):
+    /// after a scroll, a layout pass and a change to the rows.
+    func updateComposerBacking() {
+        guard isViewLoaded, composer.window != nil else { return }
+        let contentBottom = collectionView.convert(CGPoint(x: 0, y: collectionView.contentSize.height), to: composer).y
+        composer.messagesAreBehindField = ConversationComposerBacking.messagesAreBehindField(
+            contentBottom: contentBottom, fieldTop: composer.fieldGlass.frame.minY)
+    }
+
     // MARK: Rows
 
     private func storeDidChange(_ change: ConversationStoreChange) {
@@ -990,6 +1020,7 @@ public final class ConversationViewController: UIViewController {
         probeChange(change)
         defer { probeSection(.storeDidChange, since: probeStart) }
         detailsController?.storeDidChange(change)
+        announceArrivalBelowWindow()
         switch change {
         case .connection:
             updateConnectionStatus()
@@ -1031,25 +1062,82 @@ public final class ConversationViewController: UIViewController {
             liveGate.endPageHold()
             applyTranscriptChange(change)
             if case .live = change { trimAfterArrival() }
+            spendLiveFrame(after: change)
         }
+    }
+
+    /// Another person's change just applied: what arrives before the next display frame waits
+    /// for it and lands as one update (see `ConversationLiveChangeGate`), so a burst costs one
+    /// update a frame however many messages it carries.
+    private func spendLiveFrame(after change: ConversationStoreChange) {
+        switch change {
+        case .live(_, sentByMe: false), .typing: break
+        default: return
+        }
+        liveGate.spendFrame()
+        liveFrames.start { [weak self] in self?.liveFrameBegan() ?? false }
+    }
+
+    /// A display frame began after another person's change: applies what arrived since, and
+    /// returns whether the frame after is wanted (something applied in this one).
+    private func liveFrameBegan() -> Bool {
+        switch windowTrim.beginFrame(isBusy: liveGate.held != nil || isPageOnItsWay) {
+        case .trim:
+            // This frame is the trim's (`ConversationWindowTrimPacing`): other people's changes
+            // wait for the next one, as after a change of theirs, and so does a measured page
+            // (`measureAhead`). On the next turn: after everything this display frame began with.
+            liveGate.spendFrame()
+            Task { @MainActor [weak self] in self?.trimWindowInItsFrame() }
+            return true
+        case .release:
+            // Each goes on from where it waited, on the next turns of the main thread.
+            let landings = landingsAfterWindowTrim
+            landingsAfterWindowTrim = []
+            for landing in landings { landing.resume() }
+            // The page the trim held back (`ConversationWindowTrimPacing.holdsPages`).
+            maybeLoadOlder()
+            maybeLoadNewer()
+        case .free:
+            break
+        }
+        guard let held = liveGate.beginFrame() else { return windowTrim.wantsFrame }
+        rebuild(change: held)
+        if case .live = held { trimAfterArrival() }
+        liveGate.spendFrame()
+        return true
     }
 
     /// Applies a transcript change, after what the live gate held.
     private func applyTranscriptChange(_ change: ConversationStoreChange) {
         if let held = liveGate.release() {
-            if change == .prepended {
+            if change == .prepended || change == .appended {
                 // An older page landed while other people's changes
                 // waited (under the finger, or behind a page being
                 // measured). The store holds both, so neither the live
                 // rows nor the page's splice match the rows on screen:
                 // one full build lands them together as a page, measured
                 // ahead, with no motion (what waited shows in place).
-                rebuild(change: .prepended, measured: nil, splice: nil, generation: nil, builtFrom: nil, fullBuild: true)
+                rebuild(change: change, measured: nil, splice: nil, generation: nil, builtFrom: nil, fullBuild: true)
                 return
             }
             rebuild(change: held)
         }
         rebuild(change: change)
+    }
+
+    /// An older page lands with no motion, the reader's rows held where they are. When other
+    /// people's messages waited behind it (`applyTranscriptChange` builds them into the page),
+    /// a reader following the newest message would be left above them, the new message under
+    /// the composer until the next arrival: they end on it, as after any arrival.
+    private func followBottomAfterPage() {
+        guard isPinnedToBottom, store.isAtNewest, hasPositionedInitially, !collectionView.isTracking,
+              !collectionView.isDecelerating, activeFlights.isEmpty, pendingFlight == nil else { return }
+        let bottom = bottomOffset
+        guard collectionView.contentOffset.y < bottom.y - 0.5 else { return }
+        UIView.performWithoutAnimation {
+            collectionView.contentOffset = bottom
+            collectionView.layoutIfNeeded()
+        }
     }
 
     /// Whether a landed page waits now (see `ConversationPageLanding`).
@@ -1058,8 +1146,44 @@ public final class ConversationViewController: UIViewController {
             isTracking: collectionView.isTracking,
             isDecelerating: collectionView.isDecelerating,
             offsetY: collectionView.contentOffset.y,
-            topInset: collectionView.adjustedContentInset.top
+            topInset: collectionView.adjustedContentInset.top,
+            isScrollingToTop: isScrollingToTop
         )
+    }
+
+    // MARK: Scroll to the top
+
+    /// A status-bar tap: UIKit starts its scroll to the top of what is loaded.
+    private func beginScrollToTop() {
+        scrollToTop.begin(at: CACurrentMediaTime(), offsetY: collectionView.contentOffset.y)
+        scrollToTopFrames.start { [weak self] in self?.scrollToTopFrame() ?? false }
+    }
+
+    /// A display frame during the scroll: one that stopped moving is over
+    /// (something cancelled UIKit's animation, which then reports nothing).
+    private func scrollToTopFrame() -> Bool {
+        if scrollToTop.hasRested(at: CACurrentMediaTime(), offsetY: collectionView.contentOffset.y) {
+            endScrollToTop(stoppingAt: collectionView.contentOffset.y)
+        }
+        return isScrollingToTop
+    }
+
+    /// The scroll to the top is over (`ConversationScrollToTop`).
+    /// `stoppingAt`: UIKit's animation may have frames left, and ends here at
+    /// that offset, so none of them moves the transcript after a page lands.
+    /// `landing`: a page that waited lands now, and the page above is asked
+    /// for; false from inside a transcript update or the scroll view's own
+    /// update, which do both themselves.
+    private func endScrollToTop(stoppingAt offsetY: CGFloat? = nil, landing: Bool = true) {
+        guard isScrollingToTop else { return }
+        scrollToTop.end()
+        scrollToTopFrames.stop()
+        if let offsetY {
+            collectionView.setContentOffset(CGPoint(x: collectionView.contentOffset.x, y: offsetY), animated: false)
+        }
+        guard landing else { return }
+        landHeldPageIfFree()
+        maybeLoadOlder()
     }
 
     /// Lands a page that waited, with what waited for it, once nothing
@@ -1151,9 +1275,18 @@ public final class ConversationViewController: UIViewController {
             generation = rowMemo.generation
         }
         if measured == nil { probeSection(.build, since: probeBuild) }
-        if measured == nil, change == .prepended, measureAhead(newRows, splice: splice, generation: generation, builtFrom: builtFrom) { return }
+        if measured == nil, change == .prepended || change == .appended,
+           measureAhead(newRows, change: change, splice: splice, generation: generation, builtFrom: builtFrom) { return }
         apply(newRows, change: change, splice: splice, tail: tail, generation: generation)
         rowsBase = builtFrom
+        if change == .appended {
+            // The window's end moved: the reader follows the bottom only at the newest message.
+            isPinnedToBottom = store.isAtNewest && isNearBottom(tolerance: 44)
+            // A reader still near the new end wants the page after it.
+            maybeLoadNewer()
+        }
+        if change == .prepended { followBottomAfterPage() }
+        if change == .prepended || change == .appended { boundWindowSoon() }
         updateCatchUp()
         if let info = store.info, header.window != nil, !hasConfiguredHeader {
             hasConfiguredHeader = true
@@ -1165,6 +1298,7 @@ public final class ConversationViewController: UIViewController {
             header.configure(info: info, meID: store.meID, unreadCount: headerUnreadCount)
         }
         maybeLoadOlder()
+        maybeLoadNewer()
         focusComposerIfEmpty()
         if let released = releasedInsideUpdate {
             releasedInsideUpdate = nil
@@ -1175,7 +1309,7 @@ public final class ConversationViewController: UIViewController {
     /// A landed page's rows are measured off the main thread before they
     /// are applied, so the frame that shows them only places them. Returns
     /// whether the rows wait for that (the measured rows rebuild again).
-    private func measureAhead(_ newRows: [ConversationRow], splice: ConversationPrependRows?, generation: Int?, builtFrom: RowsBase) -> Bool {
+    private func measureAhead(_ newRows: [ConversationRow], change: ConversationStoreChange, splice: ConversationPrependRows?, generation: Int?, builtFrom: RowsBase) -> Bool {
         let width = collectionView.bounds.width
         let margins = transcriptMargins
         guard hasPositionedInitially, width > 0 else { return false }
@@ -1215,6 +1349,14 @@ public final class ConversationViewController: UIViewController {
                 self.layoutCache.adopt(measured.items, width: width, margins: margins)
             }
             self.probeSection(.measured, since: probeStart)
+            // The window's trim has this display frame to itself: the page lands in the next
+            // (`ConversationWindowTrimPacing`). The trim reset the rows, so what was measured
+            // here is not this landing's any more (`serial`): the rows are built again, measured.
+            if self.windowTrim.isTrimFrame {
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    self.landingsAfterWindowTrim.append(continuation)
+                }
+            }
             guard generation == self.measureGeneration else { return }
             let current = serial == self.rebuildSerial
             // The scrub began while the page was measured: it waits, and
@@ -1226,7 +1368,7 @@ public final class ConversationViewController: UIViewController {
                 return
             }
             let held = self.liveGate.finishMeasuring()
-            self.rebuild(change: .prepended, measured: current ? newRows : nil, splice: current ? splice : nil, generation: current ? generation : nil, builtFrom: current ? builtFrom : nil)
+            self.rebuild(change: change, measured: current ? newRows : nil, splice: current ? splice : nil, generation: current ? generation : nil, builtFrom: current ? builtFrom : nil)
             // What arrived meanwhile follows the page, with its own motion
             // (or waits again, when the store had another page to measure).
             if let held, !self.liveGate.hold(held) { self.rebuild(change: held) }
@@ -1259,7 +1401,16 @@ public final class ConversationViewController: UIViewController {
     static let measureAheadMinimum = 8
     private var measureGeneration = 0
     private var liveGate = ConversationLiveChangeGate()
+    private let liveFrames = ConversationLiveFramePacer()
     private var isHeldPageLandingScheduled = false
+    /// The window's trim, a display frame to itself (`ConversationWindowTrimPacing`).
+    private var windowTrim = ConversationWindowTrimPacing()
+    /// The trim that waits was asked for by an arriving message (`trimAfterArrival`).
+    private var windowTrimIsAfterArrival = false
+    /// The newest acknowledged message the store had at its last change (`announceArrivalBelowWindow`).
+    var newestHeardSeq: Int?
+    /// Measured pages that wait for the trim's frame to end.
+    private var landingsAfterWindowTrim: [CheckedContinuation<Void, Never>] = []
     private var rebuildSerial = 0
 
     /// The header's "Connecting…" line while the store is not connected, unless the host says why
@@ -1520,6 +1671,9 @@ public final class ConversationViewController: UIViewController {
     private func apply(_ newRows: [ConversationRow], change: ConversationStoreChange, splice: ConversationPrependRows? = nil, tail: ConversationTailRows? = nil, generation: Int? = nil) {
         let probeStart = probeClock()
         defer { probeSection(.apply, since: probeStart) }
+        #if DEBUG
+        let benchStart = benchUpdateObserver == nil ? 0 : CACurrentMediaTime()
+        #endif
         let oldIDs = rowIDs
         prefetchedRange = 0..<0
 
@@ -1533,8 +1687,14 @@ public final class ConversationViewController: UIViewController {
             rowMemo.appliedGeneration = generation ?? -1
             invalidateRowMetrics()
             forgetAllMessageReuseIDs()
+            #if DEBUG
+            let benchReloadStart = ConversationBenchSections.begin()
+            #endif
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
+            #if DEBUG
+            ConversationBenchSections.end("open transcript first reload", since: benchReloadStart)
+            #endif
             if !newRows.isEmpty {
                 // Also stops the bounce the empty transcript may still be
                 // running, which would otherwise carry on from the new offset
@@ -1577,17 +1737,50 @@ public final class ConversationViewController: UIViewController {
                 landFlight(rowID: model.rowID, insideUpdate: true)
             }
         }
-        let wasAtBottom = isPinnedToBottom || isNearBottom()
+        // Only at the conversation's newest message is the bottom followed: a window away from
+        // it (a reader far up in history) ends at an older one.
+        let wasAtBottom = store.isAtNewest && (isPinnedToBottom || isNearBottom())
         let anchor = captureAnchor()
+        #if DEBUG
+        let benchBefore = benchUpdateObserver == nil ? nil : benchBubbleTops()
+        var benchLandsInPlace = false
+        defer {
+            if let benchBefore {
+                benchReport(change, before: benchBefore, followsBottom: wasAtBottom || sentByMeChange(change), landsInPlace: benchLandsInPlace, start: benchStart)
+            }
+        }
+        #endif
         if sentByMeChange(change) { isPinnedToBottom = true }
         // Scroll-to-bottom applies only to a new row I just sent from here.
         let sentByMe = sentByMeChange(change)
-        let animateLive: Bool = {
-            switch change {
-            case .live, .typing: return true
-            default: return false
-            }
-        }()
+        let isLive = isLiveOrTyping(change)
+        // Live traffic moves only as far as the eye can follow (`ConversationArrivalMotion`):
+        // a burst taller than the screen, or a change wholly below a reader in history, lands
+        // in place. My own send always springs.
+        let motion: ConversationArrivalMotion
+        if !isLive {
+            motion = .none
+        } else if sentByMe {
+            motion = .spring
+        } else {
+            let viewport = collectionView.bounds.height - collectionView.adjustedContentInset.top - collectionView.adjustedContentInset.bottom
+            let changed: [Int] = [deleted, inserted, updated].compactMap { paths in paths.map(\.item).min() }
+            motion = ConversationArrivalMotion.motion(
+                followsBottom: wasAtBottom,
+                arrivingHeight: wasAtBottom ? arrivingHeight(newRows, inserted: inserted, past: viewport) : 0,
+                arrivingMessages: wasAtBottom ? inserted.count(where: { path in
+                    if case .message = newRows[path.item] { return true }
+                    return false
+                }) : nil,
+                viewportHeight: viewport,
+                firstChangedIndex: changed.min(),
+                lastVisibleIndex: collectionView.indexPathsForVisibleItems.map(\.item).max()
+            )
+        }
+        let animateLive = isLive && motion != .none
+        #if DEBUG
+        benchLandsInPlace = isLive && wasAtBottom && motion == .none
+        #endif
 
         for indexPath in inserted {
             let id = newIDs[indexPath.item]
@@ -1596,9 +1789,9 @@ public final class ConversationViewController: UIViewController {
             case let .message(model) where model.isOutgoing && pendingFlightRowIDs.contains(id):
                 appearances[id] = .sent
                 flyingRowIDs.insert(id)
-            case let .message(model) where !model.isOutgoing && animateLive && model.message.effect != nil:
+            case let .message(model) where !model.isOutgoing && isLive && model.message.effect != nil:
                 // A bubble effect is the row's entrance; screen effects keep the pop.
-                if !queueArrivalEffect(model) { arrivingRowIDs.append(model.rowID) }
+                if !queueArrivalEffect(model), animateLive { arrivingRowIDs.append(model.rowID) }
             case let .message(model) where !model.isOutgoing && animateLive: arrivingRowIDs.append(model.rowID)
             case .typing: arrivingRowIDs.append(id)
             case .loadingOlder, .notice, .systemEvent, .unavailability: appearances[id] = .fade
@@ -1628,7 +1821,7 @@ public final class ConversationViewController: UIViewController {
         }
         // Non-animated changes (a page landing) can regroup visible rows
         // (spacing, tail, sender name); rows that move a few points glide.
-        let screenBefore = animateLive ? [:] : visibleScreenTops()
+        let screenBefore = isLive ? [:] : visibleScreenTops()
 
         // Undo Send: the bubble dissolves where it stood while its notice fades in.
         if animateLive {
@@ -1669,7 +1862,7 @@ public final class ConversationViewController: UIViewController {
         // deceleration fill is told after (see `ConversationDecelerationFill`).
         let offsetBefore = collectionView.contentOffset.y
         let probeBatch = probeClock()
-        if animateLive, sentByMe, !wasAtBottom {
+        if isLive, sentByMe, !wasAtBottom {
             // Far from the bottom, jump there first so the send never animates
             // through unloaded history (which would flash blank frames).
             UIView.performWithoutAnimation {
@@ -1678,9 +1871,9 @@ public final class ConversationViewController: UIViewController {
             }
         }
         #if DEBUG
-        if animateLive { transcriptDynamics?.reset() }
+        if isLive { transcriptDynamics?.reset() }
         #endif
-        if animateLive, wasAtBottom || sentByMe {
+        if motion == .spring {
             // A flight still in the air rides with its row (a rapid second send).
             let flightTops = flightScreenTops()
             // Pinned: insertions and the scroll to the new bottom share one
@@ -1693,7 +1886,7 @@ public final class ConversationViewController: UIViewController {
                 self.collectionView.contentOffset = self.bottomOffset
                 self.moveFlights(from: flightTops)
             }
-        } else if animateLive {
+        } else if motion == .inPlace {
             // Away from bottom: animate in place, keep the reader's anchor fixed.
             UIView.animateUnlessReduceMotion(withDuration: 0.3, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
                 self.collectionView.performBatchUpdates(updates)
@@ -1702,11 +1895,11 @@ public final class ConversationViewController: UIViewController {
                 self.restore(anchor)
             }
         } else {
-            if isScrollingToTop {
+            if isScrollingToTop, !isLive {
                 // Stop a running scroll-to-top so it cannot carry the reader
-                // past the anchor into the page that just landed.
-                collectionView.setContentOffset(collectionView.contentOffset, animated: false)
-                isScrollingToTop = false
+                // past the anchor this update keeps (a page of older messages
+                // waits for the scroll instead: `ConversationPageLanding`).
+                endScrollToTop(stoppingAt: collectionView.contentOffset.y, landing: false)
             }
             // A whole new window (the server's newest page over the kept messages, a trim) while the
             // reader rests on the newest message: it stays on the newest, as a first load does. A row
@@ -1717,27 +1910,53 @@ public final class ConversationViewController: UIViewController {
             UIView.performWithoutAnimation {
                 self.collectionView.performBatchUpdates(updates)
                 if structural, !updated.isEmpty { self.collectionView.reconfigureItems(at: updated) }
+                // The batch already prepared the new layout, so the offset is
+                // written first: laying out at the stale offset would build
+                // a screenful of cells (a page landing above shifts every
+                // row) only to throw them away. A whole new window under a reader
+                // resting on the newest message, and a burst under a reader at the
+                // bottom, end on the newest message; anything else keeps the
+                // reader's anchor.
                 if followsNewest {
                     self.isPinnedToBottom = true
                     self.collectionView.layoutIfNeeded()
                     self.collectionView.contentOffset = self.bottomOffset
+                } else if isLive, wasAtBottom {
+                    self.collectionView.contentOffset = self.bottomOffset
                 } else {
-                    // The batch already prepared the new layout, so the anchor is
-                    // restored first: laying out at the stale offset would build
-                    // a screenful of cells (a page landing above shifts every
-                    // row) only to throw them away.
                     self.restore(anchor)
                 }
                 self.collectionView.layoutIfNeeded()
+                // The content's height is final only after that pass: a burst must end
+                // on the newest message, never short of it.
+                if isLive, wasAtBottom, abs(self.collectionView.contentOffset.y - self.bottomOffset.y) > 0.5 {
+                    self.collectionView.contentOffset = self.bottomOffset
+                    self.collectionView.layoutIfNeeded()
+                }
             }
-            glideRegrouped(from: screenBefore)
+            if !isLive { glideRegrouped(from: screenBefore) }
         }
         probeSection(.batch, since: probeBatch)
+        updateComposerBacking()
         decelerationFill.contentShifted(by: collectionView.contentOffset.y - offsetBefore)
         appearances = appearances.filter { flyingRowIDs.contains($0.key) }
         popArrivals()
-        announceArrivals(newRows, inserted: inserted, isLive: animateLive)
+        announceArrivals(newRows, inserted: inserted, isLive: isLive)
         playQueuedEffects()
+    }
+
+    /// The height of the message rows a change inserts, counted from the newest up and no
+    /// further than just past `limit` (the caller only asks whether they fit on screen, and
+    /// the rows counted are the ones that show).
+    private func arrivingHeight(_ newRows: [ConversationRow], inserted: [IndexPath], past limit: CGFloat) -> CGFloat {
+        let width = collectionView.bounds.width
+        var height: CGFloat = 0
+        for indexPath in inserted.reversed() {
+            guard case let .message(model) = newRows[indexPath.item] else { continue }
+            height += layoutCache.layout(for: model, width: width, margins: transcriptMargins).height
+            if height > limit { break }
+        }
+        return height
     }
 
     /// Leaves spare cells in the reuse queues (`ConversationCellPoolWarmUp`):
@@ -1745,6 +1964,10 @@ public final class ConversationViewController: UIViewController {
     /// back, inside this update, so nothing at the other offset is ever
     /// committed or shown, and the scroll callbacks ignore the round trip.
     private func warmCellPools() {
+        #if DEBUG
+        let benchOpenStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("open transcript warmCellPools", since: benchOpenStart) }
+        #endif
         let resting = collectionView.contentOffset
         guard let y = ConversationCellPoolWarmUp.offset(
             restingY: resting.y,
@@ -1783,9 +2006,6 @@ public final class ConversationViewController: UIViewController {
     private func glideRegrouped(from before: [String: ScreenPlace]) {
         guard !before.isEmpty else { return }
         let after = visibleScreenTops()
-        #if DEBUG
-        var moved: [String] = []
-        #endif
         for (id, place) in after {
             guard let old = before[id], let indexPath = indexPath(for: id),
                   let cell = collectionView.cellForItem(at: indexPath) else { continue }
@@ -1793,9 +2013,6 @@ public final class ConversationViewController: UIViewController {
             let bubbleDelta = place.bubbleTop - old.bubbleTop
             let shared = rowDelta * bubbleDelta <= 0 ? 0 : (abs(rowDelta) < abs(bubbleDelta) ? rowDelta : bubbleDelta)
             guard abs(shared) >= 0.5, abs(shared) <= 120 else { continue }
-            #if DEBUG
-            moved.append(String(format: "%.1f", shared))
-            #endif
             UIView.performWithoutAnimation {
                 cell.contentView.transform = CGAffineTransform(translationX: 0, y: -shared)
             }
@@ -1803,9 +2020,6 @@ public final class ConversationViewController: UIViewController {
                 cell.contentView.transform = .identity
             }
         }
-        #if DEBUG
-        NSLog("imsgp.glide before=%d after=%d moved=%@", before.count, after.count, moved.joined(separator: ","))
-        #endif
     }
 
     /// New incoming bubbles appear at their final place in the transcript and
@@ -1913,16 +2127,22 @@ public final class ConversationViewController: UIViewController {
         return false
     }
 
-    /// Loads the page above when `offsetY` (the current offset, or where a
+    /// Reads the page above ahead when `offsetY` (the current offset, or where a
     /// fling will come to rest) is within a few screens of the top-of-history
-    /// spinner (`ConversationHistoryPrefetch`). Messages checks the fling
+    /// spinner, and lands it near the top (`ConversationHistoryPrefetch`). Messages checks the fling
     /// target at release too, so a hard fling toward the top starts its
     /// fetch before the deceleration gets there.
     func maybeLoadOlder(targetOffsetY: CGFloat? = nil) {
-        guard hasPositionedInitially, store.hasLoadedNewest, !isScrollingToTop else { return }
+        guard hasPositionedInitially, store.hasLoadedNewest else { return }
+        // A status-bar tap's scroll ends at the top of what is loaded: the page above is read
+        // meanwhile, and lands when the scroll is over (`endScrollToTop`).
+        if isScrollingToTop { return store.prefetchOlder() }
         let fromTop = (targetOffsetY ?? collectionView.contentOffset.y) + collectionView.adjustedContentInset.top
         switch ConversationHistoryPrefetch.decision(distanceFromTop: fromTop, viewport: collectionView.bounds.height) {
-        case .load: store.loadOlder()
+        // A trim that waits has the next frames: the page is asked for after it.
+        case .load: if !windowTrim.holdsPages { store.loadOlder() }
+        // Read and held; it lands nearer the top (`ConversationHistoryPrefetch.landWithin`).
+        case .prefetch: store.prefetchOlder()
         case .stop: store.olderNoLongerWanted()
         case .none: break
         }
@@ -2043,6 +2263,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
             cell.safeSides = transcriptSafeSides
             cell.audioDelegate = self
             cell.threadLeadIn = threadLeadIn(at: indexPath.item, layout: cellLayout)
+            cell.threadStopsShort = threadStopsShort(at: indexPath.item, layout: cellLayout)
             cell.configure(model: model, layout: cellLayout, text: layoutCache.attributedText(for: model))
             cell.setFlightHidden(flyingRowIDs.contains(model.rowID))
             cell.timestampRevealDistance = timestampRevealDistance
@@ -2132,17 +2353,23 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
         if view.subviews.contains(where: { $0 is MessageActionOverlay }) { return false }
         // A status-bar tap leaves the bottom on purpose.
         isPinnedToBottom = false
-        isScrollingToTop = true
+        beginScrollToTop()
         return true
     }
 
     public func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
-        isScrollingToTop = false
+        endScrollToTop()
         maybeLoadOlder()
+    }
+
+    public func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        // Another animated scroll replaced the status-bar tap's, and ended.
+        endScrollToTop()
     }
 
     public func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
         if velocity.y < 0 { maybeLoadOlder(targetOffsetY: targetContentOffset.pointee.y) }
+        if velocity.y > 0 { maybeLoadNewer(targetOffsetY: targetContentOffset.pointee.y) }
         if velocity.y != 0 { decelerationFill.flingBegan() }
         #if DEBUG
         transcriptDynamics?.dragEnded(targetOffsetY: targetContentOffset.pointee.y)
@@ -2156,7 +2383,9 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
         // A flight is pinned to the screen; once the reader scrolls, show the real row.
         landAllFlights()
         dismissPhotoDrawer()
-        isScrollingToTop = false
+        // The finger stopped UIKit's animation; a page that waited follows the
+        // finger's rules from here (`ConversationPageLanding`).
+        endScrollToTop(landing: false)
         #if DEBUG
         transcriptDynamics?.dragBegan(atContentY: scrollView.panGestureRecognizer.location(in: scrollView).y)
         #endif
@@ -2164,7 +2393,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
 
     public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate {
-            isPinnedToBottom = isNearBottom(tolerance: 44)
+            isPinnedToBottom = store.isAtNewest && isNearBottom(tolerance: 44)
             trimHistoryIfResting()
         }
         // What arrived while the finger dragged applies at the lift.
@@ -2174,18 +2403,95 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
     }
 
     public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        isPinnedToBottom = isNearBottom(tolerance: 44)
+        isPinnedToBottom = store.isAtNewest && isNearBottom(tolerance: 44)
         trimHistoryIfResting()
         landHeldPageIfFree()
     }
 
     /// Messages arriving while the reader rests at the bottom also bound the
     /// window: a chat left open never scrolls, so the scroll-end trim alone
-    /// would let it grow without limit. Runs on the next turn, after this
-    /// change lands, since a trim resets the rows.
+    /// would let it grow without limit. In the next display frame, which the
+    /// trim has to itself (`ConversationWindowTrimPacing`): a trim resets the
+    /// rows, and in the frame of the arrival the two came to more than a frame.
     func trimAfterArrival() {
         guard store.messages.count > ConversationStore.windowTrimThreshold else { return }
-        Task { @MainActor [weak self] in self?.trimHistoryIfResting() }
+        windowTrimIsAfterArrival = true
+        requestWindowTrim()
+    }
+
+    /// Bounds the window after a page landed (``boundWindow()``), in the next display frame:
+    /// the trim resets the rows, so it follows the landing, in a frame of its own.
+    func boundWindowSoon() {
+        guard store.messages.count > ConversationStore.windowTrimThreshold else { return }
+        requestWindowTrim()
+    }
+
+    private func requestWindowTrim() {
+        windowTrim.request()
+        liveFrames.start { [weak self] in self?.liveFrameBegan() ?? false }
+    }
+
+    /// A page of history was asked for and has not landed: the store waits for it, or its
+    /// rows are being measured. The trim waits for it (`ConversationWindowTrimPacing`).
+    private var isPageOnItsWay: Bool {
+        liveGate.isMeasuring || store.older == .loading || store.isLoadingNewer
+    }
+
+    /// The trim's display frame (`liveFrameBegan`).
+    private func trimWindowInItsFrame() {
+        let afterArrival = windowTrimIsAfterArrival
+        windowTrimIsAfterArrival = false
+        // A reader in history keeps their rows: the far side of the window goes instead.
+        if afterArrival, isPinnedToBottom { trimHistoryIfResting() } else { boundWindow() }
+    }
+
+    /// The window is bounded wherever the reader is (`ConversationStore.boundWindow`): for a
+    /// reader in history the side far from them leaves memory, and comes back as pages (the
+    /// newest side from the device's history) when they scroll to it. Their rows do not move:
+    /// the rows that go are hundreds of messages off screen, and the anchor holds.
+    func boundWindow() {
+        guard store.messages.count > ConversationStore.windowTrimThreshold,
+              activeFlights.isEmpty, pendingFlight == nil, replyTarget == nil, editingMessageID == nil,
+              !isSelecting, replyOverlay == nil, !liveGate.isHoldingPage else { return }
+        if isPinnedToBottom, store.isAtNewest {
+            trimHistoryIfResting()
+            return
+        }
+        guard let reader = readerMessageIndex() else { return }
+        store.boundWindow(readerIndex: reader, preserving: selectedRowIDs)
+    }
+
+    /// The index in the store's window of the first message on screen.
+    private func readerMessageIndex() -> Int? {
+        for indexPath in collectionView.indexPathsForVisibleItems.sorted(by: { $0.item < $1.item }) where indexPath.item < rows.count {
+            guard case let .message(model) = rows[indexPath.item], let index = store.messageIndex(id: model.message.id) else { continue }
+            return index
+        }
+        return nil
+    }
+
+    /// Loads the page below when the reader comes within a few screens of the end of a window
+    /// that is away from the newest messages (`ConversationStore.loadNewer`): the mirror of
+    /// ``maybeLoadOlder(targetOffsetY:)``.
+    func maybeLoadNewer(targetOffsetY: CGFloat? = nil) {
+        // While a landed page is measured the rows on screen are behind the store: their end is
+        // not the window's end, and asking from it would read page after page before one shows.
+        // And a trim that waits has the next frames: the page is asked for after it.
+        guard hasPositionedInitially, !store.isAtNewest, !store.isLoadingNewer, !liveGate.isMeasuring,
+              !windowTrim.holdsPages else { return }
+        let fromBottom = bottomOffset.y - (targetOffsetY ?? collectionView.contentOffset.y)
+        if ConversationHistoryPrefetch.wantsPage(distance: fromBottom, viewport: collectionView.bounds.height) {
+            store.loadNewer()
+        }
+    }
+
+    /// Shows the conversation's newest message at once, wherever the window is.
+    func jumpToNewest() {
+        store.showNewest()
+        collectionView.layoutIfNeeded()
+        collectionView.setContentOffset(bottomOffset, animated: false)
+        isPinnedToBottom = true
+        trimHistoryIfResting()
     }
 
     /// A reader who scrolled back down and rests on the newest message bounds
@@ -2224,14 +2530,20 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
         // stops reporting it; the composer follows the finger there.
         if keyboardDragLocation != nil { followKeyboardProgress() }
         if scrollView.isTracking || scrollView.isDecelerating {
-            isPinnedToBottom = isNearBottom(tolerance: 44)
+            isPinnedToBottom = store.isAtNewest && isNearBottom(tolerance: 44)
         }
-        // The scroll-to-top is over once it rests at the top (not every path
-        // reports scrollViewDidScrollToTop).
-        if isScrollingToTop, scrollView.contentOffset.y <= -scrollView.adjustedContentInset.top + 0.5 {
-            isScrollingToTop = false
+        // The scroll-to-top is over once it is at the top (not every path
+        // reports scrollViewDidScrollToTop). UIKit's animation still has
+        // frames to run there, under a pixel of travel: they end here, at the
+        // top, before the page above is asked for below. A frame of them after
+        // that page landed scrolled the transcript on into it.
+        let top = -scrollView.adjustedContentInset.top
+        if scrollToTop.hasReachedTop(offsetY: scrollView.contentOffset.y, topInset: -top) {
+            endScrollToTop(stoppingAt: top, landing: false)
         }
+        updateComposerBacking()
         maybeLoadOlder()
+        maybeLoadNewer()
         // A finger that moved back below the top lets a waiting page land.
         scheduleHeldPageLanding()
         prefetchAroundVisibleRows()
@@ -2313,8 +2625,20 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
             return -spacing
         case .belowLeading:
             let overhang = layoutCache.layout(for: previous, width: collectionView.bounds.width, margins: transcriptMargins).tailOverhang
-            return -spacing - overhang + ConversationTheme.ungroupedSpacing + ConversationReplyThread.lineWidth / 2
+            // 11 pt under their bubble: 1 pt under where this row's bubble starts (simulator Messages, iOS 27.2).
+            return -spacing - overhang + ConversationTheme.ungroupedSpacing + 1
         }
+    }
+
+    /// A line that runs on below my reply ends above the next reply, theirs,
+    /// when that row draws none of it (its bubble starts the row): 7 pt above
+    /// their bubble, as Messages ends it. Where that row carries the line on
+    /// (a name or an avatar above its bubble), this one runs to its edge.
+    func threadStopsShort(at index: Int, layout: MessageCellLayout) -> CGFloat {
+        guard layout.threadRunsBelow, index + 1 < rows.count, case let .message(next) = rows[index + 1] else { return 0 }
+        let nextLayout = layoutCache.layout(for: next, width: collectionView.bounds.width, margins: transcriptMargins)
+        guard nextLayout.threadArrival == .line, case let .cap(nextEnd)? = nextLayout.thread?.bottom else { return 0 }
+        return ConversationReplyThread.shortfall(beforeNextRowAfter: transcriptSpacing(before: index + 1), nextEnd: nextEnd)
     }
 
     func transcriptSpacing(before index: Int) -> CGFloat {

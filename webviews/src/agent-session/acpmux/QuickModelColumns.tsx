@@ -1013,7 +1013,10 @@ function Columns({
   );
   const levelsOf = (model: QuickModel): Choice[] => {
     if (model.efforts?.length === 0) return [];
-    if (runs(model)) return sessionLevels;
+    // When the live session reports levels, those are authoritative for the running model; if the
+    // session has not reported an effort option yet (reattaching, resuming, or switching), fall
+    // back to the model's catalog/probed efforts instead of showing Reasoning: None.
+    if (runs(model) && sessionLevels.length > 0) return sessionLevels;
     if (!model.efforts) return [];
     const levels = reasoningChoices(
       model.efforts.map((value) => ({ value })),
@@ -1136,7 +1139,7 @@ function Columns({
   const level = setting?.effort;
   const levelChosen = !!setting?.chosen;
   const fastOn = !!setting?.fast;
-  const canLandEffort = focusRuns ? !!effort : menu.inlineEffort === true;
+  const canLandEffort = focusRuns ? !!effort || menu.inlineEffort === true : menu.inlineEffort === true;
   const offers = focus?.offers && focus.offers.length > 1 ? focus.offers : [];
   const runningOffer = picked
     ? focus?.offers?.find((offer) => keyOf(offer) === keyOf(picked))
@@ -1275,8 +1278,12 @@ function Columns({
   const land = (row: QuickModel, next: Shown, byHand = false) => {
     if (row.disabled) return;
     const target = next.model;
-    // A pick lands a level inline (`inlineEffort`); a settings click on the running model, through the session.
-    const canLand = runs(row) && byHand ? !!effort : menu.inlineEffort === true || (runs(row) && !!effort);
+    // A pick lands a level inline (`inlineEffort`); a settings click on the running model, through the session
+    // (or via `onModelEffort` when the session has not reported its live effort option yet).
+    const canLand =
+      runs(row) && byHand
+        ? !!effort || menu.inlineEffort === true
+        : menu.inlineEffort === true || (runs(row) && !!effort);
     // A held pick with no level keeps none: the column's carried level is no choice.
     const lands = canLand && (next.chosen || !next.picked) ? next.effort : undefined;
     const pendingHere = !!pending && keyOf(target) === keyOf(pending.model);
@@ -1292,7 +1299,10 @@ function Columns({
       if (same) return;
       setHeld({ ...rowHeld, key: keyOf(row), ...(lands ? { effort: lands } : {}), fast: next.fast });
       if (pendingHere) setPending(undefined);
-      if (lands && lands !== now.effort) effort?.onPick(lands);
+      if (lands && lands !== now.effort) {
+        if (effort) effort.onPick(lands);
+        else menu.onModelEffort?.(target.id, lands);
+      }
       if (fast && next.fast !== now.fast) fast.onChange(next.fast);
       return;
     }
@@ -1501,9 +1511,20 @@ function Columns({
   const otherRoutes = otherTabRoutes(ownerTab, owner?.id);
   const hasOtherRoutes = otherRoutes.length > 0;
   const onChatTab = owner?.id === families.current;
-  const accounts = useAccountList(open, account, owner?.accountFamily ?? account?.family);
+  const chatAccountList = useAccountList(open, account, owner?.accountFamily ?? account?.family);
+  // On a chat, another harness's accounts are that harness's own list (the one a New Tab reads), so
+  // every account shows and a pick sets the account its chats start on. Without it the view had
+  // only that harness's CLI login, which read as the one account.
+  const otherHarness = !!account?.sessionId && !onChatTab && !!account.accounts.listFamily;
+  const harnessAccountList = useAccountList(
+    open && otherHarness,
+    otherHarness ? { accounts: account.accounts } : undefined,
+    owner?.accountFamily,
+  );
+  const accounts = otherHarness ? harnessAccountList : chatAccountList;
   const showAccountsForOwner =
-    onChatTab || (!account?.sessionId && !!accounts.list && accounts.list.family === owner?.accountFamily);
+    onChatTab ||
+    ((!account?.sessionId || otherHarness) && !!accounts.list && accounts.list.family === owner?.accountFamily);
   const rawActiveAccount = showAccountsForOwner
     ? accounts.list?.accounts.find((choice) => choice.id === accounts.list?.active)
     : undefined;
@@ -1808,10 +1829,15 @@ function Columns({
   };
   /// An account switches in place: the model columns come back at once with the picked account
   /// in the footer, and a failed switch opens the accounts view again with its error.
+  // The harness the picker shows now: a failure that lands after the person moved to another tab
+  // leaves that tab alone.
+  const shownOwner = useRef(owner?.id);
+  shownOwner.current = owner?.id;
   const pickAccount = async (routeId: string | null) => {
+    const pickedOn = owner?.id;
     returnToModels();
     const ok = await accounts.pick(routeId);
-    if (!ok) setAccountView("accounts");
+    if (!ok && shownOwner.current === pickedOn) setAccountView("accounts");
   };
   // The inline account panel keeps two levels apart: the harnesses of this tab (its routes: transports,
   // launch setups such as `claude-sr2`), then the accounts of the selected harness.
@@ -1893,7 +1919,9 @@ function Columns({
     .map((key, index) => ({ key, index }))
     .sort((a, b) => placeOf(a.key) - placeOf(b.key) || a.index - b.index)
     .map((entry) => entry.key);
-  const accountsLoading = showAccountsForOwner && !!account && !accounts.list;
+  // Another harness's list still loading: only the loading row, never its CLI login marked current.
+  const harnessLoading = otherHarness && !accounts.list;
+  const accountsLoading = (showAccountsForOwner || otherHarness) && !!account && !accounts.list;
   const visibleAccountCount = showAccountsForOwner && accounts.list ? mergedGroups.length : notConnected ? 0 : 1;
   // Add account stays in the footer at every account count, so the footer reads the same everywhere.
   const showDirectFooterAdd = avatarShown && canAdd;
@@ -2074,7 +2102,8 @@ function Columns({
                 <div className="acpmux-cols-caption">{t("picker.accountsOn", { harness: harnessName })}</div>
               )}
               {accountRowKeys.map((key) => {
-                if (key === activeKey && !notConnected)
+                if (key === activeKey && !notConnected) {
+                  if (harnessLoading) return null;
                   return (
                     <DrivenRow
                       key={activeKey}
@@ -2100,6 +2129,7 @@ function Columns({
                       </span>
                     </DrivenRow>
                   );
+                }
                 const other = others.find((candidate) => candidate.key === key);
                 if (!other) return null;
                 return (

@@ -722,6 +722,17 @@ sudo_rename_into_place() {
   sudo -n python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$1" "$2" 2>/dev/null
 }
 
+# Rebuilds ZIG_DIR from the CI cache or the verified tarball. A failed system
+# install moved ZIG_DIR away, so the job-local fallback starts from a fresh,
+# checked tree rather than exiting.
+refetch_zig_tree() {
+  rm -rf "$ZIG_DIR"
+  if ! restore_zig_tree_from_bucket; then
+    install_downloaded_zig_tree
+  fi
+  patch_zig_std "$ZIG_DIR/lib"
+}
+
 install_zig_with_sudo() {
   local system_prefix="$ZIG_SYSTEM_PREFIX"
   local bin_dir="${system_prefix}/bin"
@@ -789,7 +800,7 @@ install_zig_with_sudo() {
   if [ "$("${bin_dir}/zig" version 2>/dev/null || true)" != "$ZIG_REQUIRED" ] ||
      ! zig_tree_is_complete "$install_root"; then
     echo "Installed zig ${ZIG_REQUIRED} at ${bin_dir}/zig, but its lib_dir is incomplete: $(zig_tree_missing "$install_root")" >&2
-    exit 1
+    return 1
   fi
   publish_zig_for_later_steps "${bin_dir}/zig"
   "${bin_dir}/zig" version
@@ -913,8 +924,30 @@ sudo_can_install_system_zig() {
   sudo -n mkdir -p "${ZIG_SYSTEM_PREFIX}/bin" "${ZIG_SYSTEM_PREFIX}/lib" >/dev/null 2>&1
 }
 
+# Without the classic manifest (a ghostty-next-only checkout, as the pool's
+# Actions-fallback compile jobs) the owner of the system zig is unknown: it is
+# the classic Zig other runner slots on this host use. Replacing it under them
+# failed 8 pool jobs on 2026-12-11 ("lib_dir is incomplete" right after a cache
+# restore), so only an absent or same-version system zig is replaced; anything
+# else installs job-locally.
+if [ "${ZIG_FORCE_LOCAL_INSTALL:-0}" != "1" ] && [ -z "$system_zig_version" ] &&
+   [ -e "${ZIG_SYSTEM_PREFIX}/bin/zig" ]; then
+  current_system_zig="$("${ZIG_SYSTEM_PREFIX}/bin/zig" version 2>/dev/null || true)"
+  if [ "$current_system_zig" != "$ZIG_REQUIRED" ]; then
+    echo "system zig ${ZIG_SYSTEM_PREFIX}/bin/zig is ${current_system_zig:-unreadable}, not ${ZIG_REQUIRED}, and the classic ghostty manifest is absent; installing zig ${ZIG_REQUIRED} job-locally"
+    ZIG_FORCE_LOCAL_INSTALL=1
+  fi
+fi
+
 if [ "${ZIG_FORCE_LOCAL_INSTALL:-0}" != "1" ] && sudo_can_install_system_zig; then
-  install_zig_with_sudo
-  exit 0
+  if install_zig_with_sudo; then
+    exit 0
+  fi
+  # The check already named what is missing; a job-local install from a fresh tree still lets the job run.
+  echo "zig ${ZIG_REQUIRED}: the system install failed; installing it job-locally instead" >&2
+  if ! zig_tree_is_complete "$ZIG_DIR"; then
+    refetch_zig_tree
+  fi
+  ZIG_FORCE_LOCAL_INSTALL=1
 fi
 install_zig_without_sudo

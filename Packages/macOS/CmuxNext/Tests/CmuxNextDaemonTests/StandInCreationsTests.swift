@@ -80,6 +80,45 @@ struct StandInCreationsTests {
         #expect(store.intentLog.replacement(ofStandIn: id) == made, "the split's daemon tab is not known as its stand-in's")
     }
 
+    /// A `.tabAdded` echoing a `.splitPane` transaction, or a resync snapshot containing the split's daemon pane,
+    /// still reports `onTabCreated` so the stand-in's view state and subagent reveal rekey immediately.
+    @Test func aConversationSplitsTabAddedAndResyncSnapshotReportCreation() throws {
+        do {
+            let store = Self.store()
+            var reported: [(String, SurfaceID)] = []
+            store.onTabCreated = { id, tab in reported.append((id, tab.surface)) }
+            let (intent, tab) = Self.creation(.conversationSplit)
+            let id = try #require(tab?.tabResourceID?.rawValue)
+            let transaction = ClientTransactionID.generate()
+            store.intend(intent, transaction: transaction)
+            let made = SurfaceID(rawValue: 71)
+            _ = store.apply(batch: [DaemonEventEnvelope(sequence: 1, event: .tabAdded(TabDelta(
+                workspace: WorkspaceHandle(rawValue: 1), screen: ScreenID(rawValue: 2), pane: Self.pane, surface: made, index: 1,
+                entity: TabSnapshot(surface: made, kind: .conversation), clientTransactionID: transaction)))])
+            #expect(reported.count == 1 && reported[0].0 == id && reported[0].1 == made)
+        }
+        do {
+            let store = Self.store()
+            var reported: [(String, SurfaceID)] = []
+            store.onTabCreated = { id, tab in reported.append((id, tab.surface)) }
+            let (intent, tab) = Self.creation(.conversationSplit)
+            guard case .splitPane(_, _, _, let provisional) = intent else { return }
+            let id = try #require(tab?.tabResourceID?.rawValue)
+            let transaction = ClientTransactionID.generate()
+            store.intend(intent, transaction: transaction)
+            let daemonPane = PaneID(rawValue: 9), made = SurfaceID(rawValue: 72)
+            let left = PaneSnapshot(id: Self.pane, tabs: [TabSnapshot(surface: SurfaceID(rawValue: 4))])
+            let right = PaneSnapshot(id: daemonPane, resourceID: ResourceID(rawValue: provisional.paneID), tabs: [TabSnapshot(surface: made, kind: .conversation)])
+            let screen = ScreenSnapshot(id: ScreenID(rawValue: 2), active: true, activePane: daemonPane,
+                                        layout: .split(id: nil, resourceID: nil, direction: .right, ratio: 0.5, a: .leaf(Self.pane), b: .leaf(daemonPane)),
+                                        panes: [left, right])
+            store.apply(snapshot: DaemonTree(workspaceRevision: 2, workspaces: [
+                WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: Self.key, name: "1", screens: [screen]),
+            ]))
+            #expect(reported.count == 1 && reported[0].0 == id && reported[0].1 == made)
+        }
+    }
+
     /// A dock's fresh tab, which no reply names, is its stand-in's by the terminal host id the dock minted, after the dock's
     /// intent left the log too: the records and the settlement can land in one apply, before a strip shows the tab (review F1
     /// on #38108; the handover then animated the stand-in closing beside its own tab growing in).

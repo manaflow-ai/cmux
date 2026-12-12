@@ -265,6 +265,30 @@ struct AgentPaneChromiumVisibilityTests {
         #expect(chromium.visibility.last == true)
     }
 
+    /// A new workspace showed its address row over an empty pane, with no composer, until a workspace switch
+    /// (Nightly, 2026-12-11). Cmd-N's stand-in pane shows the New Tab page under its paint hold; the daemon's pane takes
+    /// the page over in the same window while that hold still has it clear (Chromium hears "hidden"); the stand-in is
+    /// torn down a frame later and cancels its hold, which gave the view its alpha back and told Chromium nothing.
+    @Test func aPageThatAnotherPaneTookShowsToChromiumWhenItsOldPanesHoldIsCancelled() async throws {
+        let (view, chromium, window, standIn, outgoing) = try await newChat()
+        defer { view.page?.close(); window.close() }
+        let hold = PanePaintHold(owner: "test.pane.stand-in-takeover")
+        hold.begin(outgoing: outgoing, incoming: view, in: standIn, release: { $0.removeFromSuperview() })
+        try #require(view.alphaValue == 0, "setup: the stand-in's hold keeps the page clear")
+        // The daemon's pane takes the page over, in the same window, at the same place.
+        let daemonPane = NSView(frame: standIn.frame)
+        window.contentView?.addSubview(daemonPane)
+        daemonPane.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        // The stand-in pane's teardown.
+        hold.cancel()
+        #expect(view.superview === daemonPane)
+        #expect(view.alphaValue == 1)
+        #expect(!view.holdsPageAway)
+        #expect(view.pageContent.frame == view.topBar.pageFrame(in: view.bounds))
+        #expect(chromium.visibility.last == true, "the page shows in its new pane and Chromium was left told it is hidden: a blank New Tab with no composer")
+    }
+
     #if DEBUG || CMUX_BENCH_HOOKS
     /// The lines a hold under test journals.
     private final class Journal {

@@ -93,6 +93,28 @@ class AdmissionStopsWhenPublished(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertEqual(self.out.read_text().strip(), "attempt=1")
 
+    def test_the_signer_adopts_before_the_source_checkout(self) -> None:
+        # Run 48646178232 failed with an empty source checkout and prepared publication tooling.
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        steps = jobs["nightly-next-one"]["steps"]
+        adopt = next(step for step in steps if step.get("id") == "adopt-source")
+        warm_checkout = next(step for step in steps if step.get("name") == "Checkout build ref (warm nightly-next builder)")
+        self.assertLess(steps.index(adopt), steps.index(warm_checkout))
+        with tempfile.TemporaryDirectory() as empty_workspace:
+            workspace = pathlib.Path(empty_workspace)
+            tooling = workspace / ".publish-tooling/scripts"
+            helper = pathlib.Path("ci/nightly-steps/inline-25-adopt-the-nightly-build-source.sh")
+            (tooling / helper).parent.mkdir(parents=True)
+            shutil.copyfile(ROOT / "scripts" / helper, tooling / helper)
+            (tooling / "ci/nightly_next_signer_admission.py").write_text(
+                'import sys\nassert sys.argv[1:] == ["adopt", "--job-id", "42"]\nprint("adopted")\n')
+            env = {**os.environ, "PUBLISH_TOOLING": str(tooling), "ADMITTED_ATTEMPT": "1",
+                   "GITHUB_RUN_ATTEMPT": "1", "SIGNER_JOB_ID": "42"}
+            run = subprocess.run(["bash", "-ec", adopt["run"]], cwd=workspace, env=env,
+                                 capture_output=True, text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(run.stdout.strip(), "adopted")
+
     def test_the_step_cites_rfd_0021_and_keeps_the_6_h_bound(self) -> None:
         self.assertEqual(admit_step()["run"].strip(), f"bash {SCRIPT}")
         self.assertIn("acquire --wait-seconds 21600 --public-owner-status", (ROOT / SCRIPT).read_text(encoding="utf-8"))

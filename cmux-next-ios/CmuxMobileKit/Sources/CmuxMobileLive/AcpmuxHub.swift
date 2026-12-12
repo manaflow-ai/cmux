@@ -162,6 +162,23 @@ public final class AcpmuxHub {
     /// none let go for the cap since). A chat not in `sessions` otherwise may be one of the older
     /// ones still being read, or one the cap let go (``isMissing(_:)`` says it is gone).
     public internal(set) var listWhole = false
+    /// The position the chat list held is current to (``AcpmuxListCursor``,
+    /// `AcpmuxHub+ListFollow.swift`): the next connection's watch follows from it instead of reading
+    /// the list again. Nil until a list is read to its end from a Mac that follows, and while one
+    /// is being read.
+    @ObservationIgnored var listCursor: AcpmuxListCursor?
+    /// Names the list this hub keeps to the Mac's phone host (``followParams(_:)``).
+    @ObservationIgnored var listHolder = UUID().uuidString
+    /// The position of the first page of the list being read on this connection: ``listCursor``
+    /// once the rest is read.
+    @ObservationIgnored var readingCursor: AcpmuxListCursor?
+    /// Whether the list was whole, and the kept chats the Mac had none of, when the connection
+    /// before went: a follow changes neither, so they stand again once it is applied.
+    @ObservationIgnored var followKeeps: (whole: Bool, missing: Set<String>)?
+    /// The follow a refresh asked for and has not read yet (``followList(timeout:)``): one at a time.
+    @ObservationIgnored var listFollowing: Task<Bool, any Error>?
+    /// Chats a notice told since that follow was asked (nil: none is out): newer than its rows.
+    @ObservationIgnored var toldSinceFollow: Set<String>?
     /// The hub holds at most ``AcpmuxSessionCap/limit`` chats (MEM-CAP). Off for a Cloud machine's
     /// hub, whose Cloud chats list draws every row it holds.
     @ObservationIgnored public var capsSessions = true
@@ -196,6 +213,15 @@ public final class AcpmuxHub {
     /// The protocol surfaces the Mac's acpmux serves (`initialize` `_meta.acpmux.capabilities`,
     /// acpmux `capabilities.rs`); empty until this connection initializes.
     @ObservationIgnored private(set) var capabilities: Set<String> = []
+    /// This connection's compact chunks and row patches, read back into whole records and rows
+    /// (``AcpmuxDeltas``); a new one per connection, as the Mac keeps its side per connection.
+    @ObservationIgnored var deltas = AcpmuxDeltas()
+    /// The connection a row gap already recovered (``rowGap(_:)``): the gaps after the first on
+    /// it wait for that recovery, never start another.
+    @ObservationIgnored private weak var rowGapRecovered: AcpmuxConnection?
+    /// The chats whose whole row was asked for after a gap (``rowGap(_:)``), until it comes: the
+    /// patches that come before it are gaps too and ask nothing more.
+    @ObservationIgnored private var rowResyncs: Set<String> = []
     /// The refusal reasons the Mac's acpmux names (`initialize` `_meta.acpmux.reasons`): one that
     /// names `device.replaced` says `device.revoked` only for a phone the person removed
     /// (``mayBeRefusedChannel(_:)``). Empty until this connection initializes, and from an older Mac.
@@ -272,6 +298,13 @@ public final class AcpmuxHub {
         pumpTask?.cancel()
         restOfList?.cancel()
         restOfList = nil
+        // A follow keeps what the last connection knew of the list (set once: an unbind comes first).
+        if listCursor != nil, followKeeps == nil { followKeeps = (listWhole, missingIDs) }
+        if listCursor == nil { followKeeps = nil }
+        readingCursor = nil
+        listFollowing?.cancel()
+        listFollowing = nil
+        toldSinceFollow = nil
         toldSinceWatch = []
         purgedSinceWatch = []
         droppedSinceWatch = false
@@ -283,6 +316,8 @@ public final class AcpmuxHub {
         // this connection's list read (or a read by id) says again.
         if !missingIDs.isEmpty { missingIDs = [] }
         unreadSince = [:]
+        deltas = AcpmuxDeltas()
+        rowResyncs = []
         if let old = connection { Task { await old.close() } }
         connection = nil
         isReady = false
@@ -324,8 +359,15 @@ public final class AcpmuxHub {
                 "protocolVersion": .number(1),
                 "clientInfo": .object(["name": .string("cmux-ios"), "version": .string("1")]),
                 "clientCapabilities": .object([:]),
+                // Streamed text and row changes in their compact forms (`AcpmuxDeltas`), and no time
+                // breakdown: the phone draws none in any attach or chat row on this connection (acpmux
+                // `server/requests/time_breakdown_gate.rs`). A Mac that predates a key ignores it and
+                // sends that part whole, as before.
+                "_meta": .object(["acpmux": .object(AcpmuxDeltas.initializeMeta.merging(["omitTimeBreakdown": .bool(true)]) { $1 })]),
             ]), timeout: requestTimeout)
-            let pageID = try await connection.submit("_acpmux/watch", Self.firstPageParams, timeout: requestTimeout)
+            // The list this hub already holds is followed from its position, not read again
+            // (`AcpmuxHub+ListFollow.swift`); a Mac that cannot follow it answers the first page.
+            let pageID = try await connection.submit("_acpmux/watch", watchParams, timeout: requestTimeout)
             if let gate, !(await gate()) {
                 // The pairing failed: nothing this Mac sent is applied, and nothing is said here
                 // (the pairing says why).
@@ -338,10 +380,33 @@ public final class AcpmuxHub {
             personInstance = initialized["_meta"]?["acpmux"]?["personInstance"]?.stringValue
             capabilities = Set((initialized["_meta"]?["acpmux"]?["capabilities"]?.arrayValue ?? []).compactMap(\.stringValue))
             reasons = Set((initialized["_meta"]?["acpmux"]?["reasons"]?.arrayValue ?? []).compactMap(\.stringValue))
-            let page = try await Self.reply(connection, pageID, "_acpmux/watch", timeout: requestTimeout)
-            let first = (rows: try AcpmuxConnection.pageRows(page), cursor: try AcpmuxConnection.nextCursor(page))
+            var page = try await Self.reply(connection, pageID, "_acpmux/watch", timeout: requestTimeout)
             guard !(await connection.isClosed), self.connection === connection else { return }
-            let firstIDs = applyFirstPage(first.rows, whole: first.cursor == nil)
+            // A follow: the rows changed and gone since the position held, and nothing else read.
+            var followed: (rows: Int, gone: Int)?
+            if let keeps = followKeeps, AcpmuxListFollow(page) != nil {
+                if listWhole != keeps.whole { listWhole = keeps.whole }
+                if missingIDs != keeps.missing { missingIDs = keeps.missing }
+                switch try await readFollow(page, on: connection, told: { [weak self] in self?.toldSinceWatch ?? [] },
+                                            timeout: requestTimeout) {
+                case let .followed(rows, gone): followed = (rows, gone)
+                // The Mac's log moved past the position between two follows: its list, as below.
+                case let .list(reply): page = reply
+                }
+                guard !(await connection.isClosed), self.connection === connection else { return }
+            }
+            followKeeps = nil
+            var first: (rows: [JSONValue], cursor: String?) = ([], nil)
+            var firstIDs: Set<String> = []
+            if followed == nil {
+                // The list is read from its first page: no position is held until its end.
+                listCursor = nil
+                if listWhole { listWhole = false }
+                if !missingIDs.isEmpty { missingIDs = [] }
+                first = (rows: try AcpmuxConnection.pageRows(page), cursor: try AcpmuxConnection.nextCursor(page))
+                firstIDs = applyFirstPage(first.rows, whole: first.cursor == nil)
+                readingCursor = capabilities.contains(Self.followCapability) ? AcpmuxListCursor(page) : nil
+            }
             let next = sessions
             isReady = true
             lastError = nil
@@ -355,21 +420,32 @@ public final class AcpmuxHub {
                 // filters nothing by it (T45); the Mac decides each request.
                 "full_access": .flag(initialized["_meta"]?["acpmux"]?["fullAccess"] == .bool(true)),
                 "capabilities": .number(Double(capabilities.count)),
+                // The list was followed from the position held, not read (`list_follow` has the rows).
+                "followed": .flag(followed != nil),
             ], detail: capabilities.sorted().joined(separator: ","))
             for source in liveSources { source.linkUp() }
             openChatsChanged(again: true)
             onWatchEvent?(.sessionsLoaded(Array(next.values)))
-            if let cursor = first.cursor {
+            if let followed {
+                log.info("acpmux list followed, \(followed.rows, privacy: .public) rows, \(followed.gone, privacy: .public) gone")
+                ConnectivityTelemetry.shared.record(.hub, "list_follow", outcome: .success, fields: [
+                    "rows": .number(Double(followed.rows)), "gone": .number(Double(followed.gone)), "refresh": .flag(false),
+                ])
+                // A kept chat the follow did not bring: missing when the list is whole, else read by id.
+                resolvePins()
+            } else if let cursor = first.cursor {
                 readingRest = true
                 restOfList = Task { [weak self] in
                     await self?.readRest(after: cursor, on: connection, firstPage: firstIDs, timeout: requestTimeout)
                 }
             } else {
                 // The whole list: a pinned chat it does not hold is missing.
+                listRead(from: readingCursor)
                 resolvePins()
             }
             // With a cursor, only the page's chats: older rows kept from the last connection carry
-            // a stale `lastSeq`; the rest seeds the others once read.
+            // a stale `lastSeq`; the rest seeds the others once read. After a follow every row
+            // held is current, so every waiting chat is seeded.
             await seedPending(connection, requestTimeout: requestTimeout, among: first.cursor == nil ? nil : firstIDs)
             try Task.checkCancellation()
         } catch {
@@ -707,38 +783,32 @@ public final class AcpmuxHub {
         let sessionID = params["sessionId"]?.stringValue
         switch notification.method {
         case "_acpmux/event":
+            let params = deltas.event(params)
             if let sessionID {
                 for entry in sources[sessionID] ?? [] { entry.source?.receive(record: params) }
             }
+        case "_acpmux/chunk":
+            switch deltas.chunk(params) {
+            case let .event(sessionID, params):
+                for entry in sources[sessionID] ?? [] { entry.source?.receive(record: params) }
+            case .unknownRef:
+                // Its full event never came here (dropped, or from before this connection), and a
+                // compact chunk does not say whose it is: every open chat reads on from its last
+                // record, as for a lag. Attaching again has the Mac send the next chunk whole.
+                ConnectivityTelemetry.shared.record(.hub, "chunk_unknown_ref", outcome: .failure)
+                for source in liveSources { source.refill() }
+            }
+        case "_acpmux/session_patch":
+            switch deltas.patch(params) {
+            case let .changed(changed):
+                sessionChanged(changed)
+            case let .gap(sessionID):
+                rowGap(sessionID)
+            }
         case "_acpmux/session_changed":
-            guard let value = params["session"], let session = AcpmuxSession(value) else { return }
-            let changed = sessions[session.id] != session
-            let added = sessions[session.id] == nil
-            setSession(session.id, session)
-            toldSinceWatch.insert(session.id)
-            heard[session.id] = Date()
-            if missingIDs.contains(session.id) { missingIDs.remove(session.id) }
-            // A chat the hub did not hold (new, or one the cap let go): the oldest go past the cap.
-            // Not for a purge: its row leaves below, so the held rows did not grow.
-            if added, params["kind"]?.stringValue != "purged" { capSessions() }
-            let kind = params["recordKind"]?.stringValue ?? params["kind"]?.stringValue ?? ""
-            let seq = Int(params["seq"]?.numberValue ?? 0)
-            // A title generated after the chat opened names it in the open chat too.
-            if changed, let name = session.chatName { emitLocal(.update(.sessionInfo(title: name)), sessionID: session.id) }
-            // The mode the chat runs in, as its row says (what the Mac's composer shows): a pick from
-            // this phone, the Mac or a policy writes a `mode` record, which the chat's own stream never
-            // carries (acpmux leaves it out of `transcript`); its row comes here.
-            if let mode = Self.rowModeID(value) {
-                for entry in sources[session.id] ?? [] { entry.source?.follow(modeID: mode) }
-            }
-            onWatchEvent?(.sessionChanged(session, recordKind: kind, seq: seq))
-            if params["kind"]?.stringValue == "permission_resolved" { onWatchEvent?(.permissionResolved(sessionID: session.id)) }
-            if params["kind"]?.stringValue == "purged" {
-                setSession(session.id, nil)
-                heard[session.id] = nil
-                purgedSinceWatch.insert(session.id)
-                if kept.contains(session.id) { missingIDs.insert(session.id) }
-            }
+            // A whole row: what a resync waited for, if one was asked.
+            if !rowResyncs.isEmpty, let key = AcpmuxDeltas.key(params) { rowResyncs.remove(key) }
+            sessionChanged(deltas.changed(params))
         case "_acpmux/permission_pending":
             guard let sessionID, let permissionID = params["permissionId"]?.stringValue, let request = params["request"] else { return }
             onWatchEvent?(.permissionPending(sessionID: sessionID, permissionID: permissionID, request: request))
@@ -770,6 +840,74 @@ public final class AcpmuxHub {
     nonisolated static func rowModeID(_ row: JSONValue) -> String? {
         let mode = row["currentModeId"]?.stringValue ?? row["modes"]?["currentModeId"]?.stringValue
         return mode?.isEmpty == false ? mode : nil
+    }
+
+    /// A chat's row, whole (`session_changed`, or a patch applied to the row held).
+    private func sessionChanged(_ params: JSONValue) {
+        guard let value = params["session"], let session = AcpmuxSession(value) else { return }
+        let changed = sessions[session.id] != session
+        let added = sessions[session.id] == nil
+        setSession(session.id, session)
+        toldSinceWatch.insert(session.id)
+        toldSinceFollow?.insert(session.id)
+        heard[session.id] = Date()
+        if missingIDs.contains(session.id) { missingIDs.remove(session.id) }
+        // A chat the hub did not hold (new, or one the cap let go): the oldest go past the cap.
+        // Not for a purge: its row leaves below, so the held rows did not grow.
+        if added, params["kind"]?.stringValue != "purged" { capSessions() }
+        let kind = params["recordKind"]?.stringValue ?? params["kind"]?.stringValue ?? ""
+        let seq = Int(params["seq"]?.numberValue ?? 0)
+        // A title generated after the chat opened names it in the open chat too.
+        if changed, let name = session.chatName { emitLocal(.update(.sessionInfo(title: name)), sessionID: session.id) }
+        // The mode the chat runs in, as its row says (what the Mac's composer shows): a pick from
+        // this phone, the Mac or a policy writes a `mode` record, which the chat's own stream never
+        // carries (acpmux leaves it out of `transcript`); its row comes here.
+        if let mode = Self.rowModeID(value) {
+            for entry in sources[session.id] ?? [] { entry.source?.follow(modeID: mode) }
+        }
+        onWatchEvent?(.sessionChanged(session, recordKind: kind, seq: seq))
+        if params["kind"]?.stringValue == "permission_resolved" { onWatchEvent?(.permissionResolved(sessionID: session.id)) }
+        if params["kind"]?.stringValue == "purged" {
+            setSession(session.id, nil)
+            heard[session.id] = nil
+            purgedSinceWatch.insert(session.id)
+            if kept.contains(session.id) { missingIDs.insert(session.id) }
+        }
+    }
+
+    /// A patch whose base is not the row held (one before it never came: acpmux dropped it for a
+    /// slow connection, or let the row go). The row shown stays the last one applied, and the
+    /// chat's row is asked for whole (`_acpmux/session_resync`, acpmux `server/session_patch.rs`):
+    /// one row, once per chat until it comes; the patches after it build on it. Nothing else on
+    /// the channel is read again.
+    ///
+    /// A Mac that cannot send it (one from before `session-changed-delta-v2` refuses the method;
+    /// or the ask fails) leaves only a new connection to reset its side, so the channel is
+    /// recovered once, as for a stalled read. The ask is made whatever the Mac said it serves: a
+    /// gap can come before this connection's `initialize` reply is read.
+    /// A hub with nothing to recover its channel (``onStall`` nil: Cloud chats, tests) keeps the
+    /// row until the chat's next whole one (an attach, a detach).
+    private func rowGap(_ sessionID: String) {
+        guard let connection, !sessionID.isEmpty else { return }
+        guard !rowResyncs.contains(sessionID) else { return }
+        ConnectivityTelemetry.shared.record(.hub, "row_patch_gap", outcome: .failure)
+        rowResyncs.insert(sessionID)
+        Task { [weak self] in
+            let reply = try? await connection.request("_acpmux/session_resync", .object(["sessionId": .string(sessionID)]))
+            guard let self, self.connection === connection else { return }
+            // Sent: the whole row came before this reply and took the chat out of `rowResyncs`.
+            if reply?["sent"] == .bool(true) { return }
+            self.rowResyncs.remove(sessionID)
+            self.recoverRowGap(on: connection)
+        }
+    }
+
+    private func recoverRowGap(on connection: AcpmuxConnection) {
+        guard onStall != nil, rowGapRecovered !== connection else { return }
+        rowGapRecovered = connection
+        Task { [weak self] in
+            await self?.recover(from: connection, why: "row_gap", method: "_acpmux/session_patch")
+        }
     }
 }
 
@@ -955,6 +1093,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         gapTask?.cancel()
         gapTask = nil
         gapFill = nil
+        gapCost = nil
         gapFailures = 0
         lastSeq = 0
         // What the person saw is counted again on the log it opens on.
@@ -1511,13 +1650,19 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     ///   a `resource_link` to the uploaded path (the agent reads it there).
     /// A failed upload throws, so nothing is sent without its attachments.
     func promptBlocks(text: String, attachments: [AgentAttachment], hub: AcpmuxHub) async throws -> [JSONValue] {
-        try await Self.promptBlocks(text: text, attachments: attachments, link: hub.macLink, cwd: baseDirectory, macName: summary.macName)
+        // A file's upload goes on over the Mac's next link when this one drops mid-file.
+        let resume = LinkUpload.Resume { [weak hub] in
+            guard let hub, await hub.waitUntilReady(timeout: .seconds(120), clock: ContinuousClock()) else { return nil }
+            return await hub.macLink
+        }
+        return try await Self.promptBlocks(text: text, attachments: attachments, link: hub.macLink, cwd: baseDirectory,
+                                           macName: summary.macName, resume: resume)
     }
 
     /// A prompt's content for any session in `cwd`, without a chat source: PDFs inline when
     /// they fit, other files uploaded to `cwd` (or the Mac's uploads folder) and linked.
     static func promptBlocks(text: String, attachments: [AgentAttachment], link: (any MacLink)?, cwd: String?,
-                             macName: String) async throws -> [JSONValue] {
+                             macName: String, resume: LinkUpload.Resume? = nil) async throws -> [JSONValue] {
         var uploaded: [String: String] = [:]
         // A PDF small enough goes whole as a `document` block (the Mac's), read here, not uploaded;
         // past the prompt's inline budget the rest go as links to their uploaded copies.
@@ -1538,7 +1683,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 throw AgentFeatureUnavailable("\(attachment.name) has no contents to send. Attach it again.")
             }
             guard let link else { throw LinkError(code: "offline", message: "Connect to \(macName) to send \(attachment.name).") }
-            uploaded[attachment.id] = try await Self.upload(payload, name: attachment.name, cwd: cwd, link: link, macName: macName)
+            uploaded[attachment.id] = try await Self.upload(payload, name: attachment.name, cwd: cwd, link: link, macName: macName,
+                                                            resume: resume)
         }
         // Base64 of PDFs and video frames (megabytes) is made off the main actor.
         return await Task.detached(priority: .userInitiated) {
@@ -1565,11 +1711,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     /// Uploads into the session's folder; a folder the Mac won't write to
     /// (not one of its tabs' folders) falls back to its uploads folder.
-    static func upload(_ payload: LinkUpload.Payload, name: String, cwd: String?, link: any MacLink, macName: String) async throws -> String {
+    static func upload(_ payload: LinkUpload.Payload, name: String, cwd: String?, link: any MacLink, macName: String,
+                       resume: LinkUpload.Resume? = nil) async throws -> String {
         do {
-            return try await LinkUpload.upload(payload, name: name, cwd: LinkUpload.folder(cwd), over: link)
+            return try await LinkUpload.upload(payload, name: name, cwd: LinkUpload.folder(cwd), over: link, resume: resume)
         } catch let failure as LinkUpload.Failure where failure.code == "forbidden" || failure.code == "not_found" {
-            return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link)
+            return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link, resume: resume)
         } catch let failure as LinkUpload.Failure {
             throw AgentFeatureUnavailable("Couldn't send \(name) to \(macName): \(failure.message)")
         }
@@ -2127,6 +2274,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         attaching = false
         refillPending = false
         held = []
+        // A catch-up the drop ended says nothing: the next one does.
+        reattach = nil
         // A gap still filling stays open: the next attach that catches up reads on from
         // where it stopped (`startGapFill`).
         gapTask?.cancel()
@@ -2149,7 +2298,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             return
         }
         attached = false
-        linkUp()
+        linkUp(.lag)
     }
 
     /// A lag that came while an attach ran (`refill`).
@@ -2168,7 +2317,23 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// closing fails the page, and the attach tries again (`scheduleRetry`).
     static let pageTimeout: Duration = .seconds(30)
 
-    func linkUp() {
+    /// The catch-up running, when the chat held records as it started: what the timeline is told
+    /// when it ends (``ChatReattach``).
+    private var reattach: (said: ChatReattach, began: ContinuousClock.Instant)?
+    /// The last catch-up of a chat that held records, as the timeline was told it; tests read it.
+    private(set) var lastReattach: ChatReattach?
+
+    /// A catch-up ended (caught up, read again, or failed): said once, with what it took.
+    private func sayReattach(_ state: ChatReattach.State? = nil) {
+        guard let run = reattach else { return }
+        reattach = nil
+        var said = run.said
+        if let state { said.state = state }
+        lastReattach = said
+        said.emit(macID: summary.macID, since: run.began)
+    }
+
+    func linkUp(_ trigger: ChatReattach.Trigger = .link) {
         // A channel is ready: prompts held for one the Mac refused go on it now.
         if let hub, hub.isReady { reconnectingRefused = false }
         // Prompts a blip held go first, in order.
@@ -2183,6 +2348,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         attaching = true
         generation += 1
         let generation = generation
+        // A chat with nothing yet opens; one that holds records catches up, and says how.
+        reattach = lastSeq > 0
+            ? (said: ChatReattach(state: .resumed, trigger: keptRestored && trigger == .link ? .kept : trigger), began: ContinuousClock.now)
+            : nil
         // The task holds the source only between its requests, never across one: a chat
         // nobody keeps goes away while a page is read, and its deinit cancels the read.
         attachTask = Task { [weak self] in
@@ -2216,7 +2385,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             self?.retryTask = nil
-            self?.linkUp()
+            self?.linkUp(.retry)
         }
     }
 
@@ -2254,6 +2423,11 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         /// A catch-up from kept records found more than one page since them: nothing was read past
         /// the attach reply, and the chat opens on its newest page instead (``dropKept()``).
         var keptTooOld = false
+        /// `keptTooOld`, and `page` is already that newest page (the Mac read the kept copy's
+        /// catch-up tail-first): it is applied as an open's, with no second read.
+        var opensOnPage = false
+        /// Requests made.
+        var requests = 0
     }
 
     /// The next catch-up of attach `generation`, or nil when it is no longer current.
@@ -2298,6 +2472,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         var out = CatchUpPages()
         func request(_ method: String, _ params: [String: JSONValue]) async throws -> JSONValue {
             guard current(), !Task.isCancelled else { throw CancellationError() }
+            out.requests += 1
             return try await hub.request(method, .object(params), timeout: pageTimeout)
         }
         do {
@@ -2313,17 +2488,24 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 params["joinChunks"] = .bool(true)
             } else {
                 params["afterSeq"] = .number(Double(read.after))
-                if read.allowGap, !read.fromKept {
+                if read.allowGap {
                     // Tail-first: with both cursors acpmux reads the newest `limit` records
                     // between them (`_acpmux/attach`, cmux-tui acpmux server/requests.rs),
                     // capped as an open is, so a reattach after hours away reads what an
                     // open reads, not every record it missed.
+                    // From kept records too: a gap past one page drops the kept copy
+                    // (`keptTooOld`) instead of filling in behind it, and the page read here is
+                    // then the newest one, the page the chat opens on. Read forward, that page
+                    // (400 records, no byte cap) was thrown away and the newest one read after it.
                     params["beforeSeq"] = .number(tailBeforeSeq)
                     params["maxBytes"] = .number(Double(openBytes))
                     params["toolOutputMaxBytes"] = .number(Double(toolOutputMaxBytes))
+                    // The page a kept copy may open on is read as an open's: a streamed reply's
+                    // chunks joined, so they take no slot of `limit` each and the page starts at a
+                    // prompt as often as an open's does. Each joined record holds only chunks after
+                    // `afterSeq` (the scan ends there), so it goes on from where the kept copy ends.
+                    if read.fromKept { params["joinChunks"] = .bool(true) }
                 }
-                // From kept records the read stays forward: a gap past one page drops the kept
-                // copy (`keptTooOld`) instead of filling in behind it.
             }
             out.result = try await request("_acpmux/attach", params)
             let page = out.result["events"]?.arrayValue ?? []
@@ -2341,9 +2523,17 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 // (``dropKept()``), not on a gap after an old copy.
                 out.page = page
                 out.keptTooOld = true
-                return out
+                // The page holds to the log's end (`pageThrough` is `lastSeq`: acpmux read it
+                // tail-first): it is the newest page. A Mac that ignores `beforeSeq` sent the
+                // oldest records after the kept copy, and one that sends no `pageThrough` cannot
+                // say: the newest page is read next, as before.
+                guard let through = out.result["pageThrough"]?.numberValue, let last = out.result["lastSeq"]?.numberValue,
+                      through == last, !page.isEmpty else { return out }
+                out.opensOnPage = true
             }
-            if !read.firstAttach {
+            // The newest page, as an open reads it.
+            let opens = read.firstAttach || out.opensOnPage
+            if !opens {
                 var more = out.result["hasMore"] == .bool(true)
                 var cursor: Double?
                 if more, read.allowGap, let first = page.first?["seq"]?.numberValue, Int(first) > read.after + 1,
@@ -2389,7 +2579,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 out.page = page
             }
             // First attach: the newest page only; older pages come as the reader scrolls up.
-            out.earlier = read.firstAttach && out.result["hasMore"] == .bool(true)
+            out.earlier = opens && out.result["hasMore"] == .bool(true)
             if out.earlier {
                 if let first = out.page.firstIndex(where: isPrompt) {
                     // What is before the first prompt belongs to an older turn: it comes with
@@ -2422,14 +2612,29 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// dropped. Applying them would move `lastSeq` past the dropped one for good.
     private func caughtUp(_ pages: CatchUpPages, _ read: CatchUpRead, _ generation: Int) -> Bool {
         guard generation == self.generation else { return false }
+        reattach?.said.requests += pages.requests
+        reattach?.said.records += pages.page.count
+        if let end = pages.result["lastSeq"]?.numberValue, read.after > 0, reattach?.said.behind == 0 {
+            reattach?.said.behind = max(0, Int(end) - read.after)
+        }
+        var read = read
         if pages.keptTooOld {
+            reattach?.said.reread = .keptTooOld
             // The kept turns stay until the newest page is read (`staleKept`).
             staleKept = "too old"
-            return true
+            guard pages.opensOnPage else { return true }
+            // It is here already: applied below as an open's, in this turn. A read that failed
+            // after it (its turn's prompt) applies nothing and is tried again as any failed attach.
+            read = CatchUpRead(sessionID: read.sessionID, after: 0)
         }
         // The newest page that replaces what the chat shows is here: the old turns go and it is
         // applied in this turn. A failed read keeps them, and the retry reads the page again.
-        if let why = staleKept, read.firstAttach, pages.failure == nil { dropKept(because: why) }
+        if let why = staleKept, read.firstAttach, pages.failure == nil {
+            // Said of this catch-up too when an earlier one found it (a link drop or a failed
+            // read between them).
+            if reattach?.said.reread == nil { reattach?.said.reread = why == "rewound" ? .rewound : .keptTooOld }
+            dropKept(because: why)
+        }
         // The Mac's log now ends before records this chat applied: its machine came back from a
         // hard stop on what it had synced (a Cloud machine's power loss, a disk restored on
         // resume), and its new records reuse the seqs of the lost ones. Every record up to
@@ -2439,9 +2644,11 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         if !read.firstAttach, pages.failure == nil, let end = pages.result["lastSeq"]?.numberValue, Int(end) < read.after {
             log.info("attach \(self.sessionID, privacy: .public): the log ends at \(Int(end), privacy: .public), before \(read.after, privacy: .public) applied")
             staleKept = "rewound"
+            reattach?.said.reread = .rewound
             return true
         }
         guard apply(pages, read) else {
+            sayReattach(.failed)
             attaching = false
             attachTask = nil
             // Live records held meanwhile are newer than the gap: applying them would move
@@ -2450,8 +2657,15 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             scheduleRetry()
             return false
         }
-        if let gap = pages.gap { gapFill = GapFill(cursor: gap.after, end: gap.seq) }
+        if let gap = pages.gap {
+            gapFill = GapFill(cursor: gap.after, end: gap.seq)
+            gapCost = (requests: 0, records: 0, began: ContinuousClock.now)
+            reattach?.said.state = .tail
+        }
         if refillPending { return true }
+        if let said = reattach?.said {
+            sayReattach(said.reread != nil ? .reread : said.state == .tail ? .tail : said.requests > 1 ? .forward : .resumed)
+        }
         attaching = false
         attachTask = nil
         failures = 0
@@ -2490,6 +2704,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     /// Gap pages that failed in a row: the next read waits ``retryDelay(afterFailures:)``.
     private var gapFailures = 0
+    /// What filling the gap took so far, said when its last page is in (`hub`/`chat_gap`).
+    private var gapCost: (requests: Int, records: Int, began: ContinuousClock.Instant)?
 
     /// Reads the gap oldest first, one bounded page at a time, while live records go on
     /// arriving (they are newer than anything in it). A page that fails is read again after the
@@ -2562,6 +2778,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         // A page that moves nothing on while promising more would be read forever.
         if !done, cursor == fill.cursor { done = true }
         gapFill = done ? nil : GapFill(cursor: cursor, end: fill.end)
+        gapCost?.requests += 1
+        gapCost?.records += gapRecords.count
+        if done, let cost = gapCost {
+            gapCost = nil
+            ChatReattach.gapFilled(macID: summary.macID, requests: cost.requests, records: cost.records, since: cost.began)
+        }
         var mapped: [AgentSessionEvent] = []
         for record in gapRecords {
             for event in records.map(record) {

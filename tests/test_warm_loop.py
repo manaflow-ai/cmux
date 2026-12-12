@@ -706,3 +706,59 @@ class OntoBaseLanePushes(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", f"{second}^1"), self.tip)
         self.assertEqual(out.get("onto_base"), self.tip)
         self.assertEqual(self.git("diff", "--name-only", first, second), "lane.txt")
+
+
+class OntoBaseFromAnotherLane(OntoBaseLanePushes):
+    def test_slot_on_another_lane_merges_onto_its_fork_point(self):
+        self.git("checkout", "-q", "feat-cmux-next")
+        self.git("checkout", "-qb", "other")
+        other = self.commit("other.txt", "o")
+        out = {}
+        merged = loop.onto_base(self.p, {"built_sha": other, "slot": "a"}, self.lane2, out)
+        fork = self.git("merge-base", other, "refs/remotes/origin/feat-cmux-next")
+        self.assertEqual(self.git("rev-parse", f"{merged}^1"), fork)
+        self.assertEqual(sorted(self.git("diff", "--name-only", other, merged).split()), ["lane.txt", "other.txt"])
+
+
+class PatchName(unittest.TestCase):
+    def test_a_path_with_a_space_names_the_patch(self):
+        line = ("patch.py: /Users/cmux/Library/Application Support/cmux-side/warm-b/live-code/"
+                "patch-1796977689460217000-74565.dylib lookup_s=0.1 compile_s=20 link_s=1 place_s=0 total_s=31.03")
+        self.assertEqual(loop.patch_name(line), "patch-1796977689460217000-74565")
+
+    def test_a_plain_path(self):
+        self.assertEqual(loop.patch_name("patch.py: /tmp/live/patch-1-2.dylib lookup_s=0 total_s=1"), "patch-1-2")
+
+
+class TreeStore(unittest.TestCase):
+    def test_build_env_names_the_host_tree_store(self):
+        p = {"bin": Path(tempfile.mkdtemp()), "cargo": Path("/tmp/c"), "dd": Path("/tmp/dd"), "cache": Path("/tmp/x")}
+        with mock.patch.object(loop, "ensure_shim"), mock.patch.object(loop, "slot_rustup_home", return_value=None), \
+                mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("CMUX_TUI_TREE_STORE", None)
+            env = loop.build_env(p, {"slot": "a", "cores": 4})
+        self.assertEqual(env["CMUX_TUI_TREE_STORE"], str(loop.TREE_STORE))
+
+
+class DaemonsByTree(OntoBaseLanePushes):
+    def test_same_cmux_tui_tree_keeps_the_daemons_without_asking(self):
+        Path(self.co, "cmux-tui").mkdir()
+        self.commit("cmux-tui/lib.rs", "fn a() {}")
+        a = self.git("rev-parse", "HEAD")
+        self.commit("swift.txt", "x")
+        b = self.git("rev-parse", "HEAD")
+        self.assertEqual(loop.tui_tree(self.p, a), loop.tui_tree(self.p, b))
+        state = {"daemons": "artifact", "daemons_tree": loop.tui_tree(self.p, a)}
+        with mock.patch.object(loop, "_resolve_daemons", side_effect=AssertionError("asked")):
+            self.assertEqual(loop.resolve_daemons(self.p, state), "artifact")
+        self.commit("cmux-tui/lib.rs", "fn b() {}")
+        with mock.patch.object(loop, "_resolve_daemons", return_value="local") as asked:
+            self.assertEqual(loop.resolve_daemons(self.p, state), "local")
+        asked.assert_called_once()
+        self.assertEqual(state["daemons_tree"], loop.tui_tree(self.p, self.git("rev-parse", "HEAD")))
+
+
+class KeepWarmFollowsTip(unittest.TestCase):
+    def test_defaults(self):
+        self.assertLessEqual(loop.KEEP_WARM_GAP_S, 600)
+        self.assertEqual(loop.KEEP_WARM_TRACK, "tip")

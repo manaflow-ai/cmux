@@ -79,7 +79,7 @@ jobs:
     # asking for 99% fewer minutes of ci time, period."
     # The fork pull request branch is never taken (this workflow is dispatch-only); it is the shape
     # tests/test_ci_repo_variable_defaults.py asks of every RUNNER_POOLS read, which has no literal fallback.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (inputs.setup == 'webviews' || inputs.setup == 'playwright') && inputs.runner == 'cmux-fleet-linux-x64' && 'cmux-fleet-linux-x64' || contains(fromJSON('["cmux-linux","cmux-linux","cmux-linux"]'), inputs.runner) && inputs.runner || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-fleet-linux-x64' }}  # frozen-label: RUNNER_POOLS.linux, ephemeral (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (inputs.setup == 'webviews' || inputs.setup == 'playwright') && inputs.runner == 'cmux-fleet-linux-x64' && 'cmux-linux' || contains(fromJSON('["cmux-linux","cmux-linux","cmux-linux"]'), inputs.runner) && inputs.runner || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-linux' }}  # frozen-label: RUNNER_POOLS.linux, ephemeral (#54437)
     timeout-minutes: 195
     defaults:
       run:
@@ -268,6 +268,9 @@ jobs:
           ref: ${{ github.sha }}
           path: .build/node-pin
           sparse-checkout: |
+            # build-web-bundles.sh builds this crate to wasm from these files alone (gen-github-refs-wasm.mjs).
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
             /.node-version*
             /.gitmodules
           sparse-checkout-cone-mode: false
@@ -332,7 +335,7 @@ jobs:
           fi
           if [[ -x webviews/node_modules/.bin/playwright ]]; then
             cd webviews
-            ./node_modules/.bin/playwright install --with-deps webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
+            bash "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
           fi
 
       - name: Install gallery dependencies and browsers
@@ -348,7 +351,7 @@ jobs:
               exit 2
             fi
           fi
-          bunx --no-install playwright install --with-deps webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
+          bash "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
           echo 'CMUX_GALLERY_IN_VM=1' >> "$GITHUB_ENV"
 
       # A script outside the checkout (a capture written to /tmp and run with bun) finds no
@@ -437,6 +440,7 @@ jobs:
           path: .fast-checks-tools
           sparse: |
             scripts/ci/swiftpm_prefetch_binary_artifacts.py
+            scripts/ci/ci_process_tree.py
             .gitmodules
       - name: Check out the SwiftPM artifact prefetch
         if: steps.mirror-2.outputs.served != 'true' && (contains(inputs.command, 'swift'))
@@ -446,7 +450,11 @@ jobs:
           path: .fast-checks-tools
           persist-credentials: false
           sparse-checkout: |
+            # build-web-bundles.sh builds this crate to wasm from these files alone (gen-github-refs-wasm.mjs).
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
             scripts/ci/swiftpm_prefetch_binary_artifacts.py
+            scripts/ci/ci_process_tree.py
             .gitmodules
           sparse-checkout-cone-mode: false
 
@@ -478,6 +486,9 @@ jobs:
           path: .fast-checks-venv-tool
           persist-credentials: false
           sparse-checkout: |
+            # build-web-bundles.sh builds this crate to wasm from these files alone (gen-github-refs-wasm.mjs).
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
             scripts/ci/venv-with-packages.sh
             /.gitmodules
           sparse-checkout-cone-mode: false

@@ -115,9 +115,19 @@ import SwiftUI
         for id in Array(tabs.keys) where !ids.contains(id) { drop(id) }
         for tab in list where tabs[tab.id] != tab {
             // New, or its title, kind or page changed: its card is built again.
+            let known = tabs[tab.id] != nil
             tabs[tab.id] = tab
             watches[tab.id] = nil
-            intervals[tab.id] = nil
+            // A change like its card's own (`draw`'s watch): a tab that keeps changing waits longer
+            // each time. Letting the wait go here drew a streaming chat's still every 0.5 s for as
+            // long as it streamed in a tab beside the one on screen, its title changing with each
+            // turn: 13% of a core and 25 stalls over 250 ms in 79 s (Time Profiler, 2026-12-08).
+            // A tab that is left is still drawn at once (`refresh`).
+            if TabsKitDevSwitch.pausesHiddenPages, known, let drawn = drawnAt[tab.id] {
+                intervals[tab.id] = Self.interval(after: CACurrentMediaTime() - drawn, current: intervals[tab.id] ?? Self.minInterval)
+            } else {
+                intervals[tab.id] = nil
+            }
             stale.insert(tab.id)
         }
         let center = list.firstIndex { $0.id == active } ?? 0
@@ -146,6 +156,9 @@ import SwiftUI
     /// it), scaled into the card. A copy of what is already drawn: no layout, no second page.
     /// Nothing happens (the still stays) for another kind of tab or when the copy fails.
     func captureActive() {
+        #if DEBUG
+        reportStillAges()
+        #endif
         guard let id = active, tabs[id] != nil, capturable?(id) == true, let layout, let screen, let window = screen.window,
               layout.page.width >= 1, layout.card.width >= 1, layout.card.height >= 1 else { return }
         let start = CACurrentMediaTime()
@@ -170,6 +183,35 @@ import SwiftUI
         stale.remove(id)
         drawnAt[id] = end
         intervals[id] = Self.afterCapture
+    }
+
+    /// The most tabs `warmForDock` draws, and the youngest still it draws again.
+    nonisolated static let warmLimit = 2
+    nonisolated static let warmAge: CFTimeInterval = 0.5
+
+    /// A hold on the strip that opens the dock is part-way, the screen still under the finger: the
+    /// stills of the tabs beside the one on screen whose card changed since they were drawn are drawn
+    /// now, nearest the active tab first, so the dock opens on them as they are and not as they were
+    /// up to `maxInterval` ago. With the developer switch `tabs.hiddenPause` on only: a streaming
+    /// chat's still keeps its wait while its tab is beside the page (`sync`), and this is the one
+    /// drawing the dock takes (about 100 ms of the held, still screen) in place of one every 0.5 s.
+    func warmForDock() {
+        guard TabsKitDevSwitch.pausesHiddenPages, !held, make != nil else { return }
+        let now = CACurrentMediaTime()
+        var left = Self.warmLimit
+        for id in order where left > 0 && id != active && stale.contains(id) && now - (drawnAt[id] ?? 0) > Self.warmAge {
+            draw(id)
+            left -= 1
+        }
+        #if DEBUG
+        let drawn = Self.warmLimit - left
+        if drawn > 0 {
+            let center = NotificationCenter.default
+            center.post(name: Notification.Name("cmux.perf.count"), object: nil, userInfo: ["name": "dock.warmDraws", "by": Double(drawn)])
+            center.post(name: Notification.Name("cmux.perf.count"), object: nil,
+                        userInfo: ["name": "dock.warmMs", "by": (CACurrentMediaTime() - now) * 1000])
+        }
+        #endif
     }
 
     /// The memory the stills take, in bytes.
@@ -213,6 +255,23 @@ import SwiftUI
         link = nil
         target = nil
     }
+
+    #if DEBUG
+    /// Measurement only (the developer performance dashboard): as the dock opens, how old each
+    /// other tab's still is (seconds since it was drawn) and whether its card changed since
+    /// (`stale`). The longest age is the gauge `dock.stillAgeMax`; the event `dock.stills` lists
+    /// each as `age/stale`.
+    private func reportStillAges() {
+        let now = CACurrentMediaTime()
+        let seen = tabs.keys.filter { $0 != active && stills[$0] != nil }
+            .map { (age: now - (drawnAt[$0] ?? now), stale: stale.contains($0)) }
+        guard let oldest = seen.map(\.age).max() else { return }
+        let center = NotificationCenter.default
+        center.post(name: Notification.Name("cmux.perf.gauge"), object: nil, userInfo: ["name": "dock.stillAgeMax", "value": oldest])
+        let detail = seen.map { String(format: "%.2f/%@", $0.age, $0.stale ? "stale" : "current") }.joined(separator: " ")
+        center.post(name: Notification.Name("cmux.perf.event"), object: nil, userInfo: ["name": "dock.stills", "detail": detail])
+    }
+    #endif
 
     /// Draws the next stale still that is due; false when none is (a later one waits for its turn).
     private func step() -> Bool {

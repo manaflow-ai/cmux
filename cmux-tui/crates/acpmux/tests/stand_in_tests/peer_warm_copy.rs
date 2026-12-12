@@ -5,7 +5,6 @@
 //!
 //! Two hubs: B serves WebSocket and runs the chats, A mirrors B through a relay the test cuts.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, HarnessProfile, PermissionPolicy, StoreMode};

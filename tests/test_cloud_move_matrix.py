@@ -95,6 +95,19 @@ class CloudMoveMatrixTests(unittest.TestCase):
                 )
                 self.assertEqual(scenario.row["steps"][0]["ok"], expected)
 
+    def test_send_here_takes_its_own_time_as_the_first_reply(self):
+        matrix = run_path(str(SCRIPT))
+        answer = {"placement": "here", "reply": "ok", "sent": True, "turn": {"seq": 89, "status": "completed"}}
+        for change, expected in (({}, True), ({"reply": ""}, False), ({"reply": "no"}, False)):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as out:
+                cli = Mock(return_value=(0, {**answer, **change}, ""))
+                scenario = matrix["Scenario"](cli, "claude", "twice", Path("repo"), Path(out), "cloud")
+                scenario.send("here", expect_reply="ok")
+                step = scenario.row["steps"][0]
+                self.assertEqual(step["ok"], expected)
+                if expected:
+                    self.assertIsInstance(step["first_output_ms"], int)
+
     def test_round_trip_sends_the_cloud_turn_to_the_thread_returned_by_move(self):
         matrix = run_path(str(SCRIPT))
         thread, machine = "th_moved_chat", "machine_cloud_v2"

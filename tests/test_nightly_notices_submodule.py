@@ -49,7 +49,8 @@ for match in re.finditer(r"name: Initialize cmux-next notices submodule\n\s+(?:#
     if "rc/" not in match.group(1):
         failures.append(f"the ghostty-next init step is gated to `{match.group(1)}`; rc/** RC builds need it too")
 
-if failures:
-    print("FAIL: nightly notices submodule\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print(f"PASS: nightly notices submodule ({', '.join(checked)})")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: nightly notices submodule\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print(f"PASS: nightly notices submodule ({', '.join(checked)})")

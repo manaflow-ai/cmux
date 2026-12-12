@@ -125,6 +125,8 @@ UI_PREFIXES = (*WEB_PREFIXES, "Packages/macOS/CmuxNext/")
 SWIFT_ROOT = "Packages/macOS/CmuxNext/Sources/"
 SHELL_PACKAGE = "Prototypes/UiLayerHost"
 SHELL_PRODUCT = "cmux-ui-layer"
+SWIFT_APPEARANCES = ("light", "dark")
+WEB_APPEARANCES = ("light", "dark")
 # The shell's scenes (UiShellShoot.swift scenes()) by the module whose views each draws. A module the scenes all
 # lean on (the design system, its tokens and icons) shoots them all. Other modules the shell links (Settings, Compat,
 # the preview leaf) draw in no scene: a change there has nothing to show here. `sidebar` and `updated-card` are the
@@ -434,6 +436,14 @@ GALLERY_UP_SECONDS = 180
 # The gallery's ranker of touched entries; a tree without it (a branch off main) has no gallery to shoot.
 GALLERY_RANKER = "webviews/scripts/gallery/touched.ts"
 STRINGS_GENERATOR = "scripts/pages/gen-strings.mjs"  # under webviews/; writes the gitignored generated/strings.json
+# These outputs are imported while the gallery ranks touched entries and derives the pane's stylesheet graph. They are
+# ignored build products, so a resident sparse tree can have the same source digest while one has been removed.
+GALLERY_GENERATED_ARTIFACTS = (
+    "webviews/src/agent-session/acpmux/generated/strings.json",
+    "webviews/src/gallery/generated/strings.json",
+    "webviews/src/ui/designTokens.generated.ts",
+    "webviews/src/ui/featureTips/tips.generated.json",
+)
 SEND_SECONDS = 60
 # The census publish (state_put of a doc up to PUBLISH_MAX through the broker) runs on the publisher's own thread, so a
 # long bound costs no look. At SEND_SECONDS it timed out 417 times in two days on the two web workers (11-28..11-29)
@@ -614,14 +624,50 @@ class SwiftRun:
                                        name=f"swift-{req['head_sha'][:8]}")
         self.thread.start()
 
+    @staticmethod
+    def _side(worker, sha: str, scenes: list[str], branch: str | None = None) -> tuple[dict, list[str]]:
+        """Shoot one commit's scenes, retrying missing scenes separately when a host rejects a group.
+
+        A scene can be introduced on the head while its base predates the host or scene. UiShellShootKit rejects
+        that whole product group, so the base side must not prevent the head side from running.
+        """
+        requested = list(dict.fromkeys(scenes))
+        shots: dict = {}
+        errors: list[str] = []
+        try:
+            shots.update(worker.swift_side(sha, requested, branch))
+        except LookError as err:
+            errors.append(str(err))
+        missing = [scene for scene in requested if scene not in shots]
+        for scene in missing:
+            try:
+                shots.update(worker.swift_side(sha, [scene], branch))
+            except LookError as err:
+                errors.append(f"{scene}: {err}")
+        if len(shots) == len(requested):
+            errors.clear()
+        return shots, errors
+
     def _run(self, worker, req, scenes, stages) -> None:
         try:
             with worker.swift_lock:
                 with stages("swift_before"):
-                    before = worker.swift_side(req["base_sha"], scenes)
+                    before, _ = self._side(worker, req["base_sha"], scenes)
                 with stages("swift_after"):
-                    after = worker.swift_side(req["head_sha"], scenes, req.get("branch"))
-            self.pairs = [("swift", s, before.get(s), after.get(s)) for s in scenes]
+                    after, after_errors = self._side(worker, req["head_sha"], scenes, req.get("branch"))
+            self.pairs = []
+            for scene in scenes:
+                before_shots = worker.appearance_shots(before.get(scene))
+                after_shots = worker.appearance_shots(after.get(scene))
+                appearances = list(dict.fromkeys((*before_shots, *after_shots)))
+                for appearance in appearances:
+                    before_path, after_path = before_shots.get(appearance), after_shots.get(appearance)
+                    if appearance == "system":
+                        self.pairs.append(("swift", scene, before_path, after_path))
+                    else:
+                        self.pairs.append(("swift", scene, appearance, before_path, after_path))
+            if after_errors:
+                self.error = "; ".join(after_errors)
         except LookError as err:
             self.error = str(err)
         except Exception as err:  # a bug here must not leave the look waiting on done forever
@@ -768,7 +814,7 @@ class Gallery:
         self.shooter: subprocess.Popen | None = None
         self.shooter_lines: "queue.Queue[str | None]" = queue.Queue()
         # The entries this vite has drawn once (a throwaway shot, Gallery.warm_up): cleared when the vite stops.
-        self.warmed: set[str] = set()
+        self.warmed: set[tuple[str, str]] = set()
         suffix = "" if name == "web" else f"-{name}"
         self.log_path = worker.state / f"gallery-dev{suffix}.log"
         self.shooter_log = worker.state / f"shooter{suffix}.log"
@@ -810,7 +856,8 @@ class Gallery:
         """bun install when the lockfile changed since the last install; True when it ran. Then the strings tables
         when a catalog or their generator changed: generated/strings.json is gitignored build output that only
         bun install's postinstall writes, so a push adding a catalog on an unchanged lockfile had no table and
-        touched.ts failed "Cannot find module '../generated/strings.json'" (3 looks on 11-27)."""
+        touched.ts failed "Cannot find module '../generated/strings.json'" (3 looks on 11-27). Check the outputs too,
+        because a resident sparse tree can lose an ignored output without changing the source digest."""
         lock = self.tree / "bun.lock"
         digest = git(self.tree, "hash-object", str(lock)) if lock.exists() else "none"
         ran = False
@@ -822,7 +869,8 @@ class Gallery:
         strings = self.strings_digest()
         if ran:
             self.strings_hash = strings  # the postinstall wrote them
-        elif strings != self.strings_hash:
+        missing = [path for path in GALLERY_GENERATED_ARTIFACTS if not (self.tree / path).exists()]
+        if strings != self.strings_hash or missing:
             run([self.worker.bun(), STRINGS_GENERATOR, "--best-effort"], cwd=self.tree / "webviews",
                 timeout=INSTALL_SECONDS, what="gen-strings")
             self.strings_hash = strings
@@ -905,25 +953,25 @@ class Gallery:
         self.proc = None
         self.warmed.clear()
 
-    def warm_up(self, entries: list[str], out: Path) -> None:
+    def warm_up(self, entries: list[str], out: Path, appearance: str = "dark") -> None:
         """One throwaway shot of each of ENTRIES this vite has not drawn yet, before the measured one. An entry's first
         page on a fresh vite marks ready while its modules, fonts and styles still arrive, so that frame is not the
         one a warm page draws: the preshoot's agent-pane.access-offer, shot first on a cold vite and cached as the
         next push's before, differed from every warm after by 7.91% though neither side changed it (#65743,
         11-28; 0 px across warm head and base shots, job b85317d29211d429e3baacf4). The frame is discarded; a
         warm-up that fails leaves the measured shot to the usual path."""
-        cold = [e for e in entries if e not in self.warmed]
+        cold = [e for e in entries if (appearance, e) not in self.warmed]
         if not cold:
             return
         scratch = out.with_name(f".{out.name}.warm")
         shutil.rmtree(scratch, ignore_errors=True)
         scratch.mkdir(parents=True)
-        spec = {"base": f"http://127.0.0.1:{self.port}/gallery/", "scheme": "dark", "out": str(scratch),
+        spec = {"base": f"http://127.0.0.1:{self.port}/gallery/", "scheme": appearance, "out": str(scratch),
                 "try_ms": SHOT_TRY_S * 1000, "bound_ms": SHOT_BOUND_S * 1000,
                 "shots": [{"name": e, "entry": e} for e in cold]}
         try:
             shots, _ = self.collect(self.shoot_resident(spec), scratch)
-            self.warmed.update(shots)
+            self.warmed.update((appearance, entry) for entry in shots)
         except LookError as err:
             log(f"gallery {self.name}: the warm-up shot of {len(cold)} entries: {err}")
         finally:
@@ -970,36 +1018,56 @@ class Gallery:
                 "everything": [p for p in touched.get("everything") or [] if isinstance(p, str)]}
 
     def shoot(self, entries: list[str], out: Path, absent: dict | None = None) -> dict:
-        """ENTRIES shot into OUT by the resident shooter (one chromium kept open between looks); when it fails, one
-        shooter run of its own (a cold chromium) before the look gives up. An entry in ABSENT ({entry: sha}) is
-        not in this checkout: its picture is a card saying so (file ABSENT_PREFIX...). {entry: file}."""
+        """ENTRIES shot into OUT in both light and dark appearances.
+
+        The resident shooter is reused between appearances. An entry in ABSENT ({entry: sha}) is not in this
+        checkout, so each appearance gets a card saying so (file ABSENT_PREFIX...). The return value is
+        ``{entry: {appearance: filename}}`` with filenames relative to OUT.
+        """
         if out.exists():
             shutil.rmtree(out)
         out.mkdir(parents=True)
         absent = absent or {}
-        self.warm_up([e for e in entries if e not in absent], out)
-        spec = {"base": f"http://127.0.0.1:{self.port}/gallery/", "scheme": "dark", "out": str(out),
-                "try_ms": SHOT_TRY_S * 1000, "bound_ms": SHOT_BOUND_S * 1000,
-                "shots": [{"name": e, "entry": e, **({"absent": absent[e][:12]} if e in absent else {})}
-                          for e in entries]}
-        try:
-            rows = self.shoot_resident(spec)
-        except LookError as err:
-            log(f"the resident shooter ({self.name}): {err}; one cold shoot")
-            self.stop_shooter()
-            rows = self.shoot_once(spec, out)
-        shots, errors = self.collect(rows, out)
-        if not shots and entries and any(STALE_MODULE in e for e in errors):
-            log(f"gallery {self.name}: a stale module graph ({tail(errors[0], 160)}): restarting its vite, one cold shoot")
-            self.stop_shooter()
-            self.stop()
-            self.start()
-            self.warm_up([e for e in entries if e not in absent], out)
-            shots, errors = self.collect(self.shoot_once(spec, out), out)
-        self.warmed.update(shots)
-        if not shots and entries:
-            raise LookError(f"the gallery shoot took no shot: {tail('; '.join(errors)) or 'no answer'}")
-        return shots
+        all_shots: dict[str, dict[str, str]] = {}
+        failures = []
+        for appearance in WEB_APPEARANCES:
+            part = out / f".{appearance}"
+            part.mkdir(parents=True, exist_ok=True)
+            self.warm_up([e for e in entries if e not in absent], part, appearance)
+            spec = {"base": f"http://127.0.0.1:{self.port}/gallery/", "scheme": appearance, "out": str(part),
+                    "try_ms": SHOT_TRY_S * 1000, "bound_ms": SHOT_BOUND_S * 1000,
+                    "shots": [{"name": e, "entry": e, **({"absent": absent[e][:12]} if e in absent else {})}
+                              for e in entries]}
+            try:
+                rows = self.shoot_resident(spec)
+            except LookError as err:
+                log(f"the resident shooter ({self.name}, {appearance}): {err}; one cold shoot")
+                self.stop_shooter()
+                rows = self.shoot_once(spec, part)
+            shots, errors = self.collect(rows, part)
+            if not shots and entries and any(STALE_MODULE in e for e in errors):
+                log(f"gallery {self.name}: a stale module graph ({tail(errors[0], 160)}): restarting its vite, one cold shoot")
+                self.stop_shooter()
+                self.stop()
+                self.start()
+                self.warm_up([e for e in entries if e not in absent], part, appearance)
+                shots, errors = self.collect(self.shoot_once(spec, part), part)
+            if not shots and entries:
+                failures.append(f"{appearance}: {tail('; '.join(errors)) or 'no answer'}")
+            for entry, rel in shots.items():
+                source = part / rel
+                name = Path(rel).name
+                if name.startswith(ABSENT_PREFIX):
+                    name = f"{ABSENT_PREFIX}{appearance}.{name[len(ABSENT_PREFIX):]}"
+                else:
+                    name = f"{appearance}.{name}"
+                shutil.copyfile(source, out / name)
+                all_shots.setdefault(entry, {})[appearance] = name
+            self.warmed.update((appearance, entry) for entry in shots)
+            shutil.rmtree(part, ignore_errors=True)
+        if failures:
+            raise LookError(f"the gallery shoot missed an appearance: {'; '.join(failures)}")
+        return all_shots
 
     @staticmethod
     def collect(rows: list, out: Path) -> tuple[dict, list[str]]:
@@ -1392,21 +1460,26 @@ class Worker:
             except LookError as err:
                 errors.append(str(err))
                 continue
-            for scene, name in got.items():
-                os.replace(part / name, out / name)
-                shots[scene] = name
+            for scene, names in got.items():
+                moved = {}
+                for appearance, name in self.appearance_shots(names).items():
+                    os.replace(part / name, out / name)
+                    moved[appearance] = name
+                if moved:
+                    shots[scene] = moved.get("system") if set(moved) == {"system"} else moved
             shutil.rmtree(part, ignore_errors=True)
         if not shots and errors:
             raise LookError("; ".join(errors))
         return shots
 
     def shoot_product(self, product: str, scenes: list[str], out: Path) -> dict:
-        """PRODUCT's --shoot of SCENES into OUT; {scene: file} for each scene that wrote a PNG."""
+        """PRODUCT's --shoot of SCENES into OUT; {scene: {appearance: file}} for each PNG."""
         out.mkdir(parents=True)
         pkg = self.swift_tree / SHELL_PACKAGE
         binary = self.shell_binary(product)
         try:
-            done = subprocess.run([str(binary), "--shoot", str(out), "--scene", ",".join(scenes)], cwd=pkg,
+            done = subprocess.run([str(binary), "--shoot", str(out), "--scene", ",".join(scenes),
+                                   "--appearance", ",".join(SWIFT_APPEARANCES)], cwd=pkg,
                                   capture_output=True, text=True, timeout=SHOOT_SECONDS)
         except subprocess.TimeoutExpired:
             raise LookError(f"{product}'s shoot ran past {SHOOT_SECONDS} s") from None
@@ -1417,16 +1490,18 @@ class Worker:
         shots = {}
         for shot in json.loads(receipt_file.read_text()).get("shots") or []:
             files = shot.get("files") or []
+            appearance = shot.get("appearance") or "system"
             if files and (out / files[0]).is_file():
-                shots[shot["scene"]] = files[0]
+                shots.setdefault(shot["scene"], {})[appearance] = files[0]
         return shots
 
     def swift_side(self, sha: str, scenes: list[str], branch: str | None = None) -> dict:
         """SHA's shell shots of SCENES, from the shot cache when this worker already took them, else checkout,
         incremental build and shoot (here, or on the --swift-peer Mac). {scene: path}."""
         cache = self.state / "shots" / "swift" / sha
-        have = {s: cache / f for s, f in (self._cached(cache)).items() if s in scenes}
-        want = [s for s in scenes if s not in have]
+        have = {s: {appearance: cache / name for appearance, name in names.items()}
+                for s, names in self._swift_cached(cache).items() if s in scenes}
+        want = [s for s in scenes if not self.appearances_complete(have.get(s, {}))]
         if want:
             fresh = cache.with_name(f".{sha}.{os.getpid()}.{threading.get_ident()}")
             if self.swift_peer and not self.swift_on:
@@ -1436,13 +1511,15 @@ class Worker:
                 if any(s in SHELL_SCENES for s in want):
                     self.build_shell()
                 shots = self.shoot_shell(want, fresh)
-            merged = {**self._cached(cache), **shots}
+            merged = self._merge_appearance_shots(self._swift_cached(cache), shots)
             cache.mkdir(parents=True, exist_ok=True)
-            for scene, name in shots.items():
-                os.replace(fresh / name, cache / name)
+            for scene, names in shots.items():
+                for name in self.appearance_shots(names).values():
+                    os.replace(fresh / name, cache / name)
             (cache / "index.json").write_text(json.dumps(merged))
             shutil.rmtree(fresh, ignore_errors=True)
-            have.update({s: cache / shots[s] for s in want if s in shots})
+            have = {s: {appearance: cache / name for appearance, name in names.items()}
+                    for s, names in merged.items() if s in scenes}
         return have
 
     def peer_shoot(self, sha: str, scenes: list[str], out: Path, branch: str | None = None) -> dict:
@@ -1497,9 +1574,18 @@ class Worker:
     def _peer_shots(doc: dict, scenes: list[str], out: Path) -> dict:
         shots = {}
         for scene, data in (doc.get("shots") or {}).items():
-            if scene in scenes and isinstance(data, str):
-                (out / f"{scene}.png").write_bytes(base64.b64decode(data))
-                shots[scene] = f"{scene}.png"
+            if scene not in scenes:
+                continue
+            if isinstance(data, str):
+                data = {"system": data}
+            if not isinstance(data, dict):
+                continue
+            for appearance, encoded in data.items():
+                if not isinstance(encoded, str):
+                    continue
+                name = f"{scene}-{appearance}.png"
+                (out / name).write_bytes(base64.b64decode(encoded))
+                shots.setdefault(scene, {})[appearance] = name
         if not shots and doc.get("error"):
             raise LookError(f"the Swift peer: {doc['error']}")
         return shots
@@ -1520,8 +1606,9 @@ class Worker:
         self.fetch(ask["sha"], branches=(branch,))
         with self.swift_lock:
             shots = self.swift_side(ask["sha"], scenes)
-        return {"sha": ask["sha"], "shots": {s: base64.b64encode(Path(f).read_bytes()).decode()
-                                             for s, f in shots.items()}}
+        return {"sha": ask["sha"], "shots": {s: {appearance: base64.b64encode(Path(f).read_bytes()).decode()
+                                                   for appearance, f in self.appearance_shots(names).items()}
+                                               for s, names in shots.items()}}
 
     def shot_dir(self, kind: str, sha: str) -> Path:
         """SHA's shot cache for KIND (swift, web): web shots live under WEB_SHOTS, so a change to how they are taken
@@ -1540,6 +1627,71 @@ class Worker:
         except (OSError, ValueError):
             return {}
         return {s: f for s, f in index.items() if (cache / f).is_file()}
+
+    @classmethod
+    def _web_cached(cls, cache: Path) -> dict:
+        """Read the web cache as ``{scene: {appearance: filename}}``.
+
+        A pre-appearance cache entry is treated as ``system`` so it remains readable, while a web side is
+        complete only when it has both explicit appearances. This lets old entries age out naturally without
+        pairing a dark-only before with a new light/dark after.
+        """
+        try:
+            index = json.loads((cache / "index.json").read_text())
+        except (OSError, ValueError):
+            return {}
+        cached = {}
+        for scene, names in index.items():
+            valid = {appearance: name for appearance, name in cls.appearance_shots(names).items()
+                     if isinstance(name, (str, Path)) and (cache / name).is_file()}
+            if valid:
+                cached[scene] = valid
+        return cached
+
+    @classmethod
+    def _web_cached_paths(cls, cache: Path) -> dict:
+        return {scene: {appearance: cache / name for appearance, name in names.items()}
+                for scene, names in cls._web_cached(cache).items()}
+
+    @staticmethod
+    def appearance_shots(shots) -> dict:
+        """Normalize an old single PNG or a light/dark map to {appearance: filename/path}."""
+        if isinstance(shots, dict):
+            return {str(appearance): value for appearance, value in shots.items()
+                    if isinstance(value, (str, Path))}
+        if isinstance(shots, (str, Path)):
+            return {"system": shots}
+        return {}
+
+    @classmethod
+    def _swift_cached(cls, cache: Path) -> dict:
+        try:
+            index = json.loads((cache / "index.json").read_text())
+        except (OSError, ValueError):
+            return {}
+        cached = {}
+        for scene, names in index.items():
+            valid = {appearance: name for appearance, name in cls.appearance_shots(names).items()
+                     if isinstance(name, str) and (cache / name).is_file()}
+            if valid:
+                cached[scene] = valid
+        return cached
+
+    @staticmethod
+    def _merge_appearance_shots(*maps) -> dict:
+        merged = {}
+        for shots in maps:
+            for scene, names in shots.items():
+                merged.setdefault(scene, {}).update(Worker.appearance_shots(names))
+        return merged
+
+    @staticmethod
+    def appearances_complete(shots: dict) -> bool:
+        return "system" in shots or all(appearance in shots for appearance in SWIFT_APPEARANCES)
+
+    @staticmethod
+    def web_appearances_complete(shots: dict) -> bool:
+        return all(appearance in shots for appearance in WEB_APPEARANCES)
 
     # The web gallery.
     def bun(self) -> str:
@@ -1642,55 +1794,77 @@ class Worker:
             keys[entry] = hashlib.sha256(body.encode()).hexdigest()[:32]
         return keys
 
-    def content_file(self, key: str) -> Path:
-        return self.content / key[:2] / f"{key}.png"
+    def content_file(self, key: str, appearance: str = "system") -> Path:
+        suffix = "" if appearance == "system" else f"-{appearance}"
+        return self.content / key[:2] / f"{key}{suffix}.png"
 
     def content_store(self, keys: dict, shots: dict) -> None:
-        """Each shot of SHOTS ({entry: png}) under its key in the content cache (a hard link; an absent card never)."""
-        for entry, png in shots.items():
+        """Each appearance of SHOTS under its content key (a hard link; an absent card never)."""
+        for entry, names in shots.items():
             key = keys.get(entry)
-            if not key or png.name.startswith(ABSENT_PREFIX) or not png.is_file():
+            if not key:
                 continue
-            dest = self.content_file(key)
-            if dest.is_file():
-                continue
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            tmp = dest.with_name(f".{dest.name}.{os.getpid()}.{threading.get_ident()}")
-            try:
+            for appearance, png in self.appearance_shots(names).items():
+                png = Path(png)
+                if png.name.startswith(ABSENT_PREFIX) or not png.is_file():
+                    continue
+                dest = self.content_file(key, appearance)
+                if dest.is_file():
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                tmp = dest.with_name(f".{dest.name}.{os.getpid()}.{threading.get_ident()}")
                 try:
-                    os.link(png, tmp)
+                    try:
+                        os.link(png, tmp)
+                    except OSError:
+                        shutil.copyfile(png, tmp)
+                    os.replace(tmp, dest)
                 except OSError:
-                    shutil.copyfile(png, tmp)
-                os.replace(tmp, dest)
-            except OSError:
-                with _suppress():
-                    tmp.unlink()
+                    with _suppress():
+                        tmp.unlink()
 
     def content_hits(self, sha: str, entries: list[str], keys: dict) -> dict:
-        """ENTRIES the content cache holds under KEYS, put into SHA's shot cache: {entry: png}."""
+        """ENTRIES the content cache holds under KEYS, put into SHA's shot cache."""
         cache = self.shot_dir("web", sha)
-        found = {e: self.content_file(keys[e]) for e in entries if keys.get(e) and self.content_file(keys[e]).is_file()}
+        found = {}
+        for entry in entries:
+            key = keys.get(entry)
+            if not key:
+                continue
+            names = {}
+            old = self.content_file(key)
+            if old.is_file():
+                names["system"] = old
+            for appearance in WEB_APPEARANCES:
+                path = self.content_file(key, appearance)
+                if path.is_file():
+                    names[appearance] = path
+            if names:
+                found[entry] = names
         if not found:
             return {}
         cache.mkdir(parents=True, exist_ok=True)
-        merged = self._cached(cache)
+        merged = self._web_cached(cache)
         have = {}
-        for entry, src in found.items():
-            dest = cache / f"{entry}.png"
-            tmp = dest.with_name(f".{dest.name}.{os.getpid()}.{threading.get_ident()}")
-            try:
+        for entry, names in found.items():
+            merged_names = merged.setdefault(entry, {})
+            for appearance, src in names.items():
+                dest = cache / (f"{entry}.png" if appearance == "system" else f"{entry}.{appearance}.png")
+                tmp = dest.with_name(f".{dest.name}.{os.getpid()}.{threading.get_ident()}")
                 try:
-                    os.link(src, tmp)
+                    try:
+                        os.link(src, tmp)
+                    except OSError:
+                        shutil.copyfile(src, tmp)
+                    os.replace(tmp, dest)
                 except OSError:
-                    shutil.copyfile(src, tmp)
-                os.replace(tmp, dest)
-            except OSError:
-                with _suppress():
-                    tmp.unlink()
-                continue
-            os.utime(src)  # recently used: pruned last
-            merged[entry] = dest.name
-            have[entry] = dest
+                    with _suppress():
+                        tmp.unlink()
+                    continue
+                os.utime(src)  # recently used: pruned last
+                merged_names[appearance] = dest.name
+            if merged_names:
+                have[entry] = {appearance: cache / name for appearance, name in merged_names.items()}
         index = cache / "index.json"
         tmp = index.with_name(f".index.{os.getpid()}.{threading.get_ident()}")
         tmp.write_text(json.dumps(merged))
@@ -1700,7 +1874,7 @@ class Worker:
     def cached_side(self, sha: str, entries: list[str], keys: dict | None = None) -> dict:
         """SHA's shots of ENTRIES this worker holds without shooting: its shot cache, then the content cache."""
         cache = self.shot_dir("web", sha)
-        have = {s: cache / f for s, f in self._cached(cache).items() if s in entries and (cache / f).is_file()}
+        have = {s: names for s, names in self._web_cached_paths(cache).items() if s in entries}
         missing = [e for e in entries if e not in have]
         if missing and keys:
             have.update(self.content_hits(sha, missing, keys))
@@ -1712,7 +1886,7 @@ class Worker:
         shot on GALLERY (else gallery_for) and stored in both."""
         cache = self.shot_dir("web", sha)
         have = self.cached_side(sha, entries, keys)
-        want = [e for e in entries if e not in have]
+        want = [e for e in entries if not self.web_appearances_complete(have.get(e, {}))]
         if want:
             g = gallery or self.gallery_for(sha)
             with g.lock:
@@ -1727,17 +1901,23 @@ class Worker:
                 held = g.entry_ids()
                 absent = {e: sha for e in want if e not in held}
                 shots = g.shoot(want, fresh, absent)
-            merged = {**self._cached(cache), **shots}
+            shot_maps = {entry: self.appearance_shots(names) for entry, names in shots.items()}
+            merged = self._merge_appearance_shots(self._web_cached(cache), shot_maps)
             cache.mkdir(parents=True, exist_ok=True)
-            for name, rel in shots.items():
-                dest = cache / Path(rel).name
-                os.replace(fresh / rel, dest)
-                merged[name] = dest.name
+            stored = {}
+            for entry, names in shot_maps.items():
+                for appearance, rel in names.items():
+                    dest = cache / Path(rel).name
+                    os.replace(fresh / rel, dest)
+                    merged.setdefault(entry, {})[appearance] = dest.name
+                    stored.setdefault(entry, {})[appearance] = dest
             (cache / "index.json").write_text(json.dumps(merged))
             shutil.rmtree(fresh, ignore_errors=True)
-            have.update({s: cache / merged[s] for s in want if s in merged})
             if keys:
-                self.content_store(keys, {s: have[s] for s in want if s in have})
+                self.content_store(keys, stored)
+            have = {s: names for s, names in self._web_cached_paths(cache).items() if s in entries}
+        if have and all(set(names) == {"system"} for names in have.values()):
+            return {entry: names["system"] for entry, names in have.items()}
         return have
 
     def idle_twin(self, g: "Gallery") -> "Gallery | None":
@@ -1760,7 +1940,8 @@ class Worker:
         on gcp-agent-lane-1, 11-28). No idle twin: one after the other on G_HEAD. A base whose every entry is in the
         shot or content cache (BASE_KEYS) is not shot at all: only the head is."""
         with stages("web_before_cache"):
-            held = self.cached_side(base, entries, base_keys)
+            held = {entry: names for entry, names in self.cached_side(base, entries, base_keys).items()
+                    if self.web_appearances_complete(names)}
         stages.counts["before_hits"] = len(held)
         stages.counts["before_misses"] = len(entries) - len(held)
         if len(held) == len(entries):
@@ -1967,7 +2148,13 @@ class Worker:
     def is_cached(self, kind: str, sha: str, scenes) -> bool:
         """Every one of SCENES' KIND shots at SHA is in the shot cache (a look's side that shoots nothing)."""
         scenes = list(scenes)
-        return bool(scenes) and set(scenes) <= set(self._cached(self.shot_dir(kind, sha)))
+        if not scenes:
+            return False
+        if kind == "swift":
+            cached = self._swift_cached(self.shot_dir(kind, sha))
+            return all(scene in cached and self.appearances_complete(cached[scene]) for scene in scenes)
+        cached = self._web_cached(self.shot_dir(kind, sha))
+        return all(scene in cached and self.web_appearances_complete(cached[scene]) for scene in scenes)
 
     def swift_scenes_here(self) -> tuple[str, ...]:
         return ALL_SWIFT_SCENES if (self.swift_on or self.swift_peer) else ()
@@ -2090,7 +2277,7 @@ class Worker:
                 if not planned["swift"]:
                     raise LookError(f"no scene shows these files: {head[:12]} has no {GALLERY_RANKER} "
                                     f"(a branch off main, not {BASE_BRANCH})")
-        pairs: list[tuple[str, str, Path | None, Path | None]] = []  # (kind, scene, before, after)
+        pairs: list[tuple] = []  # (kind, scene, before, after), or with an appearance before those paths
         errors = []
         if planned["needs_build"]:
             pass  # The web side still shows; the shell is not built over Swift it does not hold (said below).
@@ -2127,14 +2314,24 @@ class Worker:
                     receipt.setdefault("before_cached", {})["web"] = self.is_cached("web", base, entries)
                     # Head first: its tree is checked out already; the base is often cached (the last push's head).
                     before, after = self.web_sides(head, base, entries, g, stages, keys, base_keys)
-                    pairs += [("web", e, before.get(e), after.get(e)) for e in entries]
+                    for entry in entries:
+                        before_names = self.appearance_shots(before.get(entry))
+                        after_names = self.appearance_shots(after.get(entry))
+                        appearances = [appearance for appearance in WEB_APPEARANCES
+                                       if appearance in before_names or appearance in after_names]
+                        if appearances:
+                            pairs += [("web", entry, appearance, before_names.get(appearance),
+                                       after_names.get(appearance)) for appearance in appearances]
+                        else:
+                            pairs.append(("web", entry, before_names.get("system"), after_names.get("system")))
                 else:
                     errors.append("web: touched.ts names no gallery entry for these files")
             except LookError as err:
                 errors.append(f"web: {err}")
         late = None
         if swift_run is not None:
-            web_shot = any(b is not None and a is not None and b.is_file() and a.is_file() for _, _, b, a in pairs)
+            web_shot = any(b is not None and a is not None and b.is_file() and a.is_file()
+                           for pair in pairs for b, a in [(pair[-2], pair[-1])])
             with stages("swift_wait"):
                 swift_run.done.wait(SWIFT_GRACE_S if web_shot else None)
             if swift_run.done.is_set():
@@ -2202,11 +2399,19 @@ class Worker:
         and the pixel diff."""
         look_dir = self.state / "looks" / token
         scenes = []
-        for kind, scene, before, after in pairs:
+        for pair in pairs:
+            if len(pair) == 5:
+                kind, scene, appearance, before, after = pair
+            else:
+                kind, scene, before, after = pair
+                appearance = None
             row = {"scene": scene, "kind": kind}
+            if appearance and appearance != "system":
+                row["appearance"] = appearance
             for side, src in (("before", before), ("after", after)):
                 if src is not None and src.is_file():
-                    dest = look_dir / side / f"{kind}-{scene}.png"
+                    suffix = f"-{appearance}" if appearance and appearance != "system" else ""
+                    dest = look_dir / side / f"{kind}-{scene}{suffix}.png"
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(src, dest)
                     row[side] = self.url(token, side, dest.name)
@@ -2219,6 +2424,8 @@ class Worker:
                     diff = pixel_diff(before, after)
                     if diff:
                         row["diff"] = diff
+            if kind == "swift" and before is None and after is not None and after.is_file():
+                row["before_absent"] = True
             scenes.append(row)
         return scenes
 
@@ -2304,7 +2511,8 @@ class Worker:
                     else "" if s.get("changed", True) else " (no visible change)")
             before = s.get("before_public") or s.get("before") or "none"
             after = s.get("after_public") or s.get("after") or "none"
-            lines.append(f"- {s['kind']} {s['scene']}{mark}: before {before}  after {after}")
+            look = f" [{s['appearance']}]" if s.get("appearance") else ""
+            lines.append(f"- {s['kind']} {s['scene']}{look}{mark}: before {before}  after {after}")
             if s.get("diff"):
                 lines.append(f"  diff: {diff_text(s['diff'])}")
         page_of = (receipt.get("plan") or {}).get("web_page_of")

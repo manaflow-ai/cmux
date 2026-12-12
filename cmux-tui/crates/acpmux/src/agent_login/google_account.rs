@@ -92,7 +92,7 @@ fn token_email(file: &Path) -> Option<String> {
     text(serde_json::from_slice::<Value>(&bytes).ok()?.get("email"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
 

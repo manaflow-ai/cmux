@@ -449,6 +449,10 @@ impl Hub {
                 Ok(durable) => durable,
                 Err(e) => return Err(stopped(session, &e)),
             };
+            // Restore writes directly to the store, so bring an already-warmed dedupe index in
+            // line with the durable tail. This also drops records whose sequence was reused by
+            // the restored history before adding the new records.
+            self.sync_prompt_dedupe_after_restore(session, at, &durable);
             let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             // Its own recovery, settled (taken back, or held by the copy as it is), is named to
             // the owner no more; the records put back say where a recovery among them ends the
