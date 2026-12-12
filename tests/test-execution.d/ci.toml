@@ -1803,6 +1803,11 @@ path = "tests/test_ci_warm_sources.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_warm_target_elastic_claim.py"
+lane = "manual"
+reason = "Its docstring's lane (#78543 added it unregistered, which made the helper walk send scripts/ci/machine-channel-warm-target.sh's every reader to every area); run python3 tests/test_ci_warm_target_elastic_claim.py yourself after changing machine-channel-warm-target.sh pool-dir (no build, about 1 s)."
+
+[[test]]
 path = "tests/test_ci_web_bundles_compiler_cache.py"
 lane = "linux-guard"
 
