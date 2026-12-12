@@ -25,6 +25,7 @@ import workflow_jobs  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 from nightly_workflow_text import nightly_text  # noqa: E402  (moved nightly-steps bodies back inline)
+import yaml  # noqa: E402  (the reusable callee and the expanded sign step are read as YAML)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "gh_budget_wait.sh"
