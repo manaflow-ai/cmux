@@ -7,6 +7,7 @@ import { JSDOM } from "jsdom";
 import { ElevationCard } from "./ElevationCard";
 import { commandLine, commandWords, limitText } from "./elevationCommand";
 import { settleReact } from "../../../test/support/domTeardown";
+import { actTurn, until } from "../../../test/support/until";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -94,18 +95,78 @@ test("the card is an ask surface titled with the agent and host, with the limit 
   );
 });
 
-test("Approve is the one primary action and stays off until a password is typed", async () => {
-  const container = await render(() => undefined);
+test("Approve is the one primary action, always on; with an empty field it focuses the field and sends nothing", async () => {
+  const sent: (string | undefined)[] = [];
+  const container = await render((value) => {
+    sent.push(value);
+  });
   const button = (name: string) => [...container.querySelectorAll("button")].find((b) => b.textContent === name)!;
   expect(button("Approve").dataset.variant).toBe("solid");
   expect(button("Deny").dataset.variant).toBe("subtle");
-  expect(button("Approve").disabled).toBe(true);
-  const field = container.querySelector<HTMLInputElement>("input")!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, "x");
-    field.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
-  });
   expect(button("Approve").disabled).toBe(false);
+  await act(async () => {
+    container
+      .querySelector("form")!
+      .dispatchEvent(new dom!.window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(sent).toEqual([]);
+  expect(dom!.window.document.activeElement).toBe(container.querySelector("input"));
+  expect(container.querySelector("form")!.dataset.closing).toBeUndefined();
+});
+
+// Leo, 2026-12-07: "after i did it it was kinda slow to fade away".
+test("an answer closes the card at once, without waiting for the daemon's decision", async () => {
+  const container = await render(() => new Promise(() => undefined));
+  await approve(container, "pw");
+  await until(() => !container.querySelector("form"), actTurn);
+  expect(container.querySelector("form")).toBeNull();
+});
+
+test("deny closes the card at once too", async () => {
+  const container = await render(() => new Promise(() => undefined));
+  const deny = [...container.querySelectorAll("button")].find((b) => b.textContent === "Deny")!;
+  await act(async () => deny.click());
+  await until(() => !container.querySelector("form"), actTurn);
+  expect(container.querySelector("form")).toBeNull();
+});
+
+test("a send that fails after the card closed brings it back with the password", async () => {
+  let fail: (error: Error) => void = () => undefined;
+  const container = await render(() => new Promise((_, reject) => (fail = reject)));
+  await approve(container, "pw");
+  await until(() => !container.querySelector("form"), actTurn);
+  expect(container.querySelector("form")).toBeNull();
+  await act(async () => fail(new Error("native.not_connected")));
+  const field = container.querySelector<HTMLInputElement>("input")!;
+  expect(field.value).toBe("pw");
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  expect(container.querySelector("form")!.dataset.closing).toBeUndefined();
+});
+
+test("a list of long paths draws each on its own line, and the text stays the command line", async () => {
+  const container = installDom();
+  const argv = ["du", "-xgd", "1", "/System/Volumes/Data/private/var", "/System/Volumes/Data/.Spotlight-V100", "/tmp"];
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <ElevationCard
+        ask={{ ...ask, elevation: { argv, host: "leos-mbp" } }}
+        agent="Claude"
+        onAnswer={() => undefined}
+      />,
+    );
+  });
+  const lined = [...container.querySelectorAll<HTMLElement>(".acpmux-elevation-card-word[data-line]")];
+  expect(lined.map((word) => word.textContent)).toEqual([
+    "/System/Volumes/Data/private/var",
+    "/System/Volumes/Data/.Spotlight-V100",
+  ]);
+  expect(container.querySelector("code")!.textContent).toBe(commandLine(argv));
+});
+
+test("one long argument stays inline", async () => {
+  const container = await render(() => undefined);
+  expect(container.querySelector(".acpmux-elevation-card-word[data-line]")).toBeNull();
 });
 
 test("approve sends the password once, empties the field, and never draws it", async () => {

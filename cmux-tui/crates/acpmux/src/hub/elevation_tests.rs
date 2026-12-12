@@ -360,3 +360,90 @@ fn a_passwordless_directory_rule_counts() {
         "User leo may run the following commands on mac:\n    (root) NOPASSWD: /usr/local/bin/\n";
     assert!(listing_may_skip_password(rules, "fs_usage"));
 }
+
+fn decisions_of(hub: &Hub, session: &Session) -> Vec<Value> {
+    let mut found = Vec::new();
+    hub.store
+        .scan_kinds(&session.id, &["elevation_decision"], &mut |e| {
+            found.push(e.msg);
+            true
+        })
+        .unwrap();
+    found
+}
+
+fn memory_hub(id: &str) -> (std::sync::Arc<Hub>, std::sync::Arc<Session>) {
+    use crate::store::{META_SCHEMA, SessionMeta};
+    let config: crate::config::Config =
+        serde_json::from_value(json!({"store": {"mode": "memory"}})).unwrap();
+    let store = crate::store::open(&config.store, Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(config, store);
+    let meta: SessionMeta = serde_json::from_value(json!({
+        "schema": META_SCHEMA, "id": id, "name": id, "harness": "claude",
+        "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 1,
+    }))
+    .unwrap();
+    hub.store.save(&meta).unwrap();
+    let session = hub.make_session(meta);
+    (hub, session)
+}
+
+/// The open card's id, once the ask showed it.
+async fn open_card(hub: &Hub, session: &Session) -> String {
+    for _ in 0..200 {
+        let mut id = None;
+        let _ = hub.store.scan_kinds(&session.id, &["elevation_request"], &mut |e| {
+            id = e.msg["secretId"].as_str().map(str::to_owned);
+            true
+        });
+        if let Some(id) = id.filter(|id| hub.card_open(session, id)) {
+            return id;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("no card opened");
+}
+
+/// An answer closes the card as it lands: the decision is written by `submit_secret` itself,
+/// before the asker wakes, so every client drops the card at once (Leo, 2026-12-07: "after i did
+/// it it was kinda slow to fade away").
+#[tokio::test(flavor = "current_thread")]
+async fn an_answer_closes_the_card_before_the_asker_wakes() {
+    let (hub, session) = memory_hub("elev-answer");
+    let (h, s) = (hub.clone(), session.clone());
+    let asker = tokio::spawn(async move {
+        h.ask_person(&s, CARD, json!({"argv": ["id"], "reason": "r"}), ASK_TTL).await.0
+    });
+    let id = open_card(&hub, &session).await;
+    hub.submit_secret(&session, &id, Some(Zeroizing::new(PASSWORD.to_owned()))).unwrap();
+    // current_thread: the asker has not run since the answer.
+    let decided = decisions_of(&hub, &session);
+    assert_eq!(decided.len(), 1, "{decided:?}");
+    assert_eq!(decided[0]["outcome"], "approved");
+    assert_eq!(asker.await.unwrap(), "approved");
+    assert_eq!(decisions_of(&hub, &session).len(), 1, "one decision per card");
+}
+
+/// An asker that goes away mid-wait (a daemon restart answers its request, a cancel or a closed
+/// connection drops it) closes its card `cancelled` at once: the person never approves a card
+/// nobody waits on, and a late answer is refused rather than lost (2026-12-07: a card cut by a
+/// restart stayed up, was approved 17 minutes later, and nothing ran).
+#[tokio::test(flavor = "current_thread")]
+async fn a_card_closes_when_its_asker_goes_away() {
+    let (hub, session) = memory_hub("elev-gone");
+    let (h, s) = (hub.clone(), session.clone());
+    let asker = tokio::spawn(async move {
+        h.ask_person(&s, CARD, json!({"argv": ["id"], "reason": "r"}), ASK_TTL).await
+    });
+    let id = open_card(&hub, &session).await;
+    asker.abort();
+    assert!(asker.await.unwrap_err().is_cancelled());
+    assert!(!hub.card_open(&session, &id));
+    let decided = decisions_of(&hub, &session);
+    assert_eq!(decided.len(), 1, "{decided:?}");
+    assert_eq!(decided[0]["secretId"], id.as_str());
+    assert_eq!(decided[0]["outcome"], "cancelled");
+    assert!(!hub.secrets.waiting_in(&session.id));
+    assert!(hub.submit_secret(&session, &id, Some(Zeroizing::new(PASSWORD.to_owned()))).is_err());
+    assert_eq!(decisions_of(&hub, &session).len(), 1, "a late answer writes nothing more");
+}
