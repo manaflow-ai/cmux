@@ -968,6 +968,24 @@ fn names_agent(who: &crate::agent_host::tree::Identity, wrapper: &Wrapper) -> bo
     program.starts_with('/') && !is_interpreter(program) && named && runs_file(who, program)
 }
 
+/// Whether `who` names a `--session-id` other than its wrapper's: another session's agent, which
+/// the census counts as other work even when it is the wrapper's only child and runs only servers.
+#[cfg(unix)]
+fn names_other_session(who: &crate::agent_host::tree::Identity, wrapper: &Wrapper) -> bool {
+    let [_, args @ ..] = who.argv.as_slice() else { return false };
+    matches!((session_id(args), session_id(wrapper.args)), (Some(own), Some(its)) if own != its)
+}
+
+/// The session `args` name with `--session-id S` or `--session-id=S`, if any.
+#[cfg(unix)]
+fn session_id(args: &[String]) -> Option<&str> {
+    args.iter().enumerate().find_map(|(i, a)| {
+        a.strip_prefix("--session-id=").or_else(|| {
+            (a == "--session-id").then(|| args.get(i + 1).map(String::as_str)).flatten()
+        })
+    })
+}
+
 /// Whether an agent's `args` hold its wrapper's `passed` in one run, unchanged. A wrapper's own
 /// flags (`--autocompact N`, `--app`: the wrapper draws or consumes them, `terminal_autocompact.rs`) may
 /// be gone or moved in the agent's argv, so the run without them counts too, when something is
@@ -1244,7 +1262,7 @@ pub(crate) fn unknowns<'a>(
             .entry(only.pid)
             .or_insert_with(|| identity_of(only.pid))
             .as_ref()
-            .is_some_and(|who| names_agent(who, w));
+            .is_some_and(|who| names_agent(who, w) && !names_other_session(who, w));
         let server = |pid: u32| {
             let who = identities.entry(pid).or_insert_with(|| identity_of(pid));
             who.as_ref().is_some_and(|who| sidecars.iter().any(|s| runs(who, s)))
