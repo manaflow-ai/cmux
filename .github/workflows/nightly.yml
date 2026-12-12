@@ -1927,7 +1927,7 @@ jobs:
         run: bash scripts/ci/nightly-steps/app-build-fast-cmux-tui.sh start
 
       - name: Cache Swift packages
-        if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly' || steps.release-derived-data.outputs.mode == '')
+        if: inputs.nightly_next_unsigned_run == '' && steps.nightly-product.outputs.hit != 'true' && (needs.decide.outputs.track == 'nightly' || steps.release-derived-data.outputs.mode == '')
         id: swift-packages-restore
         uses: ./.github/actions/cache-restore
         with:
@@ -2179,7 +2179,7 @@ jobs:
           key: *same-key-25
 
       - name: Save Swift packages
-        if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly' || steps.release-derived-data.outputs.mode == '') && steps.swift-packages-restore.outputs.cache-hit != 'true'
+        if: inputs.nightly_next_unsigned_run == '' && steps.nightly-product.outputs.hit != 'true' && (needs.decide.outputs.track == 'nightly' || steps.release-derived-data.outputs.mode == '') && steps.swift-packages-restore.outputs.cache-hit != 'true'
         uses: ./.github/actions/cache-save
         env:
           AWS_ACCESS_KEY_ID: *cache-r2-key-id
@@ -7118,6 +7118,7 @@ jobs:
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
           ref: ${{ github.sha }}
+          mode: start
       - name: Upload unsigned app for signer shadow
         if: *same-if-40
         id: signer-shadow-upload
@@ -7155,6 +7156,13 @@ jobs:
       - *restore-pinned-node-22
       - *set-up-node
       - *x56
+      - name: Finish signer shadow upload before secrets
+        if: *same-if-40
+        continue-on-error: true
+        timeout-minutes: 6
+        uses: ./.github/actions/nightly-sign-shadow
+        with:
+          mode: join
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one-refuse-stray-processes-before-secrets.md
       - name: Refuse stray processes before secrets
         if: ${{ !env.LEFT_SLOT }}
@@ -7701,7 +7709,7 @@ jobs:
         uses: *a-upload
         with: &w-pre
           name: cmux-nightly-prebuilt-app-${{ github.run_id }}
-          path: prebuilt-app-handoff/cmux-prebuilt-app.tar.gz
+          path: prebuilt-app-handoff/
           compression-level: 0
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
