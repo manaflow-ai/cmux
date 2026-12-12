@@ -80,6 +80,12 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     }
     /// The column's width now (rows lay out at it less their margins).
     var columnWidth: CGFloat { columnWidth(in: collectionView?.bounds.width ?? 0) }
+    /// The column's leading edge now, in the collection view's coordinates (`attributes`).
+    var columnMinX: CGFloat {
+        let bounds = collectionView?.bounds.width ?? 0
+        let band = max(0, bounds - sideInsets.left - sideInsets.right)
+        return sideInsets.left + ((band - columnWidth(in: bounds)) / 2).rounded()
+    }
     private(set) var contentHeight: CGFloat = 0
     /// The content's height with every change so far counted (rows put in, taken out or measured
     /// since the last pass), for a reader of the offset inside an update: `contentHeight` is as of
@@ -98,7 +104,34 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     /// The rows' own height, without the room.
     var rowsHeight: CGFloat {
         prepareIfNeeded()
-        return max(0, contentHeight - room.before - room.after)
+        return max(0, contentHeight - room.before - room.after - sendRoom)
+    }
+    /// The message the person just sent (its row), while its turn is the chat's newest: room is kept
+    /// under the turn so the message can rest at the top of the view, its answer filling the room as
+    /// it comes (`ChatSendMotion`). The room shrinks by what the turn grows, so the content's height
+    /// stays the same and nothing moves, until the turn is taller than the view and the chat follows
+    /// its newest row as before. Nil: no room (a chat that opens rests on its newest row).
+    var sentRow: String? {
+        didSet {
+            guard sentRow != oldValue else { return }
+            markDirty(max(items.count - 1, 0))
+            invalidateLayout()
+        }
+    }
+    /// The transcript's height between the header and the bottom stack, for `sentRow`'s room.
+    var sentViewport: CGFloat = 0 {
+        didSet {
+            guard abs(sentViewport - oldValue) > 0.01, sentRow != nil else { return }
+            markDirty(max(items.count - 1, 0))
+            invalidateLayout()
+        }
+    }
+    /// The room kept under the rows for `sentRow` now (0: none, or its turn fills the view).
+    private(set) var sendRoom: CGFloat = 0
+    /// The content's height with every change so far laid out.
+    var currentContentHeight: CGFloat {
+        prepareIfNeeded()
+        return contentHeight
     }
     /// Space under the last row.
     var trailingGap: CGFloat = 24 { didSet { if trailingGap != oldValue { markDirty(max(items.count - 1, 0)) } } }
@@ -288,7 +321,11 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
             if row < tops.count { tops[row] = y } else { tops.append(y) }
             y += heights[row]
         }
-        contentHeight = items.isEmpty ? 0 : y + trailingGap + room.after
+        sendRoom = 0
+        if let sentRow, let row = index[sentRow], row < tops.count, sentViewport > 0 {
+            sendRoom = ChatSendMotion.room(viewport: sentViewport, turn: y + trailingGap + room.after - tops[row])
+        }
+        contentHeight = items.isEmpty ? 0 : y + trailingGap + room.after + sendRoom
     }
 
     override func prepare() {
@@ -783,6 +820,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     static let steadyLayoutWindow = 400
     /// Rows that arrived live (after the replayed history): they fade in when first shown.
     private var fadeIn: Set<String> = []
+    /// The sent message's row (`sentRowID`) is not drawn: its flying copy stands in for it
+    /// (`ChatTranscriptController.promptSent`).
+    var hidesSentRow = false
     /// Older turns that came in above the rows shown and were weighed for holding (`reload`):
     /// each is held out at most once, until its native rows are laid out.
     private var heldOnce: Set<String> = []
@@ -925,6 +965,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if shownID == "session-start", source.pagesHistory, store.hasEarlierHistory, steadyWaitingTurns == 0 { store.loadEarlier() }
         // A subagent's oldest row in memory came into view: its newest page on disk comes back.
         if indexPath.item == 0, let earlier = source.earlier, earlier.canLoad() { earlier.load() }
+        // A sent message's row stays hidden while its copy flies to it (`ChatSendMotion`): from the
+        // frame it first shows in, not from the flight's next tick (it was drawn for 2 to 3 frames
+        // where the transcript had it before the scroll, under the flying copy).
+        if hidesSentRow, let id = shownID, id == sentRowID {
+            fadeIn.remove(id)
+            cell.contentView.alpha = 0
+            return
+        }
         guard !fadeIn.isEmpty, let id = shownID, fadeIn.remove(id) != nil,
               !ChatStreamPace.reducesMotion else { return }
         cell.contentView.alpha = 0
@@ -1892,6 +1940,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // Steady: the rows at the top of what the reader sees, held where they are whatever goes in or
         // changes above them, following or not (a following chat's newest row is the controller's).
         let steadyAnchors = steady != nil && loaded ? steadyAnchorRows() : []
+        // The sent message's row keeps its room in the rows set below (the layout works it out
+        // when it is next read).
+        keepSentRoom(ids: ids)
         let offsetBefore = collectionView.contentOffset.y
         let applyStart = CACurrentMediaTime()
         defer { ChatPerfSignal.count("chat.applyMs", (CACurrentMediaTime() - applyStart) * 1000) }
@@ -2416,6 +2467,37 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             lookup.configure(hosted, id: id)
         }
     }
+
+    /// The row of the message the person just sent (`AgentChatSurface.sentPromptID`), while its turn
+    /// is the chat's newest: the layout keeps room under it (`ChatTranscriptLayout.sentRow`). Its
+    /// turn's id changes when the Mac's record of it takes the shown one's place, so the row is
+    /// found by its prompt id on every reload.
+    private func keepSentRoom(ids: [String]) {
+        guard let sent = surface.sentPromptID else {
+            if layout.sentRow != nil { layout.sentRow = nil }
+            return
+        }
+        guard let last = store.turns.last, last.promptID == sent else {
+            // Not shown yet (the change that brings it is on its way), a row of the queue, or a
+            // steer: no room. A turn after it ends its room for good.
+            if store.turns.contains(where: { $0.promptID == sent }) { surface.sentPromptID = nil }
+            if layout.sentRow != nil { layout.sentRow = nil }
+            return
+        }
+        let row = "u-\(last.id)"
+        let shown = ids.contains(row) ? row : nil
+        if layout.sentRow != shown { layout.sentRow = shown }
+    }
+
+    /// The sent message's row, once the list shows it (`keepSentRoom`).
+    var sentRowID: String? { layout.sentRow }
+
+    #if DEBUG
+    /// The newest turn that carries this prompt id (the send transition's trace).
+    func turnID(ofPrompt promptID: String) -> String? {
+        store.turns.last { $0.promptID == promptID }?.id
+    }
+    #endif
 
     func cell(for id: String) -> UICollectionViewCell? {
         dataSource.indexPath(for: id).flatMap { collectionView.cellForItem(at: $0) }

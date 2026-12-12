@@ -62,7 +62,8 @@ import Testing
         #expect(rig.runtime.fileDialogTrace.last == "save_package_cancelled")
         #expect(rig.runtime.fileDialogTrace.answered == "cancel")
         #expect(panelPrompted?.name == "Gallery.html")
-        #expect(panelPrompted?.directory?.path(percentEncoded: false) == "/tmp")
+        // The default path's folder, as a directory URL (its path ends in "/"): compared without the trailing slash.
+        #expect(panelPrompted?.directory.map { ($0.path(percentEncoded: false) as NSString).standardizingPath } == "/tmp")
     }
 
     @Test func ordinaryShowSaveFilePickerStillAnswersCefCallbackWithChosenPath() throws {

@@ -73,6 +73,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -564,6 +565,80 @@ def snapshot_commit(repo: Path) -> str:
     return run(["git", "-C", str(repo), "commit-tree", tree, "-p", head, "-m", "loop: working tree"]).stdout.strip()
 
 
+# The client's push to a slot. An agent Mac, 2026-12-12: `loop push lane/... --host H --slot a` ran
+# `git push --force` from a blob:none worktree with no bound at 3.7 GB RSS after 11 min, and the `timeout 1800` an agent
+# put above it kills only this python, leaving git at ppid 1. Leo: "please dont make things hang".
+PUSH_TIMEOUT_S = int(os.environ.get("LOOP_PUSH_TIMEOUT_S") or 600)
+# Over this many objects the slot fetches the branch from origin instead (or the push is refused): a warm slot already
+# has the base, so a normal edit sends hundreds; tens of thousands means no common history and a whole-repo pack.
+PUSH_MAX_OBJECTS = int(os.environ.get("LOOP_PUSH_MAX_OBJECTS") or 20000)
+
+
+def run_group(argv: list, env=None, timeout=None, stdin: str | None = None) -> subprocess.CompletedProcess:
+    """ARGV in its own process group, killed whole (git, pack-objects, ssh, remote-http) when TIMEOUT passes or when
+    this process is ended (SIGTERM, ^C), so nothing it started is left at ppid 1."""
+    proc = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+                            start_new_session=True)
+
+    def kill():
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+    def on_term(signum, frame):
+        kill()
+        raise SystemExit(128 + signum)
+
+    prev = signal.signal(signal.SIGTERM, on_term) if threading.current_thread() is threading.main_thread() else None
+    try:
+        out, err = proc.communicate(stdin, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        kill()
+        out, err = proc.communicate()
+        raise subprocess.TimeoutExpired(argv, timeout, out, err)
+    except BaseException:
+        kill()
+        raise
+    finally:
+        if prev is not None:
+            signal.signal(signal.SIGTERM, prev)
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
+def objects_to_send(repo: Path, sha: str, url: str, env: dict) -> int | None:
+    """How many objects a push of SHA to URL would pack: SHA's objects not reachable from what URL already has and this
+    repo knows. None when it cannot tell (the count is then not a reason to refuse)."""
+    try:
+        ls = run_group(["git", "-C", str(repo), "ls-remote", url], env=env, timeout=60)
+        if ls.returncode != 0:
+            return None
+        # What a push is offered (receive.hideRefs on the slot keeps its remotes and tags out of it).
+        theirs = sorted({w[0] for w in (line.split() for line in ls.stdout.splitlines())
+                         if len(w) == 2 and not w[1].startswith(("refs/remotes/", "refs/tags/"))})
+        known = run_group(["git", "-C", str(repo), "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+                          env=env, timeout=60, stdin="".join(h + "\n" for h in theirs))
+        haves = [w[0] for w in (line.split() for line in known.stdout.splitlines())
+                 if len(w) == 2 and w[1] == "commit"]
+        count = run_group(["git", "-C", str(repo), "rev-list", "--objects", "--count", "--missing=allow-promisor",
+                           "--stdin", sha], env=env, timeout=120, stdin="".join("^" + h + "\n" for h in haves))
+        return int(count.stdout.strip()) if count.returncode == 0 else None
+    except (subprocess.TimeoutExpired, ValueError, OSError):
+        return None
+
+
+def origin_has(repo: Path, branch: str | None, sha: str, env: dict) -> bool:
+    """Whether origin's BRANCH is at SHA, so the slot can fetch it itself instead of this machine packing it."""
+    if not branch or branch == "HEAD":
+        return False
+    try:
+        got = run_group(["git", "-C", str(repo), "ls-remote", "origin", f"refs/heads/{branch}"], env=env, timeout=60)
+    except subprocess.TimeoutExpired:
+        return False
+    return got.returncode == 0 and got.stdout.split()[:1] == [sha]
+
+
 def cmd_push(args) -> int:
     t0 = time.monotonic()
     phases: dict[str, float] = {}
@@ -591,10 +666,26 @@ def cmd_push(args) -> int:
     t = time.monotonic()
     if sha:
         checkout = f"Projects/cmux-warm/slot-{slot}"
-        res = subprocess.run(["git", "-C", str(repo), "push", "--force", "--no-verify", "--quiet",
-                              f"{host}:{checkout}", f"{sha}:refs/loop/incoming"],
-                             env=dict(os.environ, GIT_SSH_COMMAND="ssh " + " ".join(SSH_OPTS)),
-                             capture_output=True, text=True)
+        # GIT_NO_LAZY_FETCH: a partial clone's push never starts a promisor fetch of what it lacks; it fails instead.
+        env = dict(os.environ, GIT_SSH_COMMAND="ssh " + " ".join(SSH_OPTS), GIT_NO_LAZY_FETCH="1")
+        n = objects_to_send(repo, sha, f"{host}:{checkout}", env)
+        if n is not None and n > PUSH_MAX_OBJECTS:
+            if origin_has(repo, branch_name, sha, env):
+                log(f"{host}/{slot}: {n} objects to send (cap {PUSH_MAX_OBJECTS}); the slot fetches "
+                    f"{branch_name} from origin instead")
+                fetch_ref, want_sha, sha = branch_name, sha, None
+            else:
+                raise SystemExit(f"loop push: {sha[:12]} would send {n} objects to {host}:{checkout} (cap "
+                                 f"{PUSH_MAX_OBJECTS}: no common history with the slot). Push {branch_name} to origin "
+                                 f"and run `loop push {branch_name}` so the slot fetches it, or set "
+                                 f"LOOP_PUSH_MAX_OBJECTS")
+    if sha:
+        try:
+            res = run_group(["git", "-C", str(repo), "push", "--force", "--no-verify", "--quiet",
+                             f"{host}:{checkout}", f"{sha}:refs/loop/incoming"], env=env, timeout=PUSH_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            raise SystemExit(f"loop: git push to {host}:{checkout} passed {PUSH_TIMEOUT_S} s; ended it and all it "
+                             f"started (LOOP_PUSH_TIMEOUT_S)")
         if res.returncode != 0:
             if refusal := unreachable_text(host, res.stderr):
                 print(refusal, file=sys.stderr)
@@ -1251,6 +1342,13 @@ def ensure_checkout(p, branch: str | None) -> None:
             run(["git", "-c", "http.version=HTTP/1.1", "clone", "--filter=blob:none", "--no-checkout",
                  "--config", "http.version=HTTP/1.1", "--branch", "feat-cmux-next", ORIGIN, str(co)], timeout=3600)
         git(p, "config", "receive.denyCurrentBranch", "ignore")
+    # A push to the slot is offered only HEAD, its branch and refs/loop/*: the 52,594 refs/remotes and 1,399 tags a
+    # clone of the fleet mirror carries made every client `git push` walk them all as haves (a warm slot,
+    # 2026-12-12: 3.7 GB RSS after 11 min; 0.1 s and 21 MB once hidden). Existing slots get it too.
+    if git(p, "config", "--get-all", "receive.hideRefs", check=False).split() != ["refs/remotes/", "refs/tags/"]:
+        git(p, "config", "--unset-all", "receive.hideRefs", check=False)
+        git(p, "config", "--add", "receive.hideRefs", "refs/remotes/")
+        git(p, "config", "--add", "receive.hideRefs", "refs/tags/")
     if branch:
         run(["git", "-C", str(co), "fetch", "--no-recurse-submodules", "origin", f"+{branch}:refs/remotes/origin/{branch}"],
             timeout=600)
@@ -1750,7 +1848,7 @@ def live_since(prof: Path) -> float | None:
 
 
 CAS_REMARK = re.compile(r"\bcache (hit|miss)\b", re.IGNORECASE)
-# reload.sh names its log when it starts; "==> log: PATH" comes only from reload_finalize, which a --build-only
+# reload.sh names its log when it starts; "==> log: PATH" comes only from reload_finalize, which a build-only
 # run may never print, and then the CAS counts were never read.
 RELOAD_LOG = re.compile(r"^==> reload starting \(.*\blog: (.+)\)\s*$")
 
@@ -1788,7 +1886,7 @@ def live_build(p, state) -> str:
 
 
 def debug_build(p, state) -> str:
-    """The slot's incremental Debug build (reload.sh --build-only) in its own seat's DerivedData; the app's path."""
+    """The slot's incremental Debug build (reload.sh build-only, app kept) in its own seat's DerivedData; the app's path."""
     env = build_env(p, state)
     # --keep-app: reload.sh keeps the tagged app there (a build-only run otherwise deletes it after validating).
     keep = p["cache"] / "app" / f"cmux warm-{state['slot']}.app"
@@ -3065,17 +3163,27 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     freed = moved = 0
     try:
         aside.mkdir(exist_ok=True)
-        for mtime, path, size in sorted(sized, key=lambda r: r[0]):
-            if total - freed <= goal:
+        # Over the budget on the last LIVE_BUILDS builds' units, a second pass keeps only the newest build's: a cap
+        # that logs "kept" each pass is no cap. A slot Mac, 2026-12-12: slot-a's try/ sat at 17.1 GiB over a 6 GiB lean
+        # budget (every keep-warm pass logging "kept"), cargo-target was its fastest writer (+17.2 GB/day) and
+        # the pressure pass found 0 GB it could take. The units only older builds used go; the next build of an older
+        # tree recompiles them, which costs minutes, where keeping them cost the disk. Detector:
+        # scripts/cmux-next/test_loop_profile_budget.py.
+        newest = (live_marks(prof) or [live])[-1]
+        for since in dict.fromkeys((live, max(live, newest))):
+            for mtime, path, size in sorted(sized, key=lambda r: r[0]):
+                if total - freed <= (goal if since == live else cap):
+                    break
+                if mtime >= since - 1 or not os.path.lexists(path):
+                    continue
+                try:
+                    os.rename(path, aside / f"{path.parent.name}--{path.name}")
+                except OSError:
+                    continue
+                freed += size
+                moved += 1
+            if total - freed <= cap:
                 break
-            if mtime >= live - 1:
-                continue
-            try:
-                os.rename(path, aside / f"{path.parent.name}--{path.name}")
-            except OSError:
-                continue
-            freed += size
-            moved += 1
     except OSError as e:
         report.append({"path": str(prof), "error": str(e)})
         return 0
@@ -3085,7 +3193,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
         aside.rmdir()
     if total - freed > cap:
         log(f"cargo {prof.name}: {(total - freed) / GIB:.1f} GiB after the trim, over {cap / GIB:g} GiB on the last "
-            f"{LIVE_BUILDS} builds' own units; kept (LOOP_PROFILE_CAP_GB raises the budget)")
+            f"build's own units; kept (LOOP_PROFILE_CAP_GB raises the budget)")
     return freed
 
 
@@ -3279,6 +3387,43 @@ def windowserver_unmet(state_path: Path | None = None, probe=None) -> str | None
     return None if res["ok"] else f"WindowServer: {res['detail']}"
 
 
+LOOP_REPO_PATH = "scripts/cmux-next/loop.py"
+
+
+def refresh_stable_script(checkouts: list[Path] | None = None, stable: Path | None = None) -> str | None:
+    """Make ~/.cache/cmux-loop/loop.py, the copy the keep-warm agent runs, the feat-cmux-next copy a slot checkout
+    has already fetched. Only `loop setup` (install_keep_warm) wrote it, and `remote` ships each caller's copy as
+    loop-HASH.py beside it, so the agent kept running the setup-day code (2026-12-12: two slot Macs kept a 39 GiB slot
+    because their loop.py predated #81579's trim, until it was copied by hand). A copy that does not compile is
+    never installed (a broken tip would stop the very agent that installs its fix). Takes effect on the next tick."""
+    stable = stable or Path.home() / ".cache/cmux-loop/loop.py"
+    if checkouts is None:
+        checkouts = sorted((Path.home() / "Projects/cmux-warm").glob("slot-*"))
+    for co in checkouts:
+        try:
+            got = subprocess.run(["git", "-C", str(co), "show", f"refs/remotes/origin/{BASE_BRANCH}:{LOOP_REPO_PATH}"],
+                                 capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if got.returncode != 0 or not got.stdout:
+            continue
+        try:
+            compile(got.stdout, str(stable), "exec")
+        except (SyntaxError, ValueError):
+            continue
+        try:
+            if stable.is_file() and stable.read_bytes() == got.stdout:
+                return None
+            stable.parent.mkdir(parents=True, exist_ok=True)
+            tmp = stable.with_name(stable.name + ".tmp")
+            tmp.write_bytes(got.stdout)
+            os.replace(tmp, stable)
+        except OSError:
+            continue
+        return f"{stable.name} refreshed from {co.name} origin/{BASE_BRANCH}"
+    return None
+
+
 def remote_keep_warm(args) -> int:
     """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
     old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
@@ -3290,6 +3435,9 @@ def remote_keep_warm(args) -> int:
         pass  # launchd already made it a session leader
     root = Path.home() / "Library/Caches/cmux-warm"
     report = []
+    refreshed = refresh_stable_script()
+    if refreshed:
+        report.append({"refreshed": refreshed})
     disk = trim_disk([slot_paths(d.name[len("slot-"):]) for d in sorted(root.glob("slot-*"))])
     ws = windowserver_check()
     cpu = host_capacity()["cpu"]
