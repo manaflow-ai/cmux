@@ -56,7 +56,7 @@ final class WorkspacesScrollKnob: NSObject {
     static let edge: CGFloat = 3
     static let reach = CGSize(width: 28, height: 10)
     /// How long it stays after the list rests, and how long it takes to go.
-    static let rest: TimeInterval = 0.8
+    static let rest: TimeInterval = ProcessInfo.processInfo.environment["CMUX_KNOB_PROBE_REST"].flatMap(TimeInterval.init) ?? 0.8
     static let fade: TimeInterval = 0.3
     /// How long a finger rests on it before it is taken (a tap or a swipe that starts there
     /// scrolls the list as anywhere else).
@@ -67,7 +67,8 @@ final class WorkspacesScrollKnob: NSObject {
         view.isHidden = true
         view.alpha = 0
         view.isUserInteractionEnabled = false
-        view.isAccessibilityElement = false
+        view.isAccessibilityElement = true
+        view.accessibilityIdentifier = "workspaces.knob.probe"
         // Over the cells, whatever order the list adds them in.
         view.layer.zPosition = 1000
         bar.isUserInteractionEnabled = false
