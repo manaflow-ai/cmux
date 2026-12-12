@@ -572,6 +572,18 @@ final class TerminalSurfaceView: UIView {
                       height: metrics.cell_height)
     }
 
+    #if DEBUG
+    /// DEBUG (benches): the cursor's column and the text of its viewport row, when the cursor is
+    /// in the viewport. A caret that drifted from the Mac's sits away from what was just typed.
+    func benchCursorLine() -> (column: Int, line: String)? {
+        guard let surface else { return nil }
+        var metrics = ghostty_surface_grid_metrics_s()
+        guard ghostty_surface_grid_metrics(surface, &metrics), metrics.cursor_in_viewport else { return nil }
+        let row = Int(metrics.cursor_row)
+        return (Int(metrics.cursor_column), readRows(tag: GHOSTTY_POINT_VIEWPORT, from: row, through: row) ?? "")
+    }
+    #endif
+
     /// The cursor row relative to the viewport top, when the cursor is in the viewport.
     var cursorViewportRow: Int? {
         guard let surface else { return nil }

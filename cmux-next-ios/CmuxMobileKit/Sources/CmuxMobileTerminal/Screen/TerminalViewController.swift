@@ -2766,6 +2766,14 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             if probe.readScreen == nil {
                 probe.readScreen = { [weak self] in self?.surface.screenRows()?.rows }
             }
+            if probe.readCaret == nil {
+                probe.readCaret = { [weak self] in
+                    guard let self, let cursor = self.surface.benchCursorLine() else { return nil }
+                    return TerminalBenchProbe.Caret(column: cursor.column, line: cursor.line,
+                                                    offsetY: Double(self.scrollView.contentOffset.y), following: self.following,
+                                                    cellHeight: Double(self.cell.height), columns: self.surface.grid.columns)
+                }
+            }
         }
         devProbe?.presented()
         #endif
