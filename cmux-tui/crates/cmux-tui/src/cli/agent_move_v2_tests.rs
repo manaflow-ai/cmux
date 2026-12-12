@@ -82,6 +82,21 @@ fn a_chat_never_in_cloud_is_already_here() {
 }
 
 #[test]
+fn a_server_refusal_keeps_its_details_beside_the_timings() {
+    let Answer::Failed(error) = read_answer(
+        Some(1),
+        "cloud",
+        r#"{"error":{"code":"http_502","message":"Codex is not set up","details":{"reason":"team-unreachable","edge":{"addr":"none","curl":"6"}}},"steps":[],"totalMs":7}"#,
+        "",
+    ) else {
+        panic!("a refusal is a failure");
+    };
+    assert_eq!(error["details"]["reason"], "team-unreachable");
+    assert_eq!(error["details"]["edge"], json!({"addr": "none", "curl": "6"}));
+    assert_eq!(error["details"]["timings"]["bridge_ms"], 7);
+}
+
+#[test]
 fn a_refusal_keeps_its_code_message_and_stage_timings() {
     let Answer::Failed(error) = read_answer(
         Some(1),

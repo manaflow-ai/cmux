@@ -421,7 +421,10 @@ impl Ledger {
             let path = dir.join(store::FILE);
             let (size, awaiting_seed) = {
                 let mut s = state.lock().unwrap_or_else(PoisonError::into_inner);
-                let size = store::fold(&path, &mut s);
+                let size = {
+                    let _phase = crate::gauges::global().phase("ledger fold");
+                    store::fold(&path, &mut s)
+                };
                 // Folded sessions with no repository yet: their folder's origin, once.
                 let ids: Vec<Arc<str>> = s.sessions.keys().cloned().collect();
                 for id in ids {

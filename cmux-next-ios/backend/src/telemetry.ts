@@ -11,6 +11,7 @@ import metrickitDaily from "../../contract/telemetry/metrickit_daily.json"
 import resourceWindow from "../../contract/telemetry/resource_window.json"
 import timelineEvent from "../../contract/telemetry/timeline_event.json"
 import usageWindow from "../../contract/telemetry/usage_window.json"
+import workspaceListFetch from "../../contract/telemetry/workspace_list_fetch.json"
 
 /**
  * `POST /v1/diagnostics/telemetry` (PROTOCOL.md "Telemetry", docs/OBSERVABILITY.md): validates a batch of the
@@ -56,7 +57,7 @@ export const compileCatalog = (raw: unknown): Catalog => {
 
 /** One import per catalog file; test/telemetry.test.ts fails when `contract/telemetry/` has a file that is not listed here. */
 export const CATALOGS: ReadonlyMap<string, Catalog> = new Map(
-  [appExit, connectionWindow, latencyWindow, launch, linkEvent, metrickitDaily, resourceWindow, timelineEvent, usageWindow].map((raw) => {
+  [appExit, connectionWindow, latencyWindow, launch, linkEvent, metrickitDaily, resourceWindow, timelineEvent, usageWindow, workspaceListFetch].map((raw) => {
     const c = compileCatalog(raw)
     return [c.kind, c] as const
   })

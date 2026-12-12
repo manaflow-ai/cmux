@@ -1007,3 +1007,177 @@ fn a_page_back_while_segments_warm_reads_every_record() {
     seen.reverse();
     assert_eq!(seen, expected(1500), "one read across the warm");
 }
+
+/// A segment whose archive fails on its own (here one no longer owner-only, which every state
+/// file open refuses) is left hot and as it was, and the pass moves the newer ones past it; it is
+/// not tried again on each pass. A full disk still stops the pass
+/// (`a_full_disk_while_archiving_keeps_the_segment_and_the_next_pass_moves_it`).
+#[cfg(unix)]
+#[test]
+fn a_segment_that_fails_is_skipped_and_the_newer_ones_still_move() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_home, sessions, store) = chat(1200);
+    let session = sessions.join(ID);
+    let bad = session.join("events").join("000002.ndjson");
+    let bytes = std::fs::read(&bad).unwrap();
+    std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o666)).unwrap();
+    let moved = move_all(&store);
+    assert!(moved >= 2, "{moved}");
+    assert_eq!(std::fs::read(&bad).unwrap(), bytes, "the segment is as it was");
+    assert!(!zst_path(&session, 2).exists());
+    assert!(zst_path(&session, 1).exists() && zst_path(&session, 3).exists());
+    assert!(store.stage_cold_segments(ID, 2, DEFAULT_LEVEL).unwrap().is_none());
+    std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(all(&store), expected(1200));
+}
+
+/// Each `claude.system.init` of `records` with the sections its `_acpmux.sameAsLastInit` names
+/// taken from the nearest earlier init that has them, as a reader resolves it, by seq.
+fn resolved_inits(records: &[EventRecord]) -> Vec<(u64, serde_json::Value)> {
+    let mut seen: Vec<serde_json::Map<String, serde_json::Value>> = Vec::new();
+    let mut out = Vec::new();
+    for r in records.iter().filter(|r| r.kind == "claude.system.init") {
+        let Some(fields) = r.msg.as_object() else { continue };
+        let mut whole = fields.clone();
+        let named: Vec<String> = r
+            .msg
+            .pointer("/_acpmux/sameAsLastInit")
+            .and_then(serde_json::Value::as_array)
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+            .unwrap_or_default();
+        for key in &named {
+            if let Some(v) = seen.iter().rev().find_map(|m| m.get(key)) {
+                whole.insert(key.clone(), v.clone());
+            }
+        }
+        if let Some(note) = whole.get_mut("_acpmux").and_then(serde_json::Value::as_object_mut) {
+            note.remove("sameAsLastInit");
+            if note.is_empty() {
+                whole.remove("_acpmux");
+            }
+        }
+        seen.push(fields.clone());
+        out.push((r.seq, serde_json::Value::Object(whole)));
+    }
+    out
+}
+
+/// An unread-only pass over hot segments with a cold one between them (a segment whose archive
+/// failed stays hot while newer ones go cold) keeps the first init after the gap whole: a reader
+/// finds each left-out section in the nearest earlier init, the cold segment's, which may differ
+/// from the last one the pass read.
+#[cfg(unix)]
+#[test]
+fn an_unread_pass_keeps_the_first_init_after_a_cold_gap_whole() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join("sessions");
+    let store = store(&sessions);
+    let commands: Vec<String> = (0..9000).map(|i| format!("/command-{i}")).collect();
+    let init = |seq: u64, tools: &[&str]| {
+        let mut init = record(seq);
+        init.kind = "claude.system.init".into();
+        init.msg = serde_json::json!({"type": "system", "subtype": "init", "session_id": "s",
+            "uuid": format!("u{seq}"), "model": "m", "tools": tools, "slash_commands": commands});
+        init
+    };
+    let meta = serde_json::json!({
+        "schema": META_SCHEMA, "id": ID, "name": "old chat", "harness": "claude",
+        "cwd": "/tmp", "status": "closed", "createdAt": 1, "updatedAt": 2,
+    });
+    store.save(&serde_json::from_value(meta).unwrap()).unwrap();
+    let records =
+        [init(1, &["Read"]), init(2, &["Edit"]), init(3, &["Read"]), init(4, &["Read"]), record(5)];
+    for r in &records {
+        store.append(ID, r).unwrap();
+    }
+    store.close_log(ID);
+    let session = sessions.join(ID);
+    let segment = |i: u32| session.join("events").join(format!("{i:06}.ndjson"));
+    assert!(segment(5).exists(), "one init a segment, from 000001");
+    // Segment 1 (init 1, tools Read) fails its archive and stays hot; segment 2 (init 2, tools
+    // Edit) goes cold; 3 and 4 (tools Read) stay hot. Compared across the gap, init 3's tools
+    // would go as the same as init 1's, and a reader would take init 2's Edit for them.
+    std::fs::set_permissions(segment(1), std::fs::Permissions::from_mode(0o666)).unwrap();
+    let staged = store.stage_cold_segments(ID, 1, DEFAULT_LEVEL).unwrap().expect("one moves");
+    store.commit_cold_segments(ID, staged).unwrap();
+    std::fs::set_permissions(segment(1), std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(zst_path(&session, 2).exists() && !zst_path(&session, 1).exists());
+    assert!(!zst_path(&session, 3).exists());
+    let before = resolved_inits(&all(&store));
+    let staged =
+        store.stage_compaction(ID, CompactMode::Unread { archive: None }).unwrap().unwrap();
+    let stats = staged.stats;
+    assert!(store.commit_compaction(ID, staged).unwrap(), "{stats:?}");
+    let after = all(&store);
+    assert_eq!(resolved_inits(&after), before, "every init reads back whole");
+    assert_eq!(stats.trimmed, 1, "only the repeat after the first init past the gap: {stats:?}");
+    assert!(after[2].msg.get("tools").is_some(), "the first init past the gap stays whole");
+    assert!(
+        after[3].msg.pointer("/_acpmux/sameAsLastInit").is_some(),
+        "a repeat after it still goes"
+    );
+}
+
+/// A real chat's log, copied (C78622_CHAT names the copy's folder): an unread-only pass loses
+/// no init section, no record, and reads back the same otherwise. Run by hand on a copy.
+#[test]
+#[ignore]
+fn a_real_chat_copy_reads_back_after_an_unread_pass() {
+    let Ok(dir) = std::env::var("C78622_CHAT") else { return };
+    let dir = PathBuf::from(dir);
+    let id = dir.file_name().unwrap().to_string_lossy().into_owned();
+    let store = LocalStore::new(dir.parent().unwrap().to_path_buf(), SEGMENT).unwrap();
+    let read = |store: &LocalStore| {
+        let mut out = Vec::new();
+        store
+            .scan(&id, 0, &mut |rec| {
+                out.push(rec);
+                true
+            })
+            .unwrap();
+        out
+    };
+    let size = |d: &Path| -> u64 {
+        std::fs::read_dir(d.join("events"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.metadata().unwrap().len())
+            .sum()
+    };
+    let records = read(&store);
+    let bytes = size(&dir);
+    let inits = resolved_inits(&records);
+    let staged =
+        store.stage_compaction(&id, CompactMode::Unread { archive: None }).unwrap().unwrap();
+    let stats = staged.stats;
+    assert!(store.commit_compaction(&id, staged).unwrap());
+    let after = read(&store);
+    assert_eq!(resolved_inits(&after), inits, "every init reads back whole");
+    let kept: std::collections::HashMap<u64, &EventRecord> =
+        after.iter().map(|r| (r.seq, r)).collect();
+    let mut changed: std::collections::BTreeMap<String, (u64, u64)> = Default::default();
+    for r in &records {
+        let e = changed.entry(r.kind.clone()).or_default();
+        match kept.get(&r.seq) {
+            None => e.0 += 1,
+            Some(k) if *k != r => e.1 += 1,
+            _ => {}
+        }
+    }
+    let collapsed =
+        after.iter().filter(|r| r.msg.pointer("/_acpmux/sameAsLastInit").is_some()).count();
+    eprintln!(
+        "C78622 {id}: records {} -> {}, inits {} ({} noted), events bytes {} -> {}, stats {:?}",
+        records.len(),
+        after.len(),
+        inits.len(),
+        collapsed,
+        bytes,
+        size(&dir),
+        stats
+    );
+    for (kind, (dropped, rewritten)) in changed.iter().filter(|(_, c)| c.0 + c.1 > 0) {
+        eprintln!("C78622   {kind}: dropped {dropped}, rewritten {rewritten}");
+    }
+}

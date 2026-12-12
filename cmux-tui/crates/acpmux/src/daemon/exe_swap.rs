@@ -571,6 +571,11 @@ impl Swap for ExeSwap {
         for k in super::STARTER_SESSION_MARKS {
             successor.env_remove(k);
         }
+        // Nor its starter's turn values and git context (`config::is_caller_scoped_key`): a
+        // daemon an older build started from a git hook hands the successor none of it.
+        for k in crate::config::inherited_caller_scoped_keys() {
+            successor.env_remove(k);
+        }
         // It follows the owner this daemon follows now (a relaunched app adopted after an update,
         // `owner_exit::adopt_if_relaunched`), not the pid this daemon inherited, which an update
         // quit; and it learns the owner's executable, so it can adopt the relaunched app too.
@@ -735,10 +740,18 @@ fn launchd_restart_plan(
     mut print: impl FnMut(&str) -> Option<String>,
 ) -> ServiceRestart {
     let gui = format!("gui/{uid}/{label}");
+    // The Background domain: a Mac with no GUI login loads com.acpmux.daemon here. Unprobed, the handover fell
+    // through to `kickstart -k gui/UID/LABEL`, which launchd answers 113 (no such service), so every update logged
+    // "the new build did not take over" and the daemon was restarted again and again.
+    let user = format!("user/{uid}/{label}");
     let system = format!("system/{label}");
     let mut gui_without_pid = false;
-    for job in [&gui, &system] {
+    let mut user_loaded = false;
+    for job in [&gui, &user, &system] {
         let output = print(job);
+        if job == &user {
+            user_loaded = output.is_some();
+        }
         let owner = output
             .as_deref()
             .and_then(|text| launchd_field(text, "pid"))
@@ -771,7 +784,7 @@ fn launchd_restart_plan(
             "launchctl".into(),
             "kickstart".into(),
             "-k".into(),
-            gui,
+            if user_loaded { user } else { gui },
         ]);
     }
     ServiceRestart::SupervisedButUnresolved { label: label.into(), pid }

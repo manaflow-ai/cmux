@@ -1,0 +1,18 @@
+{
+  "id": "chat-send-scrolled-up-no-abort",
+  "title": "Send with the reader scrolled up, while the composer's height is still on its spring, brings the reader down and hides the jump button without aborting: inside SwiftUI's graph update (the bottom stack's drawn-height report, the transcript's updateUIViewController) the transcript tells SwiftUI of no change (TestFlight 1.2.0 (20261210194441) aborted in AG::Graph::value_set)",
+  "source": [
+    "regression:chat-send-scrolled-up-no-abort"
+  ],
+  "kit": [
+    "CmuxMobileAgentChatTests/ChatGraphUpdateWriteTests"
+  ],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/TGList/TGChatController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileAgentChatTests/ChatGraphUpdateWriteTests.swift"
+  ]
+}

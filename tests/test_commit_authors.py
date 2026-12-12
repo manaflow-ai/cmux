@@ -178,6 +178,43 @@ class Merges(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("1 commits, 0 refused", res.stdout)
 
+    def shallow_without_the_merge(self):
+        """A depth-1 clone of main and the lander's merge as the commits API lists it: its objects are not here."""
+        head = sh(self.src, "rev-parse", "lane")
+        page = [{"sha": head, "commit": {"author": {"name": "bot", "email": LANDER["GIT_AUTHOR_EMAIL"]}},
+                 "parents": [{"sha": p} for p in sh(self.src, "log", "-1", "--format=%P", head).split()]}]
+        sh(self.src, "checkout", "-q", "main")
+        clone = os.path.join(self.d, "clone-main")
+        subprocess.run(["git", "clone", "-q", "--depth=1", "--no-local", self.src, clone], check=True, env=ENV)
+        api = os.path.join(self.d, "commits.json")
+        write(api, json.dumps(page))
+        return clone, api
+
+    def test_a_merge_whose_commits_cannot_be_fetched_is_not_called_a_conflict(self):
+        # PR #80974 and #80985 (2026-12-12, runs 48942259793 and 48946683285): four lander merges that touch no file
+        # both parents changed were refused as "its parents do not merge cleanly". merge-tree's exit 1 is a conflict;
+        # a failed fetch leaves objects missing, merge-tree then exits 128, and that read error was reported as a
+        # conflict. The merge is still refused (it is not shown clean), naming the fetch that failed.
+        clone, api = self.shallow_without_the_merge()
+        sh(clone, "remote", "set-url", "origin", os.path.join(self.d, "no-such-remote"))
+        res = self.check(clone, "--api", api)
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertNotIn("do not merge cleanly", res.stdout)
+        self.assertIn("could not be fetched", res.stdout)
+        self.assertIn("no-such-remote", res.stdout, "the refusal names git's own error")
+
+    def test_a_fetch_that_fails_once_is_tried_again(self):
+        # The linux job runs steps side by side in one checkout: a fetch that finds another git's shallow.lock fails
+        # at once. The check fetches again before it gives up, so a clean merge still passes.
+        clone, api = self.shallow_without_the_merge()
+        lock = os.path.join(clone, ".git", "shallow.lock")
+        write(lock, "")
+        import threading
+        threading.Timer(1.0, os.remove, [lock]).start()
+        res = self.check(clone, "--api", api)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("1 commits, 0 refused", res.stdout)
+
     def test_a_merge_at_the_shallow_boundary_is_checked(self):
         # The depth-2 checkout's HEAD^2 is the PR head; when it is the lander's merge of the base, its parents are
         # past the shallow boundary and %P reads none (cmux#79529, run 48643143791).

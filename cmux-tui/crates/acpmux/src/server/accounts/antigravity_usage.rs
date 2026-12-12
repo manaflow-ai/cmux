@@ -103,7 +103,7 @@ fn window(bucket: &Value, plan_group: bool) -> Option<Value> {
     Some(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 mod tests {
     use super::*;
 

@@ -484,6 +484,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_TASKS, Request),
         keyed::<params::ResolveParams>(method::MUX_RESOLVE, Request),
         untyped(method::MUX_WHO_ELSE, Request),
+        untyped(method::MUX_WORKSPACE_ROSTER, Request),
         untyped(method::MUX_SEND_FANOUT, Request),
         untyped(method::MUX_MEDIA_OPEN, Request),
         untyped(method::MUX_MEDIA_RANGE, Request),
@@ -777,7 +778,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_REWOUND, Notification),
         untyped(method::MUX_MACHINE_JOIN_PROGRESS, Notification),
         untyped(method::MUX_ADMISSION_WAITING, Notification),
-        untyped(crate::hub::AdoptShown::METHOD, Notification),
+        untyped(method::MUX_ADOPT_SHOWN, Notification),
         untyped(method::MUX_DISCONNECTED, ClientLocal),
     ]
 }

@@ -97,7 +97,7 @@ fn plan(oauth: &Value) -> Option<String> {
 /// `text` read as hex digits, two per byte.
 fn unhex(text: &str) -> Option<Vec<u8>> {
     let digits = text.as_bytes();
-    if digits.is_empty() || digits.len() % 2 != 0 {
+    if digits.is_empty() || !digits.len().is_multiple_of(2) {
         return None;
     }
     digits
@@ -186,7 +186,7 @@ pub(super) fn usage_limits(body: &Value) -> Option<Value> {
             .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
             .collect();
         let id = format!("weekly_{slug}");
-        if windows.iter().any(|w| w["id"] == id.as_str()) {
+        if windows.iter().any(|w| w.get("id").and_then(Value::as_str) == Some(id.as_str())) {
             continue;
         }
         let used = limit
@@ -222,7 +222,7 @@ fn window(id: &str, used: Option<f64>, resets: Option<&Value>, mins: u64) -> Opt
     Some(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 mod tests {
     use super::*;
 

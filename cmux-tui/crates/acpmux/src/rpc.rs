@@ -497,6 +497,9 @@ pub mod method {
     /// it had not synced yet, `store/durability.rs`). A client drops its records above `lastSeq`
     /// and reads the chat from there: the new records reuse those seqs (`peer.rs` `replay_chat`).
     pub const MUX_REWOUND: &str = "_acpmux/rewound";
+    /// `{sessionId, harness, agentSessionId}`: an adopting `session/new` wrote the chat's past
+    /// (`hub/new_request.rs` `AdoptShown`).
+    pub const MUX_ADOPT_SHOWN: &str = "_acpmux/adopt_shown";
     pub const MUX_PRESETS: &str = "_acpmux/presets";
     /// Read or update the effective prompt context for a session.
     pub const MUX_CONTEXT: &str = "_acpmux/context";
@@ -902,6 +905,7 @@ pub mod method {
     /// The other sessions, here and on peers, that work on the files, topic, branch or folder
     /// a query names (`hub/touched.rs`, `touched_files.rs`).
     pub const MUX_WHO_ELSE: &str = "_acpmux/who_else";
+    pub const MUX_WORKSPACE_ROSTER: &str = "_acpmux/workspace_roster";
     /// A send noted: the daemon answers when one caller sent the same prompt to many sessions
     /// within a minute (`send_fanout.rs`). It refuses nothing.
     pub const MUX_SEND_FANOUT: &str = "_acpmux/send_fanout";

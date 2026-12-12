@@ -49,6 +49,7 @@ pub use crate::harness_secret;
 pub(crate) mod help_examples;
 pub(crate) mod hold_line;
 pub mod hook_register;
+pub mod hooks;
 pub mod host_agents;
 pub mod host_approvals;
 #[cfg(unix)]
@@ -148,6 +149,7 @@ pub(crate) mod unknown_command;
 pub(crate) mod unknown_flag;
 pub mod warm_home;
 pub mod watch;
+pub mod who;
 pub mod who_else;
 pub mod worktree;
 pub mod worktree_add;
