@@ -135,7 +135,7 @@ pub(super) fn arm() {
                     let saved = errno();
                     let mut packet = [0u8; 8];
                     packet[0..4].copy_from_slice(&signal.to_ne_bytes());
-                    packet[4..8].copy_from_slice(&(info.si_pid() as i32).to_ne_bytes());
+                    packet[4..8].copy_from_slice(&info.si_pid().to_ne_bytes());
                     let _ = libc::write(fd, packet.as_ptr().cast(), packet.len());
                     set_errno(saved);
                 }

@@ -63,10 +63,12 @@ pub(crate) async fn settled_and_clear() -> Option<i32> {
 /// disk as the old app exits), `loginwindow` can hit a transient BTM lookup failure and sweep
 /// `SIGTERM` across the exiting app's subordinate processes (`cmuxterm-hq#6338`). Genuine logout or
 /// shutdown stops processes from `launchd` (pid 1), not `loginwindow`.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 const LOGINWINDOW_PATH: &str =
     "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow";
 
 /// Whether a `ps` command string belongs to macOS `loginwindow`.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub(crate) fn is_loginwindow_command(command: &str) -> bool {
     command.split_whitespace().next() == Some(LOGINWINDOW_PATH)
 }
