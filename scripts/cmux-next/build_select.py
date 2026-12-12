@@ -9,7 +9,7 @@ dev builds? examine better architecture potentially. more hot swapping whether i
 Reads `git diff BASE HEAD` (no GitHub API, no fleet) and prints one line per app, or one JSON object:
 
   mac   none    nothing the Mac app builds or bundles changed: any build of BASE is this head's Mac app
-                (review.sh asks for BASE's build with --any-tag, which a build the fleet already made answers)
+                (review.sh builds BASE under the task's own tag: another tag's build is another build space)
         swap    only what a copy of the NIGHTLY takes live (web UI, string catalogs, the daemon):
                 `cmux app try` (docs/handbook/swap-before-dev-build.md); a build still works, it is only slower
         build   a new Mac app: Swift outside a function body, a manifest, resource, entitlement, or a helper
