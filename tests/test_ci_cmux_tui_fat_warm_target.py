@@ -48,6 +48,8 @@ STICKY = "useblacksmith/stickydisk@"
 SHIPPED = ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "aarch64-apple-darwin")
 # The run-to-completion dispatch runs on the same feat-cmux-next tree as its push.
 NEXT_TREE = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next'"
+# The pool darwin leg runs on the trees cmux-next dispatches, not only pushes (which skip it).
+DISPATCH_OR_PUSH = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
 
 
 def steps() -> list[dict]:
@@ -172,6 +174,55 @@ class FatWarmWiring(unittest.TestCase):
         self.assertIn("steps.darwin-cross.outputs.key", stamp)
         self.assertIn("scripts/ci/macos-stubs/**", stamp)
         self.assertIn("scripts/ci/macos-cross.sh", stamp)
+
+    def test_tailnet_go_reuses_only_the_exact_local_toolchain(self) -> None:
+        probe = step("Check the local pinned Go toolchain")
+        install = step("Install Go for the embedded tailnet archive")
+        self.assertEqual(probe["id"], "tailnet-go-local")
+        self.assertIn("steps.tailnet-go-local.outputs.hit != 'true'", install["if"])
+        self.assertIn(probe["if"].split(" }}")[0], install["if"])
+        self.assertEqual(install["with"]["go-version-file"], "cmux-tui/crates/cmux-tailnet/go-version")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            pin = root / "cmux-tui/crates/cmux-tailnet/go-version"
+            pin.parent.mkdir(parents=True)
+            pin.write_text("1.27.1\n")
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            go = bin_dir / "go"
+            go.write_text(
+                '#!/bin/bash\n'
+                '[[ "$GOTOOLCHAIN" == local ]] || exit 99\n'
+                'case "$*" in\n'
+                '  version) printf "%s\\n" "$GO_VERSION"; exit "$VERSION_STATUS" ;;\n'
+                '  "tool compile -V") printf "%s\\n" "$COMPILER_VERSION"; exit "$COMPILER_STATUS" ;;\n'
+                '  *) exit 99 ;;\n'
+                'esac\n'
+            )
+            go.chmod(0o755)
+            cases = (
+                ("Linux", "X64", "go version go1.27.1 linux/amd64", "compile version go1.27.1", 0, 0, True),
+                ("macOS", "ARM64", "go version go1.27.1 darwin/arm64", "compile version go1.27.1", 0, 0, True),
+                ("Linux", "X64", "go version go1.27.0 linux/amd64", "compile version go1.27.0", 0, 0, False),
+                ("Linux", "X64", "go version go1.27.1 linux/arm64", "compile version go1.27.1", 0, 0, False),
+                ("Linux", "X64", "go version go1.27.1 linux/amd64", "compile version go1.27.1", 0, 1, False),
+                ("Linux", "X64", "", "", 127, 1, False),
+                ("Linux", "X64", "go version go1.27.1 linux/amd64", "compile version go1.27.0", 0, 0, False),
+            )
+            for os_name, arch, version, compiler, vs, cs, expected in cases:
+                with self.subTest(os_name=os_name, arch=arch, version=version, compiler=compiler, cs=cs):
+                    out, env_out = root / "out", root / "env"
+                    out.write_text("")
+                    env_out.write_text("")
+                    subprocess.run(
+                        ["bash", "-c", probe["run"]], cwd=root, check=True, capture_output=True,
+                        env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_OS": os_name,
+                             "RUNNER_ARCH": arch, "GO_VERSION": version, "COMPILER_VERSION": compiler,
+                             "VERSION_STATUS": str(vs), "COMPILER_STATUS": str(cs),
+                             "GITHUB_OUTPUT": str(out), "GITHUB_ENV": str(env_out)},
+                    )
+                    self.assertEqual(out.read_text(), "hit=true\n" if expected else "")
+                    self.assertEqual(env_out.read_text(), "GOTOOLCHAIN=local\n" if expected else "")
 
     def test_record_prunes_only_after_stage_binary(self) -> None:
         names = [s.get("name") for s in steps()]
@@ -370,9 +421,11 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         self.disk = Path(self.pool_dir())
 
     def pool_dir(self, **env: str) -> str:
+        # The runner this test runs on may be an owned slot: its own marks never leak into a case.
+        base = {k: v for k, v in self.env.items() if k not in ("CMUX_RUNNER_HOME", "ACTIONS_RUNNER_HOOK_JOB_COMPLETED")}
         out = subprocess.run(
             ["bash", str(self.repo / "scripts/ci/machine-channel-warm-target.sh"), "pool-dir", "aarch64-apple-darwin"],
-            env={**self.env, **env}, capture_output=True, text=True, check=True,
+            env={**base, **env}, capture_output=True, text=True, check=True,
         )
         return out.stdout.strip()
 
@@ -534,11 +587,14 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         self.assertEqual(os.readlink(registry), str(self.disk / "cargo-registry"))
 
     def test_workflow_routes_the_pool_darwin_leg_to_its_own_tree(self) -> None:
-        locate = step("Locate the pool warm target (feat-cmux-next, fat, aarch64 macOS on Linux)")
+        locate = step("Locate the slot warm target (fat, aarch64 macOS on Linux)")
         cond = str(locate["if"])
         self.assertNotIn("cmux-runner-pool-", cond)  # the script decides: owned servers keep HOME too
-        for part in ("!startsWith(runner.name, 'blacksmith')", "matrix.target == 'aarch64-apple-darwin'", NEXT_TREE, "inputs.lto != 'thin'"):
+        for part in ("!startsWith(runner.name, 'blacksmith')", "matrix.target == 'aarch64-apple-darwin'", DISPATCH_OR_PUSH, "inputs.lto != 'thin'"):
             self.assertIn(part, cond)
+        # pool-dir picks the runner (pool and owned-box slots), and a chip build of a lane branch warms too.
+        self.assertNotIn("cmux-runner-pool-", cond)
+        self.assertNotIn("refs/heads/feat-cmux-next", cond)
         self.assertIn("pool-dir", str(locate["run"]))
         self.assertIn("probe", str(locate["run"]))
         stamp = str(step("Build the macOS binaries on Linux (no Apple SDK)")["env"]["MACHINE_CHANNEL_WARM_TOOLCHAIN"])

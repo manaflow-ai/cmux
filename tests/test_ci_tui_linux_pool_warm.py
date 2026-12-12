@@ -164,7 +164,9 @@ class LinuxPoolWarmTest(unittest.TestCase):
                              "REGISTRY": str(registry)},
                         check=True, capture_output=True, text=True,
                     )
-                    snapshot = repo / output.read_text().strip().split("=", 1)[1]
+                    outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                    snapshot = repo / outputs["target-path"]
+                    self.assertEqual(outputs.get("snapshot-path"), str(snapshot) if persistent else None)
                     relative = profile.relative_to(target)
                     self.assertFalse(snapshot.is_symlink())
                     self.assertEqual(snapshot == target, not persistent)
@@ -179,11 +181,52 @@ class LinuxPoolWarmTest(unittest.TestCase):
                     self.assertTrue((snapshot / relative / dependency).is_file())
                     self.assertEqual((snapshot / relative / dependency).stat().st_ino,
                                      (profile / dependency).stat().st_ino)
+                    if persistent:
+                        subprocess.run(
+                            ["bash", "-euo", "pipefail", "-c", named("Remove the temporary Cargo dependency snapshot")["run"]],
+                            env={**os.environ, "RUNNER_TEMP": str(temp), "SNAPSHOT_PATH": str(snapshot)},
+                            check=True, capture_output=True, text=True,
+                        )
+                        self.assertFalse(snapshot.exists())
+                        self.assertTrue((profile / dependency).is_file())
+                        self.assertTrue((profile / "deps/libworkspace-123.rlib").is_file())
+
+    def test_snapshot_cleanup_is_failure_safe_and_rejects_live_targets(self):
+        cleanup = named("Remove the temporary Cargo dependency snapshot")
+        self.assertIn("always()", cleanup["if"])
+        self.assertIn("steps.r2-cargo-strip.outputs.snapshot-path", cleanup["if"])
+        self.assertIn('echo "snapshot-path=$cache_target"', named("Strip the workspace\'s own output before the R2 save")["run"])
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            temp = root / "temp"
+            temp.mkdir()
+            live = root / "live"
+            live.mkdir()
+            artifact = live / "dependency.rlib"
+            artifact.write_text("compiled")
+            snapshot = temp / "cmux-tui-r2-target.partial"
+            snapshot.mkdir()
+            os.link(artifact, snapshot / artifact.name)
+            link = temp / "cmux-tui-r2-target.link"
+            link.symlink_to(live, target_is_directory=True)
+            for path, succeeds in ((snapshot, True), (snapshot, True), (live, False), (temp, False), (link, False)):
+                with self.subTest(path=path):
+                    result = subprocess.run(
+                        ["bash", "-euo", "pipefail", "-c", cleanup["run"]],
+                        env={**os.environ, "RUNNER_TEMP": str(temp), "SNAPSHOT_PATH": str(path)},
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode == 0, succeeds)
+                    self.assertEqual(artifact.read_text(), "compiled")
+            self.assertFalse(snapshot.exists())
+            self.assertTrue(link.is_symlink())
 
     def test_lifecycle_preserves_staging_and_final_consumers(self):
         names = [step.get("name") for step in STEPS]
         self.assertLess(names.index("Locate the persistent Linux target"), names.index("Key the cargo build in R2"))
         self.assertLess(names.index("Stage binary"), names.index("Record the warm target"))
+        self.assertLess(names.index("Save the cargo build to R2"), names.index("Remove the temporary Cargo dependency snapshot"))
+        self.assertLess(names.index("Remove the temporary Cargo dependency snapshot"), names.index("Release the pool warm target"))
         self.assertEqual(names[-1], "Release the pool warm target")
         self.assertIn("always()", STEPS[-1]["if"])
         self.assertIn("steps.pool-warm-linux.outputs.disk != ''", STEPS[-1]["if"])

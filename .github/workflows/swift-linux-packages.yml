@@ -551,7 +551,13 @@ jobs:
     # slots reach it; tests/test_ci_gateway_jobs_on_linux.py keeps every controller job off the switch.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || 'cmux-linux' }} # owned-only: the tailnet-only controller
     timeout-minutes: 40
+    # The permissions above (id-token: write) give the run's own OIDC token, this job's credential to the controller
+    # (RFD 0253, /github/ci): the controller verifies it against GitHub's keys and admits only this run's own steps of
+    # this repository's commit, a fork's run never.
     env:
+      # The fleet client reaches the controller's /github/ci route on the tailnet API with the run's OIDC token.
+      CMUX_CI_REACH: public
+      CMUX_CI_PUBLIC_URL: ${{ vars.CMUX_FLEET_CONTROLLER }}/github/ci
       # Restates runs-on's fleet branch for the steps.
       VIA_STEP: ${{ github.repository_owner == 'manaflow-ai' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && '1' || '0' }}
     defaults:

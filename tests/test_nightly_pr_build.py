@@ -127,31 +127,32 @@ class HelpersMatchBuildScripts(unittest.TestCase):
 
 
 class HelperExecution(unittest.TestCase):
-    @staticmethod
-    def _cargo(status: int) -> mock.Mock:
-        return mock.Mock(stdout=iter(["Finished\n"]), wait=mock.Mock(return_value=status))
-
     def test_runs_each_helper_and_returns_success(self) -> None:
-        # The helpers run concurrently through Popen (cmux-infra#3924), each in its own Cargo workspace, with the
-        # release profile its Nightly build script sets.
-        with mock.patch.object(npb.subprocess, "Popen", side_effect=lambda *a, **k: self._cargo(0)) as popen:
-            self.assertEqual(npb.run_helpers(ROOT), 0)
-        self.assertEqual(popen.call_count, len(npb.HELPERS))
-        self.assertEqual({call.kwargs["cwd"] for call in popen.call_args_list},
-                         {ROOT / helper["dir"] for helper in npb.HELPERS})
-        by_dir = {call.kwargs["cwd"]: call for call in popen.call_args_list}
-        for helper in npb.HELPERS:
-            call = by_dir[ROOT / helper["dir"]]
-            self.assertEqual(call.args[0], ["cargo", "check", "--locked", "--release", *helper["args"]])
-            for name, value in helper["profile"].items():
-                self.assertEqual(call.kwargs["env"][name], value)
+        calls = []
 
-    def test_one_failing_helper_fails_the_run_and_the_others_still_run(self) -> None:
-        failing = npb.HELPERS[0]["dir"]
-        with mock.patch.object(npb.subprocess, "Popen",
-                               side_effect=lambda *a, **k: self._cargo(101 if k["cwd"] == ROOT / failing else 0)) as popen:
-            self.assertEqual(npb.run_helpers(ROOT), 1)
-        self.assertEqual(popen.call_count, len(npb.HELPERS))
+        def run(helper, root):
+            calls.append((helper["name"], root))
+            return helper["name"], 0, 0.0
+
+        with mock.patch.object(npb, "_run_helper", side_effect=run):
+            self.assertEqual(npb.run_helpers(Path("/tmp/nightly-pr-build-test")), 0)
+        self.assertEqual(
+            calls,
+            [(helper["name"], Path("/tmp/nightly-pr-build-test")) for helper in npb.HELPER_RECIPES],
+        )
+
+    def test_runs_remaining_helpers_after_a_failure(self) -> None:
+        statuses = {helper["name"]: 0 for helper in npb.HELPER_RECIPES}
+        statuses[npb.HELPER_RECIPES[0]["name"]] = 1
+        calls = []
+
+        def run(helper, root):
+            calls.append(helper["name"])
+            return helper["name"], statuses[helper["name"]], 0.0
+
+        with mock.patch.object(npb, "_run_helper", side_effect=run):
+            self.assertEqual(npb.run_helpers(Path("/tmp/nightly-pr-build-test")), 1)
+        self.assertEqual(calls, [helper["name"] for helper in npb.HELPER_RECIPES])
 
 
 class Route(unittest.TestCase):
@@ -208,7 +209,6 @@ class Route(unittest.TestCase):
         self.assertIn("hold_minutes: 30", coalesce)
         self.assertIn("vars.CI_NIGHTLY_PR_BUILD_COALESCE", coalesce)
         route = re.search(r"^  route:\n((?:    .*\n|\n)*?)(?=^  [a-z#])", text, re.M).group(1)
-        # The route waits for the coalesce window and for the ci-stable scripts/ci it lays (RFD 0284, #79189).
         self.assertIn("needs: [ci-infra-overlay, coalesce]", route)
         self.assertIn("needs.coalesce.outputs.run != 'false'", route)
         self.assertIn("needs.coalesce.outputs.base", route)
@@ -384,8 +384,8 @@ class Workflow(unittest.TestCase):
         )
         self.assertIn('"$client" cancel "$step" --reason "nightly pr build: job cancelled"', text)
         self.assertIn("arm64", npb.ARCHS)
-        # The gateway runner refuses any job whose id does not end in -fleet.
-        gateway = re.findall(r"^  ([a-z0-9_-]+):\n(?:    .*\n)*?    runs-on: .*'mac-gateway'", text, re.M)
+        # The packed controller runner refuses any job whose id does not end in -fleet.
+        gateway = re.findall(r"^  ([a-z0-9_-]+):\n(?:    .*\n)*?    runs-on: .*'cmux-ctl-linux-x64'", text, re.M)
         self.assertTrue(gateway)
         for job in gateway:
             self.assertTrue(job.endswith("-fleet"), job)
@@ -408,8 +408,8 @@ class Workflow(unittest.TestCase):
             "if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.swift == 'true' }}",
             match.group(1),
         )
-        # The fleet controller is tailnet-only: the job stays on the gateway label, never a variable.
-        self.assertIn("|| 'mac-gateway' }}", match.group(1))
+        # The fleet controller uses the packed Linux controller slot, never a variable runner label.
+        self.assertIn("|| 'cmux-ctl-linux-x64' }}", match.group(1))
         self.assertNotIn("vars.", re.search(r"runs-on: (.*)", match.group(1)).group(1))
 
     def test_queue_wait_is_bounded_and_an_unstarted_step_is_cancelled(self) -> None:
