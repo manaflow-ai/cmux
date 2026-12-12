@@ -104,6 +104,7 @@ mod cold_segments;
 mod launch_read_bench_tests;
 mod live_rows;
 // A wake onto a cold, large chat: one batch on an interval, compacted first.
+mod claude_keep;
 pub(crate) mod cold_wake;
 mod complete;
 pub mod composers;

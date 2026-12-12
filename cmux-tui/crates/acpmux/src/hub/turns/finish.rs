@@ -103,6 +103,9 @@ impl Hub {
                 self.save_meta(session);
             }
         }
+        // What the turn added to Claude's transcript is the chat's too, past
+        // Claude's retention (claude_keep.rs), however the turn ended.
+        self.keep_claude_transcript(session);
         // Its to-do call ids still held go with it, however the turn ends or is handed off
         // (`todo_tools.rs`): a late result passes through as any other tool's.
         crate::todo_tools::forget(&session.id);
