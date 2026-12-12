@@ -78,7 +78,7 @@ extension BrowserContextMenuItem {
     }
 
     /// Pure: the Chromium command ids a browser tab's page menu leaves out for every right-click (Create
-    /// QR Code, Inspect). Only the menu that ends with the cmux page rows drops them
+    /// QR Code, Inspect, and the engine's Print row). Only the menu that ends with the cmux page rows drops them
     /// (``BrowserContextMenuBuilder/present(_:in:leading:extra:leavingOut:)``): a popup, a sign-in window
     /// and a tab with no host show Chromium's rows alone and keep them.
     public static var leftOutChromiumRows: Set<Int> { ChromiumCommand.leftOut }
