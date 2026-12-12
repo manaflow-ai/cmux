@@ -3792,8 +3792,9 @@ jobs:
         id: upload-signed-app-for-the-verify-job
         continue-on-error: true
         if: "!cancelled() && steps.signed-app-checks.outcome == 'success' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true'"
+        env: *artifact-upload-concurrency
         uses: *a-upload
-        with:
+        with: &signed-app-up
           name: &signed-app-artifact cmux-${{ needs.decide.outputs.channel }}-signed-app-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
           path: signed-app-handoff/*
           compression-level: 0
@@ -3803,14 +3804,9 @@ jobs:
 
       - name: Upload signed app for the verify job (retry)
         if: "!cancelled() && steps.upload-signed-app-for-the-verify-job.outcome == 'failure' && (!cancelled() && steps.signed-app-checks.outcome == 'success' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true')"
+        env: *artifact-upload-concurrency
         uses: *a-upload
-        with:
-          name: *signed-app-artifact
-          path: signed-app-handoff/*
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 3  # retention-class: report
-          overwrite: true
+        with: *signed-app-up
 
 
       - name: Upload the signed unnotarized app
@@ -3927,6 +3923,7 @@ jobs:
         id: upload-nightly-variant-artifacts
         continue-on-error: true
         if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true' && !env.LEFT_SLOT
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: &rc-variant-upload
           name: &variant-artifact cmux-nightly-variant-${{ matrix.variant }}
@@ -3942,6 +3939,7 @@ jobs:
 
       - name: Upload nightly variant artifacts (retry)
         if: "!cancelled() && steps.upload-nightly-variant-artifacts.outcome == 'failure' && (needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true')"
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: *rc-variant-upload
 
