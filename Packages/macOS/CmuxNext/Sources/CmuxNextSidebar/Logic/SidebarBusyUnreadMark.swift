@@ -83,20 +83,26 @@ public nonisolated enum SidebarBusyUnreadMark: String, Sendable, CaseIterable, H
     }
 
     /// Resolves a group header's status and unread overlay, combining work and unread on collapsed headers.
+    ///
+    /// `rollUp`, `busyAndUnread` and `spinner` are the answers of a read of the members the caller already made
+    /// (`SidebarGroup.headerRollUp` of the header's subtree); what is nil is read from `group`'s own members, once
+    /// for all of them.
     @MainActor
     static func resolveGroupHeader(_ group: SidebarGroup, folded: Bool, details: GroupHeaderDetails,
-                                   rollUp: StatusIndicatorState?, busyAndUnread: Bool?,
+                                   rollUp: StatusIndicatorState?, busyAndUnread: Bool?, spinner: StatusIndicatorState? = nil,
                                    mark: SidebarBusyUnreadMark = tunable.value)
         -> (status: StatusIndicatorState, overlay: StatusIndicatorUnreadOverlay) {
-        if folded, !details.otherStates, busyAndUnread ?? group.hasBusyAndUnread(collapsed: folded) {
-            let spinner = group.loadingActivity.isVisible ? group.loadingActivity : .working
-            switch mark {
-            case .dotInSpinner, .sideBySide: return (spinner, .centerDot)
-            case .blueDot: return (.success, .none)
-            case .blueSpinner: return (spinner, .tintSpinner)
-            }
+        // `sidebar.detailedStatusIcons`: a folded header shows its members' strongest state, never the combined mark.
+        if folded, details.otherStates { return (group.aggregateActivity, .none) }
+        let own = rollUp == nil || (folded && busyAndUnread == nil) ? group.headerRollUp(collapsed: folded) : nil
+        guard folded, busyAndUnread ?? own?.busyAndUnread ?? false else { return (rollUp ?? own?.status ?? .idle, .none) }
+        // A read that met a failed member stopped there and names no spinner: only a caller's own `busyAndUnread` gets here then.
+        let loading = spinner ?? (own?.status == .error ? nil : own?.loading) ?? group.loadingActivity
+        let shown = loading.isVisible ? loading : .working
+        switch mark {
+        case .dotInSpinner, .sideBySide: return (shown, .centerDot)
+        case .blueDot: return (.success, .none)
+        case .blueSpinner: return (shown, .tintSpinner)
         }
-        let base = folded && details.otherStates ? group.aggregateActivity : rollUp ?? group.statusRollUp(collapsed: folded)
-        return (base, .none)
     }
 }

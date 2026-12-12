@@ -198,8 +198,8 @@ class SidebarItemRowView: NSView {
         return drawn.contains(where: { hit.isDescendant(of: $0) }) ? self : hit
     }
 
-    func configure(_ info: SidebarItemInfo, style: Style) {
-        let busyUnread = SidebarBusyUnreadMark.tunable.value
+    func configure(_ info: SidebarItemInfo, style: Style, busyUnreadMark: SidebarBusyUnreadMark? = nil) {
+        let busyUnread = busyUnreadMark ?? SidebarBusyUnreadMark.tunable.value // the region's (`Content.busyUnreadMark`): no tunable read per item
         guard info != self.info || style != self.style || busyUnread != lastBusyUnreadMark else { return }
         lastBusyUnreadMark = busyUnread
         // A selection change paints at once (SIDEBAR-SELECTION-NO-TRAVEL-ANIMATION).

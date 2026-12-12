@@ -543,8 +543,8 @@ extension SidebarListViewComponents {
             }
             // The chevron turns on every fold of the user's own (Lawrence msg 15763), also an opening whose new rows show
             // at once (`ui.animations.newWorkspace` off makes both the fold and a full apply step without motion).
-            view.configure(group, row: row, details: details, status: subtree.statusRollUp(collapsed: row.isCollapsed),
-                           busyAndUnread: subtree.hasBusyAndUnread(collapsed: row.isCollapsed), animated: animated || model.followsUserIntent)
+            let seen = subtree.headerRollUp(collapsed: row.isCollapsed) // one read of the members: the mark, the working and unread pair, its spinner
+            view.configure(group, row: row, details: details, status: seen.status, busyAndUnread: seen.busyAndUnread, spinner: seen.loading, animated: animated || model.followsUserIntent)
             view.isDropTarget = highlightsDropGroup(id)
         case let (.section(id), view as SectionHeaderRowView):
             guard let section = sections[id] else { return }

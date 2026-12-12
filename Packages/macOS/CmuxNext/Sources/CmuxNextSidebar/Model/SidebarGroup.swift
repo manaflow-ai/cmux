@@ -124,6 +124,7 @@ public nonisolated struct SidebarGroup: Identifiable, Hashable, Sendable {
     /// The members' loading, the one state a group header shows by default (Lawrence 2026-10-20:
     /// "All we care about is the loading"): working or busy when any member is, else idle.
     public var loadingActivity: StatusIndicatorState {
+        SidebarPerfCounters.add(.groupStatusReads, workspaces.count)
         // A spinner: a command or page loading (busy) or an agent working; not paused, waiting or done.
         let loading = workspaces.filter { member in
             switch member.activity {
@@ -134,34 +135,61 @@ public nonisolated struct SidebarGroup: Identifiable, Hashable, Sendable {
         return StatusStack.resolve(loading.map { StatusReport(id: $0.id.rawValue, source: .explicit, state: $0.activity, style: $0.activityStyle) }).state
     }
 
+    /// What a header shows of its members' states: the answers of one read of them (``headerRollUp(collapsed:)``).
+    public nonisolated struct HeaderRollUp: Hashable, Sendable {
+        /// The state the header's status glyph draws (``SidebarGroup/statusRollUp(collapsed:)``).
+        public var status: StatusIndicatorState
+        /// A collapsed header draws the combined `SidebarBusyUnreadMark` (``SidebarGroup/hasBusyAndUnread(collapsed:)``).
+        public var busyAndUnread: Bool
+        /// The spinner a collapsed header draws: its members' ``SidebarGroup/loadingActivity``. Idle for an open
+        /// header and for one a member failed in: neither draws it.
+        public var loading: StatusIndicatorState
+    }
+
     /// The one state the group's header shows by default, open or collapsed: its members' most
     /// urgent row state, red over orange over blue (Lawrence msg 11983: "blue, orange/yellow for
     /// needs attention, and red for errors"). An error, else needs you (`waiting`), else something
     /// unread or done (`success`, the blue dot); with none of those a collapsed header shows its
     /// members' loading (``loadingActivity``, Lawrence 2026-10-20) and an open one nothing, its
     /// rows show their own spinners. Each member counts as its row draws it (`WorkspaceRowBadges`).
+    ///
+    /// With it, from the same read of the members: whether a collapsed group has both active loading or work and an
+    /// unread or done member, with no stronger error or waiting state (its header draws the combined
+    /// `SidebarBusyUnreadMark`), and the spinner that mark draws. A header configure asked these of the members one
+    /// after another: the status, the pair, and the spinner twice (cmux#77243), four reads of a folded group's members
+    /// at every configure.
     /// - Parameter collapsed: Whether the header is collapsed (its members hidden).
-    /// - Returns: The state the header's status glyph draws.
-    public func statusRollUp(collapsed: Bool) -> StatusIndicatorState {
-        // This runs while a group folds and unfolds. Constructing a WorkspaceRowBadges (and its
-        // sorted temporary array) for every member made a 10,000-workspace group spend tens of
-        // milliseconds configuring one header. The collapsed header only needs the highest-level
-        // state, so keep the same priority as WorkspaceRowBadges.simple in one pass.
+    /// - Returns: The status, the working and unread answer and the spinner.
+    public func headerRollUp(collapsed: Bool) -> HeaderRollUp {
+        // This runs at every configure of the header, and while a group folds and unfolds. Constructing a
+        // WorkspaceRowBadges (and its sorted temporary array) for every member made a 10,000-workspace group spend
+        // tens of milliseconds configuring one header. The header only needs the highest-level state, so keep the
+        // same priority as WorkspaceRowBadges.simple in one pass.
         var waiting = false
         var success = false
         var loading = false
+        // The report `loadingActivity` would show: the first by `StatusStack.precedes`, with no list made and sorted.
+        var spinner: StatusReport?
+        var read = 0
+        defer { SidebarPerfCounters.add(.groupStatusReads, read) }
         for workspace in workspaces {
+            read += 1
             switch workspace.activity {
             case .error:
-                return .error
+                return HeaderRollUp(status: .error, busyAndUnread: false, loading: .idle)
             case .waiting:
                 waiting = true
             case .busy, .working:
                 loading = true
-            case .idle, .paused, .success:
+                if collapsed {
+                    let report = StatusReport(id: workspace.id.rawValue, source: .explicit, state: workspace.activity, style: workspace.activityStyle)
+                    if spinner.map({ StatusStack.precedes(report, $0) }) ?? true { spinner = report }
+                }
+            case .success:
+                success = true
+            case .idle, .paused:
                 break
             }
-            if workspace.activity == .success { success = true }
             switch workspace.unread {
             case .none:
                 break
@@ -171,36 +199,18 @@ public nonisolated struct SidebarGroup: Identifiable, Hashable, Sendable {
                 if n > 0 { success = true }
             }
         }
-        if waiting { return .waiting }
-        if success { return .success }
-        return collapsed && loading ? loadingActivity : .idle
+        let shown = spinner?.state ?? .idle
+        if waiting { return HeaderRollUp(status: .waiting, busyAndUnread: false, loading: shown) }
+        if success { return HeaderRollUp(status: .success, busyAndUnread: collapsed && loading, loading: shown) }
+        return HeaderRollUp(status: shown, busyAndUnread: false, loading: shown)
     }
+
+    /// The state the header's status glyph draws (``headerRollUp(collapsed:)``).
+    public func statusRollUp(collapsed: Bool) -> StatusIndicatorState { headerRollUp(collapsed: collapsed).status }
 
     /// Whether a collapsed group has both active loading/work and an unread or done member (with no
     /// stronger error or waiting state), so its header can draw the combined `SidebarBusyUnreadMark`.
-    public func hasBusyAndUnread(collapsed: Bool) -> Bool {
-        guard collapsed else { return false }
-        var success = false
-        var loading = false
-        for workspace in workspaces {
-            switch workspace.activity {
-            case .error, .waiting:
-                return false
-            case .busy, .working:
-                loading = true
-            case .success:
-                success = true
-            case .idle, .paused:
-                break
-            }
-            switch workspace.unread {
-            case .none: break
-            case .dot: success = true
-            case let .count(n): if n > 0 { success = true }
-            }
-        }
-        return success && loading
-    }
+    public func hasBusyAndUnread(collapsed: Bool) -> Bool { collapsed && headerRollUp(collapsed: true).busyAndUnread }
 
     /// Strongest activity among children, shown on a collapsed group header
     /// with `sidebar.detailedStatusIcons` on.

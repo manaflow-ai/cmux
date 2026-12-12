@@ -101,7 +101,7 @@ final class SidebarRegionView: NSView {
             guard oldValue != activeItem else { return }
             for id in [oldValue, activeItem].compactMap({ $0 }) {
                 guard let view = itemViews[id] else { continue }
-                view.configure(activeInfo(view.info, id), style: view.style)
+                view.configure(activeInfo(view.info, id), style: view.style, busyUnreadMark: content?.busyUnreadMark)
             }
         }
     }
@@ -112,7 +112,7 @@ final class SidebarRegionView: NSView {
             let changed = oldValue.symmetricDifference(selectedWorkspaces)
             guard !changed.isEmpty else { return }
             for (id, view) in itemViews where view.info.workspace.map(changed.contains) == true {
-                view.configure(activeInfo(view.info, id), style: view.style)
+                view.configure(activeInfo(view.info, id), style: view.style, busyUnreadMark: content?.busyUnreadMark)
             }
         }
     }
@@ -447,7 +447,7 @@ final class SidebarRegionView: NSView {
         // A pinned row leads with its pin whatever its shown tab is (msg 40501): a tab's favicon is not the workspace's icon.
         if info.leadingPin { info = info.droppingShownTabIcon() }
         if new || info != view.info || style != view.style { listWork.configured() }
-        view.configure(info, style: style)
+        view.configure(info, style: style, busyUnreadMark: content.busyUnreadMark)
         listWork.laidOut()
         view.setAccessibilityIdentifier("cmux.sidebar.item.\(id.rawValue)")
         view.activatesOnPress = item.ref.activatesOnPress

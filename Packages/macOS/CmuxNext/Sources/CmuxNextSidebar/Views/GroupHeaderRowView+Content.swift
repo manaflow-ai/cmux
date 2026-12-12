@@ -28,9 +28,10 @@ extension GroupHeaderRowView {
         /// The unread total its badge shows; 0 shows none.
         var unread: Int
 
-        /// What a header configured for `group` and `row` shows; `rollUp` as ``configure(_:row:details:status:busyAndUnread:animated:)``.
+        /// What a header configured for `group` and `row` shows; `rollUp`, `busyAndUnread` and `spinner` as
+        /// ``configure(_:row:details:status:busyAndUnread:spinner:busyUnreadMark:animated:)``.
         init(_ group: SidebarGroup, row: SidebarRow, details: GroupHeaderDetails, rollUp: StatusIndicatorState?,
-             busyAndUnread: Bool? = nil, busyUnreadMark: SidebarBusyUnreadMark? = nil) {
+             busyAndUnread: Bool? = nil, spinner: StatusIndicatorState? = nil, busyUnreadMark: SidebarBusyUnreadMark? = nil) {
             let folded = row.isCollapsed
             id = group.id
             name = group.name
@@ -46,7 +47,7 @@ extension GroupHeaderRowView {
             fontSize = SidebarStyle.headerFont.pointSize
             self.details = details
             (status, unreadOverlay) = SidebarBusyUnreadMark.resolveGroupHeader(
-                group, folded: folded, details: details, rollUp: rollUp, busyAndUnread: busyAndUnread,
+                group, folded: folded, details: details, rollUp: rollUp, busyAndUnread: busyAndUnread, spinner: spinner,
                 mark: busyUnreadMark ?? SidebarBusyUnreadMark.tunable.value)
             unread = details.unreadCount && folded ? group.unreadTotal : 0
         }
