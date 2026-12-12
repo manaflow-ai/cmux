@@ -5315,6 +5315,9 @@ jobs:
             /scripts/ci/
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
 
+      - name: Claim the signing slot
+        run: ./scripts/ci/signing-runner-claim.sh
+
       - name: Put .publish-tooling back
         run: rm -rf "$GITHUB_WORKSPACE/.publish-tooling" && mv "$RUNNER_TEMP/publish-tooling" "$GITHUB_WORKSPACE/.publish-tooling"
       # Why: docs/ci/nightly-workflow-notes.md#note-45
