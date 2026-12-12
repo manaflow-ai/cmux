@@ -484,3 +484,37 @@ fn opencode_updates_stay_in_the_installed_generation() {
     }
     assert!(super::probe::compatible_update(Some("openclaw"), Some("1.9"), Some("2.0")));
 }
+
+#[cfg(unix)]
+#[test]
+fn cursor_login_uses_only_its_verified_agent_symlink() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let agent = temp.path().join("agent");
+    let target = temp.path().join("cursor-agent");
+    std::fs::write(&target, "").unwrap();
+    let profile = serde_json::from_value(json!({"argv": [agent, "acp"]})).unwrap();
+    assert_eq!(Subject::of("cursor", &profile, None).unwrap().login, None);
+    symlink(&target, &agent).unwrap();
+    let login = Subject::of("cursor", &profile, None).unwrap().login.unwrap();
+    assert_eq!(login, format!("'{}' login", agent.display()));
+}
+
+#[cfg(unix)]
+#[test]
+fn pi_checks_the_cli_behind_the_adapter() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let adapter = dir.join("pi-acp");
+    let cli = dir.join("pi");
+    for (file, script) in [(&adapter, "exit 1"), (&cli, "echo 1.10.0")] {
+        std::fs::write(file, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let profile = serde_json::from_value(json!({"argv": [adapter], "env":{"PATH":dir}})).unwrap();
+    let row = super::local(Subject::of("pi", &profile, None).unwrap(), dir);
+    assert_eq!(row.version.as_deref(), Some("1.10.0"));
+    assert_eq!(row.path.as_deref(), cli.to_str());
+    assert_eq!(row.program, adapter.to_string_lossy());
+}
