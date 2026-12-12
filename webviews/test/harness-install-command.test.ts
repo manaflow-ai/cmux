@@ -127,7 +127,7 @@ test("without npm, a download the network dropped waits for the network, then in
   }
 });
 
-const vendorScripts = ["claude", "codex", "opencode", "antigravity", "openclaw", "grok", "kiro"] as const;
+const vendorScripts = ["claude", "codex", "opencode", "antigravity", "openclaw", "grok", "kiro", "cursor"] as const;
 
 for (const harness of vendorScripts) {
   test(`${harness} never starts an installer from a partial download`, () => {
