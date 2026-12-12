@@ -105,6 +105,8 @@ export const GRADUATED_APT_CHECKS: Readonly<Record<string, string>> = {
   file: "file --version >/dev/null",
   tree: "tree --version >/dev/null",
   bc: "echo 1+1 | bc >/dev/null",
+  ruby: "ruby --version >/dev/null",
+  shellcheck: "shellcheck --version >/dev/null",
 };
 
 /**
@@ -204,6 +206,18 @@ async function installToken(cmuxApi: string, session: string): Promise<string> {
     if (r.status !== 200) throw new Error(`${route} HTTP ${r.status} ${JSON.stringify(parsed).slice(0, 200)}`);
     return parsed;
   };
+  // The platform's summary asks cmux-api's TeamDO for the account's role in a sharing team (UsageSharing.ts
+  // sharingTeamMember). A Stack team TeamDO never mirrored answers "not a member" there (graduate run 47498348611:
+  // 403 install_counts.not_team_member after cmux-platform#3467 listed the team). user.teams.list syncs each Stack
+  // team TeamDO does not confirm, as the app's team picker does at sign-in, and answers each team's role: logged
+  // (short ids), never fatal.
+  try {
+    const listed = (await post("/v1/read", { op: "user.teams.list", params: {} }, session)).value as { teams?: Array<{ id: string; role: string; kind: string }>; incomplete?: boolean } | undefined;
+    const teams = listed?.teams ?? [];
+    console.log(`account teams (${teams.length}${listed?.incomplete ? ", incomplete" : ""}): ${teams.map((t) => `${t.id.slice(0, 9)}… ${t.kind} ${t.role}`).join("; ") || "none"}`);
+  } catch (e) {
+    console.log(`user.teams.list: ${String((e as Error)?.message ?? e).slice(0, 200)}`);
+  }
   const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
   const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
   const tag = `graduate-${Date.now().toString(36)}`;

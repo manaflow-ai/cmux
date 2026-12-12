@@ -113,13 +113,16 @@ function expectUnreadVideoTile() {
 /// A video whose poster the host is still reading: since #63541 ("an attached video loads in one
 /// look", Leo 2026-11-08: "it is bad that there are 2+ loading states it goes from themed opaque
 /// (which is frequently ugly) into unthemed then to loaded") the tile wears the loading glass with its
-/// play glyph until the poster comes, never the neutral square; nothing spins and it is not pending.
+/// play glyph until the poster comes, never the neutral square; nothing spins and it is not pending
+/// or busy: it is attached, ready to send, while the poster comes.
 function expectLoadingVideoTile() {
   const tile = host.querySelector(".acpmux-attachment-video");
   expect(tile?.classList.contains("acpmux-attachment-image")).toBe(true);
   expect(tile?.classList.contains("acpmux-paste-loading")).toBe(true);
   expect(tile?.classList.contains("acpmux-attachment-video-unread")).toBe(false);
-  expect(tile?.getAttribute("aria-busy")).toBe("true");
+  // Its poster on its way, the chip attached and ready to send: not busy (composer-attachment-one-box.test.ts).
+  expect(tile?.hasAttribute("data-poster-loading")).toBe(true);
+  expect(tile?.hasAttribute("aria-busy")).toBe(false);
   expect(tile?.getAttribute("title")).toBe(video().name);
   expect(tile?.querySelector("img")).toBeNull();
   expect(tile?.querySelector(".acpmux-attachment-video-play")).not.toBeNull();
@@ -205,7 +208,7 @@ try {
   });
 
   // Leo, 2026-10-26: "not for screen recordings. Don't do it for screen recordings. We know it's a
-  // video. ... Just do the square. Why do we have these long-ass rectangles anyway?"
+  // video. ... Just do the square. Why do we have these long rectangles anyway?"
   test("a video the host cannot read keeps its square tile with the play glyph and holds nothing", async () => {
     await render([video()]);
     await act(async () => calls[0]!.answer(undefined));

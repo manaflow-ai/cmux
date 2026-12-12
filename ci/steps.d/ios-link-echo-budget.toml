@@ -69,6 +69,13 @@ inputs = [
 run = '''
 cd cmux-next-ios/rust
 export CARGO_TERM_COLOR=never
+# Held while the bench has no echo-flood workload: #73277 put the link back to the 11-22 code, from before the
+# workload (#68345, 11-29), and that bench ignores --workload and prints no echo_ms. Gates again by itself once a
+# replay brings the workload back.
+if ! grep -q 'echo-flood' crates/cmux-mobile-link/examples/link_stream_bench.rs; then
+  echo "LINK_ECHO_BUDGET held: link_stream_bench has no echo-flood workload in this tree (removed by #73277); gates again when it is back"
+  exit 0
+fi
 cargo build --locked --release -p cmux-mobile-link --example link_stream_bench
 bench="$(cargo build --locked --release -p cmux-mobile-link --example link_stream_bench --message-format=json \
   | python3 -c 'import json,sys

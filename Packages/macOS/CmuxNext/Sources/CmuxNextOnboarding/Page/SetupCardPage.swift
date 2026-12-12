@@ -96,7 +96,7 @@ public final class SetupCardHost {
 
     /// The card's height in points: its CSS height at the page's zoom (as the server popover sizes its page).
     private func resize() {
-        let zoom = page.webKitView.pageZoom * page.webKitView.magnification
+        let zoom = page.webKitViewIfLoaded.map { $0.pageZoom * $0.magnification } ?? CGFloat(page.pageZoom)
         let next = ceil(cssHeight * max(zoom, 0.01))
         guard next != height else { return }
         height = next

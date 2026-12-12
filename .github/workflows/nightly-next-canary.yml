@@ -48,7 +48,7 @@ env:
 jobs:
   pick:
     if: github.repository == 'manaflow-ai/cmux' && vars.NIGHTLY_NEXT_CANARY != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -78,8 +78,6 @@ jobs:
             scripts/ci/release-signer/verify_appcast_item.py
             .gitmodules
           sparse-checkout-cone-mode: false
-
-      # Resolve the existing canary mode.
       - name: Resolve the canary mode
         id: mode
         env:
@@ -177,7 +175,7 @@ jobs:
     # own-branch Mac label; Blacksmith macOS only through the vars.CI_OVERFLOW_MAC
     # switch or for a fork pull request. Never
     # a GitHub-hosted Mac (tests/test_ci_no_github_hosted_macos.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || 'cmux-mac' }}
     timeout-minutes: 35
     permissions:
       contents: read
@@ -210,12 +208,6 @@ jobs:
           set -euo pipefail
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/canary.dmg" "$DMG_URL"
           shasum -a 256 "$RUNNER_TEMP/canary.dmg"
-
-      # Only a definite rejection of the artifact is class=invalid (a durable
-      # `fail`). Missing Apple tooling, a failed attach, a stapler or spctl that
-      # could not reach Apple, or a failure with no definite rejection is
-      # cannot-run: no verdict, so the next scheduled tick checks it again. A
-      # missed fail is retried; a false durable fail would stick.
       - name: Check Gatekeeper and the notary tickets
         id: app
         run: |
@@ -260,8 +252,8 @@ jobs:
             python3 -I scripts/ci/nightly_next_artifact_check.py commit --plist "$app/Contents/Info.plist" \
             --expected "$SOURCE_COMMIT" --expected-source "$SOURCE_COMMIT_FROM"
           check "Gatekeeper" ': rejected' spctl -a -vv --type execute "$app"
-          # The app carries its own ticket (two notary rounds), or only the DMG does (one round,
-          # CMUX_STAPLE_APP_IN_DMG=false in nightly-next-one): then Gatekeeper must still call the app
+          # The app carries its own ticket (nightly-next-one staples it, CMUX_STAPLE_APP_IN_DMG=true). A
+          # build published before 2026-12-07 has only the DMG's: then Gatekeeper must still call the app
           # notarized, which for an app with no stapled ticket is Apple's online answer.
           if ! xcrun stapler validate "$app"; then
             check "the app's notarization" 'not notarized' bash -c \
@@ -315,7 +307,6 @@ jobs:
           sparse-checkout: |
             scripts/ci
             cmux-tui/crates/acpmux/tests
-
       - name: Sample five warm terminal relaunches of the verified DMG
         id: sample
         if: steps.felt_tools.outcome == 'success'
@@ -364,7 +355,7 @@ jobs:
     name: verdict ${{ needs.canary.outputs.verdict }} ${{ needs.pick.outputs.build }}
     needs: [pick, canary]
     if: always() && github.event_name == 'schedule' && needs.canary.outputs.verdict != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       actions: write # dispatch nightly-next-verdict.yml

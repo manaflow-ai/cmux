@@ -43,12 +43,12 @@ public final class ConversationComposeViewController: UIViewController {
     private var existingKey: [String] = []
     private let composerContainer = ComposerHostView()
     private var composerHeight: NSLayoutConstraint?
-    /// The list starts under To: (or the refusal line) and ends at the composer, or at the keyboard
-    /// while the composer hides (``updateListFrame()``): nothing scrolls behind either bar.
-    private var listUnderField: NSLayoutConstraint?
-    private var listUnderNotice: NSLayoutConstraint?
-    private var listAboveComposer: NSLayoutConstraint?
-    private var listAboveKeyboard: NSLayoutConstraint?
+    /// The transcript of the conversation under To: (``existingConversation``), whose top edge runs
+    /// under To: and the title while the list is hidden.
+    private weak var embeddedScroll: UIScrollView?
+    /// `UIScrollEdgeElementContainerInteraction`s (iOS 26) on To: and, while it shows, the refusal
+    /// line: the top of the list or the transcript blurs out under them (``updateEdgeEffects()``).
+    private var topEdgeInteractions: [UIInteraction] = []
     /// The docked keyboard's top edge: the composer sits on it.
     private var keyboardDock: MobileKeyboardDock?
     /// The composer's record button: tap for the hold hint, hold to record, the recording sent as
@@ -117,6 +117,9 @@ public final class ConversationComposeViewController: UIViewController {
     public override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = ConversationTheme.background
+        // As the Mac's New Message root (`MacComposeDraft`): its message box keeps the conversation's
+        // identifiers, and a conversation's own box may stay in the window under the sheet.
+        view.accessibilityIdentifier = "conversation.compose"
         let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
         })
@@ -173,11 +176,14 @@ public final class ConversationComposeViewController: UIViewController {
         suggestionsTable.separatorInset = UIEdgeInsets(top: 0, left: ComposeSuggestionCell.textLeading, bottom: 0,
                                                        right: ComposeMetrics.iOS27 ? 20 : 0)
         suggestionsTable.keyboardDismissMode = .none
-        // Rows scrolling out at the list's top and bottom soften with UIKit's own scroll edge
-        // effect (never a drawn blur), so the list never ends in a hard cut.
+        // The list runs from the sheet's top to the keyboard, under the title, To: and the message
+        // bar; its insets (``updateListInsets()``) start the rows under To: and end them above the bar.
+        suggestionsTable.contentInsetAdjustmentBehavior = .never
+        // Rows scrolling under the bars soften with UIKit's own scroll edge effect (never a drawn
+        // blur), as Messages' list does: To: and the bar are its edge elements (``installEdgeEffects()``).
         if #available(iOS 26.0, *) {
-            suggestionsTable.topEdgeEffect.style = .soft
-            suggestionsTable.bottomEdgeEffect.style = .soft
+            suggestionsTable.topEdgeEffect.style = Self.edgeStyle
+            suggestionsTable.bottomEdgeEffect.style = Self.edgeStyle
         }
         suggestionsTable.backgroundColor = ConversationTheme.background
         suggestionsTable.isHidden = true
@@ -186,7 +192,6 @@ public final class ConversationComposeViewController: UIViewController {
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
             self.suggestionsTable.reloadData()
         }
-        view.addSubview(suggestionsTable)
 
         existingContainer.translatesAutoresizingMaskIntoConstraints = false
         existingContainer.clipsToBounds = true
@@ -194,12 +199,17 @@ public final class ConversationComposeViewController: UIViewController {
         existingContainer.accessibilityIdentifier = "conversation.compose.existing"
         // Under the To: field and the list, so neither is ever covered.
         view.insertSubview(existingContainer, at: 0)
+        // Over the conversation under To: (typed text lists matches over it), under everything
+        // else: the refusal line, To: and the message bar float over the rows.
+        view.insertSubview(suggestionsTable, aboveSubview: existingContainer)
 
         recipientField.translatesAutoresizingMaskIntoConstraints = false
         recipientField.delegate = self
         view.addSubview(recipientField)
 
         composerContainer.translatesAutoresizingMaskIntoConstraints = false
+        // The sheet's own bar, apart from the box of a conversation under To: (same control ids).
+        composerContainer.accessibilityIdentifier = "conversation.compose.bar"
         view.addSubview(composerContainer)
         composer.translatesAutoresizingMaskIntoConstraints = false
         composer.delegate = self
@@ -219,22 +229,27 @@ public final class ConversationComposeViewController: UIViewController {
         let m = ComposeMetrics.self
         NSLayoutConstraint.activate([
             recipientField.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: m.fieldTopGap),
-            recipientField.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: m.fieldInset),
-            recipientField.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -m.fieldInset),
+            // Controls and text stay inside each side's safe area (an iPhone
+            // Duo's vertical system bar is on one side only; 0 on an iPhone
+            // in portrait); the list, transcript and composer band span the sheet.
+            recipientField.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: m.fieldInset),
+            recipientField.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -m.fieldInset),
             recipientHeight,
             // Measured: the service line starts 22 pt under the capsule.
             serviceTitle.topAnchor.constraint(equalTo: recipientField.bottomAnchor, constant: 22),
             notice.topAnchor.constraint(equalTo: recipientField.bottomAnchor, constant: 12),
-            notice.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 28),
-            notice.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -28),
-            serviceTitle.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            serviceTitle.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            notice.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 28),
+            notice.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -28),
+            serviceTitle.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            serviceTitle.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             serviceSubtitle.topAnchor.constraint(equalTo: serviceTitle.bottomAnchor, constant: 1),
-            serviceSubtitle.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            serviceSubtitle.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            serviceSubtitle.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            serviceSubtitle.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
 
+            suggestionsTable.topAnchor.constraint(equalTo: view.topAnchor),
             suggestionsTable.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             suggestionsTable.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            suggestionsTable.bottomAnchor.constraint(equalTo: keyboard.guide.topAnchor),
 
             // From the sheet's top: the transcript scrolls under To: and the title, behind the
             // system's scroll edge effect (the conversation starts below the field).
@@ -248,17 +263,13 @@ public final class ConversationComposeViewController: UIViewController {
             // the keyboard (Messages' New Message, iOS 27.0: 557 over 573).
             composerContainer.bottomAnchor.constraint(equalTo: keyboard.guide.topAnchor, constant: -4 + ConversationKeyboardPinGeometry.dockedDrop),
             composer.topAnchor.constraint(equalTo: composerContainer.topAnchor),
-            composer.leadingAnchor.constraint(equalTo: composerContainer.leadingAnchor),
-            composer.trailingAnchor.constraint(equalTo: composerContainer.trailingAnchor),
+            composer.leadingAnchor.constraint(equalTo: composerContainer.safeAreaLayoutGuide.leadingAnchor),
+            composer.trailingAnchor.constraint(equalTo: composerContainer.safeAreaLayoutGuide.trailingAnchor),
             composer.bottomAnchor.constraint(equalTo: composerContainer.bottomAnchor),
             composerHeight,
         ])
 
-        listUnderField = suggestionsTable.topAnchor.constraint(equalTo: recipientField.bottomAnchor, constant: 8)
-        listUnderNotice = suggestionsTable.topAnchor.constraint(equalTo: notice.bottomAnchor, constant: 8)
-        listAboveComposer = suggestionsTable.bottomAnchor.constraint(equalTo: composerContainer.topAnchor)
-        listAboveKeyboard = suggestionsTable.bottomAnchor.constraint(equalTo: keyboard.guide.topAnchor)
-        updateListFrame()
+        installEdgeEffects()
         session.onChange = { [weak self] change in self?.sessionDidChange(change) }
         sessionDidChange(.recipients)
         // The listing's rows were made before this handler was set: show them now.
@@ -271,10 +282,6 @@ public final class ConversationComposeViewController: UIViewController {
 
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        // The sheet may be presented after its keyboard was already hidden.
-        // Reconcile before focusing To:, so an unannounced hide cannot leave
-        // the composer above empty space.
-        keyboardTracker.dropKeyboardWithoutOwner()
         recipientField.textField.becomeFirstResponder()
     }
 
@@ -289,19 +296,74 @@ public final class ConversationComposeViewController: UIViewController {
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         keyboardDock?.refresh()
+        updateListInsets()
     }
 
-    /// The list starts under To:, or under the refusal line while it shows (the Mac's
-    /// `HomeNewMessageView` lays its list under the notice, so the Chiefs never hide it), and ends
-    /// at the composer while it shows, else at the keyboard.
-    private func updateListFrame() {
-        guard let listUnderField, let listUnderNotice, let listAboveComposer, let listAboveKeyboard else { return }
-        let top = notice.isHidden ? listUnderField : listUnderNotice
-        let bottom = composerContainer.isHidden ? listAboveKeyboard : listAboveComposer
-        // The outgoing pair goes first, so two tops (or bottoms) are never active together.
-        NSLayoutConstraint.deactivate([listUnderField, listUnderNotice, listAboveComposer, listAboveKeyboard]
-            .filter { $0 !== top && $0 !== bottom })
-        NSLayoutConstraint.activate([top, bottom])
+    /// The rows start 8 pt under To:, or under the refusal line while it shows (the Mac's
+    /// `HomeNewMessageView` lays its list under the notice, so the Chiefs never hide it), and end
+    /// at the message bar while it shows, else at the keyboard. The list itself runs under all of
+    /// them, so rows scroll under the bars into their scroll edge effect.
+    private func updateListInsets() {
+        let topBar = notice.isHidden ? recipientField.frame.maxY : notice.frame.maxY
+        let rows = ComposeListInsets(list: suggestionsTable.frame, topBarBottom: topBar,
+                                     bottomBarTop: composerContainer.isHidden ? nil : composerContainer.frame.minY)
+        let insets = UIEdgeInsets(top: rows.top, left: 0, bottom: rows.bottom, right: 0)
+        let table = suggestionsTable
+        guard table.contentInset != insets else { return }
+        // A list at rest stays at rest under a To: that grew or shrank; a scrolled one keeps its rows.
+        let atRest = table.contentOffset.y <= -table.contentInset.top + 0.5
+        table.contentInset = insets
+        table.verticalScrollIndicatorInsets = insets
+        if atRest { table.contentOffset.y = -insets.top }
+    }
+
+    /// The style of the list's edges under To: and the message bar, and of a conversation's under
+    /// To:. iOS 27: the automatic style, a navigation bar's. Apple's guidance: "Prefer the automatic
+    /// scroll edge effect style. Where possible, use the default automatic style of the scroll edge
+    /// effect" (HIG, Scroll views). To: and the bar are glass capsules with their text inside the
+    /// glass, and UIKit ends an edge under glass alone at the glass's middle in either style; within
+    /// that, the automatic style fades the rows further than the soft one (iOS 27.2, iPhone 16e and
+    /// 17 Pro Max, light and dark: 0.15-0.26 of the rows showed just over To: against 0.36-0.51,
+    /// 0.65-0.84 over To:'s upper half against 0.88-0.98, 0.40-0.67 under the bar's lower half
+    /// against 0.59-0.84). iOS 26 keeps the soft style (not measured there).
+    @available(iOS 26.0, *)
+    static var edgeStyle: UIScrollEdgeEffect.Style {
+        if #available(iOS 27.0, *) { return .automatic }
+        return .soft
+    }
+
+    /// The native scroll edge effect under the sheet's bars (iOS 26): To: is the list's top edge
+    /// element and the message bar its bottom one (on iOS 26 through a shelf behind the bar's glass,
+    /// `ConversationComposerView.addBottomEdge(for:host:)`), as the conversation's header and composer
+    /// are for its transcript.
+    private func installEdgeEffects() {
+        if #available(iOS 26.0, *) {
+            composer.addBottomEdge(for: suggestionsTable, host: composerContainer)
+        }
+        updateEdgeEffects()
+    }
+
+    /// Points the top edge at what shows under To: and the title: the list while it shows (it covers
+    /// the conversation under To:), else that conversation's transcript, else nothing. The refusal
+    /// line joins To: while it shows; the bottom edge shows only under the message bar.
+    private func updateEdgeEffects() {
+        let top: UIScrollView? = suggestionsTable.isHidden ? embeddedScroll : suggestionsTable
+        if contentScrollView(for: .top) !== top { setContentScrollView(top, for: .top) }
+        guard #available(iOS 26.0, *) else { return }
+        suggestionsTable.bottomEdgeEffect.isHidden = composerContainer.isHidden
+        let elements: [UIView] = notice.isHidden ? [recipientField] : [recipientField, notice]
+        let current = topEdgeInteractions.compactMap { $0 as? UIScrollEdgeElementContainerInteraction }
+        guard current.map(\.view) != elements.map(Optional.some) || current.contains(where: { $0.scrollView !== top }) else { return }
+        for interaction in topEdgeInteractions { interaction.view?.removeInteraction(interaction) }
+        topEdgeInteractions = []
+        guard let top else { return }
+        for element in elements {
+            let interaction = UIScrollEdgeElementContainerInteraction()
+            interaction.scrollView = top
+            interaction.edge = .top
+            element.addInteraction(interaction)
+            topEdgeInteractions.append(interaction)
+        }
     }
 
     private func sessionDidChange(_ change: ConversationComposeSession.Change) {
@@ -318,6 +380,7 @@ public final class ConversationComposeViewController: UIViewController {
             suggestionsTable.isHidden = session.rows.isEmpty
             updateComposerVisibility()
             updateServiceLine()
+            updateEdgeEffects()
         case .sending:
             composer.sendButton.isEnabled = !session.isSending
         }
@@ -377,42 +440,39 @@ public final class ConversationComposeViewController: UIViewController {
         existingContainer.setNeedsLayout()
     }
 
-    /// Messages hides the message bar while matches for typed text show (the list runs to the
-    /// keyboard) and while a conversation under To: has its own; otherwise the list ends above it.
+    /// The message bar rides the keyboard whenever the list under To: shows, matches for typed
+    /// text included: the rows rest above it and scroll under it. It hides only while a
+    /// conversation under To: shows with its own message box, no list over it, nothing typed or
+    /// attached in the bar (a draft there is never hidden with the bar, nor left behind) and its
+    /// field without the keyboard (keys typed into a hidden field would go nowhere visible: it
+    /// hides once the focus moves on, ``composerDidChangeFocus(_:)``). Unlike Messages,
+    /// whose matches run to the keyboard: with the bar gone the keyboard sat where it had been, and
+    /// the list, opaque, covered a conversation's own box, as if the keyboard took the composer
+    /// (Aziz, 2026-12-10).
     private func updateComposerVisibility() {
-        let hidden = existingController != nil || (!session.draft.query.isEmpty && !session.rows.isEmpty)
+        let hidden = existingController != nil && session.rows.isEmpty && composer.text.isEmpty
+            && composer.attachments.isEmpty && !composer.textView.isFirstResponder
         guard composerContainer.isHidden != hidden else { return }
         // A recording under a bar that goes away could never be stopped: it ends with the bar.
         if hidden, audioComposer.isActive { audioComposer.cancel() }
         composerContainer.isHidden = hidden
-        updateListFrame()
+        updateEdgeEffects()
+        view.setNeedsLayout()
     }
 
-    private var edgeInteraction: UIInteraction?
-
     /// The To: field and the navigation bar sit over the embedded transcript's top edge: the
-    /// native scroll edge effect runs under both (`UIScrollEdgeElementContainerInteraction`,
-    /// `setContentScrollView`), and the transcript starts under the field.
+    /// native scroll edge effect runs under both (``updateEdgeEffects()``), and the transcript
+    /// starts under the field.
     private func attachEdgeEffect(to controller: UIViewController) {
         guard let embeddable = controller as? any ConversationComposeEmbeddable else { return }
         view.layoutIfNeeded()
-        let scroll = embeddable.composeEmbed(topInset: recipientField.frame.maxY + ComposeMetrics.existingGap)
-        detachEdgeEffect()
-        guard let scroll else { return }
-        setContentScrollView(scroll, for: .top)
-        if #available(iOS 26.0, *) {
-            let interaction = UIScrollEdgeElementContainerInteraction()
-            interaction.scrollView = scroll
-            interaction.edge = .top
-            recipientField.addInteraction(interaction)
-            edgeInteraction = interaction
-        }
+        embeddedScroll = embeddable.composeEmbed(topInset: recipientField.frame.maxY + ComposeMetrics.existingGap)
+        updateEdgeEffects()
     }
 
     private func detachEdgeEffect() {
-        if let edgeInteraction { recipientField.removeInteraction(edgeInteraction) }
-        edgeInteraction = nil
-        setContentScrollView(nil, for: .top)
+        embeddedScroll = nil
+        updateEdgeEffects()
     }
 
     /// Asks the host again for the conversation of the chosen people (its data arrived after the
@@ -470,7 +530,7 @@ public final class ConversationComposeViewController: UIViewController {
         notice.text = text
         notice.isHidden = text == nil
         if text != nil { updateServiceLine() }
-        updateListFrame()
+        updateEdgeEffects()
         view.setNeedsLayout()
     }
 
@@ -495,7 +555,6 @@ public final class ConversationComposeViewController: UIViewController {
                 ? String(localized: "conversation.compose.invalid.title", defaultValue: "Not a Valid Address", bundle: .module)
                 : String(localized: "conversation.compose.failed.title", defaultValue: "Could Not Start Conversation", bundle: .module),
             message: invalid
-                // retry-prompt-ok: the person must fix the recipients first
                 ? String(localized: "conversation.compose.invalid.message", defaultValue: "Remove the red recipients and try again.", bundle: .module)
                 : String(describing: error),
             preferredStyle: .alert
@@ -603,7 +662,18 @@ extension ConversationComposeViewController: ComposeRecipientFieldDelegate {
 }
 
 extension ConversationComposeViewController: ConversationComposerViewDelegate {
-    func composerDidChangeText(_ composer: ConversationComposerView) {}
+    func composerDidChangeText(_ composer: ConversationComposerView) {
+        // A draft keeps the bar up over a conversation under To: (``updateComposerVisibility()``).
+        updateComposerVisibility()
+    }
+
+    func composerDidChangeAttachments(_ composer: ConversationComposerView) {
+        updateComposerVisibility()
+    }
+
+    func composerDidChangeFocus(_ composer: ConversationComposerView) {
+        updateComposerVisibility()
+    }
 
     func composerDidChangeHeight(_ composer: ConversationComposerView) {
         composerHeight?.constant = composer.preferredHeight
@@ -638,7 +708,10 @@ extension ConversationComposeViewController: UITableViewDataSource, UITableViewD
         switch session.rows[indexPath.row] {
         case .header: return ComposeSectionCell.height(traits)
         case .contact: return ComposeSuggestionCell.height(traits)
-        case let .action(action): return ComposeSuggestionCell.height(action.title, width: tableView.bounds.width, traits: traits)
+        case let .action(action):
+            // The row's text wraps inside the safe area (a Duo's vertical system bar).
+            let width = tableView.bounds.width - tableView.safeAreaInsets.left - tableView.safeAreaInsets.right
+            return ComposeSuggestionCell.height(action.title, width: width, traits: traits)
         }
     }
 
@@ -845,7 +918,9 @@ final class ComposeSuggestionCell: UITableViewCell {
         let x = Self.textLeading
         let hasDetail = !(detail.text ?? "").isEmpty
         let s = suggestion ? s : 1
-        let width = bounds.width - x - 16
+        // The content view sits inside the safe area (a Duo's vertical
+        // system bar); the text ends 16 pt inside it, not under the bar.
+        let width = bounds.width - safeAreaInsets.left - safeAreaInsets.right - x - 16
         if name.numberOfLines == 1 {
             name.frame = CGRect(x: x, y: hasDetail ? (compact ? 8.3 : 9) * s : (bounds.height - 22 * s) / 2, width: width, height: 22 * s)
         } else {
@@ -853,6 +928,43 @@ final class ComposeSuggestionCell: UITableViewCell {
             name.frame = CGRect(x: x, y: (bounds.height - fit) / 2, width: width, height: fit)
         }
         detail.frame = CGRect(x: x, y: (compact ? 28.7 : 31) * s, width: width, height: 19 * s)
+    }
+}
+
+/// A Contacts section header: the letter at x 18, a hairline 16 pt in from
+/// each side under it, both inside the header's own safe area (an iPhone
+/// Duo's vertical system bar is on one side only; 0 on an iPhone in portrait).
+final class ComposeContactSectionHeader: UIView {
+    let label = UILabel()
+    private let line = UIView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        label.font = .systemFont(ofSize: 17)
+        label.textColor = .secondaryLabel
+        addSubview(label)
+        line.backgroundColor = .separator
+        addSubview(line)
+        placeSubviews()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        placeSubviews()
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
+    private func placeSubviews() {
+        let left = safeAreaInsets.left, right = safeAreaInsets.right
+        label.frame = CGRect(x: left + 18, y: 6, width: 40, height: 22)
+        line.frame = CGRect(x: left + 16, y: 37.5, width: bounds.width - left - right - 32, height: 0.5)
     }
 }
 
@@ -889,7 +1001,7 @@ final class ComposeSectionCell: UITableViewCell {
     override func layoutSubviews() {
         super.layoutSubviews()
         let s = ComposeSuggestionCell.scale(traitCollection)
-        title.frame = CGRect(x: 16, y: bounds.height - 24 * s, width: bounds.width - 32, height: 20 * s)
+        title.frame = CGRect(x: 16, y: bounds.height - 24 * s, width: bounds.width - safeAreaInsets.left - safeAreaInsets.right - 32, height: 20 * s)
     }
 }
 
@@ -999,18 +1111,8 @@ final class ComposeContactPickerController: UITableViewController {
 
     /// Measured: the letter at x 18, a full-width hairline (16 pt insets) under it.
     override func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
-        let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 38))
-        let label = UILabel()
-        label.text = sections[section].title
-        label.font = .systemFont(ofSize: 17)
-        label.textColor = .secondaryLabel
-        label.frame = CGRect(x: 18, y: 6, width: 40, height: 22)
-        header.addSubview(label)
-        let line = UIView()
-        line.backgroundColor = .separator
-        line.frame = CGRect(x: 16, y: 37.5, width: tableView.bounds.width - 32, height: 0.5)
-        line.autoresizingMask = [.flexibleWidth]
-        header.addSubview(line)
+        let header = ComposeContactSectionHeader(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 38))
+        header.label.text = sections[section].title
         return header
     }
 
@@ -1124,7 +1226,7 @@ extension ConversationComposeViewController: ConversationAudioHost {
 
     private func presentPhotoPicker() {
         var configuration = PHPickerConfiguration()
-        configuration.filter = .images
+        configuration.filter = .any(of: [.images, .videos])
         configuration.selectionLimit = PhotoDrawerGeometry.selectionLimit(iOS27: ConversationComposerView.isIOS27)
         configuration.selection = .ordered
         let picker = PHPickerViewController(configuration: configuration)
@@ -1138,6 +1240,8 @@ extension ConversationComposeViewController: UIDocumentPickerDelegate {
     /// else as a document chip (``ConversationMediaDelegate/composerAttachment(for:traits:)``).
     public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         let traits = traitCollection
+        // A movie goes as a video, as from Photos.
+        let urls = urls.filter { !ConversationMediaDelegate.queueVideo($0, in: composer) }
         Task { [weak self] in
             for url in urls {
                 guard let attachment = await ConversationMediaDelegate.composerAttachment(for: url, traits: traits) else { continue }
@@ -1150,9 +1254,19 @@ extension ConversationComposeViewController: UIDocumentPickerDelegate {
 extension ConversationComposeViewController: PHPickerViewControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     public func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
-        let providers = results.map(\.itemProvider)
-        // In the order picked, once every photo has loaded (they finish in any order).
-        Task { [weak self] in
+        // Videos take their cards at once and prepare there (``ConversationVideoImport``).
+        var providers: [NSItemProvider] = []
+        for provider in results.map(\.itemProvider) {
+            guard let video = ConversationVideoImport.PickedVideo(provider) else {
+                providers.append(provider)
+                continue
+            }
+            composer.queueVideo(thumbnail: nil, durationMs: 0) { progress in
+                try await ConversationVideoImport.prepare(picked: video, progress: progress)
+            }
+        }
+        // Photos in the order picked, once every photo has loaded (they finish in any order).
+        Task { [weak self, providers] in
             var picked: [ComposerAttachment] = []
             for provider in providers {
                 if let attachment = await Self.attachment(from: provider) { picked.append(attachment) }

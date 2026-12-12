@@ -1,0 +1,11 @@
+{
+  "app": "iphone",
+  "caption": "On iPhone, the emailed code that signs you in slides its sheet down over setup, in one motion.",
+  "launch_args": ["-cmuxMobile.setupComplete", "NO", "-cmux-mobile-demo", "onboarding"],
+  "env": {"CMUX_MOBILE_MOCK_AUTH": "1", "CMUX_MOBILE_CLEAR_AUTH": "1", "CMUX_MOBILE_MOCK_AUTH_DELAY": "0.6"},
+  "steps": [
+    {"title": "Welcome, the email sheet, the address sent and the code step", "wait": 8},
+    {"title": "The code is typed, signs in, and the sheet slides down over setup", "wait": 3.5, "clip": true}
+  ],
+  "crop": [0, 0.34, 1, 0.66]
+}

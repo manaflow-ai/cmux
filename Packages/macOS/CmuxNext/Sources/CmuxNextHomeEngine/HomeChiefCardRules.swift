@@ -50,6 +50,7 @@ nonisolated enum HomeChiefCardRules {
         var values: [Pick]
         var current: String?
         var currentTitle: String?
+        var standing: String?
     }
 
     struct PopupItem: Decodable {
@@ -60,24 +61,20 @@ nonisolated enum HomeChiefCardRules {
 
     struct Popup: Decodable {
         var items: [PopupItem]
+        /// The index with a "Default" item at 0 (the rules from before the standing values).
         var selected: Int
+        /// The index in `items` alone: the current value, else `standing`, else 0. Nil from a pinned
+        /// FFI older than it, whose pickers still head the list with "Default".
+        var selectedItem: Int?
     }
 
-    static func popupItems(_ values: [(value: String, title: String)], current: String?, currentTitle: String?) -> Popup {
-        let request = PopupRequest(values: values.map { Pick(value: $0.value, title: $0.title) }, current: current, currentTitle: currentTitle)
+    /// - Parameter standing: the row that stands for what runs while nothing is chosen
+    ///   (``HomeChiefEngineTitles/standingModel``).
+    static func popupItems(_ values: [(value: String, title: String)], current: String?, currentTitle: String?,
+                           standing: String? = nil) -> Popup {
+        let request = PopupRequest(values: values.map { Pick(value: $0.value, title: $0.title) }, current: current,
+                                   currentTitle: currentTitle, standing: standing)
         return (try? HomeRules.call("chief_settings.popupItems", request)) ?? Popup(items: [], selected: 0)
-    }
-
-    private struct MenuRequest: Encodable {
-        var entries: [HomeChiefModelMenu.WireEntry]
-        var current: String?
-        var strings = HomeChiefRuleStrings()
-    }
-
-    /// The Model popup's selected index ("Default" is 0; headers count).
-    static func modelMenuSelected(_ menu: HomeChiefModelMenu, current: String?) -> Int {
-        let request = MenuRequest(entries: menu.entries.map(HomeChiefModelMenu.WireEntry.init), current: current)
-        return (try? HomeRules.call("chief_settings.modelMenuSelected", request)) ?? 0
     }
 
     // MARK: Computer picker
@@ -227,14 +224,5 @@ nonisolated enum HomeChiefCardRules {
 
     static func profileControl(_ state: ControlState) -> ProfileControl {
         (try? HomeRules.call("chief_settings.profileControl", state)) ?? ProfileControl(barHidden: true, takesInput: false)
-    }
-}
-
-nonisolated extension HomeChiefModelMenu.WireEntry {
-    init(_ entry: HomeChiefModelMenu.Entry) {
-        switch entry {
-        case .header(let title): self.init(kind: "header", title: title, value: nil, detail: nil)
-        case .model(let item): self.init(kind: "model", title: item.title, value: item.value, detail: item.detail)
-        }
     }
 }

@@ -2,7 +2,7 @@
 // A run of background shells' ends folds into one line in the default look, where a background
 // turn's calls draw inline (backgroundRuns.ts, backgroundTurnLook.experiment.ts). Leo, 2026-11-12,
 // on a coordinator chat with about 40 subagents that drew dozens of "Background command completed"
-// rows in a row: "Holy crap, there are way too many [waits] here... this looks like a degenerate
+// rows in a row: "Wow, there are way too many [waits] here... this looks like a degenerate
 // [state], bro."
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";

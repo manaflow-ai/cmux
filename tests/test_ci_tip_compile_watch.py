@@ -18,6 +18,10 @@ spec = importlib.util.spec_from_file_location("tip_compile_watch", SCRIPT)
 watch = importlib.util.module_from_spec(spec)
 sys.modules["tip_compile_watch"] = watch
 spec.loader.exec_module(watch)
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+_git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
+git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 E0433 = """    Checking cmux-redact v0.1.0
 error[E0433]: cannot find module or crate `contract` in this scope
@@ -31,7 +35,6 @@ Caused by:
   process didn't exit successfully: `rustc` (signal: 9, SIGKILL: kill)
 """
 
-
 class Classify(unittest.TestCase):
     def test_exit_zero_is_green_whatever_it_printed(self):
         self.assertEqual(watch.classify(0, E0433), watch.GREEN)
@@ -41,6 +44,18 @@ class Classify(unittest.TestCase):
 
     def test_a_killed_compiler_is_no_verdict(self):
         self.assertEqual(watch.classify(101, KILLED), watch.NO_VERDICT)
+
+    def test_the_workflow_drops_a_target_the_seed_did_not_finish(self):
+        text = (ROOT / ".github/workflows/cmux-next-tip-compile.yml").read_text()
+        seed = text.index("- name: Seed the target from the base's clippy build")
+        drop = text.index("- name: Drop a target the seed restore did not finish")
+        compile_step = text.index("- name: Compile the tip, and on a red find the first red merge")
+        self.assertLess(seed, drop)
+        self.assertLess(drop, compile_step)
+        self.assertIn("id: seed", text[seed:drop])
+        block = text[drop:compile_step]
+        self.assertIn("steps.seed.outcome != 'success'", block)
+        self.assertIn('rm -rf -- "$CARGO_TARGET_DIR"', block)
 
     def test_first_errors_keep_the_message_and_its_place_once(self):
         self.assertEqual(watch.first_errors(E0433 + E0433), [
@@ -117,8 +132,8 @@ class WatchInARepository(unittest.TestCase):
         out = Path(self.dir.name) / "result.json"
         done = subprocess.run([sys.executable, str(SCRIPT), "watch", "--repo", str(self.repo), "--out", str(out),
                                "--logs", str(Path(self.dir.name) / "logs"), *extra], capture_output=True, text=True,
-                              env={"PATH": os.environ["PATH"], "HOME": self.dir.name,
-                                   "TIP_COMPILE_COMMAND": command or self.command})
+                              env=git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": self.dir.name,
+                                                               "TIP_COMPILE_COMMAND": command or self.command}))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         return json.loads(out.read_text())
 

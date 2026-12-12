@@ -38,16 +38,24 @@ env:
   CI_CACHE_R2_PUBLIC_URL: ${{ vars.CI_CACHE_R2_PUBLIC_URL || 'https://ci-cache.cmux.com' }}
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: ios-appstore-upload
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   decide:
     name: Check for new main revision
     if: github.ref == 'refs/heads/main'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     outputs:
       # The batch step, when it runs, has the last word on scheduled polls.
       upload: ${{ steps.batch.outputs.upload || steps.decide.outputs.upload }}
       retry_build_number: ${{ steps.decide.outputs.retry_build_number }}
       last_upload_sha: ${{ steps.decide.outputs.last_upload_sha }}
+    needs: ci-infra-overlay
     steps:
       - name: Skip an unchanged scheduled revision
         id: decide
@@ -171,6 +179,13 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.decide.outputs.upload == 'true' && github.event_name == 'schedule' && steps.decide.outputs.last_upload_sha != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Batch official uploads by commit count and age
         # See the INTERNAL lane: bound the history deepen the same way the upload
         # job already bounds this script.
@@ -279,8 +294,29 @@ jobs:
           go-version: '1.26.x'
           cache: false
 
+      # The pinned asc CLI for this runner user, never `brew install`: fleet Macs run CI as separate users, and a
+      # job's user may not own /opt/homebrew. The sha256-checked release binary, cached in the user's own Library.
       - name: Install asc CLI
-        run: brew list asc >/dev/null 2>&1 || brew install asc
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASC_VERSION: 7.16.1
+          ASC_SHA256_ARM64: 2092ec94b3cd36fd9ac08713f8495be6ba8a5654b5308997767bb917d8537574
+          ASC_SHA256_AMD64: 4d8b7a60e028e7dce6b3ac35eecfb6e9650d3f813567613218ef035435853fb6
+        run: |
+          set -euo pipefail
+          arch=arm64; want="$ASC_SHA256_ARM64"
+          [[ "$(uname -m)" == arm64 ]] || { arch=amd64; want="$ASC_SHA256_AMD64"; }
+          dir="$HOME/Library/Caches/cmux-ci/asc/$ASC_VERSION-$arch"; bin="$dir/asc"
+          if [[ ! -x "$bin" || "$(shasum -a 256 "$bin" | awk '{ print $1 }')" != "$want" ]]; then
+            mkdir -p "$dir"; tmp="$(mktemp "$dir/asc.XXXXXX")"
+            curl -fsSL --retry 3 --retry-delay 2 -H "Authorization: Bearer $GH_TOKEN" -o "$tmp" \
+              "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/$ASC_VERSION/asc_${ASC_VERSION}_macOS_$arch"
+            got="$(shasum -a 256 "$tmp" | awk '{ print $1 }')"
+            [[ "$got" == "$want" ]] || { rm -f "$tmp"; echo "::error::asc $ASC_VERSION $arch has sha256 $got, expected $want"; exit 1; }
+            chmod 755 "$tmp"; mv -f "$tmp" "$bin"
+          fi
+          echo "$dir" >> "$GITHUB_PATH"
+          "$bin" --version
 
       # The verified prebuilt is the happy path (same pattern as
       # reload-build.yml). Zig and the ghostty source are fetched only when it
@@ -309,6 +345,13 @@ jobs:
           fi
           echo "available=$available" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.ghosttykit_prebuilt.outputs.available != 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Fetch ghostty and install zig for GhosttyKit fallback
         if: ${{ steps.ghosttykit_prebuilt.outputs.available != 'true' }}
         run: |
@@ -647,7 +690,7 @@ jobs:
     # Run alongside tester assignment and even if later steps in the upload
     # job fail. Notes timeouts must not turn an accepted upload into a failure.
     if: ${{ !cancelled() && needs.upload.result == 'success' && needs.upload.outputs.notes_artifact_id != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: holds a signing secret; rule 7 of tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py needs an ephemeral literal
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds a signing secret; rule 7 of tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py needs an ephemeral literal
     timeout-minutes: 40
     continue-on-error: true
     permissions:
@@ -684,7 +727,7 @@ jobs:
       always() && needs.decide.result == 'success' &&
       (needs.upload.result == 'success' || needs.upload.result == 'skipped') &&
       (needs.upload.outputs.build_number != '' || needs.decide.outputs.retry_build_number != '')
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: holds a signing secret; rule 7 of tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py needs an ephemeral literal
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds a signing secret; rule 7 of tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py needs an ephemeral literal
     timeout-minutes: 40
     env:
       ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
@@ -710,7 +753,7 @@ jobs:
     name: Publish the iOS source archive
     needs: [upload, source-archive]
     if: ${{ !cancelled() && needs.upload.result == 'success' && vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE == '1' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
       contents: write

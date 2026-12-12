@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,7 +58,9 @@ def check(failures: list[str], cond: bool, what: str) -> None:
 
 def main() -> int:
     failures: list[str] = []
-    with tempfile.TemporaryDirectory() as tmp:
+    # The fixture checks run with the real allow list empty: a real entry (cmux#76665 added cloud.machine.place)
+    # must not change what the readers report on the fixtures.
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(guard.AHEAD_WITH_FALLBACK, clear=True):
         base = Path(tmp)
         client, platform = fixture(
             base,

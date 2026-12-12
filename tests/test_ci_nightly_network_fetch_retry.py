@@ -74,8 +74,11 @@ NO_RETRY_NEEDED = {
         "npm retries each registry fetch itself (fetch-retries), and the step is continue-on-error",
     ("scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh", '"$published" >/dev/null 2>&1 || true'):
         "best effort, bounded at 60 s: a miss only skips the shadow digest comparison",
-    ("scripts/ci/nightly-steps/newer-push-waiting.sh", "refs/heads/nightly-next"):
+    ("scripts/ci/nightly-steps/newer-push-waiting.sh", 'timeout.sh" 30 git -c protocol.version=2 ls-remote --heads --refs'):
         "one bounded read on purpose: an unknown answer keeps the job's tail, as before",
+    ("scripts/ci/nightly-steps/resolve-leave-build-slot.sh", "cmux-ci-fleet-compile-result/1"):
+        "one bounded read inside NEWER_CHECK_SECONDS on purpose (#71443): a failed read answers `down`, which leaves "
+        "the slot as before, the same answer main's tick takes from its own single read (request-nightly-next.sh)",
     ("scripts/ci/nightly-steps/resolve-tree-pending.sh", 'origin "$fallback_source" 2>/dev/null || true'):
         "best effort, bounded at 90 s: a miss keeps the fallback, as before (the bundle step checks it again)",
     ("scripts/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh", 'curl -sfL --max-time 100 -o "$prev_dmg"'):

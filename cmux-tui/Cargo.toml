@@ -33,6 +33,7 @@ members = [
     "crates/cmux-tailnet-front",
     "crates/cmux-tailnet-local",
     "crates/acpmux-build-id",
+    "crates/acpmux-sandbox",
     "crates/acpmux-standalone",
     "crates/acpmux-book",
     "crates/cmux-history",
@@ -42,7 +43,6 @@ members = [
     "crates/cmux-chat-index",
     "crates/cmux-apps",
     "crates/cmux-cloud-cli",
-    "crates/cmux-autocloud",
     "crates/cmux-cloud-environment",
     "crates/cmux-conversation",
     "crates/cmux-sync",
@@ -99,9 +99,8 @@ members = [
     "crates/cmux-error-journal",
     "crates/cmux-lifeline",
     "crates/cmux-cloud-machine",
-    "crates/cmux-auto-session",
-    "crates/cmux-cloud-tasks",
     "crates/cmux-cloud-config",
+    "crates/cmux-voice",
     "crates/cmux-auth-coordinator",
     "crates/cmux-cloud-handlers",
     "crates/cmux-window-rules",
@@ -132,7 +131,6 @@ members = [
     "crates/cmux-files-host",
     "crates/cmux-projection",
     "crates/cmux-deadline",
-    "crates/cmux-cloud-phone-acp",
     "crates/cmux-tailnet-join",
     "crates/cmux-bounded",
     "crates/cmux-tier-caps",
@@ -151,6 +149,7 @@ members = [
     "crates/cmux-composer-send",
     "crates/cmux-mobile-last-place",
     "crates/cmux-duress",
+    "crates/cmux-mock-codex",
     "crates/chatmux-relay",
     "crates/cmux-tui-machine-agent-protocol",
     "crates/cmux-tui-machine-protocol",
@@ -183,6 +182,7 @@ members = [
     "crates/cmux-customize-recipes",
     "crates/cmux-theme-tokens",
     "crates/cmux-transcript-view",
+    "crates/cmux-github-refs",
     "crates/cmux-theme-pack",
     "crates/cmux-image-linear",
     "crates/cmux-app-manifest",
@@ -226,6 +226,7 @@ members = [
     "crates/cmux-app-host",
     "crates/cmux-terminal-sizing",
     "crates/cmux-mobile-core",
+    "crates/cmux-mobile-workspaces-list",
     "crates/cmux-mobile-ffi",
     "crates/cmux-mobile-host-core",
     "crates/cmux-cloud-wire",
@@ -264,11 +265,11 @@ default-members = [
     "crates/acpmux-list-types",
     "crates/acpmux-team-space",
     "crates/acpmux-build-id",
+    "crates/acpmux-sandbox",
     "crates/acpmux-standalone",
     "crates/acpmux-book",
     "crates/cmux-apps",
     "crates/cmux-cloud-cli",
-    "crates/cmux-autocloud",
     "crates/cmux-conversation",
     "crates/cmux-sync",
     "crates/cmux-live-sync",
@@ -314,8 +315,6 @@ default-members = [
     "crates/cmux-error-journal",
     "crates/cmux-lifeline",
     "crates/cmux-cloud-machine",
-    "crates/cmux-auto-session",
-    "crates/cmux-cloud-tasks",
     "crates/cmux-cloud-config",
     "crates/cmux-auth-coordinator",
     "crates/cmux-cloud-handlers",
@@ -338,7 +337,6 @@ default-members = [
     "crates/cmux-tag-cache",
     "crates/cmux-install-check",
     "crates/cmux-deadline",
-    "crates/cmux-cloud-phone-acp",
     "crates/cmux-tailnet-join",
     "crates/cmux-bounded",
     "crates/cmux-tier-caps",
@@ -351,6 +349,7 @@ default-members = [
     "crates/cmux-hop-relay",
     "crates/cmux-fault",
     "crates/cmux-duress",
+    "crates/cmux-mock-codex",
     "crates/chatmux-relay",
     "crates/cmux-tui-machine-agent-protocol",
     "crates/cmux-tui-machine-protocol",
@@ -382,6 +381,7 @@ default-members = [
     "crates/cmux-customize-recipes",
     "crates/cmux-theme-tokens",
     "crates/cmux-transcript-view",
+    "crates/cmux-github-refs",
     "crates/cmux-theme-pack",
     "crates/cmux-image-linear",
     "crates/cmux-app-manifest",
@@ -423,6 +423,7 @@ default-members = [
     "crates/cmux-app-host",
     "crates/cmux-terminal-sizing",
     "crates/cmux-mobile-core",
+    "crates/cmux-mobile-workspaces-list",
     "crates/cmux-mobile-ffi",
     "crates/cmux-mobile-host-core",
     "crates/cmux-cloud-wire",
@@ -454,10 +455,10 @@ exclude = [
 
 [workspace.package]
 # The cmux-next version: the one source of truth for every version surface
-# (bundled CLIs, app CFBundleShortVersionString, nightly 1.0.0-nightly.<build>).
+# (bundled CLIs, app CFBundleShortVersionString, nightly 2.0.0-nightly.<build>).
 # Read by scripts/ci/nightly_version.py next-base; checked on every built app by
 # scripts/cmux-next/check-version-surfaces.sh.
-version = "1.0.0"
+version = "2.0.0"
 edition = "2024"
 rust-version = "1.91"
 license = "GPL-3.0-or-later"
@@ -513,7 +514,6 @@ cmux-web-route = { path = "crates/cmux-web-route" }
 cmux-projection = { path = "crates/cmux-projection" }
 cmux-bytes = { path = "crates/cmux-bytes" }
 cmux-deadline = { path = "crates/cmux-deadline" }
-cmux-cloud-phone-acp = { path = "crates/cmux-cloud-phone-acp" }
 cmux-interactivity = { path = "crates/cmux-interactivity" }
 cmux-tailnet-join = { path = "crates/cmux-tailnet-join" }
 cmux-bounded = { path = "crates/cmux-bounded" }
@@ -535,8 +535,6 @@ cmux-bookmarks-ops = { path = "crates/cmux-bookmarks-ops" }
 cmux-cloud-start-core = { path = "crates/cmux-cloud-start-core" }
 cmux-lifeline = { path = "crates/cmux-lifeline" }
 cmux-cloud-machine = { path = "crates/cmux-cloud-machine" }
-cmux-auto-session = { path = "crates/cmux-auto-session" }
-cmux-cloud-tasks = { path = "crates/cmux-cloud-tasks" }
 cmux-cloud-config = { path = "crates/cmux-cloud-config" }
 cmux-cloud-handlers = { path = "crates/cmux-cloud-handlers" }
 cmux-window-rules = { path = "crates/cmux-window-rules" }
@@ -636,6 +634,8 @@ cmux-terminal-iface = { path = "crates/cmux-terminal-iface" }
 cmux-app-host = { path = "crates/cmux-app-host", default-features = false }
 cmux-terminal-sizing = { path = "crates/cmux-terminal-sizing" }
 cmux-mobile-core = { path = "crates/cmux-mobile-core" }
+# The iPhone Workspaces list's store and plan (cmux-next-ios I40 P3).
+cmux-mobile-workspaces-list = { path = "crates/cmux-mobile-workspaces-list" }
 cmux-feed-push-core = { path = "crates/cmux-feed-push-core" }
 cmux-cloud-wire = { path = "crates/cmux-cloud-wire" }
 cmux-phone-page = { path = "crates/cmux-phone-page" }
@@ -762,6 +762,10 @@ quick-xml = { version = "0.41", default-features = false }
 # Ed25519 verification of the signed channel manifest (cmux-server-core).
 # ring is already in the graph through rustls; this adds no new code.
 ring = "0.17"
+# ML-DSA-87 (FIPS 204) for the hybrid signed envelope (cmux-signed-envelope src/hybrid.rs) and
+# ML-KEM. AWS-LC is FIPS 140-3 validated, ML-DSA and ML-KEM included; no aws-lc-sys bindgen,
+# the C build uses cc (no cmake or nasm on macOS or Linux).
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "alloc"] }
 # TCP keepalive on accepted daemon WebSocket sockets (cmux-tui-core).
 socket2 = { version = "0.6", features = ["all"] }
 snow = "0.10"
@@ -853,6 +857,17 @@ opt-level = 3
 [profile.release.package.cmux-api-compat]
 opt-level = 3
 
+# The agent service runs in its hot path: the v2 mirror gate
+# (`v2.pr08.mirror_local_row_thirty`, 10 ms) times acpmux-core's release build,
+# and the shipped daemon is the same code. Under the workspace's "z" (#47836)
+# its capped p95 went from 9.6 ms to 12.8 ms on the 30-core pool; these two
+# packages at 3 bring it back to 10.8 ms.
+[profile.release.package.acpmux-core]
+opt-level = 3
+
+[profile.release.package.acpmux-book]
+opt-level = 3
+
 [profile.release.package.acpmux]
 codegen-units = 1
 
@@ -905,6 +920,16 @@ lto = "off"
 # through locals in a debugger.
 debug = "line-tables-only"
 
+# Proc-macro and build-script dylibs keep their symbols in dev and test builds too (see
+# [profile.release.build-override]): a host config that turns debuginfo off, such as
+# `[profile.test] debug = 0` in ~/.cargo/config.toml, makes cargo strip debuginfo
+# implicitly, and macOS 27 then refuses the macro (`E0463 can't find crate`).
+[profile.dev.build-override]
+strip = false
+
+[profile.test.build-override]
+strip = false
+
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
@@ -922,3 +947,263 @@ opt-level = 0
 # Rex parity bench (tests/rex_parity_bench.rs) measure it optimized.
 [profile.dev.package.cmux-api-compat]
 opt-level = 3
+
+# >>> dev-host-opt0 (scripts/dev-host-opt0.py writes this block; do not edit by hand) >>>
+[profile.dev.package."askama_derive"]
+opt-level = 0
+
+[profile.dev.package."askama_parser"]
+opt-level = 0
+
+[profile.dev.package."asn1-rs-derive"]
+opt-level = 0
+
+[profile.dev.package."asn1-rs-impl"]
+opt-level = 0
+
+[profile.dev.package."async-trait"]
+opt-level = 0
+
+[profile.dev.package."autocfg"]
+opt-level = 0
+
+[profile.dev.package."axum-macros"]
+opt-level = 0
+
+[profile.dev.package."basic-toml"]
+opt-level = 0
+
+[profile.dev.package."bindgen"]
+opt-level = 0
+
+[profile.dev.package."cc"]
+opt-level = 0
+
+[profile.dev.package."cexpr"]
+opt-level = 0
+
+[profile.dev.package."cfg_aliases"]
+opt-level = 0
+
+[profile.dev.package."clang-sys"]
+opt-level = 0
+
+[profile.dev.package."clap_derive"]
+opt-level = 0
+
+[profile.dev.package."cmake"]
+opt-level = 0
+
+[profile.dev.package."convert_case"]
+opt-level = 0
+
+[profile.dev.package."darling"]
+opt-level = 0
+
+[profile.dev.package."darling_core"]
+opt-level = 0
+
+[profile.dev.package."darling_macro"]
+opt-level = 0
+
+[profile.dev.package."data-encoding-macro-internal"]
+opt-level = 0
+
+[profile.dev.package."derive_more-impl"]
+opt-level = 0
+
+[profile.dev.package."displaydoc"]
+opt-level = 0
+
+[profile.dev.package."document-features"]
+opt-level = 0
+
+[profile.dev.package."dunce"]
+opt-level = 0
+
+[profile.dev.package."enum-assoc"]
+opt-level = 0
+
+[profile.dev.package."find-msvc-tools"]
+opt-level = 0
+
+[profile.dev.package."fs_extra"]
+opt-level = 0
+
+[profile.dev.package."futures-macro"]
+opt-level = 0
+
+[profile.dev.package."ident_case"]
+opt-level = 0
+
+[profile.dev.package."indoc"]
+opt-level = 0
+
+[profile.dev.package."instability"]
+opt-level = 0
+
+[profile.dev.package."iroh-metrics-derive"]
+opt-level = 0
+
+[profile.dev.package."itertools@0.13.0"]
+opt-level = 0
+
+[profile.dev.package."jobserver"]
+opt-level = 0
+
+[profile.dev.package."libloading"]
+opt-level = 0
+
+[profile.dev.package."litrs"]
+opt-level = 0
+
+[profile.dev.package."multiversion_no_op"]
+opt-level = 0
+
+[profile.dev.package."n0-error-macros"]
+opt-level = 0
+
+[profile.dev.package."num-derive"]
+opt-level = 0
+
+[profile.dev.package."num_enum_derive"]
+opt-level = 0
+
+[profile.dev.package."openapiv3"]
+opt-level = 0
+
+[profile.dev.package."pin-project-internal"]
+opt-level = 0
+
+[profile.dev.package."pkg-config"]
+opt-level = 0
+
+[profile.dev.package."postcard-derive"]
+opt-level = 0
+
+[profile.dev.package."prettyplease"]
+opt-level = 0
+
+[profile.dev.package."proc-macro-crate"]
+opt-level = 0
+
+[profile.dev.package."progenitor"]
+opt-level = 0
+
+[profile.dev.package."progenitor-impl"]
+opt-level = 0
+
+[profile.dev.package."pulley-macros"]
+opt-level = 0
+
+[profile.dev.package."ref-cast-impl"]
+opt-level = 0
+
+[profile.dev.package."rustc_version"]
+opt-level = 0
+
+[profile.dev.package."rustversion"]
+opt-level = 0
+
+[profile.dev.package."schemars@0.8.22"]
+opt-level = 0
+
+[profile.dev.package."schemars_derive"]
+opt-level = 0
+
+[profile.dev.package."scroll_derive"]
+opt-level = 0
+
+[profile.dev.package."serde_derive"]
+opt-level = 0
+
+[profile.dev.package."serde_derive_internals"]
+opt-level = 0
+
+[profile.dev.package."serde_tokenstream"]
+opt-level = 0
+
+[profile.dev.package."shlex"]
+opt-level = 0
+
+[profile.dev.package."spez"]
+opt-level = 0
+
+[profile.dev.package."strum_macros"]
+opt-level = 0
+
+[profile.dev.package."syn@3.0.6"]
+opt-level = 0
+
+[profile.dev.package."synstructure"]
+opt-level = 0
+
+[profile.dev.package."thiserror-impl"]
+opt-level = 0
+
+[profile.dev.package."time-macros"]
+opt-level = 0
+
+[profile.dev.package."tokio-macros"]
+opt-level = 0
+
+[profile.dev.package."toml_datetime@1.1.1+spec-1.1.0"]
+opt-level = 0
+
+[profile.dev.package."toml_edit@0.25.13+spec-1.1.0"]
+opt-level = 0
+
+[profile.dev.package."toml_parser"]
+opt-level = 0
+
+[profile.dev.package."tracing-attributes"]
+opt-level = 0
+
+[profile.dev.package."typify"]
+opt-level = 0
+
+[profile.dev.package."typify-impl"]
+opt-level = 0
+
+[profile.dev.package."typify-macro"]
+opt-level = 0
+
+[profile.dev.package."unicode-xid"]
+opt-level = 0
+
+[profile.dev.package."uniffi_internal_macros"]
+opt-level = 0
+
+[profile.dev.package."uniffi_macros"]
+opt-level = 0
+
+[profile.dev.package."vcpkg"]
+opt-level = 0
+
+[profile.dev.package."version_check"]
+opt-level = 0
+
+[profile.dev.package."wasm-bindgen-macro"]
+opt-level = 0
+
+[profile.dev.package."wasm-bindgen-macro-support"]
+opt-level = 0
+
+[profile.dev.package."winnow@1.0.4"]
+opt-level = 0
+
+[profile.dev.package."yoke-derive"]
+opt-level = 0
+
+[profile.dev.package."zerocopy-derive"]
+opt-level = 0
+
+[profile.dev.package."zerofrom-derive"]
+opt-level = 0
+
+[profile.dev.package."zeroize_derive"]
+opt-level = 0
+
+[profile.dev.package."zerovec-derive"]
+opt-level = 0
+# <<< dev-host-opt0 <<<

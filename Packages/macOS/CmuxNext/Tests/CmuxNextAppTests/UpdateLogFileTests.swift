@@ -44,10 +44,8 @@ import Testing
         #expect(old == UpdateLogFile.rotateBytes)
     }
 
+    /// The file asks the shared rule (`TestProcess`; its signals: TestProcessTests).
     @Test func aTestProcessWritesNoLogFile() {
-        #expect(UpdateLogFile.isTestProcess(name: "swiftpm-testing-helper", environment: [:]))
-        #expect(UpdateLogFile.isTestProcess(name: "cmux", environment: ["XCTestConfigurationFilePath": "/x"]))
-        #expect(!UpdateLogFile.isTestProcess(name: "cmux", environment: [:]))
         #expect(UpdateLogFile.app(bundleIdentifier: "com.cmuxterm.app.nightly", work: BackgroundWork(label: "test.update-log-app")) == nil)
     }
 }

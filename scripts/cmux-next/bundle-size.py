@@ -21,7 +21,9 @@ annotation (one line of JSON) that cmuxterm-hq's NOW reads.
 nightly's 8,000 files; stable to diff). `diff` compares two of them, each a
 `files` JSON (plain or .gz) or an app directory, and prints the top N growers
 and shrinkers by bytes, per file and per component; a file that is added or
-removed counts with its whole size. It is a report: it always exits 0. The
+removed counts with its whole size. When both apps ship a symbol map for the
+app framework or terminal CLI, it also ranks code growth in that binary by
+Swift module and Rust crate. It is a report: it always exits 0. The
 nightly's size step runs it against the previous nightly's DMG and emits the
 top rows as a `Bundle size growers` annotation (--annotation, one line of JSON).
 
@@ -396,12 +398,13 @@ def file_facts(job: tuple[str, str]) -> dict:
 
 
 SYMBOL_MAP = "Contents/Resources/cmux-symbols.bin"
+TERMINAL_SYMBOL_MAP = "Contents/Resources/cmux-tui-symbols.bin"
 # Unmangled names that are not C: Ghostty's C API is Zig, the app's Rust crates export C-ABI
 # entry points, and Swift emits a few helpers without its mangling.
 ZIG_PREFIXES = ("ghostty_",)
 RUST_PREFIXES = ("cmux_", "uniffi_", "ffi_", "rust_")
 SWIFT_PREFIXES = ("objectdestroy", "__swift_", "swift_")
-RUST_LEGACY = re.compile(r"17h[0-9a-f]{16}E$")
+RUST_LEGACY = re.compile(r"17h[0-9a-f]{16}E(?:\.[A-Za-z0-9_]+)*$")
 
 
 def symbol_language(name: str) -> str:
@@ -433,8 +436,8 @@ def expand_names(block: bytes, count: int) -> list[bytes]:
     return names
 
 
-def code_by_language(data: bytes) -> dict[str, int] | None:
-    """__TEXT,__text bytes by language from a cmux-symbols.bin (its first slice), or None.
+def symbol_map_functions(data: bytes) -> list[tuple[str, int]] | None:
+    """(name, __TEXT,__text bytes) per function of a cmux-symbols.bin (its first slice), or None.
 
     The map names every function the linker kept a symbol for. A function with none (a static
     Zig or C function) counts toward the named one before it, so the Zig and C rows are close,
@@ -463,11 +466,64 @@ def code_by_language(data: bytes) -> dict[str, int] | None:
     names = expand_names(payload[at:], count) if data[:8] == b"CMXSYM2\0" else payload[at:].split(b"\0")
     if len(names) < count:
         return None
+    return [(names[i].decode("latin-1"), offsets[i + 1] - offsets[i]) for i in range(count - 1)]
+
+
+def code_by_language(data: bytes) -> dict[str, int] | None:
+    """__TEXT,__text bytes by language from a cmux-symbols.bin, or None (see symbol_map_functions)."""
+    functions = symbol_map_functions(data)
+    if functions is None:
+        return None
     out: dict[str, int] = {}
-    for i in range(count - 1):
-        language = symbol_language(names[i].decode("latin-1"))
-        out[language] = out.get(language, 0) + offsets[i + 1] - offsets[i]
+    for name, size in functions:
+        language = symbol_language(name)
+        out[language] = out.get(language, 0) + size
     return dict(sorted(out.items(), key=lambda kv: -kv[1]))
+
+
+SWIFT_MODULE = re.compile(r"_?\$[sS](\d+)")
+RUST_LEGACY_CRATE = re.compile(r"_ZN(\d+)")
+# Rust v0: the crate root is `C`, an optional `s<base62>_` disambiguator, then `<len>[_]<ident>`.
+RUST_V0_CRATE = re.compile(r"C(?:s[0-9A-Za-z]*_)?(\d+)")
+
+
+def code_module(name: str) -> str:
+    """The Swift module or Rust crate a symbol map name belongs to, else its language.
+
+    Swift code with no leading module, Rust paths starting with a qualified type, and Rust's
+    unmangled C ABI exports each have their own row."""
+    language = symbol_language(name)
+    if language == "Swift":
+        m = SWIFT_MODULE.match(name)
+        if m:
+            start, n = m.end(), int(m.group(1))
+            return f"Swift {name[start:start + n]}"
+        return "Swift (generic and standard library)"
+    if language == "Rust":
+        if not name.startswith(("_ZN", "_R")):
+            return "Rust (C ABI exports)"
+        m = RUST_LEGACY_CRATE.match(name) if name.startswith("_ZN") else RUST_V0_CRATE.search(name)
+        if m:
+            start, n = m.end(), int(m.group(1))
+            if name.startswith("_R") and name[start:start + 1] == "_":
+                start += 1
+            crate = name[start:start + n]
+            if len(crate) == n and crate.isidentifier():
+                return f"Rust {crate}"
+        return "Rust (qualified symbols)"
+    return language
+
+
+def code_by_module(data: bytes) -> dict[str, int] | None:
+    """__TEXT,__text bytes by Swift module and Rust crate (code_module) from a cmux-symbols.bin, or None."""
+    functions = symbol_map_functions(data)
+    if functions is None:
+        return None
+    out: dict[str, int] = {}
+    for name, size in functions:
+        key = code_module(name)
+        out[key] = out.get(key, 0) + size
+    return dict(sorted(out.items()))
 
 
 # cmux NEXT's code is this framework behind a stub executable (Packages/macOS/CmuxNext/Package.swift,
@@ -734,8 +790,14 @@ FILES_SCHEMA = 1
 def files_manifest(app: Path) -> dict:
     """Every file's size by relative path: small, sorted, stable to diff."""
     m = measure(app)
-    return {"schema": FILES_SCHEMA, "kind": "bundle-files", "app": app.name, "app_bytes": m["app_bytes"],
-            "files": dict(sorted(m["files"].items()))}
+    out = {"schema": FILES_SCHEMA, "kind": "bundle-files", "app": app.name, "app_bytes": m["app_bytes"],
+           "files": dict(sorted(m["files"].items()))}
+    for key, relative_path in (("code_modules", SYMBOL_MAP), ("terminal_code_modules", TERMINAL_SYMBOL_MAP)):
+        symbol_map = app / relative_path
+        modules = code_by_module(symbol_map.read_bytes()) if symbol_map.is_file() else None
+        if modules:
+            out[key] = modules
+    return out
 
 
 def load_manifest(path: Path) -> dict:
@@ -788,11 +850,23 @@ def diff_manifests(old: dict, new: dict, top: int = 20) -> dict:
              for c, v in sorted(comps.items()) if v[0] != v[1]]
 
     def grow(rs):
-        return sorted((r for r in rs if r["delta"] > 0), key=lambda r: (-r["delta"], r.get("path") or r["component"]))[:top]
+        return sorted((r for r in rs if r["delta"] > 0), key=lambda r: (-r["delta"], r.get("path") or r.get("component") or r["module"]))[:top]
 
     def shrink(rs):
-        return sorted((r for r in rs if r["delta"] < 0), key=lambda r: (r["delta"], r.get("path") or r["component"]))[:top]
+        return sorted((r for r in rs if r["delta"] < 0), key=lambda r: (r["delta"], r.get("path") or r.get("component") or r["module"]))[:top]
 
+    # Compare each binary only when both builds ship its symbol map.
+    mrows = []
+    has_code_modules = False
+    for key, prefix in (("code_modules", ""), ("terminal_code_modules", "Terminal CLI / ")):
+        old_modules, new_modules = old.get(key), new.get(key)
+        if not (isinstance(old_modules, dict) and old_modules and isinstance(new_modules, dict) and new_modules):
+            continue
+        has_code_modules = True
+        for module in set(old_modules) | set(new_modules):
+            old_size, new_size = old_modules.get(module, 0), new_modules.get(module, 0)
+            if old_size != new_size:
+                mrows.append({"module": prefix + module, "old": old_size, "new": new_size, "delta": new_size - old_size})
     old_total = sum(of.values())
     new_total = sum(nf.values())
     return {"old_app": old.get("app"), "new_app": new.get("app"), "old_bytes": old_total, "new_bytes": new_total,
@@ -800,7 +874,8 @@ def diff_manifests(old: dict, new: dict, top: int = 20) -> dict:
             "grew_bytes": sum(r["delta"] for r in rows if r["delta"] > 0),
             "shrank_bytes": -sum(r["delta"] for r in rows if r["delta"] < 0),
             "growers": grow(rows), "shrinkers": shrink(rows),
-            "component_growers": grow(crows), "component_shrinkers": shrink(crows)}
+            "component_growers": grow(crows), "component_shrinkers": shrink(crows),
+            "has_code_modules": has_code_modules, "module_growers": grow(mrows), "module_shrinkers": shrink(mrows)}
 
 
 def diff_lines(d: dict, top: int = 20) -> list[str]:
@@ -823,6 +898,8 @@ def diff_lines(d: dict, top: int = 20) -> list[str]:
     lines += table(f"Top {top} shrinkers, per file", d["shrinkers"], "path")
     lines += table("Growers, per component", d["component_growers"], "component")
     lines += table("Shrinkers, per component", d["component_shrinkers"], "component")
+    lines += table("Code growers, per Swift module and Rust crate", d.get("module_growers", []), "module")
+    lines += table("Code shrinkers, per Swift module and Rust crate", d.get("module_shrinkers", []), "module")
     if not d["growers"] and not d["shrinkers"]:
         lines.append("No file changed size.")
     return lines
@@ -838,7 +915,9 @@ def diff_annotation(d: dict, top: int = 20) -> str:
             "files_changed": d["files_changed"], "growers": pairs(d["growers"], "path"),
             "shrinkers": pairs(d["shrinkers"], "path"),
             "component_growers": pairs(d["component_growers"], "component")[:5],
-            "component_shrinkers": pairs(d["component_shrinkers"], "component")[:5]}
+            "component_shrinkers": pairs(d["component_shrinkers"], "component")[:5],
+            "module_growers": pairs(d.get("module_growers", []), "module")[:10],
+            "module_shrinkers": pairs(d.get("module_shrinkers", []), "module")[:5]}
     return json.dumps(keep, separators=(",", ":")).replace("%", "%25")
 
 

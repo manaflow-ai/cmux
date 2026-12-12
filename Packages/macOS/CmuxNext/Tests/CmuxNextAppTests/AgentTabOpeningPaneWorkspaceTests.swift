@@ -4,6 +4,7 @@ import CmuxNextAgentPane
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
 import Foundation
+import Observation
 import Testing
 
 /// A chat whose creation answered before any pane lists it (or one bound for a new dock column)
@@ -30,6 +31,35 @@ struct AgentTabOpeningPaneWorkspaceTests {
         tabs.reachable = { _ in true }
         tabs.create = { _, _, _, _, _, _ in try await Task.sleep(for: .seconds(3600)); throw CancellationError() }
         return services
+    }
+
+    @MainActor private final class OpenedSelection {
+        var revealTurn: String?
+    }
+
+    @Test func aPublishedRightSplitAlreadyHasItsSubagentSelection() throws {
+        let services = try Self.services()
+        let store = services.daemon.store
+        let tabs = services.agentTabs
+        let screen = try #require(store.workspaces.first?.screens.first)
+        let source = try #require(screen.panes.first)
+        let machine = services.daemon.machineID
+        let selection = OpenedSelection()
+        let session = "neon-parent"
+        let reveal = "subagent:call_neon"
+
+        withObservationTracking {
+            _ = store.tabListRevision
+        } onChange: {
+            MainActor.assumeIsolated {
+                let tab = screen.panes.lazy.flatMap(\.tabs).first { $0.agentSession?.session == session }
+                selection.revealTurn = tab.flatMap { tabs.pendingTurns[tabs.tabKey($0.id, machine: machine)] }
+            }
+        }
+        let pending = try tabs.open(in: source.handle, of: services.daemon, session: session, split: .right, revealTurn: reveal)
+        defer { pending.result?.cancel() }
+
+        #expect(selection.revealTurn == reveal)
     }
 
     @Test func aTabNoPaneListsYetBelongsToTheWorkspaceOfThePaneItOpenedIn() throws {

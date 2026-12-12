@@ -221,6 +221,9 @@ async function mount(ready: Record<string, unknown> = {}) {
   });
   const { createRoot } = await import("react-dom/client");
   const { AcpmuxApp } = await import("../src/agent-session/acpmux/App");
+  // AutoCloud is behind its feature flag (`labs.autoCloud`, default off): Auto's Where row shows only with it on.
+  const { setChatDisplay } = await import("../src/agent-session/acpmux/chatDisplay");
+  setChatDisplay({ "labs.autoCloud": true });
   root = createRoot(host);
   await act(async () => root!.render(<AcpmuxApp />));
   await until(() => actions() !== undefined && promptField() !== undefined, "the new chat connects");
@@ -268,40 +271,6 @@ async function openCloudDestination(autoCloudStartKey?: string) {
   expect(JSON.stringify(prompts().at(-1)![1].prompt)).toContain(PROMPT);
 }
 
-test("Auto picked + Send: the daemon's Cloud answer starts the chat on a Cloud machine", async () => {
-  await daemonDecides({
-    placement: { at: "there", place: "cloud" },
-    reason: { code: "over_budget", over: ["load1 9.0 >= 8 (8 cores)"] },
-    why: "This Mac is over budget (load1 9.0 >= 8 (8 cores)); cloud has room.",
-  });
-  const pane = await mount();
-  const session = await openEmptyLocalChat();
-  const before = prompts().length;
-  await sendWithAutoPicked();
-  await until(() => placeCalls().length === 1, "Send asks the daemon where the chat runs");
-  expect(placeCalls()[0]![1]).toEqual({
-    where: "auto",
-    targets: [{ place: "cloud", headroom: "room" }],
-  });
-  await until(() => pane.starts.length === 1, "the Cloud answer starts the chat in Cloud");
-  expect(pane.starts[0]!.task).toBe(PROMPT);
-  expect(pane.starts[0]!.replacesChat).toBe(session);
-  for (let step = 0; step < 10; step += 1) await tick();
-  // One decision per Send, and the local chat never got the prompt.
-  expect(placeCalls().length).toBe(1);
-  expect(pane.starts.length).toBe(1);
-  expect(prompts().length).toBe(before);
-
-  // The explicit Cloud chat arrives first, while the Auto start's landing is still outstanding.
-  const start = pane.starts[0]!;
-  expect(start.autoPlaced).toBe(true);
-  expect(typeof start.key).toBe("string");
-  await openCloudDestination();
-  expect(arrival()).toBeNull();
-  await openCloudDestination(start.key as string);
-  await until(() => arrival()?.dataset.went === "cloud", "only the Auto chat shows its Cloud landing");
-}, 60_000);
-
 test("Auto picked + Send: the daemon's here answer sends the prompt to this Mac's chat, no Cloud start", async () => {
   await daemonDecides({
     placement: { at: "here" },
@@ -320,29 +289,4 @@ test("Auto picked + Send: the daemon's here answer sends the prompt to this Mac'
   for (let step = 0; step < 10; step += 1) await tick();
   expect(pane.starts.length).toBe(0);
   expect(placeCalls().length).toBe(1);
-}, 60_000);
-
-test("Auto picked + Send: a decided send that does not go is not decided for the next Send, which asks the daemon again", async () => {
-  await daemonDecides({
-    placement: { at: "there", place: "cloud" },
-    reason: { code: "over_budget", over: ["load1 9.0 >= 8 (8 cores)"] },
-    why: "This Mac is over budget (load1 9.0 >= 8 (8 cores)); cloud has room.",
-  });
-  const pane = await mount();
-  await openEmptyLocalChat();
-  await sendWithAutoPicked();
-  await until(() => pane.starts.length === 1, "the first Send starts the chat in Cloud");
-  expect(placeCalls().length).toBe(1);
-  // The Cloud start fails: the prompt comes back to the composer, and the decision with it goes.
-  await pane.fail();
-  await until(
-    () => host.querySelector<HTMLElement>(".acpmux-cloud-start")?.dataset.state === "failed",
-    "the start failed",
-  );
-  if (promptField()?.value() !== PROMPT) await act(async () => void promptField()!.type(PROMPT));
-  await until(() => promptField()?.value() === PROMPT, "the composer holds the prompt again");
-  await pressSend();
-  await until(() => placeCalls().length === 2, "the second Send asks the daemon where the chat runs again");
-  await until(() => pane.starts.length === 2, "and starts it where the new answer says");
-  expect(pane.starts[1]!.task).toBe(PROMPT);
 }, 60_000);

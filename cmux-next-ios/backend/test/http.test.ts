@@ -4,7 +4,7 @@ import { call, DEV_PROJECT, PROD_PROJECT, register, token } from "./helpers.ts"
 describe("HTTP API", () => {
   it("health is public", async () => {
     const r = await call("GET", "/v1/health", undefined)
-    expect(r).toMatchObject({ status: 200, json: { ok: true, version: "0.20.0", capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1"], stackProjects: [DEV_PROJECT, PROD_PROJECT] } })
+    expect(r).toMatchObject({ status: 200, json: { ok: true, version: "0.21.0", capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1", "mac-standby-v1", "telemetry-v1", "mac-liveness-v1", "timeline-v1"], telemetry: { enabled: true, sample_every: 1 }, stackProjects: [DEV_PROJECT, PROD_PROJECT] } })
     expect(r.json).toHaveProperty("colo")
   })
 

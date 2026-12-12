@@ -202,6 +202,20 @@ import Testing
     }
     #endif
 
+    /// The sample timer is never coalesced: an inactive (App Nap'd) app's timers get seconds of
+    /// leeway, which ran the 30 ms sample timer past whole stalls, and those stalls reached Sentry
+    /// with no stack (CMUXTERM-MACOS-44XQ, 44XS, 44XZ, 468V). It still fires once, on time.
+    @Test func theSampleTimerIsCriticalAndFiresOnce() {
+        #expect(MainThreadWatchdogAlarm.timerFlags & UInt32(truncatingIfNeeded: NOTE_CRITICAL) != 0)
+        #expect(MainThreadWatchdogAlarm.timerFlags & UInt32(truncatingIfNeeded: NOTE_NSECONDS) != 0)
+        let alarm = MainThreadWatchdogAlarm()
+        #expect(alarm.isAvailable)
+        alarm.arm(afterNanos: 10_000_000)
+        let start = ContinuousClock.now
+        alarm.wait(nanos: 5_000_000_000)
+        #expect(ContinuousClock.now - start < .seconds(4), "the armed timer did not end the wait")
+    }
+
     /// `debug.hangs` `main_wakes`: one count per sleep-to-awake transition of the main run loop,
     /// none for activities inside an awake turn (the idle bench's main-thread wakeups per second).
     @Test func countsEachMainRunLoopWakeOnce() {

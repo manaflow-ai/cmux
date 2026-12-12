@@ -1,0 +1,25 @@
+{
+  "id": "photos-picker-slides-up",
+  "title": "The photo library slides up as a sheet on its first open as on every later one, from the agent chat's + menu, the terminal composer (its demo page's photos phases, as the attach menu's Photo Library does) and the Chief composer's + (its photo drawer), with the keyboard down and up, light and dark, on the 6.9\" iPhone and the 16e; and a composer on screen opens no photo library before the first Photos tap",
+  "source": [
+    "regression:74468",
+    "aziz:2026-12-06"
+  ],
+  "kit": [
+    "CmuxMobileAgentChatTests/LazyPhotosPickerTests"
+  ],
+  "ui": [
+    "PhotosPickerSlideUITests",
+    "PhotosPickerFirstTapUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/LazyPhotosPicker.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/SheetSlideTrace.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Demo/TerminalDemo.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationPhotoSheet.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Apps.swift",
+    "cmux-next-ios/UITests/PhotosPickerSlideUITests.swift"
+  ]
+}

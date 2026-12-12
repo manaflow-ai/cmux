@@ -14,6 +14,7 @@ import io
 import os
 import struct
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -23,8 +24,23 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import gh_expressions  # noqa: E402
+
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import gh_expressions  # noqa: E402
 import proof_record  # noqa: E402
 import ui_proof_verdict as u  # noqa: E402
 
@@ -248,7 +264,7 @@ class RecordTest(unittest.TestCase):
             (out / "after" / "light.png").write_bytes(png(2, 2))
             rec = u.build_record(out, repo="o/r", pr=7, head=HEAD, suite="mac-flows")
             self.assertEqual(rec["runs"][0]["result"], "pass")
-            self.assertNotIn("note", rec["runs"][0])
+            self.assertTrue(rec["runs"][0]["note"].startswith("unverified"))  # no text.json: not read, not failed
 
 
     def test_a_look_that_built_the_swift_app_records_mac_flows_the_app_gate_reads(self) -> None:
@@ -257,6 +273,79 @@ class RecordTest(unittest.TestCase):
         self.assertIn(u.suite_of(plan), u.suites_for("app"))
         self.assertEqual(u.suite_of({"layers": ["web", "rust"], "build": {"Swift": ["x.swift"]}}), "gui-flows")
         self.assertEqual(u.suite_of({"layers": ["web"]}), "web-flows")
+
+
+class LoadFailureTest(unittest.TestCase):
+    """A look whose after shot is the app's error screen is a fail that says why (cmux#72893: a Vite overlay,
+    `Failed to resolve import`, was recorded as `pass, 2 changed`)."""
+    OVERLAY = ["[plugin:vite:import-analysis] Failed to resolve import "
+               '"../../../../web/services/upstreamError" from "src/agent-session/acpmux/failureCopy.ts"',
+               "Click outside, press Esc key, or fix the code to dismiss."]
+
+    def look(self, out: Path, texts) -> None:
+        for sub in ("before", "after"):
+            (out / sub).mkdir()
+            for mode in ("light", "dark"):
+                (out / sub / f"{mode}.png").write_bytes(png(8, 8, lambda x, y: (255, 0, 0) if sub == "after" else (9, 9, 9)))
+        (out / "receipt.json").write_text(json.dumps({"plan": {"layers": ["web"]}, "errors": [], "phases": {"total": 5}}))
+        if texts is not None:
+            (out / "text.json").write_text(json.dumps(texts))
+
+    def test_an_overlay_read_off_the_after_shot_fails_the_record_and_names_it(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            self.look(out, {"after/light.png": {"text": self.OVERLAY, "privacy": []},
+                            "after/dark.png": {"text": self.OVERLAY, "privacy": []}})
+            rec = u.build_record(out, repo="o/r", pr=7, head=HEAD)
+            self.assertEqual((rec["verdict"], rec["runs"][0]["result"]), ("fail", "fail"))
+            self.assertIn("after/light.png shows a load failure (vite import error)", rec["runs"][0]["note"])
+            self.assertIn("Failed to resolve import", rec["runs"][0]["note"])
+            self.assertEqual(proof_record.problems(rec), [])
+            text = u.summary(rec)
+            self.assertRegex(text.splitlines()[0], r"fail: after/(light|dark)\.png shows a load failure")
+            self.assertNotIn("changed", text.splitlines()[0])
+            self.assertNotIn("diffed against NIGHTLY", text)
+
+    def test_a_step_shot_dom_text_and_console_are_read_too(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            self.look(out, {"after/light.png": {"text": ["Home"], "privacy": []},
+                            "after/dark.png": {"text": ["Home"], "privacy": []}})
+            (out / "steps").mkdir()
+            (out / "steps" / "settings.png").write_bytes(png(8, 8))
+            (out / "steps" / "settings.dom.json").write_text(json.dumps({"text": "x\nFailed to fetch dynamically imported module"}))
+            rec = u.build_record(out, repo="o/r", pr=7, head=HEAD)
+            self.assertEqual(rec["verdict"], "fail")
+            self.assertIn("steps/settings.png shows a load failure (module load failure)", rec["runs"][0]["note"])
+            (out / "steps" / "settings.dom.json").unlink()
+            (out / "steps" / "settings.png").unlink()
+            (out / "page").mkdir()
+            (out / "page" / "console.jsonl").write_text(json.dumps({"args": ["Failed to resolve import ./x"]}) + "\n")
+            rec = u.build_record(out, repo="o/r", pr=7, head=HEAD)
+            self.assertEqual(rec["verdict"], "fail")
+            self.assertIn("the page console logged a load failure", rec["runs"][0]["note"])
+
+    def test_clean_text_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            self.look(out, {"after/light.png": {"text": ["Settings", "Error reporting", "Something went wrong is fine"],
+                                                "privacy": []},
+                            "after/dark.png": {"text": ["Settings"], "privacy": []}})
+            rec = u.build_record(out, repo="o/r", pr=7, head=HEAD)
+            self.assertEqual(rec["verdict"], "pass")
+            self.assertNotIn("note", rec["runs"][0])
+            self.assertTrue(u.summary(rec).splitlines()[0].endswith(": pass"))
+
+    def test_an_unread_shot_is_unverified_not_a_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            self.look(out, None)
+            rec = u.build_record(out, repo="o/r", pr=7, head=HEAD)
+            self.assertEqual(rec["verdict"], "pass")
+            self.assertIn("unverified", rec["runs"][0]["note"])
+            self.assertIn("unverified", u.summary(rec))
+            (out / "text.json").write_text(json.dumps({"after/light.png": {"text": None, "why": "no reader"}}))
+            self.assertEqual(u.build_record(out, repo="o/r", pr=7, head=HEAD)["verdict"], "pass")
 
 
 class SwiftDrawsTest(unittest.TestCase):
@@ -551,16 +640,18 @@ class ReadFailureTest(unittest.TestCase):
                         "Authorization": "Bearer secret"}, io.BytesIO(b"secret response body"))
                     stdout, stderr = io.StringIO(), io.StringIO()
                     with mock.patch.dict(os.environ, {"REPO": "manaflow-ai/cmux", "PR": "7", "SHA": HEAD,
-                                                      "GH_TOKEN": "secret"}), \
+                                                      "GH_TOKEN": "secret", "GATE_READ_BUDGET_S": "0"}), \
                             mock.patch.object(module, target, side_effect=error), \
                             contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-                        # proof_record's gate exits UNREAD so its job fails red (#62363); ui_proof_verdict's exits 0 (status posts).
+                        # An unread proof is unknown (scripts/ci/gate_read.py): pending, never a pass, never a red.
+                        # proof_record's gate exits UNREAD (its caller posts the pending); ui_proof_verdict's 0.
                         want = proof_record.UNREAD if module is proof_record else 0
                         self.assertEqual(module.main(argv), want)
-                    self.assertTrue(stdout.getvalue().startswith("error\t"))
+                    self.assertTrue(stdout.getvalue().startswith("pending\tunknown: "))
                     self.assertIn(f"HTTPError {code}", stdout.getvalue())
-                    self.assertIn("see job log", stdout.getvalue())
-                    details = json.loads(stderr.getvalue())
+                    self.assertIn("re-run this job", stdout.getvalue())
+                    self.assertIn("::warning title=", stderr.getvalue())
+                    details = json.loads(stderr.getvalue().splitlines()[0])
                     self.assertEqual(details["status"], code)
                     self.assertEqual(details["endpoint"], "/repos/manaflow-ai/cmux/issues/7/comments")
                     self.assertEqual(details["request_id"], "ABCD:1234")
@@ -623,6 +714,245 @@ class RouterTest(unittest.TestCase):
         self.assertIn("ui_proof_verdict.py gate", job["steps"][-1]["run"])
 
 
+class InfraLookTest(unittest.TestCase):
+    """A look that could not run for the fleet's own reasons (the display Mac's Screen Recording refused, the
+    controller's 503 or timeout) is no verdict on the change: its record says the look did not run and cmux/ui-proof
+    stays pending, never failure. cmux#78138 (2026-12-10): "LookError: screencapture -l5703: could not create image
+    from window" on a display Mac without Screen Recording posted a fail record and turned the gate red."""
+
+    SHOT = "LookError: screencapture -l5703: could not create image from window"
+    DOWN = "cmux-ci: controller unavailable, no verdict (infra): 15 tries over 577 s, last: TimeoutError: timed out"
+
+    def look(self, errors: list[str]) -> dict:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            (out / "after").mkdir()
+            (out / "receipt.json").write_text(json.dumps({"plan": {"layers": ["web"]}, "errors": errors}))
+            return u.build_record(out, repo="o/r", pr=7, head=HEAD)
+
+    def gate(self, rec: dict, pr: int = 78138) -> tuple[str, str]:
+        comment = {"author_association": "MEMBER", "body": proof_record.render(rec, u.summary(rec)),
+                   "created_at": "2026-12-10T03:00:00Z"}
+        found = proof_record.find([comment], rec["suite"], HEAD)
+        return u.verdict("web", "", {rec["suite"]: found}, [], pr)
+
+    def test_infra_reasons_are_the_fleets_not_the_changes(self) -> None:
+        for why in (self.SHOT, "screencapture -D1: could not create image from display",
+                    "video: the window recording did not start: no Screen Recording grant",
+                    # media/record-window.swift writes its CaptureError to stderr as Swift prints the enum.
+                    'video: the window recording did not start: message("no Screen Recording grant")',
+                    'flow: flow share step 1 (shot): {"error": "screencapture -l9: could not create image from window"}',
+                    "window screenshot exit 1: The window server gave no image of the window",
+                    "computer-use: screen_capture denied",
+                    # The controller's look_result when its 503s outlast the submit window (hot_verify_look.go keep).
+                    "step none unsubmitted: the step could not be queued within 30m0s: HTTP 503 Service Unavailable",
+                    # NIGHTLY's own copy refused too (hot-verify.py's before entry of a prebuilt-app look).
+                    "before (NIGHTLY's copy, not the change): screencapture -l12: could not create image from window",
+                    self.DOWN, "cmux-ci: the controller is restarting; trying again with back-off for up to 600 s"):
+            with self.subTest(why=why):
+                self.assertTrue(u.infra_reason(why))
+        # A product step's own words that mention a controller, a timeout or Screen Recording are the change's.
+        for why in ("boom", "step settings: text 'Agents' not found", "TypeError: x is undefined",
+                    "missing after/light.png (after/ has: none)", LookFailedTest.CANCELLED, "",
+                    "step settings: SettingsWindowController never showed: waitFor timed out",
+                    "AbortController aborted: TimeoutError", "ViewController redrew after 5030 ms",
+                    "controller state 'restarting'", "step share: text 'Screen Recording off' not found",
+                    "step share: text 'Screen Recording denied' not found",
+                    "step grant: text 'Screen Recording is not granted' not found",
+                    # The fleet's exact words inside a product step's own answer are still the product's.
+                    "step open: text 'controller returned HTTP 503' not found",
+                    'flow: flow share step 2 (open): {"error": "text \'controller returned HTTP 503\' not found"}',
+                    "text 'no Screen Recording grant' not found",
+                    "step toast: expected 'could not create image from window' in the toast",
+                    # The app's own RPC error, passed through by hot-verify's rpc(): no fleet producer writes it.
+                    'flow: flow share step 2 (open): {"error": "controller returned HTTP 503"}',
+                    "controller answered HTTP 503",
+                    # The app's own RPC answer may say it too: only cmux-ci's line is the fleet's.
+                    'flow: flow share step 2 (open): {"error": "the controller is restarting"}',
+                    "the controller is restarting",
+                    # Inside an app RPC answer even cmux-ci's and the controller's exact lines are the app's: no
+                    # controller outage reaches a step's answer, only a shot's LookError does.
+                    'flow: flow share step 2 (open): {"error": "cmux-ci: controller unavailable, no verdict (infra)"}',
+                    '{"error": "cmux-ci: the controller is restarting; trying again"}',
+                    '{"error": "the step could not be queued within 30m0s: HTTP 503"}',
+                    "step 9f2 failed (exit 1): step share: text 'Agents' not found"):
+            with self.subTest(why=why):
+                self.assertEqual(u.infra_reason(why), "")
+
+    def test_an_infra_look_records_a_run_that_did_not_run(self) -> None:
+        for why in (self.SHOT, self.DOWN):
+            with self.subTest(why=why):
+                rec = self.look([why])
+                self.assertEqual(proof_record.problems(rec), [])
+                look = rec["runs"][0]
+                self.assertEqual(look["result"], "error")
+                self.assertTrue(look["reason"].startswith("infra: "))
+                self.assertIn(why[:40], look["note"])
+                text = u.summary(rec)
+                self.assertNotIn(": fail", text)
+                self.assertIn("did not run", text)
+
+    def test_an_infra_look_never_turns_the_gate_red(self) -> None:
+        for why in (self.SHOT, self.DOWN):
+            with self.subTest(why=why):
+                state, desc = self.gate(self.look([why]))
+                self.assertEqual(state, "pending")
+                # A LOOK_WAIT pending: the stale sweep still bounds it when no look comes.
+                self.assertTrue(desc.startswith(u.LOOK_WAIT))
+                self.assertIn("infra", desc)
+                self.assertIn(u.LOOK_CMD.format(pr=78138), desc)
+                self.assertLessEqual(len(desc), 140)
+
+    def receipt(self, receipt: dict) -> dict:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            (out / "after").mkdir()
+            (out / "receipt.json").write_text(json.dumps({"plan": {"layers": ["web"]}, **receipt}))
+            return u.build_record(out, repo="o/r", pr=7, head=HEAD)
+
+    def test_a_capture_refused_before_or_inside_a_flow_is_infra(self) -> None:
+        # hot-verify adds "its steps never ran" when the capture failed before the flow, and a shot step that
+        # screencapture refused records ok false with the error in its answer: both are the fleet's.
+        answer = json.dumps({"error": self.SHOT})
+        for receipt in ({"errors": [self.SHOT, "flow: flow share: its steps never ran on the copy with the change in"]},
+                        {"errors": [f"flow: flow share step 1 (shot): {answer}", "flow: flow share: 1 of 3 steps ran"],
+                         "steps": [{"kind": "rpc", "name": "open", "ok": True},
+                                   {"kind": "shot", "name": "shot", "ok": False, "answer": answer}]}):
+            with self.subTest(receipt=receipt):
+                rec = self.receipt(receipt)
+                self.assertEqual(proof_record.problems(rec), [])
+                self.assertTrue(u.record_infra([rec]))
+                self.assertEqual(self.gate(rec)[0], "pending")
+        # A product step's failure beside the refused shot is still the change's. The look's only error is the
+        # refused shot, so the look itself is infra and the step's own class alone decides the gate.
+        # Only a shot step's answer is hot-verify's own LookError: an rpc step's answer is the app's, whatever it says.
+        for product in ("text 'Agents' not found", json.dumps({"error": "cmux-ci: controller unavailable"}), answer):
+            with self.subTest(product=product):
+                rec = self.receipt({"errors": [f"flow: flow share step 1 (shot): {answer}"],
+                                    "steps": [{"kind": "shot", "name": "shot", "ok": False, "answer": answer},
+                                              {"kind": "rpc", "name": "open", "ok": False, "answer": product}]})
+                self.assertEqual(rec["runs"][0]["result"], "error")
+                self.assertEqual([r["result"] for r in rec["runs"][1:]], ["error", "fail"])
+                self.assertEqual(self.gate(rec)[0], "failure")
+        self.assertEqual(self.gate(self.receipt({"errors": ["flow: flow share: its steps never ran on the copy"]}))[0],
+                         "failure")
+
+    def test_an_infra_record_is_no_answer_to_the_sweep(self) -> None:
+        # A newer infra record must not make the sweep rerun the gate: that reposts the pending and restarts the
+        # 6 h clock on every look the fleet cannot run.
+        def comment(rec, at):
+            return {"author_association": "MEMBER", "body": proof_record.render(rec, u.summary(rec)),
+                    "created_at": at, "html_url": f"https://x/{at}"}
+        infra = self.look([self.SHOT])
+        for comments, want in (([comment(infra, "2026-12-10T09:00:00Z")], ""),
+                               ([comment(record(suite="gui-flows"), "2026-12-10T08:00:00Z"),
+                                 comment(infra, "2026-12-10T09:00:00Z")], "2026-12-10T08:00:00Z"),
+                               ([comment(record(suite="web-flows", verdict="fail"), "2026-12-10T07:00:00Z"),
+                                 comment(infra, "2026-12-10T09:00:00Z")], "2026-12-10T07:00:00Z")):
+            with self.subTest(want=want), mock.patch.object(u.proof_record, "pr_comments", return_value=comments), \
+                    mock.patch.object(u.proof_record, "writer_check", return_value=lambda login: True):
+                self.assertEqual(u.record_at("o/r", 7, HEAD, "t", []), want)
+
+    def test_capture_refused_on_both_copies_is_infra(self) -> None:
+        # A prebuilt-app look shoots NIGHTLY's copy first; a Mac without Screen Recording refuses both.
+        rec = self.look([f"before (NIGHTLY's copy, not the change): {self.SHOT}", self.SHOT])
+        self.assertEqual(rec["runs"][0]["result"], "error")
+        self.assertEqual(self.gate(rec)[0], "pending")
+
+    def test_a_newer_infra_record_never_hides_an_earlier_answer(self) -> None:
+        # A look that did not run answers nothing: the suite's earlier product failure (or pass) at this head stands.
+        def comment(rec, at):
+            return {"author_association": "MEMBER", "body": proof_record.render(rec, u.summary(rec)),
+                    "created_at": at, "html_url": f"https://x/{at}"}
+        infra = self.look([self.SHOT])
+        for earlier, want in ((record(suite="web-flows", verdict="fail"), "failure"),
+                              (record(suite="web-flows"), "success")):
+            comments = [comment(earlier, "2026-12-10T07:00:00Z"), comment(infra, "2026-12-10T09:00:00Z")]
+            got = u.answer_record(comments, "web-flows", HEAD, [], lambda login: True)
+            self.assertEqual(u.verdict("web", "", {"web-flows": got}, [], 7)[0], want)
+        alone = u.answer_record([comment(infra, "2026-12-10T09:00:00Z")], "web-flows", HEAD, [], lambda login: True)
+        self.assertEqual(u.verdict("web", "", {"web-flows": alone}, [], 7)[0], "pending")
+
+    def test_look_failed_for_infra_keeps_a_posted_failure(self) -> None:
+        swept = {"context": u.STATUS_CONTEXT, "state": "failure",
+                 "description": u.look_failed("no look result within 6 h of the pending post", 7)[1]}
+        # A product failure a record posted stands too; and an unread status posts nothing (the gate's own stands).
+        product = {"context": u.STATUS_CONTEXT, "state": "failure", "description": "Visual change: web-flows failed"}
+        unread = OSError("HTTP 502")
+        for status, posted in ((swept, 0), (product, 0), (unread, 0), (None, 1),
+                               ({"state": "pending", "description": u.NO_LOOK}, 1)):
+            read = {"side_effect": status} if isinstance(status, Exception) else {"return_value": status}
+            with self.subTest(status=status), mock.patch.object(u, "current_status", **read), \
+                    mock.patch.object(u, "pr_body", return_value=""), \
+                    mock.patch.object(u, "post_status", return_value=True) as post, \
+                    mock.patch.dict(os.environ, {"TOKENS": "t", "REPO": "r", "SHA": HEAD}), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(u.main(["look-failed", "--pr", "7", "--reason", self.DOWN]), 0)
+            self.assertEqual(post.call_count, posted)
+
+    def test_a_product_error_beside_an_infra_one_still_fails(self) -> None:
+        rec = self.look([self.SHOT, "boom"])
+        self.assertEqual(rec["runs"][0]["result"], "fail")
+        self.assertEqual(self.gate(rec)[0], "failure")
+        self.assertEqual(self.gate(self.look(["boom"]))[0], "failure")
+
+    def test_an_infra_record_beside_a_failed_suite_still_fails(self) -> None:
+        bad = record(suite="gui-flows", verdict="fail")
+        infra = self.look([self.SHOT])
+        self.assertEqual(u.verdict("web", "", {"web-flows": infra, "gui-flows": bad}, [], 7)[0], "failure")
+
+    def test_the_record_command_exits_zero_for_a_look_that_did_not_run(self) -> None:
+        for errors, rc in (([self.SHOT], 0), ([self.DOWN], 0), (["boom"], 1)):
+            with self.subTest(errors=errors), tempfile.TemporaryDirectory() as d:
+                (Path(d) / "after").mkdir()
+                (Path(d) / "receipt.json").write_text(json.dumps({"plan": {"layers": ["web"]}, "errors": errors}))
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(u.main(["record", "--out", d, "--pr", "7", "--repo", "o/r", "--head", HEAD]), rc)
+                self.assertEqual("did not run" in err.getvalue(), rc == 0)
+
+    def test_a_gate_rerun_keeps_the_sweeps_failure_over_an_infra_record(self) -> None:
+        # The stale sweep's failure at this head stands: a body edit's rerun must not restart its 6 h clock.
+        rec = self.look([self.SHOT])
+        swept = {"context": u.STATUS_CONTEXT, "state": "failure",
+                 "description": u.look_failed("no look result within 6 h of the pending post", 7)[1]}
+        for status, want in ((swept, "failure"), (None, "pending")):
+            def api(path, token, *a, **k):
+                return {"statuses": [status] if status else []} if "/status" in path else {"body": ""}
+            with self.subTest(status=status), mock.patch.dict(os.environ, {"CI_UI_PROOF": ""}), \
+                    mock.patch.object(u, "changed_files", return_value=["webviews/src/a.tsx"]), \
+                    mock.patch.object(u, "added_files", return_value=[]), \
+                    mock.patch.object(u, "api", side_effect=api), \
+                    mock.patch.object(u, "carried_records", return_value=("", {})), \
+                    mock.patch.object(u.proof_record, "writer_check", return_value=lambda login: True), \
+                    mock.patch.object(u.proof_record, "pr_comments", return_value=[]), \
+                    mock.patch.object(u.proof_record, "find", side_effect=lambda c, suite, *a: rec
+                                      if suite == rec["suite"] else None):
+                self.assertEqual(u.gate_now("manaflow-ai/cmux", "7", HEAD, "t", [])[0], want)
+
+    def test_the_sweep_bounds_an_infra_pending(self) -> None:
+        now = u.dt.datetime(2026, 12, 10, 12, 0, tzinfo=u.dt.timezone.utc)
+        desc = u.look_infra("no screen capture", 7)[1]
+        prs = [LookFailedTest.node(7, "PENDING", "2026-12-10T05:00:00Z", desc),
+               LookFailedTest.node(8, "PENDING", "2026-12-10T11:00:00Z", desc)]
+        self.assertEqual([s["pr"] for s in u.stale_pending(prs, now, 6)], [7])
+        posts = []
+        with mock.patch.object(u, "open_prs", return_value=prs):
+            u.sweep("manaflow-ai/cmux", ["t"], 6, now=now, post=lambda *a: posts.append(a) or True,
+                    answered=lambda pr, sha: "", rerun=lambda sha: self.fail("no record, no rerun"), rules_at="")
+        self.assertEqual([p[0] for p in posts], ["failure"])
+
+    def test_a_look_that_could_not_run_for_infra_stays_pending(self) -> None:
+        for why in (self.DOWN, "step none unsubmitted: the step could not be queued within 30m0s: HTTP 503 Service Unavailable", self.SHOT):
+            with self.subTest(why=why):
+                state, desc = u.look_failed(why, 7)
+                self.assertEqual(state, "pending")
+                self.assertTrue(desc.startswith(u.LOOK_WAIT))
+                self.assertIn(u.LOOK_CMD.format(pr=7), desc)
+                self.assertLessEqual(len(desc), 140)
+        # capacity is not an infra fault of one run: the bound's failure stands
+        self.assertEqual(u.look_failed(LookFailedTest.CANCELLED, 7)[0], "failure")
+
+
 class LookFailedTest(unittest.TestCase):
     """A look that could not run posts failure with its reason within a bound, never an endless pending
     (cmux#61289, #61543, #61546 sat pending 4 h+ on 2026-11-27 while each look was cancelled)."""
@@ -636,6 +966,9 @@ class LookFailedTest(unittest.TestCase):
         self.assertIn("cmux-ci hot-verify 61289 --look --record", desc)
         self.assertLessEqual(len(desc), 140)
         self.assertIn("one more look is queued", u.look_failed(self.CANCELLED, 1, again=True)[1])
+        # one more look queued: no verdict yet, so pending, never failure; no look coming: failure
+        self.assertEqual("pending", u.look_failed(self.CANCELLED, 1, again=True)[0])
+        self.assertEqual("failure", u.look_failed(self.CANCELLED, 1)[0])
         self.assertLessEqual(len(u.look_failed("x " * 200, 1)[1]), 140)
         self.assertIn("no reason given", u.look_failed("", 1)[1])
 
@@ -694,9 +1027,57 @@ class LookFailedTest(unittest.TestCase):
                 self.assertEqual(post.call_count, posted)
 
     def test_ui_free_paths_get_no_look(self) -> None:
-        self.assertEqual(u.affects(["webviews/scripts/intro-walk.mjs", "webviews/scripts/intro-walk-b.mjs"]), "")
-        wf = (Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next-hot-verify.yml").read_text()
-        self.assertIn("ui_proof_verdict.py affects", wf.split("name: Dispatch the look")[0])
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-hot-verify.yml").read_text())
+        plan = next(s["run"] for s in wf["jobs"]["plan"]["steps"] if s.get("id") == "plan")
+        stub = r"""
+git() {
+    case "$1" in
+        merge-base|rev-parse) printf '%s\n' "$HEAD_SHA" ;;
+        diff)
+            if [[ -n "$TOUCHED" ]]; then printf '%s\0' "$TOUCHED"; fi
+            [[ "$FAILURE" != diff ]]
+            ;;
+        *) return 99 ;;
+    esac
+}
+curl() { echo feed-read; return 1; }
+timeout() {
+    if [[ "$2" == git ]]; then return 0; fi
+    printf '{}\n'
+}
+python3() {
+    case "$1" in
+        scripts/cmux-next/hot-verify-ci.py) printf 'eligible=true\nreason=planned\n' ;;
+        scripts/ci/ui_proof_verdict.py)
+            # A process can print a verdict before failing. The pipeline must check its exit status.
+            command python3 "$@"
+            [[ "$FAILURE" != classifier ]]
+            ;;
+        *) command python3 "$@" ;;
+    esac
+}
+"""
+        nonvisual = "webviews/scripts/intro-walk.mjs"
+        for touched, failure, merged, eligible in (
+            (nonvisual, "", False, False),
+            ("webviews/src/pane.tsx", "", False, True),
+            ("", "", False, True),
+            (nonvisual, "diff", False, True),
+            (nonvisual, "classifier", False, True),
+            (nonvisual, "", True, True),
+        ):
+            with self.subTest(touched=touched, failure=failure, merged=merged), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "output"
+                env = dict(os.environ, BASE_REF="feat-cmux-next", PR="7", HEAD_SHA=HEAD, MERGED=str(merged).lower(),
+                           TOUCHED=touched, FAILURE=failure, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(output),
+                           GITHUB_STEP_SUMMARY=str(Path(tmp) / "summary"))
+                env.pop("BASH_ENV", None)
+                result = subprocess.run(["bash", "-c", stub + plan], cwd=ROOT, env=env,
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("feed-read" in result.stdout, eligible)
+                self.assertEqual([line for line in output.read_text().splitlines() if line.startswith("eligible=")],
+                                 ["eligible=true" if eligible else "eligible=false"])
 
     def gate(self, status, records=None) -> tuple[str, str]:
         def api(path, token, *a, **k):
@@ -927,14 +1308,16 @@ class LookFailedTest(unittest.TestCase):
             return {}
 
         with mock.patch.object(u, "api", api), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(u.post_record("o/r", 7, "rec", ["pool", "bot"]), (True, ""))
+            self.assertEqual(u.post_record("o/r", 7, "rec", ["pool", "bot"]), (True, "", None))
             self.assertEqual(calls, [("repos/o/r/issues/7/comments", "pool", "POST"),
                                      ("repos/o/r/issues/7/comments", "bot", "POST")])
-            ok, why = u.post_record("o/r", 7, "rec", ["pool"])
+            ok, why, _ = u.post_record("o/r", 7, "rec", ["pool"])
             self.assertFalse(ok)
             self.assertIn("Resource not accessible by integration", why)
 
-    def test_refused_record_post_is_a_failure_not_a_silent_pending(self) -> None:
+    def test_refused_record_post_is_a_pending_the_sweep_reposts(self) -> None:
+        # The CI copy (cmux-infra) now leaves a refused post pending with a warning: the proof was built, GitHub only
+        # refused the comment, and the sweep reposts it (POST_REFUSED).
         posts = []
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "proof-record.md"
@@ -942,23 +1325,24 @@ class LookFailedTest(unittest.TestCase):
             env = {"REPO": "o/r", "SHA": HEAD, "POST_TOKENS": "pool", "TOKENS": "gh"}
             out = io.StringIO()
             with mock.patch.dict(os.environ, env), \
-                    mock.patch.object(u, "post_record", return_value=(False, "HTTPError: addComment refused")), \
+                    mock.patch.object(u, "post_record", return_value=(False, "HTTPError: addComment refused", None)), \
                     mock.patch.object(u, "current_status", return_value=None), \
                     mock.patch.object(u, "post_status", lambda *a: posts.append(a) or True), \
                     contextlib.redirect_stdout(out):
                 rc = u.main(["post-record", "--file", str(f), "--pr", "7"])
-        self.assertEqual(rc, 1)
-        self.assertIn("::error", out.getvalue())
+        self.assertEqual(rc, 0)
+        self.assertIn("::warning title=cmux/ui-proof::" + u.POST_REFUSED, out.getvalue())
         state, desc, repo, sha, tokens = posts[0][:5]
-        self.assertEqual((state, repo, sha, tokens), ("failure", "o/r", HEAD, ["gh"]))
+        self.assertEqual((state, repo, sha, tokens), ("pending", "o/r", HEAD, ["gh"]))
         self.assertTrue(desc.startswith(u.POST_REFUSED + ": HTTPError"))
+        self.assertIn("the sweep reposts after", desc)
 
     def test_workflow_posts_the_record_on_trusted_apps_in_turn(self) -> None:
         import yaml
         wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-hot-verify.yml").read_text())
         step = next(s for s in wf["jobs"]["publish"]["steps"] if s.get("name") == "Post the proof record")
         # 2026-11-28, cmux#62400: the pool's token alone (pull_requests: read) was refused, and nothing said so.
-        posters = re.findall(r"\$\{\{.*?\}\}", step["env"]["POST_TOKENS"])
+        posters = [match.group(0) for match in gh_expressions.EXPRESSION.finditer(step["env"]["POST_TOKENS"])]
         # The first poster is a cmux-bot App token minted with issues: write (the record is an issue comment), by
         # step id rather than one pinned name: cmux#65745 moved it to its own step and this test kept the old id.
         first = re.fullmatch(r"\$\{\{ steps\.([\w-]+)\.outputs\.token \}\}", posters[0])

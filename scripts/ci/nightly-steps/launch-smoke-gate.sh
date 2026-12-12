@@ -77,8 +77,18 @@ done
 source "$ci/lib/signing-runtime-guard.sh"
 cmux_signing_runtime_guard || cannot_run "a signing keychain is still present in this job"
 
-# Two attempts: one flaky launch never holds a build. Exit 0 passes, 1 is a crash, and so is a cut
-# attempt whose report says that the app ended; anything else could not run and ends the check.
+# The job's one mount of this DMG (final-dmg-mount.sh), when it has one: the harness and the soak copy the app out of
+# it (as they do out of their own mount), so neither attaches the image again.
+source_args=(--dmg "$dmg")
+soak_args=(--dmg "$dmg")
+if [ -n "${CMUX_FINAL_DMG_MOUNT:-}" ] && [ -f "$ci/nightly-steps/final-dmg-mount.sh" ] \
+    && mounted_app="$(bash "$ci/nightly-steps/final-dmg-mount.sh" app "$dmg" 2>/dev/null)"; then
+  echo "launch smoke: the app from the job's one mount of $dmg ($mounted_app)"
+  source_args=(--app "$mounted_app")
+  soak_args=(--mounted-app "$mounted_app")
+fi
+
+# The verdict stops at the first attempt that did not crash. Only a confirmed crash needs a retry.
 for attempt in 1 2; do
   out="$dir/attempt-$attempt"
   mkdir -p "$out" && chmod 0777 "$out"
@@ -87,7 +97,7 @@ for attempt in 1 2; do
   rm -f "${out:?}/report.json" || cannot_run "an old report in $out cannot be removed"
   status=0
   "$ci/frame-pacing/console-session.sh" python3 -I "$ci/fresh_home_launch_smoke.py" \
-    --dmg "$dmg" --out "$out" --arms empty,seeded --daemon &
+    "${source_args[@]}" --out "$out" --arms empty,seeded --daemon &
   pid=$!
   # The watchdog bounds an attempt, so a hung harness never holds the job until its step timeout
   # (which would fail it like a crash). It sends SIGTERM, which the harness handles by stopping the
@@ -107,14 +117,18 @@ for attempt in 1 2; do
   fi
   echo "$status" > "$dir/status-$attempt"
   echo "launch smoke attempt $attempt: exit $status"
-  [ "$status" = 1 ] && continue
-  # A cut attempt gets its second attempt only when it is a crash; any other cut ends the check.
-  [ "$status" = 124 ] && [ "$(python3 -I "$ci/nightly_next_launch_smoke.py" attempt --dir "$dir" --number "$attempt" --daemon 2>/dev/null)" = crash ] || break
+  case "$status" in
+    1|124)
+      if [ "$(python3 -I "$ci/nightly_next_launch_smoke.py" attempt --dir "$dir" --number "$attempt" --daemon 2>/dev/null)" = crash ]; then
+        continue
+      fi
+      ;;
+  esac
+  break
 done
 
 verdict="$(python3 -I "$ci/nightly_next_launch_smoke.py" verdict --dir "$dir" --daemon)" || cannot_run "the verdict could not be read"
-last=""
-for d in "$dir"/attempt-1 "$dir"/attempt-2; do [ -d "$d" ] && last="$d"; done
+last="$out"
 crashes=()
 for f in "$last"/*.ips "$last"/*.crash; do [ -f "$f" ] && crashes+=(--crash "$f"); done
 python3 -I "$ci/nightly_next_launch_smoke.py" evidence --report "$last/report.json" \
@@ -162,15 +176,17 @@ if silent:
     # the update's restart (cmux#65717). A stall or a hung call holds the build; a soak that could not run does not.
     soak=0
     if [ -f "$ci/acpmux_soak.py" ]; then
-      python3 -I "$ci/acpmux_soak.py" --dmg "$dmg" --out "$dir/acpmux-soak" || soak=$?
+      python3 -I "$ci/acpmux_soak.py" "${soak_args[@]}" --out "$dir/acpmux-soak" || soak=$?
     else
       soak=3
     fi
     case "$soak" in
       0) printf '\nacpmux soak: pass (restarts over chats with history, every chat at once, mixed load).\n' >> "${GITHUB_STEP_SUMMARY:-/dev/null}" ;;
       1)
-        echo "::error title=nightly-next acpmux soak::the bundled acpmux stopped answering under the soak (a hung call or a runtime stall; $dir/acpmux-soak/report.json); this build is not published"
-        printf '\nacpmux soak: **stall**. See acpmux-soak/report.json and the stack files beside it.\n' >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+        # The runner's temp folder, report.json and the stack files in it, goes at the job's end: the step log
+        # above (the soak's summary JSON and its evidence) is the copy anyone reads later.
+        echo "::error title=nightly-next acpmux soak::the bundled acpmux stopped answering under the soak (a hung call or a runtime stall; this step's log above has the hung calls and the evidence the soak kept: the daemon's threads at a hang, its own stall captures, daemon.log's tail); this build is not published"
+        printf '\nacpmux soak: **stall**. The hung calls and the evidence (the daemon threads at a hang, its stall captures, the tail of daemon.log) are in the launch smoke step log.\n' >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
         exit 1 ;;
       *)
         echo "::warning title=nightly-next acpmux soak::the acpmux soak could not run (exit $soak); the build is not held"

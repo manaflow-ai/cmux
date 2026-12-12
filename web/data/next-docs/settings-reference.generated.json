@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 896,
+  "count": 897,
   "sections": [
     {
       "id": "general",
@@ -11,7 +11,7 @@
           "title": "Attachment View",
           "help": "How pictures and files show in the composer and in sent messages.",
           "kind": "choice",
-          "default": "strip",
+          "default": "inline",
           "group": "Agent Chat",
           "values": [
             "inline",
@@ -681,6 +681,14 @@
           "group": "Agent Chat"
         },
         {
+          "key": "agents.desktopSessions.enabled",
+          "title": "Show Desktop App Chats",
+          "help": "Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Each one takes messages by its own name.",
+          "kind": "toggle",
+          "default": true,
+          "group": "Agent Chat"
+        },
+        {
           "key": "agents.env",
           "title": "Agent Environment",
           "help": "Variables every new chat's agent and its tools get. A value an agent profile already sets wins.",
@@ -1146,6 +1154,18 @@
             "max": 44,
             "unit": "points"
           }
+        },
+        {
+          "key": "browser.addressBarLayout",
+          "title": "Search Bar Layout",
+          "help": "Separate gives the search bar its own row. Compact puts it in the tab bar, before the tabs.",
+          "kind": "choice",
+          "default": "separate",
+          "group": "Tabs",
+          "values": [
+            "separate",
+            "compact"
+          ]
         },
         {
           "key": "browser.toolbarPosition",
@@ -1964,9 +1984,25 @@
           "group": "Screenshots"
         },
         {
+          "key": "sessions.agentResumeNeverAsk",
+          "title": "Never Offer Resume For",
+          "help": "Agents cmux never asks about turning on resume, such as [\"antigravity\"].",
+          "kind": "json",
+          "default": [],
+          "group": "Agent Sessions"
+        },
+        {
           "key": "sessions.allowFullAccess",
           "title": "Allow Full-Access Modes",
           "help": "Off, cmux won't switch an agent into a mode that skips approvals.",
+          "kind": "toggle",
+          "default": true,
+          "group": "Agent Sessions"
+        },
+        {
+          "key": "sessions.askAgentResume",
+          "title": "Offer Resume for Other Agents",
+          "help": "When an agent without resume support starts in a terminal, cmux asks once to turn it on.",
           "kind": "toggle",
           "default": true,
           "group": "Agent Sessions"
@@ -2257,7 +2293,7 @@
         {
           "key": "tabs.verticalTabs",
           "title": "Use Vertical Tabs for All Workspaces",
-          "help": "Tabs in a list beside the panes. A tab bar's menu changes one workspace.",
+          "help": "Tabs in a list beside the panes, in every workspace.",
           "kind": "toggle",
           "default": false,
           "group": "Tabs"
@@ -2744,6 +2780,14 @@
           "group": "Agent Chat"
         },
         {
+          "key": "agentPane.display.framesPreview",
+          "title": "Floating Turn Preview",
+          "help": "A floating window over the chat with a live picture of what the agent's turn changes.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Agent Chat"
+        },
+        {
           "key": "agentPane.display.fullWidth",
           "title": "Chat Full Width",
           "help": "The chat fills the whole pane instead of the text width.",
@@ -2799,19 +2843,6 @@
           ]
         },
         {
-          "key": "agentPane.display.layout.messages",
-          "title": "Message Layout",
-          "help": "How your messages sit in the chat: a bubble on the right, a flat row on the left with an accent rule, or a card on the left.",
-          "kind": "choice",
-          "default": "bubbles",
-          "group": "Agent Chat",
-          "values": [
-            "bubbles",
-            "flat",
-            "card"
-          ]
-        },
-        {
           "key": "agentPane.display.liveLineTokens",
           "title": "Tokens on the Working Line",
           "help": "Show how many tokens a running turn has written so far, after its time.",
@@ -2833,7 +2864,6 @@
           "group": "Agent Chat",
           "values": [
             "compact",
-            "full",
             "off"
           ]
         },
@@ -2884,14 +2914,6 @@
           "help": "The model menu offers an update for this chat's agent only, not for every agent on this Mac.",
           "kind": "toggle",
           "default": false,
-          "group": "Agent Chat"
-        },
-        {
-          "key": "agentPane.display.promptCoach",
-          "title": "Prompt Coach",
-          "help": "After a chat with many corrections, shows a better first prompt.",
-          "kind": "toggle",
-          "default": true,
           "group": "Agent Chat"
         },
         {
@@ -3669,16 +3691,9 @@
           "default": "flat",
           "group": "Panes",
           "values": [
-            "default",
-            "card",
-            "card-outlined",
             "flat",
-            "flat-sidebar-line",
-            "bare",
-            "panes",
-            "two-tone",
-            "floating",
-            "blocks"
+            "shell",
+            "connected-tab-sheet"
           ]
         },
         {
@@ -5888,7 +5903,7 @@
         {
           "key": "sidebar.profileMenu.style",
           "title": "Profile Menu",
-          "help": "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Usage, Help and Sign Out.",
+          "help": "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Help and Sign Out.",
           "kind": "choice",
           "default": "app",
           "group": "Sidebar",
@@ -6478,6 +6493,14 @@
           ]
         },
         {
+          "key": "ui.haptics.dragReorder",
+          "title": "Drag-to-Reorder Haptics",
+          "help": "Plays a light trackpad tick as items shift while dragging to reorder. Follows System Settings > Trackpad.",
+          "kind": "toggle",
+          "default": true,
+          "group": "Motion"
+        },
+        {
           "key": "ui.paneAnimations",
           "title": "Animate Panes",
           "help": "Splits, closes, moves, zooms and column scrolls slide into place.",
@@ -6511,9 +6534,10 @@
           "title": "Workspace Color Style",
           "help": "How a workspace's color shows in the sidebar.",
           "kind": "choice",
-          "default": "leftRail",
+          "default": "glass",
           "group": "Sidebar",
           "values": [
+            "glass",
             "dot",
             "leftRail",
             "fill"
@@ -7262,11 +7286,19 @@
           }
         },
         {
+          "key": "browser.learnedWebKitSites",
+          "title": "Sites Moved to WebKit",
+          "help": "Sites whose protected audio or video did not play in Chromium. They open in WebKit. Remove one to try Chromium again.",
+          "kind": "host_list",
+          "default": [],
+          "group": "Engine"
+        },
+        {
           "key": "browser.links.cmdClick",
           "title": "Command-Click",
           "help": "In Chromium tabs, Download keeps Chrome's default.",
           "kind": "choice",
-          "default": "linkPlacement",
+          "default": "backgroundTab",
           "group": "Links",
           "values": [
             "linkPlacement",
@@ -8012,41 +8044,6 @@
           ]
         },
         {
-          "key": "home.chiefPetEnabled",
-          "title": "Show Chief Pet",
-          "help": "A small Chief over every app shows agent events. ⌃⌥⌘C opens its reply box.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Chief Pet"
-        },
-        {
-          "key": "home.chiefPetMascot",
-          "title": "Character",
-          "help": "",
-          "kind": "choice",
-          "default": "orb",
-          "group": "Chief Pet",
-          "values": [
-            "fox",
-            "machine",
-            "machine-cyan",
-            "machine-blue",
-            "moon",
-            "moon-blue",
-            "mochi",
-            "captain",
-            "sprout",
-            "bolt",
-            "fox-arctic",
-            "machine-violet",
-            "machine-gold",
-            "moon-rose",
-            "orb",
-            "orb-spark",
-            "orb-hood"
-          ]
-        },
-        {
           "key": "home.clipboardHistory",
           "title": "Clipboard History in the + Menu",
           "help": "The Chief's + menu lists text and images you copied recently, so you can add one with a click. The list stays in memory on this Mac and skips passwords. When off, cmux doesn't read your clipboard for it.",
@@ -8684,7 +8681,7 @@
         {
           "key": "mobile.allowIPhoneConnections",
           "title": "Allow iPhone Connections",
-          "help": "The cmux app on your iPhone, signed in to the same account, can open this Mac's workspaces. You allow each new phone once.",
+          "help": "The cmux app on your iPhone, signed in to the same account, can do anything you can do in cmux on this Mac. You allow each new phone once.",
           "kind": "toggle",
           "default": true,
           "group": "iPhone"
@@ -8698,11 +8695,27 @@
           "group": "iPhone"
         },
         {
+          "key": "mobile.phoneFolderAccess",
+          "title": "Let iPhones Browse Folders",
+          "help": "After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones.",
+          "kind": "toggle",
+          "default": true,
+          "group": "iPhone"
+        },
+        {
           "key": "mobile.siteDataHandoff",
           "title": "Share Cookies and Site Data on iPhone",
           "help": "When you open a browser tab on your iPhone, share this Mac's cookies and site storage for that site.",
           "kind": "toggle",
-          "default": false,
+          "default": true,
+          "group": "iPhone"
+        },
+        {
+          "key": "mobile.startFromPhone",
+          "title": "Let Your Phone Start cmux",
+          "help": "When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep.",
+          "kind": "toggle",
+          "default": true,
           "group": "iPhone"
         },
         {
@@ -8734,46 +8747,6 @@
           "group": "Machine Colors"
         },
         {
-          "key": "cloud.addFolderLive",
-          "title": "Add Folders to Running Cloud Chats",
-          "help": "Sources shows Add Folder, and a folder an agent asks for joins its chat. Copies are read-only; secret files never go.",
-          "kind": "toggle",
-          "default": true,
-          "group": "Cloud Workspaces"
-        },
-        {
-          "key": "cloud.agentMemory.follow",
-          "title": "Carry Your Agent Memory to Cloud Machines",
-          "help": "Your CLAUDE.md, AGENTS.md, agents, commands, skills and Claude's memory notes follow you to Cloud machines. Never credentials or settings files. Agents' changes wait for you in Session Info; only you can change this. Off deletes your copy in the cloud and stops every push.",
-          "kind": "toggle",
-          "default": true,
-          "group": "Cloud Workspaces"
-        },
-        {
-          "key": "cloud.agentsStartWithoutAsking",
-          "title": "Let Agents Use Cloud Without Asking",
-          "help": "Agents, `cmux cloud` in a terminal and scripts create Cloud machines, move chats to Cloud and start sessions there with no card asking you first. Your plan's limits still apply. Only you can change this.",
-          "kind": "toggle",
-          "default": true,
-          "group": "Cloud Workspaces"
-        },
-        {
-          "key": "cloud.autoCloud",
-          "title": "Auto Places Chats in Cloud",
-          "help": "Auto runs a new chat on this Mac when it has room, else on a Cloud machine.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Cloud Workspaces"
-        },
-        {
-          "key": "cloud.defaultImage",
-          "title": "Default Image",
-          "help": "The Cloud environment new Cloud chats start from. Auto picks one from the chat's repository. Any other environment gives each new chat its own machine.",
-          "kind": "text",
-          "default": "auto",
-          "group": "Cloud Workspaces"
-        },
-        {
           "key": "cloud.defaultMachineSize",
           "title": "Default Machine Size",
           "help": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max.",
@@ -8790,39 +8763,25 @@
           ]
         },
         {
-          "key": "cloud.newWorkspaceFolder",
-          "title": "New Cloud Workspaces Start In",
-          "help": "Current Folder copies your git working copy to the new machine.",
+          "key": "cloud.githubAuthMode",
+          "title": "Cloud GitHub Auth Mode",
+          "help": "How Cloud machines authenticate with GitHub: the cmux GitHub App, your local GitHub CLI login as a fallback, or none.",
           "kind": "choice",
-          "default": "inherit",
+          "default": "unset",
           "group": "Cloud Workspaces",
           "values": [
-            "inherit",
-            "empty"
+            "unset",
+            "app",
+            "local",
+            "none"
           ]
-        },
-        {
-          "key": "cloud.newWorkspacesInCloud",
-          "title": "Run New Workspaces in Cloud",
-          "help": "Each new workspace gets its own Cloud machine, and its chats run there.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Cloud Workspaces"
-        },
-        {
-          "key": "cloud.turnCheckpoints",
-          "title": "Save a Checkpoint Before Each Cloud Chat Turn",
-          "help": "Back to Before This Turn restores the machine in seconds. Keeps the newest few.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Cloud Workspaces"
         },
         {
           "key": "cloud.useMyGitHubLogin",
           "title": "Use My GitHub Login on Cloud Machines",
-          "help": "Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.",
+          "help": "Off by default. Turn this on to carry this Mac’s GitHub CLI (gh) login to your own Cloud machines as a fallback when the cmux GitHub App does not cover a repository. Team policies always win. To remove a shared login, run cmux github login forget on that machine.",
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "group": "Cloud Workspaces"
         },
         {
@@ -8861,6 +8820,14 @@
             "pluggedIn",
             "always"
           ]
+        },
+        {
+          "key": "phone.keepAwakeWhileConnected",
+          "title": "Stay Awake While a Phone Is Connected",
+          "help": "Also on battery, while a phone is connected and for two minutes after. Closing the lid still puts the Mac to sleep.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Phone Access"
         },
         {
           "key": "ssh.linkAllowedHosts",
@@ -8955,6 +8922,14 @@
           "kind": "toggle",
           "default": true,
           "group": "Developer Tools"
+        },
+        {
+          "key": "developerTools.pointAtElement",
+          "title": "Point at Element in Menus",
+          "help": "Adds Point at Element… to right-click menus.",
+          "kind": "toggle",
+          "default": false,
+          "group": "UI Inspection"
         },
         {
           "key": "experiments.agentBadges",
@@ -9344,6 +9319,14 @@
           "group": "Labs"
         },
         {
+          "key": "labs.autoCloud",
+          "title": "AutoCloud",
+          "help": "Offer Auto as a place for chats: it runs each chat on this Mac or in the Cloud.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Labs"
+        },
+        {
           "key": "labs.automations",
           "title": "Automations",
           "help": "Show the cloud automations and webhook editor in Settings. Still being shaped.",
@@ -9379,14 +9362,6 @@
           "key": "labs.connectionsUpcoming",
           "title": "Upcoming Connections",
           "help": "Lists Slack and Google in Connections before they can be connected.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Labs"
-        },
-        {
-          "key": "labs.hostsSidebar",
-          "title": "Hosts Sidebar",
-          "help": "Shows your machines in the sidebar with Add Host and per-host terminal actions.",
           "kind": "toggle",
           "default": false,
           "group": "Labs"

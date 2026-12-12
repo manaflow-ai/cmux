@@ -827,22 +827,17 @@ class NativeShapes(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("AgentSubagent shows a connection state ('Disconnected')", out)
 
-    def test_a_sidebar_section_that_activates_its_rows_is_an_action(self):
-        """A sidebar section whose rows click through `activate(_ id: LayoutItemID)` (Mac HostsSidebar: a
-        Connecting row opens the workspace once connected) carries the person's action; a section without it does not."""
-        clicked = ("final class HostsSidebar {\n"
-                   "    static func caption() -> String { \"Connecting\u2026\" }\n"
-                   "    public func activate(_ id: LayoutItemID) -> Bool { true }\n}\n")
-        unclicked = ("final class PeersSidebar {\n"
-                     "    static func caption() -> String { \"Connecting\u2026\" }\n}\n")
+    def test_a_row_naming_a_qualified_action_type_is_an_action(self):
+        """A Rust view's row decoded in Swift names the action type through its owner
+        (`var action: HomeChiefConnection.Action?`, ChiefConnectionsView since #70307): still the person's action."""
         tree = Tree(self)
-        tree.write(f"{MAC}/HostsSidebar.swift", clicked)
+        tree.write(f"{IOS}/ChiefConnectionsView.swift",
+                   "struct ChiefConnectionsView {\n"
+                   "    struct Row { var status: String; var action: HomeChiefConnection.Action? }\n"
+                   "    var notConnected: String { \"Not connected\" }\n}\n")
         code, out = tree.check()
         self.assertEqual(code, 0, out)
-        tree.write(f"{MAC}/PeersSidebar.swift", unclicked)
-        code, out = tree.check()
-        self.assertEqual(code, 1, out)
-        self.assertIn("PeersSidebar shows a connection state", out)
+
 
     def test_a_web_list_row_with_a_run_handler_is_an_action(self):
         """A picker row the person clicks through `run:` (the GitHub source row in SourcePicker: "GitHub offline"
@@ -1134,7 +1129,7 @@ class ActionStems(unittest.TestCase):
 
 
 class SharedBound(unittest.TestCase):
-    def tree_with_copies(self, web: str, mac: str, ios: str) -> Tree:
+    def tree_with_copies(self, web: str, mac: str, ios: str, retry: str = "10_000") -> Tree:
         tree = Tree(self)
         tree.write("schemas/notice-timing/notice-timing.json", json.dumps({"connectionQuietMs": 10000}))
         tree.write("webviews/src/ui/lasting.ts", f"export const CONNECTION_QUIET_MS = {web};\n")
@@ -1142,6 +1137,8 @@ class SharedBound(unittest.TestCase):
                    f"public enum NoticeTiming {{ public static let connectionQuiet: Duration = .milliseconds({mac}) }}\n")
         tree.write("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/QuietStatusGate.swift",
                    f"public static let threshold: Duration = .seconds({ios})\n")
+        tree.write("Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationRetry.swift",
+                   f"public static let bound: Duration = .milliseconds({retry})\n")
         return tree
 
     def test_every_copy_says_the_schemas_bound(self):
@@ -1152,6 +1149,11 @@ class SharedBound(unittest.TestCase):
         code, out = self.tree_with_copies("1_500", "10_000", "10").check()
         self.assertEqual(code, 1, out)
         self.assertIn("webviews/src/ui/lasting.ts: the connection bound is 1500 ms", out)
+
+    def test_the_conversation_retry_bound_is_a_copy(self):
+        code, out = self.tree_with_copies("10_000", "10_000", "10", retry="30_000").check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("ConversationRetry.swift: the connection bound is 30000 ms", out)
 
     def test_the_repository_copies_agree(self):
         """The real schema and its copies, read from this checkout."""

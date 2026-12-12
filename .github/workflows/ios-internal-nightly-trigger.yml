@@ -53,7 +53,7 @@ jobs:
       name: ci-routing-agent
       deployment: false
     if: github.repository == 'manaflow-ai/cmux' && vars.IOS_INTERNAL_HOLD != '1' && (github.event_name != 'workflow_dispatch' || inputs.yolo == '')
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     # The plan waits up to 45 min and the dispatch up to 20 min for a spent or failing GitHub API (2026-11-25: a
     # skip on the spent installation limit lost every head from 19:04Z to 21:47Z), plus checkout and git reads.
     timeout-minutes: 75
@@ -94,7 +94,6 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
           permission-contents: read
-
       - name: Decide
         id: plan
         env:
@@ -133,10 +132,21 @@ jobs:
           [ "$SUBMITTABLE" != true ] || extra=(--submittable)
           python3 scripts/ci/ios_internal_builder.py dispatch --sha "$HEAD_SHA" --base "$BASE_SHA" ${extra[@]+"${extra[@]}"}
 
+      # The builder has failed STALL_STREAK nightly builds in a row (scripts/ci/ios_internal_builder.py
+      # stall_alarm): fail this run, after any dispatch, so feat-cmux-next shows that cmux INTERNAL stopped
+      # shipping. 2026-12-03: seven builds failed over 15 hours behind green decide runs.
+      - name: Fail while cmux INTERNAL is stalled
+        if: steps.plan.outputs.stalled == 'true'
+        env:
+          REASON: ${{ steps.plan.outputs.reason }}
+        run: |
+          echo "::error title=cmux INTERNAL stalled::the INTERNAL builder keeps failing; see the Decide step's annotation ($REASON)"
+          exit 1
+
   # iPhone YOLO: feat-cmux-next plus the named PRs, built by the INTERNAL builder like a nightly.
   yolo:
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && inputs.yolo != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     # The dispatch waits up to 20 min for a spent GitHub API limit (run 46103940180, 2026-11-28, lost a pushed
     # stack to one 403), plus the full clone, the stack and the push.
     timeout-minutes: 45
@@ -158,10 +168,6 @@ jobs:
         with:
           persist-credentials: false
           ref: refs/heads/feat-cmux-next
-
-      # Merging needs the history between feat-cmux-next and each PR: feat-cmux-next's, without blobs
-      # (the PR heads come with the script's own fetch). fetch-depth: 0 fetched every branch and tag,
-      # 218 s of a 4-minute job (job 140874728757).
       - name: Fetch feat-cmux-next's history without blobs
         run: scripts/ci/fetch_branch_history.sh feat-cmux-next
 

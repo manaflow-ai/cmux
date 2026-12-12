@@ -40,6 +40,8 @@ public final class MacScreenDevicesSettings {
     @ObservationIgnored public var thisDeviceRemoved: @MainActor () -> Void = {}
     /// This Mac's name changed (the app keeps it for the next registration).
     @ObservationIgnored public var thisDeviceRenamed: @MainActor (String) -> Void = { _ in }
+    /// Cloud machines have a separate picker, even when they also registered a screen.
+    @ObservationIgnored public var cloudHubDeviceIDs: @MainActor () -> Set<String> = { [] }
     /// Opens a verified Mac Screen device from Settings > Devices.
     @ObservationIgnored public var openScreen: @MainActor (String) -> Void = { _ in }
     /// Starts the same guided Share This Mac flow used by the sidebar.
@@ -262,7 +264,8 @@ public final class MacScreenDevicesSettings {
         }
         let me = hub.identity.id
         // Other Devices with no row: "sign in on your other Macs" only after a list read succeeded (ask-6a79af928f).
-        switch DeviceDiscovery.of(hub, shown: hub.otherDevices.count) {
+        let others = hub.otherDevices(excludingCloud: cloudHubDeviceIDs())
+        switch DeviceDiscovery.of(hub, shown: others.count) {
         case .list, .noDevices: break
         case .finding: labels.noOthers = L.t("macScreen.home.devicesLoading", "Loading your devices…")
         case let .failed(reason, detail): labels.noOthers = reason.words(detail: detail)
@@ -285,12 +288,12 @@ public final class MacScreenDevicesSettings {
                         checking: checking.contains(relay.id), check: checks[relay.id])
         }
         return State(available: true, status: quietStatus(hub), signIn: nil, error: error ?? hubHost.lastError, labels: labels,
-                     thisDevice: this, others: hub.otherDevices.map { device(for: $0, hub: hub, me: me) }, sharing: sharing,
+                     thisDevice: this, others: others.map { device(for: $0, hub: hub, me: me) }, sharing: sharing,
                      relays: relays, history: Self.historyRows(hub.audit, names: names))
     }
 
     /// ``status(_:)`` with the hub link's redial held back (Leo, 2026-11-14: "i also want all our
-    /// connectivity stuff to shut the f*** up"): the socket redials on its own, so "Connecting…" says
+    /// connectivity stuff to be quiet"): the socket redials on its own, so "Connecting…" says
     /// nothing for ``ScreenSession/reconnectNoticeDelay`` (10 s, the sidebar's and every reconnect
     /// label's wait). Under it the last status that was not a redial stays (none on a first connect).
     /// A link that will not redial (removed, replaced, signed out) is never held.

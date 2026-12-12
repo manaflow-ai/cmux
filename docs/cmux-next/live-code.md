@@ -39,6 +39,49 @@ What the live code build costs while it runs, against a regular build of the sam
 `scripts/measure/live-code-cost.sh` on a fleet Mac (build seconds, binary and app size, and the
 instant-create bench of both apps interleaved, compared with `scripts/measure/bench-ab/bench_ab.py`).
 
+## On by default in DEV
+
+Leo (2026-12-08): "what even causes us to need to rebuild the whole app JUST for swift/its ui anyways.
+shouldn't there be ways to just... not?" So a tagged Debug build is the live code build, and it is live
+from its first launch: save a Swift file of any CmuxNext module and the running app shows it, with no
+build, no relaunch, and every window, route and view state where it was.
+
+- `./scripts/reload.sh --tag T --launch` builds the live code build (`CMUX_LIVE_CODE_BUILD=1`: CmuxNext a
+  file at a time, linked so its functions can be repointed). Debug is `-Onone` already, so the app runs as
+  fast as the plain Debug build. It links a second time only when the set of CmuxNext symbols changed
+  since the tag's last build (the list's name carries its contents, so Xcode sees a new flag and relinks).
+- After the launch, `live-mode.py adopt` makes that app the tag's live build and starts the watcher:
+  each save patches in (phases in `~/Library/Caches/cmux-next/live-mode/T/phases.jsonl`). The tag has its
+  own live folder (`CMUX_LIVE_CODE_DIR` in the app's Info.plist,
+  `~/Library/Caches/cmux-next/live-mode/T/dev/live-code`), so two tagged apps never load each other's
+  patches. Labs > Live Code need not be on.
+- Each build keeps every CmuxNext module's latest compile command in
+  `~/Library/Caches/cmux-next/live-mode/T/dev/build/xcodebuild.log` (`live-mode.py merge-log`): an
+  incremental build logs only what it compiled, and `patch.py` needs a command for each module.
+- `cmux live stop --swift` ends the watcher; the app keeps running. `cmux live start --swift` on an app
+  built this way watches it again, with no build or restart. A save that cannot patch in (below) waits
+  for the next `reload.sh`.
+- `--no-live-code` (or `CMUX_LIVE_CODE_BUILD=0`) builds the plain Debug build. Release, bench and
+  NIGHTLY builds are never live code builds by default.
+- Each save that reaches the app appends `{"at", "seconds"}` (save to applied) to
+  `ui-edit-to-see.jsonl` under `$CMUX_SPEED_CHAIN_DIR`.
+
+## SwiftUI views
+
+SwiftUI calls a view's `body` again only when something the view depends on changed, so a patched body
+would wait for the next unrelated change. Every SwiftUI view in CmuxNext starts its body with
+`let _ = LiveCodeTick.observe()` (CmuxNextCompat): the body depends on `LiveCodeTick` (Observation, so no
+new SwiftUI import), which moves once per patch applied or undone, so the body runs again with the new
+code and its `@State`, focus and scroll position stay. A new view needs the same line. `scripts/measure/live-code-swiftui-probe.sh` shows why this
+and not the alternatives: invalidating the hosting view runs no body, an environment value at the root
+reaches only views that read it, and a new identity at the root (the iPhone app's redraw) runs every body
+but loses every `@State`. In a build that does not watch, `observe()` reads nothing.
+
+AppKit views draw, lay out and update their layers again after every patch, and every theme hook runs
+too (`ThemeStore.repaintAll`): colors, fonts and metrics set in `viewDidChangeEffectiveAppearance` or
+`themeDidChange` take the new code. What a view sets up once (in `init` or when it moves to a window)
+runs again only when the view is made again.
+
 ## How it works
 
 - **The build** (`scripts/live-code/build.sh`), in two passes. The first, `CMUX_LIVE_CODE_BUILD=1`,
@@ -105,8 +148,8 @@ patch path as an edit, so it shows in `live-code.log` and one `*.rollback` undoe
 
 ## What applies, and what needs a rebuild
 
-Applies: changes inside functions and computed properties of any CmuxNext module, and AppKit drawing and
-layout code, which runs again at once. Needs a rebuild: stored properties, enum cases, protocols,
+Applies: changes inside functions and computed properties of any CmuxNext module, AppKit drawing,
+layout and theme hook code, and SwiftUI bodies (above), which run again at once. Needs a rebuild: stored properties, enum cases, protocols,
 resources, strings and `Package.swift`. leo-workspace `research/2026-11-04-hot-swap-architecture.md`
 has the numbers and what would make more of them live.
 
@@ -196,7 +239,7 @@ RFD 0174 slice 6.
 
 ## The iPhone app in the iOS Simulator
 
-Leo (2026-11-17): "can you just put the f***ing projection of whatever I have on Cosmic Gray just
+Leo (2026-11-17): "can you just put the projection of whatever I have on Cosmic Gray just
 as like a constantly running thing, and then you guys can just keep testing that as you go, just
 like hot swapping or whatever, similar to like how you can do stuff with [a JavaScript hot-reload tool]."
 

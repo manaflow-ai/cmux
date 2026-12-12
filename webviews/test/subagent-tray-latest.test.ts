@@ -1,5 +1,5 @@
 // l10n-allow-file: test fixture subagent names and replies, not shipped UI.
-// The running tray, richer (Leo, 2026-11-03, on Claude Code Desktop's parallel agents: "yo wtf i
+// The running tray, richer (Leo, 2026-11-03, on Claude Code Desktop's parallel agents: "yo i
 // want this kind of feature in cmux-next too", then "Tray only, richer"): each running line says
 // what its agent did last, and an agent that stopped to wait on background work of its own (acpmux's
 // interim cause) stays a live tray line, its clock going, with no "Subagent finished" line yet.

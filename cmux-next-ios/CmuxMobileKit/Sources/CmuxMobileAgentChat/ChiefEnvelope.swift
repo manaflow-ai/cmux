@@ -1,7 +1,6 @@
 import Foundation
 #if os(iOS)
 import CmuxMobileDesign
-import CmuxMobileMarkdown
 import SwiftUI
 import UIKit
 #endif
@@ -47,6 +46,7 @@ struct ChiefContextRow: View {
     /// The transcript's key for the person's choice (its rows are reused cells).
     let id: String
     @State private var localOpen = false
+    @State private var copied = false
     @Environment(\.chatDisclosures) private var disclosures
     @Environment(\.transcriptFoldHold) private var holdFold
 
@@ -79,23 +79,36 @@ struct ChiefContextRow: View {
                 .accessibilityValue(open ? "Expanded" : "Collapsed")
                 Button {
                     UIPasteboard.general.string = context
+                    // The glyph morphs to a checkmark and back, as the answer's copy does.
+                    withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = true }
+                    Task {
+                        try? await Task.sleep(for: CopyMorph.hold)
+                        withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = false }
+                    }
                 } label: {
-                    Image(systemName: "doc.on.doc").font(.footnote).foregroundStyle(.tertiary)
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.footnote).foregroundStyle(.tertiary)
+                        .copyMorphTransition()
                         .frame(width: 32, height: 44)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.cmuxPressFill)
-                .accessibilityLabel("Copy context")
+                .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: copied) { _, new in
+                    new && CmuxMobileTheme.standard.haptics.isEnabled
+                }
+                .accessibilityLabel(copied ? "Copied" : "Copy context")
             }
             .padding(.vertical, -10)
             if open {
                 ScrollView {
-                    SelectableText(context, textStyle: .caption1, monospaced: true, color: .secondaryLabel)
+                    Text(context)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
                 }
                 .frame(maxHeight: 320)
-                .cmuxMobileContentSurface(.card, in: .rect(cornerRadius: 14, style: .continuous))
+                .background(Color.cmuxMobileBubble.opacity(0.5), in: .rect(cornerRadius: 14, style: .continuous))
                 .transition(.disclosureReveal)
             }
         }

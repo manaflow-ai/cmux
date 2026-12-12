@@ -43,7 +43,7 @@ jobs:
     runs-on: ${{ inputs.runs-on }}
     environment: ${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || '' }}
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-refresh-compilation-cache-3.md
-    timeout-minutes: ${{ vars.CI_NIGHTLY_MINI != '' && 210 || 90 }}
+    timeout-minutes: ${{ 90 }}
     env:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
@@ -137,7 +137,6 @@ jobs:
           ./scripts/install-zig-ci.sh
           GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
           ./scripts/download-prebuilt-ghosttykit.sh
-
       - name: Build in-tree acpmux for the compilation cache
         if: steps.compilation-cache-restore.outputs.cache-hit != 'true'
         env:
@@ -209,7 +208,7 @@ jobs:
           - ${{ inputs.runs-on }}
     runs-on: ${{ matrix.pool }}
     environment: ${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || '' }}
-    timeout-minutes: ${{ vars.CI_NIGHTLY_MINI != '' && 195 || 75 }}
+    timeout-minutes: ${{ 75 }}
     env:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
@@ -224,7 +223,6 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.head_sha }}
           submodules: recursive
-
       - name: Prepare admission build paths
         run: bash scripts/ci/nightly-steps/refresh-test-admission-paths.sh
 

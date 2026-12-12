@@ -43,21 +43,7 @@ pub(super) mod registry;
 /// The features the shared gate reads off unless their setting is `true` (opinionated nudges).
 pub(crate) const DEFAULT_OFF: &[&str] = &[super::sidecars::FEATURE];
 
-/// The settings key of `feature`'s off switch.
-pub(crate) fn setting_key(feature: &str) -> String {
-    format!("agents.harnessMagic.{feature}.enabled")
-}
-
-/// The environment variable of `feature`'s kill switch: `ACPMUX_HM_` and the name upper-cased,
-/// every character that is not a letter or digit `_` (`prefetch-files` is
-/// `ACPMUX_HM_PREFETCH_FILES`).
-pub(crate) fn env_key(feature: &str) -> String {
-    let name: String = feature
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
-        .collect();
-    format!("ACPMUX_HM_{name}")
-}
+pub(crate) use crate::harness_magic_keys::{env_key, setting_key};
 
 /// Whether `feature` is on, given the settings file (`doc`, `None` when missing or unreadable)
 /// and an environment lookup: on unless its setting is `false` or its kill switch is `0`,
@@ -100,6 +86,13 @@ fn enabled_list(
 /// The features on now, each by its own gate, in [`FEATURES`] order.
 fn enabled_now() -> Vec<String> {
     FEATURES.iter().filter(|f| (f.on)()).map(|f| f.name.to_owned()).collect()
+}
+
+/// The features on now, each by its own gate, as a turn's `harnessMagic.enabled` stamp lists them:
+/// for a tool outside the daemon that must know what a turn may start beside its harness
+/// (`cmux dev stress-mock` refuses to run while one that could call a model is on).
+pub fn on_now() -> Vec<String> {
+    enabled_now()
 }
 
 /// The `harnessMagic` object of a `turn_result` message, made when missing (a message that is

@@ -60,9 +60,19 @@ fn list_method(method: &str) -> Option<&'static str> {
 /// List filters absent, null or empty: the whole list.
 fn whole(params: &Value) -> bool {
     let unset = |k: &str| params.get(k).is_none_or(|v| v.is_null() || v.as_str() == Some(""));
-    ["limit", "cursor", "peer", "status", "localOnly", "topLevelOnly", "excludeStatus", "orderBy"]
-        .into_iter()
-        .all(unset)
+    [
+        "limit",
+        "cursor",
+        "peer",
+        "status",
+        "localOnly",
+        "topLevelOnly",
+        "activeOnly",
+        "excludeStatus",
+        "orderBy",
+    ]
+    .into_iter()
+    .all(unset)
 }
 
 fn excludes_closed(params: &Value) -> bool {
@@ -185,6 +195,14 @@ fn with_tools(params: &Value) -> Result<bool, RpcError> {
 /// [`LIST_PAGE_BYTES`], and builds only those rows ([`page`]): no reply here is too large to
 /// send, and none costs every chat for a few.
 pub(super) async fn sessions(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcError> {
+    // A list that names a cold peer reads its rows back from disk first (`hub/peer_cold.rs`):
+    // they are not in memory while its machine is down, and a list of that machine asks for them.
+    if let Some(peer) = params.get("peer").and_then(Value::as_str).filter(|p| !p.is_empty())
+        && hub.is_cold_peer(peer)
+    {
+        let (hub_ref, peer) = (hub, peer.to_owned());
+        crate::qos::off_worker(|| hub_ref.read_cold_peer(&peer));
+    }
     list(hub, conn, params, None).await
 }
 
@@ -219,12 +237,13 @@ async fn list(
 /// `_acpmux/sessions {pendingOnly: true}`: the sessions with a pending ask
 /// (`Hub::pending_session_summaries`): it summarizes only those chats. It takes no other filter.
 fn pending(hub: &Hub, raw: bool, params: &Value) -> Result<Value, RpcError> {
-    const OTHERS: [&str; 8] = [
+    const OTHERS: [&str; 9] = [
         "limit",
         "peer",
         "status",
         "localOnly",
         "topLevelOnly",
+        "activeOnly",
         "excludeStatus",
         "orderBy",
         "withTools",
@@ -274,7 +293,7 @@ pub(super) async fn watch(hub: &Hub, conn: &Conn, params: &Value) -> Result<Valu
     let on = params.get("enabled").and_then(Value::as_bool).unwrap_or(true);
     let tools = with_tools(params)?;
     conn.watch_tools.store(on && tools, Ordering::SeqCst);
-    conn.set_watching(on);
+    conn.set_watching(on, hub.list_cursor().0);
     // A client watching again may have lost row notices (a host left them out): each chat's next
     // row goes whole, a base it can patch (`session_patch.rs`).
     if on {

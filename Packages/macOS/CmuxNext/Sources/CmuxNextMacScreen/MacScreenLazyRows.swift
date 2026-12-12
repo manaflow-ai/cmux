@@ -29,8 +29,8 @@ final class MacScreenLazyRows: NSView {
 
     /// Up to this many rows build at once, in one stack.
     static let eagerLimit = 40
-    /// The rows of each kind until one of them is measured.
-    private static let estimate: CGFloat = 44
+    /// The rows of each kind until one of them is measured (Settings Phase 1 58 pt row height).
+    private static let estimate: CGFloat = 58
 
     /// `items` as one column of rows, with `separator()` between them when it is given. `paint` inks a row built
     /// later; `resized` tells the page its length changed.

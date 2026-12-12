@@ -17,6 +17,8 @@ pub type Id = u64;
 #[rustfmt::skip]
 pub type JsonValue = serde_json::Value;
 #[rustfmt::skip]
+pub type ListWorkspacesSnapshot = serde_json::Value;
+#[rustfmt::skip]
 pub type PaneRef = serde_json::Value;
 #[rustfmt::skip]
 pub type TabRef = serde_json::Value;
@@ -423,6 +425,17 @@ pub enum CloseReason {
 }
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct CloseSizingPolicy {
+    /// Equalize the surviving same-axis split chain of each closed pane when the screen is unzoomed after removal.
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub even: Option<bool>,
+    /// Rescale surviving scrolling columns equally across the viewport when they fit before the close.
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub fit_columns: Option<bool>,
+}
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CloseTerminalResult {
     pub already_closed: bool,
@@ -715,6 +728,9 @@ pub struct ConversationTabSplit {
     /// Caller-minted public id of the new pane (pane_ and 32 hex digits), as split-client-keys-v1; refused when it exists or ever existed.
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub pane_id: Optional<String>,
+    /// Atomic split sizing policy applied in the same layout commit (even or halve).
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub sizing: Optional<SplitSizingPolicy>,
     /// Caller-minted public id of the new split (split_ and 32 hex digits), as split-client-split-id-v1; refused when it exists or ever existed.
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub split_id: Optional<String>,
@@ -1627,6 +1643,25 @@ pub struct ProcessInfoResult {
 }
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProgramResumeRecord {
+    pub accepted_at_ms: u64,
+    pub argv: Vec<String>,
+    pub cwd: Nullable<String>,
+    pub cwd_from_key: bool,
+    pub exited_at_ms: Nullable<u64>,
+    pub owner_pid: u32,
+    pub state: String,
+    pub terminal_id: String,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProgramResumeRecordsResult {
+    pub records: Vec<ProgramResumeRecord>,
+}
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProgramStatusState {
     #[serde(rename = "working")]
@@ -1995,6 +2030,9 @@ pub struct Screen {
     pub icon: Optional<String>,
     pub id: Id,
     pub layout: Layout,
+    /// Monotonic layout revision incremented on structural or ratio changes to this screen.
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub layout_revision: Option<u64>,
     pub name: Nullable<String>,
     pub panes: Vec<Pane>,
     /// The screen is pinned.
@@ -2670,6 +2708,15 @@ pub struct SplitRespawn {
     pub terminal_id: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub url: Optional<String>,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SplitSizingPolicy {
+    #[serde(rename = "even")]
+    Even,
+    #[serde(rename = "halve")]
+    Halve,
 }
 
 #[rustfmt::skip]
@@ -3569,6 +3616,8 @@ pub struct Tree {
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub order: Option<Vec<Id>>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub page_tree_revision: Option<String>,
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub pane_revision: Option<u64>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub registry_id: Option<String>,
@@ -3577,7 +3626,15 @@ pub struct Tree {
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub seq: Option<u64>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub since_stale: Option<bool>,
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<String>,
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub snapshot_expired: Option<bool>,
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub terminal_revision: Option<u64>,
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub too_large: Option<bool>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub total: Option<u64>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]

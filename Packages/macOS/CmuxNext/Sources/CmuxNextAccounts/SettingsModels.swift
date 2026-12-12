@@ -6,6 +6,9 @@ public import CmuxNextSettings
 public import Foundation
 import Observation
 import CmuxNextWakeups
+import os
+
+private let settingsModelsLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "settings.models")
 
 /// Settings > Models (cmux-tui/docs/model-connections.md): the person's model connections from acpmux
 /// (`_acpmux/connections`), the team's shared keys and the team's members policy, for
@@ -226,6 +229,8 @@ public final class SettingsModels {
                 }
             }
         } catch {
+            // The card only says it could not load: why is said here (no acpmux, a refused or late call).
+            settingsModelsLogger.error("connections read failed: \(String(describing: error), privacy: .public)")
             if mine == generation {
                 available = false
                 watchEnvironment = nil
@@ -245,7 +250,7 @@ public final class SettingsModels {
 
     /// An acpmux `ConnectionsState`: its connections as the page draws them, and its spread.
     func apply(_ reply: JSONValue, preserveNativeSignIns: Bool = false) {
-        var updated = (reply["connections"]?.arrayValue ?? []).compactMap(Self.connection)
+        var updated = Self.pageConnections(reply)
         if preserveNativeSignIns {
             let ids = Set(updated.compactMap { $0["id"]?.stringValue })
             updated.append(contentsOf: connections.filter {
@@ -261,6 +266,11 @@ public final class SettingsModels {
 
     /// One acpmux `Connection` as the page's `ModelConnection` (camelCase). `servesCloud`: whether it can
     /// serve a Cloud chat (Revision 2: the Mac CLI logins do not).
+    /// An acpmux `ConnectionsState`'s connections as the page draws them (``connection(_:)``).
+    public nonisolated static func pageConnections(_ reply: JSONValue) -> [JSONValue] {
+        (reply["connections"]?.arrayValue ?? []).compactMap(connection)
+    }
+
     nonisolated static func connection(_ value: JSONValue) -> JSONValue? {
         guard let id = value["id"]?.stringValue, !id.isEmpty, let kind = value["kind"]?.stringValue, kinds.contains(kind) else { return nil }
         let strings = { (key: String, camel: String) -> JSONValue in
@@ -269,7 +279,7 @@ public final class SettingsModels {
         let text = { (key: String) -> JSONValue in value[key]?.stringValue.map(JSONValue.string) ?? .null }
         let provider = value["provider"]?.stringValue.flatMap { provider in
             if kind == "endpoint" || kind == "grok-plan" || kind == "copilot-plan" || kind == "kimi-plan" || providers.contains(provider) { return provider }
-            if kind == "native-login", ["gemini", "grok", "cursor"].contains(provider) { return provider }
+            if kind == "native-login", ["gemini", "antigravity", "grok", "cursor"].contains(provider) { return provider }
             return nil
         } ?? (kind == "claude-login" || kind == "claude-token" ? "anthropic" : "openai")
         let servesCloud = value["serves_cloud"]?.boolValue ?? value["servesCloud"]?.boolValue ?? false
@@ -432,9 +442,14 @@ public final class SettingsModels {
         case "rename":
             guard let id = listedID(params), id != "claude-login",
                   let name = params["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !name.isEmpty, name.count <= 128 else { throw PageError.invalidParams("rename needs a listed route and a name") }
-            guard let instance = params["instance"], instance.stringValue != nil || (id == "codex-login" && instance == .null),
-                  connections.contains(where: { $0["id"]?.stringValue == id && $0["credentialInstance"] == instance }) else {
+                  !name.isEmpty, name.count <= 128,
+                  let listed = connections.first(where: { $0["id"]?.stringValue == id }) else {
+                throw PageError.invalidParams("rename needs a listed route and a name")
+            }
+            let allowsNullInstance = id == "codex-login" || listed["kind"]?.stringValue == "subscription"
+            let instance: JSONValue? = params["instance"] ?? (allowsNullInstance ? JSONValue.null : nil)
+            let validInstance = instance?.stringValue.map { !$0.isEmpty } == true || (allowsNullInstance && instance == .null)
+            guard let instance, validInstance, (listed["credentialInstance"] ?? JSONValue.null) == instance else {
                 throw PageError.invalidParams("rename needs the listed connection instance")
             }
             let expected = instance.stringValue.map { $0 as any Sendable } ?? NSNull()
@@ -442,11 +457,22 @@ public final class SettingsModels {
         case "checkAccess":
             return try await checkAccess(params)
         case "remove":
-            guard let id = listedID(params), let instance = params["instance"]?.stringValue,
-                  connections.contains(where: { $0["id"]?.stringValue == id && $0["credentialInstance"]?.stringValue == instance }) else {
+            guard let id = listedID(params), let listed = connections.first(where: { $0["id"]?.stringValue == id }) else {
                 throw PageError.invalidParams("remove needs the listed connection instance")
             }
-            try await mutate(.connectionsRemove, ["id": id, "instance": instance])
+            if let instance = params["instance"]?.stringValue, !instance.isEmpty {
+                guard listed["credentialInstance"]?.stringValue == instance else {
+                    throw PageError.invalidParams("remove needs the listed connection instance")
+                }
+                try await mutate(.connectionsRemove, ["id": id, "instance": instance])
+            } else {
+                guard listed["kind"]?.stringValue == "subscription",
+                      params["instance"] == nil || params["instance"] == .null,
+                      (listed["credentialInstance"] ?? JSONValue.null) == .null else {
+                    throw PageError.invalidParams("remove needs the listed connection instance")
+                }
+                try await mutate(.routeRemove, ["id": id])
+            }
         case "connectChatGPT":
             return try await connectChatGPT(id: params["id"]?.stringValue)
         case "cancelChatGPT":
@@ -456,7 +482,7 @@ public final class SettingsModels {
             let name = params["provider"]?.stringValue ?? "chatgpt"
             guard let provider = ModelDeviceProvider(rawValue: name),
                   id == nil || connections.contains(where: {
-                      $0["id"]?.stringValue == id && $0["kind"]?.stringValue == provider.connectionKind
+                      $0["id"]?.stringValue == id && provider.matches($0)
                   }) else { throw PageError.invalidParams("sign-in needs a matching subscription") }
             if case .showingChallenge(let challenge) = chatgptDevice,
                Double(challenge.expiresAt) <= Date.now.timeIntervalSince1970 {

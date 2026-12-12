@@ -99,6 +99,8 @@ impl Hub {
         }
         if let Some(id) = session_id {
             params.set("sessionId", json!(id));
+        } else if let Some(rules) = crate::context_inventory::new_session_rules(meta, profile) {
+            crate::context_inventory::send_session_rules(&mut params, rules);
         }
         params
     }
@@ -145,9 +147,7 @@ impl Hub {
                 .cmux_context
                 .as_deref()
                 .is_some_and(|parts| parts.iter().any(|p| p.source == crate::agent_card::SOURCE));
-            (has && !m.remote_origin).then(|| {
-                (m.harness.clone(), m.cwd.clone(), m.auto_session.as_ref().is_some_and(|a| a.auto))
-            })
+            (has && !m.remote_origin).then(|| (m.harness.clone(), m.cwd.clone(), false))
         }) else {
             return;
         };
@@ -283,7 +283,13 @@ impl Hub {
         }
         if meta.remote_origin {
             let cfg = self.config.read().await;
-            super::resolve::admit_remote_profile(&cfg, &meta.harness, &mut p, defaults_env)?;
+            super::resolve::admit_remote_profile(
+                &cfg,
+                &meta.harness,
+                &mut p,
+                defaults_env,
+                Some(meta.cwd.as_path()),
+            )?;
         }
         let home = dirs::home_dir().unwrap_or_default();
         let model = meta.model_request.clone().unwrap_or_default();
@@ -297,7 +303,13 @@ impl Hub {
         meta.apply_chat_store(&mut p.env);
         // The session's own env last, over the preset, never expanded: its
         // values were checked as given (session_env.rs).
-        let requested_claude_team = launch_requires_claude_team(meta);
+        // The Cloud chat proof's model stub on this machine (key_check.rs CI_MODEL_STUB_FILE): the
+        // machine's own choice, pointed at the stub, decides the route over the start's.
+        let ci_model_stub = crate::key_check::ci_model_stub_base(&home);
+        if let Some(base) = ci_model_stub.as_deref() {
+            tracing::warn!(session = %meta.id, %base, code = "credentials.ci_model_stub", "a CI model stub on this machine's loopback: the start's team route and delivered credential are set aside");
+        }
+        let requested_claude_team = launch_requires_claude_team(meta) && ci_model_stub.is_none();
         for (k, v) in &meta.session_env {
             if requested_claude_team && k == "CMUX_CLAUDE_AUTH" {
                 continue;
@@ -306,10 +318,7 @@ impl Hub {
         }
         // A chat a person started asks sr2 for its person reserve (`sr2_priority.rs`), decided
         // here from who created it, after the session env: never a profile's or request's.
-        crate::sr2_priority::mark(
-            &mut p.env,
-            meta.created_by.as_ref().is_some_and(|c| c.kind == crate::store::CreatorKind::Person),
-        );
+        crate::sr2_priority::mark(&mut p.env, super::host_level::sr2_person(meta));
         // A remote-origin chat with no answer of its own (a phone or Web client started it; one
         // another Mac's daemon started carries that Mac's, `cmux_tools_answer.rs`) gets none of
         // cmux's servers (`agent_tools::left_out`), and its person's own `cmux` entry gets `off`.
@@ -422,8 +431,8 @@ impl Hub {
         }
         // The owner's Cloud credential: straight to the provider, no coderouter route
         // (`agent_credentials.rs`). Its names only are logged, never a value.
-        let direct = if let Some(c) =
-            credential.filter(|_| !requested_claude_team && !requires_claude_login)
+        let direct = if let Some(c) = credential
+            .filter(|_| !requested_claude_team && !requires_claude_login && ci_model_stub.is_none())
         {
             c.check_launch_destination()?;
             let family = crate::config::derive_family(&meta.harness, &p);
@@ -459,9 +468,11 @@ impl Hub {
             self.apply_route(meta, forking, profile, &mut p.env).await?
         };
         // Codex on a cmux Cloud machine: the image's own-or-team rule, as its launcher applies it
-        // (codex_cloud_auth.rs). A bound route or the owner's credential owns the provider instead.
+        // (codex_cloud_auth.rs). A bound route or the owner's credential owns the provider instead,
+        // and so does a gateway launcher (`sr2 codex app-server`): it signs in and routes itself.
         if !direct
             && crate::codex_app_server::is_profile_launch(&p.argv)
+            && !crate::codex_app_server::is_profile_launcher(&p.argv)
             && !p.env.contains_key(crate::routes::NAME_KEY)
         {
             let env = p.env.clone();
@@ -875,7 +886,10 @@ impl Hub {
             // Validate every executable after expansion and launcher
             // substitution. The Codex bridge replaces argv0 with CODEX_PATH
             // inside `harness_command`, so freeze that final program too.
-            if crate::codex_app_server::is_profile_launch(&p.argv) {
+            // A gateway launcher (`sr2 codex app-server`) runs as itself: `CODEX_PATH` is unused.
+            if crate::codex_app_server::is_profile_launch(&p.argv)
+                && !crate::codex_app_server::is_profile_launcher(&p.argv)
+            {
                 if let Some(program) = p.env.get_mut("CODEX_PATH").filter(|p| !p.is_empty()) {
                     *program = super::resolve::remote_executable(program)?;
                     super::resolve::refuse_remote_cwd_executable(program, &meta.cwd)?;
@@ -970,6 +984,32 @@ impl Hub {
                 &mut p.argv,
                 Path::new(&meta.cwd),
             );
+        }
+        // Hook entries of Claude Code's user settings a registered hook provider owns
+        // (hook_owned_settings.rs): the chat loads the user settings without them, so a settings
+        // file that drifted back to them runs nothing beside the provider. Last of the
+        // `--settings` writers, so it merges under their one value. A remote chain refuses a
+        // profile `--settings`; a launcher of its own may pass a `--settings` over this one.
+        // A wrapper launcher gets the same settings as a file named in its env instead.
+        if profile.kind == crate::config::HarnessKind::ClaudeStdio && !meta.remote_origin {
+            let home = crate::config::home();
+            let owns = crate::hook_providers::owned_patterns(&crate::hook_providers::load(&home));
+            if !owns.is_empty()
+                && let Some(dir) = crate::hook_owned_settings::config_dir(&p.env)
+            {
+                let cwd = Path::new(&meta.cwd);
+                let left_out = if crate::claude_cloud_auth::launches_claude_itself(&p.argv) {
+                    crate::hook_owned_settings::apply(&mut p.argv, cwd, &dir, &owns)
+                } else {
+                    crate::hook_owned_settings::export_for_wrapper(
+                        &mut p.env, &home, cwd, &dir, &owns,
+                    )
+                };
+                if left_out > 0 {
+                    crate::gauges::hook_owned().left_out(left_out);
+                    tracing::info!(session = %meta.id, left_out, "hook providers: owned entries left out of the user settings");
+                }
+            }
         }
         // The MCP servers this chat turned off (`tools.rs`): Claude Code never calls their tools.
         if profile.kind == crate::config::HarnessKind::ClaudeStdio {

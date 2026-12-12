@@ -56,6 +56,12 @@ python3 tests/test_check_pool_whole_baseline.py
 [package-dependency-lists]
 python3 scripts/cmux-next/check-package-dependency-lists.py
 python3 scripts/cmux-next/tests/test_check_package_dependency_lists.py
+# Why: 2026-12-05, #75012 and #74898 each added MobileHostSupervisor.SessionExposureError (a53b5c9 did not compile)
+[swift-duplicate-types]
+python3 -I scripts/cmux-next/check-swift-duplicate-types.py
+python3 -I scripts/cmux-next/tests/test_check_swift_duplicate_types.py
+# Why: 2026-12-06, five fix pull requests for the one #75699 base red (#75736 #75738 #75795 #75808 #75809)
+python3 -I tests/test_base_red_fix_dedup.py
 [tier-routing]
 python3 tests/test_cmux_next_route.py
 python3 tests/test_cmux_next_base_tier.py
@@ -178,6 +184,8 @@ bash scripts/cmux-next/tests/request-tree-publish.test.sh
 bash scripts/cmux-next/tests/check-app-ffi-pin.test.sh
 bash scripts/cmux-next/tests/app-ffi-release-paths.test.sh
 bash scripts/cmux-next/tests/stamp-app-ffi-mtimes.test.sh
+# Why: a Rust FFI merge with no published CCmuxAppFFI release must not fail the nightly pin step.
+bash scripts/cmux-next/tests/nightly-app-ffi-tip-pin.test.sh
 bash scripts/cmux-next/tests/cargo-test-selected.test.sh
 bash scripts/cmux-next/tests/cargo-test-wine.test.sh
 bash scripts/cmux-next/tests/daemon-capabilities-fresh.test.sh
@@ -271,6 +279,8 @@ python3 -I scripts/cmux-next/tests/test_herdr_sync.py
 python3 -I scripts/cmux-next/tests/test_build_names.py
 # Why: note-507
 python3 -I scripts/cmux-next/tests/test_hot_verify_ci.py
+# Why: PR #73397: the look picks its flow from the PR's changed paths
+python3 -I scripts/cmux-next/tests/test_look_flow.py
 # Why: 2026-11-24-checks-26.md
 python3 -I scripts/cmux-next/tests/test_rj_rows.py
 # Why: 2026-11-24-checks-27.md

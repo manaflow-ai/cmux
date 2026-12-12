@@ -7,10 +7,7 @@ import { FLOAT_MARGIN, type SessionInfoPlacement } from "../session-info/session
 import { useUnderSessionInfo } from "../session-info/underSessionInfo";
 import { ComputerUsePreviewCard } from "./ComputerUsePreviewCard";
 import {
-  computerUsePreviewDocked,
   setComputerUsePreviewControls,
-  useComputerUsePreviewControls,
-  useComputerUsePreviewMoves,
   useComputerUsePreviewRoom,
   type ComputerUsePreview,
 } from "./computerUsePreview";
@@ -111,15 +108,11 @@ function GalleryComputerUsePreview({ preview, chat, sessionInfo, dropTarget, lab
     setComputerUsePreviewControls(!labsOff);
     return () => setComputerUsePreviewControls(true);
   }, [labsOff]);
-  const movable = useComputerUsePreviewControls();
-  // As the pane does (App.tsx): no card in a pane too narrow to keep its room. A close, a drag or a
+  // As the pane does (App.tsx): no card in a pane too narrow for it. A close, a drag or a
   // resize goes through the page's store, which the card draws at once (no host here
   // to echo it).
   const room = useComputerUsePreviewRoom();
   const shown = room ? preview : null;
-  // Moved, larger or dismissed, the card no longer sits beside the column: the column takes its room back.
-  const moved = useComputerUsePreviewMoves(shown);
-  const beside = moved !== null && computerUsePreviewDocked(moved, movable) && !sessionInfo;
   // As Session Info does (SessionInfo.tsx SessionInfoPresence): it publishes where the card under it goes.
   useUnderSessionInfo(shell, sessionInfo !== undefined, sessionInfo === "push", FLOAT_MARGIN, UNDER_HEADER);
   return (
@@ -132,8 +125,8 @@ function GalleryComputerUsePreview({ preview, chat, sessionInfo, dropTarget, lab
       // here was 0 and the shell's overflow clip hid the card: a click on Hide Preview missed it.
       style={{ position: "relative", height: "100vh" }}
     >
-      {/* With Session Info open, the column keeps no room of its own for the card (App.tsx previewBeside). */}
-      <div className="acpmux-main" data-cu-preview={beside ? "" : undefined}>
+      {/* The card floats over the chat: the column keeps no room for it (App.tsx). */}
+      <div className="acpmux-main">
         <div className="acpmux-stage" style={{ height: "100%" }}>
           <ComputerUsePreviewCard preview={shown} onClose={() => {}} />
           {chat && (
@@ -170,7 +163,7 @@ const closeHover: Play = async (ctx) => {
   await ctx.hover({ role: "button", name: "Hide Preview" });
 };
 
-/// A close: the card is dismissed for the session, with nothing left where it sat.
+/// A close: the card is dismissed for that run, with nothing left where it sat.
 const close: Play = async (ctx) => {
   await ctx.click({ role: "button", name: "Hide Preview" });
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-cu-preview") === null);
@@ -263,7 +256,7 @@ export default componentEntry<Props>({
       },
     },
     "beside-chat": {
-      note: "The column keeps the card's room: the prompt wraps before the card, nothing runs under it. Narrow panes show no card.",
+      note: "The card floats over the chat's top right: the column keeps its full width and never moves for the card. Narrow panes show no card.",
       props: { preview: running, chat: true },
     },
     "beside-inspector": {
@@ -286,8 +279,7 @@ export default componentEntry<Props>({
       checks: {
         layoutShiftMax: {
           value: 0.025,
-          reason:
-            "The click enlarges the card and the column takes back the room it kept for the small card (measured 0.014-0.016): the reflow is the design.",
+          reason: "The click enlarges the card: its own box grows over the chat's top right; the column never moves.",
         },
       },
     },
@@ -310,12 +302,12 @@ export default componentEntry<Props>({
       checks: {
         layoutShiftMax: {
           value: 0.002,
-          reason: "Hide takes the card away and the column takes back its room; nothing else in the pane moves.",
+          reason: "Hide takes the card away; nothing else in the pane moves.",
         },
       },
     },
     dragged: {
-      note: "Dragged to the pane's bottom left: the card stays inside the pane at any size, and the column takes its room back.",
+      note: "Dragged to the pane's bottom left: the card stays inside the pane at any size, over the chat.",
       props: { preview: { ...as("cua_gallery_dragged"), place: { x: 0, y: 1, size: "small" } }, chat: true },
     },
     "dragged-middle": {

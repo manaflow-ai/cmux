@@ -747,7 +747,7 @@ describe("the adaptive limit (PROVIDER_CREATE_ADMISSION adaptive)", () => {
     const A = adaptive(3, { slowLane: 0 });
     const queue = new CreateAdmissionQueue(memoryLedgerStorage());
     for (const holder of ["a", "b", "c"]) await queue.admit(holder, A);
-    const waits = watch(queue.admit("d", { ...A, queueWaitMs: 200_000 }));
+    const waits = watch(queue.admit("d", { ...A, queueWaitMs: SLOW_LANE_LEASE_MS + 60_000 }));
     await vi.advanceTimersByTimeAsync(SLOW_LANE_LEASE_MS - 1);
     expect(waits.answer).toBeNull();
     await vi.advanceTimersByTimeAsync(1);

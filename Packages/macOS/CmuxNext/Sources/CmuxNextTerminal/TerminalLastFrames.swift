@@ -55,10 +55,15 @@ public struct TerminalLastFrames {
     }
 
     /// `key`'s workspace hibernated (its terminal just evicted): its frame leaves memory for a file and a
-    /// ``DormantRecord`` (``TerminalDormantFrames``); its picture stays for the hover card. A warm-set eviction
-    /// keeps its frame in memory, so a quick switch back shows it with no read.
-    public mutating func stow(_ key: String) {
+    /// ``DormantRecord`` (``TerminalDormantFrames``); its picture stays for the hover card. Skips PNG encoding
+    /// under memory pressure or when the frame's point size no longer matches the pane's current target size.
+    public mutating func stow(_ key: String, targetSize: CGSize? = nil, underMemoryPressure: Bool = false) {
         guard let frame = removeFrame(key) else { return }
+        if underMemoryPressure { return note("skipped_sleep_pressure") }
+        if let targetSize, targetSize.width >= 1, targetSize.height >= 1,
+           abs(frame.pointSize.width - targetSize.width) > 1 || abs(frame.pointSize.height - targetSize.height) > 1 {
+            return note("skipped_sleep_mismatch")
+        }
         dormant.stow(frame, key: key)
         note("slept")
     }
@@ -88,10 +93,10 @@ public struct TerminalLastFrames {
     /// eviction in a 9-workspace, 18-terminal session, and every switch back showed an empty pane.
     public static func capacity(warm: Int) -> Int { capacity(warm: warm, physicalBytes: ProcessInfo.processInfo.physicalMemory) }
 
-    /// ``capacity(warm:)`` for a Mac with `physicalBytes` of memory.
+    /// ``capacity(warm:)`` for a Mac with `physicalBytes` of memory (capped at `warm + 32`).
     public static func capacity(warm: Int, physicalBytes: UInt64) -> Int {
         guard warm > 0 else { return 0 }
-        return warm + min(128, Int((physicalBytes / 32) / frameCostBytes))
+        return warm + min(32, Int((physicalBytes / 32) / frameCostBytes))
     }
 
     /// One frame of a large pane on a 2x display (about 1800 x 1100 points, BGRA): 24 MB.

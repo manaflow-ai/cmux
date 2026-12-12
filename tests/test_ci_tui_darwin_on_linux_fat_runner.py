@@ -39,23 +39,23 @@ def run(fat: str, darwin_builder: str = "linux", packages: str = "false") -> lis
         ARTIFACT_PREFIX="cmux-tui",
         VERIFY_LINUX_ARM64="false",
     )
-    out = subprocess.run([sys.executable, "-c", matrix_script()], env=env, check=True, capture_output=True, text=True).stdout
+    out = subprocess.run([sys.executable, "-c", matrix_script()], env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
     line = next(l for l in out.splitlines() if l.startswith("matrix="))
     return json.loads(line.removeprefix("matrix="))["include"]
 
 
 class DarwinOnLinuxFatRunner(unittest.TestCase):
     def test_nightly_path_darwin_cross_legs_take_the_fat_runner(self) -> None:
-        legs = {t["target"]: t["runner"] for t in run("cmux-gcp-nightly-jit-x64")}
-        self.assertEqual(legs["aarch64-apple-darwin"], "cmux-gcp-nightly-jit-x64")
-        self.assertEqual(legs["x86_64-unknown-linux-musl"], "cmux-gcp-nightly-jit-x64")
+        legs = {t["target"]: t["runner"] for t in run("cmux-need-secret-nightly")}
+        self.assertEqual(legs["aarch64-apple-darwin"], "cmux-need-secret-nightly")
+        self.assertEqual(legs["x86_64-unknown-linux-musl"], "cmux-need-secret-nightly")
 
     def test_without_a_fat_runner_darwin_cross_legs_keep_the_linux_pool(self) -> None:
         legs = {t["target"]: t["runner"] for t in run("")}
         self.assertEqual(legs["aarch64-apple-darwin"], "cmux-linux")
 
     def test_native_mac_builder_keeps_the_mac_runner(self) -> None:
-        legs = {t["target"]: t["runner"] for t in run("cmux-gcp-nightly-jit-x64", darwin_builder="mac")}
+        legs = {t["target"]: t["runner"] for t in run("cmux-need-secret-nightly", darwin_builder="mac")}
         self.assertEqual(legs["aarch64-apple-darwin"], "mac-pool")
 
     def test_mac_arm64_builder_moves_only_the_intel_leg_to_linux(self) -> None:
@@ -71,12 +71,12 @@ class DarwinOnLinuxFatRunner(unittest.TestCase):
     def test_fat_runner_legs_are_marked_own_vm_and_others_are_not(self) -> None:
         # own_vm keeps a leg on its build VM on a retry (cmux-tui-build-package.yml runs-on): the retry label
         # one-shots, where the darwin cross leg built cold for 90-103 min (jobs 141527503601, 141527532506).
-        legs = {t["target"]: t["own_vm"] for t in run("cmux-gcp-build-jit-x64")}
+        legs = {t["target"]: t["own_vm"] for t in run("cmux-need-build-l")}
         self.assertTrue(legs["aarch64-apple-darwin"])
         self.assertTrue(legs["x86_64-unknown-linux-musl"])
         self.assertTrue(legs["aarch64-unknown-linux-musl"])
         self.assertFalse(any(t["own_vm"] for t in run("")))
-        mac = {t["target"]: t["own_vm"] for t in run("cmux-gcp-build-jit-x64", darwin_builder="mac")}
+        mac = {t["target"]: t["own_vm"] for t in run("cmux-need-build-l", darwin_builder="mac")}
         self.assertFalse(mac["aarch64-apple-darwin"])
 
     def test_linux_builder_still_refuses_packages(self) -> None:

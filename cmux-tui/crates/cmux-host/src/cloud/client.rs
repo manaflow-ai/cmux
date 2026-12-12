@@ -884,15 +884,38 @@ impl<H: Http> CloudClient<H> {
         super::machine_request::reply_for(&answer)
     }
 
+    /// `cmux machine resize` as this machine's `vm` install (`machine_resize.rs`, checked before
+    /// it gets here): the op names this machine, never the caller's.
+    pub fn machine_resize(
+        &mut self,
+        ask: &super::machine_resize::ResizeAsk,
+        usage: Option<super::machine_resize::Usage>,
+        now_wall_ms: u64,
+    ) -> Value {
+        let request = super::machine_resize::request(ask, &self.bound.machine, usage);
+        let answer = self.op(&request, now_wall_ms);
+        super::machine_resize::reply_for(&answer)
+    }
+
     /// `cmux machine keep-warm` as this machine's `vm` install (`keep_warm.rs`, checked before it
-    /// gets here): the op names this machine, never the caller's.
+    /// gets here): the op names this machine, never the caller's. A keep-warm sets the hold's end,
+    /// so one that got no answer (or a 5xx) is asked again for [`PATIENCE`]: cmux VM run
+    /// 48596825725 answered the agent `machine.unreachable` on one lost send.
     pub fn machine_keep_warm(
         &mut self,
         ask: &super::keep_warm::KeepWarmAsk,
         now_wall_ms: u64,
     ) -> Value {
         let request = super::keep_warm::request(ask, &self.bound.machine);
-        let answer = self.op(&request, now_wall_ms);
+        // Holding a machine warm sets one deadline, so repeating it cannot apply twice; a first
+        // request after a pause often finds its pooled connection dead and fails with no answer.
+        let answer = patiently("the keep-warm request", || {
+            let answer = self.op(&request, now_wall_ms);
+            if answer == Answer::Transport {
+                self.http.reset();
+            }
+            answer
+        });
         super::keep_warm::reply_for(&answer)
     }
 
@@ -957,24 +980,7 @@ impl<H: Http> CloudClient<H> {
         self.post_as_install(super::github::TOKEN_PATH, &body, now_wall_ms)
     }
 
-    /// A hand-off report for one of this machine's sessions (`POST
-    /// /v1/handoffs/<id>/report` as its `vm` install). The hand-off is named
-    /// from the install's user and the session, as the store names it.
-    pub fn handoff_report(
-        &mut self,
-        report: &super::handoff::HandoffReport,
-        now_wall_ms: u64,
-    ) -> (String, Answer) {
-        let id = super::handoff::handoff_id(&self.bound.user, &report.session);
-        let answer = self.post_as_install(
-            &super::handoff::report_path(&id),
-            &report.api_body(),
-            now_wall_ms,
-        );
-        (id, answer)
-    }
-
-    /// One raw request on this machine's API origin as its `vm` install (`auto_session.rs`):
+    /// One raw request on this machine's API origin as its `vm` install:
     /// `request.url` is the route's path and its bearer is filled in here. `None` when no
     /// answer came. As [`Self::post_as_install`], only a 401 or an `auth.*` 403 drops the
     /// cached bearer and retries once.

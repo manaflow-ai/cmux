@@ -497,6 +497,9 @@ pub mod method {
     /// it had not synced yet, `store/durability.rs`). A client drops its records above `lastSeq`
     /// and reads the chat from there: the new records reuse those seqs (`peer.rs` `replay_chat`).
     pub const MUX_REWOUND: &str = "_acpmux/rewound";
+    /// `{sessionId, harness, agentSessionId}`: an adopting `session/new` wrote the chat's past
+    /// (`hub/new_request.rs` `AdoptShown`).
+    pub const MUX_ADOPT_SHOWN: &str = "_acpmux/adopt_shown";
     pub const MUX_PRESETS: &str = "_acpmux/presets";
     /// Read or update the effective prompt context for a session.
     pub const MUX_CONTEXT: &str = "_acpmux/context";
@@ -796,6 +799,9 @@ pub mod method {
     /// The permission mode a plain new chat on a harness would start in
     /// (`hub/start_mode.rs`), for the pane's pending chat. Read only.
     pub const MUX_START_MODE: &str = "_acpmux/start_mode";
+    /// The model picker's next pick for one change (`pick_rule.rs`, `hub/pick_view.rs`): `{current,
+    /// change, offers}` -> `{pick, code?, reason?}`.
+    pub const MUX_PICK_NEXT: &str = "_acpmux/pick/next";
     pub const MUX_HISTORY: &str = "_acpmux/history";
     /// A session's last replies, built where its log is (`server/requests/last.rs`): one
     /// answer for `acpmux last`, never a page of its turn per round trip.
@@ -830,9 +836,6 @@ pub mod method {
     /// Every ask waiting on the person and the pull requests without a review verdict, here and
     /// on each peer (`hub/review_queue.rs`); the local socket and the app, a peer its own only.
     pub const MUX_REVIEW_QUEUE: &str = "_acpmux/review_queue";
-    /// A chat's review brief: what it set out to do, what it dropped, where it was unsure
-    /// (`review_brief.rs`), kept beside its log; the local socket and the app only.
-    pub const MUX_REVIEW_BRIEF: &str = "_acpmux/review_brief";
     /// A paused machine's file tree and search from its replica and journal, with no wake
     /// (`server/paused_files.rs`, RFD 0144); the person only.
     pub const MUX_PAUSED_FILES: &str = "_acpmux/paused_files";
@@ -866,8 +869,6 @@ pub mod method {
     pub const MUX_AGENT_HOME: &str = "_acpmux/agent_home";
     /// The person's Accept or Drop of carried-memory proposals, one or a batch.
     pub const MUX_AGENT_HOME_RESOLVE: &str = "_acpmux/agent_home_resolve";
-    /// The rewrite of a chat's prompt coach offer, made once (`server/prompt_coach.rs`).
-    pub const MUX_PROMPT_COACH: &str = "_acpmux/prompt_coach";
     /// Person-facing PR chip reads, scoped to the session's checked-out branch.
     pub const MUX_PULL_REQUEST_ACTION: &str = "_acpmux/pull_request_action";
     pub const MUX_ASK: &str = "_acpmux/ask";
@@ -1013,6 +1014,17 @@ pub mod method {
     pub const MUX_ACCOUNT_SIGN_OUT: &str = "_acpmux/account/sign_out";
     /// Whether GitHub, Codex and Claude are each installed and signed in, for onboarding.
     pub const MUX_ACCOUNT_READINESS: &str = "_acpmux/account/readiness";
+    /// Every provider's accounts with their lifecycle state, for the composer and the new tab
+    /// page (server/account_sign_in/state.rs, account_lifecycle.rs). Who may ask: as sign_in.
+    pub const MUX_ACCOUNTS_STATE: &str = "_acpmux/accounts/state";
+    /// The models one account offers (server/account_sign_in/state.rs). Who may ask: as sign_in.
+    pub const MUX_ACCOUNTS_MODELS: &str = "_acpmux/accounts/models";
+    /// An account's lifecycle change, pushed to local connections that list
+    /// `accounts-events-v1` (account_lifecycle.rs `Change`).
+    pub const MUX_ACCOUNTS_CHANGED: &str = "_acpmux/accounts_changed";
+    /// A chat's account, model and reasoning level in one call (server/account_sign_in/state.rs).
+    /// Who may ask: as sign_in.
+    pub const MUX_CHAT_SELECT: &str = "_acpmux/chat/select";
     // Model connections: the person's ordered ways to pay for a model, for Settings > Models and
     // the inference gateway (server/connections.rs, cmux-tui/docs/model-connections.md). The list:
     // also the local app; every change and every ChatGPT call: the unix socket only.
@@ -1247,6 +1259,15 @@ pub mod method {
     /// may skip its per-connect prompt for a device hub viewer of this account.
     pub const MUX_CONSENT_SCREEN_AUTO: &str = "_acpmux/consent_screen_auto";
     pub const MUX_MACHINE_CONSENT_GET: &str = "_acpmux/machine_consent_get";
+    /// Read grants and their asks (`server/read_grant.rs`): `{}` -> `{grants, asks}`. The app's
+    /// person-proven local connection only.
+    pub const MUX_READ_GRANTS_GET: &str = "_acpmux/read_grants_get";
+    /// `{machine, name?, folder, expiresAt?}` -> `{grant}`: the person grants a folder here.
+    pub const MUX_READ_GRANT_SET: &str = "_acpmux/read_grant_set";
+    /// `{id, allow, expiresAt?}` -> `{grant?}`: the person's answer to a read or owner ask.
+    pub const MUX_READ_GRANT_ANSWER: &str = "_acpmux/read_grant_answer";
+    /// `{id}` -> `{revoked}`: drops a grant or a pending ask. Any local, non-web caller.
+    pub const MUX_READ_GRANT_REVOKE: &str = "_acpmux/read_grant_revoke";
     /// The share host's status (`share_host/`): `{}` -> `acpmux.share-host.status/1`, what
     /// `acpmux share-host status` prints. Local socket only.
     pub const MUX_SHARE_HOST_STATUS: &str = "_acpmux/share_host_status";
@@ -1288,6 +1309,12 @@ pub mod method {
     /// account signing out, leaves its sign-in join and enrolls the next person, with its retry.
     /// Local socket only.
     pub const MUX_MACHINE_SIGNED_IN: &str = "_acpmux/machine_signed_in";
+    /// A join `acpmux host join` wrote while this daemon ran, taken live
+    /// (`server/machine_enroll.rs`, `acpmux host join --apply`): `{}` -> `{applied, relay, carrier}`.
+    /// The relay and hub carrier start from config.json's join with no restart, so an agent or a
+    /// link this daemon holds (a person's chat starting on a just-claimed Cloud machine) keeps
+    /// running. Local socket only.
+    pub const MUX_MACHINE_JOIN_APPLY: &str = "_acpmux/machine_join_apply";
     /// A browser on the web listener presents its own enrolled device credential
     /// (`server/web_device.rs`): `{credential, nonce?, signature?}` -> `{auth: "webDevice"}`. Once per connection;
     /// the connection's hub reads and prompts then go with that credential only. Web only.
@@ -1400,3 +1427,10 @@ mod bounded_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "rpc_line_tests.rs"]
 mod line_tests;
+/// `_meta.acpmux` key: this call waits for the reply and gives it to its caller, so a lane's
+/// report of the turn does not reach the same session again.
+pub(crate) const READS_REPLY_META: &str = "readsReply";
+
+/// On an acceptance: the receiver's inbox holds the message, and the idle receiver does not wake
+/// for it.
+pub(crate) const HELD_IN_INBOX: &str = "heldInInbox";

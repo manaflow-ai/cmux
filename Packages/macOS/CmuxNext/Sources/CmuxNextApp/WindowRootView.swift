@@ -9,112 +9,51 @@ import CmuxNextSidebar
 import CmuxNextTerminal
 import Observation
 
-/// Window content: the sidebar flush on the leading edge (traffic lights sit
-/// on its top), or on the trailing edge (`sidebar.side`, R109; the traffic
-/// lights then sit over the top-left tab strip), and the workspace layout
-/// beside it. `window.titlebar`
-/// "minimal" (the default) has no titlebar strip: the layout reaches the
-/// window's top edge, the traffic lights sit in the top row (the sidebar
-/// header, or with the sidebar hidden the top-left tab strip, which starts
-/// after them), and that row's empty space moves the window. "standard"
-/// adds a compact titlebar across the content column with the workspace
-/// name. Every surface is the one surface token
-/// (`Palette.surfaceBackground`), so sidebar, titlebar, tab strip and
-/// terminal read as one sheet with no panel edges or seams. In a
-/// translucent window that sheet is one material with one theme tint
-/// (`backdropView`, the bottom subview) and everything above it is clear.
+/// Window root: sidebar, titlebar, backdrop material, and workspace content host.
 final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     let titlebar = TitlebarView()
-    /// The window's one material and tint (`WindowBackdrop`); its glass keeps the key look through `activeLook`.
     let backdropView: WindowMaterialView
-    /// Whether Reduce Transparency is on (tests pin it; the host setting
-    /// differs between machines). Internal, not private: the painting itself
-    /// is in `WindowRootView+Surface`.
     let reduceTransparency: @MainActor () -> Bool
-    /// Sets the window's behind-window blur radius (tests record it).
-    /// Internal for the same reason as `reduceTransparency`.
     let applyWindowBlur: @MainActor (NSWindow, Int) -> Void
-    /// The workspace content: the curved main pane, inset and rounded
-    /// (cx-rkgu), or edge to edge.
     let contentHost = MainPaneCardView(frame: .zero)
-    /// The shade over the chrome around the curved main pane.
     let mainPaneShade = MainPaneChromeShadeView(frame: .zero)
-    /// The content host's top and bottom pins (the side pins are in
-    /// `sidePins`); their constants are the main pane's gutter.
     var mainPaneEdges: [NSLayoutConstraint] = []
-    private var mainPaneObservation: Task<Void, Never>?
+    private var mainPaneObservation: OwnedTask?
     let cornerFlush = CornerFlushChrome(frame: .zero)
     let sidebar: SidebarContainerView
-    /// The layout roots that took the sidebar's width motion as a content-area resize (`WindowRootView+ContentAreaMotion`):
-    /// its landing ends it in each of them, even one a workspace switch hid meanwhile.
     var contentAreaMotionRoots = NSHashTable<LayoutRootView>.weakObjects()
-    /// The edge the sidebar sits on (`sidebar.side`, R109).
-    var sidebarSide: SidebarSide = .left {
-        didSet { if sidebarSide != oldValue { applySidebarSide() } }
-    }
-    /// The sidebar, content and title pins of each side (`applySidebarSide`).
+    var sidebarSide: SidebarSide = .left { didSet { if sidebarSide != oldValue { applySidebarSide() } } }
     var sidePins: [SidebarSide: [NSLayoutConstraint]] = [:]
-    private var placementObservation: Task<Void, Never>?
+    private var placementObservation: OwnedTask?
     private var titleHeight: NSLayoutConstraint?
     private var titleLeadingReserve: NSLayoutConstraint?
-    private var tokenObservation: Task<Void, Never>?
+    private var tokenObservation: OwnedTask?
     private var displayOptionsObserver: MainActorObservation?
     private(set) weak var content: NSView?
-    /// Empties AppKit's titlebar drag region: the window moves only through
-    /// `TitlebarDragPolicy` (`ShellWindow.sendEvent`).
     let titlebarBandBlocker = TitlebarDragBlocker(frame: .zero)
-    /// The top-left toolbar band (R68): the static sidebar toggle, above
-    /// the sidebar so it takes clicks while the sidebar animates.
     let toolbarBand = TitlebarToolbarBand(frame: .zero)
-    /// The top row the title bar buttons reveal over (R83): full width,
-    /// takes no clicks.
     let titlebarRevealRegion = PassThroughView(frame: .zero)
-    /// A patch under the traffic lights that fades in with the buttons. It
-    /// is a theme fill, not a second glass material: the window keeps its
-    /// one root material (WindowRootMaterialTests).
     let trafficLightsGlass = TrafficLightsPatch(frame: .zero)
-    /// The sidebar toggle, Back, Forward and the glass patch. With the
-    /// sidebar open they show (unless Minimal Mode or `sidebar.controlsOnHover`); with it
-    /// hidden, `window.titlebarButtons` hover hides them until the top row is
-    /// hovered (`applyTitlebarButtonsMode`).
     private(set) lazy var titlebarReveal = HoverReveal(region: titlebarRevealRegion)
-    /// Held while the pointer is over the sidebar (its chrome reveal).
     var sidebarHoverHold: HoverReveal.Hold?
-    /// The sidebar is hidden (WindowController follows the sidebar model).
-    /// The toggle's glyph follows; the band's width follows the sidebar's
-    /// on-screen width instead (`toolbarBandPresence`).
     var sidebarHidden = false {
         didSet {
             toolbarBand.showSidebarState(hidden: sidebarHidden)
-            if sidebarHidden { endSidebarHoverHold() } // before the band hears of it: no hover holds a hidden sidebar (msg 29542)
+            if sidebarHidden { endSidebarHoverHold() }
             collapsedBand.setSidebarHidden(sidebarHidden)
             applyTitlebarButtonsMode()
-            // With tab bars at the bottom the card's top follows who holds the lights (`mainPaneTopInset`).
             if sidebarHidden != oldValue { needsLayout = true }
         }
     }
-    /// Opens the collapsed band while the top-left corner is hovered.
     let collapsedBand: CollapsedBandReveal
-    let sidebarFloat: SidebarFloat // the hidden sidebar floats from the window's edge (`sidebar.floatOnHover`)
-    /// A fullscreen page has the whole window (`WindowRootView+MainPane`): the content host
-    /// fills it, and the chrome around it hides.
-    var presentsPage = false {
-        didSet { if presentsPage != oldValue { applyPagePresentation() } }
-    }
-    /// The content host's pins to the window's edges while `presentsPage`.
+    let sidebarFloat: SidebarFloat
+    var presentsPage = false { didSet { if presentsPage != oldValue { applyPagePresentation() } } }
     lazy var pagePresentationPins: [NSLayoutConstraint] = [
         contentHost.leadingAnchor.constraint(equalTo: leadingAnchor), contentHost.trailingAnchor.constraint(equalTo: trailingAnchor),
         contentHost.topAnchor.constraint(equalTo: topAnchor), contentHost.bottomAnchor.constraint(equalTo: bottomAnchor),
     ]
-    /// The chrome views `presentsPage` hid.
     var pagePresentationHidden: [NSView] = []
 
-    /// - Parameter sidebar: The window's sidebar.
-    /// - Parameter reduceTransparency: The user's Reduce Transparency
-    ///   setting, read on every theme and display-options change.
-    /// - Parameter applyWindowBlur: Sets the window's behind-window blur
-    ///   radius (the backdrop's ``WindowBackdrop/windowBlurRadius``).
-    /// - Parameter revealClock: Times the collapsed band's close delay.
     init(sidebar: SidebarContainerView, activeLook: ActiveLookScope? = nil,
          reduceTransparency: @escaping @MainActor () -> Bool = { ReduceTransparency.shared.isEnabled },
          applyWindowBlur: @escaping @MainActor (NSWindow, Int) -> Void = { $0.setBackgroundBlurRadius($1) },
@@ -181,15 +120,15 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
                 self?.applyTokens()
                 self.map { $0.applyTitlebarButtonsMode(); TitlebarBandButton.relayoutAll(in: $0) } // a look's button gap and corner too
             }
-        }
-        placementObservation = observePlacement()
+        }.owned()
+        placementObservation = observePlacement().owned()
         contentHost.onFrameChange = { [weak self] in
             self?.updateMainPaneShade()
             self?.onMainPaneMove?()
         }
         wireContentAreaMotion()
         applyMainPane()
-        mainPaneObservation = observeMainPane()
+        mainPaneObservation = observeMainPane().owned()
         // queue: .main: the workspace center may post off main; a selector
         // into this main-actor view trapped there.
         displayOptionsObserver = MainActorObservation(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, center: NSWorkspace.shared.notificationCenter) { [weak self] in
@@ -200,16 +139,6 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
-    nonisolated deinit {
-        guard Thread.isMainThread else { return } // main-proof: returns off the main thread
-        MainActor.assumeIsolated {
-            tokenObservation?.cancel()
-            placementObservation?.cancel()
-            mainPaneObservation?.cancel()
-        }
-    }
 
     var titlebarStyle: TitlebarStyle { DesignSettings.shared.titlebar }
 
@@ -277,7 +206,8 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     }
 
     override func layout() {
-        defer { onHintGeometryChange?() }
+        let liveStart = ResizeStepTimes.startIfLive(window?.inLiveResize) // a resize step's phase, the sidebar's and card's inside
+        defer { onHintGeometryChange?(); ResizeStepTimes.recordLive("window_root_layout", since: liveStart) }
         if let window { TrafficLightsLine.apply(in: window) } // First: the rest reads the lights, now on the top row's line.
         // Before the pass solves the constraints: the lights' frame does not depend on it, and a top set after
         // `super.layout()` showed only on the next pass (bottom tab bars' card sat under the lights until a relayout).
@@ -301,22 +231,23 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
             (window as? ShellWindow)?.noteTrafficLights(lights)
             let local = convert(lights, from: nil)
             // One ink gap before the toggle's glyph and between glyphs (`TopRowSpacing.glyphGap`).
-            (lightsMaxX, lead) = (local.maxX, TopRowSpacing.leadingGap(gap: TopRowSpacing.glyphGap, leadingInk: toolbarBand.slots().leadingInk))
-            midY = WindowTitlebar.topRowLine(in: window).map { bounds.maxY - $0.centerY } ?? local.midY
+            (lightsMaxX, lead, midY) = (local.maxX, TopRowSpacing.leadingGap(gap: TopRowSpacing.glyphGap, leadingInk: toolbarBand.slots().leadingInk), local.midY)
         }
+        if let window, let line = WindowTitlebar.topRowLine(in: window) { midY = bounds.maxY - line.centerY } // full screen too (no lights)
         let presence = toolbarBandPresence
         let bandHeight = TopRowSpacing.buttonSide
         let fullBand = CGRect(x: lightsMaxX + lead, y: midY - bandHeight / 2,
                               width: toolbarBand.slots().width, height: bandHeight)
         let presenceChanged = toolbarBand.presence != presence
         toolbarBand.presence = presence
+        let targetScale = PaneTargetGeometry.resolvedScale(windowScale: window?.backingScaleFactor)
         toolbarBand.frame = WindowTitlebar.alignedFrame(CGRect(x: lightsMaxX + lead * presence, y: fullBand.minY,
                                                               width: fullBand.width * presence, height: bandHeight),
-                                                       scale: window?.backingScaleFactor ?? 1)
+                                                       scale: targetScale)
         // A right sidebar's header is clear of the traffic lights and the band.
         // The reserve is the full band, so the header does not reflow while
         // the sidebar slides out.
-        let alignedFullBand = WindowTitlebar.alignedFrame(fullBand, scale: window?.backingScaleFactor ?? 1), fullBandMaxX = alignedFullBand.maxX
+        let alignedFullBand = WindowTitlebar.alignedFrame(fullBand, scale: targetScale), fullBandMaxX = alignedFullBand.maxX
         toolbarBandReserve = convert(alignedFullBand, to: nil)
         let (left, bandEdge) = (sidebarSide == .left, convert(toolbarBand.frame, to: nil).maxX + Metrics.space2) // the band's edge as it closes up
         sidebar.sidebarView.followToolbarBand(windowControls: left, reserve: left ? fullBandMaxX + Metrics.space2 : Metrics.space3, edgeInWindow: left ? bandEdge : nil)
@@ -338,9 +269,9 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
 
     /// Called after `show(_:)` swaps the content (a top page or a workspace).
     var onContentChange: (() -> Void)?
-    /// A workspace's view is about to hide (a switch to another workspace or a top page) while it is still on screen:
-    /// its chats are pictured now, since a hidden chat never is (`AgentPanePictures.willHide`, #56159).
+    /// A workspace's view is about to hide while still on screen (`AgentPanePictures.willHide`, #56159).
     var willHideWorkspace: ((NSView) -> Void)?
+    var keepsVisible: ((NSView) -> Bool)? // views staying on screen in a dock/stage must not be withdrawn (#74660)
 
     /// Keeps the outgoing content until its unpainted pages paint, or show their pictures after two frames of its screen.
     let paintHold = PanePaintHold(owner: "window.paint-hold", frames: 2)
@@ -355,6 +286,11 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
         let previous = content
         // While an earlier swap waits, the view on screen is the one it keeps.
         let outgoing = paintHold.kept ?? previous
+        let frame = contentHost.bounds
+        let targetScale = PaneTargetGeometry.resolvedScale(windowScale: window?.backingScaleFactor)
+        let workspaceView = view as? WorkspaceContentView
+        workspaceView?.pendingRevealTarget = (size: frame.size, scale: targetScale)
+        defer { workspaceView?.pendingRevealTarget = nil }
         let holds = PanePaintHold.holds(view, replacing: outgoing)
         content = view
         if holds, paintHold.kept != nil {
@@ -365,32 +301,35 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
             // stays (no detach of its panes).
             paintHold.end()
             if !holds {
-                for case let old? in [previous, outgoing] where old !== view { withdraw(old) }
+                for case let old? in [previous, outgoing] where old !== view && keepsVisible?(old) != true { withdraw(old) }
             }
         }
-        let frame = contentHost.bounds
+        (view as? any RevealPreparable)?.prepareForReveal(targetRect: frame, scale: targetScale)
         if view.superview !== contentHost {
-            view.frame = frame
+            if view.frame != frame { view.frame = frame }
             contentHost.addSubview(view)
         } else if view.frame != frame {
             view.frame = frame
         }
         view.autoresizingMask = [.width, .height]
         // Unparked while still hidden, so the subtree hears only the unhide.
-        (view as? WorkspaceContentView)?.setParked(false)
+        workspaceView?.setParked(false)
         view.isHidden = false
+        notifyContentAreaMotionIfActive(for: view)
         let paneCards = (view as? WorkspaceContentView)?.layoutView as? any PaneCardSource
         if holds, let outgoing {
             paintHold.begin(outgoing: outgoing, incoming: view, in: contentHost, release: { [weak self] outgoing in
-                guard let self, outgoing.superview === contentHost, outgoing !== content else { return }
+                guard let self, outgoing.superview === contentHost, outgoing !== content, keepsVisible?(outgoing) != true else { return }
                 withdraw(outgoing)
             }, ended: { [weak self, weak view] in
                 // The shade cuts out the panes on screen: the incoming workspace's once it shows.
                 guard let self, let view, view === content else { return }
                 mainPaneShade.paneCards = paneCards
+                cornerFlush.paneCards = paneCards
             })
         } else {
             mainPaneShade.paneCards = paneCards
+            cornerFlush.paneCards = paneCards
         }
         // A workspace's theme scope inherits this window's room theme.
         view.reparentRootedThemeScope()

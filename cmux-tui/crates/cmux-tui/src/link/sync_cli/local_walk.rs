@@ -31,6 +31,11 @@ use super::{
 /// Most threads a walk lists on.
 const MOST_THREADS: usize = 8;
 
+/// Files the walk finds before it reads its time bound: the cap reads its clock once every
+/// 1,024 files ([`super::super::size_cap::Cap::charge`]), so a listing that stops at its time
+/// bound still holds a first pass of that many files, as a walk on one thread did.
+const FILES_BEFORE_THE_CLOCK: u64 = 1024;
+
 /// One entry of a listed folder, as it goes into the listing.
 enum Item {
     File(String, LocalFile, u64),
@@ -94,7 +99,7 @@ struct Walk<'a> {
 /// `ignores` the `.gitignore` rules from `top` down to `dir` (a copy's; none for a share), by the
 /// module doc of [`super`]. A folder `enter` refuses (by its path from `top`) is never entered and
 /// counts once as skipped.
-pub(super) fn walk_plain_in(
+pub(in super::super) fn walk_plain_in(
     set: &mut LocalSet,
     rules: Rules,
     enter: &(dyn Fn(&str) -> bool + Sync),
@@ -206,7 +211,9 @@ impl Walk<'_> {
     fn next(&self) -> Option<Job> {
         let mut queue = lock(&self.queue);
         loop {
-            if self.until.is_some_and(|until| Instant::now() >= until) {
+            if self.found.load(Ordering::Relaxed) >= FILES_BEFORE_THE_CLOCK
+                && self.until.is_some_and(|until| Instant::now() >= until)
+            {
                 self.timed_out.store(true, Ordering::Relaxed);
                 self.stop.store(true, Ordering::Relaxed);
             }
@@ -226,7 +233,9 @@ impl Walk<'_> {
 
     fn done(&self, jobs: Vec<Job>) {
         let mut queue = lock(&self.queue);
-        queue.jobs.extend(jobs);
+        // Last in, first out, so the folders in it are listed in the order the listing adds them
+        // ([`add_listed`]): a walk stopped at its bounds then keeps the longest run of the listing.
+        queue.jobs.extend(jobs.into_iter().rev());
         queue.busy = queue.busy.saturating_sub(1);
         drop(queue);
         self.ready.notify_all();
@@ -286,7 +295,7 @@ impl Walk<'_> {
                 items.push(Item::Skip(relative.to_string_lossy().into_owned(), Why::NameNotUtf8));
                 continue;
             };
-            if relative == ".DS_Store" {
+            if crate::link::sync_cli::names::local_only(&relative) {
                 continue;
             }
             let name = relative.rsplit('/').next().unwrap_or(relative);
@@ -480,7 +489,7 @@ impl Walk<'_> {
 
 /// The `.git/info/exclude` rules of the repository at `dir`, when its `.git` is a folder and the
 /// file a regular one of a sane size (a worktree's `.git` file names its repository elsewhere).
-fn read_exclude(dir: &Path) -> Option<Gitignore> {
+pub(in super::super) fn read_exclude(dir: &Path) -> Option<Gitignore> {
     let file = dir.join(".git").join("info").join("exclude");
     let meta = std::fs::symlink_metadata(&file).ok()?;
     if !meta.file_type().is_file() || meta.len() > 1 << 20 {
@@ -492,7 +501,7 @@ fn read_exclude(dir: &Path) -> Option<Gitignore> {
 }
 
 /// What goes of the file at `relative` of a git folder.
-pub(super) enum GitPick {
+pub(in super::super) enum GitPick {
     /// It stays here.
     Leave,
     /// These bytes go in its place (a config with only allow-listed settings, a reflog with no
@@ -504,7 +513,7 @@ pub(super) enum GitPick {
 
 /// What goes of the file at `relative` of a git folder (`name` in `dir`, at `path`, as `entry`
 /// found it), by the rules in the module doc: a repository's own, or one inside a plain copy.
-pub(super) fn git_pick(
+pub(in super::super) fn git_pick(
     relative: &str,
     path: &Path,
     dir: &place::Dir,
@@ -528,7 +537,7 @@ pub(super) fn git_pick(
         let text = String::from_utf8_lossy(&bytes).into_owned();
         return Ok(GitPick::Bytes(clean_config(&text).into_bytes()));
     }
-    if data_at.is_some_and(|index| parts[index] == "logs") {
+    if data_at.and_then(|index| parts.get(index)) == Some(&"logs") {
         let Some(bytes) = read()? else { return Ok(GitPick::Leave) };
         let text = String::from_utf8_lossy(&bytes).into_owned();
         let cleaned: String = text.split_inclusive('\n').map(without_user_info).collect();

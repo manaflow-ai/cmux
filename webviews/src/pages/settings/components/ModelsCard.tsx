@@ -1,8 +1,7 @@
 import { useSearch } from "@tanstack/react-router";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Skeleton } from "../../../ui/Skeleton";
 import { useSettingsState, useStore } from "../context";
-import { Switch } from "../editors/ToggleEditor";
 import { agentBrandSpec } from "../../../agent-session/shared/agentBrands.generated";
 import { CLOUD_CHATGPT_SIGN_IN_READY } from "../../../agent-session/shared/cloudModelConnections";
 import {
@@ -17,15 +16,16 @@ import { revealRow } from "../keyboard";
 import { CLOUD_MODELS_ADD_FOCUS, CLOUD_MODELS_FOCUS, MODELS_ADD_FOCUS, type SettingsSearch } from "../router";
 import { t } from "../strings";
 import { GroupHeader } from "./GroupHeader";
+import { IncludedModelsSection } from "./IncludedModelsSection";
 import { EmptyCallout } from "./EmptyCallout";
 import { ModelConnectionDialog } from "./ModelConnectionDialog";
 import { ModelConnectionRow, ModelRow, type RowAction } from "./ModelConnectionRow";
 import { ModelProviderPicker } from "./ModelProviderPicker";
-import { MembersSection, OrganizationSection, sharedModelKeyName } from "./ModelsTeamSections";
+import { ModelProviderStack } from "./ModelProviderStack";
 import { SettingsErrorRow } from "./SettingsErrorRow";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 import {
   isCloudSubscription,
-  isLocalOnlyPlan,
   moveId,
   providerFamily,
   tokenTimeRemaining,
@@ -33,6 +33,8 @@ import {
   type Run,
   type SetupSelection,
 } from "./modelConnections";
+import { rememberAccountEmails } from "../../shared/accountLabels";
+import { buildProviderStacks, stackRouteForCatalogId, type StackLoginMethodId } from "./modelStacks";
 
 type Selection = (SetupSelection | RowAction) & { returnTo?: HTMLElement };
 type SetupVisit = { request: string; ids: Set<string>; connected: boolean };
@@ -47,7 +49,9 @@ export function CloudModelsCard({ focus, reveal }: { focus: string | null; revea
 }
 
 function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; cloud: boolean; reveal?: boolean }) {
-  const { models, modelsSettled } = useSettingsState();
+  const { models, modelsSettled, harnesses } = useSettingsState();
+  // Included models (Particle) are left out while their release flag is off.
+  const particleOn = useReleaseFlag("particleInferenceRelease");
   const search = useSearch({ strict: false }) as SettingsSearch;
   const { open } = search;
   const fromSend = cloud && search.fromSend;
@@ -71,7 +75,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const [setupVisit, setSetupVisit] = useState<SetupVisit | null>(null);
   const [checkedNamedVisit, setCheckedNamedVisit] = useState<string | null>(null);
   const [formError, setFormError] = useState(false);
-  const spreadId = useId();
   const section = useRef<HTMLElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -88,7 +91,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
         c.provider === "openrouter"),
   );
   const routeRows = cloud ? cloudRows : connections.filter((c) => c.kind !== "native-login");
-  const cloudTeamKeys = cloud && models?.organization.team ? models.organization.keys.filter((key) => key.set) : [];
   const cloudClaude = models?.cloudClaudeLogin;
   const namedVisit = machineName ? request : null;
   const explicitVisit = machine ? request : null;
@@ -147,6 +149,10 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const claudeAvailable = models?.claudeCodeAvailable;
   const cloudClaudeMachine = cloud && !namedVisit && claudeLogin?.machineName;
   useEffect(() => {
+    if (!cloud) void store.runHarnesses({ action: "refresh" });
+  }, [cloud, store]);
+
+  useEffect(() => {
     if (available && (cloud || claudeAvailable !== false)) {
       const checked = store.runModels({
         action: "checkClaudeLogin",
@@ -184,6 +190,17 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       void store.runModels({ action: "checkGoogleLogin", agent: "gemini" });
     }
   }, [available, cloud, store]);
+  useEffect(() => {
+    const discovered: Record<string, string | null> = {};
+    for (const c of connections) {
+      discovered[c.id] = c.signedIn && c.email ? c.email : null;
+    }
+    for (const account of harnesses?.accounts ?? []) {
+      const email = account.signedIn && account.email ? account.email : null;
+      if (email || !(account.id in discovered)) discovered[account.id] = email;
+    }
+    if (Object.keys(discovered).length > 0) rememberAccountEmails(discovered);
+  }, [connections, harnesses?.accounts]);
   const now = Date.now();
   const cloudRunnerStatus = (connection: ModelConnection): "updating" | "offline" | "notReady" | undefined => {
     const runner = connection.launchHarness;
@@ -331,10 +348,18 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const close = () => {
     if (!selection) return;
     const trigger = selection.returnTo;
+    const removingId =
+      rowAction?.kind === "replaceClaudeToken"
+        ? rowAction.connection.id
+        : rowAction?.kind === "disconnect"
+          ? (rowAction.connection?.id ?? rowAction.harnessAccount?.id)
+          : undefined;
     const removingTrigger =
       (rowAction?.kind === "disconnect" || rowAction?.kind === "replaceClaudeToken") &&
-      trigger?.dataset.menu === `connection-${rowAction.connection.id}` &&
-      !store.getSnapshot().models?.personal.connections.some((c) => c.id === rowAction.connection.id);
+      !!removingId &&
+      (trigger?.dataset.menu === `connection-${removingId}` || trigger?.dataset.menu === `account-${removingId}`) &&
+      !store.getSnapshot().models?.personal.connections.some((c) => c.id === removingId) &&
+      !store.getSnapshot().harnesses?.accounts?.some((a) => a.id === removingId);
     returnFocus.current = trigger?.isConnected && !removingTrigger ? trigger : addButton.current;
     setSelection((current) => (current === selection ? null : current));
     if (formError) clearError();
@@ -361,6 +386,21 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       }
     }
   };
+  const runAndSyncHarnesses: Run = (gesture, onVerificationFailure) => {
+    const syncsHarnesses =
+      !cloud &&
+      (gesture.action === "addKey" ||
+        gesture.action === "addClaudeToken" ||
+        gesture.action === "remove" ||
+        gesture.action === "rename" ||
+        gesture.action === "enable" ||
+        gesture.action === "signOutClaude" ||
+        gesture.action === "finishClaudeLogin");
+    return run(gesture, onVerificationFailure).then((ok) => {
+      if (ok && syncsHarnesses) void store.runHarnesses({ action: "refresh" });
+      return ok;
+    });
+  };
   const rowRun: Run = (gesture) => {
     setFormError(false);
     if (gesture.action === "signOutClaude" && cloud && claudeLogin?.machine) {
@@ -370,11 +410,11 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       const login = gesture.agent === "antigravity" ? models?.cloudAntigravityLogin : models?.cloudGeminiLogin;
       if (login?.machine) return run({ ...gesture, machine: login.machine });
     }
-    return run(gesture);
+    return runAndSyncHarnesses(gesture);
   };
   const panelRun: Run = (gesture, onVerificationFailure) => {
     setFormError(true);
-    if (gesture.action === "finishClaudeLogin") return run({ ...gesture, ...claudeScope });
+    if (gesture.action === "finishClaudeLogin") return runAndSyncHarnesses({ ...gesture, ...claudeScope });
     if (gesture.action === "connectClaude") {
       return run({
         ...gesture,
@@ -395,7 +435,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
         return ok;
       });
     }
-    if (gesture.action !== "connectChatGPTDevice") return run(gesture, onVerificationFailure);
+    if (gesture.action !== "connectChatGPTDevice") return runAndSyncHarnesses(gesture, onVerificationFailure);
     const enablePlan =
       cloud &&
       (gesture.provider ?? "chatgpt") === "chatgpt" &&
@@ -411,6 +451,13 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const localConnectionFocus = focus?.startsWith("models.connection.")
     ? focus.slice("models.connection.".length)
     : focus;
+  const stacks = !cloud ? buildProviderStacks(displayed, harnesses?.accounts, harnesses?.nativeUsage) : [];
+  const [addingStack, setAddingStack] = useState<{ id: string; method?: StackLoginMethodId } | null>(null);
+  const addingStackId = addingStack?.id ?? null;
+  const hasAddingStack = addingStack ? stacks.some((stack) => stack.id === addingStack.id) : false;
+  useEffect(() => {
+    if (addingStack && !hasAddingStack) setAddingStack(null);
+  }, [addingStack, hasAddingStack]);
 
   const unsupported =
     cloud &&
@@ -444,7 +491,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
               />
             </div>
           )}
-          {available && cloud && !unsupported && displayed.length === 0 && cloudTeamKeys.length === 0 && (
+          {available && cloud && !unsupported && displayed.length === 0 && (
             <div className="row row-callout">
               <EmptyCallout
                 icon="models"
@@ -454,6 +501,45 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
             </div>
           )}
           {available &&
+            !cloud &&
+            stacks.map((stack) => (
+              <ModelProviderStack
+                key={stack.id}
+                stack={stack}
+                adding={addingStackId === stack.id}
+                initialMethod={addingStackId === stack.id ? addingStack?.method : undefined}
+                models={models}
+                ids={ids}
+                tools={models.connectionTools === true}
+                busy={locked}
+                now={now}
+                error={formError ? error : null}
+                localConnectionFocus={localConnectionFocus}
+                request={request}
+                openMenuKey={openMenuKey}
+                onMenuOpenChange={(key, isOpen) => {
+                  setOpenMenuKey((current) => (isOpen ? key : current === key ? null : current));
+                }}
+                connectingId={activeRow && (awaitingSignIn || (!!setup?.edit && locked)) ? activeRow.id : undefined}
+                onStartAdd={() => {
+                  if (formError) clearError();
+                  setFormError(false);
+                  setAddingStack((current) => (current?.id === stack.id ? null : { id: stack.id }));
+                }}
+                onCloseAdd={() => {
+                  if (formError) clearError();
+                  setFormError(false);
+                  setAddingStack((current) => (current?.id === stack.id ? null : current));
+                }}
+                rowRun={rowRun}
+                panelRun={panelRun}
+                onMove={(connectionId, to) => order(moveId(ids, connectionId, to))}
+                onSetup={pick}
+                onAction={pick}
+              />
+            ))}
+          {available &&
+            cloud &&
             displayed.map((connection, index) => {
               const key = menuKey(connection);
               const { credentialInstance: instance, keyRevision } = connection;
@@ -498,16 +584,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
                 />
               );
             })}
-          {available &&
-            cloudTeamKeys.map(({ agent }) => (
-              <div className="row accounts-row" key={agent}>
-                <ModelRow
-                  mark={{ agent }}
-                  label={sharedModelKeyName(agent)}
-                  detail={t("settingsWindow.models.org.keySet")}
-                />
-              </div>
-            ))}
           {available && (
             <ModelProviderPicker
               cloud={cloud}
@@ -516,7 +592,19 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
               trigger={addButton}
               disabled={locked}
               handingOff={!!active}
-              onPick={(id) => pick({ id }, addButton.current)}
+              onPick={(id) => {
+                if (!cloud) {
+                  const route = stackRouteForCatalogId(id);
+                  if (route && stacks.some((stack) => stack.id === route.stackId)) {
+                    if (formError) clearError();
+                    setFormError(false);
+                    setPickerOpen(false);
+                    setAddingStack({ id: route.stackId, method: route.methodId });
+                    return;
+                  }
+                }
+                pick({ id }, addButton.current);
+              }}
             />
           )}
         </div>
@@ -552,37 +640,8 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
         onDismiss={dismiss}
         onPickProvider={(id) => pick({ id }, selection?.returnTo)}
       />
-      {!cloud && (
-        <>
-          <section className="group" data-models-section="policy">
-            <GroupHeader title={t("settingsWindow.models.catalog.policy")} />
-            <div className="rows models-rows">
-              <div className="row" data-models-row="spread">
-                <div className="row-main">
-                  <div className="row-label" id={spreadId}>
-                    <div className="row-title">{t("settingsWindow.models.spread.title")}</div>
-                    <div className="row-help">{t("settingsWindow.models.spread.help")}</div>
-                  </div>
-                  <div className="row-control">
-                    <Switch
-                      checked={models?.personal.spread ?? false}
-                      disabled={locked || !available}
-                      labelId={spreadId}
-                      onToggle={(on) => void rowRun({ action: "spread", on })}
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-          {models && (
-            <OrganizationSection key={models.organization.team?.id} models={models} busy={locked} run={rowRun} />
-          )}
-          {models?.organization.team && models.members?.canEdit && (
-            <MembersSection members={models.members} busy={locked} run={rowRun} />
-          )}
-        </>
-      )}
+      {/* Included models sit directly under Your connections on Models, not under Cloud. */}
+      {!cloud && particleOn && <IncludedModelsSection />}
     </div>
   );
 }

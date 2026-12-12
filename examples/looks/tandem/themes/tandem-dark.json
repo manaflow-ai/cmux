@@ -57,7 +57,7 @@
   // Layout: the workspace sits in one rounded card beside the sidebar with a thin gutter (6 pt at
   // the right and bottom, sampled), no line where the sidebar meets it; the toolbar in the
   // workspace's own tone; the focused pane marked on its tab, as an underlined tab.
-  "appearance.chromeStyle": "card",
+  "appearance.chromeStyle": "shell",
   "appearance.borders": "default",
   "appearance.titleAreaTone": "oneColor",
   "appearance.focusIndicator": "tabs",

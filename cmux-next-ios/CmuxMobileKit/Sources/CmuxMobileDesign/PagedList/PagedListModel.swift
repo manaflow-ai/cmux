@@ -1,3 +1,4 @@
+import CmuxMobileListKit
 import Foundation
 import Observation
 
@@ -53,8 +54,8 @@ public struct PagedListMemory: Sendable, Equatable {
 
     /// About `rows` rows around the reader stay in memory and in the list; the rest wait in a file
     /// on disk (``PagedListSpillBudget``, 1 GB for every list together) and come back, in a few
-    /// milliseconds, as the reader nears them. At least 120.
-    public static func window(_ rows: Int) -> PagedListMemory { PagedListMemory(window: max(120, rows)) }
+    /// milliseconds, as the reader nears them. At least ``ListWindow/minimumRows`` (``ListWindow/bounded(_:)``).
+    public static func window(_ rows: Int) -> PagedListMemory { PagedListMemory(window: ListWindow.bounded(rows).rows) }
 }
 
 /// A paged source's state for a ``PagedList``: rows in the order they show, the first page's phase
@@ -169,13 +170,29 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         self.spill = spill
     }
 
-    /// Reads `source`'s pages and, once ``listen()`` runs, its changes.
+    /// Reads `source`'s pages and, once ``listen()`` runs, its changes. A source with its first page
+    /// on hand (``PagedListSource/firstPageNow()``) starts the model loaded.
     public convenience init<Source: PagedListSource>(direction: PagedListDirection, source: Source) where Source.Item == Item {
         self.init(direction: direction) { [weak source] cursor in
             guard let source else { throw CancellationError() }
             return try await source.page(after: cursor)
         }
         changeStream = { [weak source] in source?.changes() ?? AsyncStream { $0.finish() } }
+        start(with: source.firstPageNow())
+    }
+
+    /// The first page a source held when the model was made (``PagedListSource/firstPageNow()``):
+    /// the model is loaded with it at once, as if ``loadFirst()`` had read it, so the list's first
+    /// layout draws the rows (or the empty state), never the loading state. A later
+    /// ``loadFirst()`` reads the page again as a refresh does, over the rows shown. A windowed
+    /// model keeps only its window of the page in memory, as with any page.
+    private func start(with page: PagedListPage<Item>?) {
+        guard let page else { return }
+        replaceAll(Self.unique(page.items))
+        cursor = page.nextCursor
+        sourceEdge = page.nextCursor == nil ? .end : .more
+        phase = .loaded
+        rebuild()
     }
 
     /// Applies the source's changes until the stream ends or the caller's task is cancelled (call
@@ -301,14 +318,10 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     private func moveWindow(older: Bool, end: Item.ID) {
         guard let size = windowSize, reads.isEmpty else { return }
         let target = reader.flatMap { windowIDs.contains($0) ? $0 : nil } ?? end
-        guard let at = windowIDs.firstIndex(of: target) else { return }
-        if older {
-            // Already a quarter window or less from the newer side: the window can't go further.
-            guard at > size / 4 else { return }
-        } else {
-            guard at < size * 3 / 4 else { return }
-        }
-        let start = order.walkBack(from: target, steps: older ? size / 4 : size * 3 / 4)
+        // Already a quarter window or less from the side it leaves: the window can't go further.
+        guard let at = windowIDs.firstIndex(of: target),
+              let steps = ListWindow(rows: size).shift(older ? .older : .newer, reader: at) else { return }
+        let start = order.walkBack(from: target, steps: steps)
         windowStart = start == order.head ? nil : start
         reader = target
         rebuild()
@@ -325,9 +338,10 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         guard windowSize != nil, id != reader else { return }
         reader = id
         guard let id, let size = windowSize, let at = windowIDs.firstIndex(of: id) else { return }
-        let nearNewer = at < size / 4 && windowIDs.first != order.head
-        let nearOlder = at > size * 3 / 4 && windowIDs.last != order.tail
-        if nearNewer || nearOlder { rebuild() }
+        if ListWindow(rows: size).needsRecenter(reader: at, atNewest: windowIDs.first == order.head,
+                                                atOldest: windowIDs.last == order.tail) {
+            rebuild()
+        }
     }
 
     /// The reader asked for the newest rows (a "N new" pill, a jump): the window goes to the head.
@@ -467,13 +481,11 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         }
         if let start = windowStart, !order.contains(start) { windowStart = nil }
         var ids = order.ids(from: windowStart ?? order.head, count: size)
+        let window = ListWindow(rows: size)
         if let reader, order.contains(reader) {
-            let at = ids.firstIndex(of: reader)
-            let atHead = ids.first == order.head
-            let atTail = ids.last == order.tail
-            let misplaced = at.map { ($0 < size / 4 && !atHead) || ($0 > size * 3 / 4 && !atTail) } ?? true
-            if misplaced {
-                let start = order.walkBack(from: reader, steps: size / 2)
+            if window.needsRecenter(reader: ids.firstIndex(of: reader), atNewest: ids.first == order.head,
+                                    atOldest: ids.last == order.tail) {
+                let start = order.walkBack(from: reader, steps: window.recenterLead)
                 windowStart = start == order.head ? nil : start
                 ids = order.ids(from: windowStart ?? order.head, count: size)
             }
@@ -504,25 +516,10 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         // The rows shown: the run of rows in memory around the reader (a row still on its way from
         // disk ends it, and that side's edge spins).
         let center = reader.flatMap { ids.firstIndex(of: $0) } ?? 0
-        var low = min(center, max(0, ids.count - 1))
-        var high = low
-        if ids.isEmpty || values[ids[low]] == nil {
-            low = 0
-            high = -1
-            if let first = ids.firstIndex(where: { values[$0] != nil }) {
-                low = first
-                high = first
-            }
-        }
-        if high >= low {
-            while low > 0, values[ids[low - 1]] != nil { low -= 1 }
-            while high + 1 < ids.count, values[ids[high + 1]] != nil { high += 1 }
-            newestFirst = ids[low...high].compactMap { values[$0] }
-        } else {
-            newestFirst = []
-        }
-        let headShown = high >= low && low == 0 && ids.first == order.head
-        let tailShown = high >= low && high == ids.count - 1 && ids.last == order.tail
+        let run = ListWindow.shownRun(count: ids.count, center: center) { values[ids[$0]] != nil }
+        newestFirst = run.map { range in ids[range].compactMap { id in values[id] } } ?? []
+        let headShown = run.map { $0.lowerBound == 0 && ids.first == order.head } ?? false
+        let tailShown = run.map { $0.upperBound == ids.count - 1 && ids.last == order.tail } ?? false
         newerEdge = headShown || order.isEmpty ? .end : (reads.isEmpty ? .more : .loading)
         edge = tailShown || order.isEmpty ? sourceEdge : (reads.isEmpty ? .more : .loading)
         if headShown { unseenNewest = 0 }
@@ -576,13 +573,15 @@ extension PagedListModel where Item: Codable {
         }, loader: loader)
     }
 
-    /// Reads `source` with a bounded window (``PagedListMemory``).
+    /// Reads `source` with a bounded window (``PagedListMemory``); a first page the source has on hand
+    /// (``PagedListSource/firstPageNow()``) starts it loaded.
     public convenience init<Source: PagedListSource>(direction: PagedListDirection, source: Source, memory: PagedListMemory) where Source.Item == Item {
         self.init(direction: direction, memory: memory) { [weak source] cursor in
             guard let source else { throw CancellationError() }
             return try await source.page(after: cursor)
         }
         changeStream = { [weak source] in source?.changes() ?? AsyncStream { $0.finish() } }
+        start(with: source.firstPageNow())
     }
 }
 

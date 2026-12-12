@@ -45,10 +45,19 @@ pub(crate) struct Candidate {
 /// The name a machine made for chats gets.
 pub(crate) const CHATS_NAME: &str = "cloud-chats";
 
-/// The name a new machine for chats gets: [`CHATS_NAME`], else
-/// `cloud-chats-N` from 2, unique among `taken` (trimmed, in any case).
-pub(crate) fn new_machine_name<'a>(taken: impl IntoIterator<Item = &'a str>) -> String {
-    let used: BTreeSet<String> = taken.into_iter().map(|name| name.trim().to_lowercase()).collect();
+/// The name a new machine for chats gets: the chat's repo or folder name (`local`, "cmux", then
+/// "cmux 2"; cmux-cloud-machine `rules::folder_default_name`), else [`CHATS_NAME`], else
+/// `cloud-chats-N` from 2, unique among `taken` (trimmed, in any case). Leo, 2026-12-03, on a
+/// machine named by a number: "why is it called cloud machine 7 anyways".
+pub(crate) fn new_machine_name<'a>(
+    taken: impl IntoIterator<Item = &'a str>,
+    local: Option<&str>,
+) -> String {
+    let taken: Vec<String> = taken.into_iter().map(str::to_owned).collect();
+    if let Some(base) = local.and_then(cmux_cloud_machine::folder_name::read) {
+        return cmux_cloud_machine::rules::folder_default_name(&taken, &base);
+    }
+    let used: BTreeSet<String> = taken.iter().map(|name| name.trim().to_lowercase()).collect();
     if !used.contains(CHATS_NAME) {
         return CHATS_NAME.to_string();
     }
@@ -140,3 +149,7 @@ pub(crate) fn claim(pins: &mut Ledger, workspace: &str, account: &str, machine: 
     pins.bind(workspace, account, machine);
     true
 }
+
+#[cfg(test)]
+#[path = "pick_tests.rs"]
+mod tests;

@@ -1,20 +1,158 @@
 # mobile phone link: relay authorization
 
-This is the analysis that the repository's "Remote CLI relay" rule asks for
-(`skills/cmux-socket-policy/references/remote-relay-authorization.md`). It
-covers every path by which a phone reaches this Mac through `cmux-mobile-host`. Each
+This covers every path by which a phone reaches this Mac through `cmux-mobile-host`,
+the analysis the repository's "Remote CLI relay" rule asks for
+(`skills/cmux-socket-policy/references/remote-relay-authorization.md`). Each
 path goes through one link service: `daemon`, `chief`, `acpmux`, `cloud-directory`,
 `cloud-acpmux`, `file`, `upload`, or `echo`, and, when the app supervises hostd, only after the
 `auth` pairing service (below) accepted the phone.
 Any other service is refused with `unknown_service`.
 
-The daemon allowlist lives in one place:
-`cmux-next-ios/rust/crates/cmux-mobile-host/src/policy.rs`. It mirrors
-`Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy.swift`,
-and the test `mirrors_the_swift_allowlist` fails when the two lists drift.
-Additions go into both lists together with a section here. Chief's
-conversation commands are not on this list: they have their own service and
-policy (see `chief` below).
+## An approved phone has the Mac app's rights (T45, 2026-12-06)
+
+Aziz (owner of the iPhone app), 2026-12-06: "remove every single thing that blocks the phone
+from doing something on the mac. Everything should be allowed by default." and "except for the
+act of approving a phone to be a remote control to the mac ofc".
+
+A phone signed in to the Mac's own account, which the person approved on the Mac, can do what the
+person at the Mac can do. Its own acpmux credential carries Full access, on by default for a phone;
+with it, acpmux serves the phone as the Mac app's own connection. hostd forwards its requests as the
+Mac app would send them. There are no phone-only refusals, no "switch to X on the Mac", no
+phone-only allowlists, no read-only phone views and no phone-only confirmations. A prompt the
+person at the Mac also sees (folder trust, a tool's approval, "Start in your home folder?") still
+shows, and the phone can answer it.
+
+The "Remote CLI relay" rule's default deny is for relays whose credential lives on a remote host
+that may be compromised (`cmux ssh`). The phone is not such a client: it holds a device key in its
+Secure Enclave, it reaches this Mac only after same-account admission and the person's Allow on
+the Mac, and the person can remove it at any time. Its services are therefore not allowlists; each
+section below says what the service does and what stays checked.
+
+What stays, and why:
+
+- **Identity.** Same-account admission (below), the phone's device credential and approval-key
+  signatures (an Allow still carries the phone's signed decision), pairing, transport encryption
+  and authentication, the person's proof to issue a phone credential or to turn Full access on, a
+  phone never made from a ticket, credentials only from loopback, revocation that closes open
+  connections, and a phone never claiming the Mac app's install identity or another device's.
+- **The approval step.** Settings > Mobile > Allow iPhone Connections
+  (`mobile.allowIPhoneConnections`, its default unchanged), the Mac's "Allow <phone> to connect?"
+  prompt, `mobile.autoApprovePhones` off, and removing a phone. The phone's copy that sends the
+  person to that prompt ("Pair again, then click Allow on the Mac" for a Mac that hasn't approved
+  it, `MacWorkspacesRefusal`) is part of this step. A phone never approves a pairing:
+  hostd refuses `pairing-response` and `pairing_request.resolve`, and the daemon refuses an
+  approval from a remote device even on the app's own connection (`pairing_gate_tests.rs`). A
+  phone cannot turn its own Full access on or issue a credential (acpmux's `pair_set` and
+  `pair_issue` answer only its local socket). Who may sign an allow (acpmux's approvers, this
+  Mac's approver key) and the folders other remote clients start chats in stay settings the
+  person changes on the Mac.
+- **The person's own choices on the Mac.** The per-phone Full access switch (Settings > Devices; on
+  by default; a phone whose Full access the person turned off gets acpmux's Web rules, on its
+  `daemon` and `chief` lanes too, and says so with copy it has: a refused folder trust answer reads
+  as Not Now, a start outside the Web roots as a folder a chat can't start in), the per-chat
+  Remote Control switch (every chat exposed by default), the organization's
+  `sessions.allowFullAccess = false` (MDM), and incognito workspaces, which no remote device lists.
+  Other switches that let a phone act (`mobile.siteDataHandoff`, `mobile.startFromPhone`,
+  `mobile.phoneFolderAccess`) default to on; an off the person or MDM set is kept. Taking over
+  Chief's computer-control lease (`take_over`) still needs the person's own gesture on the Mac.
+- **Consent the phone shows for itself.** Chief's AI consent, the informational alert on a
+  Mac's folders' first use, and the phone's own per-Mac choice to use a Mac's sign-ins in its
+  browser (`site-data`).
+- **Not phone policy.** macOS privacy (TCC, Full Disk Access: a phone never raises a macOS prompt),
+  the phone's own DNS-rebinding guard on `localhost`, secret redaction and sealing of what leaves
+  the Mac for the push service, frame, memory and size caps that protect the processes, and
+  refusals that apply to the Mac app's own connection too (peer changes, the GitHub broker,
+  rotating the web token, withdraw, the inbox digest, author and provenance fields).
+- **Other clients.** The shared dashboard token, browsers, read-only machines, Cloud teammates,
+  client machines and peers forwarding for their own web clients keep their rules. A machine peer
+  (another of the person's Macs or a Linux machine paired with the Control grant) keeps the rules
+  a phone had before T45, in hostd's `machine_policy.rs` and `chief_policy/machine.rs` and the
+  machine branches of `browser`, `file`, `upload`, `surface` and notification replies: T45 covers
+  the phone, and widening what a machine may do is a trust change of its own.
+- **Out of scope.** The phone's path to a Cloud VM (`cloud-acpmux`, below), features behind build
+  flags that no release ships, and input to a streamed Mac or Cloud screen.
+
+A new phone-only limit needs the owner's decision recorded in this file and a reasoned entry in the
+allowlist of `tests/test_no_phone_only_refusals.py`, which fails on any phone-only refusal it does
+not list.
+
+## A paired phone has the Mac app's own powers (2026-12-05)
+
+Aziz, with Lawrence and Leo, 2026-12-05: a paired iPhone must not be restricted beyond the
+Mac's initial pairing approval. Pairing (the `auth` service below: the person allows the
+phone on the Mac, or the Mac's own dev auto-approve for its own tag) is the phone's only gate;
+the person's per-phone Full access switch (Settings > Devices, on by default) is their own choice
+to narrow it (T45, 2026-12-06).
+This supersedes every "a phone may not" rule further down that the Mac app's own pane may do;
+where a section below says otherwise, this section wins.
+
+- **acpmux:** a phone's own credential (`Role::Phone`) with Full access on is served as the Mac
+  app's own pane (`Origin::LocalApp` with `ConnAuth::Device`, `server/pairing.rs` `origin_of`), not
+  as a Web client; with it off, as a Web client under its own id. So no Web folder roots (any folder of the Mac, home included), no forced asking modes
+  or asking policy (auto and bypass modes, as on the Mac), lasting grants ("Always allow",
+  "switch to auto mode"), `acp.trust.set`, opencode and the codex-acp adapter, and every chat
+  setting the Mac's pane can set. The phone's prompt through the local relay
+  (`via: cloud-mobile`) is held to the same rules as the Mac's own. `acp.trust.set` from the phone
+  (Full access on) follows the Mac pane's folder rule: never `/` or a folder above home, and home
+  only with `homeConfirmed`, once the person chose it as the chat's folder
+  (`remote_guard/home_rule.rs`); a Web client is refused every trust answer, and home and above stay
+  outside its roots, so its refusal does not say which folder is home.
+- **The phone app** offers what the Mac offers (#75554, "an approved phone hides, filters and
+  refuses nothing on its own").
+- **What stays the Mac app's own limit:** what the app's pane itself cannot send (MCP servers,
+  spawn env and routes in `session/new`, token rotation, peer add and remove, the GitHub broker)
+  stays unix-socket only, for the phone as for the app. The person's per-chat phone visibility
+  (Settings > Mobile, `SessionExposure`) is their own choice and stays.
+- **Taking it back:** removing the phone on the Mac (Settings > Mobile > Remove) revokes its
+  credential, as before. Turning its Full access off ends its open connections, and it connects
+  again under acpmux's Web rules. Its own turn that runs then ends, in any mode. What it sent as
+  the app and that has not run yet is refused then with `remote.full_access_ended`
+  (`Hub::phone_as_app_ended`, `hub/phone_sweep.rs`): a queued prompt or one sent as a steer
+  before its turn showed, a steer its agent has not read (taken back), a message a bridged
+  chat's rate-limit hold keeps, the continuation of its cut turn (also one that starts to wait as
+  the sweep runs, or that a compaction sends; only that continuation ends: the chat's rate-limit
+  hold stays, held to its reset or parked until a retry or the person's own prompt, and no turn
+  carries the continuation's words, also after a restart). A queued prompt is read again under the lock that takes it out: one the Mac app edited
+  meanwhile is the Mac's and stays. The phone sends it again under the rules it has now. Each is
+  checked again as it runs, also when it runs later: a carried turn at every carry, a first send
+  or model retry, a handoff the phone started, a prompt the phone edited or sent now (the
+  editor's or sender's device).
+- **Across a restart:** what acpmux keeps to run later names the phone that sent it by its
+  pairing record's name (`phoneAsApp`, `hub/phone_sender.rs`), which the person gives it; the
+  phone's own request names no sender. Read back, it is the live phone record of that name,
+  unless a phone of that name was removed since the record that named it: then it is refused. That
+  record is the newest to name the sender: an edit (whose editor it names), a copy put back in the
+  queue (a lost start, an unread steer), a cut turn's continuation, the turn result that names a
+  carried turn. A phone removed and paired again under its name before that record is the phone
+  that sent it. A carried turn or a continuation of a Web turn names no machine, also one a
+  restart adopted (`hub/hosts.rs`).
+- **Records from before the update (a migration):** a record written before records named their
+  sender (no `phoneAsApp`) restores exactly as the daemon before did, at every restart until it
+  runs: a queued prompt, an unread steer and its copy put back in the queue, a carried turn and a
+  continuation run for no machine (the Mac app's); a Retry that waited runs for the credential it
+  recorded, so the phone's Retry runs only while that credential is still live with Full access on
+  (or the credential that replaced it since this daemon started). The Mac app issues the phone a
+  new credential at each launch and reconnect, and this daemon does not know one replaced before
+  it started: such a Retry is refused, as before, with "this Retry was from before the update; send
+  it again". So a phone's prompt queued before the update, whose phone is turned off or removed
+  before that prompt runs, still runs once, as it would have before. Only records written before
+  the update; every record the new daemon writes names its sender and takes every check above.
+- **Sent on to the owner's other Mac:** a prompt the phone sends as the app into a chat that runs
+  on another of the owner's daemons goes there as this daemon's (`via: app`,
+  `server/remote_guard/owner_phone_app.rs`) and carries the phone's claim
+  (`_meta.acpmux.appPhone`): an opaque key (the SHA-256 of this daemon's own pairing origin, a
+  random id kept in `pairing.json`, and the phone's record name) and this daemon's clock. The
+  other daemon keeps the claim with that run, in memory (`pairing/app_claims.rs`), and ends the run
+  once this daemon says the phone's Full access went off or the phone was removed
+  (`_acpmux/owner_phone_changed` naming the same key), also when this daemon no longer waits on
+  it: the phone hung up, or this daemon restarted. A new credential the Mac app issues the phone
+  (each launch, each reconnect) ends nothing, here or there. A claim only ever ends a run and is
+  read only from a link that presented that daemon's peer token, which controls every chat there
+  already: a Web client, another phone or a forged claim gains nothing. An older daemon ignores
+  the claim and still gets this daemon's cancel at the switch-off or removal. Not covered: a run
+  the other daemon restores after its own restart carries no claim; a switch-off or removal made
+  while this daemon has no link to the other one (the notice goes only to connected peers); and a
+  run claimed before an older acpmux rewrote `pairing.json` without the origin (the key changes).
 
 ## Who the peer is
 
@@ -23,13 +161,15 @@ policy (see `chief` below).
   "Admission"). The peer is therefore one of the account owner's own phones.
   It is never another user, and never an arbitrary remote host that holds a
   copied credential.
-- **The phone acts for the person, but is not the app.** It cannot send
-  `client-hello` or `origin.confirmation.issue` (both are refused by the
-  policy). So the daemon gives the phone lane origin `agent`, and Gate A2's
-  user-only operations (`apps.*`, the agent folder, history purges and
-  imports) refuse it. The phone never proves the app's install key and never
-  gets `user_origin_allowed`. This is deliberate: the phone is a scoped remote
-  client, not the local owner.
+- **The phone acts for the person** with the Mac app's rights (above). It
+  does not impersonate the app's binary: it cannot send `client-hello` or
+  `origin.confirmation.issue`, and a line's envelope carries no `origin` or
+  launch `credential`, so the daemon gives the phone's lane origin `agent`.
+  Gate A2's operations that only the app's own verified connection sends
+  (`USER_ONLY_OPERATIONS`: `apps.*` installs, the agent folder, history
+  purges and imports, the browser import, language packs) refuse every other
+  connection, the Mac's own `cmux` CLI included, so they are an identity
+  check rather than a phone limit.
 - **The Mac is pinned.** The phone pins each paired Mac's identity key on
   first use (the Mac app's Keychain key, proved in every `auth` over the
   phone's own nonce; PROTOCOL.md "Mac identity"). A host registered with a
@@ -50,60 +190,259 @@ policy (see `chief` below).
 
 ## `daemon`: a splice to the app's cmux-tui session socket
 
-The phone writes v12 JSON lines, and every line is judged by
-`DaemonPolicy::evaluate` before it reaches the daemon. Anything not on the
-allowlist gets a local `forbidden` error line and never reaches the daemon.
+The phone writes v12 JSON lines and `cmux.protocol/2` requests, and hostd
+forwards them to the app's daemon as the Mac app would send them: every
+command, with every field the daemon takes (`argv`, `command`, `cwd`, `env`,
+a URL of any scheme, a workspace's group, theme or browser profile), and
+every resource operation, on any of the person's machines and sessions.
+`DaemonPolicy::evaluate` (`policy.rs`) checks only identity:
+
+- `client-hello` and `origin.confirmation.issue` are refused, and a
+  `cmux.protocol/2` envelope may not carry `origin` or a launch
+  `credential`, so the phone's lane keeps origin `agent` ("Who the peer
+  is"). hostd sends on the object it checked, serialized again, so a
+  duplicate key cannot mean one thing to hostd and another to the daemon.
+- `set-client-info` and subscriptions carry `remote: true` and the link's
+  own device id; a phone cannot name another device, and it writes
+  frontend projections only as its own subject
+  (`ios-device:<phone deviceId>`).
+- **Agent chats follow the phone's own Full access.** Before any line of the
+  phone's, hostd marks the connection a phone's lane (`set-client-info`
+  with `remote: true`, the link's device id and `phone-lane-v1`; a machine
+  peer's lane gets no `phone-lane-v1`, and hostd strips it from a machine's
+  own `set-client-info`). The daemon keeps the device id it had at that mark
+  for the connection's life, and says it back in its answer
+  (`data.phone_lane`). Each link the daemon opens to acpmux
+  for that connection's agent verbs (`agent-session-*`, `mobile-chat-*`)
+  names the phone first (`_acpmux/phone_lane {device}`), and acpmux serves
+  the link by that phone's own pairing record, as it serves the phone's own
+  credential on the `acpmux` service: Full access on, as its unix socket
+  (the Mac app's rules); off, under the Web rules (asking modes, Web folder
+  roots, no folder trust answer), so `agent-session-start` runs under the
+  asking policy; removed, refused, and the daemon's start or trust answers
+  `agent_session.not_trusted` without opening its own link instead. With Full
+  access off, a folder trust answer is refused at once with acpmux's reason
+  (`agent_session.refused`, `data.reason` `trust.remote`; the phone says the
+  Mac didn't record Trust Folder and to trust the folder on the Mac), a start in an untrusted folder gets the trust
+  question (`agent_session.untrusted_folder`), and a start outside the Web
+  roots is refused with `remote.cwd_outside_roots` (the phone says a chat
+  can't start in that folder). A change
+  of how the record serves the link (the switch, a removal) ends the link
+  and refuses requests and Stops read before it ended
+  (`device.full_access_changed`): the daemon hands a queued message over
+  again on a new link, under the new setting, and a start or attach in
+  flight tries once more on a new link; a new credential
+  alone (the Mac app issues one at each launch and reconnect, with the same
+  setting) leaves it open, and its prompts and Stop run as before: acpmux
+  reads the lane's phone from its record's name on each request, so a turn's
+  device and a request forwarded to a peer name the phone's live credential.
+  A phone with no record yet (the seconds between pairing and the Mac app
+  issuing it one) gets no lane: `_acpmux/phone_lane` is refused with
+  `device.pending` (`retryable`; the daemon answers `*.unavailable` with that
+  reason and never uses its own link instead), and the phone tries again
+  quietly, so a
+  chat it starts then runs under its record's setting, not the dashboard
+  token's rules. The Cloud mobile marker (`via: cloud-mobile`)
+  gives such a link nothing. An agent message (`agent.message.send`) or a
+  review (`diff.comments.send`) the phone sends on this lane is queued with
+  the phone's device id (from the mark, never the request), and the daemon
+  hands it to the chat on a link that names that phone, under the same three
+  answers; a removed phone's message fails and never runs on the daemon's
+  own link. Daemon work that is not the phone's chat stays on the daemon's
+  own link: the agent inventory, chat marks, the Feed mailbox, taking back a
+  queued message, and projection notices. An agent update
+  (`agent-update-*`), an agent move (`agent-transfer-*`) and a chat's added
+  folder (`chat-folder-add`) also run on the daemon's own link, so this lane
+  gets them only while acpmux serves it with Full access; otherwise they are
+  refused (`*.not_trusted`) as for any client acpmux does not serve as the
+  Mac. When acpmux cannot say (older, still setting up the phone, or not
+  answering) they are `*.unavailable` with that reason instead; an agent
+  update still runs past an older acpmux while the pairing store says the
+  phone's Full access is on, since the update is what replaces that acpmux.
+  A transfer and an update ask again before their long steps.
+  A review's threads keep the phone that sent them (`sentBy`): the chase that
+  sends an unanswered thread again goes on that phone's link, drops a removed
+  phone's threads, and skips a thread edited since it was sent. A turn the
+  lane started ends when the phone's Full access goes off or the phone is
+  removed, as a turn on its own `acpmux` service does. acpmux takes the lane
+  only for a canonical device id (ASCII letters, digits and `-`, at most 74
+  bytes; else `invalid_params` with `device.invalid`). Replies keep acpmux's
+  reason in `data.reason`, on `agent-session-*` and `mobile-chat-*` alike: a
+  removed phone's `device.revoked`, and with Full access off acpmux's own
+  (`trust.remote`, `remote.*`). An acpmux older than the daemon serves no
+  phone lane: the phone's agent verbs are refused at once
+  (`data.reason` `acpmux.outdated`, `retryable`), never run on the daemon's
+  own link, until the app replaces that acpmux at launch; the phone retries
+  quietly, then says the Mac is finishing an update. A daemon older than the
+  lane drops `phone-lane-v1` and does not say the phone back; hostd then
+  refuses the lane's agent verbs itself (`agent-session-*`, `mobile-chat-*`,
+  `agent-transfer-*`, `agent-update-*`, `chat-folder-add`,
+  `agent.message.send`, `diff.comments.send`; `data.reason`
+  `daemon.updating`, `retryable`: hostd ships in the app, so a daemon older
+  than it is the app's update still handing over, and the phone retries
+  quietly, then says the Mac is finishing an update, never to update it),
+  and the rest of the lane goes on. A link share's Drive role, whose guests
+  prompt with no owner approval on the daemon's own link, is granted from
+  this lane only while acpmux serves it with Full access (otherwise
+  `share.not_trusted`), and the invite records the phone that granted it:
+  while that phone's Full access is off or the phone is removed, its Drive
+  guests are held to Talk, and a bound guest binds again as Talk. An acpmux
+  older than the lane cannot say how it serves the phone, so the daemon
+  reads this Mac's pairing store on its own link (`_acpmux/pair_list`), as
+  for the phone's agent update: Full access on holds the role; off, removed,
+  or a record without the setting holds the guest to Talk. Only an acpmux
+  that does not answer, or a phone record still pending, leaves a bound
+  guest as it bound. The person's own invites are unchanged. View and Talk grants are unchanged,
+  since a Talk guest's prompt waits for an approval acpmux judges on the
+  approver's link.
+- The daemon keeps incognito workspaces from a remote device
+  (`incognito_remote.rs`): a request that names one, or its sidebar item,
+  gets the unknown-object answer; replies leave them out (session snapshot,
+  client and conversation reads included); and events and stream items
+  (session events, the journal's stream, conversation events) are filtered
+  one by one, judged again as the tree changes (`incognito_stream.rs`), so
+  a stream opened before a workspace turned incognito never carries it. A
+  rendered sidebar cannot leave one workspace out, so it ends (`closed`)
+  while one is open, and the journal's other reads and writes and
+  `session.shutdown` are refused (`incognito_unpruned`). With no incognito
+  workspace those are answered as for the Mac app.
+- `conversation-agent-token`, `conversation-bind` and `page-credential` are
+  refused: the first two would let the phone speak as an agent, the third
+  mints a page's credential for this Mac's loopback listener.
+  `pairing-response` and `pairing_request.resolve` are refused: they answer
+  a pairing, which is the approval step (`IDENTITY_COMMANDS`,
+  `IDENTITY_OPERATIONS`, each with its reason).
+- A machine peer gets `machine_policy.rs` instead: the allowlist a phone had
+  before T45, unchanged ("Other clients", above).
+- When the app supervises hostd, a phone that names a session gets only the
+  app's own one, so it never reaches another channel's or tag's daemon in
+  the same socket folder, and `cmux-chief-*` sessions go through `chief`
+  (below).
+- A line is at most 4 MiB, the daemon's own frame cap.
 
 | Rule 2 question | Answer |
 | --- | --- |
-| Executes commands or opens content on local objects? | Yes, by design, and only in these bounded forms. `send` and `send-key` type into a terminal the person already sees in their own workspaces: the phone is a remote keyboard for the owner. `create-terminal`, `new-tab`, `new-pane`, `split`, `new-screen` and `new-workspace` start the person's default shell. Their parameters are limited to size and placement fields (`creation_fields`), so `argv`, `command`, `cwd`, `env` and any other field are refused. The browser commands (`new-browser-tab`, `browser-navigate`, `browser-key`, `browser-insert-text`, `browser-mouse`, ...) drive the Mac's cmux browser tabs. A URL the phone opens must be `http(s)://` or `about:blank` (test `browser_tabs_open_web_pages_only`), so `file:`, `javascript:` and app schemes are refused. This narrowing is in the Rust policy only; the Swift mirror keeps the same command list. There is no `run`, `respawn-*` or `eval` command. |
-| Mutates or destroys objects the session does not own? | The phone's session is the owner's whole daemon, the same set of workspaces the person sees on the Mac, so close, rename, move and select act on the person's own objects. There is no per-object scoping beyond that, and none is needed while admission is same-user only. Frontend projections are the exception: reads and writes are limited to `scope: personal`, `subject_key: ios-device:<phone deviceId>`, so a phone cannot overwrite the Mac's own projection or another phone's. |
-| Reads local state the remote should not see? | It reads what the owner's Mac shows: terminal screens and scrollback, process info, listening ports, machine usage. All of that is the owner's own data on the owner's own device. `terminal-find` searches the same scrollback `read-scrollback` returns, so it reads nothing more; its regex is linear-time with a 2 MiB compiled-size cap, and it holds the terminal for one 512-row chunk at a time, so a phone's query cannot stall the terminal. Settings, credentials, keychain, the control socket and other users' sessions cannot be reached. When the app supervises hostd, a phone that names a session gets only the app's own one (`forbidden` otherwise), so it never reaches another channel's or tag's daemon in the same socket folder. |
+| Executes commands or opens content on local objects? | Yes, as the person at the Mac does: the phone types into terminals, starts terminals and programs with the folder, arguments and environment it names, opens pages of any scheme in the Mac's browser tabs, and runs every daemon command the Mac app sends. This is T45's rule (above): an approved phone is the person. |
+| Mutates or destroys objects the session does not own? | The phone's session is the owner's whole daemon, the same workspaces, groups and pins the person sees on the Mac, including those of the person's other machines. Writes as another device (another phone's projection, an `origin` claim) are refused. |
+| Reads local state the remote should not see? | It reads what the owner's Mac shows and what its daemon serves the app: terminal screens and scrollback, the activity stream and journal, process info, ports, usage. Other users' sessions and other tags' daemons are not reachable. |
 
-- **Rule 3 (command-bearing parameters):** refused on every creation command
-  through the per-command field allowlist (test
-  `refuses_unlisted_and_command_bearing_requests`).
-- **Rule 4 (spawning terminals):** these terminals are meant to run on this
-  Mac, where the person's shell lives. That is the product, not a fallback.
-  No variant runs a program the phone picks.
-- **Rule 5 (ID scoping):** IDs are the owner daemon's own. The only
-  phone-specific object, the projection subject, is checked.
-- **Rule 6 (tests):**
-  - `allows_listed_commands` and `allows_the_phone_terminal_session` (the exact
-    lines the iOS terminal tab sends) cover the allowed cases.
-  - `refuses_unlisted_and_command_bearing_requests`,
-    `projections_are_scoped_to_the_phone` and
-    `the_phone_cannot_claim_the_app_identity` cover the refusals.
+- **Rule 6 (tests):** hostd `policy::tests` cover the identity refusals and
+  that commands and fields the old allowlist refused now pass;
+  `tests/test_no_phone_only_refusals.py` fails when a phone-only allowlist
+  or refusal comes back. The phone's agent chats on this lane: acpmux
+  `tests/phone_lane.rs` (on, off, removed, switched, no record, marker, a
+  link that names no phone), cmux-tui-core `agent_session_phone_lane_tests.rs`
+  (start, trust, attach and prompt on the phone's link; with Full access off,
+  the trust question, a refused trust answer, a start in a trusted folder and
+  one outside the Web roots, each answered within seconds; removed refused; an
+  unmarked or machine connection unchanged; the first mark's phone kept),
+  CmuxMobileKit `StartOnSendAgentSourceTests` (what the phone says for
+  `trust.remote` and `remote.cwd_outside_roots`) and
+  `AgentChatsRefusedForThisIPhoneTests` and `MacFinishingAnUpdateTests`
+  (`device.revoked`, `acpmux.outdated`, `daemon.updating` and an older
+  Mac's `daemon.outdated` in the phone's own words),
+  cmux-tui `tests/agent_message_phone_lane.rs` (a message on, off and
+  removed; the Mac's own unchanged), cmux-tui-core `send_tests.rs` (a review;
+  a removed phone's says so in the phone's words),
+  `agent_session_phone_lane_tests.rs` (a phone's Drive guest on an acpmux
+  older than the lane follows the pairing store), acpmux
+  `initialize_tests.rs` (every connection is told `_meta.acpmux.reasons`),
+  hostd `lane_mark.rs` and `tests/remote_mark.rs` (the mark, the Chief lane's
+  included: marked on the app's acpmux for every build; on another acpmux,
+  none, no app's acpmux or an older owner, each agent verb judged by the
+  phone's record in the pairing store (no record, `device.pending`; off,
+  `chief.separate_agent_service` or `chief.owner_outdated`; a record
+  without the setting, no app's acpmux or a store silent for 3 s,
+  `chief.access_unconfirmed`, not retryable:
+  `a_store_that_never_answers_refuses_the_chief_lanes_agent_verbs`), a
+  switch reaching the next verb; `lane_guard.rs`; a daemon older than the lane gets none of its agent
+  verbs, `daemon.updating`), cmux-tui-core
+  `the_daemon_says_the_acpmux_it_runs_the_agent_verbs_on`, Mac
+  `IPhoneHostChiefTests` and `ChiefOwnerSettingsFileTests` (hostd gets the
+  app's acpmux socket; no acpmux of the app's environment reaches the
+  Chief's owner),
+  `machine_policy` (a machine never declares the lane), and `host.rs` (a
+  removal closes the phone's link). Also: acpmux
+  `a_new_credential_for_the_phone_leaves_its_open_lane_open`,
+  `turning_full_access_off_or_removing_the_phone_ends_its_lanes_running_turn`
+  and `a_lane_naming_a_phone_id_that_is_not_canonical_is_refused`;
+  cmux-tui-core `a_phones_chief_lane_start_and_mobile_chat_send_go_on_its_link`,
+  `a_removed_phones_mobile_chat_send_says_it_was_removed`,
+  `an_off_phones_mode_switch_keeps_acpmuxs_reason`,
+  `a_phones_drive_invite_needs_its_full_access`,
+  `a_phones_agent_transfer_update_and_added_folder_need_its_full_access`,
+  `the_daemon_says_back_the_phone_its_lane_serves`,
+  `an_outdated_acpmux_refuses_a_phones_lane_with_its_reason`, and the chase's
+  `a_phones_thread_is_chased_on_the_phones_link`,
+  `a_removed_phones_threads_are_dropped_from_the_chase` and
+  `an_edited_thread_is_not_chased_until_it_is_sent_again`.
 
 ## `acpmux`: a splice to the app's acpmux WebSocket
 
-- **How it connects.** The phone's frames go to the app's acpmux on loopback,
-  with acpmux's dashboard bearer token. A listener that is not on loopback is
-  refused.
-  - acpmux treats the connection as remote-origin (`Web`). It never gets the
-    LocalApp token, so the pane-only methods stay closed.
-  - The endpoint comes from the app over hostd's stdin and is never written to
-    disk.
-  - **A phone's own credential.** When the app gives a paired phone its own
-    acpmux credential (`phone_credentials` on stdin; acpmux pairing role `phone`,
-    which only the person issues), that phone's channel presents it instead of
-    the dashboard token. acpmux still serves it as `Web`, with every Web rule,
-    but knows which phone it is. What hostd's phone filter refuses (a mode that
-    does not ask, a chat in one) then goes on marked
-    `_meta.acpmux.requireFullAccess`, and acpmux runs it only when that phone's
-    Full-access setting is on (Settings > Devices on the Mac; on by default for
-    a phone the person paired, since 2026-11-13; off at once when it is
-    turned off or the phone is removed, and an off stays off). Without a
-    credential, or when acpmux refuses it, the dashboard token and hostd's own
-    refusal apply as before.
+- **How it connects.** The phone's frames go to the app's acpmux on loopback.
+  A listener that is not on loopback is refused. The endpoint comes from the
+  app over hostd's stdin and is never written to disk.
+  - **The phone's own credential.** The app gives every paired phone its own
+    acpmux credential (`phone_credentials` on stdin; acpmux pairing role
+    `phone`, which only the person issues), and the phone's channel presents
+    it. hostd waits up to 5 s for a late one, and a channel that opened
+    without it ends when it arrives, so the phone's hub reopens it on the
+    credential. hostd forwards every request as is; acpmux judges it by the
+    credential. A credential the Mac app replaced with a newer one (it issues
+    one at each launch and reconnect, with the same setting) ends its
+    connections, and a request or Stop read on it before the end is refused
+    with `device.replaced`; the phone connects again on the new one and shows
+    no message. `device.revoked` means a removed phone only. acpmux names
+    the phone refusal reasons it sends beyond `device.revoked` in every
+    connection's `initialize` (`_meta.acpmux.reasons`: `device.replaced`,
+    `device.pending`, `device.full_access_changed`); a phone told none of
+    them is on an older acpmux, whose `device.revoked` may also be a
+    credential the Mac app replaced, so it tries a fresh channel once before
+    it says the phone was removed.
+  - **Full access on** (Settings > Devices on the Mac; on by default for a
+    phone, off at once when the person turns it off or removes the phone, and
+    an off stays off): acpmux serves the phone as the Mac app's own
+    connection. Any mode (`bypassPermissions`, `acceptEdits`, `auto`,
+    `dontAsk`, Codex full access) and any policy, any folder, lasting grants,
+    folder trust answers, MCP servers and tools, transcripts, media and
+    workflows, adopting and handing off chats, and every harness, Codex's
+    `codex-acp` adapter and opencode included. What acpmux refuses the Mac
+    app's own connection (peer changes, the GitHub broker, rotating the web
+    token, withdraw, the inbox digest, author and provenance fields) it
+    refuses the phone too, and an organization's
+    `sessions.allowFullAccess = false` (`full_access_bound.rs`) binds both.
+    acpmux serves the phone by its setting when it connects
+    (`server/pairing.rs` `origin_of`). Turning the setting off or removing
+    the phone ends its open connections at once (`Pairing::ended`), and a
+    request in the moment before the close is refused; the phone connects
+    again under the new setting. A turn it started before runs to its end,
+    as a turn the Mac app started does.
+  - **Kept for it, as identity.** An allow still carries the phone's signed
+    decision. A permission group's allow counts as an enrolled Mac's signed
+    one-time allow of every member (`mac_approvers.rs`); "allow for this
+    chat" on a group stays the Mac's (test
+    `the_owners_phone_gives_a_group_no_lasting_grant`). The phone cannot
+    change who may sign an allow or turn its own Full access on ("The
+    approval step", above).
+  - A few methods still apply the Web rules to every remote device, the
+    phone included (history, worktrees, routes, the forum, `run_elsewhere`
+    and a hand-off's device); they are open T45 work, listed in the guard
+    test's allowlist.
+  - **Full access off** (the person's choice for that phone), or no
+    credential (missing after the wait, or refused): the channel gets
+    acpmux's Web rules, the ones a browser on the dashboard token gets: an
+    asking mode and policy, folders under the Web roots, allow once.
 - **Executing commands.** The phone can prompt agents, and agents run commands
-  on the Mac. This is the product, and it runs under acpmux's permission
-  policy: tool approvals reach the phone as questions, and the agent waits for
-  the answer.
+  on the Mac. This is the product, and it runs under the chat's own mode and
+  policy, as on the Mac: in a mode that asks, tool approvals reach the phone
+  as questions, and an Allow carries the phone's approval-key signature.
 - **Unowned objects.** The phone sees only the owner's acpmux sessions.
 - **Local state.** Transcripts belong to the owner.
 
 ## `cloud-directory` and `cloud-acpmux`: authenticated Cloud chat
+
+This path reaches a Cloud VM, not the Mac, and is outside T45: its asking floor
+and narrowed starts below are unchanged.
 
 `cloud-directory` asks the signed-in Mac app for a fresh snapshot of its
 authenticated owner CloudLinkSession objects. It returns only machine id, team
@@ -174,29 +513,20 @@ channel needs a fresh app snapshot.
 
 ## `file`: read-only previews
 
-- **Path checks.** Only absolute paths inside `CMUX_MOBILE_FILE_ROOTS` or one of the
-  Mac's workspace folders are served.
-  - `CMUX_MOBILE_FILE_ROOTS` are the chat roots from Settings; there are none by default.
-  - The workspace folders are the folders of the tabs the Mac's daemon lists
-    at the time of the read (`list-workspaces`, canonicalized): the same
-    folders the app already shares with phones for agent chats
-    (`_acpmux/workspace_roots_set`, the agentcwd decision). As acpmux does, a
-    folder that is `/`, the home folder or any ancestor of it is dropped, so a
-    tab in `~` never opens `~/.ssh` or `~/Library`. They are read only when a
-    path is outside `CMUX_MOBILE_FILE_ROOTS`; with no daemon answer the read is refused
-    (full verify D9, 2026-10-19: the Files and Artifacts list showed files the
-    phone's own chat edited in its workspace folder, and every preview was
-    refused). This does not widen what a phone can reach: an agent chat the
-    phone starts there can already read those folders.
-  - A tab's folder is its shell's last reported cwd (OSC 7), which any
-    terminal output can set. So a folder inside a credential or settings tree
-    of home (`.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`,
-    `.config`, `.password-store`, `Library`; `SENSITIVE_HOME_TREES` in
-    `services.rs`) is never a workspace-folder root for previews (PR #22555
-    review).
-  - The path is canonicalized (symlinks resolved) before the open.
-  - After the open, the descriptor's real path (`F_GETPATH`) is checked again,
-    so a component swapped for a symlink in between cannot escape.
+- **Path checks.** Any absolute path the Mac's cmux app can read is served
+  to the owner's phone, home, hidden (dot) paths, `~/.ssh` and `~/Library`
+  included (T45). hostd is the app's child (same user; the app is its macOS
+  responsible process), so the system's own checks apply, and a read the
+  system refuses is refused.
+  - **No macOS privacy prompt from a phone** (LAUNCH-NO-TCC-PROMPTS): a path
+    in a folder macOS guards (`protected-folders.json`, as for `folders`
+    below) is opened only while the app has Full Disk Access.
+  - The path is canonicalized (symlinks resolved) before the open, and after
+    the open the descriptor's real path (`F_GETPATH`) is checked again, so the
+    privacy check holds for the file actually opened.
+  - A machine peer (a Mac, a Linux host) keeps the narrower rules: only
+    `CMUX_MOBILE_FILE_ROOTS` (the chat roots from Settings) and the folders of
+    the tabs the daemon lists, never home or a credential tree.
 - **What it serves.** Regular files only (opened non-blocking, so a FIFO
   cannot hold the open), of any size: the host reads one 64 KiB buffer at a
   time and waits for room in the channel's bounded send queue, so a large file
@@ -218,77 +548,90 @@ splices to that socket, and nothing else can reach it: `daemon` refuses any
 `~/.cmux/chief/default`.
 
 hostd connects over the Unix socket, so the owner treats every line as the
-Mac owner's trusted connection (principal `user_local`). The filter,
-`ChiefPolicy` in `cmux-next-ios/rust/crates/cmux-mobile-host/src/chief_policy.rs`, is the
-only narrowing. It applies the rules of the daemon's own remote relay gate
-(`cmux-tui-core/src/server/remote_relay/gate.rs`) in both directions:
+Mac owner's trusted connection (principal `user_local`). The phone sends what
+the Mac's Home sends, and the owner's events reach it as they reach Home
+(T45). `ChiefPolicy` (`cmux-next-ios/rust/crates/cmux-mobile-host/src/chief_policy.rs`)
+checks only identity:
 
-- **Phone to owner.** Default deny. A v12 command passes only by exact name,
-  with exactly the parameters listed for it. Command-bearing parameters
-  (`command`, `initial_command`, `tmux_start_command`, `pane_start_command`)
-  are refused at every level. `conversation`, `message_id`, `thread_root`,
-  `reply_to.message_id` and `root` must be plain owner-made ids (`conv_…`,
-  `msg_…`). Op kinds and message parts are allowlisted.
-- **Owner to phone.** Every event except `conversation-changed` and
-  `conversation-typing` for an in-scope conversation is dropped (terminal,
-  workspace and `cloud-*` events from the owner never reach the phone).
-  `conversation-list` and `conversation-search` replies are narrowed to the
-  scope.
-
-**Scope (rule 5).** A conversation is in scope when its participants are the
-owner (`user_local`, kind `human`) and agents only (`agent_*`, kind `agent`).
-The phone learns ids only from the owner's narrowed list or an announcement
-(`change.kind:"conversation"`) that passes the same test. A conversation that
-gains another participant (a paired install `remote_*`, another human) leaves
-the scope at once. Every request that names a conversation must name one in
-scope. In practice: the Chief conversation (`user_local` and `agent_mux`) and
-the owner's other agent conversations in Home.
-
-| Allowed | Why |
-| --- | --- |
-| `identify`, `ping`, `subscribe` | Session. Events are filtered on the way back. |
-| `conversation-list`, `-snapshot`, `-history`, `-thread`, `-search` | Read the owner's own agent conversations (narrowed). |
-| `conversation-op`: `message.send` (`client_msg_id, parts, reply_to, thread_root`), `message.edit`, `message.retract`, `reaction.add/remove`, `read_cursor.set` | What the Mac's Home does in a conversation. |
-| `conversation-op`: `title.set` | Rename, as the Mac's Chief settings. |
-| `conversation-op`: `question.answer` with `approval` | Answer Chief's questions. Supervised, it counts only with the phone's approval-key signature over this Mac, conversation, question and answer (one use, at most 300 s; `chief_answers.rs`); hostd strips `approval`, and the owner stamps the respondent. An unsigned or forged answer is refused `forbidden`. |
-| `conversation-typing` (`conversation, on`) | Typing as the owner. |
-| `conversation-attachment-upload` (`begin` names an in-scope conversation; `chunk`, `commit`, `cancel` name the upload this connection began) and `-read` | Photos and files, under the owner's own limits (type allow list, 100 MB, hash checks). |
-| `cmux.protocol/2` `chief.engine.get`, `chief.engine.set` (`harness, model, effort, speed, compactor_speed`, strings), `chief.stop` (`name`) with `machine`/`session` only `current`, and no `origin` | The Mac Chief settings' model, harness and effort pickers and Stop (`ChiefControlClient`). |
-
-Parts: `text` (`type, text, runs` with `start, length, mention, link`) and
-`attachment` (`type, hash, name, mime_type, byte_count, width, height,
-duration_ms, poster, preview`). Refused by name: `work`, `question` and
-`link_preview` parts, and the agent-only `answers`/`answers_pending` fields.
-
-Refused (with a test each): `conversation-create` (the Mac creates Chief with
-its own idempotent request), `conversation-import`, `conversation-bind` and
-`conversation-agent-token` (either would let the phone speak as Chief or an
-agent), `conversation-draft`, `chief-inspect` (the memory inspector stays on
-the Mac), every `cloud-*` command, every terminal or workspace command,
-`participants.add` (it would widen a conversation and the scope), an `actor`
-parameter, and any v2 operation other than the three above.
+- `conversation-agent-token`, `conversation-bind`, `client-hello` and the
+  agent-only `answers`/`answers_pending` op fields are refused: each would
+  let the phone speak as an agent, another person or the app's own
+  connection. A launch `credential` on any line and an `origin` claim on a
+  `cmux.protocol/2` request are refused too; the owner stamps the actor
+  from the connection.
+- `question.answer` counts only with the phone's approval-key signature over
+  this Mac, conversation, question and answer (one use, at most 300 s;
+  `chief_answers.rs`); hostd strips `approval`, and the owner stamps the
+  respondent. An unsigned or forged answer is refused `forbidden`.
+- Attachments use the owner's own limits (type allow list, 100 MB, hash
+  checks), the same as the Mac's.
+- The phone shows Chief's AI consent before Chief is used from it.
+- Framing: one JSON object of at most 4 MiB per line, at most
+  `MAXIMUM_IN_FLIGHT` (256) requests waiting, and a reply reaches the phone
+  only for its own waiting request.
+- A machine peer keeps the pre-T45 rules (`ChiefPolicy::for_machine()`,
+  `chief_policy/machine.rs`): default deny, exact command and parameter
+  lists, and only conversations between the owner and agents.
+- Agent verbs on this lane follow the phone's own Full access, as on
+  `daemon`. The Chief's owner (the cmux-tui daemon the app starts for the
+  Chief home) runs a phone's agent verbs on the acpmux it dials itself, its
+  build's home, whatever acpmux the Chief's brain uses. Before the phone's
+  first line hostd asks the owner which acpmux that is (a bare
+  `set-client-info`; the owner says `data.acpmux_socket` only to a local
+  connection that is no remote device's and no phone's lane, and hostd
+  drops it from every reply to the phone's own lines, a bare
+  `set-client-info` on a lane it left unmarked included, so the phone never
+  learns the path). When it is the app's acpmux, which holds the
+  phone records (the app names it at hostd's launch,
+  `CMUX_MOBILE_APP_ACPMUX_SOCKET`), hostd marks the connection the phone's
+  lane (`set-client-info` with the link's device id and `phone-lane-v1`,
+  without `remote`), and the owner opens the acpmux links for the phone's
+  `agent-session-*` and `mobile-chat-*` verbs naming the phone.
+- When hostd cannot mark the lane on the app's acpmux, it judges each of
+  those agent verbs itself, as it comes, by the phone's record in the app's
+  pairing store: `_acpmux/pair_list` on the app's acpmux socket, the
+  daemon's `phone_on_in_the_store` read, judged as acpmux judges a lane it
+  serves (`Pairing::phone_lane`; `lane_guard.rs`). That covers an owner on
+  another acpmux than the app's or none (`null`), an app that names no
+  acpmux, and an owner older than the lane (no `acpmux_socket`, or it does
+  not say the phone back). Full access on: the verb goes to the owner, as
+  the person. Removed (only revoked records): `device.revoked`. No record
+  yet: `device.pending`, retryable, as acpmux answers the daemon lane of a
+  phone still being paired; it is a refusal and grants nothing. Full access
+  off, as the store says: refused, not retryable,
+  `chief.separate_agent_service` (the owner is not on the app's acpmux) or
+  `chief.owner_outdated` (an older owner, which may never be handed over:
+  one another install started, sharing the Chief home); the phone says
+  Chief takes its chats only while Full access is on. Nothing the Mac can
+  confirm (a record without the setting, no app's acpmux, or a store that
+  does not answer within 3 s): refused, not retryable,
+  `chief.access_unconfirmed`, Full access on included; the phone says cmux
+  on the Mac couldn't confirm its access, never to turn Full access on. A
+  read is kept 1 s, so a switch reaches
+  the next verb within a second. `daemon.updating` is the daemon lane's
+  only. A Drive grant (`agent-session-share-*` with `role: "drive"`) is
+  refused there whatever the store says (`share.not_trusted`): the owner
+  sees the person's own connection and records no granting phone, so
+  nothing would hold that guest to Talk once the phone's Full access goes
+  off; Talk and View invites are judged as above. Only each new verb is
+  judged: an agent message queued or a turn started while Full access was
+  on is not ended when it goes off, as it is on a marked lane. Other lines
+  on the lane are unchanged. A machine peer's Chief lane is neither marked
+  nor judged.
 
 | Rule 2 question | Answer |
 | --- | --- |
-| Executes commands or opens content on local objects? | Indirectly, by design: a message to Chief asks the owner's Chief to act, and Chief runs agents on the Mac under its own permission policy, exactly as a message typed in the Mac's Home. The phone cannot run anything itself: no terminal or workspace command reaches this socket, command-bearing parameters are refused, and the phone cannot bind as an agent. `chief.stop` only stops a running turn; `chief.engine.set` only picks among the brain's harnesses, models and efforts (the brain validates them). |
-| Mutates or destroys objects the session does not own? | Only in-scope conversations, which are the owner's own, and only through owner-level ops the owner's reducer validates (author-only edits and retractions, own read cursor). It cannot add participants, import history, or write as Chief. |
-| Reads local state the remote should not see? | Only the owner's own agent conversations and their attachments. Conversations shared with a paired install or another person, the Chief's memory and traces, and all terminal and workspace state of the owner daemon are out of reach. |
+| Executes commands or opens content on local objects? | As the Mac's Home does: a message asks the owner's Chief to act, and Chief runs agents on the Mac under its own permission policy. The phone can create, import and draft conversations, inspect Chief, change its engine and stop it, as the Mac can. |
+| Mutates or destroys objects the session does not own? | Only the owner's own conversations, through ops the owner's reducer validates. It cannot write as Chief or an agent. |
+| Reads local state the remote should not see? | The owner's own conversations and their attachments, Chief's memory and traces: what the Mac's Home shows. |
 
-Rule 6 tests: `chief_policy::tests` (`the_ios_chief_session_passes`, the exact
-lines the iOS app sends; `conversations_outside_the_scope_are_refused`;
-`unlisted_commands_ops_parts_and_command_params_are_refused`;
-`events_reach_the_phone_only_in_scope`; `search_hits_are_narrowed`;
-`scope_rule`), the end-to-end channel test in `tests/host.rs`
-(`exercise_services`: list narrowed, out-of-scope snapshot refused, token mint
-refused, only in-scope events delivered, and `daemon` refusing the owner
+Rule 6 tests: `chief_policy::tests` (the identity refusals above and the lines
+the iOS app sends), the end-to-end channel test in `tests/host.rs`
+(`exercise_services`: token mint refused, and `daemon` refusing the owner
 session), and `config::tests::chief_session_matches_the_mac_app`.
 
-Why a separate service rather than entries in the `daemon` allowlist: the
-`daemon` lane reaches the app's tagged daemon, where `conversation-*` would
-also expose conversation tabs and anything else stored there, and its policy
-is stateless. Chief needs a stateful, both-ways filter over a different socket.
-The Swift lane (`DaemonLanePolicy`) offers no Chief, so its list stays
-identical to `ALLOWED_COMMANDS`.
+Why a separate service rather than the `daemon` lane: the owner is a different
+socket, and the answer signature needs a stateful check.
 
 Production note: Release and RC builds of cmux-next do not start the Chief
 brain (`HomeBrainHost.bundledChiefAllowed`); the owner keeps the conversation
@@ -311,57 +654,21 @@ A phone browser tab streams from a CEF remote browser host the Mac app runs,
   its own random secret (32 bytes, `SecRandomCopyBytes`), passed to hostd on
   stdin and never logged; the host admits only a hello that carries it. The
   host's stdin is its lifeline: it exits when the app quits or stops it.
-- **What it loads** (`browser_policy.rs`, PROTOCOL.md `browser` "Addresses",
-  2026-10-21). hostd checks the first page, every `rb.navigate` and every page
-  the host reports (`rb.page`) against one policy, the same trust boundary as
-  the `file` previews (#22555, full verify D9):
-  - A page one of the Mac's own browser tabs shows, as the daemon lists it,
-    loads whatever its scheme, `file:` anywhere included: the phone sees what
-    is already on the owner's Mac screen. The check reads the daemon; the
-    phone's claim alone is not enough. This rule is only as strong as what
-    the phone can make the Mac's own browser show: the daemon's
-    `new-browser-tab` and `browser-navigate` take only `http(s)` and
-    `about:blank` from a phone, but `browser-key`, `browser-insert-text` and
-    `browser-mouse` drive the Mac's page as the owner's remote keyboard and
-    mouse, so a page there that links to a file can be followed from the phone.
-  - Anything else must be `http(s)`, `about:blank`, `data:`, `blob:`,
-    `view-source:` of `http(s)`, or a `file:` URL whose resolved path (symlinks
-    followed) is inside the folders the `file` service shares: the Chat Folders
-    and the open workspace folders, never home, its parents, or `~/.ssh`,
-    `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.config`,
-    `~/.password-store`, `~/Library` (`SENSITIVE_HOME_TREES`). A missing file is
-    reported as missing only inside a shared folder, so the answer is no
-    existence oracle for the rest of the disk.
-  - `javascript:` and app schemes (anything that would hand the address to
-    another Mac app) never load, even when the daemon lists one. `chrome:`,
-    `devtools:`, `chrome-extension:` and other internal pages load only when the
-    Mac shows them.
-  - A shared file loads at its resolved path, which narrows the window for
-    a symlink swapped into a shared folder after the check: the final
-    component and the path as checked are fixed, but a directory component
-    swapped before Chromium opens the file can still redirect the load. The
-    host's next `rb.page` is checked again and taken back, after frames may
-    have reached the phone (the same gap as links, below).
-  - A link clicked inside the page follows the phone's rules: hostd does not
-    forward an `rb.page` the rules refuse and sends the host back. Chromium
-    already refuses a web page's navigation to `file:`, so this matters for a
-    `file:` page linking to another file. Limit: the host has committed the
-    page when hostd sees it, so frames painted before the host goes back can
-    reach the phone; a navigation check inside the host (CEF `OnBeforeBrowse`)
-    would close that gap and needs a new pinned host binary.
-  - **Subresources and the load itself** (closed 2026-10-22). The host checks
-    every `file:` load before Chromium opens the file (`rb.file_policy`,
-    `file_policy.rs`; `OnBeforeBrowse` and `OnBeforeResourceLoad` in
-    `rb_shim.mm`): a `file:` page that the rules allow can no longer embed a
-    file outside the shared folders and the pages the Mac showed (iframe,
-    image, fetch), a link to a refused file never loads (no frames reach the
-    phone), and the path is resolved at load time, so a symlink swapped in
-    after hostd's check is refused too. Needs the pinned host built from this
-    source (`remote-browser-host.pin.json`); an older host ignores the policy
-    and the earlier after-the-fact take-back still applies.
-  - The other `rb.*` messages are an allowlist (`browser.rs`). The daemon's
-    `new-browser-tab` and `browser-navigate` (which drive the person's own Mac
-    browser, with its profile) still take only `http(s)` and `about:blank`.
+- **What it loads** (PROTOCOL.md `browser` "Addresses"). Any address the
+  Mac's own browser loads, from the first page, every `rb.navigate` and every
+  page the host reports (T45): `http(s)`, `file:` anywhere the app can read
+  (macOS privacy checks apply, as for `file`), `javascript:`, `view-source:`,
+  `chrome:`, `devtools:` and other internal pages, and app schemes, which hand
+  the address to the Mac app that handles it, as a click in the Mac's browser
+  does. The daemon's `new-browser-tab` and `browser-navigate` take the same
+  addresses for the person's own Mac browser tabs. The host's own `file:`
+  check (`rb.file_policy`, `file_policy.rs`) is given no phone-only limit.
+  A machine peer keeps the pre-T45 address rules (`browser_policy.rs`): a
+  page one of the Mac's tabs shows, or `http(s)`, `about:blank`, `data:`,
+  `blob:`, web `view-source:` and `file:` inside the shared folders, at
+  most 8 KiB.
+- **How many.** At most `CMUX_MOBILE_RB_MAX_TABS` hosts run at once (4 by
+  default): each is a browser process on the Mac.
 - **What it can touch.** Its CEF cache lives in a fresh work folder that is
   removed when it exits (`<state>/browser`), separate from the person's own
   cmux browser profiles. It runs as the person, like the app's own CEF.
@@ -381,9 +688,9 @@ A phone browser tab streams from a CEF remote browser host the Mac app runs,
 
 | Rule 2 question | Answer |
 | --- | --- |
-| Executes commands or opens content on local objects? | It renders pages in an isolated host, as the Mac's own browser would: web pages, and local files only inside the folders the Mac shares with the phone or a page the Mac's own browser already shows. No script URL or app scheme is opened. |
-| Mutates or destroys objects the session does not own? | No: a fresh cache per host, removed on exit; the person's browser profiles are not used. |
-| Reads local state the remote should not see? | Only what a web page sees in a fresh profile (no cookies, history or saved logins of the person), files in the shared folders (the same files the `file` previews read), and pages the Mac already shows. Never home itself, `~/.ssh`, `~/Library` or the other credential trees unless the Mac's own browser has that page open (that page, not its folder's other files); the host checks every file load, subresources included. |
+| Executes commands or opens content on local objects? | It renders pages in a separate host, as the Mac's own browser would: any address, local files and app schemes included. |
+| Mutates or destroys objects the session does not own? | Its own cache only, removed on exit; the person's browser profiles are not used. An app scheme reaches the app that handles it, as from the Mac's browser. |
+| Reads local state the remote should not see? | What the Mac's own browser could load: web pages in a fresh profile, and files the app can read (no macOS privacy prompt). |
 
 ## `localhost`: a native browser tab reaches the Mac's loopback (2026-10-30)
 
@@ -399,8 +706,9 @@ manaflow-ai/cmux#13742 (comment 6534420678).
 - **Who may.** A paired phone (the pairing gate, like `browser`), which is
   one of the account owner's own phones (above). The person on that phone
   already reaches every loopback port: the `browser` service loads any
-  `http(s)` address on the Mac, `localhost` included, and `daemon` types into
-  the Mac's terminals.
+  address on the Mac, `localhost` included, and `daemon` types into the
+  Mac's terminals. Naming a port, not a host, is what this channel is: a
+  forward to the Mac's own loopback.
 - **What is new: web content on the phone.** Pages in the phone's own web view
   could otherwise use a forwarded port. On the Mac, Chromium's Private Network
   Access stops an internet page from reaching loopback; iOS WebKit has no such
@@ -452,6 +760,126 @@ manaflow-ai/cmux#13742 (comment 6534420678).
 | Mutates or destroys objects the session does not own? | Only what the server on that port does with a request, as the same request through `browser` would. |
 | Reads local state the remote should not see? | What the loopback server serves, which `browser` already shows the phone. |
 
+## `site-data`: a Mac's sign-in for a page on the iPhone (2026-12-04; on by default since T45)
+
+A Mac's browser page that opens in the phone's own browser (Open New Pages: On
+iPhone, the default since 2026-12-04, or Open on iPhone) can bring the Mac
+browser tab's cookies and local storage for that page's site, so it loads
+signed in as it is on the Mac (`site_data.rs`, PROTOCOL.md `site-data`; hq RFD
+0089). It hands the person's own session cookies to the person's own approved
+phone.
+
+- **The Mac's switch.** Settings > Mobile > Share Cookies and Site Data on
+  iPhone (`mobile.siteDataHandoff`), on by default since T45 (hostd counts
+  it on until the app reports otherwise); an off the person or MDM set is
+  kept. While it is off hostd refuses every ask
+  (`off`) and lists only `site-data-switch-v1`, and the phone says once, in
+  one line, that the switch is off on that Mac.
+- **The person's consent on the phone, per Mac.** Before a page's first load
+  the phone asks "Use your sign-in from <Mac>?" naming the Mac and the site:
+  Allow (this page), Always Allow (every page from this Mac), Don't Allow
+  (Never Allow for this Mac). Settings > Browser > Sign-ins from Macs lists
+  each Mac with its own Ask, Always Allow or Never Allow, keyed by the Mac's
+  device id (Aziz, 2026-12-04: per machine, not per site). Nothing is asked
+  of the Mac before that consent (`MacSignInConsentTests`). This is the
+  phone user's choice for their phone's browser, not a limit the Mac puts on
+  the phone. A page whose consent was refused, whose Mac refused, or whose
+  site ignores the cookies loads signed out on the phone and stays there. No
+  Face ID gate and no Mac-side notice (Aziz, 2026-12-04).
+- **What comes.** For a browser tab the Mac lists now, at an `http(s)`
+  address: its registrable domain's cookies (Domain that site or below it)
+  and its origins' storage, from any profile, the Agents profile included,
+  with their own expiry, HttpOnly, Secure and SameSite. No trigger, count or
+  expiry limit applies to the owner's phone (T45); the hand-off is one frame
+  of at most 2 MiB (`MAX_BYTES`). hostd still refuses an incognito store
+  (incognito workspaces are hidden from every remote device) and every
+  machine peer (a Mac or Cloud VM: `not_offered`). It travels only over the
+  paired end-to-end link, like every other channel.
+- **On the phone.** The phone checks what comes again as hostd does
+  (`SiteDataHandOff.bounded`: the page's site, its cookies and `http(s)`
+  origins only, unexpired cookies with their own expiry, and the 2 MiB
+  frame; no count cap) and sets what is left in that Mac's own data store
+  (`WKWebsiteDataStore(forIdentifier:)`, an id derived from the Mac's
+  device id): one Mac's sign-ins are never seen by
+  another Mac's pages or by pages the person opened on the phone alone.
+  Values are never logged: the logs say counts and refusal codes, the Mac id
+  hashed, and the frame's descriptions and mirror carry counts only
+  (`SiteDataHandOffTests`).
+- **Taken away.** Never Allow for a Mac (the alert's Don't Allow, or
+  Settings) empties that Mac's store; Remove Sign-ins (per Mac) and Remove All Sign-ins from Macs too. The Mac removed
+  from the account, this iPhone removed from every Mac (unpair) and signing
+  out also delete the stores and forget the choices (`MacSignIns.forget`,
+  `forgetAll`).
+- **Nothing flows back.** The phone never sends cookies or storage to the
+  Mac; v1 is one frame from the Mac, then `eof`.
+
+| Rule 2 question | Answer |
+| --- | --- |
+| Executes commands or opens content on local objects? | No. hostd reads one browser tab's cookies and storage through the app, for that tab's own site. |
+| Mutates or destroys objects the session does not own? | No. The Mac's store is read, never written; the phone writes only its own per-Mac data store. |
+| Reads local state the remote should not see? | The person's own sign-in for the site of a page they opened on their own paired phone; never incognito, never for a machine peer. |
+
+## `folders`: the Mac's folders on the iPhone (2026-12-04; no per-phone grant since T45)
+
+Aziz, 2026-12-04: "make it so that the ios app can access all folders the mac
+can access but we should ask them for permission with a native alert the first
+time the folder information is needed". A paired iPhone can list any folder
+the Mac's cmux app can read, and open a workspace (a terminal, `cd`) in one.
+Code: `folders.rs` (hostd), `MacFolderAccess.swift` and
+`MacFolderBrowsing.swift` (phone), PROTOCOL.md `folders`.
+
+- **The alert on first use informs.** The first time a flow needs a Mac's
+  folders (New Workspace > Browse Folders…), the phone shows a system alert
+  saying cmux on this iPhone can see that Mac's folders. Since T45 it informs
+  and does not block: browsing goes on after it, and nothing is asked of the
+  Mac. `grant` only records that the person saw it; `list` does not wait
+  for it.
+- **The phone's own choice, per Mac.** Settings > Folders on Macs holds
+  Default (the note first), Allow or Don't Allow for each Mac, by its device
+  id (`MacFolderAccess.swift`). Like the browser's Sign-ins from Macs, it is
+  the phone user's choice for their phone, not a limit the Mac puts on it.
+- **The Mac's switch.** Settings > Mobile > Let iPhones Browse Folders
+  (`mobile.phoneFolderAccess`, on by default; a value the person set on the
+  Mac is kept, and so is MDM's). hostd counts it on until the app reports
+  otherwise (`{"type":"folder_access","enabled":bool}` on stdin); off, every
+  op is refused `off`, the alert records are forgotten, and `version` lists
+  only `folders-switch-v1`, so the phone says which setting to turn on. There is no per-phone grant: an approved
+  phone needs none (T45). A machine peer (a Mac, a Linux host) is never
+  offered the service.
+- **Never more than the Mac app can read.** hostd is the app's child (same
+  user; the app is its macOS responsible process), so the system's own checks
+  apply, and a read the system refuses is `unreadable`. Credential and
+  settings folders (`~/.ssh`, `~/Library`, `~/.config`, …) and hidden items
+  list and open like any other folder.
+- **No macOS privacy prompt from a phone** (LAUNCH-NO-TCC-PROMPTS). The
+  folders macOS guards (the shared list `cmux-tui/crates/acpmux/data/protected-folders.json`:
+  Desktop, Documents, Downloads, Pictures, Music, Movies, iCloud Drive, cloud
+  storage, app containers, Mail, Messages, Safari, Calendars, `/Volumes`,
+  `/Network`, `/net`) are entered only while the app has Full Disk Access,
+  which hostd checks by opening the TCC database (refused, never asked), cached
+  30 s. Without it they list locked (`privacy`) and are never touched: each
+  path is checked a component at a time, before any stat, case-folded as APFS
+  compares names, and the data-volume spelling (`/System/Volumes/Data/…`) is
+  folded to the same path.
+- **Well-formed paths.** A requested path is absolute or `~`, has no `..` and
+  no NUL, and is at most 4 KiB. It resolves one component at a time; each
+  prefix and each symlink's target is checked against the privacy list before
+  it is followed, at most 40 links. The folder is opened
+  `O_NOFOLLOW | O_DIRECTORY | O_NONBLOCK`, its real path (`F_GETPATH`) checked
+  again, and read from that descriptor (`folders_tests.rs`).
+- **Names, not contents.** `list` returns one folder's names, kinds, sizes,
+  dates and locks, at most 20,000 entries (100,000 scanned) per answer, a
+  bound on one link frame. File bytes come through `file` (above). Paths and names
+  are never logged: only ops, counts and refusal codes.
+- **Forgotten.** On the phone, removing a Mac forgets its alert; removing
+  this iPhone from every Mac and signing out forget them all.
+
+| Rule 2 question | Answer |
+| --- | --- |
+| Executes commands or opens content on local objects? | It lists folders, for the owner's approved phone, with this Mac's switch on. Opening a workspace there is the same `create-workspace {directory}` a typed path already sends. |
+| Mutates or destroys objects the session does not own? | No. Read-only: `opendir`/`fstatat` on a descriptor. |
+| Reads local state the remote should not see? | Folder names the Mac app can read, never a protected folder without Full Disk Access, never a prompt. |
+
 ## `surface`: streamed simulator tabs (2026-10-22)
 
 A phone streams a Mac phone tab's iOS simulator (PROTOCOL.md `surface`,
@@ -467,16 +895,16 @@ no new path for a peer and no new trust decision.
 - **What it sees.** Only the simulator's own framebuffer: SimulatorKit's
   IOSurface of that device, the one the Mac's phone tab draws. No screen,
   window or other app is captured.
-- **What it can do.** Touch the simulator, type text, press a short list of
-  keys and Home or Lock: what a person at the Mac's phone tab can do. No
-  install, launch, open-URL, location, appearance or recording reaches a
-  phone; hostd drops any other input, and the source takes only those lines.
-  One indirect effect: text a US keyboard cannot type (accents, emoji) is put
-  on the simulator's pasteboard with `simctl pbcopy` and pasted, as the Mac's
-  own phone tab does, so it also lands on that simulator's pasteboard (which
-  Simulator.app may sync to the Mac's while it is open). The source applies
-  input one event at a time from a bounded queue (256), so a flood cannot
-  start more than one `simctl` at once.
+- **What it can do.** Every input the Mac's phone tab takes: touches, text,
+  keys with their modifiers, scrolling, and the hardware buttons (T45: no
+  phone-only key list). Text a US keyboard cannot type (accents, emoji) is
+  put on the simulator's pasteboard with `simctl pbcopy` and pasted, as the
+  Mac's own phone tab does, so it also lands on that simulator's pasteboard
+  (which Simulator.app may sync to the Mac's while it is open). The source
+  applies input one event at a time from a bounded queue (256), so a flood
+  cannot start more than one `simctl` at once, and at most 64 keys are held
+  down at once (`MAX_HELD_KEYS`). A machine peer's viewer keeps the pre-T45
+  key and button lists and 4 KiB of text per event (`surface_input.rs`).
 - **Lifetime.** The source stops when its tab closes or shows another phone
   (checked at the start, on every input, frame and encode), and hostd hears
   `surface_gone`.
@@ -487,7 +915,7 @@ no new path for a peer and no new trust decision.
 
 | Rule 2 question | Answer |
 | --- | --- |
-| Executes commands or opens content on local objects? | No command or content: touches, text, keys and Home / Lock on the simulator the person already shows in a phone tab. |
+| Executes commands or opens content on local objects? | Input to the simulator the person already shows in a phone tab, as the Mac's phone tab sends it. |
 | Mutates or destroys objects the session does not own? | Only the simulator's UI state, as the owner at the Mac's phone tab could change it. Nothing else on the Mac. |
 | Reads local state the remote should not see? | The pictures of that simulator's screen, which the Mac shows in its phone tab. Nothing else. |
 
@@ -691,79 +1119,61 @@ a way into the Mac. It is not a service and it opens nothing on the Mac.
 Added by `feat-cnx-ios-dataflow` so tabs made on the phone are real tabs of
 the Mac.
 
-- **Terminal and browser tabs** use commands already on the allowlist:
-  `new-tab {pane, cols, rows}` (size and placement only, as above),
-  `new-browser-tab {url, pane}`, and `close-surface {surface}`. The phone still
-  never names a folder: hostd adds the Mac's own choice to a phone's `new-tab`,
-  the folder of that pane's active tab (else another tab of the pane, else of
-  its workspace), from the daemon's own `list-workspaces`, canonicalized, never
-  `/`, the home folder or above (`pane_folder`). The terminal opens where the
-  person's other terminals in that workspace already are, as one made on the
-  Mac does; it gains no folder the phone's terminals in that pane lack. Selecting a
-  tab stays on the phone (it remembers the last tab per workspace). The phone
-  never sends `select-tab` or `report-focus` for its own navigation, because
-  both move the Mac's view for the person sitting at it.
+- **Terminal and browser tabs**: `new-tab {pane, cols, rows, cwd?, …}`,
+  `new-browser-tab {url, pane}` (any scheme) and `close-surface {surface}`,
+  with every field the Mac app sends. When the phone names no folder, hostd
+  adds the Mac's own choice to its `new-tab`, the folder of that pane's
+  active tab (else another tab of the pane, else of its workspace), from the
+  daemon's own `list-workspaces` (`pane_folder`), so the terminal opens where
+  the person's other terminals in that workspace already are, as one made on
+  the Mac does. Selecting a tab stays on the phone (it remembers the last tab
+  per workspace): the phone app does not send `select-tab` or `report-focus`
+  for its own navigation, so the Mac's view doesn't move under the person
+  sitting at it. That is the phone app's choice; hostd forwards both.
 - **Close Tab in one round trip** (trace-ios; Leo, 2026-11-25: "are we also doing more work on
-  perf while we're here? for the app especially?"): `close-tabs {surfaces, end_terminals}` is on
-  the allowlist (hostd's `ALLOWED_COMMANDS` and the Swift mirror, its fields generated from the
-  daemon schema). It is the same authority as `close-surface` followed by `close-terminal` of each
-  terminal whose views all close, which the phone already had, done in one daemon commit
-  (`batch-close-v1`). It names no program, folder or environment; `end_terminals` ends only
-  terminals no other view keeps. A Mac that refuses it gets the old two commands.
+  perf while we're here? for the app especially?"): `close-tabs {surfaces, end_terminals}` is the
+  same as `close-surface` followed by `close-terminal` of each terminal whose views all close,
+  done in one daemon commit (`batch-close-v1`); `end_terminals` ends only terminals no other view
+  keeps. A Mac that refuses it gets the old two commands.
 - **Trace id (`_meta`)**: any line command may carry `_meta: {"traceId": ID}`, the W3C trace id
-  that ties the phone's spans to the Mac's (cmux#55505's format). The ID is 1 to 128 ASCII letters,
-  digits or `-`; any other `_meta` member or shape is refused (`trace_meta_refusal` in hostd,
-  `traceMetaRefusal` in the Swift mirror). The daemon ignores it. It grants and reads nothing.
-  Tests: `close_tabs_takes_a_trace_id_only` (policy), `DaemonLanePolicyCloseTabsTests`.
-- **Agent chat tabs:** `new-conversation-tab` is new on the allowlist, and
-  `DaemonPolicy::agent_tab_verdict` narrows it to one shape. Rule 2 answers:
-
-| Rule 2 question | Answer |
-| --- | --- |
-| Executes commands or opens content on local objects? | It creates one tab that shows an acpmux session of this Mac. The tab itself runs nothing. The session behind it is created over the phone's `acpmux` lane with `session/new`, under acpmux's remote guard: an existing folder, an asking policy, no MCP servers, and folder trust held for the person to answer. opencode and the codex-acp adapter are refused families there; Codex on the `codex app-server` bridge starts in its asking mode (round 2, below). The phone may set only `pane`, `workspace`, `cols`, `rows`, `origin`, `mutation_id`, `transaction` and `agent_session {harness, session, host_name}`. `harness` and `session` must be short identifiers (`[A-Za-z0-9._:-]`, at most 64 and 128 bytes). `host_name` is a display name of at most 256 bytes with no control characters. `conversation`/`owner` (another conversation owner), `page`/`route` (the app's own pages) and any other field are refused. |
-| Mutates or destroys objects the session does not own? | `agent_session.host` is never the phone's choice. hostd sets it to this Mac's own `install:<id>` (`CMUX_MOBILE_AGENT_TAB_HOST`, supplied by the app's `AgentTabStore.localHost`). A phone that names any other host, such as a `registry:` host or another Mac's install, is refused. The tab therefore always belongs to this Mac's acpmux and shows in the Mac app as its own chat. Without `CMUX_MOBILE_AGENT_TAB_HOST` (an older app), every `new-conversation-tab` is refused with `unavailable`. The Swift mirror refuses it always, because the irx lane has no such host. |
-| Reads local state the remote should not see? | No new read. A session id the phone names is one it can already attach to over `acpmux`. |
-
-- **Rule 3:** no field carries a command, argv, environment or folder. The
-  agent's folder is the `session/new` cwd, which acpmux checks.
-- **Rule 6 (tests):** `agent_tabs_get_this_macs_host` and
-  `agent_tabs_refuse_other_sources_and_hosts` (policy), and the
-  `new-conversation-tab` rewrite in `tests/host.rs`.
+  that ties the phone's spans to the Mac's (cmux#55505's format). The daemon ignores it. It grants
+  and reads nothing.
+- **Agent chat tabs:** `new-conversation-tab` takes every field the Mac app
+  sends. hostd sets `agent_session.host` to this Mac's own `install:<id>`
+  (`CMUX_MOBILE_AGENT_TAB_HOST`, supplied by the app's
+  `AgentTabStore.localHost`), so the tab belongs to this Mac's acpmux and
+  shows in the Mac app as its own chat; without it (an older app) the command
+  is refused `unavailable`. The session behind the tab is created over the
+  phone's `acpmux` lane with `session/new`, which acpmux serves as for the Mac
+  app (Full access on) or under the Web rules (Full access off).
 - **Starting an unbound agent tab's chat** (ask-76b8e41001; Leo, 2026-11-18: "you should be able
   to just start the chat right there"): a New Agent Chat tab the Mac made that nobody wrote in has
-  no session. Its first send on the phone starts the session over `acpmux` (`session/new`, the same
-  start and guard as the phone's New Agent Chat above), then binds the tab to it with
-  `bind-conversation-tab-session`, which is new on the allowlist. The phone starts only a tab
-  recorded for this Mac (`install:` host, or none); a tab whose chat another machine starts is
-  refused on the phone. `unbound_bind_refusal` narrows the command:
-
-| Rule 2 question | Answer |
-| --- | --- |
-| Executes commands or opens content on local objects? | No. It records which acpmux session an existing agent tab shows. The phone may send only `surface` (a number), `session` (a short identifier, as above) and `expected_session`, which must be `null`. Any other field is refused, `harness` included: the daemon changes a bound tab's harness when the named session is the tab's own, whatever `expected_session` says, so a phone could relabel a live chat. Without it, binding a tab's own session changes nothing, and the tab keeps the agent the Mac recorded. |
-| Mutates or destroys objects the session does not own? | Only a tab with no chat yet. `expected_session: null` is the daemon's compare-and-swap, so a tab that has a session (the Mac or another phone started one first) refuses with `conversation_tab.session_conflict`, and a phone never takes a chat away from a tab. The daemon also refuses a tab whose chat another machine starts (`machine:` host). |
-| Reads local state the remote should not see? | No new read. The tab then shows a session the phone can already attach to over `acpmux`, the same reach as `new-conversation-tab`'s `agent_session.session`. |
-
-  Tests: `a_phone_binds_only_an_unbound_agent_tab` (policy).
+  no session. Its first send on the phone starts the session over `acpmux`, then binds the tab to
+  it with `bind-conversation-tab-session {surface, session, expected_session: null}`. The
+  daemon's compare-and-swap refuses a tab that already has a session
+  (`conversation_tab.session_conflict`), so a phone never takes a chat away from a tab, and the
+  daemon refuses a tab whose chat another machine starts (`machine:` host). Since 2026-11-28 the
+  phone app no longer sends this command (#47551's phone start was undone).
 
 ## `daemon`: terminal agents in the Feed
 
 The Feed shows events of agents that run in terminal tabs (Codex, Claude Code)
 from the daemon's notification ledger, as the Mac's notifications panel does.
-It uses only commands that were already on the allowlist, and adds none:
-`subscribe` (the `notification` event), `list-notifications {limit}` (read
-the ledger) and `ack-tab-notifications {surface}` (mark a tab's notifications
-read when the person reads them on the phone). Rule 2 answers:
+It uses `subscribe` (the `notification` event), `list-notifications {limit}`
+(read the ledger) and `ack-tab-notifications {surface}` (mark a tab's
+notifications read when the person reads them on the phone). The activity
+stream, the session journal and `notification-reply` pass too, as for the Mac
+app. Rule 2 answers:
 
-- Executes commands or opens content: no. An ask from a terminal agent (an
-  approval or a question in its TUI) is not answered from the Feed; the item
-  opens the terminal tab. (A finished turn takes a typed reply: below.)
+- Executes commands or opens content: a question or an approval in a
+  terminal agent's TUI, and a finished turn's reply, are answered by typing
+  into that terminal (below).
 - Mutates objects the session does not own: the read mark is the person's
   own, on their own tab, the same mark the Mac's panel sets.
 - Reads local state: the notification titles and bodies the Mac already shows
   for the person's own tabs. Agent hooks redact prompt text before the
   journal accepts it, so the body is at most the tool an approval waits on.
-- Rule 6: `allows_the_terminal_feed` (policy) covers these exact lines and
-  refuses the activity stream, the session journal and replies into a terminal.
+- Rule 6: `allows_the_terminal_feed` (policy) covers these exact lines.
 
 ### Terminal agents' texts and the Feed reply to a terminal agent (`feat-cmux-next-terminal-agent-feed`)
 
@@ -786,8 +1196,7 @@ submits it, as the Mac's `notify --reply` banner does (paste, then Return as
 its own key). It uses only lines the phone's terminal keyboard already sends:
 `identify` (for the daemon's capabilities), `process-info {surface}`, then
 one `send {surface, text, paste: true, submit: true, expect_foreground,
-expect_agent: {session}}`. `notification-reply` stays refused. Policy test:
-`allows_the_terminal_feed_reply`.
+expect_agent: {session}}`. Policy test: `allows_the_terminal_feed_reply`.
 
 Who may reply:
 - **Owner only.** The paired owner's phone can reply, over its own approved
@@ -840,16 +1249,15 @@ Rule 2 answers:
   sees on the Mac's screen and in its banner.
 
 This is not a trust-policy change. A paired phone could already type into
-these terminals. The lock-screen notification reply (`cmux.terminal.reply`,
-`notification-reply`) is a different path. It stays held behind #13742 in
-the push-fallback branch, and this branch adds no notification action.
+these terminals. The notification reply (`cmux.terminal.reply`,
+`notification-reply`) is a different path: "Notification replies" below.
 
 ### Answering a terminal agent's question from the phone (`rich-push-termq`)
 
 A terminal-hosted Claude Code AskUserQuestion is answered from the Feed card or
-its notification by typing the answer into that terminal. No command is added
-to the allowlist: the phone uses `read-screen {surface}` and `send {surface,
-bytes}`, which its own keyboard already uses on the person's terminals.
+its notification by typing the answer into that terminal. It adds no command:
+the phone uses `read-screen {surface}` and `send {surface, bytes}`, which its
+own keyboard already uses on the person's terminals.
 
 - Where the question comes from: the agent hook reads the tool input before
   redaction and sends it beside the journal event (`live_question`); the daemon
@@ -869,8 +1277,7 @@ bytes}`, which its own keyboard already uses on the person's terminals.
   named by a hash of the question and its options; the phone types only while that question is pending), never a
   newer one on the same tab.
 - When: a notification's answer is a foreground action (the app is open and
-  unlocked); nothing is typed from the lock screen. Lock-screen terminal input
-  is PR B's held policy (`verify/notifications-trust.md`).
+  the phone unlocked, the iPhone's own protection of its owner).
 - Residual: the screen check reads text, so an agent that draws a lookalike
   question screen in the same terminal could receive the keys; they are still
   only the person's chosen option numbers and printable text, into a terminal
@@ -879,10 +1286,11 @@ bytes}`, which its own keyboard already uses on the person's terminals.
 ### Answering a terminal agent's approval from the phone (`feat-cmux-next-terminal-feed-content`)
 
 A terminal-hosted Claude Code permission prompt ("Do you want to proceed?") is
-answered from its Feed card with **Allow once** or **Deny**, the same way a
-question is: by typing on that terminal's approval screen. No command is added
-to the allowlist: the phone uses `read-screen {surface}` and `send {surface,
-bytes}`, which its own keyboard already uses on the person's terminals.
+answered from its Feed card with any option the dialog shows (**Allow once**,
+the lasting grant, **Deny**), the same way a question is: by typing on that
+terminal's approval screen. It adds no command: the phone uses
+`read-screen {surface}` and `send {surface, bytes}`, which its own keyboard
+already uses on the person's terminals.
 
 - Where the approval comes from: the agent hook reads Claude Code's
   `PermissionRequest` tool input before redaction and sends `{harness, tool,
@@ -896,10 +1304,11 @@ bytes}`, which its own keyboard already uses on the person's terminals.
   agent works, idles or ends (`an_approval_leaves_the_ledger_row_once_the_agent_moves_on`).
   Only Claude Code's (`claude`, `claude-code`) and never for AskUserQuestion
   (its own card) or ExitPlanMode (a plan review keeps "Answer in Terminal").
-- What is typed: one key. Allow once is `1` (Claude Code's "1. Yes"); Deny is
-  Escape (its "No" / "Esc to cancel"). A lasting grant ("Yes, and don't ask
-  again", "switch to auto mode") is never offered from a phone, as for agent
-  chats (`ACPPermissionRequest.phoneOptions`).
+- What is typed: one key, for any option the dialog shows. Allow once is `1`
+  (Claude Code's "1. Yes"); a lasting grant ("Yes, and don't ask again",
+  "switch to auto mode") is its own number, as on the Mac's screen; Deny is
+  Escape (its "No" / "Esc to cancel"). The phone offers every option, as for
+  agent chats (T45).
 - Which approval: right before typing, the phone makes its own
   `list-notifications` request for this answer (never its last read, nor a
   coalesced read that may not run) and goes on only while this very row still
@@ -920,197 +1329,159 @@ bytes}`, which its own keyboard already uses on the person's terminals.
   admission as the terminal keyboard and the Feed reply).
 - Residual: as for questions, the screen check reads text, so an agent that
   draws a lookalike approval screen in the same terminal could receive the
-  `1`; it is still one key into a terminal the person already types into
+  key; it is still one key into a terminal the person already types into
   from the phone.
 
 ## `acpmux`: agent chats in the person's workspaces (`feat-cnx-ios-agentcwd`, in `feat-cnx-ios-parity`)
 
-Implemented on `feat-cnx-ios-parity` (2026-10-14) after the person asked that
-the phone do everything the Mac app does; the trust call is recorded for
-review in `verify/13742-recommendation.md` ("Agent chats in workspace folders")
-and stays listed under "Decisions for the person" until they confirm it. A
-phone's New Claude Chat in a workspace failed with "cwd is refused:
-a remote WebSocket connection may use only a known project or a configured
-webRoots folder". acpmux's remote guard (`acpmux/src/server/remote_guard.rs`,
-`web_roots`) lets a `Web` connection start a session only below `webRoots`
-(config.json) or a known project, which is the folder of a session acpmux
-already has. A new workspace folder is neither.
+Since T45 the owner's phone with Full access on starts an agent chat in any
+folder, as the Mac app does: acpmux serves its `session/new` as the Mac app's
+own connection, so no Web root applies. The Mac's own rules still apply to it
+as to the Mac: the folder's trust question comes first (the phone can answer
+it), and the home folder asks "Start in your home folder?" where the Mac's
+pane asks it.
 
-The change: the Mac app also hands acpmux, on its person connection, the
-folders of the tabs its daemon lists now (`_acpmux/workspace_roots_set`, kept in
-memory only, the same connection and person proof as the phone approvers). It
-sends none while iPhone connections are off or nobody is signed in, and an
-empty list when they turn off. acpmux adds them to the Web roots under the
-existing guards: `/`, the home folder and every folder above it are dropped,
-and paths are canonicalized (symlinks, `..`) before the check. This is the
-same set of folders as `file`'s tab-folder rule (`feat-cnx-ios-fileroots`).
-
-| Rule 2 question | Answer |
-| --- | --- |
-| Executes commands or opens content on local objects? | The phone could already prompt agents in known projects. This lets it start one in a folder where the person already has a tab open. The agent still runs under the Web rules: asking policy only, no MCP servers from the phone, an asking mode, each tool approval answered by the person (on the Mac, or with the phone's approval-key signature). |
-| Mutates or destroys objects the session does not own? | No new methods. Only the folder a session may start in widens, to folders the person has open in their own daemon. |
-| Reads local state the remote should not see? | An agent in that folder reads what its approved tools read there, as today in known projects. Folders with no open tab, `/` and `~` (and above) stay refused, and so does a folder that is only reachable through a symlink. The folder list itself never reaches the phone. |
-| Whose objects? | The Mac owner's own daemon session (the app's), set only by a connection that proved the app's person key; neither an agent, a page nor the phone can set it (`person_required`). |
+The Web roots below still decide where every other Web client starts a
+chat (a browser on the dashboard token, a phone whose Full access the person
+turned off). acpmux's remote guard (`acpmux/src/server/remote_guard.rs`,
+`web_roots`) lets such a connection start a session only below `webRoots`
+(config.json), a known project (the folder of a session acpmux already has),
+or a folder of the tabs the Mac's daemon lists now. The Mac app hands acpmux
+those folders on its person connection (`_acpmux/workspace_roots_set`, kept
+in memory only, the same connection and person proof as the phone
+approvers). It sends none while iPhone connections are off or nobody is
+signed in, and an empty list when they turn off. `/`, the home folder and
+every folder above it are dropped, and paths are canonicalized (symlinks,
+`..`) before the check.
 
 - **Tests:** acpmux `tests/workspace_roots.rs` (refused before; only the
   person sets the list; `/` and home dropped; the folder and a folder below it
   pass; elsewhere, a symlink out and `..` out are refused; cleared refuses
-  again). acpmux `person_allow`, `remote_guard` and the lib tests still pass.
-- **Who steers the list:** it is the folders of the tabs open now, and a phone
-  can change a tab's folder by typing `cd` in its terminal, so in practice a
-  phone can start a chat in any folder below home that it can `cd` to (never
-  home itself, `/` or above). That adds no new reach: the same phone can already
-  type any command in that terminal, and every agent tool still asks. The list is
-  held by acpmux for every Web connection with the listener token (cmux-mobile-host's
-  splice is the only one the app opens), not per phone.
+  again).
 - **Turning it off:** the Mac app sends an empty list when iPhone connections
   turn off or the account signs out, reconnecting once to deliver it
   (`MobileHostApproverSync.rootsClearPending`); the list is memory only and goes with
   acpmux.
-- **What stays refused:** the phone still sends no `cwd` to the daemon, no
+- **What stayed refused until 2026-12-05** (lifted by "A paired phone has the Mac app's own
+  powers" at the top): the phone sent no `cwd` to the daemon, no
   command, argv, env, mode or permission policy other than `ask`; opencode and the
-  codex-acp adapter stay refused families (`web_modes.rs`; Codex on the app-server
-  bridge starts in its asking mode, round 2); MCP servers stay empty. The
-  phone's own guard says why before it asks: a workspace whose folder is the
-  home folder (or above) gets "Agent chats start in a project folder" instead of
-  acpmux's refusal (`LiveWorkspaceCreationBackend.isHomeOrAbove`).
+  codex-acp adapter were refused families (`web_modes.rs`; Codex on the app-server
+  bridge starts in its asking mode, round 2); MCP servers stay empty. On a Mac
+  older than the app tab start, the phone's own guard says why before it asks: a
+  workspace whose folder is the home folder (or above) gets "Agent chats start in
+  a project folder" instead of acpmux's refusal (`LiveWorkspaceCreationBackend.isHomeOrAbove`).
+- **New Agent Chat in any folder (2026-12-05):** on a Mac with the app tab start
+  (`agent-session-start-app-tab-v1`) the phone refuses no folder. It makes the
+  workspace and its unbound chat tab, and the chat's first send names the folder
+  (absolute; `~` is spelled out from the Mac's own workspace folders) to the Mac's
+  daemon, `agent-session-start {surface, cwd, home_confirmed?}`. The daemon judges it
+  exactly as for the Mac's own pane (`agent_session_start_app_tab.rs` `app_tab_folder`):
+  a folder that exists starts there, the home folder only after the person answers
+  the Mac's "Start in your home folder?" in the chat, `/` and the folders above home
+  never, and the folder's trust question still comes first, as on the Mac. No acpmux Web root is
+  widened: the start runs on the daemon's link that names the phone (the `daemon` section above),
+  so acpmux applies the phone's own Full access to it: on, as the Mac's own start; off, under the
+  asking policy and the Web folder roots; removed, refused. This gives the phone nothing new: it
+  can already open a terminal workspace in any folder (Browse Folders…) and run the agent's CLI
+  there.
+
+### A workspace with no folder: its own private folder (I17, 2026-12-03)
+
+A workspace with no terminal tab (or only one in the home folder) gave the phone no folder, and
+the phone told the person to open a terminal tab first. The Mac's own New Agent Chat starts such
+a chat in the workspace's private agent-home folder, `<data folder>/cmux-next/agent-home/<workspace
+key>`, which it makes (owner-only, marked made by cmux). The phone now does what the Mac does:
+
+- It asks the Mac's daemon where the chat starts: `workspace.agent_start.get {workspace}`, the
+  one rule the Mac reads (`state/agent_start.rs`: the chosen folder, a terminal's project folder,
+  else the agent-home folder; never home), with the fields the Mac sends.
+- acpmux makes the folder as the app does: every folder at or under the base a real folder, never
+  a symlink; the missing ones made 0700; the folder this user's; the made-by-cmux marker written
+  (`server/remote_guard/agent_home_folder.rs`). For a Web client (Full access off, the dashboard
+  token) the remote guard admits a `session/new` whose `cwd` is exactly such a folder (a direct
+  child of the agent-home base named by a workspace key, `[A-Za-z0-9_-]`, 1 to 128) outside the
+  Web roots.
+
+| Rule 2 question | Answer |
+| --- | --- |
+| Executes commands or opens content on local objects? | An agent starts in an empty private folder cmux made for that workspace's chats, under the chat's own mode and policy, as on the Mac. |
+| Mutates or destroys objects the session does not own? | It can make an empty owner-only folder under the agent-home base, named by a workspace key. It replaces or follows nothing (a symlink anywhere refuses it). |
+| Reads local state the remote should not see? | The folder holds only what that workspace's chats wrote there. |
+| Whose objects? | The person's own workspaces. |
+
+- **Tests:** acpmux `tests/remote_guard_agent_home.rs` and `agent_home_folder.rs`'s unit tests;
+  cmux-mobile-host `a_phone_reads_where_a_workspaces_new_chat_starts_and_names_no_folder`;
+  CmuxMobileLive `NoFolderAgentStartTests`.
 
 ## Parity with the Mac app's tab and workspace actions (`feat-cnx-ios-parity`)
 
-`verify/parity-mac.md` lists every Mac action and the phone's state. The
-actions added there use only commands already on the daemon allowlist; none
-were added to `policy.rs` or `DaemonLanePolicy.swift`:
+`verify/parity-mac/` lists every Mac action and the phone's state. These
+actions send the lines below:
 
 | Phone action | Line it sends | Rule 2 notes |
 | --- | --- | --- |
-| New Agent Chat, New Agent Chat With… | acpmux `_acpmux/harnesses`, `_acpmux/models` (reads), `session/new` (harness, `policy: ask`, workspace folder), `session/set_model` on the phone's own new session; daemon `new-conversation-tab` (host set by hostd) | The catalog read is the one the handoff sheet already made. A model choice is a free config (`FREE_CONFIG_IDS`), never a mode. A Claude chat the Mac started takes the owner's own paired phone's prompts, stops, answers, model and mode, as the Mac's do (acpmux D13: a live `phone` credential; in a mode that does not ask, only while the phone's Full-access setting is on, the one the Mac app issues for a phone its host admits under the Mac owner's account; removing the phone revokes it). With the phone's Full-access setting off, the owner's phone still passes the D13 refusal, so the user's own Claude permission rules run in a turn it sends; every other Web rule (an asking mode, an asking policy, no lasting grant, the sandbox) still holds it, as Leo asked on 2026-11-14 ("chat writable in both directions"). Any other client is refused with `remote.local_claude_session` and `action: new_chat`. |
+| New Agent Chat, New Agent Chat With… | acpmux `_acpmux/harnesses`, `_acpmux/models` (reads), `session/new` (harness, mode, policy and folder, as the Mac's New Tab sends them), `session/set_model` on the phone's own new session; daemon `new-conversation-tab` (host set by hostd) | The catalog read is the one the handoff sheet already made. A Claude chat the Mac started takes the owner's own paired phone's prompts, stops, answers, model and mode, as the Mac's do (acpmux D13: a live `phone` credential, which the Mac app issues for each phone it paired; removing the phone revokes it). With Full access on (the default) the phone has the Mac app's rights in it; with it off, the user's own Claude permission rules run in a turn it sends and acpmux's Web rules hold it (Leo, 2026-11-14: "chat writable in both directions"). Any other client is refused with `remote.local_claude_session` and `action: new_chat`. |
 | Rename Tab… | `rename-surface {surface, name}` | The person's own tab; the name is text the daemon shows. |
-| Duplicate Tab | `new-tab {pane}` (folder chosen by hostd, `with_pane_folder`), `new-browser-tab {url, pane}` (http/https only) | Same as New Terminal and New Browser Tab. Agent chats have no duplicate. |
+| Duplicate Tab | `new-tab {pane}` (folder chosen by hostd, `with_pane_folder`), `new-browser-tab {url, pane}` | Same as New Terminal and New Browser Tab. Agent chats have no duplicate. |
 | Drag to reorder tabs | `move-tab {surface, pane, index}` | Position only, within the person's workspaces. |
-| New Workspace in a recent folder | `new-workspace {name}`, then `send {surface, text: "cd '<folder>' && clear\n"}` into the new terminal | The same input the person can type into any phone terminal; no `cwd` reaches the daemon. The folder is single-quoted, and a folder with any control or format character (DEL, ^U, ESC, line separators), a backslash or `!` is never typed, since a shell's line editor acts on those inside quotes (`foldersThatCouldEditTheLineAreNeverTyped`). |
+| New Workspace in a recent folder | `new-workspace {name}`, then `send {surface, text: "cd '<folder>' && clear\n"}` into the new terminal | The same input the person can type into any phone terminal. The folder is single-quoted, and a folder with any control or format character (DEL, ^U, ESC, line separators), a backslash or `!` is never typed, since a shell's line editor acts on those inside quotes (`foldersThatCouldEditTheLineAreNeverTyped`): shell safety, not a phone limit. |
 
 Tests: CmuxMobileKit `WorkspaceTabsSourceTests` (`agentChatsAreOneModelAgnosticEntry`,
 `newAgentChatWithOpensTheChooser`, `aKindTheMacCantOpenStaysWithItsReason`,
 `renameDuplicateAndMoveTabs`), `AgentCatalogTests`, `WorkspaceFolderTests`,
-`TabNoticeTests`; hostd `policy::tests` (unchanged allowlist, `mirrors_the_swift_allowlist`).
+`TabNoticeTests`.
 
 ## Workspace pins, order and Clear All Notifications (`feat-cnx-ios-parity2`)
 
 Parity round 2 added the Mac's workspace pin, color, order, bulk close, read
-marks and Clear All Notifications to the phone. Color, the legacy pin flag,
-read marks and closing use commands that were already allowed
-(`set-workspace-metadata {color | pinned | marked_unread}`,
-`ack-tab-notifications`, `close-workspace`, `move-workspace`). Four entries are
-new, in both `policy.rs` and `DaemonLanePolicy.swift` (deny by default; the
-mirror test checks the commands, the resource operations and their params):
+marks and Clear All Notifications to the phone. It sends the lines the Mac's
+sidebar sends: `set-workspace-metadata {color | pinned | marked_unread}`,
+`ack-tab-notifications`, `close-workspace`, `move-workspace`, `list-personal`,
+`set-personal-workspace` (any field the Mac sends, `group`, `theme` and
+`browser_profile_id` included), and the `cmux.protocol/2` operations
+`notification.clear`, `sidebar_layout.get`/`.update`, `sidebar.get`,
+`sidebar.pin`/`.unpin`, on any of the person's machines and sessions (T45).
 
-| New entry | What the phone sends | Why |
-| --- | --- | --- |
-| `list-personal` (command, read) | `{"cmd":"list-personal"}` | The person's own sidebar order, so the phone lists workspaces in the Mac's order. |
-| `set-personal-workspace` (command) | `{session_id, workspace_key, index}` only, and hostd forwards it only when the Mac's own `list-workspaces` (read on a separate connection) has that `registry_id` and that workspace `key` | Move Workspace Up / Down on a Mac with personal order (the Mac's `movePersonalWorkspace`). |
-| `notification.clear` (resource op) | `params {machine: current, session: current}`, an idempotency key | Clear All Notifications (the Mac's `clearAllNotifications`). |
-| `sidebar_layout.get` (resource op, read) | `params {machine: current, session: current}` | Which workspaces the person pinned (tiles in the Mac's pinned section). |
-| `sidebar.get` (resource op, read) | `params {machine: current, session: current}` | The sidebar document (`sidebar-doc-v1`): which workspaces the person pinned, on a Mac whose sidebar draws from it (its old `sidebar_layout` is frozen then). |
-| `sidebar.pin` / `sidebar.unpin` (resource ops) | `params.items` = exactly one workspace item id (`itm_w_<session uuid>_ws_<hex>`), an idempotency key, and hostd forwards it only when the Mac's own `list-workspaces` has that session as `registry_id` and lists that workspace | Pin / Unpin Workspace on a Mac with the sidebar document, as the Mac's own sidebar: moves the item between Pinned and its own machine section. |
-| `sidebar_layout.update` (resource op) | `params.op = {"kind":"item.remove","id":"itm_<16 base32>"}`, an idempotency key, and hostd forwards it only when a fresh `sidebar_layout.get` it reads itself has that item in `sec_pinned` with a `workspace` ref | Unpin Workspace: removes the pinned tile, as the Mac's `unpinOp`. |
-
-A `cmux.protocol/2` line was refused outright before (no `cmd`). Now hostd
-checks it member by member and sends on the object it checked, serialized
-again (`Verdict::Rewrite`), so a duplicate key cannot mean one thing to the
-filter and another to the daemon. Envelope members other than `protocol`,
-`type`, `id`, `operation`, `params` and `idempotency_key` are refused, so a
-phone never sends an `origin` claim or a launch `credential`. A refusal is a
-v2 failure response (`origin.forbidden`, reason `phone_policy`).
+hostd checks a `cmux.protocol/2` line only for identity ("`daemon`" above):
+the envelope carries no `origin` claim and no launch `credential`, and hostd
+sends on the object it checked, serialized again
+(`Verdict::Rewrite`), so a duplicate key cannot mean one thing to hostd and
+another to the daemon. A refusal is a v2 failure response
+(`origin.forbidden`, reason `phone_policy`).
 
 | Rule 2 question | Answer |
 | --- | --- |
-| Executes commands or opens content on local objects? | No. None of the five carries a program, a path, a URL, an environment or text that is run. `set-personal-workspace` refuses every field but the three above (never `group`, `browser_profile_id`, `theme`, or `remote_localhost`, which would open the Mac's loopback to a remote workspace's browser). |
-| Mutates or destroys objects the session does not own? | Only the person's own state, and only objects the Mac itself confirms (`services::owned_check`, on a separate daemon connection, before the line is sent; a Mac that cannot answer refuses): `set-personal-workspace` only for a live workspace of this session, so a phone cannot create personal rows for made-up sessions or keys; `item.remove` only of a pinned workspace tile, never a custom section's item or an app or link tile. Personal order and the sidebar layout are the signed-in person's own (`profiles-v1`, `sidebar-layout-v1`, home session). `notification.clear` takes no `terminal_id` and only `machine`/`session` = `current`, so it clears this session's ledger exactly as the Mac's Clear All Notifications does; it deletes no terminal, tab or file. `sidebar_layout.update` is limited to removing an item whose id the Mac app minted (`itm_` + 16 characters of `a-z2-7`), so the built-in items (`itm_home`, `itm_account`) and sections can never be removed, and no item, section or reset can be added. A removed pin is the same as Unpin on the Mac and can be pinned again. |
-| Reads local state the remote should not see? | `list-personal` and `sidebar_layout.get` return the person's own sidebar organization (order, groups, pins, room names, per-workspace themes). The phone already reads every workspace, group and tab name through `list-workspaces` and `list-workspace-groups`; no secret, path outside the workspaces, or credential is in them. |
-| Origin | The daemon gives the phone's lane origin `agent` (it cannot prove the install key). None of these operations is user-only (`USER_ONLY_OPERATIONS`), and a phone's line can carry no origin claim. |
+| Executes commands or opens content on local objects? | What the Mac's sidebar does. |
+| Mutates or destroys objects the session does not own? | Only the person's own sidebar organization, on any of their machines, as the Mac's sidebar edits it. |
+| Reads local state the remote should not see? | The person's own sidebar organization (order, groups, pins, room names, per-workspace themes). |
+| Origin | The daemon gives the phone's lane origin `agent`. The operations above are not user-only (`USER_ONLY_OPERATIONS`), and a phone's line carries no origin claim. |
 
-- **Swift lane:** `DaemonLanePolicy` has no ownership check, so it refuses
-  `set-personal-workspace` and `sidebar_layout.update` (its allowlist text
-  still mirrors hostd's). Its `index` must be a non-negative integer, as
-  Rust's `is_u64` (never 3.0, a Bool, or past `Int.max`).
-- **Rule 6 (tests):** hostd `policy::tests::ownership_is_checked_against_the_macs_state`
-  (another session's row, an unknown key, another section's item, a link
-  tile, an unknown item refused), `duplicate_keys_are_sent_as_checked`,
-  `allows_the_workspace_resource_ops`,
-  `refuses_other_resource_ops_and_params` (other operations, another
-  machine or session, `terminal_id`, no idempotency key, a reset, a built-in
-  item, an extra op member, an add, an origin claim, a credential,
-  protocol/1), `personal_order_is_a_place_only` (allowed with an owned
-  workspace; `remote_localhost`, `group`, `theme`, browser profile, a
-  negative index, a missing session refused), `mirrors_the_swift_allowlist`;
-  Swift `DaemonLanePolicyResourceTests` (`ownershipLinesAreRefusedOnThisLane`,
-  `duplicateKeysAreSentAsChecked`, `indexIsAnIntegerPlace`).
 - **Pin from the phone** sends the legacy flag (`set-workspace-metadata
-  {pinned: true}`), already allowed. A Mac whose sidebar has pinned tiles
-  turns a flagged workspace into its tile and clears the flag
-  (`SidebarLayoutService.migrateLegacyPins`), so the phone never adds layout
-  items itself.
+  {pinned: true}`). A Mac whose sidebar has pinned tiles turns a flagged
+  workspace into its tile and clears the flag
+  (`SidebarLayoutService.migrateLegacyPins`).
 
 ## Workspace groups (`feat-cnx-ios-parity3`)
 
 Parity round 3 shows the Mac's workspace groups in the phone's Workspaces list
-and adds the Mac's group actions that fit a phone. On a Mac with personal order
-the Mac's sidebar keeps groups as the person's own rows in the home session and
-changes them with `cmux.protocol/2` state operations
-(`StateResourceClient+Groups.swift`); the phone sends the same ones. The legacy
-commands (`create-personal-group`, `set-personal-workspace {group}`) are not
-used, and `set-personal-workspace` still refuses `group`. The shared-group
-commands already on the list (`create-workspace-group` …
-`move-workspace-to-group`) are for a Mac without personal order; the phone does
-not send them. Four resource operations are new, in both `policy.rs` and
-`DaemonLanePolicy.swift` (deny by default; the mirror test checks them and their
-params):
-
-| New entry | What the phone sends | Why |
-| --- | --- | --- |
-| `workspace_group.create` | `params {machine: current, session: current, name, color, room}`, an idempotency key. `name`: 1-256 characters, not blank, no control characters. `color`: one of the Mac's nine group colors. `room`: 1-64 of `[A-Za-z0-9_.:-]` | Move Workspace to New Group (the Mac's `workspace.moveToNewGroup`), in the room of the Mac window that shows the workspace. |
-| `workspace_group.update` | `params {…, workspace_group, name?, color?, collapsed?}` (at least one), and hostd forwards it only when the Mac's own `list-personal` has that group and every row in it is a workspace of this session (`registry_id` from `list-workspaces`) | Rename Group…, Set Workspace Group Color…, Collapse / Expand Workspace Group. |
-| `workspace_group.delete` | `params {…, workspace_group}`, same ownership check | Ungroup Workspaces and Delete Group (both keep the workspaces open; the Mac records the group in its closed history, so Reopen Closed brings it back). |
-| `workspace.place` | `params {…, workspace: "ws_…", group: "<id>" or null}`, and hostd forwards it only when `list-workspaces` lists that `resource_id`, and, for a group, that group passes the same check | Move Workspace to Group… and Remove Workspace from Group (and the second step of Move Workspace to New Group). |
+and adds the Mac's group actions. On a Mac with personal order the Mac's
+sidebar keeps groups as the person's own rows in the home session and changes
+them with `cmux.protocol/2` state operations
+(`StateResourceClient+Groups.swift`); the phone sends the same ones, with the
+fields the Mac sends: `workspace_group.create`, `.update`, `.delete`, `.move`
+and `workspace.place`, for groups of any of the person's machines. Every group
+action of the Mac's sidebar is the phone's too (T45): Move Workspace Group Up
+/ Down, the group icon, Pin/Unpin Group, New Workspace in Group, Close All
+Workspaces in Group, Group Selected Workspaces, and moving a group to another
+room or window, as the phone's UI adds them.
 
 | Rule 2 question | Answer |
 | --- | --- |
-| Executes commands or opens content on local objects? | No. None of the four carries a program, a path, a URL, an environment or text that is run. Only the params above pass; `command`, `argv`, `cwd`, `env`, `index`, `icon`, `pinned`, `top_index` and anything else are refused. A group name is stored and drawn as text in the Mac's sidebar (the same field the Mac's own rename writes). |
-| Mutates or destroys objects the session does not own? | Only the person's own sidebar organization, and only objects the Mac itself confirms (`services::owned_check`, on a separate daemon connection, before the line is sent; a Mac that cannot answer refuses). `workspace.place` resolves `workspace` in this session's own state (`machine`/`session` must be `current`), and hostd also requires that `list-workspaces` lists it. Update, delete and place-into-a-group take only a group whose rows are all this session's workspaces (or an empty one), so a phone never renames, recolors, folds or deletes a group that holds another machine's workspaces, and never moves a workspace into one (the Mac's own rule: a group holds one machine's workspaces, `SidebarEdits.canMove`). No workspace is closed: delete removes the group record and leaves its workspaces open and ungrouped. `update` never takes `room`, which would move the group and pin every member to another room. A new group can only go into one of the person's existing rooms (the daemon refuses an unknown room). |
-| Reads local state the remote should not see? | Nothing new: the phone reads groups, rooms and room pins from `list-personal`, already allowed in round 2. The ownership checks read `list-personal` and `list-workspaces` on hostd's own connection; their replies never reach the phone. |
-| Origin | The phone's lane has origin `agent`; none of the four is a user-only operation (`USER_ONLY_OPERATIONS`), and a phone's line carries no origin claim. |
+| Executes commands or opens content on local objects? | No. A group name is stored and drawn as text in the Mac's sidebar (the same field the Mac's own rename writes). |
+| Mutates or destroys objects the session does not own? | Only the person's own sidebar organization. Delete removes the group record and leaves its workspaces open; the Mac records it in its closed history, so Reopen Closed brings it back. |
+| Reads local state the remote should not see? | Nothing new: groups, rooms and room pins come from `list-personal`. |
+| Origin | The phone's lane has origin `agent`; none of these is a user-only operation (`USER_ONLY_OPERATIONS`), and a phone's line carries no origin claim. |
 
-- **Swift lane:** `DaemonLanePolicy` checks the same values (`groupRefusal`),
-  sends `workspace_group.create` on as checked, and refuses update, delete and
-  place (it has no ownership check), as it does Unpin.
-- **Rule 6 (tests):** hostd `policy::tests::allows_the_workspace_group_ops`
-  (the eight lines the phone sends), `refuses_other_workspace_group_shapes`
-  (`workspace_group.list` / `.move`, room operations, `index`, `collapsed` on
-  create, `room` / `top_index` / `pinned` / `icon` on update, `cwd`,
-  `command`, `argv`, `env`, a blank, long or multi-line name, a hex or unknown
-  color, a bad room or group id, a non-`ws_` workspace, a non-Bool
-  `collapsed`, another machine or session, no idempotency key),
-  `group_ownership_is_checked_against_the_macs_state` (a group with another
-  machine's workspace, another machine's group, an unknown group, an unlisted
-  workspace refused; an empty group of the person's allowed),
-  `mirrors_the_swift_allowlist`; Swift `DaemonLanePolicyGroupTests`
-  (`allowedShapesPass`, `otherShapesAreRefused`).
-- **Not on the phone:** Move Workspace Group Up / Down (`workspace_group.move`
-  with `top_index`), group icon and Pin/Unpin Group, New Workspace in Group,
-  Close All Workspaces in Group, Group Selected Workspaces, and moving a group
-  to another room or window. They stay refused until reviewed.
-
-
-Round 3 review notes (accepted, said here):
-
-- **An empty group** passes the ownership check whoever made it (no member to tell), and
-  between the check and the forward the person's other Mac could move one of its workspaces
-  into a group. Either way the effect is limited to the person's own sidebar grouping (a
-  rename, a color, a delete that keeps every workspace open); no program, folder or content
-  is reachable.
-- **On the Swift lane** (a Mac without cmux-mobile-host's ownership reads) `workspace_group.create`
-  passes and `workspace.place` is refused, so Move Workspace to New Group fails there; the
-  phone then deletes the group it just made, so no empty group stays.
 - Live (round 3, rig `cmux-mobile-p3-153f3482`): every group action read back from the Mac's
   `list-personal` (`verify/parity-mac.md`, `groups`).
 
@@ -1138,8 +1509,10 @@ The trust rule:
   allow for a peer, before asking for the key.
 - **What it counts for.** A one-time allow of a tool's ask, a question or the
   folder-trust card, once (the peer's spent nonces): never a lasting allow, a plan
-  or a mode switch. An id under `phone:` never signs a policy raise on a peer,
-  since a phone raises none on its own Mac.
+  or a mode switch. This is the peer's rule for every remote signer, the Mac
+  app's own key included (`signPeerAllow` signs only a one-time allow), so it
+  is not a phone-only limit; on its own Mac the phone answers with every
+  option.
 - **Removal.** Unpairing a phone here takes it off a peer at the next `host enroll`
   or `machine doctor --fix` (doctor warns until then); `host approvals rm ID` on
   the peer removes it at once, and `host approvals unenroll PEER` takes this Mac's phones with it. Unenroll first reads the peer's list. If it can't (or it can't tell this Mac's phones from another Mac's), it changes nothing and says so.
@@ -1161,8 +1534,7 @@ does not change acpmux's own guard.
 A phone that lists `zstd-stream-v1` in the channel's `compressions` gets every
 acpmux message from the Mac through one zstd stream kept for the channel's
 life (PROTOCOL.md "acpmux compression"). It adds no method and changes no
-policy: hostd compresses only what `acpmux_policy` already let through to this
-phone, after filtering. Two things to know:
+policy: hostd compresses what acpmux sends this phone. Two things to know:
 
 - **Size hints across messages.** Like WebSocket permessage-deflate's context
   takeover, a message that repeats something earlier on the channel comes out
@@ -1190,12 +1562,12 @@ sent as an ACP `resource_link` to that path.
 | --- | --- |
 | Executes commands or opens content on local objects? | No. It creates one regular file. Nothing is executed, opened or indexed. The file mode follows the umask, without the executable bit. |
 | Mutates or destroys objects the session does not own? | It never overwrites. The bytes go to a hidden `.<uuid>.part` file created with `O_EXCL`. That file is hard-linked to `<name>`, or to `<name> 2`, `<name> 3` and so on when the name is taken, and only then removed. A short or long upload removes the part and leaves nothing. The name is reduced to its last path component. Separators, `:` and control characters are replaced, leading dots and spaces are trimmed, and the name is cut at 120 bytes (`safe_file_name`). The size is declared first, with no cap (attachments take files of any size), and the bytes stream to the part file as they arrive. Receiving more than the declared size, or fewer before the channel ends, is refused. |
-| Where can it write? | With `cwd`, the folder must exist and be either the folder of a tab the daemon lists right now (`list-workspaces`, canonicalized) or inside `CMUX_MOBILE_FILE_ROOTS`. The file goes to `<cwd>/.cmux/attachments/phone-<link session>/`, next to acpmux's own attachments, so the workspace's agent can read it without leaving its folder. hostd canonicalizes that folder again after creating it, so a `.cmux` or `attachments` symlink that points out of the workspace is refused. Without `cwd`, the file goes to `<CMUX_MOBILE_STATE_DIR>/uploads/<link session>/` (mode 0700). The phone never picks any other part of the path. |
+| Where can it write? | With `cwd`, any existing folder the Mac app can write (T45); a folder macOS guards only while the app has Full Disk Access or one of the Mac's tabs is in it, so no privacy prompt reaches the Mac. A machine peer's `cwd` must be the folder of one of the Mac's tabs, as before T45. The file goes to `<cwd>/.cmux/attachments/phone-<link session>/`, next to acpmux's own attachments, so the workspace's agent can read it without leaving its folder. hostd canonicalizes that folder again after creating it, so the file lands where the path says. Without `cwd`, the file goes to `<CMUX_MOBILE_STATE_DIR>/uploads/<link session>/` (mode 0700). |
 | Reads local state the remote should not see? | No. The reply contains only the path of the file the phone just wrote. |
 
 - **Rule 6 (tests):** `upload_names_are_safe`, `publish_never_replaces`, and
   the `upload` cases in `tests/host.rs`: a plain upload, a workspace folder, a
-  folder that is no tab's and outside the roots (`forbidden`), and
+  folder that is no tab's, and
   `an_upload_past_the_old_100_mib_cap_is_saved_whole` (no size cap).
 - Resumable uploads (`upload_id`) use the authenticated device identity across
   link sessions. Parts stay inside the authorized publish directory in a
@@ -1302,12 +1674,6 @@ person's devices that this Mac already paired can now answer it (`src/pair_reque
   waiting prompt with the same keys, only while the answering device is still on its paired list,
   through the same path as the person's Allow or Don't Allow (`IPhoneHostService.answerFromPairedDevice`).
   The answer is recorded in Activity.
-- **On the phone** (`MacPairRequests`, decisions in cmux-mobile-link-ffi `pair_requests.rs`): a
-  linked Mac whose hostd lists `pair-requests-v1` is listed on link open, on foreground, every 3 s
-  while an "Allow on this phone" card shows and every 10 s for 5 minutes after, then not until
-  the next foreground. The card shows the asking device's name and the 16-hex fingerprint in groups
-  of four; Allow and Don't Allow send `answer` with that fingerprint. The phone's channel args are
-  strings, so hostd takes `allow` as `true`/`false` or `"true"`/`"false"` and nothing else.
 - Not changed: the first device of an account still needs the Mac's Allow (or a pairing code),
   and nothing approves with account credentials alone.
 
@@ -1318,24 +1684,22 @@ link, including another account's dial refused).
 
 ## Parity round 2: Codex, model proxies, Restart Shell, the Mac's last pick (`feat-cnx-ios-parity2`)
 
-### `acpmux`: Codex from a phone, always asking
+### `acpmux`: Codex from a phone
 
 - **What changed.** acpmux bridges Codex through `codex app-server`
-  (`codex_app_server.rs`) and already let an authenticated remote (Web)
-  connection pick any bridge mode (`any_mode_for_web`, Lawrence 2026-10-13). A
-  session such a connection *starts* now begins in the bridge's `ask` mode
+  (`codex_app_server.rs`) and lets an authenticated remote (Web) connection
+  pick any bridge mode (`any_mode_for_web`, Lawrence 2026-10-13). A session a
+  Web client *starts* begins in the bridge's `ask` mode
   (`web_modes::BRIDGE_ASKING_MODES`; cmux-codex-acp c30e6489: approval policy
-  `untrusted`, workspace-write sandbox), also as a new handoff target. The
-  codex-acp adapter and opencode stay refused.
-- **The phone's narrowing.** cmux-mobile-host's `acpmux` service refuses any
-  `session/set_mode` or `session/set_config_option {configId: "mode"}` whose
-  mode is not `default`, `plan` or `ask` (`acpmux_policy.rs`), answering the
-  phone with a JSON-RPC error. So a phone keeps every agent it drives in a mode
-  that asks; each tool approval reaches the person and an Allow needs the phone's
-  approval-key signature (no Face ID since 2026-11-04). Tests: acpmux `a_remote_device_starts_the_codex_bridge_in_its_asking_mode`,
-  hostd `acpmux_policy::tests`.
-- **Rule 2.** No new method. It narrows what a phone could already send, and the
-  start mode moves from one that does not ask to one that asks.
+  `untrusted`, workspace-write sandbox), also as a new handoff target.
+- **The owner's phone** (T45). With Full access on, it starts and switches
+  Codex chats in any mode, full access included, and starts the codex-acp
+  adapter, as the Mac app does; hostd forwards `session/set_mode` and
+  `session/set_config_option` as is (the phone-mode filter in
+  `acpmux_policy.rs` is gone). With Full access off, the Web rules above
+  apply. Test: acpmux `a_remote_device_starts_the_codex_bridge_in_its_asking_mode`
+  (a Web client).
+- **Rule 2.** No new method.
 
 ### `acpmux`: a remote chain reaches its own model proxy (and nothing else)
 
@@ -1354,12 +1718,15 @@ link, including another account's dial refused).
   or the profile carries other `sr` options.
 - Tests: `endpoint_tests` (order, pin, setting sources, one loopback port, sr)
   and, on macOS, `a_remote_chain_reaches_its_own_loopback_model_proxy_and_nothing_else`.
+- A chat the owner's phone starts with Full access on is not a remote chain (T45):
+  it runs as one the Mac app starts, without this sandbox. Chats a Web client
+  starts (Full access off, the dashboard token, a browser) still are.
 
 ### `daemon`: Restart Shell Here (`restart-tab`)
 
 | Rule 2 question | Answer |
 | --- | --- |
-| Executes commands or opens content on local objects? | It starts the dead terminal tab's own recorded launch again (the person's shell, or the program the Mac started there), on this Mac, under the same terminal id. The phone names only the tab (`surface`); `tab` (the alias), `command`, `argv`, `cwd`, `env` and every other field are refused (`creation_fields`). The daemon refuses a live tab (`tab-not-dead`) and a non-terminal (`tab-not-terminal`). |
+| Executes commands or opens content on local objects? | It starts the dead terminal tab's own recorded launch again (the person's shell, or the program the Mac started there), on this Mac, under the same terminal id, with the fields the Mac's button sends. The daemon refuses a live tab (`tab-not-dead`) and a non-terminal (`tab-not-terminal`). |
 | Mutates or destroys objects the session does not own? | Only the person's own tab, as the Mac's button does. |
 | Reads local state the remote should not see? | No. |
 
@@ -1370,9 +1737,7 @@ link, including another account's dial refused).
   with a new shell, pid 55788, whose parent was the rig app's own
   `cmux-tui __terminal-host --owner com.cmuxterm.app.debug.cmuxMobile.p2.1585ab34`, i.e. it ran
   on the Mac under the person's daemon, and a command typed from the phone ran
-  there (`verify/parity-mac.md` Round 2, `restart-shell.mp4`). The phone cannot pick
-  what runs: only the tab's own recorded launch restarts.
-- Tests: hostd `restart_shell_takes_only_the_tab`, Swift `DaemonLanePolicyRestartTests`.
+  there (`verify/parity-mac.md` Round 2, `restart-shell.mp4`).
 
 ### `acpmux`: the Mac's last New Tab pick (`_acpmux/new_chat_picks_set`)
 
@@ -1390,20 +1755,13 @@ link, including another account's dial refused).
 
 ### `daemon`: Reopen Saved Tab Group (`reopen-saved-tab-group`, `delete-saved-tab-group`)
 
-Both commands were already on the allowlist with any params. They now take only
-what the Mac's own palette rows send, in `policy.rs` (`creation_fields`,
-`saved_group_refusal`) and `DaemonLanePolicy.swift` (`creationFields`,
-`savedGroupRefusal`), kept identical:
+The phone sends what the Mac's own palette rows send:
 
 - `reopen-saved-tab-group {saved, pane, transaction?}`
 - `delete-saved-tab-group {saved}`
+- `list-saved-tab-groups`
 
-`saved` must be a short identifier (`[A-Za-z0-9._:-]`, at most 128 bytes; the
-daemon mints `saved_<hex>`), `pane` a non-negative pane number or a short public
-pane id, `transaction` 1-128 printable ASCII characters (the daemon's own rule).
-Every other field is refused: `command`, `argv`, `cwd`, `env`, `members`,
-`origin`, a terminal host and any field the daemon adds later.
-`list-saved-tab-groups` takes nothing and is unchanged.
+hostd forwards them with every field the daemon takes (T45).
 
 What the daemon does (cmux-tui `mux/tab_groups/reopen_saved.rs`,
 `reopen_saved_tab_group_as`):
@@ -1429,15 +1787,13 @@ What the daemon does (cmux-tui `mux/tab_groups/reopen_saved.rs`,
 
 | Rule 2 question | Answer |
 | --- | --- |
-| Executes commands or opens content on local objects? | It starts the person's login shell (no command, no env) in each saved terminal's folder, and reopens saved pages, on this Mac. The phone names only the record and a pane. |
+| Executes commands or opens content on local objects? | It starts the person's login shell (no command, no env) in each saved terminal's folder, and reopens saved pages, on this Mac, as the Mac's palette does. |
 | Mutates or destroys objects the session does not own? | Only this daemon's saved records and panes, the person's own. Delete removes the record; an open group stays, unlinked, as on the Mac. |
 | Reads local state the remote should not see? | `list-saved-tab-groups` returns the saved groups' names, colors, folders and page URLs: the same folders and pages the phone already reads for the open tabs (`list-workspaces`). |
 
-- A browser member may be a page that is not http or https (a page the person had
-  open on the Mac). The phone never sends such a URL itself (`new-browser-tab`
-  stays http/https only); a reopen restores the page the person saved.
-- Tests: hostd `saved_tab_groups_take_only_the_saved_id_and_a_pane`, Swift
-  `DaemonLanePolicySavedGroupTests`; phone CmuxMobileLive `SavedTabGroupTests`, CmuxMobileWorkspaces
+- A browser member may be a page of any scheme (a page the person had open on
+  the Mac); a reopen restores the page the person saved.
+- Tests: phone CmuxMobileLive `SavedTabGroupTests`, CmuxMobileWorkspaces
   `savedTabGroupsFromThePageMenu`.
 - **Live check: passed (round 3, 2026-10-15, rig `cmux-mobile-p3-153f3482` on mini-cmux11s).** A
   saved red group of two terminals (one `cd`'d to `/tmp/p3saved-check`) was closed with
@@ -1446,30 +1802,30 @@ What the daemon does (cmux-tui `mux/tab_groups/reopen_saved.rs`,
   28066) whose parent is the rig app's own `cmux-tui __terminal-host --owner
   com.cmuxterm.app.debug.cmuxMobile.p3.153f3482`, with working folders
   `~/cmux-next-ios-e2e/p3/proj` and `/private/tmp/p3saved-check` (the saved ones, `lsof`). Delete
-  Saved Tab Group… removed the record in 0.2 s; the open group stayed. Refusal of
-  `command`/`argv`/`cwd`/`env` on the line: the hostd and Swift policy tests above (the
-  phone never builds such a line). Video `~/cmux-next-ios-e2e/p3-raw/reopen-saved-group.mp4`.
+  Saved Tab Group… removed the record in 0.2 s; the open group stayed. Video
+  `~/cmux-next-ios-e2e/p3-raw/reopen-saved-group.mp4`.
 
-### `daemon`: Duplicate Workspace (no allowlist change)
+### `daemon`: Duplicate Workspace
 
 The Mac duplicates a workspace in the app (`WorkspaceBlueprintBuilder`: `new-tab {cwd}`
-per terminal). No daemon command does it, and `apply-layout` takes a `command` per pane,
-so neither is on the lane. The phone composes the copy from lines that are already allowed:
+per terminal). No daemon command does it, so the phone composes the copy from daemon lines:
 `new-workspace {name}`, `new-tab {pane}` (hostd adds the pane's folder, as for New
-Terminal), `new-browser-tab {url, pane}` (http/https only) and `send` of
-`cd '<folder>' && clear` into each new shell. A folder that the line editor could act on
-is never typed (`WorkspaceFolderPath.isTypable`). The phone can already type that same
-line into any terminal, so this adds no reach. Tests: CmuxMobileLive `duplicatePlanFollowsTheTabs`,
+Terminal), `new-browser-tab {url, pane}` and `send` of `cd '<folder>' && clear` into each new
+shell. A folder that the line editor could act on is never typed
+(`WorkspaceFolderPath.isTypable`, shell safety). Tests: CmuxMobileLive `duplicatePlanFollowsTheTabs`,
 CmuxMobileWorkspaces `duplicateWorkspace`.
 
-### `acpmux`: opencode stays refused (round 3 re-check)
+### `acpmux`: opencode from a phone
+
+Superseded 2026-12-05 for a paired phone: it is served as the Mac's own pane, which starts
+opencode (see the top of this file). The analysis below still holds for a Web client.
 
 opencode v1.19.0 cannot be forced to ask from outside. Its own config sources (global, org,
 managed, MDM, agent files) merge after anything a launcher sets, or are appended after it,
-and rules match last-wins. Custom tools, plugins, MCP tools and command templates run
-outside the edit/bash/webfetch asks (details and source paths in `verify/parity-mac.md`
-round 3 and `web_modes::REFUSED_FAMILIES`). The remote row's reason now says this:
-"opencode's own settings on this Mac can let it edit and run commands without asking".
+and rules match last-wins (details and source paths in `verify/parity-mac.md` round 3 and
+`web_modes::REFUSED_FAMILIES`). So a Web client, which must stay in a mode that asks, cannot
+start it ("opencode's own settings on this Mac can let it edit and run commands without
+asking"). The owner's phone with Full access on starts it as the Mac app does (T45).
 
 ## Test-only pairing seed (DEBUG builds)
 
@@ -1521,7 +1877,7 @@ claim: only a developer's own DEBUG build runs this code, and only a device that
 as that developer reaches it, so the most a false claim gains is what the developer's own phone
 would get by pressing Allow on their own dev build. The tag check keeps a dev build from adopting
 the developer's other phones and apps (the App Store app, another tag's build) by accident. It
-writes the same paired-list entry Allow writes; the phone's keys, Face ID approvals and Settings >
+writes the same paired-list entry Allow writes; the phone's keys, signed approvals and Settings >
 Mobile removal work as for any paired phone. Recommendation filed on #13742.
 
 Its other half holds in every build and only removes prompts: a request from a dev iPhone app
@@ -1641,9 +1997,44 @@ token to that origin, so the origin is allowlisted in each app, not only in the 
   readiness receipt's `cloud_backend` and the Mac's `auth.status`; the hand-off checks both apps
   report the asked-for origin.
 
+## The performance dashboard (DEBUG and Demo builds, `aziz/ios-ws-list-perf`)
+
+Settings > Developer > Performance can serve a live dashboard of the app's own measurements to a
+browser on the person's Mac (`PerfServer`, port 17355 to 17359). It is the app's one listener that is not
+bound to loopback, so its bounds are written here.
+
+- **Who can reach it.** It is compiled only into DEBUG and Demo builds, and listens only while the
+  person has turned the Performance Monitor on (off by default, `devswitch.perf.monitor`) and the app
+  is in front. A peer whose address is not private (loopback, link-local, RFC 1918, 100.64.0.0/10,
+  fc00::/7, fe80::/10) is closed before a byte is read, and it never listens on the cellular
+  interface. It advertises nothing (no Bonjour): the person reads the address off the Settings page.
+  A first bind never asks for address reuse, so no other app can share the port; a rebind of the
+  port it listened on in the last minute (the app came back from the background) asks for reuse,
+  as the loopback listeners above do, so the dashboard keeps its address.
+- **Which requests it takes.** The `Host` must name the phone by an address, `localhost`, a
+  one-word name, a `.local` name or a tailnet's `.ts.net` name: a DNS-rebinding page names its own
+  site and is refused, so a page of another site can neither read the numbers nor start the bench.
+- **What it answers.** GET: the monitor's numbers (CPU, memory, frames, stalls, the Workspaces
+  list's counts and layout shifts), the phone's model, iOS version and the build's bundle id and
+  version, the stress bench's runs, and, for a main thread held 12 ms or more, the names of the
+  functions it was running (the app's and the system's code symbols, or a system library's name
+  and a place in it, never an argument or a value), with those holds added up by the app's
+  innermost function on the stack. No workspace, title, chat, path, account or token: an event's detail names a row only
+  when it is one of the bench's own fake rows.
+- **What it does.** POST starts or stops the Workspaces stress bench, which lists a fake Mac's rows
+  in the app and sends nothing to a real Mac. A POST needs the `X-Cmux-Perf` header: a page of
+  another site cannot send it without a CORS preflight, and the server answers no preflight. A POST
+  that carries an `Origin` other than the server's own is refused too.
+- **Limits.** A request is at most 16 KiB and one connection answers one request, with no body
+  read. There is no authentication beyond the above: anyone on the same private network can read
+  the numbers and start the bench while the monitor is on. That is the reason it is off by default
+  and absent from Release, TestFlight and App Store builds.
+
 ## Notification replies: the mailbox, sealed pushes and terminal input (`feat-cmux-next-ios-push-fallback`)
 
-Held for #13742 (`verify/notifications-trust.md`). Wire format: PROTOCOL.md
+A reply from a notification reaches the Mac over the link, or through the
+mailbox when the link is down, and is applied as the same request from the
+phone would be (T45: no phone-only reply rules). Wire format: PROTOCOL.md
 "Sealed pushes and the reply mailbox".
 
 | Threat | What stops it | What's left |
@@ -1659,44 +2050,120 @@ Held for #13742 (`verify/notifications-trust.md`). Wire format: PROTOCOL.md
 | A genuine sealed push replayed under the service's own banner and category (no `mutable-content`, so the service extension never ran) | a sealed box acts only when the banner, subtitle, body and category shown are what the phone writes from that box (`PushTrustGate.Shown`); otherwise a tap only opens the app | none |
 | A replayed old push | `postedAt` in the box; past 15 minutes its buttons stop acting | none |
 | A changed box key in the shared keychain | the box key's signature is checked against the app's own pin before each reply is sealed | none |
-| Lock-screen input into a terminal | the Reply action is `authenticationRequired` (device unlock) and offered only when the poster asked for replies; the long-press view has no terminal composer and the outbox refuses terminal text; the Mac requires `reply: true`, a row at most 15 minutes old, and that the posting process (pid and executable, recorded at post time) still holds the terminal; on a terminal where an agent runs, one write bound to that agent's session, made only while it waits at its prompt (`send-expect-agent-v1`), and no reply without it | a program's notification can invite a harmful reply: the person reads what they send |
+| Input into a terminal from a notification | the Reply action is `authenticationRequired` (device unlock, the iPhone's protection of its owner) and offered only when the poster asked for replies; the Mac requires `reply: true`, a row at most 15 minutes old, and that the posting process (pid and executable, recorded at post time) still holds the terminal, as for a reply to the Mac's own banner; on a terminal where an agent runs, one write bound to that agent's session, made only while it waits at its prompt (`send-expect-agent-v1`) | a program's notification can invite a harmful reply: the person reads what they send |
 | Queue flooding | 32 pending per Mac, 60 posts a minute per user, 10-minute expiry | a token holder can delay real replies for up to 10 minutes |
 | A lost, unlocked phone | the same as the app itself; removing the phone from the Mac (or the account) ends its replies | none new |
 
-Policy: the `daemon` lane adds `notification-reply` with only `notification`,
-`text` and `reply_id` (`policy.rs` tests refuse every other field and
-over-long text); hostd's mailbox applies a reply through the same policy as a
-link request.
+Policy: `notification-reply` passes on the `daemon` lane as for the Mac app;
+hostd's mailbox applies a reply as the same link request. The mailbox's own
+bounds (4 KiB of text, a 16 KiB sealed box) are the service's frame size.
+A machine peer's `notification-reply` keeps the pre-T45 check (one
+notification, 1 to 4 KiB of text; `machine_policy.rs`).
+
+## Starting cmux from a phone (`mac-standby-v1`, 2026-12-04; on by default since T45)
+
+A paired phone can start cmux on a Mac where it is not running (PROTOCOL.md "Starting cmux from a
+phone"). Settings > Mobile > Let Your Phone Start cmux (`mobile.startFromPhone`) is on by default
+since T45 (it was off when Aziz, iOS owner, decided the feature on 2026-12-04); an off the person
+set on the Mac (`cmux-next.json`) or MDM set is kept. Only a phone the person approved on the Mac
+can use it. On, with Allow iPhone Connections and a signed-in account, the app
+registers its login item (below).
+
+| Rule 2 question | Answer |
+| --- | --- |
+| Executes commands or opens content on local objects? | One fixed thing: it opens this Mac's own cmux app (the path hostd wrote, the app hostd runs from) in the background, hidden, never activated. No argument, URL, file or environment from the phone reaches it. Nothing runs when cmux already runs. |
+| Mutates or destroys objects the session does not own? | No. Once cmux runs, the phone links to it as before: pairing, the Mac identity pin and every service's policy apply unchanged. |
+| Reads local state the remote should not see? | No. The phone learns only `starting`, `running`, `refused` and a fixed reason word. |
+
+What each credential can do:
+
+- **The helper holds no account credential.** It never sees the Stack refresh or access token, the
+  Mac identity key, a phone credential or the paired approval keys. It holds the **standby key**
+  (`standby-key`, 0600), which the service accepts only to open this one Mac's standby socket. With
+  it a holder can: show this Mac as `standby` to its owner's phones, and receive the owner's wake
+  requests for it (which phone asked, when). It cannot register a device, sign in, list devices,
+  open a signaling socket, take part in a dial, read the mailbox, send a push or touch another Mac.
+- **A stolen standby key** (someone who copied the file): the person's phones may show Start cmux
+  for this Mac while the thief holds the socket, and the thief learns when the person asks to start
+  it. Turning the setting off, signing out, turning iPhone connections off or removing the Mac
+  deletes the key on the service and closes that socket. No link to this Mac follows from it: links
+  need hostd's Stack token and the Mac identity key the phones pinned.
+- **A stolen Stack token** (or the service itself) can send wake requests, but cannot sign one: the
+  helper accepts only a signature by the identity key of a phone this Mac paired (Secure Enclave on
+  the phone). The worst a forged request does is nothing (`refused`).
+- **A malicious or lost paired phone** can start cmux on its owner's Mac, at most once per 20 s and
+  12 times an hour, hidden and unfocused: no window comes forward and nothing types. Removing the
+  phone (Settings > Mobile) takes it out of `standby.json` at once while cmux runs (the next
+  `devices` line), and turning the setting off stops all of it.
+- **Replays**: each request names this Mac and the phone, is valid for 120 s and its nonce once; a
+  captured request cannot start cmux again or start another Mac.
+
+What the Mac checks before it opens cmux, in order: the setting is on (`standby.json` exists; off
+removes it and unregisters the helper), the phone is one this Mac paired, the signature verifies
+with that phone's identity key, the request is fresh and unused, the rate limits, the app path
+exists, and cmux is not already running.
+
+What is logged: every judged wake is a line in `wakes.jsonl` (time, phone id and name, result,
+reason), and the Mac's Settings > Mobile shows the newest ("Started by Aziz's iPhone at 10:02").
+The service logs nothing new beyond its usual request lines.
+
+How the person turns it off: Settings > Mobile > Let Your Phone Start cmux, or
+`cmux settings set mobile.startFromPhone false`; turning iPhone connections off or signing out
+also stops it. macOS lists the helper in System Settings > General > Login Items, where it can
+be turned off as well (the app then shows that it needs allowing).
+
+Not covered: a Mac that is asleep. Nothing on the internet reaches a sleeping Mac's processes, so
+no phone can wake it; "Wake for network access" wakes it only for devices on its own network
+through a Bonjour Sleep Proxy, which this link does not use. The Mac keeps itself awake instead
+(`phone.keepAwake`, and `phone.keepAwakeWhileConnected`, off by default: also on battery while a
+phone is connected). Before login after a restart nothing of the person's runs (FileVault), so
+the helper comes back only at login.
+
+## Why a Mac is offline (`going_offline`, 2026-12-04): no trust change
+
+The Mac says on its own signaling socket why it goes offline (`quit`,
+`sleep`, `connections_off`, `signed_out`; PROTOCOL.md "Why a Mac is
+offline"), and the user's phones list it. This opens no path to the Mac and
+changes no policy:
+
+- It is service metadata, not a link service: no phone reaches anything on
+  the Mac with it, and hostd accepts nothing new from a phone.
+- Only a Mac's own socket may say it (a phone's is refused), and the hub
+  keeps it in that Mac's row of the user's own hub, the same place as
+  `online` and `lastSeenAt`. Only that user's own sockets and routes list it;
+  teammates never see each other's Macs (0.10.0), so nobody else learns when
+  this Mac sleeps or quits.
+- The hub keeps only one of four fixed words and the time; anything else is
+  kept as nothing, so no text from a Mac reaches a phone through it.
+- A Mac that does not say why (a crash, a lost network, an older build) is
+  listed as before. Nothing is inferred: phones say "asleep" only when the
+  Mac said so.
+- No power default changes: nothing over the internet wakes a sleeping Mac.
+  `KeepAwakeService` holds idle sleep off only while connections are allowed
+  and a phone is paired, as before.
 
 ## Decisions for the person
 
-- Agent chats from the phone in the person's workspaces: acpmux lets a phone
-  start a session in the folder of a tab the Mac's daemon lists
-  (`feat-cnx-ios-agentcwd`; the same folders as `file`'s tab-folder rule).
-  Implemented on `feat-cnx-ios-parity` at the person's request for full Mac
-  parity; confirm or revert in `verify/13742-recommendation.md`.
-
-- Phone pairing and signed approvals, no Face ID since 2026-11-04 (`verify/phone-approvals.md`),
-  a trust-policy change recommended on issue #13742.
-- Notification replies without the live link and terminal input from a
-  notification (`verify/notifications-trust.md`), recommended on #13742; held
-  until approved.
+- **An approved phone has the Mac app's rights** (T45, 2026-12-06, decided by Aziz, iOS owner;
+  section at the top). Every phone-only refusal, allowlist, read-only view and confirmation is
+  gone; identity, the approval step, the person's own switches on the Mac, consent the phone
+  shows for itself, macOS privacy and other clients' rules stay. A new phone-only limit needs the
+  owner's decision recorded here and in `tests/test_no_phone_only_refusals.py`.
+- Phone pairing and signed approvals, no Face ID since 2026-11-04 (`verify/phone-approvals.md`).
+- Notification replies without the live link and terminal input from a notification
+  (`verify/notifications-trust.md`), applied as the same request over the link since T45.
+- The Mac's folders on the iPhone (`folders`, 2026-12-04, decided by Aziz, iOS owner): a paired
+  phone lists any folder the Mac's cmux app can read; the first-use alert informs since T45.
 - None for the service: production builds use the production Worker
   (`https://mobile-api.cmux.dev`), and development builds use the dev Worker.
 
-## Not from a phone: API tokens (Settings > Developer, RFD 0183)
+## API tokens (Settings > Developer, RFD 0183)
 
 The Mac's Settings > Developer page makes, lists and revokes personal and team API tokens (`cmux_pat_`) and team
 GitHub Actions rules (cmux#56806). Its page ops, `cmux.settings.tokens.state` and `cmux.settings.tokens.run`, are
-served only by the Mac's settings page bridge (`CmuxNextAgentIntegrations/SettingsDeveloperTokens.swift`), which runs
-the bundled `cmux token ... --json`. No link service carries them: they are on neither the daemon allowlist
-(`policy.rs`, `DaemonLanePolicy.swift`) nor any other service's, so a phone request for them is refused as any
-unlisted op is.
+served by the Mac's settings page bridge (`CmuxNextAgentIntegrations/SettingsDeveloperTokens.swift`), which runs
+the bundled `cmux token ... --json`. No link service carries them yet, so the phone has no Developer tokens page.
+That is a missing feature, not a limit: under T45 the owner's approved phone may make and revoke tokens as the
+Mac app does, once a phone surface carries them.
 
-Why it is kept off the phone: a token lasts up to a year (or never expires), holds account scopes beyond any
-one Mac and is shown once. A paired phone is trusted to act on its owner's Mac, not to issue account credentials. Offering
-minting from the phone would let a stolen or borrowed phone make lasting credentials that outlive revoking the phone's pairing.
-That is a new trust class, so it needs its own section here before any phone surface. Revocation alone is the likely first
-candidate (it only removes access), and it would talk to Cloud with the account's sign-in, not through the Mac.
-
-Parity row: `verify/parity-mac/2026-11-25-developer-api-tokens.md` (not from a phone).
+Parity row: `verify/parity-mac/2026-11-25-developer-api-tokens.md`.

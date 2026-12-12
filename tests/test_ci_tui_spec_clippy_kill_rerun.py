@@ -24,7 +24,7 @@ STUB = textwrap.dedent("""\
         f.write(os.environ.get("CARGO_BUILD_JOBS", "") + " keep=" + os.environ.get("CMUX_CLIPPY_SEED_MARKER_KEEP", "") + "\\n")
     mode = os.environ["STUB_MODE"]
     jobs = os.environ.get("CARGO_BUILD_JOBS", "")
-    if mode == "killall" or (mode == "kill" and jobs != "1"):
+    if mode == "kill_every_pass" or (mode == "kill" and jobs != "1"):
         print("error: the compiler was killed (SIGKILL) while building acpmux (lib test). Rerun the job")
         sys.exit(1)
     if mode == "lint":
@@ -60,7 +60,7 @@ class ClippyKillRerun(unittest.TestCase):
         }
         if jobs is not None:
             env["CARGO_BUILD_JOBS"] = jobs
-        proc = subprocess.run(["bash", "-e", "-c", clippy_step()["run"]], env=env, capture_output=True, text=True)
+        proc = subprocess.run(["bash", "-e", "-c", clippy_step()["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         lines = calls.read_text().splitlines() if calls.exists() else []
         return proc.returncode, lines, (seed / ".cmux-clippy-workspace-seed").exists()
 
@@ -79,11 +79,11 @@ class ClippyKillRerun(unittest.TestCase):
         self.assertEqual((rc, calls), (1, ["2 keep=1"]))
 
     def test_a_kill_already_at_j1_stays_red(self):
-        rc, calls, _ = self.run_step("killall", "1")
+        rc, calls, _ = self.run_step("kill_every_pass", "1")
         self.assertEqual((rc, calls), (1, ["1 keep=1"]))
 
     def test_a_kill_in_the_j1_pass_too_stays_red(self):
-        rc, calls, _ = self.run_step("killall", "2")
+        rc, calls, _ = self.run_step("kill_every_pass", "2")
         self.assertEqual((rc, calls), (1, ["2 keep=1", "1 keep=1"]))
 
     def test_green_runs_once(self):

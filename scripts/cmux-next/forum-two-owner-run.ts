@@ -241,18 +241,41 @@ export function verdict(input: { thread: any; asks: any[]; posted: Posted[]; non
  * "cloud.machine.paused"`. Any exec here can meet that (the walk waits on listens and a person's accept between
  * calls), so every exec goes through this. Only a paused answer wakes; any other error fails the step as before.
  */
-export function wakeOnPaused(exec: Exec, wake: () => Promise<void>, log: (line: string) => void = () => {}): Exec {
+export function wakeOnPaused(
+  exec: Exec,
+  wake: () => Promise<void>,
+  log: (line: string) => void = () => {},
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+): Exec {
   return async (command, timeoutMs) => {
-    try {
-      return await exec(command, timeoutMs);
-    } catch (error) {
-      if (!/cloud\.machine\.paused/.test(String((error as Error)?.message ?? error))) throw error;
-      log("the machine was paused (idle); starting it and asking again");
-      await wake();
-      return await exec(command, timeoutMs);
+    let woke = false;
+    for (let busy = 0; ; ) {
+      try {
+        return await exec(command, timeoutMs);
+      } catch (error) {
+        const text = String((error as Error)?.message ?? error);
+        if (!woke && /cloud\.machine\.paused/.test(text)) {
+          woke = true;
+          log("the machine was paused (idle); starting it and asking again");
+          await wake();
+          continue;
+        }
+        // The machine's host answered it could not take the exec (nothing ran): run 46613600341 (12-01 09:08Z) failed
+        // "A's machine listens on the thread ...: exec: HTTP 503 \"vm_unavailable\" (overloaded)". Wait and ask again.
+        if (/HTTP 503\b/.test(text) && /vm_unavailable/.test(text) && busy < EXEC_BUSY_WAITS_MS.length) {
+          const ms = EXEC_BUSY_WAITS_MS[busy++];
+          log(`the machine's host was busy (503 vm_unavailable); asking again in ${ms / 1000} s`);
+          await sleep(ms);
+          continue;
+        }
+        throw error;
+      }
     }
   };
 }
+
+/** The waits before each new ask after a 503 vm_unavailable: about 2.5 min in all, then the step fails. */
+export const EXEC_BUSY_WAITS_MS = [5_000, 10_000, 20_000, 40_000, 60_000];
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1]; };
 

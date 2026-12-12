@@ -1,0 +1,22 @@
+{
+  "id": "new-tab-title-never-cut",
+  "title": "The top bar's New Tab chip never shows a title cut under Tabs: beside the current tab or held at the trailing edge it is its \"+\" alone, whatever the current tab's title (\"bakery-site\", \"Claude Code\", a long agent chat, a web page), and its title comes in whole as the row brings the chip in",
+  "source": [
+    "regression:new-tab-title-never-cut"
+  ],
+  "ui": [
+    "NewTabTitleFitUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/StripPaging.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/PagedTabStrip.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift",
+    "cmux-next-ios/UITests/NewTabTitleFitUITests.swift"
+  ],
+  "swift": [
+    {
+      "package": "Packages/iOS/CmuxTabsKit",
+      "filter": "StripPagingTests"
+    }
+  ]
+}
