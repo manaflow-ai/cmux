@@ -49,7 +49,8 @@ const { AttachmentStrip } = await import("../src/agent-session/acpmux/composer/a
 const { VideoAttachmentTile } = await import("../src/agent-session/acpmux/composer/VideoAttachmentTile");
 const { localImagePreview } = await import("../src/agent-session/acpmux/composer/imagePool");
 const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
-const { clearImageEntries, withSentShapes } = await import("../src/agent-session/acpmux/conversation/imageEntries");
+const { clearImageEntries, keepSentImage, primeSentImages, withSentShapes } =
+  await import("../src/agent-session/acpmux/conversation/imageEntries");
 const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
 const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
 const { ImageViewerContext } = await import("../src/agent-session/acpmux/conversation/imageViewerContext");
@@ -70,7 +71,7 @@ const emptySnapshot = (): AcpmuxSnapshot => ({
   canHandoff: false,
   commands: [],
 });
-const { recordedPromptParts } = await import("../src/agent-session/acpmux/inlinePrompt");
+const { normalizePromptContentPart, recordedPromptParts } = await import("../src/agent-session/acpmux/inlinePrompt");
 
 function pngBytes(width: number, height: number, salt = 0): Uint8Array {
   const bytes = new Uint8Array(40);
@@ -491,6 +492,129 @@ try {
     expect(echoedImg === firstImg).toBe(true);
     expect(echoedImg?.getAttribute("src")).toBe(src);
     sw.cancel();
+  });
+
+  test("calling primeSentImages a second time while a worker thumbnail is in flight does not trigger image.load", async () => {
+    const path = "/Users/you/Desktop/double-primed.png";
+    const thumb = { url: dataUrl(pngBytes(320, 180, 7)), width: 640, height: 360 };
+    const worker = Promise.withResolvers<typeof thumb>();
+    const attachment: ComposerAttachment = {
+      id: "nt-double-prime",
+      kind: "link",
+      name: "double-primed.png",
+      mimeType: "image/png",
+      size: 9999,
+      path,
+      [localImagePreview]: () => worker.promise,
+    };
+    const hostLoads: string[] = [];
+    setChipHost(async (method, params) => {
+      if (method === "image.load") {
+        hostLoads.push(String(params.src));
+        return undefined;
+      }
+      return undefined;
+    });
+
+    // 1. HarnessSwitch.send primes while worker is still pending, then UserBubble mounts and awaits it.
+    const sw = new HarnessSwitch();
+    sw.connect(pendingPort());
+    void sw.switchTo("claude", "/Users/you/project").catch(() => undefined);
+    void sw.send(`${inlineToken(attachment.id)} handoff`, [attachment])?.catch(() => undefined);
+    const row = applySwitch(emptySnapshot(), sw.view()).rows[0]!;
+
+    await act(async () => {
+      root.render(
+        <ImageViewerContext.Provider value={() => undefined}>
+          <TurnActionsContext.Provider value={{}}>
+            <UserBubble row={row} text={row.text ?? ""} />
+          </TurnActionsContext.Provider>
+        </ImageViewerContext.Provider>,
+      );
+    });
+
+    // 2. direct.ts calls primeSentImages again on handoff before the worker finishes.
+    const secondPrime = primeSentImages([attachment]);
+    await act(async () => {
+      worker.resolve(thumb);
+      await secondPrime;
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+
+    const sentImg = host.querySelector<HTMLImageElement>("img.cv-user__image");
+    expect(sentImg?.getAttribute("src")).toBe(thumb.url);
+    expect(hostLoads).toEqual([]);
+    sw.cancel();
+  });
+
+  test("a mounted linked-image chip initialized from cache stays drawn after cache eviction and opens full resolution", async () => {
+    const path = "/Users/you/Desktop/cached-thumb.png";
+    const thumbSrc = dataUrl(pngBytes(320, 240, 8));
+    const fullSrc = dataUrl(pngBytes(1600, 1200, 9));
+    keepSentImage(`file:${path}`, { src: thumbSrc, size: { width: 1600, height: 1200 }, thumbnail: true });
+
+    const hostLoads: string[] = [];
+    setChipHost(async (method, params) => {
+      if (method === "image.load") {
+        hostLoads.push(String(params.src));
+        return { src: fullSrc };
+      }
+      return undefined;
+    });
+    const opened: string[] = [];
+    const attachment: ComposerAttachment = {
+      id: "restored-link-1",
+      kind: "link",
+      name: "cached-thumb.png",
+      mimeType: "image/png",
+      size: 50000,
+      path,
+    };
+
+    await act(async () => {
+      root.render(
+        <ImageViewerContext.Provider value={(src) => opened.push(src)}>
+          <AttachmentStrip attachments={[attachment]} onRemove={() => undefined} />
+        </ImageViewerContext.Provider>,
+      );
+    });
+    expect(host.querySelector<HTMLImageElement>(".acpmux-attachment img")?.getAttribute("src")).toBe(thumbSrc);
+    expect(hostLoads).toEqual([]);
+
+    // Cache eviction must not revert the mounted chip to a blank glyph placeholder on re-render.
+    clearImageEntries();
+    await act(async () => {
+      root.render(
+        <ImageViewerContext.Provider value={(src) => opened.push(src)}>
+          <AttachmentStrip attachments={[{ ...attachment }]} onRemove={() => undefined} />
+        </ImageViewerContext.Provider>,
+      );
+    });
+    expect(host.querySelectorAll("[data-glyph]").length).toBe(0);
+    expect(host.querySelector<HTMLImageElement>(".acpmux-attachment img")?.getAttribute("src")).toBe(thumbSrc);
+
+    // Opening the cached worker thumbnail fetches the full-resolution image instead of opening the thumbnail.
+    const openBtn = host.querySelector<HTMLButtonElement>(".acpmux-attachment-open");
+    await act(async () => {
+      openBtn?.click();
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+    });
+    expect(hostLoads).toEqual([path]);
+    expect(opened).toEqual([fullSrc]);
+  });
+
+  test("normalizePromptContentPart ignores empty attachmentId so React keys fall back to id", () => {
+    const part = normalizePromptContentPart({
+      kind: "image",
+      id: "sha256-abc",
+      attachmentId: "",
+      mimeType: "image/png",
+    });
+    expect(part?.kind).toBe("image");
+    if (part?.kind === "image") {
+      expect(part.attachmentId).toBeUndefined();
+      expect(part.attachmentId ?? part.id).toBe("sha256-abc");
+    }
   });
 } finally {
   afterAll(async () => {

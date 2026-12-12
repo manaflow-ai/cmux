@@ -31,7 +31,7 @@ let entryChars = 0;
 /// Reads in flight, so two bubbles showing one image ask acpmux once.
 const reading = new Map<string, Promise<ImageEntry | undefined>>();
 // A sent file's existing worker job supplies its thumbnail even if the bubble mounts mid-decode.
-const fileThumbnails = new Map<string, Promise<ImageEntry | undefined>>();
+const fileThumbnails = new Map<string, { job: Promise<unknown>; pending: Promise<ImageEntry | undefined> }>();
 /// Measured sizes by acpmux id or source fingerprint; a size is a few bytes, so many are kept.
 const MAX_SIZES = 4096;
 const sizes = new Map<string, ImageSize>();
@@ -198,10 +198,12 @@ export function loadSentImage(
   if (inFlight) return inFlight;
   const load = (async () => {
     try {
-      const pendingThumb = fileThumbnails.get(id);
+      const pendingThumb = fileThumbnails.get(id)?.pending;
       if (pendingThumb) {
         const thumb = await pendingThumb;
         if (thumb) return thumb;
+        const primed = entries.get(id);
+        if (primed) return primed;
       }
       const src = await withAttachmentRetries(() => read(id));
       if (!src) return undefined;
@@ -231,20 +233,29 @@ export async function primeSentImages(attachments: readonly ComposerAttachment[]
       const preview = attachment[localImagePreview];
       if (preview && attachment.kind === "link" && attachment.path) {
         const id = `file:${attachment.path}`;
-        const pending: Promise<ImageEntry | undefined> = preview()
-          .then((thumb) =>
-            thumb && fileThumbnails.get(id) === pending
-              ? keepSentImage(id, {
-                  src: thumb.url,
-                  size: { width: thumb.width, height: thumb.height },
-                  thumbnail: true,
-                })
-              : undefined,
-          )
-          .catch(() => undefined);
-        fileThumbnails.set(id, pending);
-        await pending;
-        if (fileThumbnails.get(id) === pending) fileThumbnails.delete(id);
+        const job = preview();
+        const existing = fileThumbnails.get(id);
+        if (existing?.job === job) {
+          await existing.pending;
+          return;
+        }
+        const entry: { job: Promise<unknown>; pending: Promise<ImageEntry | undefined> } = {
+          job,
+          pending: job
+            .then((thumb) =>
+              thumb && fileThumbnails.get(id) === entry
+                ? keepSentImage(id, {
+                    src: thumb.url,
+                    size: { width: thumb.width, height: thumb.height },
+                    thumbnail: true,
+                  })
+                : undefined,
+            )
+            .catch(() => undefined),
+        };
+        fileThumbnails.set(id, entry);
+        await entry.pending;
+        if (fileThumbnails.get(id) === entry) fileThumbnails.delete(id);
         return;
       }
       if (!digest || attachment.kind !== "image" || !attachment.data) return;

@@ -479,20 +479,30 @@ function AttachmentChipPreview({
       ? linkedImagePath({ path: attachment.path, mimeType: attachment.mimeType })
       : undefined;
   const fresh = attachment[localImagePreview];
-  const cached = path ? sentImageEntry(`file:${path}`) : undefined;
-  const cachedPreview = cached
-    ? {
-        path: path!,
-        src: cached.src,
-        ...(cached.thumbnail && cached.size ? { thumb: { url: cached.src, ...cached.size } } : {}),
-      }
-    : undefined;
-  const [linkedPreview, setLinkedPreview] = useState<{ path: string; src?: string; thumb?: Thumb }>();
+  const cachedLinkedPreview = (forPath: string): { path: string; src?: string; thumb?: Thumb } | undefined => {
+    const entry = sentImageEntry(`file:${forPath}`);
+    if (!entry) return undefined;
+    return {
+      path: forPath,
+      src: entry.src,
+      ...(entry.thumbnail && entry.size ? { thumb: { url: entry.src, ...entry.size } } : {}),
+    };
+  };
+  const [linkedPreview, setLinkedPreview] = useState<{ path: string; src?: string; thumb?: Thumb } | undefined>(() =>
+    path ? cachedLinkedPreview(path) : undefined,
+  );
   useEffect(() => {
     if (!path) return;
-    if (!fresh && sentImageEntry(`file:${path}`)) return;
-    let showing = true;
     const id = `file:${path}`;
+    if (!fresh) {
+      const existing = cachedLinkedPreview(path);
+      if (existing) {
+        // Hold the cached entry in component state so LRU eviction in imageEntries cannot blank a mounted chip.
+        setLinkedPreview((current) => (current?.path === path && current.src === existing.src ? current : existing));
+        return;
+      }
+    }
+    let showing = true;
     const preview = fresh
       ? fresh().then((made) => {
           // Prime the sent-image cache even if the composer unmounts on Enter before the worker settles.
@@ -505,7 +515,11 @@ function AttachmentChipPreview({
           }
           return { path, src: made?.url, thumb: made };
         })
-      : loadSentImage(id, () => readLinkedImage(path)).then((entry) => ({ path, src: entry?.src }));
+      : loadSentImage(id, () => readLinkedImage(path)).then((entry) => ({
+          path,
+          src: entry?.src,
+          ...(entry?.thumbnail && entry.size ? { thumb: { url: entry.src, ...entry.size } } : {}),
+        }));
     void preview.then((result) => {
       if (showing) setLinkedPreview(result);
     });
@@ -513,7 +527,7 @@ function AttachmentChipPreview({
       showing = false;
     };
   }, [path, fresh]);
-  const drawn = path && linkedPreview?.path === path ? linkedPreview : cachedPreview;
+  const drawn = path && linkedPreview?.path === path ? linkedPreview : path ? cachedLinkedPreview(path) : undefined;
   const pathPreview = drawn?.src;
   const displayedThumb = drawn?.thumb ?? thumb;
   const embeddedImage = attachment.kind === "image" && Boolean(attachment.data);
@@ -596,8 +610,8 @@ function AttachmentChipPreview({
   const open =
     openImage && (source || (fresh && path))
       ? () => {
-          // A fresh thumbnail is cropped. The viewer asks for the full image only on an explicit open.
-          if (fresh && path) {
+          // A fresh or cached worker thumbnail is cropped. The viewer asks for the full image only on an explicit open.
+          if (path && (fresh || drawn?.thumb)) {
             void readLinkedImage(path).then((full) => {
               const expanded = full ?? source;
               if (expanded) openImage(expanded, name, path);
