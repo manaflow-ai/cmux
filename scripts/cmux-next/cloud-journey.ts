@@ -4336,6 +4336,12 @@ export type ProbeExtra = {
   claimed_behind?: boolean | null;
   /** How the login reached the machine: the spare's copy on spare.ready (a receipt after the claim), or a copy after bind. */
   login_path?: "receipt" | "copy" | "launch";
+  /**
+   * Whether create claimed the spare preclaim warmed (and copied the login onto): null with no prepared spare. A miss
+   * puts the login copy, the stub set-up and a paused spare's resume back in create_to_first_text (stub run
+   * 46759802108: ~40 of its 80 s).
+   */
+  preclaim_spare_hit?: boolean | null;
   /** The Claude login pool's chosen slot (an index, never a token); null when every slot was spent. */
   login_slot?: number | null;
   /** Each asked pool slot's preflight answer, in order (claude-login-pool.ts). */
@@ -7463,6 +7469,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   /** A check the app does not run before the first text: the journey runs it after, outside the timed window. */
   let afterFirstText: (() => Promise<void>) | undefined;
   let createAnsweredAt: number | null = null;
+  /** The create answer's spare_skipped (cmux-platform spareSkipRecorder: each passed-over spare's id and reason), read on a preclaim miss. */
+  let createSpareSkipped: ReadonlyArray<{ id?: unknown; reason?: unknown }> = [];
   let createSentAt: number | null = null;
   // The chat machine's exec once the run has one, for the failure facts below.
   let machineExec: Exec | null = null;
@@ -8296,6 +8304,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           J.firstText.mark("created");
           // The claim's report (cmux-platform#1418): null until the answer carries it; claimed_spare once the guest says.
           const spare = spareFields(v);
+          if (Array.isArray(v?.spare_skipped)) createSpareSkipped = v.spare_skipped;
           const server = createServerMs(v, createSentAt, createAnsweredAt);
           Object.assign(probeExtra, spare, { claimed_spare: null, create_server_ms: server });
           console.log(`create machine: ${createServerLine(server)}`);
@@ -9187,6 +9196,22 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       };
     } else {
       probeExtra.login_path = "copy";
+      if (prepared?.spare) {
+        probeExtra.preclaim_spare_hit = prepared.spare === created.id;
+        // Why create took another machine than the warmed spare: that spare's row, read after first text (one API
+        // read, outside create_to_first_text_ms).
+        const warmed = prepared.spare;
+        if (warmed !== created.id) afterFirstText = async () => {
+          const t0 = Date.now();
+          const passed = createSpareSkipped.find((x) => x?.id === warmed);
+          const why = passed ? String(passed.reason) : `not listed (${createSpareSkipped.length} listed)`;
+          const row = await api.read("cloud.machine.get", { machine: warmed }).then(
+            (m: any) => short({ status: m?.status, claimed: m?.claimed ?? m?.claimed_by ?? null, paused_at: m?.paused_at ?? null, reason: m?.status_reason ?? m?.reason ?? null, last_op: m?.last_op ?? m?.op ?? null }),
+            (e: unknown) => `row unread: ${String((e as Error)?.message ?? e).slice(0, 120)}`,
+          );
+          J.record({ step: "preclaim spare claimed", status: "skip", ms: Date.now() - t0, detail: `miss: preclaim warmed ${warmed}, create claimed ${created.id}; the claim passed it over as ${why}; the warmed spare now ${row}` });
+        };
+      }
       // The journey's own login install on a Worker machines client: preflight (which also makes and checks the staging
       // folder as the work user), stage (fs/write as root puts the file in 0644), install, each through the routes the app uses.
       await J.step(loginStep, async () => {
