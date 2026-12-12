@@ -16,7 +16,8 @@ APP = "/Users/me/Library/Developer/Xcode/DerivedData/cmux-sweep/Build/Products/D
 OTHER = "/Users/me/fleet/job-2/DerivedData/cmux-sweep/Build/Products/Debug/cmux DEV sweep.app"
 BUNDLE = "com.cmuxterm.app.debug.sweep"
 TUI = "/Contents/Resources/bin/cmux-tui --headless --session s --socket /tmp/s.sock"
-HOLDER = "cmux-holder --socket /tmp/cmux-hd-501/ab.sock"
+HD = "/tmp/cmux-hd-501"  # the holder socket folder of uid 501 (holder_socket)
+HOLDER = f"cmux-holder --socket {HD}/ab.sock"
 
 
 START = "Sat Oct 24 10:00:00 2026"
@@ -60,7 +61,7 @@ class MatchTests(unittest.TestCase):
             (70, 1, f"{OTHER}{TUI}"),
             (71, 70, f"cmux-tui __terminal-host --bootstrap-stdio --owner {BUNDLE}:sweep@70"),
             (72, 71, "-zsh"),
-            (73, 70, "cmux-holder --socket /tmp/cmux-hd-501/cd.sock"),
+            (73, 70, f"cmux-holder --socket {HD}/cd.sock"),
             (74, 73, "-zsh"),
             (75, 1, f"cmux-tui __terminal-host --owner {BUNDLE}:sweep@70"),
         )
@@ -115,7 +116,7 @@ class MatchTests(unittest.TestCase):
                      (20, 1, f"cmux-tui __terminal-host --bootstrap-stdio --owner {BUNDLE}:sweep@11"),
                      (21, 20, "-zsh"),
                      (30, 1, HOLDER), (31, 30, "-zsh"),
-                     (40, 1, "cmux-holder --socket /tmp/cmux-hd-501/cd.sock"), (41, 40, "-zsh"),  # another root's
+                     (40, 1, f"cmux-holder --socket {HD}/cd.sock"), (41, 40, "-zsh"),  # another root's
                      (50, 1, f"cmux-tui __terminal-host --owner com.cmuxterm.app.debug.other:other@11"))  # other id
         records = tag_teardown.Records(host_pids={20, 50}, holder_sockets={"/tmp/cmux-hd-501/ab.sock"})
         self.assertEqual(self.matched(rows, records=records), [12, 20, 21, 30, 31])
@@ -126,7 +127,7 @@ class MatchTests(unittest.TestCase):
         # tag's by its socket, never taken for a host, and a holder of another root with the same mark is not the tag's.
         marked = f"{HOLDER} --owner {BUNDLE}:sweep"
         rows = table((12, 1, f"{APP}{TUI}"), (30, 1, marked), (31, 30, "-zsh"),
-                     (40, 1, f"cmux-holder --socket /tmp/cmux-hd-501/cd.sock --owner {BUNDLE}:sweep"), (41, 40, "-zsh"))
+                     (40, 1, f"cmux-holder --socket {HD}/cd.sock --owner {BUNDLE}:sweep"), (41, 40, "-zsh"))
         teardown = self.teardown()
         records = tag_teardown.Records(holder_sockets={"/tmp/cmux-hd-501/ab.sock"})
         self.assertEqual(self.matched(rows, teardown, records=records), [12, 30, 31])
