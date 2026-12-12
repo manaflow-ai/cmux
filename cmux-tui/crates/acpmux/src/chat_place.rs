@@ -1,12 +1,11 @@
 //! Where a chat runs, and who may move it: Local, Cloud or AutoCloud, at any point
-//! (`_acpmux/chat_move`, `acpmux session place`, `cmux chat move --on`, the agent's `move_chat`).
+//! (`acpmux session place`, `cmux chat move --on`, the agent's `move_chat`).
 //!
 //! Leo, 2026-11-25: "cli stuff/agents being able to toggle to and from and whatever autocloud and
 //! such".
 //!
-//! The three places are the three states Auto mode already has (`auto_session/`), so a move is
-//! one `_acpmux/auto_session/set`: the store's epoch-fenced handoff (RFD 0025's move), never a
-//! second one.
+//! The three places are the three states Auto mode already has. The generic `cmux move` command
+//! performs the fenced handoff for every place, including AutoCloud.
 //!
 //! | place | `autoSession` row | set |
 //! | --- | --- | --- |
@@ -14,17 +13,16 @@
 //! | auto (AutoCloud) | `auto: true, keepInCloud: false` | `{mode: "auto"}` |
 //! | cloud | `auto: true, keepInCloud: true` | `{mode: "cloud"}` |
 //!
-//! The set is by `mode` (`auto_session/surface.rs`), which also moves the chat: `cloud` takes
-//! it to the Cloud machine now, and `local` brings a chat the Cloud has home before Auto goes
-//! off. The set's `auto` and `keepInCloud` are the row the chat ends in.
+//! The resulting row still records `auto` and `keepInCloud` for compatibility with existing
+//! session state.
 //!
 //! Who may move a chat: anyone on this machine, the person or any agent, any chat, from the
 //! app's pane, the person's terminal or an agent's shell (`cmux chat move ID --on PLACE`). Leo,
 //! 2026-12-05: drop the agent chat-move refusal and the ask; he never asked for them, and agents
 //! should just run the move. Every move is logged with who asked (the person, or the agent's chat)
 //! and its `--reason` (`server/auto_gate.rs`). A remote connection or a peer is never served the
-//! move (`auto_gate::request`), and `labs.autoCloud` still keeps AutoCloud off this Mac for
-//! everyone.
+//! move (`auto_gate::request`). AutoCloud is a normal Cloud placement; `cloud.autoCloud` controls
+//! machine enrollment and automated placement for the daemon.
 //!
 //! On a Cloud machine the machine moves a chat it runs home to the laptop that stands by, where it
 //! runs as `auto` (`cmux chat move --on local` there again makes it this Mac only), or between
@@ -79,8 +77,7 @@ impl Place {
         }
     }
 
-    /// The `_acpmux/auto_session/set` params that put a chat here: its `mode`, which the set
-    /// reads alone, and the row's two fields the mode stands for.
+    /// The compatibility row that represents this place in session state.
     pub fn set_params(self, session: &str) -> Value {
         let (auto, keep) = match self {
             Self::Local => (false, false),
@@ -104,28 +101,26 @@ pub fn already(from: Place, to: Place) -> Value {
 /// How long [`move_now`] waits for `cmux move` to land the chat (its own deadline is 20 minutes).
 const MOVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(21 * 60);
 
-/// `cmux move`'s words for moving `session` to `to`: Local is `here`. `None` for Auto, which
-/// left with Cloud v1 (#76577).
-pub fn move_words(session: &str, to: Place) -> Option<[String; 5]> {
+/// `cmux move`'s words for moving `session` to `to`: Local is `here`.
+pub fn move_words(session: &str, to: Place) -> [String; 5] {
     let to = match to {
         Place::Local => "here",
         Place::Cloud => "cloud",
-        Place::Auto => return None,
+        Place::Auto => "auto",
     };
-    Some(["move".into(), session.into(), "--to".into(), to.into(), "--json".into()])
+    ["move".into(), session.into(), "--to".into(), to.into(), "--json".into()]
 }
 
-/// Moves `session` to `to` with `cmux move` (the app's Move to Cloud and Bring Back Local), and
+/// Moves `session` to `to` with `cmux move` (the app's Move to Cloud, Bring Back Local, and
+/// AutoCloud placement), and
 /// answers once the app shows the chat there: `{status: "moved", to, move}` or
-/// `{status: "failed", to, error}`, never `moving`. Since #76577 `_acpmux/chat_move` is gone;
-/// `acpmux session place`, `move_chat` and `cmux chat move` all run this one move. Leo,
+/// `{status: "failed", to, error}`, never `moving`. `acpmux session place`, `move_chat` and
+/// `cmux chat move` all run this one move. Leo,
 /// 2026-12-08: "time cmux chat move … --on cloud --wait … status moving to cloud … 1.535 total …
 /// idk why you guys didnt just run this".
 pub async fn move_now(session: &str, to: Place) -> Value {
     let failed = |error: String| json!({"status": "failed", "to": to.as_str(), "error": error});
-    let Some(words) = move_words(session, to) else {
-        return failed("AutoCloud is gone with Cloud v1; move to local or cloud".to_owned());
-    };
+    let words = move_words(session, to);
     let mut command = tokio::process::Command::new(crate::login_env::cmux_cli());
     command.args(&words).kill_on_drop(true).stdin(std::process::Stdio::null());
     let output = match tokio::time::timeout(MOVE_LIMIT, command.output()).await {

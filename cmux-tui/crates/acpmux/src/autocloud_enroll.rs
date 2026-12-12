@@ -103,11 +103,7 @@ impl Default for Enrollment {
 impl Enrollment {
     /// From a parsed settings document: `true`, or an object with `enabled: true`. Anything
     /// else (missing, `false`, a string, a malformed object) is not enrolled.
-    /// With the `labs.autoCloud` flag off (AutoCloud not ready for launch) nothing is enrolled.
     pub fn from_doc(doc: &Value) -> Self {
-        if !crate::placement::labs_auto_cloud_in(doc) {
-            return Self::default();
-        }
         crate::user_settings::value(doc, ENROLL_KEY)
             .map(|v| Self::from_value(&v))
             .unwrap_or_default()
@@ -180,11 +176,7 @@ impl Enrollment {
 
     /// The enrollment in force: what `_acpmux/autocloud_enroll` saved in the daemon config
     /// (`saved`), else the settings key.
-    /// With the `labs.autoCloud` flag off (AutoCloud not ready for launch) nothing is enrolled.
     pub fn resolve(saved: Option<&Value>) -> Self {
-        if saved.is_some() && !crate::placement::labs_auto_cloud_on() {
-            return Self::default();
-        }
         saved.map(Self::from_value).unwrap_or_else(Self::read)
     }
 }

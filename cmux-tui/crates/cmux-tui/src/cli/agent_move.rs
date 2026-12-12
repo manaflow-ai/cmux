@@ -10,7 +10,7 @@
 //!   every session here that is between turns (`--all-idle`) when none is named.
 //! - `--to`, `--machine` and `--host` name the target; `here` means this machine
 //!   (`local`, for a move `--from` another machine).
-//! - `--to cloud`, a Cloud machine's name, and `--to here` for a chat the app shows on a Cloud
+//! - `--to cloud`, `--to auto`, a Cloud machine's name, and `--to here` for a chat the app shows on a Cloud
 //!   machine run the app's Move to Cloud and Bring Back Local instead (agent_move_cloud.rs): the
 //!   app's one move, never a second one here.
 //! - A close misspelling of an option (`--dryrun`, `--after_turn`, `--too`) is
@@ -97,18 +97,20 @@ const SPELLINGS: &[(&str, &str)] = &[
 
 /// `cmux chat move --help`.
 const CHAT_MOVE_HELP: &str = "\
-usage: cmux chat move [SESSION] --on local|cloud [--wait] [--json]
+usage: cmux chat move [SESSION] --on local|cloud|auto [--wait] [--json]
 
 Moves the chat SESSION (with none, the chat this runs in) to where it should run, and answers
-once the app shows it there (up to 20 minutes): it is `cmux move SESSION --to cloud|here`.
+once the app shows it there (up to 20 minutes): it is `cmux move SESSION --to cloud|auto|here`.
 
   cloud   your cmux Cloud machine (the app's Move to Cloud)
+  auto    AutoCloud, which follows whether this Mac is available
   local   this Mac (the app's Bring Back Local)
 
 --wait is accepted: the move always waits for the chat to land. --reason TEXT is accepted.
 Anyone may move any chat, from the person's terminal or an agent's shell.
 
   cmux chat move --on cloud          # from an agent: its own chat
+  cmux chat move --on auto           # follow this Mac's availability
   cmux chat move s-1 --on cloud --wait
   cmux chat move s-1 --on local --json
 ";
@@ -201,7 +203,7 @@ fn verb_of(command: &[String]) -> Option<(Verb, usize)> {
     }
 }
 
-/// `cmux chat move [SESSION] --on local|cloud [--wait] [--reason TEXT]` as this verb's words:
+/// `cmux chat move [SESSION] --on local|cloud|auto [--wait] [--reason TEXT]` as this verb's words:
 /// `--on` is `--to` (`local` is `here`), no SESSION is the chat this runs in
 /// (`ACPMUX_SESSION_ID`), and `--wait` and `--reason` are dropped. `--wait` is what the move
 /// always does: it answers once the app shows the chat where it went, never at "moving" (Leo,

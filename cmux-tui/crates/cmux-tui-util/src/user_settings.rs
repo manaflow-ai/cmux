@@ -437,11 +437,7 @@ pub fn agent_share_idle_minutes() -> u64 {
 /// (`cmux-tui` `feature_flags::hybrid_chat_start_flag`).
 pub const AUTO_CLOUD_KEY: &str = "cloud.autoCloud";
 
-/// The Labs feature flag over all of AutoCloud (schemas/settings/source/labs.json, default off):
-/// AutoCloud is not ready for launch, so until a person turns this on, `cloud.autoCloud` and
-/// `cloud.autoCloudEnroll` read as off everywhere, and no person- or agent-facing text offers
-/// Auto (`--on auto`, `move_chat` to auto, "AutoCloud" in the agent card). Remove the gate (keep
-/// `cloud.autoCloud`) when AutoCloud ships.
+/// Legacy Labs key retained so older settings payloads and test fixtures continue to parse.
 pub const LABS_AUTO_CLOUD_KEY: &str = "labs.autoCloud";
 
 /// Turns the `labs.autoCloud` flag on (`1`, `true`, `on`, `yes`) or off (`0`, `false`, `off`,
@@ -495,11 +491,8 @@ pub fn labs_auto_cloud_from_config_text(text: &str) -> bool {
 /// (`{"cloud": {"autoCloud": …}}`), under what an administrator set
 /// ([`cmux_config::managed::applied_to`]): `Some` of a boolean, a `false` in either form winning
 /// over a `true` in the other; None when no form holds a boolean or the file does not parse.
-/// Behind [`LABS_AUTO_CLOUD_KEY`]: with the flag off, a `true` reads as `Some(false)`.
 pub fn auto_cloud_from_config_text(text: &str) -> Option<bool> {
-    // labs.autoCloud gate (AutoCloud not ready for launch).
-    let labs = labs_auto_cloud_from_config_text(text);
-    auto_cloud_applied(auto_cloud_file_value(text)).map(|on| on && labs)
+    auto_cloud_applied(auto_cloud_file_value(text))
 }
 
 fn auto_cloud_file_value(text: &str) -> Option<Value> {
@@ -522,8 +515,7 @@ fn auto_cloud_applied(file: Option<Value>) -> Option<bool> {
 pub fn auto_cloud_from_config_file(path: &Path) -> Option<bool> {
     match std::fs::read_to_string(path) {
         Ok(text) => auto_cloud_from_config_text(&text),
-        // labs.autoCloud gate: no file, so the flag is on only where an administrator set it.
-        Err(_) => auto_cloud_applied(None).map(|on| on && labs_auto_cloud_from_config_text("")),
+        Err(_) => auto_cloud_applied(None),
     }
 }
 

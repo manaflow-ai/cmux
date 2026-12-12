@@ -190,7 +190,7 @@ const RETIRED_FULL_MAP = "full";
 /// Settings > Updates > Show Feature Tips (featureTips.tsx), off unless true. Sent with the chat's keys
 /// (Swift AgentPaneDisplaySetting.followedAppPaths). Not in ChatDisplay.
 export const FEATURE_TIPS_KEY = "updates.showFeatureTips";
-/// The AutoCloud feature flag (autoCloudLab.ts, Labs, default off): off, AutoCloud / moved-chat controls are gated for launch.
+/// The legacy AutoCloud Labs key, retained in the display payload for older hosts.
 export { LABS_AUTO_CLOUD_KEY };
 /// cmux-next.json only: command rules and presets naming background commands in the running tray
 /// (session-info/commandLabelSettings.ts; Swift CommandLabelsSetting). Not in ChatDisplay.
@@ -585,7 +585,7 @@ let unreadBanner: UnreadBannerMode = "off";
 let threadMinimapArm: ThreadMinimapArm | null = null;
 let chatDetail: ChatDetail = "normal";
 let featureTipsOn = false;
-let autoCloudLab = false;
+let autoCloudLab = true;
 let commandLabels = "null";
 /// Session Info sections the person turned off (session-info/shownSections.ts); none by default.
 const NO_HIDDEN_SECTIONS: readonly PickableSessionInfoSection[] = [];
@@ -736,7 +736,9 @@ function showChatDisplay(values: Values): void {
   const threadMinimap = resolveThreadMinimapArm(raw);
   const detail = defaultDetailOf(raw);
   const tips = raw[FEATURE_TIPS_KEY] === true;
-  const lab = raw[LABS_AUTO_CLOUD_KEY] === true;
+  // AutoCloud is shipped with Cloud. Keep the legacy Labs key in the payload for older hosts,
+  // but do not let its absence hide the normal placement controls.
+  const lab = true;
   const labels = JSON.stringify(raw[COMMAND_LABELS_KEY] ?? null);
   const hiddenSections = hiddenSessionInfoSections(raw);
   const sameHiddenSections = hiddenSections.join(",") === sessionInfoHidden.join(",");
@@ -823,8 +825,8 @@ function showChatDisplay(values: Values): void {
   chatDetail = detail;
   if (first || detailChanged) for (const listener of detailListeners) listener(detail);
   featureTipsOn = tips;
-  autoCloudLab = lab;
-  setAutoCloudLab(lab);
+  autoCloudLab = true;
+  setAutoCloudLab(true);
   if (same) {
     // The faces changed what the measure stacks name until they load.
     if (facesChanged) current = { ...current };
@@ -975,7 +977,7 @@ export const useDefaultPresentation = (): Presentation =>
   useSyncExternalStore(subscribe, presentationSnapshot, presentationSnapshot);
 const featureTipsSnapshot = () => featureTipsOn;
 const autoCloudLabSnapshot = () => autoCloudLab;
-/// Whether the AutoCloud feature flag (LABS_AUTO_CLOUD_KEY, default off) is on: off, no Auto / AutoCloud place is offered anywhere.
+/// Whether AutoCloud placement controls are available in this chat page.
 export const useAutoCloudLab = (): boolean =>
   useSyncExternalStore(subscribe, autoCloudLabSnapshot, autoCloudLabSnapshot);
 const renderPipelineSnapshot = () => renderPipelineOn;

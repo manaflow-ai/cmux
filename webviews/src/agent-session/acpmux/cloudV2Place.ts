@@ -139,8 +139,8 @@ export function cloudV2MoveView(
 }
 
 /// The chat's place with Cloud v2 on. A bridge chat is in Cloud unless the bridge says it came back; it offers Local
-/// and Cloud only when it has a face on this computer (a chat started in Cloud stays there), and AutoCloud with the
-/// lab on. A chat of this computer offers Local and Cloud: picking Cloud is the move. The app's plan gate, Keep
+/// and Cloud only when it has a face on this computer (a chat started in Cloud stays there), and AutoCloud for a moved
+/// chat. A chat of this computer offers Local and Cloud: picking Cloud is the move. The app's plan gate, Keep
 /// Running and hybrid start are the app's Cloud's and are not carried.
 export function cloudV2PlaceState(
   place: PlaceState | undefined,
@@ -152,10 +152,11 @@ export function cloudV2PlaceState(
   const view = move ? cloudV2MoveView(session, move, cloudV2MoveReason(move), options.now ?? Date.now()) : undefined;
   if (chat?.onBridge) {
     const moved = chat.moved;
-    const modes: PlaceMode[] = moved ? ["local", "cloud", ...(options.lab ? (["auto"] as const) : [])] : [];
+    // `lab` remains in the options shape for older callers. AutoCloud is now a normal Cloud placement choice.
+    const modes: PlaceMode[] = moved ? ["local", "cloud", "auto"] : [];
     const policy = moved ? POLICY_MODE[moved.policy] : "cloud";
     return {
-      mode: policy === "auto" && !options.lab ? (moved?.place ?? "cloud") : policy,
+      mode: policy,
       at: moved?.place ?? "cloud",
       modes,
       ...(view ? { move: view } : {}),

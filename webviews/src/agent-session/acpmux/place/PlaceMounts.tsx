@@ -21,8 +21,8 @@ const SHIPPED_CONTROL: PlaceControlLook = "menu";
 const SHIPPED_MOVE: MoveProgressLook = "card";
 
 /// Whether the place controls draw: Cloud Toggle's switch, or a `place` whose app offers choices
-/// (`place.modes`: AutoCloud on lets each chat turn AutoCloud on or off, without the experiment).
-/// AutoCloud's choice counts only with its feature flag (`labs.autoCloud`, autoCloudLab.ts) on.
+/// (`place.modes`: each chat can turn AutoCloud on or off).
+/// AutoCloud's choice is available whenever the Cloud placement list includes it.
 function useOffered(place: PlaceState | undefined): boolean {
   const on = useCloudToggleOn();
   const lab = useAutoCloudLab();
@@ -43,14 +43,13 @@ export function PlaceChip({
   look?: PlaceControlLook;
 }) {
   const header = useHeaderState();
-  // The chip is gated behind AutoCloud's feature flag (`labs.autoCloud`, autoCloudLab.ts) until launch: off, a
-  // started chat's composer has no Local / Cloud / Auto picker at all.
+  // A started chat's composer has no place picker until the app offers a choice.
   const lab = useAutoCloudLab();
   // Cloud v2 (cloudV2Place.ts): the bridge's word of the chat's place, never the first Cloud's.
   const place = useCloudV2Place(header.place, session, lab);
   const on = useOffered(place);
   const actions = useMemo(() => (session ? placeActions(session, say, claims) : undefined), [session, say, claims]);
-  if (!lab || !on || !place || !actions) return null;
+  if (!on || !place || !actions) return null;
   // A Cloud v2 chat with nowhere else to run (started in Cloud) has no choice to draw.
   if (place.modes && place.modes.length === 0 && cloudV2Mover()) return null;
   return <PlaceControl place={place} look={look} onMode={actions.setMode} />;

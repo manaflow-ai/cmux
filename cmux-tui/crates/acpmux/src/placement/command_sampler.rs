@@ -58,10 +58,8 @@ pub fn file_path() -> PathBuf {
 /// Whether the AutoCloud key is on in the settings file now.
 pub fn enabled() -> bool {
     use crate::user_settings::{self, Settings};
-    // labs.autoCloud gate (AutoCloud not ready for launch).
     matches!(user_settings::read(), Settings::Parsed(doc)
-        if crate::placement::labs_auto_cloud_in(&doc)
-            && user_settings::value(&doc, AUTO_CLOUD_KEY) == Some(Value::Bool(true)))
+        if user_settings::value(&doc, AUTO_CLOUD_KEY) == Some(Value::Bool(true)))
 }
 
 /// A shell call's start, as the hub saw it.

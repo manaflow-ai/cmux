@@ -12,20 +12,9 @@ import { machineMenuEntries } from "../machine/sessionMachineMoves";
 import { machinePlaceModes, machinePlaceOpen } from "./machinePlace";
 import { SessionInfoCloudRows, type SessionInfoCloudControl } from "./SessionInfoCloud";
 import type { HybridPin } from "./hybridModel";
-import { setChatDisplay } from "../chatDisplay";
-
-// AutoCloud is behind its feature flag (`labs.autoCloud`, default off); these tests draw it on.
-setChatDisplay({ "labs.autoCloud": true });
-
-test("with AutoCloud's feature flag off, the machine row offers Local and Cloud only", () => {
-  setChatDisplay({});
-  try {
-    expect(machinePlaceModes(["local", "auto", "cloud"])).toEqual(["local", "cloud"]);
-    // Only Local left: nothing to pick.
-    expect(machinePlaceModes(["local", "auto"])).toEqual([]);
-  } finally {
-    setChatDisplay({ "labs.autoCloud": true });
-  }
+test("the machine row offers Local, AutoCloud and Cloud", () => {
+  expect(machinePlaceModes(["local", "auto", "cloud"])).toEqual(["local", "auto", "cloud"]);
+  expect(machinePlaceModes(["local", "auto"])).toEqual(["local", "auto"]);
   expect(machinePlaceModes(["cloud", "auto", "local"])).toEqual(["local", "auto", "cloud"]);
 });
 
@@ -110,11 +99,11 @@ test("the segmented look offers Local, AutoCloud and Cloud in that order, the pi
 
 test("the stacked look keeps the kind word on the row and puts the choices on a line under it", () => {
   const doc = machineRow("local", "stacked");
-  expect(doc.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("place.local"));
+  expect(doc.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("place.thisMac"));
   expect(doc.querySelector(".acpmux-machine-place-line [role='radiogroup']")).not.toBeNull();
 });
 
-test("AutoCloud off (no modes): the machine row and Runs On are as before", () => {
+test("with no placement modes: the machine row and Runs On are as before", () => {
   const doc = machineRow("local", "menu", []);
   expect(doc.querySelector('[data-menu="MachinePlace"], [data-testid="session-info-machine-place"]')).toBeNull();
   expect(doc.querySelector("[data-machine] [data-machine-kind]")).not.toBeNull();
