@@ -8,7 +8,6 @@ cmux-tui/crates/cmux-tui-core/src/git_ops/user_run.rs	3	PL-daemon (cmux-tui-core
 cmux-tui/crates/cmux-tui-core/src/journal_hooks.rs	2	PL-daemon (cmux-tui-core and cmux-tui migration)
 cmux-tui/crates/cmux-tui-core/src/journal_plugin.rs	2	PL-daemon (cmux-tui-core and cmux-tui migration)
 cmux-tui/crates/cmux-tui-core/src/server/browser_runtime.rs	2	PL-daemon (cmux-tui-core and cmux-tui migration)
-cmux-tui/crates/cmux-tui-core/src/server/cmd_server.rs	1	PL-daemon (cmux-tui-core and cmux-tui migration)
 cmux-tui/crates/cmux-tui-core/src/shell_integration/fork_watch.rs	4	PL-daemon (cmux-tui-core and cmux-tui migration)
 cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime.rs	1	PL-daemon (cmux-tui-core and cmux-tui migration)
 cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/unix/adopt_launch.rs	2	PL-daemon (cmux-tui-core and cmux-tui migration)
