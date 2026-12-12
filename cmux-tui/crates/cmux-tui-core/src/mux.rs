@@ -52,7 +52,7 @@ use tree_edit::{
     current_focus_identity, fence_layout_undo_for_tab_membership, layout_undo_confirmation_details,
     move_tab_in_state, remove_surface, resolve_workspace_index, restore_focus_identity,
     screen_tabs, stamp_changed_active_pane, stamp_pane_focus, surface_screen_id, unique_screen_ids,
-    workspace_mutation_result,
+    workspace_mutation_result, workspace_selection_moved,
 };
 mod kitty_budget_state;
 use kitty_budget_state::KITTY_IMAGE_BUDGET_OWNER_LIMIT;

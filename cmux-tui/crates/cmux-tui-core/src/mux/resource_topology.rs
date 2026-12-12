@@ -224,6 +224,9 @@ struct ResourceClosePlan {
     delta: Option<TreeDelta>,
     changed_screens: Vec<ScreenId>,
     selection_resync: bool,
+    /// A workspace the close keeps whose fields derived from its tabs changed (unread count,
+    /// recovered): its entity goes out as `workspace-presentation-changed`.
+    presentation_changed: Option<WorkspaceId>,
 }
 
 struct ResourceCloseEffects {
@@ -233,6 +236,7 @@ struct ResourceCloseEffects {
     tree_publication: ResourceCloseTreePublication,
     changed_screens: Vec<ScreenId>,
     selection_resync: bool,
+    presentation_changed: Option<WorkspaceId>,
     empty_revision: Option<u64>,
 }
 
@@ -245,6 +249,10 @@ enum ResourceCloseTreePublication {
     PendingSnapshot,
     // Revisioned workspace deltas publish before the registry guard is released.
     Published,
+    // The close changed no tree entity: it ended a terminal that had no view (the reaper's end of
+    // a closed tab's terminal), so no tree event goes out. A coarse one made every delta client
+    // read the whole tree again for each closed terminal tab, a grace period after its close.
+    Unchanged,
 }
 
 struct CommittedResourceClose {
@@ -269,16 +277,22 @@ impl ResourceClosePlan {
         let empty_revision =
             self.state.workspaces.is_empty().then_some(self.state.workspace_revision);
         *state = self.state;
+        let tree_unchanged = self.removed.is_empty()
+            && self.changed_screens.is_empty()
+            && self.workspace_close.is_none();
+        let tree_publication = match self.delta {
+            Some(delta) => ResourceCloseTreePublication::PendingDelta(delta),
+            None if tree_unchanged => ResourceCloseTreePublication::Unchanged,
+            None => ResourceCloseTreePublication::PendingSnapshot,
+        };
         ResourceCloseEffects {
             removed: self.removed,
             terminal_runtime: self.terminal_runtime,
             closed_terminal_public_id: self.closed_terminal_public_id,
-            tree_publication: self.delta.map_or(
-                ResourceCloseTreePublication::PendingSnapshot,
-                ResourceCloseTreePublication::PendingDelta,
-            ),
+            tree_publication,
             changed_screens: self.changed_screens,
             selection_resync: self.selection_resync,
+            presentation_changed: self.presentation_changed,
             empty_revision,
         }
     }

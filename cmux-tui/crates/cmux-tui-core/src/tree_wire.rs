@@ -28,7 +28,8 @@ use tree_json::{ShortIds, pane_json};
 #[cfg(test)]
 pub(crate) use tree_json::{panes_built_for_test, set_entity_check_hook_for_test};
 pub(crate) use tree_json::{
-    selection_changed_json, tree_entity_json, workspace_presentation_changed_json, workspaces_json,
+    selection_changed_json, tree_entity_json, workspace_derived_fields,
+    workspace_presentation_changed_json, workspaces_json,
 };
 
 /// One layout node. `split_ids`: the public ids of the splits

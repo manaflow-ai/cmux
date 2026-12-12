@@ -638,6 +638,43 @@ fn screen_group_run_json(run: &crate::mux::WorkspaceScreenGroup) -> Value {
     })
 }
 
+/// The fields of workspace `workspace` that the tree derives from its tabs and screens instead of
+/// storing them: `unread_count`, `recovered`, its screen group runs and each pane's tab group runs
+/// (and so each screen's and tab's `group`). A close that changes one of them changes entities no
+/// close delta carries. Tab group runs count only for the panes `kept` still has. O(that
+/// workspace); `None` when it is gone.
+pub(crate) fn workspace_derived_fields(
+    state: &State,
+    notifications: &TreeDecorations,
+    workspace: u64,
+    kept: &State,
+) -> Option<Value> {
+    let workspace = state.workspace_by_id(workspace)?;
+    let screen_groups =
+        crate::mux::workspace_screen_groups(workspace, &notifications.presentation.screens);
+    let tab_groups = workspace
+        .screens
+        .iter()
+        .flat_map(|screen| screen.root.pane_ids_vec())
+        .filter(|pane| kept.panes.contains_key(pane))
+        .filter_map(|pane| {
+            let runs = crate::mux::pane_tab_groups(state, &notifications.presentation, pane);
+            (!runs.is_empty()).then(|| {
+                json!([
+                    pane,
+                    runs.iter().map(|run| pane_tab_group_json(run, None)).collect::<Vec<_>>()
+                ])
+            })
+        })
+        .collect::<Vec<_>>();
+    Some(json!({
+        "unread_count": workspace_unread_count(state, workspace, notifications),
+        "recovered": home::raw_workspace_recovered(state, workspace, &notifications.presentation),
+        "screen_groups": screen_groups.iter().map(screen_group_run_json).collect::<Vec<_>>(),
+        "tab_groups": tab_groups,
+    }))
+}
+
 /// Tabs in a workspace whose content has an unread notification marker.
 fn workspace_unread_count(
     state: &State,
