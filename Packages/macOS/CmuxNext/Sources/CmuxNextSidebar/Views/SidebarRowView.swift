@@ -218,11 +218,10 @@ class SidebarRowView: NSView {
     @objc dynamic var titleEditMaxX: CGFloat { bounds.width - Metrics.space3 }
 
     @objc dynamic func hoverChanged() {
-        // Hover entry is immediate; clearing a row's fill uses the `hoverOut` token (instant by
-        // default). Its hover controls clear at once too: a pointer moving to the next row never
-        // leaves the old row's buttons behind (Leo 2026-10-20: no exit delay on hover-out).
-        fadesNextFill = !isHovered
-        fadesNextHover = false
+        // Symmetric hover opacity fades: both the row's fill and its hover controls
+        // fade in on `.hover` and fade out on `.hoverOut` (instant under Reduce Motion).
+        fadesNextFill = true
+        fadesNextHover = true
         needsDisplay = true
     }
 
@@ -232,15 +231,15 @@ class SidebarRowView: NSView {
         isHovered = false
         fadesNextFill = false
         fadesNextHover = false
+        layer?.removeAnimation(forKey: "backgroundColor")
         needsDisplay = true
         needsLayout = true
     }
 
-    /// The next fill change came from hover. Hover entry is immediate and the
-    /// default hover-out token clears it without leaving a trail.
+    /// The next fill change came from hover and fades symmetrically on `.hover` / `.hoverOut`.
     var fadesNextFill = false
-    /// The next layout came from hover: the row's hover controls reveal or
-    /// clear in place (the row's `layout()` clears it).
+    /// The next layout came from hover: the row's hover controls fade in and
+    /// out in place (the row's `layout()` clears it).
     var fadesNextHover = false
 
     /// Paints `color` on the row's backing layer, fading when hover changed

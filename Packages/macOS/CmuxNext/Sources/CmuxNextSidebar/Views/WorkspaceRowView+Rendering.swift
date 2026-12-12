@@ -147,9 +147,9 @@ extension WorkspaceRowView {
         let b = NSRect(x: full.minX, y: full.minY, width: full.width, height: full.height - statusHeight)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        // Entering a row should reveal its controls immediately. Keep the
-        // short fade only for clearing them as the pointer leaves.
-        let fades = fadesNextHover && !isHovered
+        // Symmetric hover opacity fades: hover controls and replaced marks
+        // crossfade in on entry (`.hover`) and out on exit (`.hoverOut`).
+        let fades = fadesNextHover
         defer { fadesNextHover = false; CATransaction.commit() }
 
         // A group member's content starts where an ungrouped row's does: no indent for the group
@@ -204,10 +204,6 @@ extension WorkspaceRowView {
         let columnMark = showsPill ? nil : layoutColumnMark(cy: cy, rowWidth: b.width, markReplacesStatus: markReplacesStatus)
         if let columnMark { trailing = columnMark.trailing }
         if let pillEdge { trailing = min(trailing, pillEdge) }
-        // The hover controls give way at once as the pointer leaves to a column mark, or to the unread count the close
-        // covers (the `trailing` badge style), so a mark fading back never draws beside a control fading out (Leo
-        // 2026-10-28: "just don't show the spinner" while hovering).
-        let controlFades = fades && columnMark == nil && !showsPill && !badge.state.isUnread
         tabCount.isHidden = count == nil || isShowingPlaceholder
         if count != nil {
             let h = ceil(tabCount.intrinsicContentSize.height)
@@ -249,7 +245,7 @@ extension WorkspaceRowView {
         // A pinned workspace's row keeps its x on hover, as every row does, so its ⋮ and Unpin stay where an unpinned
         // row's ⋮ and Pin are (Leo 2026-11-23, ask c-b5d3e0efb6: "you cant close a pinned tab? no good reason for
         // these limitations"). Only a row that cannot close puts its ⋮ in the x's place.
-        setHoverShown(closeSlot, showClose, fades: controlFades)
+        setHoverShown(closeSlot, showClose, fades: fades)
         setHoverPainted(badge, !(showClose || (showMore && !hoverCloses) || !badge.state.isUnread), fades: fades)
         // The keycap of one of the first rows takes the unread mark's slot when there is no mark.
         setHoverPainted(keycap, keycap.number != nil && !badge.state.isUnread && !(showClose || (showMore && !hoverCloses)), fades: fades)
@@ -277,14 +273,14 @@ extension WorkspaceRowView {
         // The menu button, on hover only, left of the x (or in its place on a
         // row that cannot close). Hidden (not only clear) when it does not
         // show; VoiceOver uses the row's custom action.
-        setHoverShown(moreSlot, showMore, fades: controlFades)
+        setHoverShown(moreSlot, showMore, fades: fades)
         var moreFrame = closeFrame.offsetBy(dx: hoverCloses && !isShowingPlaceholder ? -SidebarStyle.trailingSlotPitch : 0, dy: 0)
         let markGivesWay = placeCloseSpot(columnMark: columnMark?.view, rowWidth: b.width, cy: cy, control: control,
                                           showClose: showClose, showMore: showMore, close: &closeFrame, more: &moreFrame)
         (closeSlot.frame, moreSlot.frame) = (closeFrame, moreFrame)
         // The pill gives way to the hover controls as the column's mark does; they keep their slots.
         if let pillView = agentPillView { fadeOpacity(pillView, to: showsPill && (showClose || showMore) ? 0 : 1, fades: fades) }
-        let pinStart = layoutPin(rowWidth: b.width, showMore: showMore, moreFrame: moreFrame, control: control, fades: controlFades)
+        let pinStart = layoutPin(rowWidth: b.width, showMore: showMore, moreFrame: moreFrame, control: control, fades: fades)
         let overlayStart = [showClose ? closeFrame.minX : nil, showMore ? moreFrame.minX : nil, pinStart].compactMap { $0 }.min()
         let shownControls = [showClose ? closeFrame : nil, showMore ? moreFrame : nil, pinStart.map { _ in pinSlot.frame }].compactMap { $0 }
         let ind = SidebarStyle.indicatorSize
