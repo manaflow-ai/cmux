@@ -394,6 +394,7 @@ PLATFORM_MSGS = frozenset({
     "mcp_servers.connect_started",
     "mcp_servers.oauth_failed",
     "mcp_servers.removed",
+    "memory.error",
     "mesh.device.delete_pending",
     "mesh.device.delete_refused",
     "mesh.device.enrolled",
