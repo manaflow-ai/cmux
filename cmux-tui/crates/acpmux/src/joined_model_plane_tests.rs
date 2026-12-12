@@ -309,9 +309,10 @@ fn remote_without_sign_in(m: &Machine, var: &[(&str, &str)]) -> bool {
     crate::claude_cloud_auth::remote_joined_without_sign_in(&inputs, &env, None, &m.home)
 }
 
-/// A remote-origin launch on a joined machine never takes the hub's route, so a team pin or
-/// choice is no sign-in for it (2026-11-28: Freestyle slots record `team`, and every
-/// `acpmux new --machine` Claude there answered "Not logged in"); only a sign-in of its own is.
+/// The sign-in table a remote-origin launch on a joined machine is checked with: a team pin or
+/// choice is not a sign-in of its own (the spawn checks it only for an unchosen launch, and one
+/// that chose team takes the route by the forwarder, `joined_forward.rs`); a key, token, base
+/// URL or saved sign-in is.
 #[test]
 fn a_remote_joined_launch_counts_only_a_sign_in_of_its_own() {
     let m = machine(false);
@@ -337,8 +338,9 @@ fn a_remote_joined_launch_counts_only_a_sign_in_of_its_own() {
     assert!(!remote_without_sign_in(&m, &[]));
     let text = remote_no_sign_in();
     assert!(text.starts_with("This machine is joined to your team"));
-    assert!(text.contains("Start the session on this machine"));
+    assert!(text.contains("echo team > ~/.config/cmux/agent-auth/claude"), "{text}");
     assert!(text.contains("sign in to Claude here"));
+    assert!(!text.contains("reaches no local proxy"), "{text}");
 }
 
 #[test]
@@ -378,7 +380,7 @@ fn a_remote_origin_claude_turn_not_logged_in_on_a_joined_machine_names_the_cause
     assert_eq!(data["reason"], crate::recovery::SIGN_IN_REQUIRED);
     assert_eq!(data["details"]["cause"], REMOTE_NO_SIGN_IN_CAUSE);
     assert_eq!(data["details"]["harness"], "claude");
-    assert!(data["recovery"].as_str().unwrap().contains("`acpmux new` run here"));
+    assert!(data["recovery"].as_str().unwrap().contains("Choose the team's route on this machine"));
     // The typed kind stays: the turn finalizer's own annotate keeps it.
     let mut again = e.clone();
     crate::recovery::annotate(&mut again, None);
@@ -426,6 +428,15 @@ fn a_host_says_it_has_no_remote_claude_sign_in_exactly_when_create_would_refuse(
     assert!(!remote_sign_in_missing(&m.root, &m.home, &none, false), "not joined");
     let key = |k: &str| (k == "ANTHROPIC_API_KEY").then(|| "sk-own".to_owned());
     assert!(!remote_sign_in_missing(&m.root, &m.home, &key, true), "a key of its own");
+    // A team choice: a remote chain takes the route by the forwarder (`joined_forward.rs`).
+    let team = |k: &str| (k == "CMUX_CLAUDE_AUTH").then(|| "team".to_owned());
+    assert!(!remote_sign_in_missing(&m.root, &m.home, &team, true), "a team pin");
+    let dir = m.home.join(".config/cmux/agent-auth");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("claude"), "team\n").unwrap();
+    assert!(!remote_sign_in_missing(&m.root, &m.home, &none, true), "a team choice");
+    std::fs::write(dir.join("claude"), "own\n").unwrap();
+    assert!(remote_sign_in_missing(&m.root, &m.home, &none, true), "an own choice signs nothing in");
     std::fs::write(m.home.join(".claude/.credentials.json"), r#"{"claudeAiOauth":{"a":1}}"#)
         .unwrap();
     assert!(!remote_sign_in_missing(&m.root, &m.home, &none, true), "signed in");

@@ -259,6 +259,10 @@ pub(crate) fn remote_sign_in_missing(
         return false;
     }
     let inputs = Inputs { root, home, var, broker: false };
+    // A team choice is a sign-in: the chain takes the route by the forwarder (`joined_forward.rs`).
+    if crate::joined_model_plane::opted_in(&inputs, "CMUX_CLAUDE_AUTH", "claude") {
+        return false;
+    }
     let env = BTreeMap::from([("HOME".to_owned(), home.to_string_lossy().into_owned())]);
     remote_joined_without_sign_in(&inputs, &env, None, home)
 }
@@ -272,10 +276,10 @@ pub(crate) fn remote_sign_in_missing_here() -> bool {
 
 /// Whether a remote-origin Claude launch (created over the WebSocket listener: a peer's
 /// `acpmux new --machine`, a remote device) on a joined machine has nothing to sign in with.
-/// Its sandbox reaches no loopback proxy, so the hub's route, which needs the egress proxy to
-/// fill the machine credential, is never its route, whatever `CMUX_CLAUDE_AUTH` or `cr use`
-/// chose: with no pair, key, managed credential or saved sign-in of its own it would start Direct
-/// and answer "Not logged in" every turn (2026-11-28: lane hosts started from a peer).
+/// One that chose team takes the hub's route by the forwarder on its API port
+/// (`joined_forward.rs`; the spawn checks this only for an unchosen launch); one with no pair,
+/// key, managed credential or saved sign-in of its own would start Direct and answer "Not logged
+/// in" every turn (2026-11-28: lane hosts started from a peer).
 pub(crate) fn remote_joined_without_sign_in(
     inputs: &Inputs<'_>,
     env: &BTreeMap<String, String>,

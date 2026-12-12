@@ -298,6 +298,24 @@ pub(crate) fn machine_credential_env(
     let running = ensure()?;
     let either = |k: &str| launch(k).filter(|v| !v.is_empty()).or_else(|| inherited(k));
     let env = proxy_env(&running, &either)?;
+    serve_machine_credential();
+    Some(env)
+}
+
+/// The proxy's port and the certificates its interceptions are signed with, for the daemon's own
+/// joined-route forwarder (`joined_forward.rs`), with the machine credential served from now on.
+/// A sandboxed remote chain cannot reach this proxy (its network is unshared), so the forwarder,
+/// on the one loopback port the sandbox allows, carries its model calls here. None when the proxy
+/// cannot start or its CA cannot be read.
+pub(crate) fn machine_credential_forward() -> Option<(u16, Vec<u8>)> {
+    let running = ensure()?;
+    let ca = std::fs::read(&running.node_ca).ok().filter(|pem| !pem.is_empty())?;
+    serve_machine_credential();
+    Some((running.port, ca))
+}
+
+/// Serve the machine credential from the next request on, and keep that for the next daemon.
+fn serve_machine_credential() {
     if !MACHINE_CREDENTIAL.swap(true, std::sync::atomic::Ordering::SeqCst) {
         // The next request reads the policy again, with the credential.
         *POLICY.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -307,7 +325,6 @@ pub(crate) fn machine_credential_env(
         }
         keep_machine_credential(&crate::config::home().join("vault-egress"));
     }
-    Some(env)
 }
 
 /// Write [`MACHINE_FILE`] in `dir` for the next daemon. Not keeping it costs only the next

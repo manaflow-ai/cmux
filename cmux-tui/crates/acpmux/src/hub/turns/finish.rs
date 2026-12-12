@@ -303,6 +303,19 @@ impl Hub {
         {
             tracing::warn!(session = %session.id, code = "joined_model_plane.remote_no_sign_in", "a remote-origin claude on this joined machine is not signed in");
             signed_out = true;
+            // The machine chose team since this agent started: its next spawn takes the route
+            // through the forwarder (`joined_forward.rs`), so restart it rather than fail every
+            // send the same way.
+            let chose_team = tokio::task::spawn_blocking(|| {
+                crate::joined_model_plane::may_opt_in(&std::collections::BTreeMap::new(), "CMUX_CLAUDE_AUTH", "claude")
+            })
+            .await
+            .unwrap_or(false);
+            if chose_team {
+                tracing::info!(session = %session.id, code = "joined_model_plane.remote_route_chosen", "a remote-origin claude restarts on the team's model route");
+                self.restart_agent_after_turn(session);
+                e.message = crate::joined_model_plane::remote_route_chosen_text();
+            }
         }
         if let Err(e) = &mut result
             && !route_refused

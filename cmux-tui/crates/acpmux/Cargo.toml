@@ -290,6 +290,10 @@ getrandom.workspace = true
 glob.workspace = true
 base64 = "0.22"
 bytes.workspace = true
+# The joined route's forwarder for sandboxed remote chains (`joined_forward.rs`).
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 tempfile = "3"
 # Model-sized copies of large PNG uploads (src/model_copies.rs).
 png.workspace = true
