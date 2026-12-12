@@ -1667,12 +1667,6 @@ export function drawPaneBody({
                       shouldnt be seeing that message liek that nor encountering that situation"). A reply goes to
                       the session where it runs (bridged), or takes it over once the app running it lets go
                       (`takeOver` with `waitWhileLive`, acpmux `hub/take_over_wait.rs`). */}
-                {underHeader.watching && snapshot.liveTakeOver && (
-                  <LiveChatChoice
-                    {...snapshot.liveTakeOver}
-                    onChoose={(choice) => void callNative("chat.adoptLive", { choice }).catch(() => undefined)}
-                  />
-                )}
                 {underHeader.handoffError && snapshot.handoff?.error && (
                   <p className="acpmux-handoff-error" role="alert" data-enter="top">
                     {snapshot.handoff.error}
