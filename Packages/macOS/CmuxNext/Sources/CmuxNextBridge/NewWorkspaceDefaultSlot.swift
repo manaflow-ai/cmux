@@ -41,6 +41,12 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
     /// one), instead of the section's top.
     public var currentGaps: [WorkspaceGap]
 
+    /// The archived groups, workspaces and items of the window's rows at the press, by id (``archived(around:in:)``);
+    /// empty unless `current` sat in an archived group then. A create's stand-in row resolves its slot against rows
+    /// that do not carry the sidebar document's marks yet (the sidebar's model sets them when it arranges its rows),
+    /// so the marks read at the press stand in: the stand-in is drawn where the workspace lands, not in the group.
+    public var archivedAtPress: Set<String> = []
+
     public init(placement: NewWorkspacePlacement, current: String? = nil, currentMachine: String? = nil, named: Bool = false,
                 currentGaps: [WorkspaceGap] = []) {
         self.placement = placement
@@ -48,6 +54,27 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
         self.currentMachine = currentMachine
         self.named = named
         self.currentGaps = currentGaps
+    }
+
+    /// The rule for a press in a window whose sidebar shows `shown` (its rows as the sidebar's model lists them, with
+    /// the sidebar document's marks): the gaps around `current` and the archived rows around it are read from them.
+    public init(placement: NewWorkspacePlacement, current: String?, currentMachine: String?, shown: [SidebarRowSection]?) {
+        self.init(placement: placement, current: current, currentMachine: currentMachine, currentGaps: Self.gaps(around: current, in: shown))
+        archivedAtPress = Self.archived(around: current, in: shown)
+    }
+
+    /// The ids of the archived groups, workspaces and items in the section of `shown` that lists `current` inside an
+    /// archived group; none when `current` sits in no archived group there.
+    public static func archived(around current: String?, in shown: [SidebarRowSection]?) -> Set<String> {
+        guard let current, let listed = shown?.first(where: { WorkspaceSlot.group(listing: current, in: [$0]) != nil }),
+              NewWorkspaceDefaultSlot(placement: .top).outermostArchivedGroup(above: current, in: listed) != nil else { return [] }
+        return Set(listed.nodes.compactMap { node -> String? in
+            switch node {
+            case let .workspace(workspace): workspace.isArchived ? workspace.id.rawValue : nil
+            case let .item(item): item.isArchived ? item.id : nil
+            case let .group(group): group.isArchived ? group.id.rawValue : nil
+            }
+        })
     }
 
     /// The gaps right below and right above workspace `current` in its container of the window's `shown` rows (its
@@ -94,6 +121,7 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
     /// nil keeps the daemon's place. `home` is the home workspace's id. `catchingUp`: the window's rows are a
     /// projection behind (`awaitsCurrentAnchor`).
     public func slot(for id: String, section: SectionID, in sections: [SidebarRowSection], home: String?, catchingUp: Bool = false) -> WorkspaceSlot? {
+        if let beside = besideArchivedGroup(placing: id, section: section, in: sections, home: home) { return beside }
         switch placement {
         case .bottom:
             if let current, current != id, current != home,
@@ -115,6 +143,62 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
             }
             return Self.top(for: id, section: section, in: sections, home: home)
         }
+    }
+
+    /// The slot of new workspace `id` when `current` sits in an archived group of `sections` (its own group, or one
+    /// above it); nil when it sits in none. Making a workspace never puts it in an archived group, and the app's move
+    /// must not either: the sidebar document brings back an archived group that a live row is moved into (user
+    /// 2026-12-09, on a group that came back after a new workspace: "it incorrectly made the group itself unarchived").
+    /// The setting applies beside the outermost archived group. Inside a group that is not archived: as from that
+    /// group's own + (``slot(inGroup:members:)``). At a section's top level: first under `top`; the daemon's place
+    /// (`.some(nil)`, the end of the loose rows) under `bottom`; under `afterCurrent` right above the list's archived
+    /// rows, which list after every other row, so right above the group.
+    private func besideArchivedGroup(placing id: String, section: SectionID, in sections: [SidebarRowSection], home: String?) -> WorkspaceSlot?? {
+        guard let current, current != id,
+              let listed = sections.first(where: { WorkspaceSlot.group(listing: current, in: [$0]) != nil }),
+              let found = outermostArchivedGroup(above: current, in: listed) else { return nil }
+        if let parent = found.parent {
+            return .some(slot(inGroup: parent.id, members: parent.workspaces.map(\.id.rawValue).filter { $0 != id }))
+        }
+        let top = Self.top(for: id, section: section, in: sections, home: home)
+        switch placement {
+        case .top: return .some(top)
+        case .bottom: return .some(nil)
+        case .afterCurrent:
+            // A group listed in Pinned or a custom section: loose there the workspace would be pinned, so its own list's top.
+            guard listed.id == section, found.outer.parent == nil else { return .some(top) }
+            let nodes = listed.nodes.filter { node in
+                if case let .workspace(workspace) = node { return workspace.id.rawValue != id }
+                return true
+            }
+            let firstArchived = nodes.firstIndex { node in
+                switch node {
+                case let .workspace(workspace): workspace.isArchived || archivedAtPress.contains(workspace.id.rawValue)
+                case let .item(item): item.isArchived || archivedAtPress.contains(item.id)
+                case let .group(group): group.parent == nil && isArchived(group)
+                }
+            }
+            return .some(.at(DropPosition(section: section, index: firstArchived ?? nodes.count)))
+        }
+    }
+
+    /// Archived by the rows' own mark, else by the marks read at the press (`archivedAtPress`).
+    private func isArchived(_ group: SidebarGroup) -> Bool { group.isArchived || archivedAtPress.contains(group.id.rawValue) }
+
+    /// The outermost archived group on the way up from the group of `listed` that holds `current`, with the group
+    /// that holds it (nil at the section's top level); nil when none on the way is archived.
+    private func outermostArchivedGroup(above current: String, in listed: SidebarRowSection) -> (outer: SidebarGroup, parent: SidebarGroup?)? {
+        let groups = listed.nodes.compactMap { node -> SidebarGroup? in
+            if case let .group(group) = node { return group }
+            return nil
+        }
+        var outer: SidebarGroup?, next = WorkspaceSlot.group(listing: current, in: [listed])
+        for _ in groups.indices {
+            guard let group = next else { break }
+            if isArchived(group) { outer = group }
+            next = group.parent.flatMap { parent in groups.first { $0.id == parent } }
+        }
+        return outer.map { outer in (outer, outer.parent.flatMap { parent in groups.first { $0.id == parent } }) }
     }
 
     /// The move the app sends once the daemon reports new workspace `id`, or nil when the daemon's create already put it

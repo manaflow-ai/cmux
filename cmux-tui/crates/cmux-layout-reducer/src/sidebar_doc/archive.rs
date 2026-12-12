@@ -11,7 +11,9 @@
 //! group archives too (`extra.archived_by = "members"`), and so on up the
 //! tree. Unarchiving an item, or moving a live item into an archived group,
 //! unarchives its archived groups first, so a restored row never draws
-//! dimmed under a dimmed header.
+//! dimmed under a dimmed header. Making a workspace is neither: an adopt
+//! leaves every group as it is, and a new workspace whose place is inside an
+//! archived group goes beside that group instead ([`place_adopted`]).
 
 use std::collections::HashSet;
 
@@ -19,7 +21,7 @@ use serde_json::Value;
 
 use super::doc::{Doc, ListEntry};
 use super::model::*;
-use super::reduce::{Tx, neighbors, place};
+use super::reduce::{Tx, ensure_machine_section, neighbors, place};
 
 /// Archive `ids`: mark each, remember the sibling before it, and move it to
 /// the end of its own list. An item pinned in its group is unpinned there.
@@ -112,8 +114,35 @@ pub(super) fn archived_ancestors(doc: &Doc, ids: &[ItemId]) -> Vec<ItemId> {
     out.into_iter().map(|(_, id)| id).collect()
 }
 
+/// Place the new workspaces `adopted` at `to`; when `to` is inside an
+/// archived group, beside the outermost archived one instead
+/// ([`Doc::beside_archived`]). A new workspace never joins an archived group,
+/// and adopting it leaves every group as it is: making a workspace is not a
+/// person moving a row into the group. Beside a group at the top level of
+/// Pinned or a custom section is no place either (a row there is pinned, or
+/// filed in that section): from such a group each one goes to the end of its
+/// own machine's section.
+pub(super) fn place_adopted(tx: &mut Tx, adopted: &[ItemId], to: &Target) -> Result<(), Refusal> {
+    let Some(beside) = to.parent.as_deref().and_then(|group| tx.doc.beside_archived(group)) else {
+        return place(tx, adopted, to);
+    };
+    let in_a_list = beside.parent.is_some()
+        || tx.doc.section(&beside.section).is_some_and(|section| section.kind.machine().is_some());
+    if in_a_list {
+        return place(tx, adopted, &beside);
+    }
+    for id in adopted {
+        let session =
+            tx.doc.item(id).and_then(|item| item.body.workspace()).map(|r| r.session_id.clone());
+        let Some(session) = session else { continue };
+        let section = ensure_machine_section(tx, &session);
+        place(tx, std::slice::from_ref(id), &Target::end(&section))?;
+    }
+    Ok(())
+}
+
 /// Unarchive the archived groups above the live items of `ids` (after a move
-/// or an adopt put them there).
+/// put them there).
 pub(super) fn wake_groups_of(tx: &mut Tx, ids: &[ItemId]) -> Result<(), Refusal> {
     let live: Vec<ItemId> = ids
         .iter()

@@ -102,6 +102,8 @@ mod mixed_order_tests;
 #[cfg(test)]
 mod new_group_top_tests;
 #[cfg(test)]
+mod new_workspace_archived_group_tests;
+#[cfg(test)]
 mod new_workspace_default_top_tests;
 #[cfg(test)]
 mod new_workspace_top_tests;

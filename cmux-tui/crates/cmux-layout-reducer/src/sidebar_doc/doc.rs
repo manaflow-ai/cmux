@@ -263,6 +263,23 @@ impl Doc {
         out
     }
 
+    /// The place right after the outermost archived group among `group` and
+    /// the groups above it; `None` when none of them is archived. A new
+    /// workspace that would go into `group` goes there instead: it never
+    /// joins an archived group, and making it never brings one back.
+    pub fn beside_archived(&self, group: &str) -> Option<Target> {
+        let group = self.item(group).filter(|item| item.body.is_group())?;
+        let mut chain = vec![group];
+        chain.extend(self.ancestors(group));
+        let outer = chain.into_iter().rfind(|group| group.archived())?;
+        Some(Target {
+            section: outer.section.clone(),
+            parent: outer.parent.clone(),
+            after: Some(outer.id.clone()),
+            ..Target::default()
+        })
+    }
+
     /// Whether following `item`'s parents comes back to an item already
     /// passed.
     pub fn has_parent_cycle(&self, item: &Item) -> bool {
