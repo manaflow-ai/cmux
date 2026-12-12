@@ -389,6 +389,13 @@ for name in shipping:
                 check("path: .nightly-signing-control" in control.group(0),
                       "signing controls must not replace the original source checkout")
             body = body.replace(control.group(0), "")
+    # The fleet signer shadow (RFD 0265) signs a copy beside the real signer and ships nothing: its `ref` input
+    # names the workflow commit for its own submit script and entitlements. It stays continue-on-error, so it
+    # can never gate or replace what ships; any other step's ref still has to be the resolved build commit.
+    for shadow in re.findall(r"^      - name: [^\n]*\n(?:        [^\n]*\n)*?        uses: \./\.github/actions/nightly-sign-shadow\n"
+                             r"(?:        [^\n]*\n)*", body, re.MULTILINE):
+        if "continue-on-error: true" in shadow and re.search(r"^          ref: \$\{\{ github\.sha \}\}$", shadow, re.MULTILINE):
+            body = body.replace(shadow, "")
     for ref in re.findall(r"^\s+ref: (.*)$", body, re.MULTILINE):
         check(ref.strip() in allowed, f"{name} checks out {ref.strip()}, not the resolved build commit")
     # hq#26225's app-input manifest step reads the tip only to compare: app_build_manifest.py writes nothing unless
