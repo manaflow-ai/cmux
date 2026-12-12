@@ -13108,127 +13108,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Import your settings, shortcuts, palette history, terminal configuration, saved layouts and workspaces."
+            "value" : "Bring your settings and shortcuts from classic cmux."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Importiere Einstellungen, Tastenkürzel, den Palettenverlauf, die Terminalkonfiguration und gespeicherte Arbeitsbereiche."
+            "value" : "Übernimm deine Einstellungen und Tastenkürzel aus dem klassischen cmux."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Importez vos réglages, vos raccourcis, l’historique de la palette, la configuration du terminal et vos espaces de travail enregistrés."
+            "value" : "Récupérez vos réglages et vos raccourcis depuis cmux classique."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Importa tus ajustes, atajos, historial de la paleta, configuración del terminal y espacios de trabajo guardados."
+            "value" : "Trae tus ajustes y atajos desde cmux clásico."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "导入你的设置、快捷键、命令面板历史记录、终端配置和已保存的工作区。"
+            "value" : "从经典版 cmux 带来你的设置和快捷键。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "匯入你的設定、快速鍵、指令面板記錄、終端機設定和已儲存的工作區。"
+            "value" : "從經典版 cmux 帶來你的設定和快速鍵。"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "設定、ショートカット、パレットの履歴、ターミナルの構成、保存済みのワークスペースを読み込みます。"
+            "value" : "従来の cmux から設定とショートカットを引き継ぎます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "설정, 단축키, 팔레트 기록, 터미널 구성과 저장된 작업 공간을 가져옵니다."
+            "value" : "클래식 cmux에서 설정과 단축키를 가져옵니다."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Importa le impostazioni, le scorciatoie, la cronologia della palette, la configurazione del terminale e gli spazi di lavoro salvati."
+            "value" : "Porta le tue impostazioni e scorciatoie da cmux classico."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Importe seus ajustes, atalhos, histórico da paleta, configuração do terminal e espaços de trabalho salvos."
+            "value" : "Traga seus ajustes e atalhos do cmux clássico."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Importer innstillinger, snarveier, paletthistorikk, terminaloppsett og lagrede arbeidsområder."
+            "value" : "Ta med innstillingene og snarveiene dine fra klassisk cmux."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Importér dine indstillinger, genveje, palethistorik, terminalopsætning og gemte arbejdsområder."
+            "value" : "Tag dine indstillinger og genveje med fra klassisk cmux."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zaimportuj ustawienia, skróty, historię palety, konfigurację terminala i zapisane obszary robocze."
+            "value" : "Przenieś swoje ustawienia i skróty z klasycznej wersji cmux."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Импортируйте настройки, сочетания клавиш, историю палитры, конфигурацию терминала и сохранённые рабочие пространства."
+            "value" : "Перенесите настройки и сочетания клавиш из классической версии cmux."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Імпортуйте налаштування, клавіатурні скорочення, історію палітри, конфігурацію термінала та збережені робочі простори."
+            "value" : "Перенесіть налаштування та скорочення з класичної версії cmux."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ayarlarınızı, kısayollarınızı, palet geçmişinizi, terminal yapılandırmanızı ve kayıtlı çalışma alanlarınızı içe aktarın."
+            "value" : "Ayarlarınızı ve kısayollarınızı klasik cmux’tan getirin."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nhập cài đặt, phím tắt, lịch sử bảng lệnh, cấu hình terminal và các không gian làm việc đã lưu."
+            "value" : "Mang cài đặt và phím tắt của bạn từ cmux cổ điển."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uvezite postavke, prečice, historiju palete, konfiguraciju terminala i sačuvane radne prostore."
+            "value" : "Prenesite svoje postavke i prečice iz klasičnog cmuxa."
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "استورد إعداداتك واختصاراتك وسجل لوحة الأوامر وإعدادات الطرفية ومساحات العمل المحفوظة."
+            "value" : "انقل إعداداتك واختصاراتك من cmux الكلاسيكي."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "นำเข้าการตั้งค่า ปุ่มลัด ประวัติแผงคำสั่ง การกำหนดค่าเทอร์มินัล และพื้นที่ทำงานที่บันทึกไว้"
+            "value" : "นำการตั้งค่าและคีย์ลัดของคุณมาจาก cmux รุ่นคลาสสิก"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "នាំចូលការកំណត់ ផ្លូវកាត់ ប្រវត្តិផ្ទាំងបញ្ជា ការកំណត់ស្ថានីយ និងកន្លែងធ្វើការដែលបានរក្សាទុក។"
+            "value" : "នាំយកការកំណត់ និងផ្លូវកាត់របស់អ្នកពី cmux ជំនាន់ចាស់។"
           }
         }
       }
@@ -13239,127 +13239,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Opening saved workspaces restores terminal layouts, reconnects SSH hosts, loads pages and resumes agent terminal sessions."
+            "value" : "Your workspaces, terminals, pages, SSH hosts and agent sessions come over too."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Beim Öffnen gespeicherter Arbeitsbereiche können SSH-Verbindungen wiederhergestellt, Seiten geladen und Agenten-Chats fortgesetzt werden."
+            "value" : "Deine Arbeitsbereiche, Terminals, Seiten, SSH-Hosts und Agentensitzungen kommen ebenfalls mit."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ouvrir ces espaces peut rétablir des connexions SSH, charger des pages et reprendre des discussions avec des agents."
+            "value" : "Vos espaces de travail, terminaux, pages, hôtes SSH et sessions d’agent suivent aussi."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Al abrir los espacios guardados se pueden restablecer conexiones SSH, cargar páginas y reanudar chats con agentes."
+            "value" : "Tus espacios de trabajo, terminales, páginas, hosts SSH y sesiones de agente también vienen."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "打开已保存的工作区可能会重新连接 SSH 主机、加载页面并恢复与智能体的对话。"
+            "value" : "你的工作区、终端、页面、SSH 主机和智能体会话也会一起带来。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "開啟已儲存的工作區可能會重新連線至 SSH 主機、載入頁面並繼續與代理程式的對話。"
+            "value" : "你的工作區、終端機、頁面、SSH 主機和代理工作階段也會一起帶來。"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "保存済みのワークスペースを開くと、SSH ホストへの再接続、ページの読み込み、エージェントとのチャットの再開が行われる場合があります。"
+            "value" : "ワークスペース、ターミナル、ページ、SSH ホスト、エージェントのセッションも一緒に移ります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "저장된 작업 공간을 열면 SSH 호스트에 다시 연결하거나 페이지를 불러오거나 에이전트 채팅을 재개할 수 있습니다."
+            "value" : "작업 공간, 터미널, 페이지, SSH 호스트와 에이전트 세션도 함께 옮겨집니다."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aprendo gli spazi di lavoro salvati, puoi riconnetterti agli host SSH, caricare pagine e riprendere le chat con gli agenti."
+            "value" : "Arrivano anche i tuoi spazi di lavoro, terminali, pagine, host SSH e sessioni degli agenti."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Abrir os espaços de trabalho salvos pode reconectar hosts SSH, carregar páginas e retomar conversas com agentes."
+            "value" : "Seus espaços de trabalho, terminais, páginas, hosts SSH e sessões de agente também vêm junto."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Når du åpner lagrede arbeidsområder, kan SSH-forbindelser gjenopprettes, sider lastes inn og agentsamtaler fortsette."
+            "value" : "Arbeidsområdene, terminalene, sidene, SSH-vertene og agentøktene dine blir også med."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Når du åbner gemte arbejdsområder, kan SSH-forbindelser genoprettes, sider indlæses og agentsamtaler genoptages."
+            "value" : "Dine arbejdsområder, terminaler, sider, SSH-værter og agentsessioner kommer også med."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Otwarcie zapisanych obszarów roboczych może wznowić połączenia SSH, wczytać strony i wznowić rozmowy z agentami."
+            "value" : "Przeniesione zostaną też obszary robocze, terminale, strony, hosty SSH i sesje agentów."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "При открытии сохранённых рабочих пространств могут восстановиться SSH-соединения, загрузиться страницы и возобновиться чаты с агентами."
+            "value" : "Рабочие пространства, терминалы, страницы, SSH-хосты и сеансы агентов тоже переносятся."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Відкриття збережених робочих просторів може відновити SSH-з’єднання, завантажити сторінки та продовжити чати з агентами."
+            "value" : "Робочі простори, термінали, сторінки, SSH-хости та сеанси агентів теж переносяться."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kayıtlı çalışma alanlarını açmak SSH bağlantılarını yeniden kurabilir, sayfaları yükleyebilir ve ajan sohbetlerini sürdürebilir."
+            "value" : "Çalışma alanlarınız, terminalleriniz, sayfalarınız, SSH sunucularınız ve ajan oturumlarınız da gelir."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Khi mở không gian làm việc đã lưu, ứng dụng có thể kết nối lại với máy chủ SSH, tải trang và tiếp tục các cuộc trò chuyện với tác nhân."
+            "value" : "Không gian làm việc, terminal, trang, máy chủ SSH và phiên tác tử của bạn cũng được chuyển sang."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Otvaranje sačuvanih radnih prostora može ponovo uspostaviti SSH veze, učitati stranice i nastaviti razgovore s agentima."
+            "value" : "Prenose se i vaši radni prostori, terminali, stranice, SSH hostovi i sesije agenata."
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "قد يؤدي فتح مساحات العمل المحفوظة إلى إعادة الاتصال بمضيفي SSH وتحميل الصفحات واستئناف المحادثات مع الوكلاء."
+            "value" : "تنتقل أيضًا مساحات العمل والطرفيات والصفحات ومضيفو SSH وجلسات الوكلاء."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "การเปิดพื้นที่ทำงานที่บันทึกไว้อาจเชื่อมต่อโฮสต์ SSH อีกครั้ง โหลดหน้าเว็บ และสนทนากับเอเจนต์ต่อ"
+            "value" : "พื้นที่ทำงาน เทอร์มินัล หน้าเว็บ โฮสต์ SSH และเซสชันเอเจนต์ของคุณจะย้ายมาด้วย"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ការបើកកន្លែងធ្វើការដែលបានរក្សាទុកអាចភ្ជាប់ទៅម៉ាស៊ីន SSH ឡើងវិញ ផ្ទុកទំព័រ និងបន្តការជជែកជាមួយភ្នាក់ងារ។"
+            "value" : "កន្លែងធ្វើការ ទែមីណាល់ ទំព័រ ម៉ាស៊ីន SSH និងវគ្គភ្នាក់ងាររបស់អ្នកក៏ត្រូវនាំមកដែរ។"
           }
         }
       }
