@@ -8767,5 +8767,36 @@
         ]
       }
     }
+  },
+  "argument.phone.key.return": {
+    "source": "Return",
+    "class": "technical"
+  },
+  "argument.phone.key.tab": {
+    "source": "Tab",
+    "class": "technical"
+  },
+  "argument.phone.key.escape": {
+    "source": "Escape",
+    "class": "technical"
+  },
+  "argument.phone.key.home": {
+    "source": "Home",
+    "class": "technical"
+  },
+  "argument.phone.key.end": {
+    "source": "End",
+    "class": "technical"
+  },
+  "argument.phone.element": {
+    "source": "Element",
+    "identityLocales": {
+      "de": {
+        "reason": "Element is the standard German word for an element of a user interface.",
+        "values": [
+          "Element"
+        ]
+      }
+    }
   }
 }

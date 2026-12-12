@@ -1,5 +1,5 @@
 {
-  "revision": 12,
+  "revision": 13,
   "surface": {
     "event:activity-changed": {
       "/activity": {
@@ -223,6 +223,7 @@
           "browsing",
           "computer_use",
           "editing",
+          "phone_use",
           "reading",
           "running",
           "thinking",
