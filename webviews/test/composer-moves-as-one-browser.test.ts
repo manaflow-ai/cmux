@@ -143,6 +143,7 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
     page.evaluate(() => {
       const w = window as unknown as { __log: Record<string, number>[]; __stop: () => void };
       w.__log = [];
+      (w as unknown as { __dom: string[] }).__dom = [];
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
       w.__stop = window.cmuxAfterPaint(() => {
         const frame: Record<string, number> = {};
@@ -175,8 +176,19 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
             frame["dbg.textLength"] = pm.textContent?.length ?? 0;
             frame["dbg.breaks"] = pm.querySelectorAll("br").length;
             frame["dbg.textHeight"] = pm.getBoundingClientRect().height;
+            // The draft's markup each time its height changes, for a split's account.
+            const dom = w as unknown as { __dom: string[]; __domHeight?: number };
+            if (dom.__domHeight !== frame["dbg.textHeight"]) {
+              dom.__domHeight = frame["dbg.textHeight"];
+              dom.__dom.push(`${w.__log.length}: ${pm.innerHTML.slice(0, 600)}`);
+            }
             frame["dbg.pmBottom"] = pm.getBoundingClientRect().bottom;
             frame["dbg.pmTop"] = pm.getBoundingClientRect().top;
+            const tile = pm.querySelector<HTMLElement>("[data-inline-attachment]");
+            if (tile) {
+              frame["dbg.tileHeight"] = tile.getBoundingClientRect().height;
+              frame["dbg.tileImage"] = tile.querySelector("img") ? 1 : 0;
+            }
           }
         }
         const dock = document.querySelector<HTMLElement>(".acpmux-composer-dock, .acpmux-dock");
@@ -200,6 +212,7 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
       w.__stop();
       return w.__log;
     });
+    const dom = await page.evaluate(() => (window as unknown as { __dom?: string[] }).__dom ?? []);
     const names = new Set(log.flatMap((frame) => Object.keys(frame)));
     const tracks = new Map<string, (number | undefined)[]>();
     for (const name of names)
@@ -211,6 +224,7 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
     const verdict = judgeOneMotion(judged as Map<string, number[]>);
     // Each split's account: its track and the field's and list's numbers around the frame it split at.
     const round = (value: number | undefined) => (value === undefined ? null : Math.round(value * 100) / 100);
+    if (verdict.splits.length) console.log(`MOVES_AS_ONE_DOM ${JSON.stringify({ label, dom: dom.slice(0, 12) })}`);
     for (const split of verdict.splits.slice(0, 3)) {
       const from = Math.max(0, split.frame - 12);
       const around: Record<string, (number | null)[]> = {};
