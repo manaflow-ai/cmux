@@ -400,8 +400,10 @@ def test_tree_request_keys_each_revision_in_its_blobless_sparse_checkout() -> No
         (source / "scripts" / "ci").mkdir(parents=True)
         (source / "scripts" / "cmux-next").mkdir(parents=True)
         (source / "cmux-tui").mkdir()
-        (source / "scripts" / "ci" / "cmux_tui_tree_key.py").write_text(
-            (ROOT / "scripts" / "ci" / "cmux_tui_tree_key.py").read_text())
+        # The ci-stable overlay's tree key uses the shared process helper.
+        for script in ("cmux_tui_tree_key.py", "ci_process_tree.py"):
+            fixture_path = Path("scripts", "ci", script)
+            (source / fixture_path).write_bytes((ROOT / fixture_path).read_bytes())
         (source / "scripts" / "cmux-next" / "build-layout-reducer-ffi.sh").write_text("#!/bin/sh\n")
         (source / "cmux-tui" / "Cargo.toml").write_text("[workspace]\n")
         inputs = source / "scripts" / "cmux-next" / "cmux-tui-tree-inputs.txt"
@@ -1280,7 +1282,8 @@ def test_package_workflow_uses_no_shared_build_cache() -> None:
     assert "AWS_ACCESS_KEY_ID" not in restore.get("env", {})
     assert "AWS_SECRET_ACCESS_KEY" not in restore.get("env", {})
     assert save.get("if") == (
-        "${{ success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' }}"
+        "${{ steps.stored.outputs.hit != 'true' && "
+        "(success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push') }}"
     )
     assert save["env"]["AWS_ACCESS_KEY_ID"] == "${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}"
     assert save["env"]["AWS_SECRET_ACCESS_KEY"] == "${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}"
@@ -1458,6 +1461,25 @@ def test_package_attestation_stays_bound_to_caller_digest_and_ref() -> None:
     ) in attest
 
 
+def test_stable_npm_attestation_uses_a_repo_scoped_app_token() -> None:
+    release = yaml.load(workflow("cmux-tui-release.yml"), Loader=yaml.BaseLoader)
+    assert release["jobs"]["build-package"]["secrets"]["CMUX_BOT_APP_KEY"] == (
+        "${{ secrets.CMUX_BOT_APP_KEY }}"
+    )
+    package = _package_workflow_document()
+    steps = package["jobs"]["attest-npm-packages"]["steps"]
+    by_name = {step["name"]: step for step in steps}
+    mint = by_name["Mint the cmux-bot token for package attestations"]
+    assert "startsWith(github.ref, 'refs/tags/cmux-tui-v')" in mint["if"]
+    assert mint["continue-on-error"] == "true"
+    assert mint["with"]["repositories"] == "${{ github.event.repository.name }}"
+    assert mint["with"]["permission-attestations"] == "write"
+    expected = "${{ steps.package-attestation-token.outputs.token || github.token }}"
+    assert by_name["Attest native npm package binaries"]["with"]["github-token"] == expected
+    assert by_name["Retry native npm package binary attestation"]["with"]["github-token"] == expected
+    assert by_name["Verify native npm package attestations"]["env"]["GH_TOKEN"] == expected
+
+
 def test_package_attestation_rejects_divergent_checkout_ref() -> None:
     workflow_text = workflow("cmux-tui-build-package.yml")
     attest_job = workflow_job(workflow_text, "attest-npm-packages")
@@ -1507,31 +1529,8 @@ def test_npm_builder_accepts_relay_release_candidate_versions() -> None:
     assert not version_re.fullmatch("0.12.1-rc.0.extra")
 
 
-def _evaluate_concurrency_group(template: str, context: dict[str, object]) -> str:
-    """Renders a group string with `${{ ... }}` expressions (cmux-tui-artifacts.yml).
-
-    Supports what that expression uses: dotted github.* lookups, string
-    literals, ==, &&, || and format(). GitHub's && and || return operands like
-    Python's and/or, and a missing property is null (falsy).
-    """
-    def lookup(match: re.Match[str]) -> str:
-        value: object = context
-        for part in match.group(0).split("."):
-            value = value.get(part) if isinstance(value, dict) else None
-        return repr(value)
-
-    def evaluate(match: re.Match[str]) -> str:
-        python = re.sub(r"\bgithub(?:\.[A-Za-z_]+)+", lookup, match.group(1))
-        python = python.replace("&&", " and ").replace("||", " or ")
-        python = re.sub(r"format\('([^']*)',", r"_format('\1',", python)
-        return str(eval(python, {"_format": lambda text, *args: text.format(*args)}))  # noqa: S307 - test-only, fixed input
-
-    return gh_expressions.EXPRESSION.sub(evaluate, template)
-
-
 def _evaluate_branch_expression(template: str, context: dict[str, object]) -> str:
-    """As _evaluate_concurrency_group, plus !=, !, startsWith(), contains(), toJSON() and
-    `.*.` object filters (the build job's branch rule and its daemon-capabilities carve-out)."""
+    """Render the fixed workflow expressions used by the concurrency and branch rules."""
     def lookup(match: re.Match[str]) -> str:
         values: list[object] = [context]
         for part in match.group(0).split("."):
@@ -1548,7 +1547,7 @@ def _evaluate_branch_expression(template: str, context: dict[str, object]) -> st
     def evaluate(match: re.Match[str]) -> str:
         python = match.group(1).replace("needs.tree-preflight.outputs.key", "github.key")
         python = python.replace("needs.tree-owner-wait.outputs.takeover", "github.takeover")
-        python = re.sub(r"\bgithub(?:\.(?:[A-Za-z_]+|\*))+", lookup, python)
+        python = re.sub(r"\b(?:github|inputs)(?:\.(?:[A-Za-z_]+|\*))+", lookup, python)
         python = python.replace("&&", " and ").replace("||", " or ")
         python = re.sub(r"!(?!=)", " not ", python)
         python = python.replace("startsWith(", "_starts(").replace("contains(", "_contains(")
@@ -1591,7 +1590,8 @@ def test_branch_push_build_cancels_only_its_own_branch_older_build() -> None:
             == render(concurrency["group"], "workflow_dispatch", "refs/heads/fix/a"))
     assert render(concurrency["group"], "push", "refs/heads/fix/a") != render(concurrency["group"], "push", "refs/heads/fix/b")
     kept = ["refs/heads/main", "refs/heads/feat-cmux-next", "refs/heads/nightly-next", "refs/heads/release-next",
-            "refs/heads/feat-cmux-next-ios", "refs/heads/next-batch/1", "refs/heads/rc/1.2", "refs/heads/cmux-tui-pin-aa"]
+            "refs/heads/feat-cmux-next-ios", "refs/heads/next-batch/1", "refs/heads/rc/1.2", "refs/heads/rc-dry/1.2",
+            "refs/heads/cmux-tui-pin-aa"]
     # Coalescing serializes feat-cmux-next builds before the two platform jobs.
     # Each platform keeps its own per-run group through pushes and dispatches.
     for name, prefix in (("build", "cmux-tui-build-"), ("build-linux", "cmux-tui-build-linux-")):
@@ -1660,7 +1660,7 @@ def test_cmux_tui_artifacts_never_drops_a_feat_cmux_next_push() -> None:
 
     def render(template: str, event_name: str, ref: str, sha: str, pr: int | None = None) -> str:
         event = {"pull_request": {"number": pr}} if pr else {}
-        return _evaluate_concurrency_group(
+        return _evaluate_branch_expression(
             template, {"github": {"event_name": event_name, "ref": ref, "sha": sha, "event": event}}
         )
 
@@ -1899,8 +1899,9 @@ def test_adopted_manifest_check_requires_what_publish_requires():
 
     def artifact_args(text: str, step: str) -> list[str]:
         body = text.split(f"- name: {step}", 1)[1].split("\n      - ", 1)[0]
-        call = body.split("--manifest-file assets/cmux-tui/manifest.json", 1)[1].split("--artifact-directory", 1)[0]
-        return re.findall(r"--(?:require|forbid)-artifact [\w.-]+", call)
+        call = body.split("python3 cmux-tui/scripts/verify_published_manifest.py", 1)[1]
+        call = call.split("--artifact-directory assets/cmux-tui\n", 1)[0]
+        return [line.strip() for line in call.splitlines() if re.search(r"--(?:require|forbid)-artifact ", line)]
 
     published = artifact_args(workflow_job(artifacts, "publish"), "Verify Unix manifests before upload")
     adopted = artifact_args(workflow_job(artifacts, "adopt-commit-manifest"), "Verify the prepared manifest")
@@ -1963,15 +1964,16 @@ def test_deferring_run_gets_its_commit_manifest_without_a_build():
     assert "needs.tree-preflight.outputs.run_macos != 'true'" in adopt_job
     assert "needs.tree-owner-wait.outputs.takeover != 'true'" in adopt_job
     assert "scripts/ci/adopt_cmux_tui_commit.py" in adopt_job
-    # Attested by this run (installers check the commit), the publisher's attestation checked first.
-    assert "attestations: write" in adopt_job and "actions/attest-build-provenance@" in adopt_job
+    # Installers check this run's offline signature. Adoption checks the publisher's attestation first.
+    assert 'node scripts/ci/attest-offline/sign.mjs "$RUNNER_TEMP/cmux-tui-adopted.sigstore.json"' in adopt_job
     assert '--source-digest "$source"' in adopt_job
     assert "--expected-commit \"$GITHUB_SHA\"" in adopt_job
     # Binaries first, manifest last, all write-once; no new secret beyond the R2 ones publish uses.
     upload = adopt_job.split("name: Upload the commit prefix to R2", 1)[1]
     assert upload.index("cmux-tui/$GITHUB_SHA/$1") < upload.index("cmux-tui/$GITHUB_SHA/manifest.json")
     assert "--write-once" in upload
-    assert set(re.findall(r"secrets\.([A-Z0-9_]+)", adopt_job)) == {"CF_R2_ACCESS_KEY_ID", "CF_R2_SECRET_ACCESS_KEY", "CF_R2_ACCOUNT_ID"}
+    upload_step = upload.split("\n      - ", 1)[0]
+    assert set(re.findall(r"secrets\.([A-Z0-9_]+)", upload_step)) == {"CF_R2_ACCESS_KEY_ID", "CF_R2_SECRET_ACCESS_KEY", "CF_R2_ACCOUNT_ID"}
     # pending only for a run that left its deferred marker; else missing (red).
     assert 'elif [[ "$rc" == 1 && "$DEFERRED" == true ]]' in adopt_job
     owner_wait = workflow_job(artifacts, "tree-owner-wait")
