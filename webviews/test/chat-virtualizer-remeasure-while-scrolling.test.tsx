@@ -57,26 +57,26 @@ const DRAWN = [420, 48];
 
 type Probe = { handle: ChatVirtualizerHandle; scroller: HTMLDivElement | null; rows: HTMLElement[] };
 
-function Harness({ probe }: { probe: Ref<Probe> }) {
+function Harness({ probe, drawn = DRAWN, height = 400 }: { probe: Ref<Probe>; drawn?: number[]; height?: number }) {
   const scroller = useRef<HTMLDivElement>(null);
   const rows = useRef<HTMLElement[]>([]);
   const handle = useChatVirtualizer({
-    count: DRAWN.length,
+    count: drawn.length,
     getScrollElement: () => scroller.current,
     estimateSize: () => ESTIMATE,
     getItemKey: (index) => `row-${index}`,
-    measureElement: (element) => DRAWN[Number(element.getAttribute("data-index"))] ?? ESTIMATE,
+    measureElement: (element) => drawn[Number(element.getAttribute("data-index"))] ?? ESTIMATE,
     followOnAppend: false,
     scrollEndThreshold: -1,
     overscan: 2,
     paddingStart: 0,
     paddingEnd: 0,
-    initialRect: { width: 600, height: 400 },
+    initialRect: { width: 600, height },
   });
   useImperativeHandle(probe, () => ({ handle, scroller: scroller.current, rows: rows.current }));
   return (
-    <div ref={scroller} style={{ height: 400, overflow: "auto" }}>
-      {DRAWN.map((_, index) => (
+    <div ref={scroller} style={{ height, overflow: "auto" }}>
+      {drawn.map((_, index) => (
         <article
           key={index}
           data-index={index}
@@ -123,4 +123,31 @@ test("a re-measure after the size cache is cleared takes the drawn height while 
   expect(placed[0]!.size).toBe(420);
   // The row after it starts under the whole image prompt, not inside it.
   expect(placed[1]!.start).toBe(placed[0]!.end);
+});
+
+test("a growing tool row records its size without fighting an active scroll", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const drawn = [48, 48, 48, 48, 48, 48];
+  const probe: { current: Probe | null } = { current: null };
+  act(() => root?.unmount());
+  root = createRoot(document.getElementById("root")!);
+  act(() => root!.render(<Harness probe={probe} drawn={drawn} height={120} />));
+  const { handle, scroller, rows } = probe.current!;
+  const api = handle.api;
+
+  act(() => {
+    for (const row of rows) api.measureElement(row);
+  });
+  act(() => {
+    scroller!.scrollTop = 120;
+    scroller!.dispatchEvent(new window.Event("scroll"));
+  });
+  const before = scroller!.scrollTop;
+  drawn[0] = 420;
+
+  act(() => api.remeasureElement(rows[0]!));
+
+  expect(scroller!.scrollTop).toBe(before);
+  expect(api.getMeasurements()[0]!.size).toBe(420);
+  expect(api.getMeasurements()[1]!.start).toBe(420);
 });
