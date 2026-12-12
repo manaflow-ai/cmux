@@ -28,9 +28,6 @@
         ]
       }
     },
-    "cmux.composer.model.picker/1": {
-      "options": { "modelMenu": "search", "reasoningMenu": "separate" }
-    },
     "cmux.composer.command/1": {
       "options": {
         "commands": [

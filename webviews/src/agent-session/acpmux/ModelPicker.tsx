@@ -720,8 +720,13 @@ export function ModelPicker(given: ModelPickerProps) {
     onSetUpPick,
     onAddAgent: addAgent,
   } = props;
-  const quick = reasoningMenu ? undefined : props.quick;
-  const layoutEffort = reasoningMenu ? props.quick?.effort : undefined;
+  // Model Picker Style "menu" (chatDisplay.ts MODEL_PICKER_STYLE_KEY) is the person's or the profile's own pick:
+  // an app's search layout (`cmux.composer.model.picker/1`) does not turn the compact menu back into the full
+  // picker, so the chip, the shortcut and `agentPane.switchModel` open the menu. More models keeps that layout.
+  const pickerStyle = useModelPickerStyle();
+  const searchLayout = reasoningMenu !== undefined && pickerStyle !== "menu";
+  const quick = searchLayout ? undefined : props.quick;
+  const layoutEffort = searchLayout ? props.quick?.effort : undefined;
   acpmuxPerf.render("composer:model");
   const signInCtx = useSignIn();
   const cloudSetup = useContext(CloudServedContext);
@@ -1516,7 +1521,6 @@ export function ModelPicker(given: ModelPickerProps) {
   ]);
   // The compact menu's rail (Leo 2026-10-18): Starred if any model is starred, then each startable
   // harness with numbered top models and the rest under More models.
-  const pickerStyle = useModelPickerStyle();
   const quickFamilies = useMemo(() => {
     // A started chat's compact menu lists its own harness's models with no rail; More models opens the
     // full picker, also railless. A folder profile is a machine choice, so it keeps the plain list.
