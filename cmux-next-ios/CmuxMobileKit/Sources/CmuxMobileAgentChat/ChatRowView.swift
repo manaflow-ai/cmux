@@ -49,10 +49,13 @@ final class ChatRowContext {
         self.turns = turns ?? { [unowned store] in store.turns }
     }
 
-    /// The agent message's whole text now (a block's Copy and Share take the message).
+    /// The words of agent message `messageID` (Copy, Share): its reply only, never the reasoning a
+    /// model wrote into its text (InlineThoughts). A piece of a split message (`<id>:said-<n>`) is
+    /// read from its message.
     func messageText(_ messageID: String) -> String {
+        let base = messageID.range(of: ":said-").map { String(messageID[..<$0.lowerBound]) } ?? messageID
         for turn in turns().reversed() {
-            for case .message(let id, let markdown) in turn.items where id == messageID { return markdown }
+            for case .message(let id, let markdown) in turn.items where id == base { return InlineThoughts.reply(markdown) }
         }
         return ""
     }

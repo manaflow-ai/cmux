@@ -201,7 +201,8 @@ enum MacTurnFold {
                   }) else { continue }
             let stretch = Array(turn.items[from..<at])
             let said = stretch.contains { item in
-                if case .message(_, let text) = item { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } else { false }
+                // Reasoning written into a reply (`<think>`) said nothing to the person (InlineThoughts).
+                if case .message(_, let text) = item { !InlineThoughts.reply(text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } else { false }
             }
             if said {
                 var part = turn

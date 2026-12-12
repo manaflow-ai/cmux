@@ -100,8 +100,21 @@ enum TurnRowBuilder {
             case .message(let id, let markdown):
                 // A reply with no text draws nothing, so it splits nothing (turns.ts `drawsNothing`).
                 if markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
-                flush()
-                add(.message(id: id, markdown: markdown), index)
+                // Reasoning the model wrote into its reply's text (`<think>`, `<thought>`) is a
+                // thought, never the answer (InlineThoughts, the Mac's `inlineThoughts.ts`): like a
+                // thought, it draws nothing and splits no run (cmux#74479).
+                guard let parts = InlineThoughts.parts(markdown) else {
+                    flush()
+                    add(.message(id: id, markdown: markdown), index)
+                    continue
+                }
+                // The last words to the person keep the message's id (its answer, actions and Find
+                // keys stay the row's); the pieces before it take ids under it.
+                let lastSaid = parts.lastIndex { !$0.thought }
+                for (at, part) in parts.enumerated() where !part.thought {
+                    flush()
+                    add(.message(id: at == lastSaid ? id : "\(id):said-\(at)", markdown: part.text), index)
+                }
             case .permission(let record):
                 // An approved ask is the call's own business: the call draws, the ask does not.
                 if case .chose(let option)? = record.resolution, option.isAllow { continue }

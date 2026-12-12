@@ -129,8 +129,12 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
 
     /// The turn's last agent message: what a list's preview shows (the chat's newest
     /// words, not the turn's first message, full verify D13).
+    /// Its reply only: reasoning a model wrote into its text is no answer (InlineThoughts).
     public var lastAnswerMarkdown: String? {
-        for case .message(_, let text) in items.reversed() where !text.isEmpty { return text }
+        for case .message(_, let text) in items.reversed() {
+            let reply = InlineThoughts.reply(text)
+            if !reply.isEmpty { return reply }
+        }
         return nil
     }
 
@@ -142,11 +146,12 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
         return nil
     }
 
-    /// The final answer text (copy, share).
+    /// The final answer text (copy, share), without reasoning a model wrote into it.
     public var answerMarkdown: String {
         items.compactMap {
-            if case .message(_, let text) = $0 { return text }
-            return nil
+            guard case .message(_, let text) = $0 else { return nil }
+            let reply = InlineThoughts.reply(text)
+            return reply.isEmpty ? nil : reply
         }.joined(separator: "\n\n")
     }
 }

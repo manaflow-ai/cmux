@@ -483,7 +483,9 @@ final class ChatTranscriptBuilder {
         }
         let compacting = running ? turn.liveCompaction.map(AgentNotice.runningText) : nil
         if running, turnRows.needsWorkingIndicator || compacting != nil, !context.askOpen {
-            add("w-\(turnID)", .working(label: context.startLabel ?? compacting ?? turn.retry?.label ?? "Working", since: turn.startedAt))
+            // "Thinking" between steps, as the Mac's live line reads (acpmux `Thinking.tsx`): the
+            // thought itself draws no row (cmux#74479).
+            add("w-\(turnID)", .working(label: context.startLabel ?? compacting ?? turn.retry?.label ?? "Thinking", since: turn.startedAt))
         }
         if !running {
             switch diffs.changeSet(for: turn) {
