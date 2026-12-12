@@ -623,4 +623,52 @@ describe("themed, already-known prerendered New Tab boot (no unthemed blank comp
     sendBtn!.click();
     expect(handle!.pendingSubmit).toEqual({ cmd: false, alt: false });
   });
+
+  test("initNewTabBoot renders Cloud machine label and cloud:<harness> effort when ctx.startAs.place is cloud", () => {
+    const { win, doc } = makeBootDom({
+      bridge: "cmuxPage",
+      context: {
+        template: "minimal",
+        host: "dev-mac",
+        start: { noProject: true },
+        startAs: { harness: "claude", model: "claude-opus-4-6", place: "cloud" },
+      },
+    });
+    win.localStorage.setItem(
+      "cmux.acpmux.harnessCatalog.v1",
+      JSON.stringify({
+        catalog: [
+          {
+            id: "claude",
+            name: "Claude Code",
+            family: "claude",
+            models: [{ id: "claude-opus-4-6", name: "Claude Opus 4.6", shortName: "Opus 4.6" }],
+          },
+        ],
+        at: Date.now(),
+      }),
+    );
+    win.localStorage.setItem(
+      "cmux.acpmux.lastChips",
+      JSON.stringify({ claude: { effort: "Medium" }, "cloud:claude": { effort: "Max" } }),
+    );
+    win.localStorage.setItem(
+      "cmux.acpmux.startModes.v1",
+      JSON.stringify({ "claude\u0000": { modeId: "default", name: "Ask permissions" } }),
+    );
+
+    const handle = initNewTabBoot(doc, win);
+    expect(handle).toBeDefined();
+
+    const strip = doc.querySelector("#nt-boot .nt-above .acpmux-composer-strip");
+    expect(strip?.textContent).toContain("No folder");
+    expect(strip?.textContent).toContain("Cloud");
+    expect(strip?.textContent).not.toContain("dev-mac");
+
+    const foot = doc.querySelector("#nt-boot .nt-foot");
+    expect(foot?.textContent).toContain("Opus 4.6");
+    expect(foot?.textContent).toContain("Max");
+    expect(foot?.textContent).not.toContain("Medium");
+    expect(foot?.textContent).not.toContain("Ask permissions");
+  });
 });

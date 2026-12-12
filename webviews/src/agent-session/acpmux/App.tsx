@@ -10760,9 +10760,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const failedSwitch = switchView.intent?.phase === "failed" ? switchView.intent : undefined;
   /// Every New Tab start leaves its page this way (the screen's `leave`, Classic's `chatFromNewTab`):
   /// the page is kept until the start opens a chat or fails.
+  const focusChatAfterNewTabLeave = useRef(false);
+  useLayoutEffect(() => {
+    if (!showsChatView || !focusChatAfterNewTabLeave.current) return;
+    focusChatAfterNewTabLeave.current = false;
+    composerHandle.current?.focus();
+  }, [showsChatView]);
   const leaveNewTabForStart = (sent?: { text: string; attachments: ComposerAttachment[] }) => {
     if (newTab) startLeftNewTab.current = newTab;
     startLeftDraft.current = sent;
+    focusChatAfterNewTabLeave.current = true;
     if (sent && (sent.text.length > 0 || sent.attachments.length > 0)) setStartingPrompt(true);
     setNewTabStartFailure(undefined);
     setNewTab(undefined);
@@ -10776,6 +10783,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     startLeftNewTab.current = undefined;
     returnedDraft.current = startLeftDraft.current;
     startLeftDraft.current = undefined;
+    focusChatAfterNewTabLeave.current = false;
     setStartingPrompt(false);
     setNewTabStartFailure(failure);
     composerStoodIn.current = true;

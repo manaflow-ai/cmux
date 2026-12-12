@@ -2281,6 +2281,7 @@ export function NewTabScreen(props: Props) {
       placeholder: defaultPlaceholder,
       noFolder: t(emptyFolderLabel),
       localMachine: t("composer.thisMac"),
+      cloudMachine: t("composer.cloud"),
       ...(Object.keys(modelLabels).length > 0 ? { modelLabels } : {}),
       ...(Object.keys(harnessLabels).length > 0 ? { harnessLabels } : {}),
     });

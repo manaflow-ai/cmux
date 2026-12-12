@@ -9,6 +9,7 @@ export type NewTabBootChromeCache = {
   placeholder?: string;
   noFolder?: string;
   localMachine?: string;
+  cloudMachine?: string;
   modelLabels?: Record<string, string>;
   harnessLabels?: Record<string, string>;
 };
@@ -41,9 +42,11 @@ export function writeBootChromeCache(
       ...(prev.placeholder ? { placeholder: prev.placeholder } : {}),
       ...(prev.noFolder ? { noFolder: prev.noFolder } : {}),
       ...(prev.localMachine ? { localMachine: prev.localMachine } : {}),
+      ...(prev.cloudMachine ? { cloudMachine: prev.cloudMachine } : {}),
       ...(next.placeholder ? { placeholder: next.placeholder } : {}),
       ...(next.noFolder ? { noFolder: next.noFolder } : {}),
       ...(next.localMachine ? { localMachine: next.localMachine } : {}),
+      ...(next.cloudMachine ? { cloudMachine: next.cloudMachine } : {}),
       ...(prev.modelLabels || next.modelLabels ? { modelLabels: { ...prev.modelLabels, ...next.modelLabels } } : {}),
       ...(prev.harnessLabels || next.harnessLabels
         ? { harnessLabels: { ...prev.harnessLabels, ...next.harnessLabels } }
