@@ -523,7 +523,7 @@ pub fn sysctl_string(name: &CStr) -> Option<String> {
 pub fn paused_by_kernel(pid: i32) -> bool {
     // SAFETY: a zeroed plain C struct and its exact size.
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
     // SAFETY: the buffer is `info`, `size` bytes, alive for the call.
     let n = unsafe {
         libc::proc_pidinfo(
