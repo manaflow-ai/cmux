@@ -37,8 +37,13 @@ FOR_LOOP = re.compile(r"for[ \t]+(\w+)[ \t]+in[ \t]+([^;\n]+);")
 
 
 def case_arm(text: str, arm: str) -> str | None:
-    match = re.search(rf"^[ \t]*{re.escape(arm)}\)[ \t]*$(.*?)^[ \t]*;;", text, re.M | re.S)
-    return match.group(1) if match else None
+    """The body of `ARM)` up to its `;;` or the next arm, whichever comes first."""
+    head = re.search(rf"^[ \t]*{re.escape(arm)}\)[ \t]*$", text, re.M)
+    if not head:
+        return None
+    body = text[head.end():]
+    end = re.search(r"^[ \t]*;;|^[ \t]*[A-Za-z][\w|-]*\)[ \t]*$", body, re.M)
+    return body[: end.start()] if end else body
 
 
 def step_text(run: str) -> str:
@@ -122,6 +127,10 @@ class HelpersJoinedBeforeStrayFenceTests(unittest.TestCase):
         self.assertEqual(helper_calls('background_build.py stop --state "$S"\nfi'), [("stop", None)])
         self.assertEqual(helper_calls('for name in a b; do\n  background_build.py join --state "$S" "$name"\ndone'),
                          [("join", {"a", "b"})])
+        # One arm of a step script, not the arm after it (the size budget's join arm follows deltas-join).
+        script = "case $1 in\n  a)\n    echo a\n    ;;\n  b)\n    echo b\n    ;;\nesac\n"
+        self.assertEqual(case_arm(script, "a").strip(), "echo a")
+        self.assertEqual(case_arm(script.replace("    ;;\n  b)", "  b)"), "a").strip(), "echo a")
 
 
 if __name__ == "__main__":
