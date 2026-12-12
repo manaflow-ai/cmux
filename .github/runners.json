@@ -275,6 +275,14 @@
       "picker_followup": "Kept in the maintainers' notes."
     },
     "app-ffi-release.yml#build": "apple-app-build",
+    "cmux-next-intel-build.yml#build": {
+      "class": "apple-app-build",
+      "picker_followup": "On-demand workflow_dispatch only, on a hosted macOS 26 VM so it takes no owned fleet Mac."
+    },
+    "cmux-next-intel-build.yml#launch-on-intel": {
+      "class": "macos-runtime-tests",
+      "picker_followup": "On-demand only; the Intel pool is the only x86_64 macOS route, no picker has another."
+    },
     "fast-checks.yml#checks-mac": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
