@@ -426,6 +426,11 @@ class BaseRedConsumer(unittest.TestCase):
                                 (tests, 10, "##[group]Run swift test"), *((tests, 19, line) for line in HEAD.splitlines()),
                                 (tests, 19.5, "##[error]Process completed with exit code 1.")],
                                [(tests, "success", 3, 9), (tests, "failure", 10, 20)]),
+            # The test step starts in the second the build step ends: each step has its one header, in order, so the
+            # failing step's header there is its own (step_owners' exit_line_across_the_boundary case in
+            # tests/test_base_red_excuse.py) and its lines name only the quarantined test.
+            "boundary second": (self.lines(HEAD.splitlines()), [(BUILD, "success", 3, 10),
+                                                                (base.TEST_STEP, "failure", 10, 20)]),
         }
         for change, (lines, steps) in excused.items():
             github = self.fake(columns=False)
@@ -452,9 +457,6 @@ class BaseRedConsumer(unittest.TestCase):
                                              (tests, 19.5, "##[error]Process completed with exit code 1.")],
                                             [(tests, "success", 3, 9), (tests, "failure", 10, 20)]),
             "missing time": (self.lines(HEAD.splitlines()), None),
-            # The test step starts in the second the build step ends: its header could be either step's.
-            "boundary second": (self.lines(HEAD.splitlines()), [(BUILD, "success", 3, 10),
-                                                                (base.TEST_STEP, "failure", 10, 20)]),
         }
         for change, (lines, steps) in refused.items():
             github = self.fake(columns=False)

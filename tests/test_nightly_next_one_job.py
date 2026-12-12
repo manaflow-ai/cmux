@@ -115,6 +115,18 @@ class NightlyNextOneJobTests(unittest.TestCase):
         # The pipelined build-then-sign hand-off is gone (plans/nightly-one-job.md): nothing else reads oneJob.
         self.assertNotIn("const pipeline", script)
 
+    def test_arm64_path_does_not_inherit_the_multiarch_release_plan(self) -> None:
+        for name in (JOB, "nightly-next-prebuild", "nightly-next-build", "nightly-next-hedge"):
+            with self.subTest(job=name):
+                job = self.jobs[name]
+                env = job["env"]
+                self.assertEqual(env["NIGHTLY_VARIANT"], "arm64")
+                self.assertEqual(env["NIGHTLY_COMPILE_ARCHS"], "arm64")
+                self.assertEqual(env["NIGHTLY_FEEDS"], "appcast-arm64.xml")
+                self.assertNotEqual(env["NIGHTLY_LEGACY_VARIANT"], "arm64")
+                step = next(s for s in job["steps"] if s.get("name") == "Point the signing steps at the build products")
+                self.assertEqual(json.loads(step["env"]["VARIANTS"]), ["arm64"])
+
     def test_it_runs_on_the_one_job_label(self) -> None:
         runs_on = one_line(self.job.get("runs-on"))
         # A current-attempt pin must retain the trusted signer label. A stale or missing pin leaves the
@@ -275,29 +287,22 @@ echo provenance > "$2.ref"
         names = [str(step.get("name") or "") for step in steps]
         package = names.index("Package unsigned app for signer shadow")
         digest = names.index("Record unsigned app digest for signer shadow")
-        upload = names.index("Upload unsigned app for signer shadow")
-        retry = names.index("Retry unsigned app upload for signer shadow")
+        self.assertNotIn("Upload unsigned app for signer shadow", names)  # nothing read it; it held signing 4-5 min
         first_secret = next(
             i for i, step in enumerate(steps)
             if self.SIGNING_SECRET.search(json.dumps(step))
         )
         self.assertLess(package, digest)
-        self.assertLess(digest, upload)
-        self.assertLess(upload, retry)
-        self.assertLess(retry, first_secret)
-        for index in (package, digest, upload, retry):
+        self.assertLess(digest, first_secret)
+        for index in (package, digest):
             condition = one_line(steps[index].get("if"))
             self.assertIn("vars.NIGHTLY_SIGNER_SHADOW == 'on'", condition)
             self.assertIn("!env.LEFT_SLOT", condition)
-        self.assertEqual(steps[upload].get("continue-on-error"), True)
-        self.assertEqual((steps[upload].get("with") or {}).get("retention-days"), 1)
-        self.assertEqual((steps[retry].get("with") or {}).get("overwrite"), True)
         shadow_start = names.index("Sign a copy on the fleet's sign workers (shadow)")
         shadow_join = names.index("Finish signer shadow upload before secrets")
         stray_first = names.index("Refuse stray processes before secrets")
         self.assertLess(digest, shadow_start)
-        self.assertLess(shadow_start, upload)
-        self.assertLess(retry, shadow_join)
+        self.assertLess(shadow_start, shadow_join)
         self.assertLess(shadow_join, stray_first)
         self.assertLess(stray_first, first_secret)
         self.assertEqual((steps[shadow_start].get("with") or {}).get("mode"), "start")
@@ -820,8 +825,8 @@ echo provenance > "$2.ref"
         # The source archive's own condition, after it passed (it blocks), never its soft outcome.
         archive = steps[names.index("Build the cmux-next source archive")]
         self.assertNotIn("continue-on-error", archive)
-        # The marker is narrower than the archive (it only applies to nightly-next, not RC), but it must
-        # still wait for the successful archive step and the same warm-cache prerequisites.
+        # The marker waits for the successful archive step and follows its track/fast_build prerequisites
+        # (#77506 widened the mark to include rc alongside nightly-next).
         self.assertEqual(
             one_line(steps[mark].get("if")),
             "success() && inputs.nightly_next_unsigned_run == '' && "

@@ -52,15 +52,14 @@ jobs:
     secrets:
       CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
-  # The job id ends in -fleet: the gateway runner hook takes a home-repo job on mac-gateway only as a thin cmux-ci
-  # client, named so (chat-move-nightly-readback.yml).
   parity-fleet:
     if: github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != ''
     permissions:
       contents: read
-      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
-    container: ubuntu:24.04
+      id-token: write  # The fleet client uses this run's OIDC token to submit and wait over the public route.
+    # Keep the client on the standard Linux runner so it can wait through the full measurement.
+    # The packed runner's step deadline interrupts the readback while the measurement is still queued.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: wait through the fleet measurement
     # The exclusive queue can wait hours (chat-move-nightly-readback.yml): up to 3 h for a quiet Mac, then the
     # step's own 90 minutes.
     timeout-minutes: 280
