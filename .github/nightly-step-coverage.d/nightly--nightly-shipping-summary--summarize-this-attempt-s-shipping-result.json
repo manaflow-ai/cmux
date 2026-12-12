@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-shipping-summary",
+  "step": "Summarize this attempt's shipping result",
+  "nightly_only": "summarizes publication outputs from the release-only publish-nightly job and its prerequisite jobs; pull requests do not publish nightly artifacts"
+}
