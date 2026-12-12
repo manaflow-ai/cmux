@@ -400,8 +400,10 @@ def test_tree_request_keys_each_revision_in_its_blobless_sparse_checkout() -> No
         (source / "scripts" / "ci").mkdir(parents=True)
         (source / "scripts" / "cmux-next").mkdir(parents=True)
         (source / "cmux-tui").mkdir()
-        (source / "scripts" / "ci" / "cmux_tui_tree_key.py").write_text(
-            (ROOT / "scripts" / "ci" / "cmux_tui_tree_key.py").read_text())
+        # The ci-stable overlay's tree key uses the shared process helper.
+        for script in ("cmux_tui_tree_key.py", "ci_process_tree.py"):
+            fixture_path = Path("scripts", "ci", script)
+            (source / fixture_path).write_bytes((ROOT / fixture_path).read_bytes())
         (source / "scripts" / "cmux-next" / "build-layout-reducer-ffi.sh").write_text("#!/bin/sh\n")
         (source / "cmux-tui" / "Cargo.toml").write_text("[workspace]\n")
         inputs = source / "scripts" / "cmux-next" / "cmux-tui-tree-inputs.txt"
