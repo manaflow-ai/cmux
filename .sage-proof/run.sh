@@ -27,6 +27,12 @@ edits = [
      '                        and not (runner.endswith(_HASH_COMMENT_SUFFIXES)\n                                 and _shell_runner_names(root, runner, referrer) is False)'),
     ('and _nothing_imports_test(root, runner))))', 'and _nothing_imports_test(root, runner, test_references))))'),
     ('if not runners and _nothing_imports_test(root, referrer):', 'if not runners and _nothing_imports_test(root, referrer, test_references):'),
+    ('def _shell_runner_names(root: Path, runner: str, test: str) -> Optional[bool]:',
+     'def _cites_only_in_comments(root: Path, runner: str, test: str) -> bool:\n    if runner.endswith(_HASH_COMMENT_SUFFIXES):\n        return _shell_runner_names(root, runner, test) is False\n    if not runner.endswith(_SLASH_COMMENT_SUFFIXES):\n        return False\n    try:\n        text = (root / runner).read_text(encoding="utf-8", errors="replace")\n    except OSError:\n        return False\n    return not _names(_without_slash_comments(text), test)\n\n\ndef _shell_runner_names(root: Path, runner: str, test: str) -> Optional[bool]:'),
+    ('        elif namer.endswith(_HASH_COMMENT_SUFFIXES) and _shell_runner_names(root, namer, test) is False:',
+     '        elif _cites_only_in_comments(root, namer, test):'),
+    ('                        and not (runner.endswith(_HASH_COMMENT_SUFFIXES)\n                                 and _shell_runner_names(root, runner, referrer) is False)',
+     '                        and not _cites_only_in_comments(root, runner, referrer)'),
 ]
 for old, new in edits:
     assert s.count(old) == 1, old
