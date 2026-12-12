@@ -1506,6 +1506,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     };
     // A restart that execs in place ends the accept loop when its stop begins (below).
     let unix_accept = unix.abort_handle();
+    #[cfg(unix)]
+    let mut keeper: Option<listener_keeper::Starting> = None;
     tokio::select! {
         r = unix => { r??; }
         _ = shutdown => {}
@@ -1528,11 +1530,13 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         // holds the listeners for the next daemon (`daemon/listener_keeper.rs`). New connects
         // wait in its queues from now on: this daemon stops accepting, and the socket file stays
         // bound to the listener the next daemon adopts.
-        let kept = listener_keeper::hold_for_next(&home());
-        if kept.contains(&"unix") {
-            unix_accept.abort();
-        }
-        if !kept.is_empty() {
+        // The keeper starts now and says it holds inside the stop's budget, before any listener
+        // closes (below): its start overlaps the stop instead of preceding it.
+        keeper = listener_keeper::start_for_next(&home());
+        if let Some(keeper) = &keeper {
+            if keeper.offers_unix() {
+                unix_accept.abort();
+            }
             crate::vault::egress::stop_accepting();
         }
     }
@@ -1605,6 +1609,12 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     .await;
     // SIGTERM handoff and explicit updates/restarts use 1012. Explicit ordinary RPC
     // shutdown and interactive interrupt use a normal WebSocket close.
+    // Whether the keeper holds is known before the listeners close: the WebSocket listener's
+    // close and the socket file's removal below leave alone what it holds.
+    #[cfg(unix)]
+    if let Some(keeper) = keeper.take() {
+        keeper.held(cleanup_deadline).await;
+    }
     let restarting = hub.restart_requested.load(std::sync::atomic::Ordering::SeqCst);
     if restarting {
         ws_shutdown.restart();

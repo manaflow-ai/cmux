@@ -7,15 +7,16 @@
 //! `daemon/listener_handover.rs` keeps the listen queues open across a `--take-over` start, which
 //! overlaps the two daemons. A restart through systemd or launchd does not: the manager stops the
 //! old daemon, then starts the new one, and nothing holds the ports in between. So a daemon that
-//! stops for a restart without having handed its listeners on ([`hold_for_next`]):
+//! stops for a restart without having handed its listeners on ([`start_for_next`]):
 //!
 //! 1. starts a keeper, `acpmux __hold-listeners`, with copies of the unix listener, the web
 //!    listener and the egress proxy's listener as inherited descriptors. On Linux in a user service it starts under
 //!    `systemd-run --user --scope`, so the unit's stop does not end it with the daemon (as agent
 //!    hosts leave it, `agent_host/scope.rs`); elsewhere it is in its own session;
-//! 2. waits for the keeper to say it holds them (at most [`READY_WITHIN`]), then stops as before,
-//!    except that it stops accepting on the unix socket at once and leaves the socket file: the
-//!    path stays bound to the same listening socket through the whole restart;
+//! 2. stops accepting on the unix socket at once and stops as before, while the keeper starts; it
+//!    reads that the keeper holds them inside its stop budget, before it closes any listener (at
+//!    most [`READY_WITHIN`]; a keeper that has not said so by then is stopped), and leaves the
+//!    socket file: the path stays bound to the same listening socket through the whole restart;
 //! 3. a connect from then on waits in the kernel's queue, which the keeper's copy keeps open;
 //! 4. the next daemon, holding the lock, takes them from the keeper's socket in the home
 //!    ([`take_held`]) before it binds, adopts the unix listener (no unlink, no bind), and accepts
@@ -61,23 +62,95 @@ pub(crate) fn holds(home: &Path) -> bool {
     held_path(home).exists()
 }
 
-/// The stopping daemon's side: start a keeper with copies of its listeners. The kinds held.
-pub(crate) fn hold_for_next(home: &Path) -> Vec<&'static str> {
+/// A keeper started for the next daemon, not yet known to hold ([`start_for_next`]).
+pub(crate) struct Starting {
+    child: cmux_process::Child,
+    stdout: std::process::ChildStdout,
+    kinds: Vec<&'static str>,
+    unix: bool,
+    started: Instant,
+}
+
+/// The stopping daemon's side: start a keeper with copies of its listeners, without waiting for
+/// it. Whether it holds is read later, inside the stop's own budget ([`Starting::held`]): the
+/// keeper starts while the stop runs, instead of before it (2026-12-12, lab run 48918490358: a
+/// restart took 2717 ms against 2 s, every SIGTERM stop on the lab VM took 1.8-2.4 s with this
+/// wait ahead of the stop, outside its 1 s budget).
+pub(crate) fn start_for_next(home: &Path) -> Option<Starting> {
     let held = listener_handover::offered_for_keeper();
     if held.is_empty() || !cmux_unix_socket::fits(&held_path(home)) {
-        return Vec::new();
+        return None;
     }
+    let started = Instant::now();
     match start_keeper(home, &held, &crate::config::socket_path()) {
-        Ok(()) => {
-            listener_handover::mark_kept(held.iter().any(|(kind, _)| *kind == &UNIX));
-            let kinds: Vec<&'static str> = held.iter().map(|(kind, _)| kind_name(kind)).collect();
-            tracing::info!(?kinds, "a listener keeper holds this daemon's ports for the next one");
-            kinds
-        }
+        Ok((child, stdout)) => Some(Starting {
+            child,
+            stdout,
+            kinds: held.iter().map(|(kind, _)| kind_name(kind)).collect(),
+            unix: held.iter().any(|(kind, _)| *kind == &UNIX),
+            started,
+        }),
         Err(e) => {
             tracing::warn!("no listener keeper, the ports close with this daemon: {e}");
-            Vec::new()
+            None
         }
+    }
+}
+
+impl Starting {
+    /// Whether it holds the unix listener (once it says so).
+    pub(crate) fn offers_unix(&self) -> bool {
+        self.unix
+    }
+
+    /// The kinds the keeper holds once it says so, by `deadline` (at most [`READY_WITHIN`] after
+    /// it started); none when it did not, and then it is stopped: a keeper that said so after
+    /// this daemon closed its listeners would hand dead ones to the next daemon.
+    pub(crate) async fn held(self, deadline: tokio::time::Instant) -> Vec<&'static str> {
+        let Starting { mut child, stdout, kinds, unix, started } = self;
+        let left = deadline
+            .saturating_duration_since(tokio::time::Instant::now())
+            .min(READY_WITHIN.saturating_sub(started.elapsed()));
+        let said = tokio::task::spawn_blocking(move || read_ready(stdout, left))
+            .await
+            .unwrap_or_else(|e| Err(io::Error::other(e)));
+        let ms = started.elapsed().as_millis();
+        match said {
+            Ok(()) => {
+                // The keeper (or `systemd-run`, which execs it) is reaped by whoever outlives
+                // this daemon.
+                child.detach("the keeper holds the listeners across this daemon's stop");
+                listener_handover::mark_kept(unix);
+                tracing::info!(
+                    ?kinds,
+                    ms,
+                    "a listener keeper holds this daemon's ports for the next one"
+                );
+                kinds
+            }
+            Err(e) => {
+                drop(child);
+                tracing::warn!(ms, "no listener keeper, the ports close with this daemon: {e}");
+                Vec::new()
+            }
+        }
+    }
+}
+
+/// Waits up to `within` for the keeper's first line; Ok when it says it holds.
+fn read_ready(stdout: std::process::ChildStdout, within: Duration) -> io::Result<()> {
+    let mut pfd = libc::pollfd { fd: stdout.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    let ms = i32::try_from(within.as_millis()).unwrap_or(i32::MAX);
+    // SAFETY: one valid pollfd on a descriptor `stdout` keeps open for the call.
+    let ready = unsafe { libc::poll(&mut pfd, 1, ms) };
+    if ready <= 0 {
+        return Err(io::Error::other("the keeper did not hold in time"));
+    }
+    let mut line = String::new();
+    let _ = io::BufReader::new(stdout).read_line(&mut line);
+    match line.trim() {
+        READY => Ok(()),
+        said => Err(io::Error::other(format!("the keeper said {said:?}"))),
     }
 }
 
@@ -96,7 +169,7 @@ fn start_keeper(
     home: &Path,
     held: &[(&'static [u8; 4], OwnedFd)],
     socket: &Path,
-) -> io::Result<()> {
+) -> io::Result<(cmux_process::Child, std::process::ChildStdout)> {
     let exe = keeper_exe()?;
     let mut args: Vec<OsString> = vec![HOLD_ARG.into(), home.as_os_str().to_owned()];
     for (kind, fd) in held {
@@ -128,22 +201,8 @@ fn start_keeper(
         cmd.inherit_fd(fd.as_fd(), fd.as_raw_fd())?;
     }
     let mut child = cmd.spawn()?;
-    // The keeper (or `systemd-run`, which execs it) is reaped by whoever outlives this daemon.
-    child.detach("the keeper holds the listeners across this daemon's stop");
     let stdout = child.stdout.take().ok_or_else(|| io::Error::other("no keeper stdout"))?;
-    let mut pfd = libc::pollfd { fd: stdout.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-    let ms = i32::try_from(READY_WITHIN.as_millis()).unwrap_or(i32::MAX);
-    // SAFETY: one valid pollfd on a descriptor `stdout` keeps open for the call.
-    let ready = unsafe { libc::poll(&mut pfd, 1, ms) };
-    if ready <= 0 {
-        return Err(io::Error::other("the keeper did not hold in time"));
-    }
-    let mut line = String::new();
-    let _ = io::BufReader::new(stdout).read_line(&mut line);
-    match line.trim() {
-        READY => Ok(()),
-        said => Err(io::Error::other(format!("the keeper said {said:?}"))),
-    }
+    Ok((child, stdout))
 }
 
 /// The binary the keeper runs: this daemon's own, even when an update replaced the file.
