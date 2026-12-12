@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ast
 import collections
+import concurrent.futures
 import importlib.util
 import json
 import os
@@ -174,7 +175,21 @@ TWO_OBJECTS_LEFT = frozenset({
 BY_NAME = {"import_module", "__import__"}
 
 
+_SCANS: dict[tuple[str, int, int], tuple] = {}
+
+
 def scan(path: Path) -> tuple[set[str], list[tuple[int, str, str]], list[tuple[int, str]]]:
+    """scan_file(path), once per file version: three tests walk the same ~1,400 files (about 47 s each on a loaded
+    runner, 2026-12-12), so a file's parse is kept by its path, mtime and size. A raise is not kept."""
+    st = path.stat()
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    if key not in _SCANS:
+        _SCANS[key] = scan_file(path)
+    imported, loads, unread = _SCANS[key]
+    return set(imported), list(loads), list(unread)
+
+
+def scan_file(path: Path) -> tuple[set[str], list[tuple[int, str, str]], list[tuple[int, str]]]:
     """(names the file imports, [(line, loader, stem)] of its path loads of a repository file, [(line, call)] of its
     imports by a name this scan cannot read). An import by name is `import x`, import_module("x") or __import__("x"),
     or a call of the file's own import helper (`def load(name, ...): ... importlib.import_module(name)`) as
@@ -572,11 +587,16 @@ class ScriptModuleLoadTests(unittest.TestCase):
         for rel in required:
             self.assertIn(rel, shared)
         found: dict[str, list[str]] = {}
-        for order in (shared, list(reversed(shared))):
+        # Both orders at once, each in its own interpreter: one after the other they were the longest single guard
+        # file's main cost in CI (about 190 s, 2026-12-12).
+        orders = (shared, list(reversed(shared)))
+        with concurrent.futures.ThreadPoolExecutor(len(orders)) as pool:
+            runs = [pool.submit(subprocess.run, [sys.executable, "-c", ONE_OBJECT_PER_FILE, str(ROOT), json.dumps(order)],
+                                cwd=ROOT, capture_output=True, text=True, timeout=600,
+                                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}) for order in orders]
+        for order, run in zip(orders, runs):
             with self.subTest(first=order[0]):
-                done = subprocess.run([sys.executable, "-c", ONE_OBJECT_PER_FILE, str(ROOT), json.dumps(order)],
-                                      cwd=ROOT, capture_output=True, text=True, timeout=600,
-                                      env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+                done = run.result()
                 self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr[-4000:])
                 result = json.loads(done.stdout.strip().splitlines()[-1])
                 found.update(result["two"])

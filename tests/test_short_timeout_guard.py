@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,10 +12,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/check_short_timeouts.py"
-SPEC = importlib.util.spec_from_file_location("short_timeout_guard", SCRIPT)
-assert SPEC and SPEC.loader
-guard = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(guard)
+# Imported by name, never loaded by path: another test imports it, and a second module object of one file is what
+# tests/test_script_module_loads.py refuses.
+if str(SCRIPT.parent) not in sys.path:
+    sys.path.insert(0, str(SCRIPT.parent))
+import check_short_timeouts as guard  # noqa: E402
 
 
 class ShortTimeoutGuardTests(unittest.TestCase):
