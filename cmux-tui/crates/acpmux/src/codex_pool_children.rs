@@ -88,7 +88,6 @@ pub(super) async fn end_server(
     group: Option<u32>,
 ) {
     signal_group(group, libc::SIGTERM);
-    // timeout: escalate only after the child ignores graceful termination
     if tokio::time::timeout(Duration::from_secs(10), exit.ended(child)).await.is_err() {
         let _ = child.kill();
     }
