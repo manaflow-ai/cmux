@@ -1355,6 +1355,14 @@ function backgroundCallLabel(tool: AcpmuxActivity["tool"], command?: string, fal
   return (tool.inputSummary && callDescription(parseJsonObjectFrame(tool.inputSummary))) || fallback;
 }
 
+type NewChatTrustRoute = {
+  generation: number;
+  peer?: string;
+  cwd?: string;
+  harness?: string;
+  model?: string;
+};
+
 export class AcpmuxDirectClient {
   // Quiet alone never ends a socket. A request waiting this long triggers one cheap
   // `probeDaemon`; any daemon answer, even an error, keeps the socket. Timed from the request:
@@ -5643,13 +5651,17 @@ export class AcpmuxDirectClient {
     this.placeSince();
   }
 
-  /// Refused peer start's target until select or new start; host-scoped, not path.
-  private pendingPeerTrust?: { peer?: string; generation: number };
-  /// Failed sessionless trust ask; never a shown chat's; ends on select/leave/start.
-  private refusedPeerTrust?: { peer?: string; generation: number };
-  private get newChatTrustRoute(): { peer?: string; generation: number } | undefined {
+  /// This visit's start and its trust continuation share a destination and picks.
+  private pendingPeerTrust?: NewChatTrustRoute;
+  private refusedPeerTrust?: NewChatTrustRoute;
+  private get newChatTrustRoute(): NewChatTrustRoute | undefined {
     const route = this.pendingPeerTrust ?? this.refusedPeerTrust;
     return route?.generation === this.selectionGeneration ? route : undefined;
+  }
+  private get pendingPeerStart(): AcpmuxSnapshot["pendingPeerStart"] {
+    if (this.selectedSessionId) return undefined;
+    const { peer, cwd, harness, model } = this.newChatTrustRoute ?? this.host;
+    return peer ? { peer, cwd, harness, model } : undefined;
   }
   get trustPeer(): string | undefined {
     if (this.selectedSessionId) return this.summary?.peer;
@@ -12645,6 +12657,7 @@ export class AcpmuxDirectClient {
       ...(this.forkedAtSeq !== undefined ? { forkedAtSeq: this.forkedAtSeq } : {}),
       ...(this.surge ? { surge: this.surge } : {}),
       summary: this.publishedSummary(summary, effort, limits),
+      pendingPeerStart: this.pendingPeerStart,
       ...(this.startupAdmission ? { startupAdmission: this.startupAdmission } : {}),
       connection,
       ...(this.daemonWaitingSince !== undefined ? { daemonWaitingSince: this.daemonWaitingSince } : {}),
@@ -12836,13 +12849,14 @@ export class AcpmuxDirectClient {
       const generation = this.selectionGeneration;
       if (this.heldStartMode?.generation !== generation) this.heldStartMode = undefined;
       // A refused peer start stays sessionless; next Send retries it, not local.
+      const peerStart = this.pendingPeerStart;
       const sessionId = await (this.creating ??
         this.create(
-          this.host.harness,
-          this.host.peer ? this.host.cwd : undefined,
-          this.host.peer,
+          peerStart?.harness ?? this.host.harness,
+          peerStart?.cwd,
+          peerStart?.peer,
           false,
-          undefined,
+          peerStart?.model,
           false,
           true,
           undefined,
@@ -15525,8 +15539,8 @@ export class AcpmuxDirectClient {
   /// A new session in `cwd`, else the inherited cwd, else acpmux's default.
   /// `noProject`: start in the host's agent-home folder, never the inherited cwd.
   /// `model`: model to start on (a chat on another machine uses the one the page showed).
-  /// `waitForTrust`: New Tab owns the first prompt; stay pending through its Trust answer only if
-  /// this connection can record one, else reject so the retained draft can retry.
+  /// `waitForTrust`: a draft or sessionless peer opens through this request. Stay pending through
+  /// its Trust answer if this connection can record one, so its caller can keep ownership.
   /// `forSend`: a send starts this chat (ensureSession), so its hand-off turn is asked ahead (`handoffAhead`).
   create(
     harness: string | undefined = this.host.harness,
@@ -15656,7 +15670,13 @@ export class AcpmuxDirectClient {
     const startHost = newSessionHost(this.host, cwd, peer, noProject);
     const folders = this.newChatFolders;
     const onMachine = folders && folders.machine === (startHost.peer || "local") ? folders.folders : undefined;
-    const pending = { peer: startHost.peer, generation: this.selectionGeneration };
+    const pending: NewChatTrustRoute = {
+      peer: startHost.peer,
+      cwd: startHost.cwd,
+      harness,
+      model,
+      generation: this.selectionGeneration,
+    };
     // Auto's start (holdAutoPlace): never on a named machine or an adopt.
     const autoPlace = this.autoPlaceStart === pending.generation && !startHost.peer && !startHost.adopt;
     this.pendingPeerTrust = pending;
@@ -15680,8 +15700,7 @@ export class AcpmuxDirectClient {
       (error) => {
         if (this.pendingPeerTrust !== pending) return;
         this.pendingPeerTrust = undefined;
-        if (!this.selectedSessionId && !this.closed && trustRefusal(error))
-          this.refusedPeerTrust = { peer: pending.peer, generation: pending.generation };
+        if (!this.selectedSessionId && !this.closed && trustRefusal(error)) this.refusedPeerTrust = pending;
         this.emit();
       },
       declined,

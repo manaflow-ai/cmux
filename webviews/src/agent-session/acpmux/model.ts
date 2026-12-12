@@ -1376,8 +1376,12 @@ export type AcpmuxTimeBreakdown = {
   spans: AcpmuxTimeSpan[];
 };
 
+export type PendingPeerStart = { peer: string; cwd?: string; harness?: string; model?: string };
+
 export type AcpmuxSnapshot = {
   type: "snapshot";
+  /// The destination and agent of a sessionless start while its request or folder question is pending.
+  pendingPeerStart?: PendingPeerStart;
   /// One-shot admission warning of an Auto start: no `sessionId` while `session/new` waits for a machine
   /// being added (`_acpmux/admission_waiting`), then the returned one while the chat starts.
   startupAdmission?: { sessionId?: string; scalingUp: true };

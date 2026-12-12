@@ -1369,7 +1369,8 @@ export function paneSnapshotEffect({
       );
       setNewSession(host.newSession === true && !host.sessionId);
       // The store's start folder: the app's same folder changes nothing, another replaces it, none clears it unless the person picked a folder meanwhile.
-      if (host.newSession && !host.sessionId && typeof host.cwd === "string" && host.cwd) setProjectDraft(host.cwd);
+      if (host.newSession && !host.sessionId && !host.peer && typeof host.cwd === "string" && host.cwd)
+        setProjectDraft(host.cwd);
       else if (host.newSession && !host.sessionId && !reconnect && startedFromHint.current !== undefined) {
         const hinted = startedFromHint.current;
         setProjectDraft((current) => reconciledProject(current, hinted, undefined));
@@ -2106,6 +2107,7 @@ export function paneSnapshotEffect({
           }).catch((error: unknown) => {
             // The handshake succeeded. A rejected folder/model is a creation failure on this connection,
             // not a reason to reconnect and repeat session/new forever.
+            if (isStartCancelled(error)) return;
             console.warn("agent pane: the new chat on the machine did not start", error);
             if (!cancelled && directClient.current === client)
               // retry-prompt-ok: starting a chat again makes a new session.
@@ -2522,7 +2524,7 @@ export function paneSnapshotEffect({
             peer ? String(peer) : undefined,
             noProject === true,
             peer && model ? String(model) : undefined,
-            newTabRetainsDraft.current,
+            newTabRetainsDraft.current || (Boolean(peer) && !client.selectedSession),
             false,
             typeof cloudRegistryId === "string" ? cloudRegistryId : undefined,
           );

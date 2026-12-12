@@ -1332,7 +1332,8 @@ export function ComposerPickers({
   // reports. A new chat here sent to a Cloud machine (`startsOnCloud`) starts at the person's start
   // level there (cloudStartMode): this Mac's answer for the machine's agent tells the level, never
   // the mode itself (cloud-ergo-start-chat).
-  const local = fresh && snapshot.origin !== "remote" && snapshot.origin !== "peer" && !snapshot.startsOnCloud;
+  const local =
+    fresh && !summary?.peer && snapshot.origin !== "remote" && snapshot.origin !== "peer" && !snapshot.startsOnCloud;
   // The access chip waits on the chat's modes, not on its session id: a session acpmux attached
   // reports its id before its modes (`summary.modes` absent), and dropping the start mode in that
   // gap blanked the chip between "Bypass permissions" and the reported mode (Leo 2026-11-26: "the

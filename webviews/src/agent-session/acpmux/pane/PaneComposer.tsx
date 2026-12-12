@@ -1618,7 +1618,8 @@ export function drawPaneComposer({
                       }),
                   );
                 // A new chat has no bridged session to take over: start, then (or with) the prompt.
-                if (projectDraft && !snapshot.sessionId) return startThenSend(start, deliver, Boolean(pick.harness));
+                if (projectDraft && !snapshot.sessionId && !snapshot.pendingPeerStart)
+                  return startThenSend(start, deliver, Boolean(pick.harness));
                 if (!snapshot.summary?.bridged) return deliver();
                 // The bridged session's app is gone: the chat is taken over and the message stays in the
                 // composer (its send gesture is spent, so the next Return sends it). Only while the chat it
