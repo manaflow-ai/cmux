@@ -17,6 +17,9 @@ This pins three things:
   fails with rustup's reason and never runs cargo into E0463.
 - Every job that runs scripts/cmux-next/build-web-bundles.sh from a static sparse list checks out those files, as git
   decides from the list verbatim. There is no allowlist.
+- So does every webviews/ checkout of a job that runs `gallery:build`: the gallery imports githubRefsStore.ts, which
+  imports the generated module (gallery advisory capture, run 48975671622, 2026-12-12: every PR's capture failed
+  "Cannot find module './githubRefs.wasm'" because its sparse checkout left the crate out).
 
 Run: python3 -I tests/test_github_refs_wasm_sparse.py
 """
@@ -37,6 +40,7 @@ SCRIPT = ROOT / "webviews/scripts/gen-github-refs-wasm.mjs"
 CRATE = "cmux-tui/crates/cmux-github-refs"
 TOOLCHAIN = "cmux-tui/rust-toolchain.toml"
 RUNS_BUILD = re.compile(r"scripts/cmux-next/build-web-bundles\.sh\b")
+RUNS_GALLERY = re.compile(r"\bgallery:build\b")
 
 
 def tracked(prefix: str) -> list[str]:
@@ -82,7 +86,9 @@ def sparse_jobs() -> list[tuple[str, str, list[str], bool]]:
             jobs["(composite)"] = data["runs"]
         for name, job in jobs.items():
             steps = [s for s in (job or {}).get("steps") or [] if isinstance(s, dict)]
-            if not any(RUNS_BUILD.search(str(s.get("run") or "")) for s in steps):
+            builds = any(RUNS_BUILD.search(str(s.get("run") or "")) for s in steps)
+            gallery = any(RUNS_GALLERY.search(str(s.get("run") or "")) for s in steps)
+            if not (builds or gallery):
                 continue
             for step in steps:
                 if not str(step.get("uses") or "").startswith("actions/checkout@"):
@@ -94,6 +100,9 @@ def sparse_jobs() -> list[tuple[str, str, list[str], bool]]:
                 patterns = [line.strip() for line in str(sparse).splitlines()
                             if line.strip() and not line.strip().startswith("#")]
                 cone = str(w.get("sparse-checkout-cone-mode", True)).lower() != "false"
+                # A gallery job's other checkouts (the base branch's status scripts) build no page.
+                if not builds and not any(p.strip("/") == "webviews" for p in patterns):
+                    continue
                 found.append((str(doc.relative_to(ROOT)), name, patterns, cone))
     return found
 
