@@ -75,8 +75,8 @@ final class WorkspaceRowView: SidebarRowView {
     /// when the same workspace's work finishes (`configureBadges`), never on a first configure or a
     /// row the pool hands to another workspace (cleared in `prepareForReuse`).
     var shownBadges: (workspace: WorkspaceID, states: [StatusIndicatorState])?
-    /// The state a waiting row's glow stands in for, and its halo (WorkspaceRowView+NeedsYouGlow).
-    var needsYouTone: StatusIndicatorState?, needsYouGlowLayer: CALayer?
+    /// The state a waiting row's glow stands in for, its halo (WorkspaceRowView+NeedsYouGlow), its list's kept badge rules.
+    var needsYouTone: StatusIndicatorState?, needsYouGlowLayer: CALayer?, badgeRules: WorkspaceRowBadgeRules?
     /// The glow cleared the marks (`hideMarksForNeedsYouGlow`): the layout brings them back once it stops.
     var marksHiddenForGlow = false
     /// The window is on screen and not covered, as the list tracks it for the rows' indicators
@@ -140,12 +140,6 @@ final class WorkspaceRowView: SidebarRowView {
     /// Classic's status block under the name (`WorkspaceRowContent.status`).
     let statusBlock = WorkspaceStatusView()
     internal(set) var statusHeight: CGFloat = 0
-    /// Its chats' subagents under the name and status block (`WorkspaceRowContent.subagents`), and their height.
-    let subagentsView = SidebarSubagentsView()
-    internal(set) var subagentsHeight: CGFloat = 0
-    /// The selection and hover fill while subagent lines hang under the row: the name's part only, so the lines
-    /// below take no fill (the Code tab's children under a selected chat).
-    let headFill = CALayer()
     var hasSubtitle = false, isExpanded = false, timeText: String?
     /// The workspace's name, while the row draws another (`sidebar.rowTitle` focused tab, an inherited chat): calm
     /// mode's tooltip says it, since no hover card opens there.
@@ -157,6 +151,8 @@ final class WorkspaceRowView: SidebarRowView {
     var rowColor: (color: GroupColor, style: WorkspaceColorIndicatorStyle)?, colorRail = NSView()
     /// How a `leftRail` row draws its color (`WorkspaceRowContent.railLook`).
     var railLook = WorkspaceRailLook.standard
+    /// A `glass` row's wash (`WorkspaceRowView+Color`), made on first need.
+    var glassLayer: CAGradientLayer?
     /// Selected but not active (the active row paints the selection fill).
     var isSecondarySelected = false {
         didSet {
@@ -231,9 +227,7 @@ final class WorkspaceRowView: SidebarRowView {
         pinMark.isHidden = true
         pinMark.setAccessibilityElement(false) // the row's label says Pinned
         [icon, title, subtitle, timeLabel, metaLabel, activity, agentMark, pinMark, mutedMark, badge, rowBadge, presenceDots, driveIndicator, tabCount, prBadge, placeholderBar, statusBlock,
-         treeLine, pullRequests, keycap, rollUp, subagentsView].forEach(addSubview)
-        headFill.isHidden = true
-        layer?.insertSublayer(headFill, at: 0)
+         treeLine, pullRequests, keycap, rollUp].forEach(addSubview)
         setUpSessionTree()
         tabCount.isHidden = true
         prBadge.isHidden = true
@@ -250,9 +244,7 @@ final class WorkspaceRowView: SidebarRowView {
     }
 
     override var interactiveSubviews: [NSView] {
-        // The subagent lines take their own presses (`SidebarSubagentsView`); the rest of the row selects it.
-        ([closeSlot.made, moreSlot.made, pinSlot.made, treeFoldSlot.made, audioSlot.made, driveIndicator,
-          subagentsView.pressable.isEmpty ? nil : subagentsView] as [NSView?]).compactMap(\.self)
+        ([closeSlot.made, moreSlot.made, pinSlot.made, treeFoldSlot.made, audioSlot.made, driveIndicator] as [NSView?]).compactMap(\.self)
     }
     override var hoverPaintedControls: [NSView] {
         ([closeSlot.made, moreSlot.made, pinSlot.made, treeFoldSlot.made] as [NSView?]).compactMap(\.self)
@@ -298,7 +290,6 @@ final class WorkspaceRowView: SidebarRowView {
         (onPin, isPinned) = (nil, nil)
         onSelect = nil
         onToggleTree = nil
-        subagentsView.onOpen = nil
         onToggleAudio = nil
         title.stopMarquee()
         title.cancelRoll()
@@ -328,7 +319,7 @@ final class WorkspaceRowView: SidebarRowView {
         var fontSize: CGFloat
         var iconSize: CGFloat
         var agentMark: SidebarAgentMarkVariant, presenceDots: Bool, driveIndicator: SidebarDriveIndicatorVariant
-        var rowBadge: SidebarRowBadgeStyle, stackLimit: Int
+        var rowBadge: SidebarRowBadgeStyle, stackLimit: Int, busyUnreadMark: SidebarBusyUnreadMark
         var rowTitle: SidebarRowTitleMode, rowTitleSingleChat: Bool
         var agentBadges: AgentBadgesExperiment
         /// The badge or glow (`notifications.attention.mark`) and the glow's breath (WorkspaceRowView+NeedsYouGlow).
@@ -338,7 +329,7 @@ final class WorkspaceRowView: SidebarRowView {
         var signature: SidebarAgentSignature?
     }
 
-    func configure(_ ws: SidebarWorkspace, row: SidebarRow, badgeStyle: SidebarRowBadgeStyle? = nil) {
+    func configure(_ ws: SidebarWorkspace, row: SidebarRow, badgeStyle: SidebarRowBadgeStyle? = nil, busyUnreadMark: SidebarBusyUnreadMark? = nil) {
         lastConfiguration = (ws, row, badgeStyle)
         let tunables = observedTunables()
         // Off: no lookup, no request (`SidebarAgentSignatures` returns nil before touching anything).
@@ -346,7 +337,7 @@ final class WorkspaceRowView: SidebarRowView {
         let content = Content(
             ws: ws, group: row.group,
             fontSize: SidebarStyle.titleFont.pointSize, iconSize: SidebarStyle.leadingGlyphSide,
-            agentMark: tunables.agentMark, presenceDots: tunables.presenceDots, driveIndicator: tunables.driveIndicator, rowBadge: badgeStyle ?? tunables.rowBadge, stackLimit: tunables.stackCap.limit,
+            agentMark: tunables.agentMark, presenceDots: tunables.presenceDots, driveIndicator: tunables.driveIndicator, rowBadge: badgeStyle ?? tunables.rowBadge, stackLimit: tunables.stackCap.limit, busyUnreadMark: busyUnreadMark ?? tunables.busyUnreadMark,
             rowTitle: tunables.rowTitle, rowTitleSingleChat: tunables.rowTitleSingleChat,
             agentBadges: tunables.agentBadges,
             row: row.content, signature: signatureGlyph
@@ -447,12 +438,9 @@ final class WorkspaceRowView: SidebarRowView {
         statusBlock.isHidden = shown.status == nil || isShowingPlaceholder
         statusBlock.configure(shown.status ?? SidebarWorkspaceStatus(), reservesBar: shown.progress != nil)
         statusHeight = statusBlock.isHidden ? 0 : SidebarLayoutMetrics.standard.statusHeight(shown)
-        // Keyed by subagent id: a line keeps its view as others start and finish, so none jumps.
-        subagentsView.configure(isShowingPlaceholder ? nil : shown.subagents)
-        subagentsHeight = subagentsView.isHidden ? 0 : SidebarLayoutMetrics.standard.subagentsHeight(shown)
         rowBadgeStyle = content.rowBadge
         statusLeads = shown.statusLeads
-        configureBadges(ws, shown: shown, style: content.rowBadge, stackLimit: content.stackLimit)
+        configureBadges(ws, shown: shown, style: content.rowBadge, stackLimit: content.stackLimit, busyUnreadMark: content.busyUnreadMark)
         if pill != nil {
             shownBadges = (ws.id, [])
             rowBadge.configure([], look: .plain)
@@ -476,13 +464,13 @@ final class WorkspaceRowView: SidebarRowView {
         needsDisplay = true
     }
 
-    /// Applies a title-only transition after the row's content has been set.
+    /// Applies a title-only transition after the row's content has been set; none under the rename editor (it shows at rest).
     /// CATransition snapshots the old and new glyphs in the same layer, which
     /// avoids the blank frame that a separate fade-out/fade-in would expose.
     private func animateTitleChange(from old: String?, to new: String,
                                     variant: SidebarWorkspaceTitleMotionVariant,
                                     placeholder: Bool) {
-        guard !placeholder, let old, !old.isEmpty, !new.isEmpty, old != new,
+        guard !placeholder, !renaming, let old, !old.isEmpty, !new.isEmpty, old != new,
               variant != .instant, Motion.sidebar.animatesMovement(in: window) else { return }
         let transition: CATransition
         switch variant {

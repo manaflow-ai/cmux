@@ -32,7 +32,7 @@ import yaml
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "cmux-next-media.yml")
 sys.path.insert(0, os.path.join(ROOT, "tests"))
-from test_ci_fork_runner_routing import parse_expression  # noqa: E402
+from fork_runner_routing import parse_expression  # noqa: E402
 import workflow_jobs  # noqa: E402
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
@@ -200,9 +200,11 @@ def main():
     route_steps = {step.get("id"): step for step in workflow["jobs"]["route"]["steps"] if step.get("id")}
     _check("last_toured" in route_steps and "media_last_toured.py" in route_steps["last_toured"]["run"],
            "the route finds the last toured tip, so a replaced or deferred tip is in the next tour's range")
-    # #57326: a tip under the gap holds (takes no Mac) only when no What's New clip waits.
-    _check("steps.hold.outputs.held != 'true'" in route_steps["pick"]["if"]
-           and "steps.last_toured.outputs.defer == 'true'" in route_steps["hold"]["if"],
+    # A tip under the gap holds (takes no Mac) unless What's New clips wait (#57326).
+    hold = route_steps.get("hold", {})
+    _check("steps.last_toured.outputs.defer == 'true'" in hold.get("if", "")
+           and "held=true" in hold.get("run", "")
+           and "steps.hold.outputs.held != 'true'" in route_steps["pick"]["if"],
            "a tip under the tour gap takes no Mac")
     _check("needs.route.outputs.base" in workflow["jobs"]["tour"]["env"]["BASE_SHA"],
            "the tour compares the last toured tip with the new one")
@@ -282,7 +284,7 @@ def main():
             env = {key: str(expression(value, context) or "") for key, value in target["env"].items()}
             env.update(PATH=f"{tmp}:{os.environ['PATH']}", GITHUB_OUTPUT=output, GH_LOG=log,
                        GITHUB_REPOSITORY=REPO)
-            result = subprocess.run(["bash", "-e", "-c", target["run"]], env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", "-e", "-c", target["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             out = dict(l.split("=", 1) for l in open(output).read().splitlines() if "=" in l)
             calls = len(open(log).read().splitlines())
             _check(result.returncode == 0 and out.get("pr") == want_pr and out.get("sha") == want_sha
@@ -325,7 +327,7 @@ def main():
             env.update(PATH=os.environ["PATH"], RUNNER_TEMP=os.path.join(tmp, "temp"),
                        GITHUB_REPOSITORY=REPO)
             result = subprocess.run(["bash", "-e", "-c", upload["with"]["command"]], cwd=tmp, env=env,
-                                    capture_output=True, text=True)
+                                    capture_output=True, text=True, stdin=subprocess.DEVNULL)
             args = json.load(open(argv_log)) if os.path.exists(argv_log) else []
             note = args[args.index("--note") + 1] if "--note" in args else None
             ok = result.returncode == 0 and note is not None

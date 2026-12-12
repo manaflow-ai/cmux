@@ -5,12 +5,14 @@ use super::*;
 use crate::config::{Config, StoreMode};
 use std::time::Duration;
 
-const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+fn fake() -> &'static str {
+    crate::manifest_path("/tests/fake_agent.py")
+}
 const PEER: &str = "peer-daemon";
 
 fn hub() -> Arc<Hub> {
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", FAKE]}},
+        "harnesses": {"fake": {"argv": ["python3", fake()]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -131,4 +133,70 @@ async fn a_hand_off_with_no_answer_is_unknown_never_the_hub() {
     assert_eq!(moved["daemonId"], PEER);
     waiter.await.unwrap();
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A move's listing told over its circuit (`note_listed`) answers the source's `listed` ask
+/// whether it came before or after that ask, with no hub trip.
+#[tokio::test]
+async fn a_listing_told_over_the_circuit_answers_the_ask_before_or_after_it() {
+    let early = format!("t-told-early-{}", std::process::id());
+    let told = json!({"transferId": early, "listed": true, "listedMs": 277});
+    note_listed(PEER, Some(&early), &told).unwrap();
+    let answer = tokio::time::timeout(Duration::from_millis(50), listed_over_circuit(&early, PEER))
+        .await
+        .expect("told before the ask: answered at once");
+    assert_eq!(answer, json!({"listed": true, "listedMs": 277, "via": "circuit"}));
+
+    let late = format!("t-told-late-{}", std::process::id());
+    let asking = tokio::spawn({
+        let late = late.clone();
+        async move { listed_over_circuit(&late, PEER).await }
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let told = json!({"transferId": late, "listed": true, "listedMs": 90});
+    note_listed(PEER, Some(&late), &told).unwrap();
+    let answer = tokio::time::timeout(Duration::from_secs(2), asking).await.unwrap().unwrap();
+    assert_eq!(answer["listedMs"], 90);
+}
+
+/// Only the circuit a move was answered on tells that move's listing; an ask naming another
+/// machine never takes it (it waits on the hub, as before).
+#[tokio::test]
+async fn only_the_moves_own_circuit_tells_its_listing() {
+    let id = format!("t-told-own-{}", std::process::id());
+    let told = json!({"transferId": id, "listed": true, "listedMs": 1});
+    assert!(note_listed(PEER, None, &told).is_err(), "no move answered on this circuit");
+    assert!(note_listed(PEER, Some("t-other"), &told).is_err(), "another move's circuit");
+    note_listed(PEER, Some(&id), &told).unwrap();
+    let elsewhere = listed_over_circuit(&id, "someone-else");
+    assert!(tokio::time::timeout(Duration::from_millis(50), elsewhere).await.is_err());
+}
+
+/// Before→after for the source's `listed` ask (`transfer_hub_listed`): over the hub it waited
+/// the heartbeat and then the hub's legs (the 2026-12-01 00:48Z probe: `listedMs` 277, the ask
+/// 481 ms after the commit); raced with the circuit it is answered when the target tells it,
+/// here with a 250 ms stand-in for the hub's legs.
+#[tokio::test]
+async fn the_circuits_listing_beats_the_hubs_legs() {
+    let id = format!("t-told-race-{}", std::process::id());
+    let heartbeat = Duration::from_millis(60);
+    let hub_legs = Duration::from_millis(250);
+    let started = std::time::Instant::now();
+    tokio::spawn({
+        let id = id.clone();
+        async move {
+            tokio::time::sleep(heartbeat).await;
+            let told = json!({"transferId": id, "listed": true, "listedMs": 60});
+            note_listed(PEER, Some(&id), &told).unwrap();
+        }
+    });
+    let answer = tokio::select! {
+        biased;
+        told = listed_over_circuit(&id, PEER) => told,
+        _ = tokio::time::sleep(heartbeat + hub_legs) => json!({"via": "hub"}),
+    };
+    let after = started.elapsed();
+    eprintln!("listed: before {:?} (heartbeat + hub legs), after {after:?}", heartbeat + hub_legs);
+    assert_eq!(answer["via"], "circuit");
+    assert!(after < heartbeat + hub_legs, "{after:?}");
 }

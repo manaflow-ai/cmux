@@ -37,7 +37,12 @@ class EarlyNightlyWebviewsTests(unittest.TestCase):
 
     def test_it_runs_beside_resolve_on_decides_head(self) -> None:
         job = self.jobs[EARLY]
-        self.assertEqual(self.needs(EARLY), ["decide"], "only decide, so it runs alongside resolve")
+        expected = {"decide"}
+        if "runner-preflight" not in self.needs("decide"):
+            expected.add("runner-preflight")
+        self.assertEqual(set(self.needs(EARLY)), expected)
+        self.assertEqual(set(self.needs("resolve-nightly-cmux-tui-client")), expected,
+                         "webview checks and source resolution run in parallel")
         cond = one_line(job["if"])
         self.assertIn("needs.decide.outputs.one_job == 'true'", cond)
         self.assertIn("needs.decide.outputs.track == 'nightly-next'", cond)
@@ -53,7 +58,7 @@ class EarlyNightlyWebviewsTests(unittest.TestCase):
         self.assertNotIn("secrets.", WORKFLOW.read_text(encoding="utf-8").split(f"  {EARLY}:\n", 1)[1]
                          .split("\n  prepare-nightly-variant-primary:", 1)[0])
         self.assertEqual(one_line(job["runs-on"]), one_line(self.jobs["check-nightly-webviews"]["runs-on"]),
-                         "check-nightly-webviews' owned nightly-only route")
+                         "check-nightly-webviews' Linux route")
 
     def test_the_signer_skips_only_the_red_commit(self) -> None:
         # Leo, 2026-11-25: publish blocks on four things; the early webview check no longer holds the signer.

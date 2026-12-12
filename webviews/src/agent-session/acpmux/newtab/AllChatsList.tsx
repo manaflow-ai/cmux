@@ -1,18 +1,8 @@
-// All chats on the New Tab page (Lawrence 2026-10-10, cx-n0i9; the sidebar has no All chats
-// section any more): every coding agent chat on this computer, newest first, searchable. The
-// list is virtualized (only the rows near the viewport are in the DOM) and paged: the host asks
-// the daemon for one page at a time (`chats.page` -> `_acpmux/chats {query, limit, cursor}`), and
-// the next page loads when its loader row scrolls into view. One click opens the chat in a new
-// workspace with the agent pane (the host's Open Chat path); Open in terminal is in the row's
-// right-click menu. The row look follows the TEMPORARY design picker (`sidebar.allChats.design`).
-// With `onBring` (the History page, cx-zlnl) rows also select: Cmd/Ctrl-click toggles one,
-// Shift-click a range, Enter opens the selection, and the menu brings it into active sessions.
-// Projects (cx-ncc.66, Claude parity) shows the same chats grouped under their project folder.
-// Filter (cx-htpk0, Claude desktop parity) narrows the list to the live chats that are working or
-// wait on the user, or to the finished ones: live chats at rest, then every indexed chat.
-// When (ask-b75ea23533, Leo 2026-11-18: "recency is usually what's desired") reaches back a day,
-// a week or a month by writing `since:` into the search, which also takes acpmux's other
-// operators (`harness:`, `in:`, `title:`, `before:`, `-word`, `"a phrase"`; chatQueryTerms.ts).
+// All chats on the New Tab page (Lawrence 2026-10-10, cx-n0i9): every coding agent chat on this computer, newest first, searchable. Virtualized and paged: the host asks the daemon for one page at a time (`chats.page` -> `_acpmux/chats {query, limit, cursor}`), and the next loads when its loader row scrolls into view.
+// A click opens the chat in a new workspace with the agent pane; Open in terminal is in the right-click menu. Row look follows the TEMPORARY design picker (`sidebar.allChats.design`).
+// With `onBring` (History page, cx-zlnl) rows select: Cmd/Ctrl-click toggles, Shift-click a range, Enter opens, the menu brings them into active sessions.
+// Projects (cx-ncc.66) groups chats under project folders. Filter (cx-htpk0) narrows to live chats working or waiting on the user, or to finished ones: live at rest, then every indexed chat.
+// When (ask-b75ea23533, Leo 2026-11-18: "recency is usually what's desired") writes `since:` into the search, which also takes acpmux's other operators (`harness:`, `in:`, `title:`, `before:`, `-word`, `"a phrase"`; chatQueryTerms.ts).
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ContextMenu } from "../../../ui/ContextMenu";
@@ -44,8 +34,7 @@ import {
 import { pressToOpen } from "../../../ui/pressToOpen";
 import { useChatListStatusPills } from "../chatDisplay";
 import { WithFacts } from "../chips/FactsHoverCard";
-/// A chat that is running or waits on the user (acpmux's own sessions): it leads the list with
-/// its state where the age would be.
+/// A running chat or one waiting on the user (acpmux's own sessions): it leads the list, showing its state in place of the age.
 export type ActiveChat = {
   id: string;
   title: string;
@@ -56,9 +45,7 @@ export type ActiveChat = {
   label: string;
 };
 
-/// The header's Filter: All shows the list as it always was. Only live chats carry a state, so
-/// Working and Needs input show live chats alone, and Done adds the indexed chats after them.
-/// A failed or broken turn waits on the user as much as a question does.
+/// Header Filter: All is the full list. Only live chats carry a state, so Working and Needs input show live chats alone; Done adds the indexed chats after them. A failed or broken turn waits on the user like a question.
 const FILTER_STATES: Record<Exclude<ChatStatusFilter, "all">, ReadonlySet<ActiveChat["state"]>> = {
   working: new Set(["running"]),
   input: new Set(["input", "failed", "error"]),
@@ -67,7 +54,7 @@ const FILTER_STATES: Record<Exclude<ChatStatusFilter, "all">, ReadonlySet<Active
 
 const ROW_HEIGHT = 30;
 
-/// One row of the list: a project's header (Projects only) or a chat.
+/// One list row: a project header (Projects only) or a chat.
 type ListEntry = { kind: "project"; project: ChatProject; open: boolean } | { kind: "chat"; row: AllChatsRow };
 
 function listEntries(rows: AllChatsRow[], view: "chats" | "projects", folded: ReadonlySet<string>): ListEntry[] {
@@ -83,10 +70,7 @@ function listEntries(rows: AllChatsRow[], view: "chats" | "projects", folded: Re
 
 const NO_KEYS: string[] = [];
 
-/// Selection by Cmd/Ctrl-click (toggle) and Shift-click (the range from the last clicked row),
-/// in list order. A new query starts with nothing selected. `click`, `collapse` and `clear` keep
-/// their identity (they read the rows of the last render), so a row that takes them stays memoized;
-/// `has` is a Set built once per selection change, so a row asks for its own key in O(1).
+/// Cmd/Ctrl-click toggles, Shift-click selects the range from the last clicked row, in list order. A new query clears it. `click`, `collapse` and `clear` keep their identity (reading the last render's rows) so rows stay memoized; `has` is a Set rebuilt per change for O(1) lookup.
 function useSelection(rows: AllChatsRow[], query: string) {
   const [selected, setSelected] = useState<string[]>(NO_KEYS);
   const anchor = useRef<string | undefined>(undefined);
@@ -125,7 +109,7 @@ function useSelection(rows: AllChatsRow[], query: string) {
     },
     [clear],
   );
-  /// A plain open of `key`: the selection collapses and `key` anchors the next Shift-click.
+  /// A plain open: the selection collapses to `key`, which anchors the next Shift-click.
   const collapse = useCallback(
     (key: string) => {
       anchor.current = key;
@@ -137,8 +121,7 @@ function useSelection(rows: AllChatsRow[], query: string) {
   return { selected, has, click, collapse, clear };
 }
 
-/// A chat's age ("5m") on the shared minute clock (clock.ts useLabelClock): it wakes only at the
-/// minute its own words change, and renders nothing but itself; the row never takes the clock.
+/// A chat's age ("5m") on the shared minute clock (clock.ts useLabelClock): it wakes only when its own text changes, so the row never takes the clock.
 function ChatAge({ at }: { at: number }) {
   const t = useT();
   const now = useLabelClock(at, nextAgeLabel);
@@ -157,7 +140,7 @@ type ChatRowProps = {
   style: React.CSSProperties;
   showProject: boolean;
   showAge: boolean;
-  /// A fixed clock (tests, gallery); unset, the age reads the shared clock itself (ChatAge).
+  /// Fixed clock (tests, gallery); unset, ChatAge reads the shared clock.
   now: number | undefined;
   selected: boolean;
   busy: boolean;
@@ -167,9 +150,7 @@ type ChatRowProps = {
   onMenu(key: string): void;
 };
 
-/// One chat of the list. Every prop is a value of this chat or a callback that keeps its identity
-/// (VirtualList hands the same frozen `style` while the row's place holds), so selecting, opening
-/// or updating another chat, a scroll step and a clock tick render no other row.
+/// One chat row. Props are this chat's values or identity-stable callbacks (VirtualList hands the same frozen `style` while the place holds), so other chats' changes, scroll steps and clock ticks render no other row.
 const ChatRow = memo(function ChatRow({
   chatKey,
   harness,
@@ -191,7 +172,7 @@ const ChatRow = memo(function ChatRow({
 }: ChatRowProps) {
   const t = useT();
   const title = given ?? t("sidebar.newChat");
-  // The project names an untitled chat apart from the others ("New chat · cmux").
+  // The project tells untitled chats apart ("New chat · cmux").
   const project = cwd ? cwd.split("/").filter(Boolean).pop() : undefined;
   const age = showAge && now !== undefined ? ageLabel(updatedAt, now, t) : undefined;
   return (
@@ -211,8 +192,7 @@ const ChatRow = memo(function ChatRow({
         data-untitled={given ? undefined : true}
         data-selected={selected ? true : undefined}
         aria-busy={busy}
-        // A plain press opens at once; a Cmd/Shift-click selects on the release, and a press on a row
-        // of a multi-selection waits for the release (the Finder rule).
+        // A plain press opens at once; Cmd/Shift-click selects on release; a press on a multi-selected row waits for release (the Finder rule).
         {...pressToOpen(() => onPress(chatKey), {
           deferPress: () => deferPress(chatKey),
           onClick: (event) => onClickRow(event, chatKey),
@@ -238,7 +218,7 @@ const ChatRow = memo(function ChatRow({
   );
 });
 
-/// A project's header (Projects only); a press folds or unfolds its chats.
+/// A project header (Projects only); a press folds or unfolds its chats.
 const ProjectRow = memo(function ProjectRow({
   projectKey,
   label,
@@ -285,8 +265,7 @@ const ProjectRow = memo(function ProjectRow({
   );
 });
 
-/// A live chat's status as a small pill (Taste Board #19, `agentPane.display.chatListStatusPills`):
-/// Running, Needs you, Done or Failed, from the state the row already has. An idle chat shows none.
+/// A live chat's state as a small pill (Taste Board #19, `agentPane.display.chatListStatusPills`): Running, Needs you, Done or Failed. Idle shows none.
 function ChatStatusPill({ state }: { state: ActiveChat["state"] }) {
   const t = useT();
   const nt = useNt();
@@ -307,7 +286,7 @@ function ChatStatusPill({ state }: { state: ActiveChat["state"] }) {
   );
 }
 
-/// The pill each state shows: a broken turn or a lost agent reads Failed; idle draws no pill.
+/// Pill per state: a broken turn or lost agent reads Failed; idle has none.
 const PILL_TONE: Record<ActiveChat["state"], "running" | "input" | "done" | "failed" | undefined> = {
   running: "running",
   input: "input",
@@ -317,8 +296,7 @@ const PILL_TONE: Record<ActiveChat["state"], "running" | "input" | "done" | "fai
   idle: undefined,
 };
 
-/// A live chat's row, a leader's too: its right-click menu is Open, as its click (cx-2lm4). It takes
-/// the chat's values, not the chat: the page builds new chat objects on each of its renders.
+/// A live chat's row, leaders too: right-click menu is Open, like its click (cx-2lm4). Takes the chat's values, not the chat, since the page rebuilds chat objects each render.
 const LiveChatRow = memo(function LiveChatRow({
   id,
   title,
@@ -338,8 +316,7 @@ const LiveChatRow = memo(function LiveChatRow({
   label: string;
   /// Status Pills in All Chats is on: the row ends with its state's pill (ChatStatusPill).
   pill: boolean;
-  /// The label says the state (a live chat's); the pill then stands in its place. A leader's
-  /// label ("13 reporting") stays, with the pill after it.
+  /// The label says the state (live chat), so the pill replaces it. A leader's label ("13 reporting") stays, pill after.
   labelIsState: boolean;
   onOpen(id: string): void;
 }) {
@@ -382,42 +359,36 @@ export function AllChatsList({
   load: LoadChatsPage;
   onOpen(key: string): unknown;
   active?: ActiveChat[];
-  /// The leaders (leads.ts): every live chat other chats report to, listed once above the live
-  /// chats; a click opens it as a live chat's does.
+  /// Leaders (leads.ts): live chats others report to, listed once above the live chats; a click opens like a live chat's.
   leads?: ActiveChat[];
   onOpenActive?(id: string): void;
   onOpenInTerminal?(key: string): void;
-  /// View Only: a Claude Code or Codex chat in a tab that shows it and follows the app that runs
-  /// it, without running it, until Take Over (`chats.watch`, the same opener as `cmux agent view`).
+  /// View Only: shows a Claude Code or Codex chat in a tab, following the app that runs it without running it, until Take Over (`chats.watch`, same opener as `cmux agent view`).
   onViewOnly?(key: string): void;
-  /// Rows select, and the menu's Bring into Active Sessions opens the selection (cx-zlnl).
+  /// Rows select; the menu's Bring into Active Sessions opens the selection (cx-zlnl).
   onBring?(keys: string[]): unknown;
   now?: number;
-  /** New Tab scrolls the whole page; History retains its own list viewport. */
+  /** New Tab scrolls the whole page; History keeps its own list viewport. */
   scrollParent?: string;
 }) {
   const t = useT();
   const nt = useNt();
-  // Ages read the shared clock (clock.ts) in each row's ChatAge, as the New Tab cards: one age for
-  // one chat on every page. `fixedNow` (tests, gallery) holds every age still.
+  // Ages come from the shared clock (clock.ts) in each ChatAge, like the New Tab cards. `fixedNow` (tests, gallery) freezes them.
   const { state, fetchPage, search } = useChatPages(load);
   const openFeedback = useChatOpenFeedback(onOpen, onBring);
   const menuKey = useRef<string | undefined>(undefined);
   const [menuTarget, setMenuTarget] = useState<string | undefined>(undefined);
   const { rows, nextCursor } = state;
-  // The skeleton holds the rows' layout while a read is out (no text, no shift when it lands). A first
-  // page that failed, or a read that never answers past the ceiling, is asked again on its own
-  // (autoRetry.ts): asking again is the only answer, so it is no one's decision (Leo, 2026-11-22). The
-  // skeleton stays while it does; only a failure that lasts says one quiet line, with no button.
+  // The skeleton holds row layout during a read. A failed first page, or a read unanswered past the ceiling, is retried automatically (autoRetry.ts): retrying is the only answer, so no one decides (Leo, 2026-11-22). The skeleton stays; only a lasting failure shows one quiet line, no button.
   const waiting = rows.length === 0 && (!state.loaded || state.loading || (!state.ready && !state.failed));
   const unanswered = useLasting(rows.length === 0 && (!state.loaded || state.loading), CHATS_READ_CEILING_MS);
-  // A read past the ceiling is still in flight but stuck: the next ask starts a new one over it.
+  // A read past the ceiling is stuck: the next ask starts a new one over it.
   const { stillTrying: firstStillTrying } = useAutoRetry(
     state.failed || unanswered,
     () => fetchPage(state.query, undefined),
     { busy: state.loading && !unanswered },
   );
-  // A later page that failed keeps its cursor and its loader row, and is asked again the same way.
+  // A failed later page keeps its cursor and loader row, retried the same way.
   const failedCursor = nextCursor !== undefined && state.failedCursor === nextCursor ? nextCursor : undefined;
   const { stillTrying: pageStillTrying } = useAutoRetry(
     failedCursor,
@@ -428,10 +399,9 @@ export function AllChatsList({
   );
   const [view, setView] = useState<"chats" | "projects">("chats");
   const [filter, setFilter] = useState<ChatStatusFilter>("all");
-  // Working and Needs input are live chats only; the indexed rows are finished chats.
+  // Working and Needs input are live-only; indexed rows are finished chats.
   const indexed = filter === "all" || filter === "done";
-  // A search hides live chats under All, as before; a live-only filter searches their titles. When
-  // alone hides none: a live chat is in use now, so within any `since:`.
+  // A search hides live chats under All, as before; a live-only filter searches their titles. `since:` alone hides none: a live chat is in use now.
   const searched = withRecency(state.query.trim(), "any") !== "";
   const activeShown =
     filter === "all"
@@ -441,9 +411,9 @@ export function AllChatsList({
       : active.filter(
           (chat) => FILTER_STATES[filter].has(chat.state) && (indexed ? !searched : liveMatches(chat, state.query)),
         );
-  // The leaders show under All with no search; a filter or a search is about the chats.
+  // Leaders show under All with no search; a filter or search is about chats.
   const leadsShown = filter === "all" && !searched ? leads : [];
-  // The callbacks rows take keep their identity and read this render's values when called.
+  // Row callbacks keep their identity and read this render's values.
   const latest = useRef({ openFeedback, onOpenActive, onBring, selection: NO_KEYS as string[] });
   const openActive = useCallback((id: string) => latest.current.onOpenActive?.(id), []);
   const pills = useChatListStatusPills();
@@ -463,13 +433,12 @@ export function AllChatsList({
   );
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
   const entries = listEntries(rows, view, folded);
-  // A Shift-click range runs over the chats as the list shows them.
+  // A Shift-click range runs over chats as shown.
   const shown = entries.flatMap((entry) => (entry.kind === "chat" ? [entry.row] : []));
   const selection = useSelection(shown, state.query);
-  // The menu acts on the selection when the clicked row is in it, else on that row.
+  // The menu acts on the selection if the clicked row is in it, else on that row.
   const menuKeys = menuTarget ? (selection.has.has(menuTarget) ? selection.selected : [menuTarget]) : [];
-  // While rows are selected, Enter opens them and Escape clears them. The page listens, not the
-  // rows: WebKit does not focus a button on click, so after Cmd/Shift-click no row has focus.
+  // With a selection, Enter opens and Escape clears. The page listens, not rows: WebKit doesn't focus a button on click, so no row has focus after Cmd/Shift-click.
   const { selected, clear, collapse, click } = selection;
   useLayoutEffect(() => {
     latest.current = { openFeedback, onOpenActive, onBring, selection: selected };
@@ -497,7 +466,7 @@ export function AllChatsList({
   }, []);
   const toggleProject = useCallback(
     (key: string, open: boolean) => {
-      // A folded chat cannot stay selected: Enter or Bring would act on rows out of sight.
+      // A folded chat can't stay selected: Enter or Bring would act on hidden rows.
       clear();
       setFolded((current) => {
         const next = new Set(current);
@@ -512,8 +481,7 @@ export function AllChatsList({
     if (!onBring || selected.length === 0) return;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      // Let focused controls keep their native keyboard action: swallowing Enter on a focused
-      // button (the open failure's Try again, a header tab) would open the current selection instead.
+      // Focused controls keep their native keys: swallowing Enter on a button (open failure's Try again, a header tab) would open the selection instead.
       const control = target?.closest("button, input, textarea, select, a, [role=menu]");
       if (event.defaultPrevented || (control && !control.classList.contains("nt-all-row"))) return;
       if (event.key === "Enter") {
@@ -532,8 +500,7 @@ export function AllChatsList({
   // With every project folded nothing scrolls the loader away: it would fetch page after page.
   const pages = view === "chats" || entries.some((entry) => entry.kind === "chat");
   const count = entries.length + (nextCursor && pages ? 1 : 0);
-  // The rows' aria-setsize: unknown (-1, as ARIA has it) while another page may come, then the total.
-  // A count that grew with each page drew every mounted row again per page, and was never the total.
+  // aria-setsize: -1 (unknown, per ARIA) while another page may come, then the total. A count growing per page re-rendered every mounted row and was never the total.
   const setSize = nextCursor && pages ? -1 : entries.length;
   const loadMore = useCallback(
     (element: HTMLElement | null) => {
@@ -544,9 +511,7 @@ export function AllChatsList({
   const renderRow = (index: number, style: React.CSSProperties) => {
     const entry = entries[index];
     if (!entry) {
-      // The loader row stays while a failed page is asked again (its ref fires once per mount, so it
-      // asks nothing more); a failure that lasts turns it into one quiet line, which holds through the
-      // asks that follow (`stillTrying` spans the attempts in flight) until a page lands.
+      // The loader row stays while a failed page is retried (its ref fires once per mount, so it asks nothing more); a lasting failure becomes one quiet line, held through later asks (`stillTrying` spans attempts) until a page lands.
       if (pageStillTrying) {
         return (
           <output key={`more-${nextCursor}`} className="nt-all-item nt-chats-failed" style={style}>

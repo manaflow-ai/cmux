@@ -3,10 +3,8 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
 import { installJsdomScroller, scrollerEnd } from "./support/jsdomScroller";
 import { teardownDom } from "./support/domTeardown";
-import { JUMP_LATEST } from "../src/agent-session/acpmux/transcriptSelectors";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -44,6 +42,8 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+const { JUMP_LATEST } = await import("../src/agent-session/acpmux/transcriptSelectors");
 
 // jsdom has no layout: a 600 px viewport (the transcript's first height) over a long conversation,
 // and a scroll offset the test moves as the reader would.
@@ -262,7 +262,7 @@ test("scrolled up, a static button above the composer jumps to the latest messag
 });
 
 test("once shown, the button stays shown back inside its distance and hides only at the latest message", async () => {
-  // Leo 2026-10-28: "I don't want to see that fucking, like, jump to bottom button be jumping around
+  // Leo 2026-10-28: "I don't want to see that like, jump to bottom button be jumping around
   // jittering and flickering like that." A gesture that turns back across the distance it shows at
   // turned it off and on again; it now hides only once the view is back at the latest message.
   const root = createRoot(dom.window.document.getElementById("root")!);

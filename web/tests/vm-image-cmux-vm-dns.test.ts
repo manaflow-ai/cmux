@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { DNS_SCOPE_PATH, DNS_SMOKE_COMMAND, dnsCheckProblems, dnsScopeUnits, MACHINE_HEALTH_DIR, resolverBakeCommand } from "../scripts/cmux-vm-image/dns";
+import { DNS_SCOPE_PATH, DNS_SMOKE_COMMAND, dnsCheckProblems, dnsScopeUnits, MACHINE_HEALTH_DIR, resolverBakeCommand, SECOND_PROVIDER_DROP_IN } from "../scripts/cmux-vm-image/dns";
 import { runChild } from "./helpers/run-child";
 
 // cmux-dns-check runs against stubs of systemctl, journalctl, getent and tailscale on PATH and a
@@ -248,7 +248,7 @@ function scopeGuest(opts: { edge?: boolean; resolv?: string } = {}): Guest {
   if (opts.resolv === undefined) writeFileSync(g.resolv, FOREIGN_RESOLV);
   else if (opts.resolv === "link") symlinkSync(g.stub, g.resolv);
   else writeFileSync(g.resolv, opts.resolv);
-  stub(dir, "systemctl", `echo "systemctl $*" >> ${g.log}; rm -f ${dir}/link-dns ${dir}/link-domain`);
+  stub(dir, "systemctl", `echo "systemctl $*" >> ${g.log}; [ "$1" = restart ] && rm -f ${dir}/link-dns ${dir}/link-domain; exit 0`);
   stub(dir, "ip", `[ "$2" = -4 ] && echo "default via 169.254.77.1 dev eth0 "`);
   stub(dir, "resolvectl", [
     `echo "resolvectl $*" >> ${g.log}`,
@@ -267,11 +267,26 @@ async function scope(g: Guest) {
   return { code: r.status, stdout: r.stdout, calls: readFileSync(g.log, "utf8").trim().split("\n").filter(Boolean) };
 }
 
+describe("second resolver operator", () => {
+  test("appends after the provider's servers and its edge resolver: no empty DNS= reset, sorted after 60- and 61-", () => {
+    const text = dnsScopeUnits()[SECOND_PROVIDER_DROP_IN];
+    expect(SECOND_PROVIDER_DROP_IN).toBe("/etc/systemd/resolved.conf.d/65-cmux-dns-second-provider.conf");
+    // Both operators over both address families: on an edge-rule machine the provider's 61- drop-in resets the
+    // list to the edge resolver, and these are all that follow it (cmux-dns-scope no longer adds any).
+    expect(text).toContain("[Resolve]\nDNS=1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4 2606:4700:4700::1111 2001:4860:4860::8888\n");
+    expect(text.split("\n").filter((l) => /^DNS=\s*$/.test(l))).toEqual([]);
+    expect(["60-freestyle-vms.conf", "61-freestyle-tls.conf", path.basename(SECOND_PROVIDER_DROP_IN)].sort().at(-1)).toBe(path.basename(SECOND_PROVIDER_DROP_IN));
+    expect(resolverBakeCommand()).toContain("systemctl try-reload-or-restart systemd-resolved.service");
+  });
+});
+
 describe("cmux-dns-scope", () => {
   test("parses; the units run it from the provider's drop-in, resolv.conf and the stub", async () => {
     expect((await runChild("bash", ["-n", SCOPE])).status).toBe(0);
     const units = dnsScopeUnits();
     expect(units["/etc/systemd/system/cmux-dns-scope.service"]).toContain(`ExecStart=${DNS_SCOPE_PATH}`);
+    // A burst of path events on resume must not fail it with start-limit-hit (one new VM, 2026-11-30).
+    expect(units["/etc/systemd/system/cmux-dns-scope.service"]).toMatch(/\[Unit\][^[]*\nStartLimitIntervalSec=0\n/);
     const pathUnit = units["/etc/systemd/system/cmux-dns-scope.path"];
     for (const watched of ["/etc/systemd/resolved.conf.d/61-freestyle-tls.conf", "/etc/resolv.conf", "/run/systemd/resolve/stub-resolv.conf"]) {
       expect(pathUnit).toContain(`PathChanged=${watched}`);
@@ -279,20 +294,43 @@ describe("cmux-dns-scope", () => {
     expect(resolverBakeCommand()).toContain("systemctl enable --now cmux-dns-scope.path");
   });
 
-  test("the image roll's edge-rule clone (runs 45779971043, 45774103440): public resolvers behind the edge one", async () => {
+  test("the image roll's edge-rule clone (runs 45779971043, 45774103440): the edge names stay on the edge resolver, resolv.conf is the stub", async () => {
     const g = scopeGuest();
     const r = await scope(g);
     expect(r.code).toBe(0);
-    // The edge resolver stays first for every name; the public ones answer when it does not.
-    const ours = readFileSync(path.join(g.run, "62-cmux-dns-scope.conf"), "utf8");
-    expect(ours).toContain("[Resolve]\nDNS=\nDNS=10.32.0.28 2606:4700:4700::1111 2001:4860:4860::8888 8.8.8.8 8.8.4.4\nDomains=~.\n");
-    expect(r.calls).toContain("systemctl restart systemd-resolved.service");
     // *.cmux.internal only ever goes to the edge resolver, on the default-route link.
     expect(r.calls).toContain("resolvectl dns eth0 10.32.0.28");
     expect(r.calls).toContain("resolvectl domain eth0 ~cmux.internal");
     expect(r.calls).toContain("resolvectl default-route eth0 false");
     // The provider's plain resolv.conf goes back to the stub, so every program asks resolved.
     expect(readlinkSync(g.resolv)).toBe(g.stub);
+    // The public resolvers behind the edge one are the image's drop-in, not a file this pass writes.
+    expect(existsSync(path.join(g.run, "62-cmux-dns-scope.conf"))).toBe(false);
+  });
+
+  test("no pass ever starts, stops, reloads or restarts resolved (a new machine's resolver hit its start limit, 2026-12-01)", async () => {
+    // The base's resolved cannot reload, so try-reload-or-restart was a stop and a start per change. With the
+    // provider's own restarts that reached five starts in 10 s, resolved's start limit, and a new machine had
+    // no resolver process for about 25 s. Every state this script meets is run here; none may call systemctl.
+    expect(readFileSync(SCOPE, "utf8")).not.toMatch(/^[^#]*\bsystemctl\b/m);
+    const all: string[] = [];
+    const g = scopeGuest();
+    all.push(...(await scope(g)).calls);
+    // The pass the resolv.conf relink starts: everything in place.
+    all.push(...(await scope(g)).calls);
+    // The provider's agent rewrites its drop-in as a delete, then a create.
+    rmSync(path.join(g.conf, "61-freestyle-tls.conf"));
+    const gone = await scope(g);
+    expect(gone.calls).toEqual([]);
+    writeFileSync(path.join(g.conf, "61-freestyle-tls.conf"), EDGE_DROPIN);
+    const back = await scope(g);
+    expect(back.calls).toEqual(["resolvectl dns eth0", "resolvectl domain eth0"]);
+    all.push(...back.calls);
+    // A machine made by an earlier image still has the old drop-in.
+    mkdirSync(g.run, { recursive: true });
+    writeFileSync(path.join(g.run, "62-cmux-dns-scope.conf"), "stale\n");
+    all.push(...(await scope(g)).calls);
+    expect(all.filter((c) => c.startsWith("systemctl"))).toEqual([]);
   });
 
   test("a second pass with everything in place changes nothing; a resolved restart gets the link back", async () => {
@@ -301,25 +339,49 @@ describe("cmux-dns-scope", () => {
     const quiet = await scope(g);
     expect(quiet.calls).toEqual(["resolvectl dns eth0", "resolvectl domain eth0"]);
     expect(quiet.stdout).toBe("");
-    // A restart of resolved (cmux-dns-check --restart, machine-health's heal) forgets runtime link settings;
-    // it rewrites the stub, the path unit runs the script, and the link comes back without another restart.
+    // A restart of resolved by something else (cmux-dns-check --restart, machine-health's heal, the provider's
+    // agent) forgets runtime link settings; it rewrites the stub, the path unit runs the script, and the link
+    // comes back.
     rmSync(path.join(g.dir, "link-dns"));
     rmSync(path.join(g.dir, "link-domain"));
     const again = await scope(g);
     expect(again.calls).toEqual(["resolvectl dns eth0", "resolvectl domain eth0", "resolvectl dns eth0 10.32.0.28", "resolvectl domain eth0 ~cmux.internal", "resolvectl default-route eth0 false"]);
   });
 
-  test("a machine without the provider's TLS drop-in is left alone, and loses a stale drop-in of ours", async () => {
+  test("a machine without the provider's TLS drop-in is left alone, and loses an earlier version's drop-in with no restart", async () => {
     const g = scopeGuest({ edge: false, resolv: "link" });
     const r = await scope(g);
     expect(r.code).toBe(0);
     expect(r.calls).toEqual([]);
-    expect(existsSync(path.join(g.run, "62-cmux-dns-scope.conf"))).toBe(false);
     mkdirSync(g.run);
     writeFileSync(path.join(g.run, "62-cmux-dns-scope.conf"), "stale\n");
     const stale = await scope(g);
     expect(existsSync(path.join(g.run, "62-cmux-dns-scope.conf"))).toBe(false);
-    expect(stale.calls).toEqual(["systemctl try-reload-or-restart systemd-resolved.service"]);
+    expect(stale.calls).toEqual([]);
+  });
+
+  test("a stub resolved is still rewriting after the provider's restart is waited for, then linked (roll 45939027983)", async () => {
+    const g = scopeGuest();
+    rmSync(g.stub);
+    // The provider's agent restarted resolved just before this pass: the stub comes back a moment later.
+    const pending = runChild("bash", ["-c", `sleep 1; printf 'nameserver 127.0.0.53\\n' > ${g.stub}`], { timeout: 10_000 });
+    const r = await scope(g);
+    await pending;
+    expect(lstatSync(g.resolv).isSymbolicLink()).toBe(true);
+    expect(r.stdout).toContain(`linked ${g.resolv} to ${g.stub}`);
+  });
+
+  test("a stub that never names a nameserver leaves the plain file, within the bound", async () => {
+    const g = scopeGuest();
+    writeFileSync(g.stub, "");
+    const started = Date.now();
+    const r = await runChild("bash", [SCOPE], {
+      env: { PATH: `${path.join(g.dir, "bin")}:${systemPath()}`, CMUX_DNS_CONF_DIR: g.conf, CMUX_DNS_RUN_DIR: g.run, CMUX_DNS_RESOLV_CONF: g.resolv, CMUX_DNS_STUB: g.stub, CMUX_DNS_STUB_WAIT_S: "2" },
+      timeout: 30_000,
+    });
+    expect(r.status).toBe(0);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(readFileSync(g.resolv, "utf8")).toBe(FOREIGN_RESOLV);
   });
 
   test("a resolv.conf that names any other server is not replaced", async () => {

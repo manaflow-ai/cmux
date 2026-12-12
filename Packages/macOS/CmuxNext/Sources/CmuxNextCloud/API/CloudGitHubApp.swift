@@ -71,13 +71,12 @@ public enum CloudGitHubApp: String, Equatable, Sendable {
     }
 
     /// The route's path for `team` (a `team_…` id); nil for anything else, so no other text reaches the URL.
+    /// Rust's rule (cmux-cloud-machine `github::path`, op `cloud_model_github_path`).
     public static func path(team: String) -> String? {
-        let id = team.utf8.dropFirst(5)
-        guard team.hasPrefix("team_"), (1...120).contains(id.count), id.allSatisfy(idBytes.contains) else { return nil }
-        return "/v1/integrations/github/status?team=\(team)"
+        struct Request: Encodable { var team: String }
+        struct Reply: Decodable { var path: String? }
+        return CloudMachineRules().call("cloud_model_github_path", Request(team: team), as: Reply.self)?.path
     }
-
-    private static let idBytes = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-".utf8)
 
     /// Only the pages `integration.connect` answers may open: the App's installation page
     /// (https://github.com/apps/<slug>/installations/new, or `/new/permissions` preselecting the repository's owner), or,

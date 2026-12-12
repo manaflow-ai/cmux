@@ -11,7 +11,7 @@ import CmuxNextSettings
 /// data as an internal page tab of the active window, for screenshots
 /// (`debug.window_snapshot`) and dogfood before the real Home wiring.
 /// Compiled out of Release with this whole file.
-extension InternalPageID {
+nonisolated extension InternalPageID {
     static let homeNativeFixture = InternalPageID(rawValue: "home-native-fixture")
 }
 
@@ -158,7 +158,7 @@ final class DebugHomeNativeFixture: InternalPageProvider {
                 return .object(["error": .string("no Home host view")])
             }
             if params["action"]?.stringValue == "chief_name" { return .object(["ok": .bool(host.debugEditChiefName(close: params["close"]?.boolValue == true))]) }
-            // chief_tab: the profile opens at `profile` (details, settings or computer; `tab` names a Home tab), as the pet's Chief Pet Settings… opens it.
+            // chief_tab: the profile opens at `profile` (details, settings or computer; `tab` names a Home tab).
             if params["action"]?.stringValue == "chief_tab" { return .object(["ok": .bool(HomeChiefProfileTab(rawValue: params["profile"]?.stringValue ?? "").map(host.openProfile) ?? false)]) }
             if params["action"]?.stringValue == "chief_control" { return .object(["ok": .bool(true), "named": host.debugNamedChief.map { .string($0) } ?? .null]) }
             guard let key = params["key"]?.stringValue else { return .object(["error": .string("engine_set needs key")]) }

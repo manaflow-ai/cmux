@@ -6,7 +6,7 @@
 // step lighter at #1b1b1b, the ink white at about 81%), with the same 6% and 9% washes.
 {
   "name": "Folio Dark",
-  "description": "A document workspace, Dark: a near-black page, soft ink, a quiet tree sidebar, blue links.",
+  "description": "Dark pages with blue links.",
 
   // The terminal follows the page; the window, sidebar and pages take this theme.
   "appearance.theme": "Builtin Dark",
@@ -54,7 +54,7 @@
 
   // Layout: flat, with one hairline between the sidebar and the page (the sidebar is separated by
   // its tone and that line, never by a card or a gutter); the tab strip shaded a step apart from the page.
-  "appearance.chromeStyle": "flat-sidebar-line",
+  "appearance.chromeStyle": "flat",
   "appearance.borders": "default",
   "appearance.titleAreaTone": "subtleTone",
   "appearance.focusIndicator": "tabs",

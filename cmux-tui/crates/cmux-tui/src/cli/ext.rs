@@ -15,6 +15,7 @@ mod daemon;
 mod design;
 mod design_system;
 mod dev;
+mod headless;
 #[cfg(test)]
 mod kinds_tests;
 mod pack;
@@ -79,7 +80,8 @@ pub(super) mod exit {
 
 const HELP: &str = "\
 cmux ext: make a cmux extension and watch it change as you work.
-  cmux ext new NAME [--kind K] a working extension folder ./NAME on the SDK this cmux ships;
+  cmux ext new NAME [--kind K]
+                               a working extension folder ./NAME on the SDK this cmux ships;
                                K: sidebar (default, a sidebar section), session-info (a section
                                in an agent chat's Session Info), pane (a view in a tab),
                                newtab (a view over the New Tab composer, picked in tabs.newTabApp),
@@ -97,14 +99,28 @@ cmux ext: make a cmux extension and watch it change as you work.
                                files it names) and cmux-app.v2.json in DIR/release; prints the sha256
   cmux ext dev [DIR]           load DIR into cmux, then reload it on every save (Ctrl-C stops)
   cmux ext dev --once --json   one validate + build + reload; exit 0 ok, 1 load, 3 no cmux, 4 manifest, 5 build
+  cmux ext dev --once --headless --json
+                               the same with no cmux running: built, then loaded and rendered once
+                               here by the app host cmux runs (host calls answer empty); for CI
+                               and machines with no window
   cmux ext shot [DIR] [--out PNG] [--record] [--json]
                                one reload, then what it rendered: the view's outline, its design
                                warnings and a picture of the cmux window that shows it; exit 6
                                no picture. --record writes the scene (a widget: each declared size)
                                into DIR/preview/scenes.json; exit 9 when it cannot
+  cmux ext shot [DIR] --no-reload [--out PNG] [--json]
+                               a picture of the running instance as it is now (its live state,
+                               a counter mid-count): no build, no reload, no outline
   cmux ext add SOURCE [--no-install]
                                add someone's extension: a git URL, OWNER/NAME[@REF], a GitHub
-                               /tree/REF/PATH link, URL#PATH, or a folder; again to update it
+                               /tree/REF/PATH link, URL#PATH, or a folder; again to update it.
+                               It asks you to install it (a card in cmux); `ext dev` or `ext shot`
+                               in its own source folder takes it over and says how to go back
+  cmux apps install local/NAME
+                               install a loaded extension (a card in cmux asks you first);
+                               until then it loads as a preview. ext dev and ext add ask for you
+  cmux apps install github.com/OWNER/REPO
+                               install one from its repository the same way
   cmux ext share [DIR]         the link that adds yours (checks it is pushed and built); a
                                folder with no origin yet is published first (below)
   cmux ext search [WORDS]      extensions people tagged cmux-extension on GitHub
@@ -154,6 +170,8 @@ pub(super) struct DevOptions {
     pub bun: Option<PathBuf>,
     /// Render a widget at every size it declares (`ext shot --record`; `ext dev` renders one).
     pub every_size: bool,
+    /// `--headless` (with `--once`): load and render in this process, no cmux needed.
+    pub headless: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -275,6 +293,7 @@ pub(super) fn parse(words: &[String]) -> Result<Request, String> {
                 build_timeout: dev::BUILD_TIMEOUT,
                 bun: None,
                 every_size: false,
+                headless: false,
             };
             let mut dir = None;
             let mut words = rest.iter();
@@ -284,6 +303,7 @@ pub(super) fn parse(words: &[String]) -> Result<Request, String> {
                     "--keep" => options.remove_on_exit = false,
                     "--remove-on-exit" => options.remove_on_exit = true,
                     "--no-install" => options.install = false,
+                    "--headless" => options.headless = true,
                     "--build" => {
                         options.build = Some(
                             words.next().ok_or_else(|| usage("--build needs a command"))?.clone(),
@@ -306,6 +326,11 @@ pub(super) fn parse(words: &[String]) -> Result<Request, String> {
             }
             if let Some(dir) = dir {
                 options.dir = dir;
+            }
+            if options.headless && !options.once {
+                return Err(usage(
+                    "--headless goes with --once: cmux ext dev --once --headless --json",
+                ));
             }
             Ok(Request::Dev(options))
         }
@@ -336,6 +361,7 @@ pub(super) fn parse(words: &[String]) -> Result<Request, String> {
             // One `ext dev --once` reload with no install card, plus where the picture goes.
             let mut out = None;
             let mut record = false;
+            let mut no_reload = false;
             let mut dev = vec!["dev".to_string(), "--once".into(), "--no-install".into()];
             let mut words = rest.iter();
             while let Some(word) = words.next() {
@@ -346,6 +372,7 @@ pub(super) fn parse(words: &[String]) -> Result<Request, String> {
                         _ => return Err(usage("--out needs a file path")),
                     },
                     "--record" => record = true,
+                    "--no-reload" => no_reload = true,
                     "--once" | "--keep" | "--remove-on-exit" | "--no-install" => {
                         return Err(usage(&format!(
                             "{word}: ext shot reloads once and installs nothing"
@@ -358,10 +385,15 @@ pub(super) fn parse(words: &[String]) -> Result<Request, String> {
                     _ => dev.push(word.clone()),
                 }
             }
+            if no_reload && record {
+                return Err(usage(
+                    "--record writes the scene a reload draws; --no-reload draws none (drop one)",
+                ));
+            }
             match parse(&dev)? {
                 Request::Dev(mut dev) => {
                     dev.every_size = record;
-                    Ok(Request::Shot(shot::ShotOptions { dev, out, record }))
+                    Ok(Request::Shot(shot::ShotOptions { dev, out, record, no_reload }))
                 }
                 _ => Err(usage("ext shot")),
             }
@@ -1146,6 +1178,10 @@ pub(super) fn capabilities_table(data: &Value) -> String {
     if let Some(version) = data.field("apiVersion").as_str() {
         out.push_str(&format!("cmux app API {version}\n"));
     }
+    out.push_str(
+        "Each surface's reference, with a working example: cmux customize docs [SURFACE]; \
+copy-paste prompts for common goals: cmux customize prompts\n",
+    );
     out
 }
 
@@ -1190,7 +1226,7 @@ fn list_or_remove(global: &GlobalArgs, request: Request, json_out: bool) -> i32 
                 }
                 Ok(false) => {
                     eprintln!(
-                        "cmux: cmux ext dev did not load {app}; other apps: cmux apps remove {app}"
+                        "cmux: `cmux ext dev` did not load {app}; other apps: `cmux apps remove {app}`"
                     );
                     1
                 }

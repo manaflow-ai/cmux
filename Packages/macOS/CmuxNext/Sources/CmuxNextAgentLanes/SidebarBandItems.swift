@@ -23,22 +23,22 @@ public struct SidebarBandItems {
         .chief: ChiefSidebar.openAction,
         .automations: "automations.show",
         .forum: "forum.show",
+        .feed: "feed.show",
     ]
 
     /// Presentation of every built-in, app and workspace item in `layout` (a closed workspace dimmed); `registered` says
     /// whether an action exists. Notifications carries `unread`, Home (built-in or app) a dot for `homeUnread` (its
-    /// unread conversations, ``HomeService/unreadConversations``), the Chief its status (`ChiefSidebar`) and the
-    /// Chief item the picture `chiefFavicon` (its worn upload's, ``ChiefSidebarPictures``), and each
+    /// unread conversations, ``HomeService/unreadConversations``), the Chief its status (`ChiefSidebar`), and each
     /// built-in carries its action's `shortcut` for its tooltip. The update
     /// notice is the footer's pill, never an item control (SIDEBAR-FOOTER-MINIMAL). `showsStore` false hides the App Store,
-    /// `showsForum` false the Forum.
+    /// `showsForum` false the Forum, `showsFeed` false the Feed.
     public static func info(for layout: SidebarLayoutDocument, registered: (ActionID) -> Bool,
                          unread: Int = 0,
-                         homeUnread: Int = 0, showsStore: Bool = true, showsForum: Bool = false,
+                         homeUnread: Int = 0, showsStore: Bool = true, showsForum: Bool = false, showsFeed: Bool = false,
                          app: (String) -> SidebarItemInfo = { SidebarItemInfo.fallback(for: .app($0)) },
                          shortcut: (ActionID) -> String? = { _ in nil },
                          workspace: (LayoutItemRef) -> SidebarItemInfo? = { _ in nil },
-                         chiefFavicon: SidebarFavicon? = nil, listed: [LayoutItem] = []) -> [LayoutItemID: SidebarItemInfo] {
+                         listed: [LayoutItem] = []) -> [LayoutItemID: SidebarItemInfo] {
         var infos: [LayoutItemID: SidebarItemInfo] = [:]
         // `listed`: the built-ins the list draws in a group or a machine list, described as the bands' are.
         for item in layout.sections.flatMap(\.items) + listed {
@@ -50,14 +50,13 @@ public struct SidebarBandItems {
                 continue
             }
             guard let builtIn = item.ref.builtIn else { continue }
-            var info = builtIn.defaultInfo(showsStore: showsStore, showsForum: showsForum)
+            var info = builtIn.defaultInfo(showsStore: showsStore, showsForum: showsForum, showsFeed: showsFeed)
             info.isMissing = !(builtInActions[builtIn].map(registered) ?? false)
             info.shortcut = builtInActions[builtIn].flatMap(shortcut)
             if builtIn == .notifications { info.badge = unread > 0 ? unread : nil } else if builtIn == .home {
                 ChiefSidebar.shared.decorateHome(&info, homeUnread: homeUnread)
             } else if builtIn == .chief {
                 ChiefSidebar.shared.decorate(&info)
-                info.favicon = chiefFavicon
             }
             infos[item.id] = info
         }

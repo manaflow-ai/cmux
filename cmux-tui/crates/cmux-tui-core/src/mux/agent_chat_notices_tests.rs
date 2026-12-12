@@ -625,6 +625,7 @@ fn posted(changes: &[Value]) -> Vec<Notice> {
     for change in changes.iter().flat_map(|change| [change, change]) {
         let mut next = Chat::of(change).expect("a local chat");
         next.notified_turn = before.as_ref().and_then(|chat| chat.notified_turn.clone());
+        next.notified_lost = before.as_ref().is_some_and(|chat| chat.notified_lost);
         next.keep_asks(before.as_ref());
         notices.extend(next.notices(before.as_ref()));
         before = Some(next);
@@ -730,6 +731,64 @@ fn a_failed_turn_says_why_it_failed() {
     assert_eq!(notices[0].title, "Review hit a rate limit");
     assert_eq!(notices[0].subtitle.as_deref(), Some("rate_limit"));
     assert_eq!(notices[0].body, "You've hit your usage limit");
+}
+
+#[test]
+fn a_lost_notice_suppresses_the_later_failed_summary() {
+    let lost = summary("lost", 10, false, None, false);
+    let failed = summary("done", 12, false, Some(("t1", "failed")), false);
+    let notices = posted(&[lost, failed]);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].key, "lost-10");
+    assert!(notices[0].title.ends_with("stopped responding"));
+}
+
+#[test]
+fn a_lost_notice_survives_an_intermediate_summary_until_failed() {
+    let lost = summary("lost", 10, false, None, false);
+    let intermediate = summary("idle", 11, false, None, false);
+    let failed = summary("done", 12, false, Some(("t1", "failed")), false);
+    let notices = posted(&[lost, intermediate, failed]);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].key, "lost-10");
+}
+
+#[test]
+fn a_new_lost_transition_after_a_new_turn_still_notifies() {
+    let first_lost = summary("lost", 10, false, None, false);
+    let new_turn = summary("working", 11, false, None, false);
+    let second_lost = summary("lost", 12, false, None, false);
+    let notices = posted(&[first_lost, new_turn, second_lost]);
+    assert_eq!(notices.len(), 2);
+    assert_eq!(notices[0].key, "lost-10");
+    assert_eq!(notices[1].key, "lost-12");
+}
+
+#[test]
+fn a_lost_active_turn_is_not_suppressed_by_a_previous_completed_turn() {
+    let mut before = Chat::of(&summary("working", 10, false, Some(("t1", "completed")), false))
+        .expect("a working chat");
+    before.notified_turn = Some("t1".into());
+    let mut lost = Chat::of(&summary("lost", 12, false, Some(("t1", "completed")), false))
+        .expect("a lost chat");
+    lost.notified_turn = before.notified_turn.clone();
+    let notices = lost.notices(Some(&before));
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].title.ends_with("stopped responding"));
+}
+
+#[test]
+fn a_later_lost_transition_is_not_suppressed_by_an_older_failed_turn() {
+    let mut before = Chat::of(&summary("done", 10, false, Some(("t1", "failed")), false))
+        .expect("a failed chat");
+    assert_eq!(before.notices(None).len(), 1);
+    let mut lost =
+        Chat::of(&summary("lost", 12, false, Some(("t1", "failed")), false)).expect("a lost chat");
+    lost.notified_turn = before.notified_turn.clone();
+    lost.notified_lost = before.notified_lost;
+    let notices = lost.notices(Some(&before));
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].title.ends_with("stopped responding"));
 }
 
 #[test]
@@ -914,4 +973,65 @@ fn a_given_handle_names_the_notice_before_the_task_title() {
     }))
     .expect("a local chat");
     assert_eq!(chat.name, "Mango");
+}
+
+/// cmux#66105: a turn that ends with the next one already running (a queued message, an
+/// auto-continue) posts no "finished", and a "finished" posted for a turn is over once the next
+/// turn starts, so a running chat never shows a finished dot.
+#[test]
+fn a_turn_the_next_one_follows_at_once_posts_no_finished() {
+    let running = |turn: Option<&str>| {
+        Chat::of(&json!({
+            "sessionId": "chat-1", "title": "Review", "indicator": "working", "status": "running",
+            "unread": false, "lastSeq": 20,
+            "lastTurn": turn.map_or(Value::Null, |t| json!({"turnId": t, "status": "completed"})),
+        }))
+        .expect("a local chat")
+    };
+    // Back to back: the watch hears turn-1 end in the same change that shows turn-2 running.
+    let before = running(None);
+    let mut next = running(Some("turn-1"));
+    assert!(next.running);
+    assert!(next.notices(Some(&before)).is_empty(), "no finished while the next turn runs");
+    assert_eq!(next.held_turn.as_deref(), Some("turn-1"), "held while the chat runs");
+    // Then turn-2 ends unseen: that one is finished, and turn-1 is passed over.
+    let mut done = ended("turn-2", true, false);
+    done.notified_turn = next.notified_turn.clone();
+    done.held_turn = next.held_turn.clone();
+    let keys: Vec<_> = done.notices(Some(&next)).into_iter().map(|n| n.key).collect();
+    assert_eq!(keys, ["done-turn-2"]);
+    // A finished chat that starts its next turn is running again: `apply` reads its notices.
+    let restarted = running(Some("turn-2"));
+    assert!(restarted.running && !done.running, "the change `apply` reads as a start");
+}
+
+/// acpmux records a turn before it flips the chat's status, so a change in between shows the
+/// turn `completed` with the chat still `running`. The chat then stops running with nothing
+/// following: that turn's "finished" must still post (the notify-one-per-chat probe lost the
+/// second turn's notice to this).
+#[test]
+fn a_completed_turn_seen_before_the_status_flips_posts_finished_once_idle() {
+    let summary = |status: &str, unread: bool| {
+        Chat::of(&json!({
+            "sessionId": "chat-1", "title": "Review", "indicator": "done", "status": status,
+            "unread": unread, "lastSeq": 20,
+            "lastTurn": {"turnId": "turn-2", "status": "completed"},
+        }))
+        .expect("a local chat")
+    };
+    let first = ended("turn-1", false, false);
+    let mut recorded = summary("running", true);
+    assert!(recorded.notices(Some(&first)).is_empty(), "the chat still runs");
+    assert_eq!(recorded.held_turn.as_deref(), Some("turn-2"));
+    let mut idle = summary("idle", true);
+    idle.held_turn = recorded.held_turn.clone();
+    idle.notified_turn = recorded.notified_turn.clone();
+    let keys: Vec<_> = idle.notices(Some(&recorded)).into_iter().map(|n| n.key).collect();
+    assert_eq!(keys, ["done-turn-2"]);
+    // Read in between (unread cleared), the held turn still posts.
+    let mut quiet = summary("idle", false);
+    quiet.held_turn = recorded.held_turn.clone();
+    let keys: Vec<_> = quiet.notices(Some(&recorded)).into_iter().map(|n| n.key).collect();
+    assert_eq!(keys, ["done-turn-2"]);
+    assert!(idle.held_turn.is_none());
 }

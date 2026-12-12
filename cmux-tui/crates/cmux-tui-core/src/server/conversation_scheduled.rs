@@ -18,6 +18,7 @@ use crate::conversation_store::ConversationEvent;
 use crate::conversation_store::scheduled::{
     Delivery, ScheduleRejected, ScheduledEdit, ScheduledMessage,
 };
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// `conversation-scheduled-list`, `conversation-scheduled-op` and the
 /// `conversation-scheduled-changed` event on `subscribe`.

@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! Concurrency regression for Stop racing a completed turn.
 //!
 //! `finish_turn` and `stop_auto_resume` must acquire the retry and append state in
@@ -13,7 +14,7 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 fn fake_hub() -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = serde_json::from_value::<Config>(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake"

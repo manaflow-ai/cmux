@@ -17,8 +17,7 @@ enum MiscHandlerStrings {
     static var untitledTab: String { String(localized: "handlers.misc.closed.untitledTab", defaultValue: "Untitled Tab", table: "MiscHandlers", bundle: .module.inAppLanguage) }
     static var untitledScreen: String { String(localized: "handlers.misc.closed.untitledScreen", defaultValue: "Untitled Screen", table: "MiscHandlers", bundle: .module.inAppLanguage) }
     static var untitledWorkspace: String { String(localized: "handlers.misc.closed.untitledWorkspace", defaultValue: "Untitled Workspace", table: "MiscHandlers", bundle: .module.inAppLanguage) }
-    static var cloud: String { String(localized: "handlers.misc.unavailable.cloud", defaultValue: "This version of cmux can't run this Cloud action. Update cmux, then try again.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
-    static var reactGrabFailed: String { String(localized: "handlers.misc.reactGrabFailed", defaultValue: "React Grab could not load on this page.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
+    static func cloudUnbound(_ id: ActionID) -> String { String(format: String(localized: "handlers.misc.unavailable.cloudAction", defaultValue: "This build has no handler for the Cloud action `%@`, so it can't run. Report that action name.", table: "MiscHandlers", bundle: .module.inAppLanguage), id.rawValue) }
     /// A browser tab refused while `browser.enabled` is off.
     static var browserOff: String { String(localized: "handlers.misc.browserOff", defaultValue: "The cmux browser is off. Run Enable cmux Browser to open web pages in cmux.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
     static var defaultBrowserIsCmux: String {
@@ -35,7 +34,23 @@ enum MiscHandlerStrings {
     static var terminalChatSwitchToChat: String { String(localized: "handlers.misc.terminalChat.switchToChat", defaultValue: "Switch to Chat", table: "MiscHandlers", bundle: .module.inAppLanguage) }
     /// Toggle Terminal and Chat's row on a chat a terminal runs.
     static var terminalChatSwitchToTerminal: String { String(localized: "handlers.misc.terminalChat.switchToTerminal", defaultValue: "Switch to Terminal", table: "MiscHandlers", bundle: .module.inAppLanguage) }
-    static var terminalChatHarness: String { String(localized: "handlers.misc.failed.terminalChatHarness", defaultValue: "Only Claude Code and Codex sessions can open as a chat.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
+    static var terminalChatHarness: String { String(localized: "handlers.misc.failed.terminalChatHarness", defaultValue: "Only Claude Code, Codex and Antigravity sessions can open as a chat.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
+    /// Switch to Chat on a terminal whose agent is mid-turn and whose chat takes the conversation over (TerminalChatHandOff): the question.
+    static var terminalChatCutsTurnTitle: String { String(localized: "handlers.misc.terminalChat.cutsTurn.title", defaultValue: "Stop this turn and switch to chat?", table: "MiscHandlers", bundle: .module.inAppLanguage) }
+    static var terminalChatCutsTurnBody: String { String(localized: "handlers.misc.terminalChat.cutsTurn.body", defaultValue: "The agent is still working in the terminal. Its conversation runs in one place at a time, so the switch stops the turn. Its work so far stays.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
+    /// Switch to Terminal on a chat whose agent runs work in the background: the question.
+    static var terminalChatStopsWorkTitle: String { String(localized: "handlers.misc.terminalChat.stopsWork.title", defaultValue: "Stop background work and switch to terminal?", table: "MiscHandlers", bundle: .module.inAppLanguage) }
+    static var terminalChatStopsWorkBody: String { String(localized: "handlers.misc.terminalChat.stopsWork.body", defaultValue: "This chat runs work in the background, such as a process or a subagent. That work stops when the conversation moves to a terminal.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
+    /// Switch to Chat on a terminal whose idle agent still runs a process it started (acpmux `terminal.works_below`): the question.
+    static var terminalChatEndsWorkTitle: String { String(localized: "handlers.misc.terminalChat.endsWork.title", defaultValue: "Stop background work and switch to chat?", table: "MiscHandlers", bundle: .module.inAppLanguage) }
+    static var terminalChatEndsWorkBody: String { String(localized: "handlers.misc.terminalChat.endsWork.body", defaultValue: "The agent in the terminal still runs a process it started. The switch ends the agent, and that process can stop with it.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
+    static var terminalChatWorksBelow: String { String(localized: "handlers.misc.failed.terminalChatWorksBelow", defaultValue: "The agent in the terminal still runs work in the background. Quit it there, then switch again.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
+    static var terminalChatStopAndSwitch: String { String(localized: "handlers.misc.terminalChat.stopAndSwitch", defaultValue: "Stop and Switch", table: "MiscHandlers", bundle: .module.inAppLanguage) }
+    static var terminalChatNoAgentProcess: String { String(localized: "handlers.misc.failed.terminalChatNoAgentProcess", defaultValue: "cmux could not find the agent in the terminal. Quit it there, then switch again.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
+    /// A chat that could not take its conversation from a terminal, by acpmux's reason (TerminalChatHandOff `refusal`).
+    static var terminalChatAgentStillRuns: String { String(localized: "handlers.misc.failed.terminalChatAgentStillRuns", defaultValue: "The agent in the terminal did not stop. Quit it there, then switch again.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
+    static var terminalChatRunsElsewhere: String { String(localized: "handlers.misc.failed.terminalChatRunsElsewhere", defaultValue: "This conversation still runs in another program. Quit it there, then switch again.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
+    static var terminalChatTakeOverFailed: String { String(localized: "handlers.misc.failed.terminalChatTakeOverFailed", defaultValue: "The chat could not take the conversation from the terminal.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
     /// A Simulator shortcut (Home, Rotate, Appearance, Software Keyboard) with no phone tab focused.
     static var noPhoneTab: String { String(localized: "handlers.misc.failed.noPhoneTab", defaultValue: "No phone tab is focused.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
     static var noBrowser: String { String(localized: "handlers.misc.failed.noBrowser", defaultValue: "No browser tab is focused.", table: "MiscHandlers", bundle: .module.inAppLanguage) }

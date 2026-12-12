@@ -16,28 +16,8 @@ extension IPhoneHostService {
             guard let settings = settings() else { throw CocoaError(.featureUnsupported) }
             try await settings.setSetting(at: MobileSettings.allowIPhoneConnectionsPath, to: .bool(on), by: .user)
         }
-        // A chat row changes only its own durable Rust-owned exposure entry. A page without a
-        // session retains the legacy account-wide switch for new-tab/old-host compatibility.
-        control.setForSession = { [weak self] on, sessionID in
-            guard let self else { throw CocoaError(.featureUnsupported) }
-            if let sessionID, !sessionID.isEmpty {
-                try await self.supervisor.setSessionExposure(sessionID: sessionID, allowed: on)
-            } else {
-                guard let settings = settings() else { throw CocoaError(.featureUnsupported) }
-                try await settings.setSetting(at: MobileSettings.allowIPhoneConnectionsPath, to: .bool(on), by: .user)
-            }
-        }
-        control.sessionState = { [weak self] sessionID in
-            guard let self, let settings = settings() else { return nil }
-            return Self.remoteControlState(signedIn: auth.isSignedIn, servesPhones: servesPhones,
-                                           allowed: settings.snapshot.mobile.allowIPhoneConnections,
-                                           sessionID: sessionID, exposureConfigured: sessionExposureConfigured,
-                                           exposedSessionIDs: exposedSessionIDs,
-                                           blockedSessionIDs: blockedSessionIDs,
-                                           exposureAvailable: sessionExposureAvailable,
-                                           exposureKnown: sessionExposureKnown,
-                                           revision: sessionExposureRevision)
-        }
+        // The tip's Remote Control is one app-wide switch (no per-chat exposure from the Mac's pages):
+        // its rows write the setting above and read the state below.
         // Set last: setting it pushes the state to the open pages.
         control.state = { [weak self] in
             guard let self, let settings = settings() else { return nil }
@@ -73,6 +53,6 @@ extension IPhoneHostService {
             // authorize; a concrete chat above fails closed until host state is authoritative.
             on = allowed
         }
-        return AgentPaneRemoteControl.State(on: on, revision: revision)
+        return AgentPaneRemoteControl.State(on: on)
     }
 }

@@ -88,7 +88,7 @@ await requireBrowserLane("see-through-blur.test.ts", async () => {
     `import { attachSeeThroughBlur } from ${JSON.stringify(path.join(source, "ui/glass/seeThroughBlur.ts"))};
      Object.assign(window, { attachSeeThroughBlur });`,
   );
-  const built = await Bun.build({ entrypoints: [entry], target: "browser" });
+  const built = await Bun.build({ entrypoints: [entry], format: "iife", target: "browser" });
   if (!built.success) throw new Error(built.logs.join("\n"));
   const script = await built.outputs[0]!.text();
   fs.rmSync(path.dirname(entry), { recursive: true, force: true });
@@ -421,6 +421,30 @@ await requireBrowserLane("see-through-blur.test.ts", async () => {
       });
       await settle(page);
       expect(await underlay()).toBe("40%");
+      await page.close();
+    });
+
+    // A parked chat's dock stays mounted under New Tab, hidden at the pane's foot (PaneBody.tsx
+    // PARKED_DOCK_STYLE). A long suggestions list reached it and swapped the glass for the opaque
+    // underlay (Lucas, 2026-12-01). A hidden dock hides nothing, so the page still blurs itself.
+    test("over a hidden composer (a parked chat's dock) the surface drops its underlay", async () => {
+      const page = await open(browser);
+      await page.evaluate(() => {
+        const dock = document.createElement("div");
+        dock.className = "dock";
+        dock.style.cssText = "position:absolute;left:0;right:0;bottom:0;height:60px;visibility:hidden";
+        dock.append(document.createElement("div"));
+        document.querySelector(".stage")!.append(dock);
+      });
+      await attach(page, { dock: true });
+      expect(
+        await page.evaluate(() =>
+          getComputedStyle(document.getElementById("popover")!).getPropertyValue("--glass-underlay").trim(),
+        ),
+      ).toBe("0%");
+      expect(
+        await page.evaluate(() => document.getElementById("popover")!.hasAttribute("data-glass-keeps-underlay")),
+      ).toBe(false);
       await page.close();
     });
   });

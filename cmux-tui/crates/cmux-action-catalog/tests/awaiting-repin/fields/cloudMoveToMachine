@@ -1,2 +1,3 @@
-# a waited move runs for minutes, not the 2 s control-plane deadline (lane/cloud-move-action-deadline): the dump has the old flag until the re-pin
-/waitsForResult
+# menu-redesign-next
+/surfacePlan/contextMenuExemption
+/surfacePlan/contextMenus

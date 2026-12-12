@@ -11,6 +11,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import gh_expressions  # noqa: E402
+
 SCRIPT = ROOT / "scripts/ci/cargo_test_verdict.py"
 spec = importlib.util.spec_from_file_location("cargo_test_verdict", SCRIPT)
 verdict = importlib.util.module_from_spec(spec)
@@ -312,6 +315,18 @@ class Scope(unittest.TestCase):
         named = {flag: {suites[n + 1] for n, word in enumerate(suites[:-1]) if word == flag}
                  for flag in ("-p", "--test")}
         self.assertIn("--lib", suites)
+        # Every named target must exist: cargo refuses the whole run on one absent `--test NAME`, so the job ran no
+        # test at all. cmux#77270 folded permission_matrix, daemon_list_order_start and durable_watch_lifecycle into
+        # acpmux's tests/deny_tests and tests/stand_in_tests, and every base run ended in
+        # `error: no test target named permission_matrix` within 4 minutes (runs 48734125619, 48698872819).
+        # The RFD 0280 crate cuts move more targets, so this holds the job to the tree it runs in. `--test` applies
+        # to every named package (acpmux-client holds ffi, acpmux-core v2_client).
+        package_tests = [ROOT / "cmux-tui/crates" / name / "tests" for name in named["-p"]]
+        for target in sorted(named["--test"]):
+            with self.subTest(named_target=target):
+                self.assertTrue(any((d / f"{target}.rs").is_file() or (d / target / "main.rs").is_file() for d in package_tests),
+                                f"cmux-tui-spec.yml's acpmux tests job names `--test {target}`, which acpmux has not "
+                                "(cargo then runs no test): drop it or name the binary that holds it now")
         with verdict.git_tree.GitTree(ROOT) as tree:
             for crate in crates:
                 name = posixpath.basename(crate)
@@ -340,6 +355,13 @@ class Scope(unittest.TestCase):
                                     f"cmux-tui-spec.yml's acpmux tests job misses acpmux's tests/{name}.rs, which "
                                     f"holds a test a plain run starts: add `--test {name}` to its suites")
             self.assertIn("v2_gate_home", found)
+            # tests/transfer_cli is the session-move matrix (moving chats between machines, their histories, the
+            # pausing; cmuxterm-hq session-move-matrix-probe.yml runs it every 3 h) and no pull request job ran it:
+            # cmux#56653 sent a new hidden first-turn block the test agents did not strip, merged green, and every
+            # matrix cell went red on the next scheduled run (fixed by cmux#60997).
+            self.assertIn("transfer_cli", named["--test"],
+                          "cmux-tui-spec.yml's acpmux tests job misses acpmux's tests/transfer_cli.rs, the session "
+                          "move matrix: add `--test transfer_cli` to its suites")
 
     def test_a_file_of_ignored_gates_starts_no_test(self):
         gate = '#[test]\n#[ignore = "release gate"]\nfn a() {}\n'
@@ -375,7 +397,8 @@ class BaseLogSave(unittest.TestCase):
         batch_calls_with_sha = re.search(r"uses: \./\.github/workflows/cmux-tui-spec\.yml\n    with:\n      sha: ", batch)
         steps = self.steps(text, "Save this push's test log for pull requests", "Save the base's last test log")
         for name, body in steps.items():
-            condition = re.search(r"^        if: \$\{\{(.*)\}\}$", body, re.M).group(1)
+            condition_line = next(line for line in body.splitlines() if line.startswith("        if: "))
+            condition = gh_expressions.STRIPPED.fullmatch(condition_line.split(":", 1)[1].strip()).group(1)
             with self.subTest(step=name):
                 if "- feat-cmux-next" not in push_branches:
                     self.assertTrue(batch_calls_with_sha, "the post-merge batch no longer calls cmux-tui-spec.yml with "

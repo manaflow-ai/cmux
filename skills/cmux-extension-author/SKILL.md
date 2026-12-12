@@ -18,11 +18,18 @@ folder into the running cmux and reloads it on every save. This skill extends
 2. Edit `src/main.ts` or `cmux-app.json`.
 3. `cmux ext dev --once --json`: validate, build, load, render once. Read `exitCode`, `errors`
    (file, line, field) and `scene` (an outline of what rendered). Exit 0 is done; 4 is the
-   manifest, 5 the build, 1 the load, 3 no cmux running.
+   manifest, 5 the build, 1 the load, 3 no cmux running. With no cmux to load into (CI, a cloud
+   VM), `cmux ext dev --once --headless --json` loads and renders it in-process instead.
 4. Fix what `errors` names; repeat. Before saying it works, `cmux ext shot --json` and look at
    `shot.path`.
 
 The whole loop, exit codes and sharing: `docs/cmux-next/extensions/dev-loop.md`.
+
+Each surface's reference with a working example, generated from this build:
+`cmux customize docs [SURFACE]`. Tested copy-paste prompts for common goals (sidebar, cloning an
+app's flow, an animation, a New Tab page, a command, a `/` command): `cmux customize prompts
+[NAME]`, pages in [prompts/](prompts/), each run nightly by a cold agent
+(`.github/workflows/customize-prompts-cold-model.yml`).
 
 ## Recipes
 
@@ -63,7 +70,9 @@ draw them yet; `--kind menu` is refused until `cmux.context_menu/1` lands.
 - **No focus, placement or navigation of your own.** A view cannot take focus or place itself;
   actions run from a click (`cmux.actions.run`, scope `actions:run`, which the person turns on).
 - **No network or file access you did not declare.** `cmux.net.fetch` needs `net:<host>` in
-  `scopes`; read scopes are granted at install, the rest the person turns on.
+  `scopes`; the install card lists the scopes it grants, and the person's Install grants them
+  (a restricted or elevated scope is never on the card). Change `scopes` and the person sees a
+  new card: an install from the old one is refused.
 - **Do not skip the proof.** A recipe or a change is done when `cmux ext dev --once --json`
   exits 0 and the `scene` shows what you meant.
 

@@ -20,6 +20,15 @@ pub const LAUNCH_KEY_NAMES: [&str; 8] = [
     "CMUX_UITEST_STACK_PASSWORD",
 ];
 
+/// cmux NEXT's folder under `~/.config` (`cmux_config::location::NEXT_DIR`): `cmux-next` on macOS,
+/// where `cmux` is cmux Classic's, `cmux` elsewhere.
+const NEXT_DIR: &str = if cfg!(target_os = "macos") { "cmux-next" } else { "cmux" };
+
+/// The machine owner's declared dev account, one email: `<home>/.config/<NEXT_DIR>/dev-account`.
+pub fn dev_account_path(home: &str) -> String {
+    format!("{home}/.config/{NEXT_DIR}/dev-account")
+}
+
 /// The auth launch keys of `environment`.
 pub fn launch_keys(environment: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     environment
@@ -57,20 +66,44 @@ pub struct Credentials {
     pub password: String,
 }
 
+/// A signed-in session the explicit credentials file carries instead of a password
+/// (`CMUX_UITEST_STACK_REFRESH_TOKEN`, optionally `CMUX_UITEST_STACK_ACCESS_TOKEN`): a launch with no
+/// stored password signs in from it (the hq staging probe hands over a session it minted). Never logged.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    pub access_token: Option<String>,
+    pub refresh_token: String,
+}
+
+impl Session {
+    pub fn new(access_token: Option<&str>, refresh_token: &str) -> Self {
+        Self {
+            access_token: access_token.map(str::to_owned),
+            refresh_token: refresh_token.to_owned(),
+        }
+    }
+}
+
 /// Why a tagged build starts signed out (logged masked, never the secret).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Refusal {
-    /// No `~/.config/cmux/dev-account` and no `CMUX_DEV_AUTH_ACCOUNT`.
+    /// No [`dev_account_path`] file and no `CMUX_DEV_AUTH_ACCOUNT`.
     NoDeclaredAccount,
     /// The account found is not the machine owner's declared one.
     AccountMismatch { found: String, declared: String },
+    /// The explicit file carries a session, which names no account to check against the declared one.
+    UnverifiedSession { declared: String },
 }
 
 /// The account to sign in, or why none.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decision {
     pub credentials: Option<Credentials>,
+    /// The explicit file's session; it wins over a pair in the same file unless an account is declared.
+    #[serde(default)]
+    pub session: Option<Session>,
     pub refusal: Option<Refusal>,
 }
 
@@ -82,7 +115,7 @@ pub fn credential_paths(environment: &BTreeMap<String, String>, home: &str) -> V
     match environment.get("CMUX_AUTH_CREDENTIALS_FILE").filter(|path| !path.is_empty()) {
         Some(explicit) => vec![explicit.clone()],
         None => vec![
-            format!("{home}/.config/cmux/dev-account"),
+            dev_account_path(home),
             format!("{home}/.secrets/cmuxterm-dev.env"),
             format!("{home}/.secrets/cmux.env"),
         ],
@@ -108,8 +141,11 @@ pub struct Reads {
 /// (`CMUX_AUTH_CREDENTIALS_FILE`) is taken as given, unless `CMUX_DEV_AUTH_ACCOUNT` names another
 /// account. The ambient files (`~/.secrets/cmuxterm-dev.env`, `~/.secrets/cmux.env`) and exports
 /// sign in only the machine's declared owner account (`CMUX_DEV_AUTH_ACCOUNT`, else
-/// `~/.config/cmux/dev-account`): a machine's secrets file can name another person.
+/// [`dev_account_path`]): a machine's secrets file can name another person.
 /// `CMUX_DEV_AUTH_PROFILE` picks `personal` (dogfood keys) or `agent` (uitest keys).
+/// An explicit file may carry a session ([`session`]), which wins over its pair; with a declared
+/// `CMUX_DEV_AUTH_ACCOUNT` the pair signs in instead, and a session alone is refused, as it names no
+/// account to check.
 pub fn decide(reads: &Reads) -> Decision {
     let environment = &reads.environment;
     let expected = environment.get("CMUX_DEV_AUTH_ACCOUNT").filter(|v| !v.is_empty());
@@ -119,34 +155,49 @@ pub fn decide(reads: &Reads) -> Decision {
             return Decision::default();
         };
         let values = parse(text);
+        // A session wins over a pair in the same file (the hq probe writes both, so a build without
+        // session sign-in still signs in by password), unless a declared account must be checked:
+        // a session names no account, so the pair, which does, signs in instead.
+        let found_session = session(&values);
+        if let Some(found) = found_session.clone()
+            && expected.is_none()
+        {
+            return Decision { session: Some(found), ..Decision::default() };
+        }
         let Some(found) =
             pair(&values, "CMUX_DOGFOOD_STACK").or_else(|| pair(&values, "CMUX_UITEST_STACK"))
         else {
-            return Decision::default();
+            return match (found_session, expected) {
+                (Some(_), Some(expected)) => Decision {
+                    refusal: Some(Refusal::UnverifiedSession { declared: expected.clone() }),
+                    ..Decision::default()
+                },
+                _ => Decision::default(),
+            };
         };
         if let Some(expected) = expected
             && !found.email.eq_ignore_ascii_case(expected)
         {
             return Decision {
-                credentials: None,
                 refusal: Some(Refusal::AccountMismatch {
                     found: found.email,
                     declared: expected.clone(),
                 }),
+                ..Decision::default()
             };
         }
-        return Decision { credentials: Some(found), refusal: None };
+        return Decision { credentials: Some(found), ..Decision::default() };
     }
     let home = &reads.home;
     let declared = expected.cloned().or_else(|| {
         reads
             .files
-            .get(&format!("{home}/.config/cmux/dev-account"))
+            .get(&dev_account_path(home))
             .map(|text| text.trim().to_owned())
             .filter(|email| !email.is_empty())
     });
     let Some(declared) = declared else {
-        return Decision { credentials: None, refusal: Some(Refusal::NoDeclaredAccount) };
+        return Decision { refusal: Some(Refusal::NoDeclaredAccount), ..Decision::default() };
     };
     let prefixes: &[&str] =
         match environment.get("CMUX_DEV_AUTH_PROFILE").map(|p| p.to_lowercase()).as_deref() {
@@ -166,15 +217,23 @@ pub fn decide(reads: &Reads) -> Decision {
     for prefix in prefixes {
         for found in sources.iter().filter_map(|values| pair(values, prefix)) {
             if found.email.eq_ignore_ascii_case(&declared) {
-                return Decision { credentials: Some(found), refusal: None };
+                return Decision { credentials: Some(found), ..Decision::default() };
             }
             first.get_or_insert(found);
         }
     }
     Decision {
-        credentials: None,
         refusal: first.map(|found| Refusal::AccountMismatch { found: found.email, declared }),
+        ..Decision::default()
     }
+}
+
+/// The explicit file's session: a non-empty `CMUX_UITEST_STACK_REFRESH_TOKEN`, with
+/// `CMUX_UITEST_STACK_ACCESS_TOKEN` when it is non-empty.
+fn session(values: &BTreeMap<String, String>) -> Option<Session> {
+    let refresh = values.get("CMUX_UITEST_STACK_REFRESH_TOKEN").filter(|v| !v.is_empty())?;
+    let access = values.get("CMUX_UITEST_STACK_ACCESS_TOKEN").filter(|v| !v.is_empty());
+    Some(Session { access_token: access.cloned(), refresh_token: refresh.clone() })
 }
 
 /// A complete pair from one source; never mixes sources.
@@ -406,6 +465,23 @@ pub fn launch_sign_in(build: &Build, environment: &BTreeMap<String, String>) -> 
     }
 }
 
+/// The session a launch adopts into its own token store: only when that store holds no session
+/// (a session already stored is kept and this one is never written), and before anything reads it.
+/// A signed NEXT DEV launch on a selected backend keeps its session under a per-launch namespace, so
+/// the probe's launch always starts empty. A sign-out revokes it like any session of this app's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchSession {
+    pub access_token: Option<String>,
+    pub refresh_token: String,
+}
+
+impl From<Session> for LaunchSession {
+    fn from(session: Session) -> Self {
+        Self { access_token: session.access_token, refresh_token: session.refresh_token }
+    }
+}
+
 /// What the launch's sign-in does with the account [`decide`] picked.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -413,6 +489,13 @@ pub struct LaunchLogin {
     /// The account to sign in, handed to the coordinator's auto-login as the
     /// `CMUX_UITEST_STACK_*` launch keys.
     pub credentials: Option<Credentials>,
+    /// The explicit file's session, when it has no password: the app adopts it into the launch's own
+    /// token store when that store is empty (its memory-only or per-launch store) and restores from
+    /// it, with no password sign-in.
+    #[serde(default)]
+    pub session: Option<LaunchSession>,
+    /// Whether the coordinator clears the stored session before its password auto-login. Never for
+    /// a session, which only ever fills an empty store ([`LaunchSession`]).
     pub replace_session: bool,
     /// Whether the coordinator may sign in from the launch's keys at all: the debug surface, or
     /// the explicit file's resolved account (never raw launch keys on a signed build).
@@ -426,12 +509,25 @@ pub struct LaunchLogin {
 pub fn launch_login(sign_in: &LaunchSignIn, decision: Option<&Decision>) -> LaunchLogin {
     let credentials = decision.and_then(|d| d.credentials.clone());
     let refusal_log = decision.and_then(|d| d.refusal.as_ref()).map(|refusal| match refusal {
-        Refusal::NoDeclaredAccount => "dev auto sign-in off: no declared account (~/.config/cmux/dev-account or CMUX_DEV_AUTH_ACCOUNT)".to_owned(),
+        Refusal::NoDeclaredAccount => format!(
+            "dev auto sign-in off: no declared account (~/.config/{NEXT_DIR}/dev-account or CMUX_DEV_AUTH_ACCOUNT)"
+        ),
         Refusal::AccountMismatch { found, declared } => {
             format!("dev auto sign-in off: {} is not the declared {}", mask(found), mask(declared))
         }
+        Refusal::UnverifiedSession { declared } => format!(
+            "dev auto sign-in off: the credentials file's session cannot be checked against the declared {}",
+            mask(declared)
+        ),
     });
+    // A session wins over a pair ([`decide`] never returns both).
+    let session = decision
+        .and_then(|d| d.session.clone())
+        .filter(|_| sign_in.auto_login)
+        .map(LaunchSession::from);
+    let credentials = credentials.filter(|_| session.is_none());
     LaunchLogin {
+        session,
         replace_session: credentials.is_some() && sign_in.replaces_session,
         allows_environment_auto_login: sign_in.dev_auth
             || (sign_in.auto_login && credentials.is_some()),

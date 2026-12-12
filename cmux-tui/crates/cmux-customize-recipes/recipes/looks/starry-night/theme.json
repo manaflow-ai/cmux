@@ -3,7 +3,7 @@
 // no hue shouts. An opt-in look: nothing here changes until you pick it.
 {
   "name": "Starry night",
-  "description": "Van Gogh's Starry Night behind dark glass, night blue and a star-yellow accent, floating panes.",
+  "description": "Van Gogh's Starry Night behind dark glass.",
   "appearance.theme": "Builtin Dark",
   "appearance.appTheme": "followTerminal",
   "colors": {
@@ -40,5 +40,5 @@
   "appearance.background": "van-gogh-starry-night",
   "appearance.backgroundBlur": "glass",
   "appearance.backgroundOpacity": 0.68,
-  "appearance.chromeStyle": "floating"
+  "appearance.chromeStyle": "shell"
 }

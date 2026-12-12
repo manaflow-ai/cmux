@@ -3,11 +3,14 @@ use super::*;
 #[cfg(target_os = "linux")]
 const LOADER_KEYS: &str = "GCONV_PATH GETCONF_DIR GLIBC_TUNABLES HOSTALIASES LD_AUDIT LD_DEBUG LD_DEBUG_OUTPUT LD_DYNAMIC_WEAK LD_HWCAP_MASK LD_LIBRARY_PATH LD_ORIGIN_PATH LD_PRELOAD LD_PROFILE LD_SHOW_AUXV LD_USE_LOAD_BIAS LD_UNKNOWN LOCALDOMAIN LOCPATH MALLOC_ARENA_MAX MALLOC_ARENA_TEST MALLOC_CHECK_ MALLOC_MMAP_MAX_ MALLOC_MMAP_THRESHOLD_ MALLOC_PERTURB_ MALLOC_TCACHE_COUNT MALLOC_TCACHE_MAX MALLOC_TCACHE_UNSORTED_LIMIT MALLOC_TOP_PAD_ MALLOC_TRACE MALLOC_TRIM_THRESHOLD_ NIS_PATH NLSPATH RESOLV_HOST_CONF RES_OPTIONS TMPDIR TZDIR";
 
+/// 2026-12-09: #78608 reworded a comment in remote-chain.sb (a host name out of public text),
+/// which moved this identity from 528b8c36...; the moved identity has been on the base since,
+/// so it is the one kept (moving it back would change every checkpoint's sandbox_profile again).
 #[test]
 fn macos_profile_identity_stays_at_base() {
     assert_eq!(
         platform_profile_id(false),
-        "c1bc6b9ad4bfc49398fb0d7427fef225ed3490688ba6de654ab69a73e3b22954"
+        "da26cdf013958b4f8636f4e4ab6ebfe6a36325ea99f2ac914c0d4e6dcf324ec3"
     );
 }
 
@@ -74,6 +77,30 @@ fn acpmuxs_own_disallowed_tools_pass_and_other_tool_args_do_not() {
     ] {
         assert!(!ok(argv), "{argv:?}");
     }
+}
+
+/// A refusal of the start's own inputs (a profile argument or env value, `sr` options, its
+/// folder or session id) says `remote start refused:` with `remote.start_refused`; the
+/// machine's own state (bwrap, the canary, the platform: every `String` the chain's checks
+/// give) says `remote chain refused:` with `remote.sandbox_refused`, the one the pickers record.
+#[test]
+fn each_refusal_says_whether_the_start_or_the_machine_refused() {
+    let start = |e: Refused| {
+        let error = e.error();
+        assert!(error.message.starts_with("remote start refused: "), "{}", error.message);
+        let reason = crate::start_refusals::reason(error.data.as_ref());
+        assert_eq!(reason, Some(crate::start_refusals::START_REASON), "{}", error.message);
+    };
+    let argv = claude_args(None, &profile(&["claude", "--settings", "{}"], &[]), vec![]);
+    start(argv.unwrap_err());
+    let env = claude_args(None, &profile(&["claude"], &[(REFUSED_ENV[0], "x")]), vec![]);
+    start(env.unwrap_err());
+    let sr = profile(&["sr", "claude", "proxy", "--extra"], &[]);
+    start(Refused::Start(subrouter_plan(&sr, vec![], None, None).unwrap_err()));
+    start(Refused::Start("a remote chain needs a session id".into()));
+    let host = Refused::Host("bwrap unavailable: bwrap not installed".into()).error();
+    assert_eq!(host.message, "remote chain refused: bwrap unavailable: bwrap not installed");
+    assert!(crate::start_refusals::is_chain_refusal(&host), "{host:?}");
 }
 
 #[cfg(target_os = "linux")]
@@ -505,7 +532,7 @@ fn linux_credentials_are_bounded_and_parsed_from_home() {
 #[test]
 fn linux_default_checks_the_real_sandbox_preconditions() {
     let error = Bound::for_session(Path::new("/"), "wire-default", None).unwrap_err();
-    assert!(!error.contains("platform has none"), "{error}");
+    assert!(!error.why().contains("platform has none"), "{error:?}");
 }
 
 /// A fresh `root/project` tree with `root` at `mode`, removed on drop.

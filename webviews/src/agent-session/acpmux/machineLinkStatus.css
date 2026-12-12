@@ -114,3 +114,7 @@
     transition: none;
   }
 }
+/* The bare look (MachineLinkStatus `bare`): no dot, and no box at all until words are said. */
+.acpmux-machine-link[data-look="bare"]:not([data-said]) {
+  padding-inline: 0;
+}

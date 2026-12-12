@@ -82,7 +82,7 @@ fn api_revision_older_than_the_base_is_refused() {
 fn api_revision_identify_and_set_client_info() {
     let mux = Mux::new_for_test("api-revision-identify", crate::SurfaceOptions::default());
     let (writer, _outbound) = writer_with_outbound();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let run = |request: Value| {
         let command: Command = serde_json::from_value(request).unwrap();
         handle_command(&mux, client, command, &writer)
@@ -103,7 +103,7 @@ fn api_revision_identify_and_set_client_info() {
 fn api_revision_too_old_refusal_names_the_clients_update_command() {
     let mux = Mux::new_for_test("api-revision-refusal", crate::SurfaceOptions::default());
     let (writer, _outbound) = writer_with_outbound();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let run = |request: Value| {
         let command: Command = serde_json::from_value(request).unwrap();
         handle_command(&mux, client, command, &writer)
@@ -172,7 +172,7 @@ fn api_version_old_pin_keeps_the_old_response_shape() {
 fn api_version_set_client_info_answers_the_version_served() {
     let mux = Mux::new_for_test("api-version-pin", crate::SurfaceOptions::default());
     let (writer, _outbound) = writer_with_outbound();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let run = |request: Value| {
         let command: Command = serde_json::from_value(request).unwrap();
         handle_command(&mux, client, command, &writer)
@@ -182,12 +182,16 @@ fn api_version_set_client_info_answers_the_version_served() {
     let identity = run(json!({"cmd":"identify","revisions":true})).unwrap();
     assert_eq!(identity["api_version"], current);
     assert_eq!(identity["min_api_version"], oldest);
-    // No pin: the reply is unchanged.
-    assert_eq!(run(json!({"cmd":"set-client-info","name":"plain"})).unwrap(), json!({}));
+    // No pin: the reply is unchanged (a local connection also hears the daemon has no acpmux).
+    let plain = run(json!({"cmd":"set-client-info","name":"plain"})).unwrap();
+    assert_eq!(plain, json!({"acpmux_socket": null}));
     // A pin is answered with the dated version that serves it.
     let (revision, _) = super::identify_fields();
     let reply = run(json!({"cmd":"set-client-info","api_version": current})).unwrap();
-    assert_eq!(reply, json!({"api_version": current, "api_revision": revision}));
+    assert_eq!(
+        reply,
+        json!({"api_version": current, "api_revision": revision, "acpmux_socket": null})
+    );
     let reply = run(json!({"cmd":"set-client-info","api_version":"2099-01-01"})).unwrap();
     assert_eq!(reply["api_version"], current);
     // Before the oldest version: the too-old refusal with the update command.

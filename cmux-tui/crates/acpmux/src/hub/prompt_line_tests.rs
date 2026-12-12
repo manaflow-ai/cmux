@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! A prompt's turn, end to end (`turns.rs`): another agent's message leaves its sender and
 //! first line on the summary and titles a new chat by its words, never by its envelope (Leo,
 //! 2026-10-30, on his sidebar: "a lot of these subtitles are bad").
@@ -7,7 +8,7 @@ use super::*;
 /// A hub on the stand-in agent, which titles no chat itself, with no generated titles.
 fn hub() -> Arc<Hub> {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake], "env": {"FAKE_ECHO_GUIDANCE": "1"}}}, "defaultHarness": "fake",
                      "titles": {"generate": false}});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();

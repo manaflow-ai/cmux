@@ -445,7 +445,7 @@ pub(super) fn submit(
     request: ParsedResourceRequest,
     writer: &MessageWriter,
 ) -> bool {
-    let lane = &mux.control_clients.git_lane;
+    let lane = &mux.control_clients().git_lane;
     let operation = request.envelope.operation;
     let id = request.envelope.id.clone();
     let class = Class::of(operation, &request.fields);
@@ -489,7 +489,7 @@ impl Place {
     /// Gives the place back while this thread still sends the copies of the
     /// run's reply. The connection stays busy until the drop.
     fn copies(&self) {
-        let lane = &self.mux.control_clients.git_lane;
+        let lane = &self.mux.control_clients().git_lane;
         lane.schedule.lock().recover_poison().copies(self.run);
         lane.start_ready(&self.mux);
     }
@@ -497,7 +497,7 @@ impl Place {
 
 impl Drop for Place {
     fn drop(&mut self) {
-        let lane = &self.mux.control_clients.git_lane;
+        let lane = &self.mux.control_clients().git_lane;
         lane.schedule.lock().recover_poison().finish(self.run);
         lane.changed.notify_all();
         lane.start_ready(&self.mux);
@@ -554,14 +554,14 @@ impl GitLane {
     /// keep the wait until it got a place. Each run ends at its limit, so
     /// the wait has an end.
     pub(super) fn drain(mux: &Arc<Mux>, client: u64, writer: &MessageWriter) {
-        let lane = &mux.control_clients.git_lane;
+        let lane = &mux.control_clients().git_lane;
         // The close is an event, not a poll. Its waker takes the lock the
         // wait is under, so a wait that just looked cannot miss it.
         let closed = StreamInterrupt::new();
         let waker = Arc::downgrade(mux);
         closed.on_fire(move || {
             if let Some(mux) = waker.upgrade() {
-                let lane = &mux.control_clients.git_lane;
+                let lane = &mux.control_clients().git_lane;
                 let _schedule = lane.schedule.lock().recover_poison();
                 lane.changed.notify_all();
             }

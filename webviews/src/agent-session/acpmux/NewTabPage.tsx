@@ -28,16 +28,18 @@ import { firstProject, FolderRecency, homePath, projectLabel, isTemporaryFolder 
 import { useT } from "./i18n";
 import { ShortcutKeycaps } from "./ButtonKeycaps";
 import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
-import { isStartableProject, startedProjectChoices } from "./newtab/startedProject";
+import { isStartableProject, rememberStartedProject, startedProjectChoices } from "./newtab/startedProject";
+import { callNative } from "./callNative";
 import { useNoEntryMotion } from "./newtab/noEntryMotion";
 import { usePasteAnywhere } from "./composer/pasteAnywhere";
-import { newTabStart, useNewTabChipModel } from "./newtab/chipDefaults";
+import { newTabStart, useNewTabChipPick } from "./newtab/chipDefaults";
 import type { ComposerAttachment } from "./attachments";
 import { AttachmentStrip } from "./composer/attachmentIntake";
-import { backspacedAttachment, useAttachmentIntake, useSendWhenAttached } from "./composer/attachmentIntakeModel";
+import { useAttachmentIntake, useSendWhenAttached } from "./composer/attachmentIntakeModel";
 import { reordered } from "./composer/stripReorder";
 import { DropOverlay } from "./composer/DropOverlay";
 import { useHarnessesListed } from "./catalog";
+import { appTryMessage } from "./appTryCommand";
 import { customizeMessage } from "./customizeCommand";
 import { useNewTabCommand, type NewTabCommandActions } from "./newtab/useNewTabCommand";
 import { reportInputReadyWhenFocused } from "./newtab/inputReady";
@@ -125,6 +127,10 @@ type Props = NewTabCommandActions & {
   startFailure?: { error: string };
   /// The field's text as typed, after each edit (for a draft it was handed: what a pick leaves again).
   onFieldEdit?(text: string): void;
+  /// What draws over the field: the clock (`tabs.newTabClock.*`) and an extension's slot
+  /// (`tabs.newTabApp`), in the same room the other New Tab looks give them (newtab/appSlot.css
+  /// `.nt-above-room`), never in the field's place.
+  above?: React.ReactNode;
   now?: number;
 };
 
@@ -162,6 +168,7 @@ export function NewTabPage({
   takeDraft,
   startFailure,
   onFieldEdit,
+  above,
 }: Props) {
   const t = useT();
   const allChatsKey = useShortcut(SHORTCUT_ACTIONS.searchChats);
@@ -195,6 +202,12 @@ export function NewTabPage({
     setBrowseError(undefined);
     setProjectCwd(path);
   };
+  // A folder of this Mac the person picked is the next New Tab's default (newtab/startedProject.ts); another
+  // machine's row (`peer`) or a page on another machine (no `home`) never is.
+  const pickByPerson = (path: string, peer?: string) => {
+    pickProject(path);
+    if (home && !peer) rememberStartedProject(path, callNative);
+  };
   const browseProject = async (request?: BrowseRequest): Promise<BrowseResult> => {
     if (browsePending.current) return BROWSE_BUSY;
     browsePending.current = true;
@@ -205,7 +218,10 @@ export function NewTabPage({
       setBrowseError(undefined);
       try {
         const path = await onBrowseProject?.(request);
-        if (browseRequest.current === id && typeof path === "string" && path.length > 0) setProjectCwd(path);
+        if (browseRequest.current === id && typeof path === "string" && path.length > 0) {
+          setProjectCwd(path);
+          if (home) rememberStartedProject(path, callNative);
+        }
         return path;
       } catch (error) {
         if (browseRequest.current === id) setBrowseError(browseFailureMessage(error));
@@ -231,20 +247,20 @@ export function NewTabPage({
     ((isStartableProject(cwd) && !isTemporaryFolder(cwd)) || !home
       ? cwd
       : (firstProject(started, home, knownProjects) ?? newestProject ?? cwd));
-  // Where the chips' picks start the chat: the project, never the tab's inherited `~` or agent-home
-  // folder by itself (cmux#40938: a Codex pick then started in the home folder, which the pane
-  // refuses). None: the host starts the chat in its own start folder. A terminal still opens in
-  // the tab's folder (`projectCwd`).
-  const chatCwd = projectCwd === cwd && !isStartableProject(cwd) ? undefined : projectCwd;
+  // Where the chips' picks start the chat: an explicit pick (including confirmed `/` or `~`)
+  // always wins; otherwise never the tab's inherited `~` or agent-home folder by itself (cmux#40938).
+  const chatCwd = picked !== undefined ? picked : projectCwd === cwd && !isStartableProject(cwd) ? undefined : projectCwd;
   // Agent's harness and model before a pick, as the New Tab screen reads them (newTabStart): the
   // chips pick on this snapshot, and Return starts the chat on the same harness and model.
   const remembered = useLastPick(projectCwd);
   const harnessesListed = useHarnessesListed();
-  const { harness, snapshot: chipSnapshot } = useMemo(
+  const { snapshot: chipSnapshot } = useMemo(
     () => newTabStart(snapshot, snapshot.catalog, lastAgent, projectCwd, remembered, harnessesListed),
     [snapshot, lastAgent, projectCwd, remembered, harnessesListed],
   );
-  const chipModel = useNewTabChipModel(chipSnapshot);
+  const chipPick = useNewTabChipPick(chipSnapshot);
+  const harness = chipPick.harness;
+  const chipModel = chipPick.model;
   // The field is the chat composer's prompt editor (MarkdownField), as on the New Tab screen
   // (newtab/NewTabScreen.tsx): one composer everywhere (leo-workspace design/new-tab.md). Its value is
   // Markdown; a host-provided location is literal text (paths and URLs can hold `_`, `*` or `[`), so
@@ -281,7 +297,7 @@ export function NewTabPage({
     if (next === "agent" && command.intercept(value, harness, attachments.length)) return;
     // `/customize …` goes as the ask it stands for (customizeCommand.ts). Here, the one place every
     // way of starting a chat passes: Enter on the field, Enter on the Ask row, a click on that row.
-    const sent = next === "agent" ? (customizeMessage(value.trim()) ?? value) : value;
+    const sent = next === "agent" ? (customizeMessage(value.trim()) ?? appTryMessage(value.trim()) ?? value) : value;
     const result = onSubmit(next, sent, folder, attachments.length ? attachments : undefined, chat);
     // The suggestions float over the note: they close until the next edit, so it shows.
     if (result)
@@ -317,6 +333,8 @@ export function NewTabPage({
       allowImages: snapshot.summary?.promptCapabilities?.image !== false,
       pasteTarget: (target) => (kind === "agent" && fieldElement()?.contains(target) ? { uploads: false } : undefined),
       dropZone: () => fieldElement()?.closest(".acpmux-newtab") ?? null,
+      dropTarget: () => fieldElement()?.closest(".acpmux-newtab-box") ?? null,
+      dropField: () => (kind === "agent" ? field.current : null),
     });
   const holdForAttachments = useSendWhenAttached(unsettled);
   const command = useNewTabCommand(
@@ -597,13 +615,8 @@ export function NewTabPage({
       event.preventDefault();
       changeKind(beforePrefix);
       setBeforePrefix(undefined);
-    } else {
-      // Backspace at the field's start takes back the last chip (backspacedAttachment).
-      const backspaced = backspacedAttachment(event, field.current?.atStart() ?? false, attachments);
-      if (!backspaced) return;
-      event.preventDefault();
-      setAttachments((current) => current.filter((item) => item.id !== backspaced.id));
     }
+    // Backspace takes no image: this page's attachments are a strip, and go only by their ×.
   };
   const prefixReset = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
@@ -642,6 +655,7 @@ export function NewTabPage({
 
   return (
     <div className="acpmux-newtab" data-kind={kind}>
+      {above !== undefined && <div className="nt-above-room">{above}</div>}
       {/* The suggestions float under the field (cx-6k6cg): opening them moves nothing below. */}
       <div className="acpmux-newtab-anchor">
         <form
@@ -761,7 +775,7 @@ export function NewTabPage({
                   current={projectCwd}
                   currentLabel={selectedProject}
                   icon={<FolderIcon />}
-                  onPick={pickProject}
+                  onPick={pickByPerson}
                   onBrowse={onBrowseProject && browseProject}
                 />
               )}

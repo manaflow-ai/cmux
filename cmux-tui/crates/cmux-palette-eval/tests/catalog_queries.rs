@@ -59,7 +59,7 @@ const COMMON: &[(&str, &str)] = &[
     ("toggle sidebar", "action:toggleSidebar"),
     ("new workspace", "action:newTab"),
     ("reopen closed", "action:reopenClosedWorkspace"),
-    ("theme", "action:terminal.setTheme"),
+    ("theme", "action:space.setTheme"),
     ("font", "action:terminal.increaseFontSize"),
     ("background", "action:appearance.changeBackground"),
     ("zoom", "action:zoomWindow"),

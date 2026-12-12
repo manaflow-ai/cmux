@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, readdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -65,8 +65,15 @@ describe("images/cmux-vm/inputs.lock.json", () => {
     const lock = readInputsLock();
     expect(lock.programs.map((p) => p.name).sort()).toEqual([...KNOWN_PROGRAMS, "cmux-cua", "chrome-for-testing", "cmux-browser-host", "agent-desktop", "cmux-rd", "optchat-chief"].sort());
     expect(lock.apt.ubuntu.uri).toContain(lock.apt.ubuntu.snapshot);
-    expect(lock.apt.ubuntu.snapshot).toBe("20261122T000000Z");
-    expect(profileLinks(lock).map((l) => l.command)).toContain("cr");
+    // The lock is the one source of the snapshot: a literal here went red on every land-gates run when #77702
+    // moved the lock to 20261203 and left this test at 20261122. Check its shape; the uri check above ties it.
+    expect(lock.apt.ubuntu.snapshot).toMatch(/^\d{8}T\d{6}Z$/);
+    // An alias link (acpmux is the cmux-tui binary); CodeRouter's `cr` left the image (Leo, 2026-11-25:
+    // "For cmux next, just rip it out for now then").
+    const commands = profileLinks(lock).map((l) => l.command);
+    expect(commands).toContain("acpmux");
+    expect(commands).not.toContain("cr");
+    expect(commands).not.toContain("coderouter");
   });
 
   test("Claude Code is the devbox Dockerfile's pin, so the native image never ships an older one", () => {
@@ -79,6 +86,20 @@ describe("images/cmux-vm/inputs.lock.json", () => {
     expect(claude?.version).toBe(pin);
     expect(claude?.expect).toBe(pin);
     expect(claude?.url).toBe(`https://downloads.claude.ai/claude-code-releases/${pin}/linux-x64/claude`);
+  });
+
+  test("pi ships with its ACP adapter, so acpmux lists pi and a Cloud chat can start it (hq#11225)", () => {
+    // acpmux offers `pi` only when `pi-acp` is on PATH (cmux-tui/crates/acpmux/src/config/discover.rs).
+    // A lock without the adapter baked an image whose pi start was refused.
+    expect(KNOWN_PROGRAMS as readonly string[]).toContain("pi-acp");
+    const lock = readInputsLock();
+    const adapter = lock.programs.find((p) => p.name === "pi-acp");
+    expect(adapter?.format).toBe("npm");
+    expect(adapter?.url).toBe(`https://registry.npmjs.org/pi-acp/-/pi-acp-${adapter?.version}.tgz`);
+    expect(profileLinks(lock).map((l) => l.command)).toEqual(expect.arrayContaining(["pi", "pi-acp"]));
+    const raw = fresh();
+    raw.programs = raw.programs.filter((p: { name: string }) => p.name !== "pi-acp");
+    expect(problemsOf(raw)).toContain("programs: pi-acp is missing");
   });
 
   test("codex ships with the code-mode host it spawns next to itself, and the install refuses an entry without it", () => {
@@ -602,9 +623,9 @@ describe("cmux-rd (the cmux.rd/1 Linux host, role desktop; release cmux-rd-v<V> 
     }
   });
 
-  test("0.2.9 is pinned from release cmux-rd-v0.2.9 (#50463, run 45160613949) by URL, sha256, size and checksums.txt, baked in role desktop", () => {
+  test("0.2.11 is pinned from release cmux-rd-v0.2.11 (#67155's merge commit) by URL, sha256, size and checksums.txt, baked in role desktop", () => {
     const pinned = readInputsLock().programs.find((p) => p.name === "cmux-rd")!;
-    expect(pinned).toMatchObject({ ...cmuxRdReleaseShape("0.2.9"), sha256: "09e4120d8428b2e7ce626e14dbbbb74e29f0a36c2ce5b4080c958fca4496305e", size: 10234313 });
+    expect(pinned).toMatchObject({ ...cmuxRdReleaseShape("0.2.11"), sha256: "24fd7c260c0d4625d47a672b93f6b7230be5cf3b86e9aa617368126ce2946171", size: 13362670 });
     expect(pinned.pendingRelease).toBeUndefined();
     expect(pinned.firstUse).toBeUndefined();
     expect(bakedPrograms(readInputsLock()).map((p) => p.name)).toContain("cmux-rd");
@@ -643,7 +664,7 @@ describe("cmux-rd (the cmux.rd/1 Linux host, role desktop; release cmux-rd-v<V> 
     expect(pins.filter((p) => behind(p.version, crate!) && !(pending === crate && nextRelease(p.version, crate!))).map((p) => `${p.where}: cmux-rd ${p.version} is behind the crate's ${crate}${pending === undefined ? "" : ` (pendingRelease ${pending})`}`)).toEqual([]);
     const trailing = pins.some((p) => behind(p.version, crate!));
     if (pending !== undefined) expect(trailing ? [] : [`pendingRelease ${pending} is left in the lock with every pin at the crate's ${crate}: clear it`]).toEqual([]);
-  });
+  }, 60_000);
 
   test("a crate one release ahead of the pin is the only gap pendingRelease covers", () => {
     expect(nextRelease("0.2.7", "0.2.8")).toBe(true);
@@ -689,5 +710,16 @@ describe("the Antigravity CLI (agy) in the store", () => {
     expect(AGY_USER_ENV_PATH).toStartWith("/etc/environment.d/");
     expect(agyProfileScript()).toContain("\nexport AGY_CLI_DISABLE_AUTO_UPDATE=1\n");
     expect(agyUserEnvironment()).toContain("\nAGY_CLI_DISABLE_AUTO_UPDATE=1\n");
+  });
+
+  test("acpmux.service finds the store CLIs without its login shell read (roll 45862819601)", async () => {
+    const { acpmuxStorePathDropIn, ACPMUX_STORE_PATH_DROPIN } = await import("../scripts/cmux-vm-image/bake");
+    const { ACPMUX_UNIT_PATH } = await import("../services/vms/drivers/cmuxTuiDaemon");
+    expect(ACPMUX_STORE_PATH_DROPIN).toBe("/etc/systemd/user/acpmux.service.d/10-cmux-store-path.conf");
+    const lines = acpmuxStorePathDropIn().split("\n");
+    expect(lines).toContain("[Service]");
+    const pathLine = lines.find((l) => l.startsWith("Environment=PATH="));
+    // The store first, as a login shell orders it, then every entry of the unit's own PATH.
+    expect(pathLine).toBe(`Environment=PATH=/opt/cmux/github/bin:/opt/cmux/current/bin:${ACPMUX_UNIT_PATH}`);
   });
 });

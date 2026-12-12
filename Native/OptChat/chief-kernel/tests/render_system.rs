@@ -253,7 +253,7 @@ fn the_cloud_base_names_the_tools_it_does_offer() {
         "to a subagent",
         "sleep(seconds, note)",
         "remember(text)",
-        "a reaction alone",
+        "react to it with a like",
         "\"[id]\"",
     ] {
         assert!(text.contains(present), "{present:?} missing");
@@ -268,7 +268,9 @@ fn flat(text: &str) -> String {
 
 /// Both local engines (MCP and CLI) carry the agent-chat and workspace rules
 /// (https://github.com/manaflow-ai/cmux/issues/52990): "send Claude" is an agent chat in its
-/// own `<issue#>: <liner>` workspace at the top, on the harness's default model, checked
+/// own workspace at the top, titled with what it does (https://github.com/manaflow-ai/cmux/issues/57789:
+/// Claude on Opus 5.5 at medium effort, no helper chats; issue 73987: no GitHub issue unless
+/// the user asks, started fast, and always a follow-up line with its workspace link), checked
 /// running before it is reported; workspaces are made, renamed, moved, split and closed by
 /// id, never by the user's `current` or `focused` selectors.
 #[test]
@@ -283,13 +285,36 @@ fn every_local_chief_knows_how_to_send_agents_and_drive_workspaces() {
             "start each one yourself as an agent chat (Agent chats, below)",
             "- Agent chats: \"send Claude\", \"send Codex\"",
             "Follow the `send-agents` skill.",
-            "`<issue#>: <3-5 word liner>`",
-            "cmux --json agents chat new --top --harness claude|codex",
-            "Leave out --model and --effort, so the harness's own default runs",
-            "One agent per issue",
-            "open a pull request in the right split of its own workspace and keep going until it is ready",
+            "cmux --json agents chat new --top --harness claude --cwd <repo> --name",
+            "only as the user chose them, for the task or in notes/agents.md; else the agent's own defaults apply",
+            "never through a helper chat or workspace",
+            "File no GitHub issue unless the user asks for one or names one, and then only in their repository.",
+            "when you do not know it, ask which repository or folder in one line before you start, never guess one and never use cmux's own source",
+            "titled with 3-5 words of what it does (`<N>: <3-5 words>` when the user named issue N",
+            "no repository search, issue lookup or memory note before it",
+            "send one follow-up line, its own message, that links its workspace",
+            "Every chat you start gets that line, so the user can click into it.",
+            "Never `workspace create` first: it adds a terminal.",
+            "make a complete fix, not only an investigation",
+            "never move the user's focus",
+            "tell the user at once, unasked, in one line: what it does and its link",
+            "Merge it only when the user said that kind may merge",
+            "merge conflicts resolved and pushed into it",
+            "no one else is assigned to it or already working on it",
+            "- Settings and shortcuts: change cmux settings yourself, now",
+            "cmux settings set shortcuts.bindings.<actionId> <chord>",
+            "set appearance.mode dark|light|system",
+            "Never edit the Ghostty config or cmux.json by hand",
+            "- Questions about you and cmux: a first hello",
+            "⌘I shows or hides this chat",
+            "- Verify: say a thing is sent, done or fixed only after you saw it",
+            "diagnosis is a claim: check it against real data",
+            "One agent per task",
+            "land as the user's landing rule for that repository says",
+            "a pull request opens in the right split of its own workspace",
+            "with no rule yet commit on a work branch and stop there",
             "quit any dev build it launched",
-            "Say it was sent only after `cmux agents chat state <chat>` shows it running",
+            "Then check `cmux agents chat state <chat>` shows it running",
             "When its pull request merges, close the workspace you made for it.",
             "- Workspaces: make, rename, reorder, split and close them yourself",
             "never by a title alone or the `current` and `focused` selectors",
@@ -306,14 +331,12 @@ fn every_local_chief_knows_how_to_send_agents_and_drive_workspaces() {
             .nth(1)
             .and_then(|rest| rest.split("- Processes:").next())
             .expect("the agent chat rule");
-        for word in [
-            "sr2",
-            "claude-opus",
-            "gpt-",
-            "Opus 5",
-            "--dangerously",
-            "cmuxterm-hq",
-        ] {
+        // Issue 73987: the default Chief files no GitHub issue on its own before a send.
+        assert!(
+            !rule.contains("gh issue create") && !rule.contains("gets one first"),
+            "{tools}: the default agent chat rule files an issue first"
+        );
+        for word in ["sr2", "gpt-", "--dangerously", "cmuxterm-hq", "/Users/"] {
             assert!(
                 !rule.contains(word),
                 "{tools}: the agent chat rule names {word:?}"

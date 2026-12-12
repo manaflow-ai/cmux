@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! What appending a held tool output snapshot costs (`store/deferred.rs`): p50 and p95 of one
 //! `Hub::append` of a snapshot a newer one may replace, at 4 KiB, 64 KiB and 1 MiB of output, in
 //! a small chat and in the god chat (`god_fixture`), on a store on disk as the daemon opens it.

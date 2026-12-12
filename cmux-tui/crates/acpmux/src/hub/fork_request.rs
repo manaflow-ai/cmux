@@ -97,7 +97,7 @@ impl Hub {
             // prompt reads and writes its own.
             let _fork = source.fork_lock.lock().await;
             self.session_log(source).await;
-            if let Some(saved) = source.meta().fork_requests.get(request) {
+            if let Some(saved) = source.read_meta(|m| m.fork_requests.clone()).get(request) {
                 if !saved.prompt_id.is_empty() {
                     return Err(super::fork_before::refused(
                         "fork.request_conflict",

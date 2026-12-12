@@ -457,6 +457,7 @@ const fn access(operation: Op) -> Access {
         | Op::CloudVmProvisionApi
         | Op::CloudVmPublicationApiKeys
         | Op::CloudVmRevokePublicationApiKey
+        | Op::CloudVmAgentKeyCreate
         | Op::CloudRunsCreate
         | Op::CloudRunsStart
         | Op::CloudRunsWait
@@ -473,16 +474,26 @@ const fn access(operation: Op) -> Access {
         | Op::CloudOwnerGithubApp
         | Op::CloudOwnerGithubRepos
         | Op::CloudOwnerGithubConnect
+        | Op::CloudOwnerOp
+        | Op::CloudOwnerGithubComplete
+        | Op::CloudOwnerGithubList
+        | Op::CloudOwnerGithubCloneToken
+        | Op::CloudOwnerSlack
+        | Op::CloudOwnerSlackAwake
+        | Op::CloudOwnerAccount
         | Op::CloudOwnerTurnCheckpoint
         | Op::CloudOwnerTurnRewind
         | Op::CloudOwnerTurns
         | Op::CloudPreviewsRefresh
         | Op::CloudPreviewsCreateLink
         | Op::CloudPreviewsRevokeLink
+        | Op::CloudArtifactsRead
         | Op::CloudMachineChatAccess
         | Op::CloudMachineShareChat
+        | Op::CloudMachineChatSecrets
         | Op::CloudMachineChiefStart
         | Op::CloudMachineChiefResize
+        | Op::CloudMachineSetupDesktop
         | Op::CloudMachineFork
         => Access::Denied(Denied::NotAllowed),
     }

@@ -1,6 +1,6 @@
-use super::{claude_tokens, generic_usage};
+use super::{claude_tokens, generic_usage, hook_bytes_fields};
 use crate::store::TurnUsage;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 #[test]
 fn claude_hour_long_writes_never_exceed_the_writes_and_a_tier_only_payload_counts_none() {
@@ -100,4 +100,19 @@ fn a_codex_total_takes_its_cache_out_even_under_a_claude_name() {
         true,
     );
     assert_eq!(usage.input_tokens, Some(314_899));
+}
+
+/// RFD 0179 build 10: the hook bytes on a Claude result become the turn's ledger line.
+#[test]
+fn a_claude_results_hook_bytes_go_on_the_turn() {
+    let result = json!({"_meta": {"claude": {"hookBytes": {"total": 15,
+        "byEvent": {"PreToolUse": 5, "UserPromptSubmit": 10}}}}});
+    let mut fields = Map::new();
+    hook_bytes_fields(&result, &mut fields);
+    assert_eq!(fields["hookBytes"], json!(15));
+    assert_eq!(fields["hookBytesByEvent"], json!({"PreToolUse": 5, "UserPromptSubmit": 10}));
+    let mut none = Map::new();
+    hook_bytes_fields(&json!({"_meta": {"claude": {}}}), &mut none);
+    hook_bytes_fields(&json!({"_meta": {"claude": {"hookBytes": {"total": 0}}}}), &mut none);
+    assert!(none.is_empty(), "{none:?}");
 }

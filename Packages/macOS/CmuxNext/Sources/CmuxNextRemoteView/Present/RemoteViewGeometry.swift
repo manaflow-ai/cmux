@@ -9,8 +9,8 @@ public import CoreGraphics
 /// Coordinates are flipped (origin top left), like stream pixels.
 ///
 /// `.fit` is for sources whose frame size the pane cannot choose (an RFB
-/// compatibility host keeps its own screen size): the image is scaled to fit
-/// the pane, aspect preserved, and centered.
+/// compatibility host or a Cloud machine's `cmux-rd` desktop keeps its own
+/// screen size): the image is scaled to fit the pane, aspect preserved, and centered.
 public nonisolated struct RemoteViewGeometry: Sendable, Equatable {
     public enum Scaling: Sendable, Equatable {
         /// One stream pixel per device pixel (`cmux.rd/1` sizes the frame to the pane).

@@ -72,4 +72,30 @@ const fetchScrollAnchor = async (sessionId: string): Promise<(ScrollAnchor & { s
     : undefined;
 };
 
-export { fetchScrollAnchor };
+/// The place a fresh handshake carries (AgentPaneHandshake.swift `place`): where the reader left the
+/// chat in this tab, or null when the host keeps none (the chat opens at its latest message).
+/// Undefined when the handshake carries no usable one (an older app, a host with no place store):
+/// the page asks.
+export function carriedPlace(place: unknown): ScrollAnchor | null | undefined {
+  if (typeof place !== "object" || place === null) return undefined;
+  const anchor = (place as { scrollAnchor?: unknown }).scrollAnchor;
+  if (anchor === undefined || anchor === null) return null;
+  const { rowId, offset } = anchor as { rowId?: unknown; offset?: unknown };
+  return typeof rowId === "string" && rowId && typeof offset === "number" && Number.isFinite(offset)
+    ? { rowId, offset }
+    : undefined;
+}
+
+/// Where a fresh page opens chat `sessionId`: the place its handshake carries, with no host round
+/// trip, else the host's answer. The read is a round trip raced against `SCROLL_ANCHOR_READ_MS`,
+/// and the page's client connects only after it, so a carried place starts the connect at once.
+const openingAnchor = async (
+  sessionId: string,
+  place: unknown,
+): Promise<(ScrollAnchor & { sessionId: string }) | undefined> => {
+  const carried = carriedPlace(place);
+  if (carried === undefined) return fetchScrollAnchor(sessionId);
+  return carried ? { sessionId, ...carried } : undefined;
+};
+
+export { fetchScrollAnchor, openingAnchor };

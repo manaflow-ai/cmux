@@ -29,8 +29,9 @@ use crate::resource::ResourceError;
 
 const OPERATION: &str = "diff.comments.thread";
 /// The daemon's own fields of a comment: a page save never sets them.
-pub(super) const THREAD_FIELDS: [&str; 5] =
-    ["replies", "resolved", "resolvedAt", "sentIn", "resolveSent"];
+/// `github` is where an imported thread came from (`github.rs`).
+pub(super) const THREAD_FIELDS: [&str; 6] =
+    ["replies", "resolved", "resolvedAt", "sentIn", "resolveSent", "github"];
 /// The most replies one thread keeps.
 pub(super) const MAX_REPLIES: usize = 200;
 /// The longest reply text, in bytes.
@@ -173,19 +174,24 @@ pub(super) fn apply(
 
 /// A page save of a comment that exists keeps its thread: the daemon's
 /// fields come from the stored comment, never from the page. An edited
-/// message is the agent's to read again, so `sentIn` goes.
+/// message is the agent's to read again, so `sentIn` goes, and so does its
+/// chase: what was sent is not what the thread says now, and only a new send
+/// of it (by whoever sends it) chases it again.
 pub(super) fn keep_thread(stored: Option<&Map<String, Value>>, comment: &mut Map<String, Value>) {
-    for field in THREAD_FIELDS {
-        comment.remove(field);
+    for field in THREAD_FIELDS.iter().chain(super::chase::FIELDS.iter()) {
+        comment.remove(*field);
     }
     let Some(stored) = stored else { return };
-    for field in THREAD_FIELDS {
+    for field in THREAD_FIELDS.iter().chain(super::chase::FIELDS.iter()).copied() {
         if let Some(value) = stored.get(field) {
             comment.insert(field.into(), value.clone());
         }
     }
     if stored.get("message") != comment.get("message") {
         comment.remove("sentIn");
+        for field in super::chase::FIELDS {
+            comment.remove(field);
+        }
     }
 }
 
@@ -384,6 +390,10 @@ fn surface(comment: &Map<String, Value>) -> Option<&'static str> {
     match comment.get("surface").and_then(Value::as_str) {
         Some("browser") => Some("browser page"),
         Some("terminal") => Some("terminal"),
+        Some("ios") => Some("iOS app"),
+        Some("cloud") => Some("Cloud machine session"),
+        Some("pr") => Some("pull request comment"),
+        Some("slack") => Some("Slack thread"),
         _ => None,
     }
 }

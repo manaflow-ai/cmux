@@ -8,7 +8,7 @@ import { userMessage } from "../shared/userMessage";
 /** What a failure without its own sentence says (the owner's text stays in the error). */
 const GENERIC = userMessage(undefined);
 
-// Leo, 2026-10-29: "STOP SHOWING FUCKING BULLSHIT ON LOAD". On a launch the daemon (or its Cloud
+// Leo, 2026-10-29: "Stop showing nonsense on load". On a launch the daemon (or its Cloud
 // relay) is not up when the page first reads auth: the store reads again on its own, so the page
 // comes up once the link does instead of staying "disconnected" until someone presses something.
 afterEach(() => jest.useRealTimers());

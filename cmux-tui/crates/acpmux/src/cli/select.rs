@@ -14,7 +14,7 @@ pub(crate) fn parse_fields(text: &str) -> Result<Vec<String>> {
         .map(str::to_owned)
         .collect();
     if fields.is_empty() {
-        return Err(crate::cli::errors::AppError::usage(
+        return Err(crate::errors::AppError::usage(
             "--fields requires a comma-separated field list",
         )
         .into());
@@ -135,6 +135,6 @@ fn glob(pattern: &str, text: &str) -> bool {
     p.get(pi..).unwrap_or_default().iter().all(|&c| c == '*')
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "select_tests.rs"]
 mod tests;

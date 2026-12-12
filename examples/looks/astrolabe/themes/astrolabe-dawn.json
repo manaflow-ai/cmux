@@ -2,7 +2,7 @@
 // enough to read as text on the page, and a sidebar a step warmer.
 {
   "name": "Astrolabe Dawn",
-  "description": "Ivory parchment, navy ink, bronze hairlines.",
+  "description": "Ivory and navy, bronze lines.",
 
   "appearance.theme": "Builtin Light",
   "appearance.appTheme": "followTerminal",
@@ -36,7 +36,7 @@
   "appearance.background": "none",
   "appearance.backgroundBlur": "none",
 
-  "appearance.chromeStyle": "flat-sidebar-line",
+  "appearance.chromeStyle": "flat",
   "appearance.borders": "default",
   "appearance.titleAreaTone": "subtleTone",
   "appearance.focusIndicator": "tabs",

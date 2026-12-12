@@ -14,7 +14,7 @@ The policy, and the regression audit behind every rule, is docs/ci/risk-tiers.md
           a review verdict on the head: a review's `Review (<reviewer>): SHIP at <full
           head sha>` line in the description or leading a comment, an approving review on the head
           commit, or `risk:human-ok` from a maintainer. A BLOCK or FIX on the head, or no verdict yet,
-          is a warning: the lander refuses a BLOCK, and risk-tier.yml turns red only on a takeback.
+          is a warning: the lander refuses a BLOCK, and risk-tier.yml stays red on an unowned takeback or an ungraded quota refusal.
 
 Size is not a rule: in the audit, the changes that broke things were as often small as large.
 Separately from the tier, a pull request that takes back what another pull request merged in the
@@ -28,8 +28,28 @@ Usage:
 """
 
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import argparse
+import email.utils
 import fnmatch
 import json
 import os
@@ -758,38 +778,66 @@ def gh_json(*args: str):
     return json.loads(out) if out.strip() else None
 
 
-# What GitHub answers when this run's API budget is gone, in gh's own words (`gh api` prints the message on
-# stderr and exits 1). A rate limit is not a verdict on the pull request: on 2026-11-22 the "risk evidence" job on
-# #50881 printed nothing but "CalledProcessError ... returned non-zero exit status 1" because gh's stderr was
-# captured and dropped, and on 2026-11-23 #49215's job went red on `pulls/49215/files` for the same reason, a red
-# a lander then had to override by hand. So a rate limit waits for the budget once, when it comes back inside
-# RATE_LIMIT_WAIT_SECONDS, and otherwise ends the check ungraded and green with the reason (pr_mode's
-# RateLimited path below): the next event on the pull request grades it again.
-GH_RATE_LIMITED = re.compile(r"rate limit|secondary rate|abuse detection", re.I)
-# The longest this job waits, in all, for GitHub's API budget to come back (the job's timeout is 8 minutes).
+# A quota refusal stays red and ungraded. Its structured marker lets land-judge request a
+# rerun after the provider's boundary without calling it this PR's own red.
 RATE_LIMIT_WAIT_SECONDS = 90
-# A secondary limit names no reset time; GitHub asks a client to wait at least a minute.
 SECONDARY_WAIT_SECONDS = 60
-# The off switch: set to 1 and a rate limit turns the check red again, as before 2026-11-23.
-RATE_LIMIT_FAILS_ENV = "RISK_TIER_RATE_LIMIT_FAILS"
 _rate_waited = 0.0
 
 
 class RateLimited(subprocess.CalledProcessError):
-    """A gh call GitHub refused for budget, past the wait: not a verdict on the pull request."""
+    """A gh API call refused for budget, with the provider's structured retry boundary."""
+
+    def __init__(self, *args, endpoint: str, status: int, reset: int, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.marker = dict(endpoint=endpoint, status=status, reset=reset, graded=False)
+        self.takeback_numbers: list[int] | None = None
 
 
-def rate_limit_reset_in(why: str) -> float | None:
-    """Seconds until this token's REST budget comes back, from `gh api rate_limit` (a call that costs no budget),
-    or a minute for a secondary limit. None when unreadable."""
-    if re.search(r"secondary rate|abuse detection", why, re.I):
-        return SECONDARY_WAIT_SECONDS
-    try:
-        done = subprocess.run(["gh", "api", "rate_limit", "--jq", ".resources.core.reset"],
-                              capture_output=True, text=True, timeout=20)
-        return max(0.0, float(done.stdout.strip()) - time.time()) if done.returncode == 0 else None
-    except (subprocess.SubprocessError, OSError, ValueError):
+def api_response(output: str) -> tuple[int | None, dict[str, str], str]:
+    """Split gh api --include's HTTP envelope from its JSON, jq output or raw file body."""
+    match = re.match(r"HTTP/\S+ (\d{3})[^\r\n]*\r?\n", output)
+    if not match:
+        return None, {}, output
+    boundary = re.search(r"\r?\n\r?\n", output)
+    if boundary is None:
+        return None, {}, output
+    headers = {}
+    for line in output[match.end():boundary.start()].splitlines():
+        key, sep, value = line.partition(":")
+        if sep:
+            headers[key.lower()] = value.strip()
+    return int(match[1]), headers, output[boundary.end():]
+
+
+def api_quota_reset(status: int | None, headers: dict[str, str]) -> int | None:
+    """Only provider status/headers establish quota; stderr and response bodies never do."""
+    if status not in (403, 429) or not (headers.get("x-ratelimit-remaining") == "0"
+                                       or "retry-after" in headers):
         return None
+    # Retry-After takes precedence over the primary quota reset for a secondary limit.
+    retry = headers.get("retry-after", "")
+    reset = headers.get("x-ratelimit-reset", "")
+    if retry.isdigit():
+        return int(time.time()) + int(retry)
+    if retry:
+        try:
+            return max(int(time.time()), int(email.utils.parsedate_to_datetime(retry).timestamp()))
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            pass
+    if reset.isdigit():
+        return int(reset)
+    return int(time.time()) + SECONDARY_WAIT_SECONDS
+
+
+def api_endpoint(args: list[str]) -> str:
+    values = iter(args[2:])
+    for value in values:
+        if value in ("-H", "--header", "--jq", "-q", "--method", "-X", "-f", "-F", "--field", "--raw-field"):
+            next(values, None)
+        elif not value.startswith("-"):
+            return value
+    raise ValueError("gh api requires an endpoint")
 
 
 def gh_run(args: list[str], attempts: int = 3) -> str:
@@ -798,49 +846,62 @@ def gh_run(args: list[str], attempts: int = 3) -> str:
     failure that ends the retries names itself on stderr: the exception alone says only "exit status 1"."""
     global _rate_waited
     limited_once = False
+    command = [*args[:2], "--include", *args[2:]]
+    endpoint = api_endpoint(args)
     for attempt in range(attempts):
-        done = subprocess.run(args, capture_output=True, text=True)
+        done = subprocess.run(command, capture_output=True, text=True)
+        status, headers, body = api_response(done.stdout)
         if done.returncode == 0:
-            return done.stdout
+            return body
         why = (done.stderr or done.stdout or "").strip()
-        limited = bool(GH_RATE_LIMITED.search(why))
+        reset = api_quota_reset(status, headers)
+        limited = reset is not None
         if limited and not limited_once and attempt < attempts - 1:
             limited_once = True
-            wait = rate_limit_reset_in(why)
-            if wait is not None and _rate_waited + wait <= RATE_LIMIT_WAIT_SECONDS:
+            wait = max(0.0, reset - time.time()) + 1
+            if _rate_waited + wait <= RATE_LIMIT_WAIT_SECONDS:
                 print(f"{shlex.join(args)}: GitHub rate limit; waiting {wait:.0f}s for the budget",
                       file=sys.stderr, flush=True)
                 _rate_waited += wait
-                time.sleep(wait + 1)
+                job_deadline.sleep(wait, "GitHub read (rate limit)")
                 continue
         if limited or attempt == attempts - 1:
-            print(f"{shlex.join(args)} exited {done.returncode}"
-                  f"{' (GitHub rate limit: not a verdict on this pull request)' if limited else ''}"
-                  f"{chr(10) + why if why else ''}", file=sys.stderr, flush=True)
-            error = RateLimited if limited else subprocess.CalledProcessError
-            raise error(done.returncode, args, output=done.stdout, stderr=done.stderr)
+            if limited:
+                print(f"{shlex.join(args)} exited {done.returncode} (GitHub API quota: structured refusal; "
+                      f"endpoint {endpoint}, HTTP {status})", file=sys.stderr, flush=True)
+            else:
+                print(f"{shlex.join(args)} exited {done.returncode}"
+                      f"{chr(10) + why if why else ''}", file=sys.stderr, flush=True)
+            if limited:
+                raise RateLimited(done.returncode, args, output=body, stderr=done.stderr,
+                                  endpoint=endpoint, status=status, reset=reset)
+            raise subprocess.CalledProcessError(done.returncode, args, output=body, stderr=done.stderr)
         time.sleep(2 * (attempt + 1))
     return ""
 
 
 def ungraded(args: argparse.Namespace, error: RateLimited) -> int:
-    """pr_mode's end when GitHub's budget ran out: no tier, no label change, nothing holds, and the reason on the
-    log and the summary. The lander still reads the review verdict at the head itself."""
-    why = (error.stderr or error.output or "").strip().splitlines()
+    """No grade is a retryable failure, never a passing takeback check."""
     report = "\n".join([
         "## Risk tier: ungraded", "",
-        f"GitHub's API budget for this run ran out on `{printable(shlex.join(error.cmd))}`"
-        f"{': ' + printable(why[0]) if why else ''}.",
+        f"GitHub's API budget refused `{printable(error.marker['endpoint'])}` with HTTP {error.marker['status']}; "
+        "the reset boundary is in the machine-readable marker below.",
         "That is not a verdict on this pull request. The next push, edit or label regrades it, or rerun this job.",
         "", "Policy: docs/ci/risk-tiers.md"])
+    takebacks = error.takeback_numbers or []
+    if takebacks:
+        report += "\n\n" + "\n".join(f"Takes back #{number}: unowned takeback found before the API refusal"
+                                             for number in takebacks)
+    print("risk-evidence.rate-limited " + json.dumps(error.marker, sort_keys=True))
     print(report)
     print("::warning::risk evidence: ungraded, GitHub rate limit (not a verdict on this pull request)")
     if args.summary:
-        Path(args.summary).open("a").write(report + "\n")
+        with Path(args.summary).open("a") as summary:
+            summary.write(report + "\n")
     if args.github_output:
         with Path(args.github_output).open("a") as out:
-            out.write("tier=ungraded\nlabel=\nready=true\nsignoff_unread=false\ntakes_back=false\ntakes_back_fix=\n")
-    return 0
+            out.write("tier=ungraded\nlabel=\nready=false\nsignoff_unread=true\n")
+    return 1
 
 
 PER_PAGE = 100
@@ -1140,14 +1201,72 @@ def recent_reverts(entries: list[dict], repo_dir: str, base_sha: str, own: int,
 MAX_RUST_SOURCES = 20
 
 
-def rust_sources(repo: str, ref: str, paths: dict[str, str]) -> dict[str, str]:
-    """{key: the Rust file at `ref`} for paths given as {key: path at ref}. A file that can't be
-    read is left out, so its lines are graded on their hunks alone."""
+def git_files(repo_dir: str, ref: str, paths: list[str], timeout: float = 60) -> dict[str, str]:
+    """{path: its text at `ref`} read from the clone at `repo_dir` (risk-tier.yml's blobless base history, which
+    also holds the pull request's head): the blob ids from the trees it has, the blobs it lacks in one fetch
+    round trip (prefetch_blobs' way), then one `git cat-file --batch`. A path git cannot read is left out, for
+    the caller to read some other way; best effort, never raises. Git's fetch is not on the REST budget that a
+    contents read spends: risk evidence's reds on 2026-11-28 were that budget refused (a grade with Rust deletes
+    read up to 2 x MAX_RUST_SOURCES files through it)."""
+    if not repo_dir or not paths:
+        return {}
+    env = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
+    try:
+        listed = subprocess.run(["git", "-C", repo_dir, "ls-tree", "-z", ref, "--", *paths], capture_output=True,
+                                text=True, env=env, timeout=timeout)
+        if listed.returncode != 0:
+            return {}
+        oid_of = {}
+        for entry in listed.stdout.split("\0"):
+            meta, _, path = entry.partition("\t")
+            parts = meta.split()
+            if len(parts) == 3 and parts[1] == "blob" and path in paths:
+                oid_of[path] = parts[2]
+        if not oid_of:
+            return {}
+        promisors = subprocess.run(["git", "-C", repo_dir, "config", "--get-regexp", r"^remote\..*\.promisor$"],
+                                   capture_output=True, text=True, timeout=10).stdout.split()
+        remote = next((key[len("remote."):-len(".promisor")] for key in promisors[::2]), None)
+        if remote:
+            have = subprocess.run(["git", "-C", repo_dir, "cat-file", "--batch-check=%(objectname)"],
+                                  input="\n".join(oid_of.values()) + "\n", capture_output=True, text=True, env=env,
+                                  timeout=timeout).stdout.split("\n")
+            missing = sorted({oid for oid, line in zip(oid_of.values(), have) if line.strip() != oid})
+            if missing:
+                subprocess.run(["git", "-C", repo_dir, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q",
+                                "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none",
+                                "--stdin", remote], input="\n".join(missing) + "\n", capture_output=True, text=True,
+                               timeout=timeout)
+        out = {}
+        for path, oid in oid_of.items():
+            got = subprocess.run(["git", "-C", repo_dir, "cat-file", "blob", oid], capture_output=True, env=env,
+                                 timeout=timeout)
+            if got.returncode == 0:
+                try:
+                    out[path] = got.stdout.decode("utf-8")
+                except UnicodeDecodeError:
+                    pass
+        return out
+    except (OSError, subprocess.SubprocessError):
+        return {}
+
+
+def rust_sources(repo: str, ref: str, paths: dict[str, str], repo_dir: str | None = None) -> dict[str, str]:
+    """{key: the Rust file at `ref`} for paths given as {key: path at ref}: from git in `repo_dir` when it has
+    `ref` (git_files), else one contents read each. A file that can't be read is left out, so its lines are
+    graded on their hunks alone."""
     sources = {}
-    for key, path in sorted(paths.items())[:MAX_RUST_SOURCES]:
+    wanted = sorted(paths.items())[:MAX_RUST_SOURCES]
+    local = git_files(repo_dir, ref, [path for _key, path in wanted]) if repo_dir else {}
+    for key, path in wanted:
+        if path in local:
+            sources[key] = local[path]
+            continue
         try:
             sources[key] = gh_run(["gh", "api", "-H", "Accept: application/vnd.github.raw+json",
                                    f"repos/{repo}/contents/{quote(path)}?ref={ref}"])
+        except RateLimited:
+            raise
         except (subprocess.CalledProcessError, UnicodeDecodeError):
             print(f"::warning::couldn't read {printable(path)} at {ref[:12]}; its hunks alone grade it")
     return sources
@@ -1167,6 +1286,8 @@ def merge_base_of(repo: str, pr: dict, repo_dir: str | None = None) -> str:
     try:
         return gh_json("api", f"repos/{repo}/compare/{pr['base']['sha']}...{pr['head']['sha']}",
                        "--jq", "{sha: .merge_base_commit.sha}")["sha"] or pr["base"]["sha"]
+    except RateLimited:
+        raise
     except (subprocess.CalledProcessError, json.JSONDecodeError, KeyError, TypeError):
         return pr["base"]["sha"]
 
@@ -1193,14 +1314,129 @@ def event_pull_request(path: str | None, number: str, attempt: str | None = None
     return pull
 
 
+GIT_STATUS = {"A": "added", "D": "removed", "M": "modified", "R": "renamed", "C": "copied", "T": "changed"}
+NULL_OID = "0" * 40
+
+
+def git_entries(repo_dir: str | None, merge_base: str, head_sha: str, timeout: float = 60) -> list[dict] | None:
+    """The pull request's changed files as `pulls/N/files` lists them ({filename, status, previous_filename,
+    patch}), read from the clone at `repo_dir` (risk-tier.yml's blobless base history, which holds the head too):
+    the changed paths from the trees, the blobs both sides need in one fetch round trip, then one `git diff`.
+    None when git cannot answer whole (no clone, a commit it lacks, a blob the fetch did not bring, a split that
+    does not line up), so the caller reads the files API as before. The files API is on the REST budget whose
+    refusals were risk evidence's false reds: 7 of 22 cmux false reds in the 4 h to 2026-11-29 08Z, job
+    141271406208 refused `pulls/66571/files` (HTTP 403). Git's fetch is not on that budget."""
+    if not repo_dir or not re.fullmatch(r"[0-9a-f]{40}", merge_base or "") or not re.fullmatch(
+            r"[0-9a-f]{40}", head_sha or ""):
+        return None
+    env = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
+    spec = ["-M", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", merge_base, head_sha]
+    try:
+        def raw_entries(renames: bool) -> tuple[list[dict], set[str]] | None:
+            # Rename detection (-M) reads the blobs of an inexact rename, and with one missing (a blobless clone,
+            # lazy fetch off) `git diff -M` exits 128: so the pass that names the blobs to fetch reads the trees
+            # alone (--no-renames), and the entries come from a -M pass once the fetch brought them.
+            # Before (cmux#67674 review F1): any PR with an inexact rename fell back to the files API.
+            raw = subprocess.run(["git", "-C", repo_dir, "diff", "--raw", "-z", "--no-abbrev",
+                                  *(spec if renames else ["--no-renames", *spec[1:]])],
+                                 capture_output=True, text=True, env=env, timeout=timeout)
+            if raw.returncode != 0:
+                return None
+            fields = raw.stdout.split("\0")
+            entries: list[dict] = []
+            oids: set[str] = set()
+            i = 0
+            while i < len(fields) and fields[i]:
+                meta = fields[i].lstrip(":").split()
+                if len(meta) != 5:
+                    return None
+                old_mode, new_mode, old_oid, new_oid, status = meta
+                letter = status[:1]
+                if letter in ("R", "C"):
+                    if i + 2 >= len(fields):
+                        return None
+                    entry = {"filename": fields[i + 2], "previous_filename": fields[i + 1]}
+                    i += 3
+                else:
+                    if i + 1 >= len(fields):
+                        return None
+                    entry = {"filename": fields[i + 1]}
+                    i += 2
+                if letter not in GIT_STATUS:
+                    return None
+                entry["status"] = GIT_STATUS[letter]
+                entries.append(entry)
+                for mode, oid in ((old_mode, old_oid), (new_mode, new_oid)):
+                    if oid != NULL_OID and mode != "160000":
+                        oids.add(oid)
+            return entries, oids
+
+        listed = raw_entries(False)
+        if listed is None:
+            return None
+        entries, oids = listed
+        if not entries:
+            return entries
+        promisors = subprocess.run(["git", "-C", repo_dir, "config", "--get-regexp", r"^remote\..*\.promisor$"],
+                                   capture_output=True, text=True, timeout=10).stdout.split()
+        remote = next((key[len("remote."):-len(".promisor")] for key in promisors[::2]), None)
+        if remote and oids:
+            out = subprocess.run(["git", "-C", repo_dir, "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+                                 input="\n".join(sorted(oids)) + "\n", capture_output=True, text=True, env=env,
+                                 timeout=timeout).stdout
+            # With lazy fetch off, cat-file stops at the first blob it lacks (exit 128) on older git, so every blob
+            # it did not echo back is missing; git 2.56 instead answers `<oid> missing` and goes on (exit 0), so a
+            # line counts only when it names a type. Before: `.split()` read `<oid> missing` as present, nothing
+            # was fetched and -M failed, so every inexact-rename PR fell back to the files API.
+            have = {parts[0] for parts in (line.split() for line in out.splitlines())
+                    if len(parts) == 2 and parts[1] in ("blob", "tree", "commit", "tag")}
+            missing = sorted(oids - have)
+            if missing:
+                subprocess.run(["git", "-C", repo_dir, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q",
+                                "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none",
+                                "--stdin", remote], input="\n".join(missing) + "\n", capture_output=True, text=True,
+                               timeout=timeout)
+        listed = raw_entries(True)
+        if listed is None:
+            return None
+        entries = listed[0]
+        diff = subprocess.run(["git", "-C", repo_dir, "-c", "core.quotePath=false", "diff", "--patch", "-U3", *spec],
+                              capture_output=True, env=env, timeout=timeout)
+        if diff.returncode != 0:
+            return None
+        text = diff.stdout.decode("utf-8", errors="replace")
+        chunks = re.split(r"^diff --git ", text, flags=re.M)[1:]
+        if len(chunks) != len(entries):
+            return None
+        for entry, chunk in zip(entries, chunks):
+            lines = chunk.split("\n")
+            start = next((n for n, line in enumerate(lines) if line.startswith("@@ ")), None)
+            body = [] if start is None else lines[start:]
+            while body and body[-1] == "":
+                body.pop()
+            entry["patch"] = "\n".join(body)
+        return entries
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
 def pr_mode(args: argparse.Namespace) -> int:
     base = f"repos/{args.repo}/pulls/{args.number}"
-    entries = gh_items(f"{base}/files?per_page=100")
+    # With the clone, the changed files come from git (git_entries), off the REST budget; else, or when git
+    # cannot answer whole, from the files API as before (and in the old order: files, then the pull request).
+    pr = git_base = entries = None
+    if args.repo_dir:
+        pr = event_pull_request(getattr(args, "event", None), args.number) or gh_json("api", base)
+        git_base = merge_base_of(args.repo, pr, args.repo_dir)
+        entries = git_entries(args.repo_dir, git_base, pr["head"]["sha"])
+    if entries is None:
+        entries = gh_items(f"{base}/files?per_page=100")
+    if pr is None:
+        pr = event_pull_request(getattr(args, "event", None), args.number) or gh_json("api", base)
     files = [f["filename"] for f in entries]
     patches = {f["filename"]: f.get("patch") or "" for f in entries}
     # A rename moves the old path too: grade both ends.
     files += [f["previous_filename"] for f in entries if f.get("previous_filename")]
-    pr = event_pull_request(getattr(args, "event", None), args.number) or gh_json("api", base)
     # Rust product files that add or remove a delete: read on that side, they place each line in or
     # out of a test module.
     rust = {e["filename"]: e for e in entries if e["filename"].endswith(".rs") and in_delete_scope(e["filename"])}
@@ -1208,9 +1444,10 @@ def pr_mode(args: argparse.Namespace) -> int:
     removes = {path: e.get("previous_filename") or path for path, e in rust.items()
                if e.get("status") != "added" and delete_lines(patches[path], "-")}
     # The patches' line numbers are relative to the merge base, not the base branch's tip.
-    merge_base = merge_base_of(args.repo, pr, args.repo_dir) if removes or args.repo_dir else pr["base"]["sha"]
-    grade = classify(files, patches, rust_sources(args.repo, pr["head"]["sha"], adds),
-                     rust_sources(args.repo, merge_base, removes))
+    merge_base = git_base or (merge_base_of(args.repo, pr, args.repo_dir) if removes or args.repo_dir
+                              else pr["base"]["sha"])
+    grade = classify(files, patches, rust_sources(args.repo, pr["head"]["sha"], adds, args.repo_dir),
+                     rust_sources(args.repo, merge_base, removes, args.repo_dir))
     undone: dict[int, list[str]] = {}
     if args.repo_dir:
         unread: list[str] = []
@@ -1231,6 +1468,9 @@ def pr_mode(args: argparse.Namespace) -> int:
     if grade.tier == "high":
         try:
             signed, blocked = human_ok_by(args.repo, args.number, pr)
+        except RateLimited as error:
+            error.takeback_numbers = unowned_takebacks(pr.get("body") or "", list(undone))
+            raise
         except (subprocess.CalledProcessError, ValueError, TypeError):
             # An unreadable comment, review or label read (or one past the page cap) could hide a
             # BLOCK: list it as held (risk-tier.yml then warns; the lander reads the verdict itself).
@@ -1476,8 +1716,6 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return pr_mode(args)
     except RateLimited as error:
-        if os.environ.get(RATE_LIMIT_FAILS_ENV) == "1":
-            raise
         return ungraded(args, error)
 
 

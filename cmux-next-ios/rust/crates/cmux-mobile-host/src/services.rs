@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use cmux_mobile_link::link::{ChannelReceiver, ChannelSender};
-use cmux_mobile_link::{ChannelEvent, IncomingChannel, names};
+use cmux_mobile_link::{ChannelEvent, IncomingChannel};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -21,6 +21,8 @@ use crate::chief_policy::ChiefPolicy;
 use crate::cloud_acp::{Adapter as CloudAcpAdapter, Effects as CloudAcpEffects};
 use crate::config::{AcpmuxTarget, ServiceConfig};
 use crate::control;
+use crate::lane_mark::{Lane, LaneGuard, mark_remote};
+pub use crate::lane_mark::{PHONE_LANE_CAPABILITY, REMOTE_MARK_ID};
 use crate::policy::{DaemonPolicy, MAXIMUM_LINE_BYTES, Verdict};
 
 /// Who opened the channel.
@@ -34,34 +36,6 @@ pub struct Peer {
     /// phone and this Mac negotiated one.
     pub video: Option<cmux_mobile_link::media::VideoOut>,
     pub session_exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
-    /// The link's path and a direct path's peer address, for its route
-    /// ([`cmux_mobile_link::dial::route_name`]); `None` off a dialed link.
-    pub route: Option<LinkRoute>,
-    /// The link's path now (direct, TURN, TURN over TLS), if the link reports one.
-    pub path: Option<tokio::sync::watch::Receiver<cmux_mobile_link::dial::LinkPath>>,
-    /// The link's viewport sync port, on a WireGuard overlay (`None` elsewhere).
-    pub viewport: Option<Arc<crate::viewport_link::LinkHub>>,
-}
-
-/// What the link's route is read from.
-#[derive(Debug, Clone)]
-pub struct LinkRoute {
-    pub path: tokio::sync::watch::Receiver<cmux_mobile_link::dial::LinkPath>,
-    pub peer: cmux_mobile_link::dial::PeerAddr,
-}
-
-impl LinkRoute {
-    /// The route now: `direct-lan`, `direct-wan`, `direct`, `relay` or `none`.
-    pub fn name(&self) -> &'static str {
-        cmux_mobile_link::dial::route_name(*self.path.borrow(), *self.peer.borrow())
-    }
-}
-
-impl Peer {
-    /// The wire name of the link's path now (`direct`, `turn`, `turn-tls`, `none`).
-    pub fn path_name(&self) -> Option<&'static str> {
-        self.path.as_ref().map(|path| crate::control::path_name(*path.borrow()))
-    }
 }
 
 /// Serve one incoming channel to completion. With pairing on, only `auth`
@@ -87,6 +61,14 @@ pub async fn serve(
         peer = peer.device_id,
         "channel opened"
     );
+    crate::timeline::Event::new("channel", "open")
+        .phone(&peer.device_id)
+        .id("service", crate::traffic::Kind::of_service(&service, &args).name())
+        .id("op", &service)
+        .code("lane", if format!("{lane:?}").eq_ignore_ascii_case("input") { "input" } else { "bulk" })
+        .flag("own_stream", sender.on_input_stream())
+        .num("channel", u64::from(sender.id()))
+        .emit();
     let gate = if config.pairing.is_none() || service == "auth" {
         crate::pairing::Gate::Paired
     } else {
@@ -127,20 +109,22 @@ pub async fn serve(
             return;
         }
     }
+    // A machine peer (another of the person's Macs or Linux machines) keeps the rules a phone
+    // had before T45 on every lane it was granted; a phone has this Mac's own rights (T45, Aziz,
+    // 2026-12-06: "remove every single thing that blocks the phone from doing something on the
+    // mac").
+    let machine = machine_grants.is_some();
     let result = match service.as_str() {
-        "auth" => {
-            crate::pairing::note_phone_app(&peer.device_id, &args, peer.path_name());
-            crate::pairing::serve(
-                config.pairing.as_ref(),
-                &peer.device_id,
-                &link,
-                &args,
-                &sender,
-                &mut receiver,
-            )
-            .await
-            .map_err(|(code, reason)| Refusal::new(code, reason))
-        }
+        "auth" => crate::pairing::serve(
+            config.pairing.as_ref(),
+            &peer.device_id,
+            &link,
+            &args,
+            &sender,
+            &mut receiver,
+        )
+        .await
+        .map_err(|(code, reason)| Refusal::new(code, reason)),
         _ if gate == crate::pairing::Gate::Busy => {
             Err(Refusal::new("busy", "too many channels wait for this iPhone's pairing"))
         }
@@ -148,49 +132,45 @@ pub async fn serve(
             Err(Refusal::new("unpaired", "pair this iPhone with the Mac first (auth)"))
         }
         "echo" => echo(&sender, receiver).await,
-        "daemon" => daemon(&config, &peer, &args, &sender, receiver).await,
-        "chief" => chief(&config, &peer, &sender, receiver).await,
-        "acpmux" => acpmux(&config, &peer, &args, &sender, receiver).await,
+        "daemon" => daemon(&config, &peer, machine, &args, &sender, receiver).await,
+        "chief" => chief(&config, &peer, machine, &sender, receiver).await,
+        "acpmux" => acpmux(&config, &peer, machine, &args, &sender, receiver).await,
         "cloud-directory" => cloud_directory(&sender, &args).await,
-        "catch-up" => crate::catch_up::serve(&config, &peer, &args, &sender).await,
         "cloud-acpmux" => cloud_acpmux(&sender, receiver, &args).await,
-        "file" => file(&config, &args, &sender, false).await,
-        "file-preview" => file(&config, &args, &sender, true).await,
-        "upload" => upload(&config, &peer, &args, &sender, receiver).await,
-        "bundle" => crate::bundle::serve(&config, &peer, &args, &sender, receiver).await,
+        // A phone reads any file the Mac app can, unless the person turned Let iPhones Browse
+        // Folders off on this Mac; a machine peer reads the shared folders only.
+        "file" | "file-preview" => {
+            let whole_mac = !machine && crate::folders::enabled();
+            file(&config, &args, &sender, service == "file-preview", whole_mac).await
+        }
+        "upload" => crate::upload::serve(&config, &peer, machine, &args, &sender, receiver).await,
         "version" => version(&config, &sender).await,
-        crate::lan::SERVICE => crate::lan::enroll(&peer, &args, &sender).await,
         "machine" => {
             let grants = machine_grants.and_then(Result::ok).unwrap_or_default();
             let name = std::env::var("CMUX_MOBILE_DEVICE_NAME").unwrap_or_else(|_| crate::config::hostname());
             crate::machine::serve(&sender, &name, &grants).await
         }
         "needs-you" => crate::needs_you::serve(&sender, receiver).await,
-        "pair-requests" => {
-            crate::pair_requests::serve(config.pairing.as_ref(), &peer.device_id, &link, &args, &sender)
-                .await
-                .map_err(|(code, reason)| Refusal::new(code, reason))
-        }
-        "appearance" => crate::appearance::serve(&sender, receiver, &peer.device_id).await,
+        "appearance" => crate::appearance::serve(&sender, receiver).await,
         "appearance-wallpaper" => crate::appearance::serve_wallpaper(&sender, &args).await,
-        "browser" => crate::browser::serve(&config.browser, &*config, &peer, &args, &sender, receiver).await,
-        "surface" => crate::surface::serve(&config.surface, &*config, &peer, &args, &sender, receiver).await,
-        "localhost" => crate::localhost::serve(&args, &sender, receiver).await,
-        "phone-frames" => {
-            let route = peer.route.clone();
-            crate::phone_frames::serve_on(
-                &peer.device_id,
-                &crate::phone_frames::default_path(),
-                &move || route.as_ref().map(LinkRoute::name),
-                &sender,
-                receiver,
-            )
-            .await
+        "browser" => {
+            crate::browser::serve(&config.browser, &*config, &peer, machine, &args, &sender, receiver).await
         }
-        "tabs" => {
-            let tabs = &*crate::tab_snapshots::TABS;
-            let socket = Some(config.daemon_socket());
-            crate::tab_snapshots::serve(tabs, socket, peer.session_exposure.clone(), &sender, receiver).await
+        "surface" => {
+            crate::surface::serve(&config.surface, &*config, &peer, machine, &args, &sender, receiver).await
+        }
+        "localhost" => crate::localhost::serve(&args, &sender, receiver).await,
+        // The Mac's folders, to a phone the person allowed on it (folders.rs).
+        "folders" => {
+            let identity = link.peer().map(|(_, key)| key);
+            let asker = crate::folders::Asker { phone: &peer.device_id, identity_key: identity.as_deref() };
+            crate::folders::serve(asker, &args, &sender).await
+        }
+        // A browser tab's sign-ins for its own site, on the person's action (site_data.rs).
+        "site-data" => {
+            let (socket, query) = (config.daemon_socket(), crate::site_data::tabs_query());
+            let tabs = daemon_query(&socket, query.as_bytes(), "cmux-mobile-site-data");
+            crate::site_data::serve(tabs, &args, &control::emit, &sender).await
         }
         _ => Err(Refusal::new("unknown_service", format!("no service {service}"))),
     };
@@ -265,45 +245,26 @@ const ACPMUX_MAX_MESSAGE_BYTES: usize = 64 << 20;
 /// `needs-you-v1`: the `needs-you` service (the Mac app's own open Feed requests, `needs_you.rs`).
 /// `appearance-v1`: the `appearance` and `appearance-wallpaper` services (the Mac's theme and
 /// wallpaper, `appearance.rs`).
-/// `pair-requests-v1`: the `pair-requests` service (a paired device answers a pairing request
-/// waiting on this Mac, `pair_requests.rs`).
-/// `phone-frames-v1`: the `phone-frames` service (the phone's terminal scroll frame times,
-/// logged to `phone-frames.jsonl`, `phone_frames.rs`).
-/// `tab-snapshots-v1`: the `tabs` service (every tab's title, favicon, thumbnail or screen text,
-/// with deltas and content-addressed blobs, `tab_snapshots.rs`).
-/// `mailbox-send-v1`: the mailbox takes `send` and `compose` items, held up to 24 hours and
-/// applied once in each phone's `seq` order (`mailbox.rs`, PROTOCOL.md "Store and forward").
-/// `bundle-v1`: the `bundle` service (attachment `put` and file `get` as sealed
-/// content-defined chunks, `bundle.rs`).
-/// The names are declared once in `cmux_mobile_link::names`.
-pub const CAPABILITIES: [&str; 12] = [
-    names::REMOVAL,
-    names::FILE_PREVIEW,
-    names::LOCALHOST_FORWARD,
-    names::CLOUD_DIRECTORY,
-    names::CLOUD_ACPMUX,
-    names::NEEDS_YOU,
-    names::APPEARANCE,
-    names::PAIR_REQUESTS,
-    names::PHONE_FRAMES,
-    names::TAB_SNAPSHOTS,
-    names::MAILBOX_SEND,
-    names::BUNDLE,
+pub const CAPABILITIES: [&str; 7] = [
+    "removal-v1",
+    "file-preview-v1",
+    "localhost-forward-v1",
+    "cloud-directory-v1",
+    "cloud-acpmux-v1",
+    "needs-you-v1",
+    "appearance-v1",
 ];
 /// Added to [`CAPABILITIES`] when this Mac can stream browser tabs (`browser`).
-pub const BROWSER_STREAM: &str = names::BROWSER_STREAM;
+pub const BROWSER_STREAM: &str = "browser-stream-v1";
 /// With [`BROWSER_STREAM`]: `browser {"video": "track"}` carries the page's
 /// video on the link's media lane when the link has one.
-pub const BROWSER_VIDEO_TRACK: &str = names::BROWSER_VIDEO_TRACK;
+pub const BROWSER_VIDEO_TRACK: &str = "browser-video-track-v1";
 /// Added when this Mac streams its phone tabs' simulators (`surface`), with
 /// `video: "track"` as for browser tabs.
-pub const SURFACE_STREAM: &str = names::SURFACE_STREAM;
+pub const SURFACE_STREAM: &str = "surface-stream-v1";
 /// Added with [`SURFACE_STREAM`]: `surface` also streams the owner's own Cloud
 /// machine desktop, view only (`c~<machine_id>~<team_id>`, `surface.rs`).
-pub const CLOUD_DESKTOP: &str = names::CLOUD_DESKTOP;
-/// Added when `surface` also streams this Mac's own displays, view only
-/// (`d~<display>`, `surface.rs`): the Mac screen as rd/1 on the phone's link.
-pub const MAC_DISPLAY: &str = names::MAC_DISPLAY;
+pub const CLOUD_DESKTOP: &str = "cloud-desktop-v1";
 
 /// What this host does that a phone may rely on.
 pub fn capabilities(config: &ServiceConfig) -> Vec<&'static str> {
@@ -318,13 +279,12 @@ pub fn capabilities(config: &ServiceConfig) -> Vec<&'static str> {
     if config.surface.available() {
         out.push(CLOUD_DESKTOP);
     }
-    if config.surface.streams_mac_display() {
-        out.push(MAC_DISPLAY);
-    }
-    if crate::lan::running() {
-        // The phone may enroll for the LAN direct path (`lan`, lan.rs).
-        out.push(crate::lan::CAPABILITY);
-    }
+    // `site-data-switch-v1` once the app reported the person's switch, and
+    // `site-data-handoff-v1` while it is on (site_data.rs).
+    out.extend_from_slice(crate::site_data::capabilities());
+    // `folders-switch-v1` once the app reported Let iPhones Browse Folders, and
+    // `folders-v1` while it is on (folders.rs).
+    out.extend_from_slice(crate::folders::capabilities());
     out
 }
 
@@ -515,7 +475,7 @@ where
         serde_json::json!({"cmd":"identify","id":"cloud-mobile-identify"}),
         serde_json::json!({"cmd":"set-client-info","id":"cloud-mobile-host",
             "kind":"ios","device_kind":"iphone",
-            "capabilities":[names::CLOUD_MOBILE_CHAT,names::CONVERSATION_TABS,names::AGENT_SESSION_TABS]}),
+            "capabilities":["cloud-mobile-chat-v1","conversation-tabs-v1","agent-session-tabs-v1"]}),
     ] {
         write
             .write_all(request.to_string().as_bytes())
@@ -534,7 +494,7 @@ where
             && !response
                 .pointer("/data/capabilities")
                 .and_then(Value::as_array)
-                .is_some_and(|caps| caps.iter().any(|cap| cap == names::CLOUD_MOBILE_CHAT))
+                .is_some_and(|caps| caps.iter().any(|cap| cap == "cloud-mobile-chat-v1"))
         {
             return Err(Refusal::new(
                 "forbidden",
@@ -610,8 +570,13 @@ fn valid_session_name(name: &str) -> bool {
 /// The filter a spliced daemon line passes through.
 #[derive(Clone)]
 enum LinePolicy {
+    /// A phone's daemon lane.
     Daemon(DaemonPolicy),
-    Chief(ChiefPolicy),
+    /// A machine peer's daemon lane.
+    Machine(crate::machine_policy::MachinePolicy),
+    /// The Chief lane, and the phone hostd marks it as before its first line if the owner dials the
+    /// app's acpmux, or else judges by its record ([`Lane::Chief`]): `None` for a machine peer.
+    Chief(ChiefPolicy, Option<(String, Lane)>),
 }
 
 impl LinePolicy {
@@ -622,7 +587,8 @@ impl LinePolicy {
     fn evaluate(&self, line: &[u8]) -> (Verdict, Option<Vec<u8>>) {
         match self {
             Self::Daemon(policy) => (policy.evaluate(line), None),
-            Self::Chief(policy) => {
+            Self::Machine(policy) => (policy.evaluate(line), None),
+            Self::Chief(policy, _) => {
                 let verdict = policy.evaluate(line);
                 let canonical = matches!(verdict, Verdict::Forward)
                     .then(|| {
@@ -638,8 +604,8 @@ impl LinePolicy {
     /// nothing. The daemon lane forwards every line as it came.
     fn reply(&self, line: Vec<u8>) -> Option<Vec<u8>> {
         match self {
-            Self::Daemon(_) => Some(line),
-            Self::Chief(policy) => {
+            Self::Daemon(_) | Self::Machine(_) => Some(line),
+            Self::Chief(policy, _) => {
                 let body = line.strip_suffix(b"\n").unwrap_or(&line);
                 let mut out = policy.filter_reply(body)?;
                 out.push(b'\n');
@@ -649,12 +615,24 @@ impl LinePolicy {
     }
 }
 
-/// `daemon`: splice to the cmux-tui session socket, filtering every phone
-/// request line through [`DaemonPolicy`]. The Chief's conversation owner
-/// (`cmux-chief-*`) is never reachable this way: only through `chief`.
+/// The `daemon` filter of a link: a `machine` peer's keeps the rules a phone had before T45.
+fn daemon_line_policy(machine: bool, device_id: &str, host: Option<String>) -> LinePolicy {
+    match machine {
+        true => LinePolicy::Machine(
+            crate::machine_policy::MachinePolicy::new(device_id).with_agent_tab_host(host),
+        ),
+        false => LinePolicy::Daemon(DaemonPolicy::new(device_id).with_agent_tab_host(host)),
+    }
+}
+
+/// `daemon`: splice to the cmux-tui session socket, filtering every request line through
+/// [`DaemonPolicy`] (a phone) or [`crate::machine_policy::MachinePolicy`] (a `machine` peer).
+/// The Chief's conversation owner (`cmux-chief-*`) is never reachable this way: only through
+/// `chief`.
 async fn daemon(
     config: &ServiceConfig,
     peer: &Peer,
+    machine: bool,
     args: &Value,
     sender: &ChannelSender,
     receiver: ChannelReceiver,
@@ -675,42 +653,48 @@ async fn daemon(
         _ => config.tui_socket_dir.join(format!("{session}.sock")),
     };
     if let Some(chief) = &config.chief_socket
-        && path.to_string_lossy().eq_ignore_ascii_case(&chief.to_string_lossy())
+        && path.to_string_lossy().eq_ignore_ascii_case(&chief.path.to_string_lossy())
     {
         return Err(Refusal::new("bad_request", "invalid session name"));
     }
-    // A new phone asks for redraw ids (`"pseq": true`) and for viewport sync (`"viewport_sync": 1`);
-    // an old one gets the plain stream.
-    let pseq = args.get("pseq") == Some(&Value::Bool(true));
-    let asked = args.get("viewport_sync").and_then(Value::as_u64) == Some(1);
-    let sync = match (asked, &config.viewport_sync, &peer.viewport) {
-        (true, Some(selector), Some(hub)) => Some((Arc::clone(hub), selector.clone())),
-        _ => None,
-    };
+    // A cold Mac (T16): the app started hostd before its own daemon answered. The channel waits
+    // here, telling the phone each step ("mac-starting"), instead of a refusal for a socket that
+    // is not there yet or a list the restoring daemon holds past the phone's deadline.
+    if config.default_socket.is_some() && session == config.default_session {
+        let mut readiness = crate::daemon_ready::subscribe();
+        crate::daemon_ready::wait_ready(&mut readiness, crate::daemon_ready::STALL, |now| async move {
+            sender.send(Bytes::from(now.event_line())).await.is_ok()
+        })
+        .await?;
+    }
+    let policy = daemon_line_policy(machine, &peer.device_id, config.agent_tab_host.clone());
+    // The workspace list's channel reads large lines (a page of rows, a whole tree) as compressed
+    // envelopes when the phone asks (`link_deflate.rs`): the bytes that cost a slow link time.
+    let deflate = crate::link_deflate::asked(args);
     splice(
         &path,
         session,
-        LinePolicy::Daemon(
-            DaemonPolicy::new(&peer.device_id).with_agent_tab_host(config.agent_tab_host.clone()),
-        ),
+        policy,
         config.pairing.as_ref().map(|pairing| std::sync::Arc::clone(&pairing.spent_replies)),
         sender,
         receiver,
         peer.session_exposure.clone(),
-        LineStamps { pseq, sync },
+        deflate,
     )
     .await
 }
 
 /// `chief`: splice to the Chief's conversation owner (the cmux-tui session
-/// of the Mac's Chief home), every line both ways through [`ChiefPolicy`].
+/// of the Mac's Chief home), every line both ways through [`ChiefPolicy`]: a phone's rules, or
+/// for a `machine` peer the rules a phone had before T45 (`ChiefPolicy::for_machine`).
 async fn chief(
     config: &ServiceConfig,
     peer: &Peer,
+    machine: bool,
     sender: &ChannelSender,
     receiver: ChannelReceiver,
 ) -> Result<(), Refusal> {
-    let Some(path) = config.chief_socket.clone() else {
+    let Some(owner) = config.chief_socket.as_ref() else {
         return Err(Refusal::new("unavailable", "Chief is not set up on this Mac"));
     };
     // Paired: this phone's question answers need its signature (chief_answers.rs).
@@ -723,15 +707,10 @@ async fn chief(
         }),
         None => ChiefPolicy::new(),
     };
-    let stamps = LineStamps { pseq: true, sync: None };
-    splice(&path, "chief", LinePolicy::Chief(policy), None, sender, receiver, None, stamps).await
-}
-
-/// How a splice's daemon lines leave for the phone: stamped with redraw ids (`pseq`) or not,
-/// and through a viewport sync (the link's port and the path selector's numbers) or not.
-struct LineStamps {
-    pseq: bool,
-    sync: Option<(Arc<crate::viewport_link::LinkHub>, crate::viewport_sync::SelectorConfig)>,
+    let policy = if machine { policy.for_machine() } else { policy };
+    // A phone's Chief lane names the phone to the Chief's owner (T45) where it dials the app's acpmux.
+    let lane = (!machine).then(|| (peer.device_id.clone(), Lane::Chief(owner.app_acpmux.clone())));
+    splice(&owner.path, "chief", LinePolicy::Chief(policy, lane), None, sender, receiver, None, false).await
 }
 
 /// Bound an unanswered ordered command; its splice closes on expiry. Terminal
@@ -740,7 +719,7 @@ const SIDE_COMPLETION_WAIT: std::time::Duration = std::time::Duration::from_secs
 
 /// Splices one phone channel to a daemon socket. Responses and refusals
 /// reach the phone as whole lines, never interleaved.
-#[allow(clippy::too_many_arguments)] // one splice: its socket, policies, channel, exposure and line stamps
+#[allow(clippy::too_many_arguments)] // one channel's whole splice: its socket, lane, policy, replies, ends, exposure and compression
 async fn splice(
     path: &Path,
     label: &str,
@@ -749,18 +728,32 @@ async fn splice(
     sender: &ChannelSender,
     mut receiver: ChannelReceiver,
     exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
-    stamps: LineStamps,
+    deflate: bool,
 ) -> Result<(), Refusal> {
-    // The daemon lane: a phone's new terminal opens in its pane's folder (with_pane_folder).
-    let terminal_folders = matches!(policy, LinePolicy::Daemon(_)).then(|| path.to_path_buf());
+    // The daemon lane: a new terminal opens in its pane's folder (with_pane_folder).
+    let terminal_folders =
+        matches!(policy, LinePolicy::Daemon(_) | LinePolicy::Machine(_)).then(|| path.to_path_buf());
+    // A machine peer's group, pin and place requests are checked against the Mac's own state.
+    let machine = matches!(policy, LinePolicy::Machine(_));
     let reply_phone = match &policy {
-        LinePolicy::Daemon(daemon) => Some(daemon.device_id().to_owned()),
-        LinePolicy::Chief(_) => None,
+        LinePolicy::Daemon(daemon) => Some((daemon.device_id().to_owned(), Lane::Phone)),
+        LinePolicy::Machine(machine) => Some((machine.device_id().to_owned(), Lane::Machine)),
+        LinePolicy::Chief(_, lane) => lane.clone(),
     };
     let socket = UnixStream::connect(path)
         .await
         .map_err(|e| Refusal::new("unavailable", format!("cmux-tui session {label}: {e}")))?;
     let (daemon_read, mut daemon_write) = socket.into_split();
+    let mut daemon_reader = BufReader::with_capacity(64 * 1024, daemon_read);
+    // A phone's or a machine's lane is a remote device's before its first line reaches the daemon.
+    // A phone's Chief lane is marked that phone's lane only, not a remote device's: it reaches the
+    // Chief's conversation owner (`cmux-chief-*`, chief_policy.rs), a session of conversations
+    // the person opens as on the Mac, never the Mac's workspaces where an incognito one lives.
+    // An older daemon, or a Chief lane left unmarked, leaves hostd to judge the lane's agent verbs.
+    let mut marked = LaneGuard::default();
+    if let Some((device, lane)) = &reply_phone {
+        marked = mark_remote(&mut daemon_reader, &mut daemon_write, device, lane, label).await?;
+    }
     let (lines_tx, mut lines_rx) = mpsc::channel::<Vec<u8>>(256);
     // The daemon lane: the phone's terminal size claims, released when it
     // leaves on purpose (size_release.rs).
@@ -780,25 +773,13 @@ async fn splice(
     let daemon_exposure = exposure.clone();
     let request_exposure = daemon_exposure.clone();
     let answers = Arc::clone(&pending);
-    // The daemon lane: when each output byte went to the phone (output_paint.rs).
-    let output_stamps = reply_phone.as_deref().map(crate::output_paint::Tracker::start);
-    let LineStamps { pseq, sync } = stamps;
-    let mut viewport = sync.map(|(hub, selector)| {
-        crate::viewport_link::ViewportLink::new(hub, selector, pseq, daemon_lines.clone())
-    });
-    let hybrid_marks = viewport.as_ref().map(crate::viewport_link::ViewportLink::hybrid_marks);
-    let mut from_daemon = tokio::spawn(async move {
-        let mut reader = BufReader::with_capacity(64 * 1024, daemon_read);
+    let (held_tx, mut held_rx) = crate::lane_buffer::buffer(crate::lane_buffer::LANE_BUFFER_BYTES);
+    let daemon_socket = tokio::spawn(async move {
+        let mut reader = daemon_reader;
         loop {
             let mut line = Vec::new();
             match reader.read_until(b'\n', &mut line).await {
-                Ok(0) | Err(_) => {
-                    // Every sync's last lines, in order, before the stream ends.
-                    if let Some(viewport) = &mut viewport {
-                        let _ = viewport.finish().await;
-                    }
-                    return;
-                }
+                Ok(0) | Err(_) => return,
                 Ok(_) => {
                     // hostd's own releases: answered to hostd, not the phone.
                     if answers.answer(&line) {
@@ -807,22 +788,21 @@ async fn splice(
                     let line = completed.answer(line);
                     let Some(line) = reply_policy.reply(line) else { continue };
                     let Some(line) = exposed_daemon_line(line, daemon_exposure.as_ref()) else { continue };
-                    if let Some(viewport) = &mut viewport {
-                        // Its own lines and this one, stamped when asked, in order.
-                        if viewport.on_line(line).await.is_err() {
-                            return;
-                        }
-                        continue;
-                    }
-                    // A redraw's id and its read time (Mac redraw to iPhone paint), when asked.
-                    let line = crate::viewport_link::stamped(line, pseq);
-                    if let Some(stamps) = &output_stamps {
-                        stamps.line(&line);
-                    }
-                    if daemon_lines.send(line).await.is_err() {
+                    // Held for the link, not sent at its speed: the daemon's socket is read
+                    // while a slow link drains (lane_buffer.rs).
+                    if held_tx.send(line).await.is_err() {
                         return;
                     }
                 }
+            }
+        }
+    });
+    // The held lines, to the link in order. Ends when the daemon's reader has ended and every
+    // line it read is handed on, so the daemon closing still means "nothing more to send".
+    let mut from_daemon = tokio::spawn(async move {
+        while let Some(held) = held_rx.recv().await {
+            if daemon_lines.send(held.line).await.is_err() {
+                return;
             }
         }
     });
@@ -838,9 +818,21 @@ async fn splice(
     side_workers.spawn(async move {
         while let Some((line, verdict)) = side_rx.recv().await {
             let Some(cache) = &side_cache else { return };
-            let verdict = daemon_owned_verdict(cache, &line, verdict).await;
+            // A machine peer's group, pin and place requests wait for the views their ownership
+            // check reads (`machine_policy`); a new tab in a pane waits for the tree its folder
+            // comes from (`with_pane_folder`). A phone's lines take no ownership check (T45).
+            let needs = if machine {
+                side_requirements(&line)
+            } else {
+                opens_in_pane(&line).then_some((true, false, false))
+            };
+            if let Some((tree, personal, layout)) = needs {
+                cache.wait_for(tree, personal, layout).await;
+            }
+            let verdict = if machine { owned_check(cache, &line, verdict) } else { verdict };
             match verdict {
                 Verdict::Refuse(answer) => {
+                    crate::creation_log::log_refused(&line, answer.as_bytes());
                     if ready_tx.send(Verdict::Refuse(answer)).await.is_err() {
                         return;
                     }
@@ -850,7 +842,12 @@ async fn splice(
                     // Forward it in order after earlier mutations, then let the
                     // daemon own its requested timeout while later commands run.
                     // Its response keeps the original ID and needs no cache invalidation.
-                    if is_terminal_wait(&line) {
+                    // A terminal view request (attach, size claim, lease refresh,
+                    // liveness ping) goes the same way: its answer rides behind the
+                    // terminal's own output, and on a slow link waiting for it held
+                    // every later lease refresh here until the daemon's 8 s lease ran
+                    // out and the Mac pane flipped back to its own grid (T12).
+                    if is_terminal_wait(&line) || is_terminal_view_request(&line) {
                         if ready_tx.send(Verdict::Rewrite(line)).await.is_err() {
                             return;
                         }
@@ -869,6 +866,7 @@ async fn splice(
                     // Only this worker waits. Terminal sends, daemon replies,
                     // close handling and size release remain live on their tasks.
                     if !matches!(tokio::time::timeout(SIDE_COMPLETION_WAIT, completion).await, Ok(Ok(()))) {
+                        side_completion.expired();
                         return;
                     }
                 }
@@ -890,6 +888,7 @@ async fn splice(
                     match ready {
                         Verdict::Rewrite(mut line) => {
                             if let Some(answer) = daemon_exposure_refusal(&line, request_exposure.as_ref()) {
+                                crate::creation_log::log_refused(&line, &answer);
                                 if refusals.send(answer).await.is_err() { return; }
                                 continue;
                             }
@@ -923,8 +922,13 @@ async fn splice(
                 }
                 None => return,
             };
+            // Only the new bytes are scanned: the bytes held from earlier chunks have no
+            // newline, so a long line in many chunks costs one pass, not one per chunk.
+            let mut from = pending.len();
             pending.extend_from_slice(&bytes);
-            while let Some(newline) = pending.iter().position(|&b| b == b'\n') {
+            while let Some(at) = pending[from..].iter().position(|&b| b == b'\n') {
+                let newline = from + at;
+                from = 0;
                 let mut line: Vec<u8> = pending.drain(..=newline).collect();
                 line.pop();
                 if line.last() == Some(&b'\r') {
@@ -933,18 +937,28 @@ async fn splice(
                 if line.iter().all(u8::is_ascii_whitespace) {
                     continue;
                 }
-                let (checked, verdict) = daemon_line_verdict(&policy, line, request_exposure.as_ref());
-                line = checked;
-                // A hybrid attach's surface never syncs (its stream is not the PTY's bytes).
-                if let Some(marks) = &hybrid_marks
-                    && !matches!(verdict, Verdict::Refuse(_))
+                let refused = marked.refusal(&line).await;
+                if let Some(answer) =
+                    refused.or_else(|| daemon_exposure_refusal(&line, request_exposure.as_ref()))
                 {
-                    marks.observe(&line);
+                    crate::creation_log::log_refused(&line, &answer);
+                    if refusals.send(answer).await.is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                let (verdict, canonical) = policy.evaluate(&line);
+                // Every request hostd refuses itself is logged with its reason.
+                if let Verdict::Refuse(answer) = &verdict {
+                    crate::creation_log::log_refused(&line, answer.as_bytes());
+                }
+                if let Some(canonical) = canonical {
+                    line = canonical;
                 }
                 // A reply to a terminal notification is answered locally. Keep it
                 // in the input task so it cannot be confused with an ordinary rewrite.
                 if matches!(verdict, Verdict::Forward)
-                    && let (Some(path), Some(phone)) = (&terminal_folders, &reply_phone)
+                    && let (Some(path), Some((phone, _))) = (&terminal_folders, &reply_phone)
                     && is_notification_reply(&line)
                 {
                     let mut answer = crate::mailbox_apply::answer_notification_reply(
@@ -975,6 +989,7 @@ async fn splice(
                     let request = checked.unwrap().clone();
                     if side_tx.try_send((request, verdict)).is_err() {
                         let mut answer = side_busy(&line).into_bytes();
+                        crate::creation_log::log_refused(&line, &answer);
                         answer.push(b'\n');
                         if refusals.send(answer).await.is_err() {
                             return;
@@ -1020,13 +1035,16 @@ async fn splice(
         }
     });
 
+    // Why the lane ended, for the log: a phone's list that lost its channel on a link that was
+    // up left no trace on either side of who closed it (2026-12-09).
+    let ended;
     loop {
         tokio::select! {
             line = lines_rx.recv() => match line {
                 Some(line) => {
                     let Some(line) = exposed_daemon_line(line, exposure.as_ref()) else { continue };
-                    let mark = crate::paint_latency::flush_mark(&line);
-                    if sender.send_marked(Bytes::from(line), mark).await.is_err() {
+                    if sender.send(daemon_frame(deflate, line).await).await.is_err() {
+                        ended = "the phone's channel is gone";
                         // The phone is gone (its close frame, a removed phone). Its
                         // close reaches the phone-to-daemon task, which releases its
                         // sizes: let that finish (bounded) instead of aborting it,
@@ -1048,111 +1066,41 @@ async fn splice(
                         break;
                     }
                 }
-                None => break,
+                None => {
+                    ended = "no more lines";
+                    break;
+                }
             },
             _ = &mut to_daemon => {
+                ended = "the phone closed the channel";
                 // The phone closed or broke policy; drain what the daemon
                 // already answered, briefly, then end.
                 while let Ok(Some(line)) = tokio::time::timeout(std::time::Duration::from_millis(200), lines_rx.recv()).await {
                     if let Some(line) = exposed_daemon_line(line, exposure.as_ref()) {
-                        let _ = sender.send(Bytes::from(line)).await;
+                        let _ = sender.send(daemon_frame(deflate, line).await).await;
                     }
                 }
                 break;
             }
             _ = &mut from_daemon => {
+                // The daemon ends a connection it could not write to for 2 s (a link that took
+                // nothing while its lines queued here), or when it stops.
+                ended = "the daemon closed its connection";
                 while let Ok(line) = lines_rx.try_recv() {
                     if let Some(line) = exposed_daemon_line(line, exposure.as_ref()) {
-                        let _ = sender.send(Bytes::from(line)).await;
+                        let _ = sender.send(daemon_frame(deflate, line).await).await;
                     }
                 }
                 break;
             }
         }
     }
+    tracing::info!(session = label, why = ended, queued = lines_rx.len(), "daemon lane ended");
     side_workers.abort_all();
     to_daemon.abort();
     from_daemon.abort();
+    daemon_socket.abort();
     Ok(())
-}
-
-/// The first check of one phone request line on a daemon lane (the `daemon` and `chief`
-/// splices and `catch-up`): the chat exposure, then the lane's policy. The line to go on
-/// (the Chief lane's re-serialized object) and its verdict; an exposure refusal is a
-/// `Refuse`.
-fn daemon_line_verdict(
-    policy: &LinePolicy,
-    line: Vec<u8>,
-    exposure: Option<&tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
-) -> (Vec<u8>, Verdict) {
-    if let Some(answer) = daemon_exposure_refusal(&line, exposure) {
-        let answer = String::from_utf8_lossy(answer.strip_suffix(b"\n").unwrap_or(&answer)).into_owned();
-        return (line, Verdict::Refuse(answer));
-    }
-    let (verdict, canonical) = policy.evaluate(&line);
-    (canonical.unwrap_or(line), verdict)
-}
-
-/// The daemon lane's ownership check of a request the policy let through: the cached
-/// views it needs are read (waited for when cold), then [`owned_check`]. The splice's
-/// side worker and `catch-up` both call this.
-async fn daemon_owned_verdict(
-    cache: &crate::workspace_cache::WorkspaceCache,
-    line: &[u8],
-    verdict: Verdict,
-) -> Verdict {
-    if let Some((tree, personal, layout)) = side_requirements(line) {
-        cache.wait_for(tree, personal, layout).await;
-    }
-    owned_check(cache, line, verdict)
-}
-
-/// One read-only request a `catch-up` sends the daemon, checked as the `daemon` channel
-/// checks the same line: [`daemon_line_verdict`] (exposure, then [`DaemonPolicy`]), then,
-/// for a line that names something owned, [`daemon_owned_verdict`] against the live
-/// workspace cache (a line that needs one and has none is refused), the Mac's folder for a
-/// new tab, and the exposure once more. `Ok`: the bytes to send (with their newline);
-/// `Err`: the refusal line the channel would have answered.
-pub(crate) async fn checked_daemon_request(
-    policy: &DaemonPolicy,
-    cache: Option<&crate::workspace_cache::WorkspaceCache>,
-    exposure: Option<&tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
-    line: Vec<u8>,
-) -> Result<Vec<u8>, String> {
-    let (line, verdict) = daemon_line_verdict(&LinePolicy::Daemon(policy.clone()), line, exposure);
-    let needs_cache = side_requirements(&line).is_some() || crate::policy::ownership(&line).is_some();
-    let verdict = match (cache, needs_cache) {
-        (Some(cache), _) => daemon_owned_verdict(cache, &line, verdict).await,
-        (None, false) => verdict,
-        (None, true) => {
-            let request = serde_json::from_slice::<Value>(&line).ok();
-            Verdict::Refuse(crate::policy::error_line(
-                request.as_ref().and_then(|request| request.get("id")),
-                "forbidden",
-                "not available without the workspace cache",
-            ))
-        }
-    };
-    let line = match verdict {
-        Verdict::Forward => line,
-        Verdict::Rewrite(line) => line,
-        Verdict::Refuse(answer) => return Err(answer),
-    };
-    let mut line = with_pane_folder(cache.and_then(|cache| cache.tree()).as_deref(), line);
-    if let Some(answer) = daemon_exposure_refusal(&line, exposure) {
-        return Err(String::from_utf8_lossy(answer.strip_suffix(b"\n").unwrap_or(&answer)).into_owned());
-    }
-    line.push(b'\n');
-    Ok(line)
-}
-
-/// A daemon reply line as the `daemon` channel would pass it to the phone (the exposure's
-/// reply filter, [`exposed_daemon_line`]); None when it would drop it.
-pub(crate) fn exposed_daemon_reply(
-    line: Vec<u8>,
-    exposure: Option<&tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
-) -> Option<Vec<u8>> {
-    exposed_daemon_line(line, exposure)
 }
 
 /// Check again after the side worker's awaits and when draining queued replies.
@@ -1176,6 +1124,24 @@ fn daemon_exposure_refusal(
     Some(answer)
 }
 
+/// A daemon line as the link frame: a compressed envelope for a phone that asked (`deflate`) when
+/// the line is long enough to gain (`link_deflate::frame`), else the line as it is. The envelope
+/// carries the line's text without its newline: the phone reads where it ends from its header.
+async fn daemon_frame(deflate: bool, line: Vec<u8>) -> Bytes {
+    if !deflate || line.len() < crate::link_deflate::DAEMON_MIN_BYTES {
+        return Bytes::from(line);
+    }
+    let text_end = if line.last() == Some(&b'\n') { line.len() - 1 } else { line.len() };
+    match std::str::from_utf8(&line[..text_end]) {
+        Ok(text) => {
+            let framed = crate::link_deflate::frame(true, text).await;
+            // Not smaller: the line goes as text, with its newline.
+            if framed.first() == Some(&crate::link_deflate::MARKER) { framed } else { Bytes::from(line) }
+        }
+        Err(_) => Bytes::from(line),
+    }
+}
+
 fn exposed_daemon_line(
     line: Vec<u8>,
     exposure: Option<&tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
@@ -1197,6 +1163,23 @@ fn is_terminal_wait(line: &[u8]) -> bool {
     serde_json::from_slice::<Value>(line)
         .ok()
         .is_some_and(|request| request.get("cmd").and_then(Value::as_str) == Some("wait-for"))
+}
+
+/// The requests a phone's terminal view sends on its attach channel: the attach,
+/// its size claim and lease refresh (`resize-surface`), the release, the activity
+/// note and the liveness `ping`. None changes a workspace, group or layout the
+/// ownership cache holds, and none is a barrier for a later request: the side
+/// worker forwards each in order and goes on without waiting for its answer.
+/// The answer still reaches the phone, after the output already on its way.
+fn is_terminal_view_request(line: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(line).ok().is_some_and(|request| {
+        matches!(
+            request.get("cmd").and_then(Value::as_str),
+            Some(
+                "attach-surface" | "resize-surface" | "release-surface-size" | "note-size-activity" | "ping"
+            )
+        )
+    })
 }
 
 /// Reads do not dirty the cached state. Unknown operations conservatively do.
@@ -1292,6 +1275,9 @@ fn acpmux_endpoint(target: &AcpmuxTarget) -> Result<(String, Option<String>), Re
 
 /// How long the `acpmux` service waits for the app to report a new endpoint.
 const ACPMUX_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+/// How long a phone's new `acpmux` channel waits for the app to hand over that phone's own
+/// credential before it opens on the dashboard token (`acpmux`).
+pub(crate) const PHONE_CREDENTIAL_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub(crate) type AcpmuxSocket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -1303,7 +1289,10 @@ pub(crate) async fn connect_acpmux(target: &AcpmuxTarget) -> Result<AcpmuxSocket
 
 /// `connect_acpmux` with `credential` (a phone's own acpmux credential) in place of the
 /// dashboard token.
-async fn connect_acpmux_as(target: &AcpmuxTarget, credential: Option<&str>) -> Result<AcpmuxSocket, Refusal> {
+pub(crate) async fn connect_acpmux_as(
+    target: &AcpmuxTarget,
+    credential: Option<&str>,
+) -> Result<AcpmuxSocket, Refusal> {
     let (url, token) = acpmux_endpoint(target)?;
     let token = credential.map(str::to_owned).or(token);
     let mut request = url.into_client_request().map_err(|e| Refusal::new("unavailable", e.to_string()))?;
@@ -1325,7 +1314,10 @@ async fn connect_acpmux_as(target: &AcpmuxTarget, credential: Option<&str>) -> R
     let (socket, _) = cmux_egress::ws::connect_async_with_config(
         request,
         Some(limits),
-        false,
+        // Nagle off: requests are small frames, and one written before the
+        // frame ahead of it was acknowledged (a key after a key, a cancel
+        // after a prompt) would be held until that ACK came.
+        true,
         "cmux_mobile_host::services::acpmux",
     )
     .await
@@ -1333,238 +1325,25 @@ async fn connect_acpmux_as(target: &AcpmuxTarget, credential: Option<&str>) -> R
     Ok(socket)
 }
 
-/// Session bindings the two halves of one `acpmux` relay share.
-#[derive(Default)]
-struct AcpmuxRelayState {
-    bound_sessions: HashSet<String>,
-    pending_new: HashSet<String>,
-    server_reply_ids: std::collections::HashMap<String, String>,
-}
-
-/// What the relay does with one phone message ([`AcpmuxRelay::upstream`]).
-pub(crate) enum Upstream {
-    /// Send this (canonical, maybe marked) text to acpmux.
-    Send(String),
-    /// Answer the phone with this and send nothing to acpmux.
-    Answer(String),
-    /// The message's session ids could not be resolved now (not a refusal): answer the phone
-    /// with this and send nothing to acpmux.
-    Unresolved(String),
-    /// The exposure changed under the relay, or became unreadable: end the relay.
-    Close,
-}
-
-/// What the relay does with one acpmux text message ([`AcpmuxRelay::downstream`]).
-pub(crate) enum Downstream {
-    /// Send this (filtered) text to the phone.
-    Send(String),
-    /// Drop it (it names a chat the phone may not see).
-    Skip,
-    /// A chat this relay touched is no longer exposed: end the relay.
-    Close,
-}
-
-/// The checks one `acpmux` relay applies to every message both ways: canonical session
-/// ids, per-chat exposure, the asking-mode rule, Full-access marking on the phone's own
-/// credential, and the reply filter. The `acpmux` channel and `catch-up`
-/// (`catch_up.rs`) both call these, so a catch-up line passes exactly what the channel's
-/// would.
-pub(crate) struct AcpmuxRelay<'a> {
-    target: &'a AcpmuxTarget,
-    exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
-    /// acpmux was reached on the phone's own credential (`control::phone_credential`).
-    as_phone: bool,
-    /// What both directions learn about the sessions this phone touches. Locked only for a
-    /// moment, never across an await.
-    shared: std::sync::Mutex<AcpmuxRelayState>,
-}
-
-impl<'a> AcpmuxRelay<'a> {
-    pub(crate) fn new(
-        target: &'a AcpmuxTarget,
-        exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
-        as_phone: bool,
-    ) -> Self {
-        Self { target, exposure, as_phone, shared: std::sync::Mutex::new(AcpmuxRelayState::default()) }
-    }
-
-    pub(crate) fn state(&self) -> crate::control::SessionExposure {
-        self.exposure.as_ref().map(|receiver| receiver.borrow().clone()).unwrap_or_default()
-    }
-
-    /// Whether the relay must end now: the exposure is unreadable, or a chat it touched
-    /// was turned off.
-    pub(crate) fn closed(&self, state: &crate::control::SessionExposure) -> bool {
-        let relay = self.shared.lock().expect("acpmux relay state");
-        !state.available || relay.bound_sessions.iter().any(|session| state.blocked.contains(session))
-    }
-
-    /// Checks one phone message on its way to acpmux. `side` is hostd's own second
-    /// connection for the mode check (`_acpmux/info`), opened on first use.
-    pub(crate) async fn upstream(
-        &self,
-        side: &mut Option<AcpmuxSocket>,
-        known: &mut CanonicalIds,
-        text: &str,
-    ) -> Upstream {
-        let Some((text, dependencies)) = canonicalize_requests(self.target, text, known).await else {
-            return Upstream::Unresolved(serde_json::json!({"jsonrpc":"2.0","id":null,"error":{"code":-32602,"message":"Session exposure could not be resolved"}}).to_string());
-        };
-        let state = self.state();
-        if !state.available || dependencies.iter().any(|session| state.blocked.contains(session)) {
-            return Upstream::Close;
-        }
-        let refusal = {
-            let relay = self.shared.lock().expect("acpmux relay state");
-            crate::acpmux_policy::exposure_refusal_with_replies(
-                &text,
-                &state,
-                &relay.bound_sessions,
-                &relay.server_reply_ids,
-            )
-        };
-        if let Some(answer) = refusal {
-            return Upstream::Answer(answer);
-        }
-        {
-            let mut relay = self.shared.lock().expect("acpmux relay state");
-            if let Ok(value) = serde_json::from_str::<Value>(&text) {
-                let requests = match &value {
-                    Value::Array(items) => items.iter().collect::<Vec<_>>(),
-                    other => vec![other],
-                };
-                for request in requests {
-                    if request
-                        .get("method")
-                        .and_then(Value::as_str)
-                        .is_some_and(|method| method == "session/new" || method == "acp.session.new")
-                        && let Some(id) = request.get("id")
-                    {
-                        relay.pending_new.insert(id.to_string());
-                    }
-                }
-            }
-            relay.bound_sessions.extend(dependencies);
-            // Bind every accepted session-targeting request, not only
-            // prompt/retry methods; info, events and mode changes also
-            // keep a live channel's exposure alive.
-            for (_, session) in crate::acpmux_policy::request_targets(&text) {
-                relay.bound_sessions.insert(session.clone());
-            }
-        }
-        // An agent a phone drives stays in a mode that asks
-        // (`acpmux_policy`): a refused mode set is answered here.
-        let refused = match crate::acpmux_policy::refusal(&text) {
-            Some(answer) => Some(answer),
-            None => match crate::acpmux_policy::controlled_session(&text) {
-                Some((id, session)) => {
-                    let mode = current_mode(self.target, side, &session).await;
-                    crate::acpmux_policy::mode_refusal(&id, mode.as_deref())
-                }
-                None => None,
-            },
-        };
-        // On the phone's own credential acpmux decides by its Full-access setting.
-        let (text, refused) = match (refused, self.as_phone) {
-            (Some(answer), true) => match crate::acpmux_policy::marked(&text) {
-                Some(marked) => (marked, None),
-                None => (text, Some(answer)),
-            },
-            (refused, _) => (text, refused),
-        };
-        if let Some(answer) = refused {
-            return Upstream::Answer(answer);
-        }
-        let latest = self.state();
-        let mut relay = self.shared.lock().expect("acpmux relay state");
-        if !latest.available
-            || relay.bound_sessions.iter().any(|session| latest.blocked.contains(session))
-            || crate::acpmux_policy::exposure_refusal_with_replies(
-                &text,
-                &latest,
-                &relay.bound_sessions,
-                &relay.server_reply_ids,
-            )
-            .is_some()
-        {
-            return Upstream::Close;
-        }
-        if let Ok(value) = serde_json::from_str::<Value>(&text) {
-            let methodless = match &value {
-                Value::Array(items) => items.iter().all(|item| item.get("method").is_none()),
-                other => other.get("method").is_none(),
-            };
-            if methodless {
-                for id in crate::acpmux_policy::response_ids(&text) {
-                    relay.server_reply_ids.remove(&id);
-                }
-            }
-        }
-        Upstream::Send(text)
-    }
-
-    /// Checks one acpmux text message on its way to the phone.
-    pub(crate) fn downstream(&self, text: &str) -> Downstream {
-        let state = self.state();
-        let mut relay = self.shared.lock().expect("acpmux relay state");
-        if !state.available || relay.bound_sessions.iter().any(|session| state.blocked.contains(session)) {
-            return Downstream::Close;
-        }
-        for (id, session) in crate::acpmux_policy::returned_sessions(text) {
-            if relay.pending_new.remove(&id) {
-                relay.bound_sessions.insert(session);
-            }
-        }
-        let Some(text) = crate::acpmux_policy::filter_response(text, &state, &relay.bound_sessions) else {
-            return Downstream::Skip;
-        };
-        if let Ok(value) = serde_json::from_str::<Value>(&text) {
-            let requests = match &value {
-                Value::Array(items) => items.iter().collect::<Vec<_>>(),
-                other => vec![other],
-            };
-            for request in requests {
-                if request.get("method").is_some() {
-                    for (id, session) in crate::acpmux_policy::request_targets(&request.to_string()) {
-                        relay.bound_sessions.insert(session.clone());
-                        relay.server_reply_ids.insert(id, session);
-                    }
-                }
-            }
-        }
-        Downstream::Send(text)
-    }
-}
-
-/// The acpmux connection a phone's channel uses: on the phone's own credential when the app
-/// gave it one and acpmux takes it (true), else the dashboard token (false).
-pub(crate) async fn connect_for_phone(
-    target: &AcpmuxTarget,
-    device_id: &str,
-) -> Result<(AcpmuxSocket, bool), Refusal> {
-    let credential = control::phone_credential(device_id);
-    let own = match credential.as_deref() {
-        Some(credential) => connect_acpmux_as(target, Some(credential)).await.ok(),
-        None => None,
-    };
-    match own {
-        Some(socket) => Ok((socket, true)),
-        None => Ok((connect_dashboard(target).await?, false)),
-    }
-}
-
 /// `acpmux`: splice to the acpmux loopback WebSocket. One link data frame
 /// carries one WebSocket text message in each direction.
 ///
-/// A phone the app gave its own acpmux credential (`control::phone_credential`) connects
-/// with it, so acpmux knows which phone it is (still a Web connection, with every Web
-/// rule). What `acpmux_policy` refuses then goes on marked, and acpmux runs it only when
-/// that phone's Full-access setting (Settings > Devices on the Mac, off by default)
-/// covers it. Without a credential, or when acpmux refuses it, the dashboard token and
-/// the refusal here stay as they were. Every message passes [`AcpmuxRelay`].
+/// The phone connects with its own acpmux credential (`control::phone_credential`), so acpmux
+/// knows which phone it is and gives it what that phone's Full-access setting (Settings >
+/// Devices on the Mac, on by default for a phone) allows. hostd forwards the phone's requests
+/// as they are: no mode, option or prompt is refused here (T45, Aziz, 2026-12-06: "remove every
+/// single thing that blocks the phone from doing something on the mac").
+///
+/// A channel that opens before the app has handed over the phone's credential waits for it, at
+/// most [`PHONE_CREDENTIAL_WAIT`] (supervised only: nothing else hands one over). Without one
+/// it runs on the dashboard token, and the moment the phone's credential arrives the channel
+/// ends, so the phone opens it again as itself (`AcpmuxHub.onDown` reopens it at once). A
+/// `machine` peer's request that acts on a chat still names it
+/// ([`crate::acpmux_policy::machine_session_refusal`]).
 async fn acpmux(
     config: &ServiceConfig,
     peer: &Peer,
+    machine: bool,
     args: &Value,
     sender: &ChannelSender,
     mut receiver: ChannelReceiver,
@@ -1574,96 +1353,226 @@ async fn acpmux(
     {
         return Err(Refusal::new("forbidden", "session exposure state is unavailable"));
     }
-    let (socket, as_phone) = connect_for_phone(&config.acpmux, &peer.device_id).await?;
+    // Subscribed before the credential is read, so one handed over after it is heard.
+    let mut credentials = control::phone_credentials_changed();
+    let credential = if control::enabled() {
+        control::wait_for_phone_credential(&peer.device_id, PHONE_CREDENTIAL_WAIT).await
+    } else {
+        control::phone_credential(&peer.device_id)
+    };
+    let own = match credential.as_deref() {
+        Some(credential) => connect_acpmux_as(&config.acpmux, Some(credential)).await.ok(),
+        None => None,
+    };
+    let as_phone = own.is_some();
+    if !as_phone {
+        tracing::warn!(
+            phone = %peer.device_id,
+            refused = credential.is_some(),
+            "acpmux channel on the dashboard token: this phone's own credential is not here yet"
+        );
+    }
+    let socket = match own {
+        Some(socket) => socket,
+        None => connect_dashboard(&config.acpmux).await?,
+    };
     let (mut ws_sink, mut ws_source) = socket.split();
     // The phone reads compressed envelopes (`link_deflate.rs`, CMUX-563).
     let deflate = crate::link_deflate::asked(args);
     let mut message = MessageAssembler::default();
-    let relay = AcpmuxRelay::new(&config.acpmux, peer.session_exposure.clone(), as_phone);
-    let relay = &relay;
-    // A second connection of hostd's own, for `_acpmux/info` (the mode check).
-    let mut side: Option<AcpmuxSocket> = None;
-    // Session ids acpmux already answered as their own canonical id on this link. A current
-    // phone names chats by canonical id, so its later requests skip the per-request trusted
-    // side socket and `_acpmux/info`; an alias (an older phone) still resolves every time.
-    let mut canonical_ids = CanonicalIds::default();
-    // Two independent halves (contract point 5, input never head-of-line blocked behind
-    // bulk): a big frame waiting for room toward the phone (`downstream`) no longer stops
-    // `upstream` reading the phone's next prompt. When either half ends, the other is
-    // dropped and the socket closed.
-    let upstream = async {
-        loop {
-            let event = receiver.recv().await;
-            match event {
+    // What this channel's bytes are, for the minute's `chat traffic` line (`chat_traffic.rs`).
+    let mut asked = crate::chat_traffic::Asked::default();
+    // The other chats' rows go at a low rate (`acpmux_row_pace.rs`).
+    let mut rows = crate::acpmux_row_pace::RowPace::for_channel(args);
+    let mut listening = !as_phone;
+    let mut exposure = peer.session_exposure.clone();
+    let mut bound_sessions = HashSet::<String>::new();
+    let mut pending_new = HashSet::<String>::new();
+    let mut server_reply_ids = std::collections::HashMap::<String, String>::new();
+    let mut restarting = false;
+    loop {
+        tokio::select! {
+            // On the dashboard token: the phone's own credential (a new one, not the one acpmux
+            // just refused) ends the channel, and the phone opens it again as itself.
+            handed = credentials.changed(), if listening => {
+                if handed.is_err() { listening = false; continue; }
+                let now = control::phone_credential(&peer.device_id);
+                if now.is_some() && now != credential {
+                    tracing::info!(phone = %peer.device_id, "the phone's own acpmux credential arrived: reopening its channel");
+                    break;
+                }
+            }
+            changed = async {
+                let Some(exposure) = exposure.as_mut() else { std::future::pending().await };
+                exposure.changed().await
+            }, if exposure.is_some() => {
+                if changed.is_err() { break; }
+                let state = exposure.as_ref().expect("exposure receiver").borrow().clone();
+                if !state.available || bound_sessions.iter().any(|session| state.blocked.contains(session)) {
+                    break;
+                }
+            }
+            event = receiver.recv() => match event {
                 Some(ChannelEvent::Data(bytes)) => {
                     let Some(text) = message.push(&bytes)? else { continue };
-                    match relay.upstream(&mut side, &mut canonical_ids, &text).await {
-                        Upstream::Send(text) => {
-                            if ws_sink.send(Message::Text(text.into())).await.is_err() {
-                                break;
+                    // Which chats the phone shows (`acpmux_row_pace.rs`): answered here, it
+                    // changes only when a row goes, and acpmux never sees it.
+                    if let Some(reply) = rows.note_hint(&text, std::time::Instant::now()) {
+                        if let Some(reply) = reply
+                            && sender.send(Bytes::from(reply.into_bytes())).await.is_err()
+                        {
+                            break;
+                        }
+                        continue;
+                    }
+                    let hidden = exposure.as_ref().is_some_and(|receiver| crate::acpmux_policy::restricted(&receiver.borrow()));
+                    let Some((text, dependencies)) = canonicalize_requests(&config.acpmux, &text, hidden).await else {
+                        tracing::warn!("acpmux request refused: its session could not be resolved");
+                        let answer = unresolved_reply(&text);
+                        let _ = sender.send(Bytes::from(answer)).await;
+                        continue;
+                    };
+                    let state = exposure.as_ref().map(|receiver| receiver.borrow().clone()).unwrap_or_default();
+                    if !state.available || dependencies.iter().any(|session| state.blocked.contains(session)) {
+                        break;
+                    }
+                    let required = if machine { crate::acpmux_policy::machine_session_refusal(&text) } else { None };
+                    if let Some(answer) = required.or_else(|| crate::acpmux_policy::exposure_refusal_with_replies(&text, &state, &bound_sessions, &server_reply_ids)) {
+                        if sender.send(Bytes::from(answer.into_bytes())).await.is_err() { break; }
+                        continue;
+                    }
+                    if let Ok(value) = serde_json::from_str::<Value>(&text) {
+                        let requests = match &value { Value::Array(items) => items.iter().collect::<Vec<_>>(), other => vec![other] };
+                        for request in requests {
+                            if request.get("method").and_then(Value::as_str).is_some_and(|method| method == "session/new" || method == "acp.session.new")
+                                && let Some(id) = request.get("id") {
+                                pending_new.insert(id.to_string());
                             }
                         }
-                        Upstream::Answer(answer) | Upstream::Unresolved(answer) => {
-                            if sender.send(Bytes::from(answer.into_bytes())).await.is_err() {
-                                break;
-                            }
-                        }
-                        Upstream::Close => break,
+                    }
+                    bound_sessions.extend(dependencies);
+                    // Bind every accepted session-targeting request, not only
+                    // prompt/retry methods; info, events and mode changes also
+                    // keep a live channel's exposure alive.
+                    for (_, session) in crate::acpmux_policy::request_targets(&text) {
+                        bound_sessions.insert(session.clone());
+                    }
+                    let latest = exposure.as_ref().map(|receiver| receiver.borrow().clone()).unwrap_or_default();
+                    if !latest.available || bound_sessions.iter().any(|session| latest.blocked.contains(session))
+                        || crate::acpmux_policy::exposure_refusal_with_replies(&text, &latest, &bound_sessions, &server_reply_ids).is_some() { break; }
+                    if let Ok(value) = serde_json::from_str::<Value>(&text) {
+                        let methodless = match &value { Value::Array(items) => items.iter().all(|item| item.get("method").is_none()), other => other.get("method").is_none() };
+                        if methodless { for id in crate::acpmux_policy::response_ids(&text) { server_reply_ids.remove(&id); } }
+                    }
+                    // A phone draws no time breakdown: its rows come without one (`acpmux_lean.rs`).
+                    let text = match (machine, crate::acpmux_lean::initialize(&text)) {
+                        (false, Some(lean)) => lean,
+                        _ => text,
+                    };
+                    asked.note(&text);
+                    rows.note_request(&text);
+                    if ws_sink.send(Message::Text(text.into())).await.is_err() {
+                        break;
                     }
                 }
                 _ => break,
+            },
+            // A held row's interval ended.
+            _ = async {
+                match rows.due(std::time::Instant::now()) {
+                    Some(at) => tokio::time::sleep_until(at.into()).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                let mut lost = false;
+                // Judged again by what the phone may see now, not when the row was held.
+                let state = exposure.as_ref().map(|receiver| receiver.borrow().clone()).unwrap_or_default();
+                for text in rows.flush(std::time::Instant::now()) {
+                    let Some(text) = crate::acpmux_policy::filter_response(&text, &state, &bound_sessions) else { continue };
+                    let framed = crate::link_deflate::frame(deflate, &text).await;
+                    crate::chat_traffic::count(&text, framed.len(), &mut asked);
+                    if sender.send(framed).await.is_err() {
+                        lost = true;
+                        break;
+                    }
+                }
+                if lost { break; }
             }
-        }
-        Ok::<(), Refusal>(())
-    };
-    let downstream = async {
-        loop {
-            match ws_source.next().await {
+            message = ws_source.next() => match message {
                 Some(Ok(Message::Text(text))) => {
-                    let filtered = match relay.downstream(&text) {
-                        Downstream::Send(text) => text,
-                        Downstream::Skip => continue,
-                        Downstream::Close => break,
-                    };
-                    if sender.send(crate::link_deflate::frame(deflate, &filtered).await).await.is_err() {
+                    let state = exposure.as_ref().map(|receiver| receiver.borrow().clone()).unwrap_or_default();
+                    if !state.available || bound_sessions.iter().any(|session| state.blocked.contains(session)) { break; }
+                    for (id, session) in crate::acpmux_policy::returned_sessions(&text) {
+                        if pending_new.remove(&id) { bound_sessions.insert(session); }
+                    }
+                    let Some(text) = crate::acpmux_policy::filter_response(&text, &state, &bound_sessions) else { continue };
+                    if let Ok(value) = serde_json::from_str::<Value>(&text) {
+                        let requests = match &value { Value::Array(items) => items.iter().collect::<Vec<_>>(), other => vec![other] };
+                        for request in requests {
+                            if request.get("method").is_some() {
+                                for (id, session) in crate::acpmux_policy::request_targets(&request.to_string()) {
+                                    bound_sessions.insert(session.clone());
+                                    server_reply_ids.insert(id, session);
+                                }
+                            }
+                        }
+                    }
+                    let Some(text) = rows.take(text, std::time::Instant::now()) else { continue };
+                    let framed = crate::link_deflate::frame(deflate, &text).await;
+                    crate::chat_traffic::count(&text, framed.len(), &mut asked);
+                    if sender.send(framed).await.is_err() {
                         break;
                     }
                 }
                 Some(Ok(Message::Binary(bytes))) => {
-                    let state = relay.state();
-                    if state.configured || !state.available {
-                        break;
-                    }
+                    let state = exposure.as_ref().map(|receiver| receiver.borrow().clone()).unwrap_or_default();
+                    if state.configured || !state.available { break; }
                     if sender.send(bytes).await.is_err() {
                         break;
                     }
                 }
-                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                Some(Ok(Message::Close(frame))) => {
+                    restarting = restart_close(frame.as_ref());
+                    break;
+                }
+                Some(Err(_)) | None => break,
                 Some(Ok(_)) => {}
-            }
+            },
         }
-    };
-    let exposure_watch = async {
-        let mut exposure = peer.session_exposure.clone();
-        let Some(exposure) = exposure.as_mut() else { return std::future::pending::<()>().await };
-        loop {
-            if exposure.changed().await.is_err() {
-                return;
-            }
-            let state = exposure.borrow().clone();
-            if relay.closed(&state) {
-                return;
-            }
-        }
-    };
-    let outcome = tokio::select! {
-        outcome = upstream => outcome,
-        () = downstream => Ok(()),
-        () = exposure_watch => Ok(()),
-    };
-    // The unfinished halves are dropped by the select; now the socket can close.
+    }
     let _ = ws_sink.close().await;
-    outcome
+    let paced = rows.stats();
+    if paced.replaced > 0 || paced.told > 0 {
+        tracing::info!(
+            phone = %peer.device_id,
+            every_ms = rows.every().as_millis() as u64,
+            rows_sent = paced.sent,
+            rows_sent_bytes = paced.sent_bytes,
+            rows_replaced = paced.replaced,
+            rows_replaced_bytes = paced.replaced_bytes,
+            open_told = paced.told,
+            open_last = paced.open,
+            "acpmux channel closed: the rows of chats not open on the phone went at a low rate"
+        );
+    }
+    if restarting {
+        // The daemon is being taken over (RFD 0082 path 5): the phone opens a fresh channel at
+        // once and asks its reads in flight again there, instead of reading an `eof` as a lost
+        // channel and backing off.
+        return Err(Refusal::new(RESTARTING, "acpmux is restarting"));
+    }
+    Ok(())
+}
+
+/// The phone channel's close code when the acpmux daemon behind it closed its WebSocket with
+/// 1012 (service restart: redial now). The phone's `AcpmuxConnection` reads it.
+pub(crate) const RESTARTING: &str = "restarting";
+
+/// Whether acpmux closed its WebSocket because it restarts (Close 1012, a take-over).
+fn restart_close(frame: Option<&tokio_tungstenite::tungstenite::protocol::CloseFrame>) -> bool {
+    frame.is_some_and(|frame| {
+        frame.code == tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Restart
+    })
 }
 
 /// The acpmux WebSocket on the dashboard token. Supervised, the app's acpmux may have
@@ -1682,42 +1591,24 @@ async fn connect_dashboard(target: &AcpmuxTarget) -> Result<AcpmuxSocket, Refusa
     }
 }
 
-/// A session's current mode (`_acpmux/info` `currentModeId`) over hostd's own
-/// side connection, opened on first use; None when acpmux does not say in 5 s
-/// (acpmux's own remote guard then decides alone).
-async fn current_mode(
-    target: &AcpmuxTarget,
-    side: &mut Option<AcpmuxSocket>,
-    session: &str,
-) -> Option<String> {
-    let ask = async {
-        if side.is_none() {
-            *side = Some(connect_acpmux(target).await.ok()?);
-        }
-        let socket = side.as_mut()?;
-        let request = serde_json::json!({"jsonrpc": "2.0", "id": "cmux-mobile-mode", "method": "_acpmux/info", "params": {"sessionId": session}});
-        socket.send(Message::Text(request.to_string().into())).await.ok()?;
-        while let Some(Ok(frame)) = socket.next().await {
-            let Message::Text(text) = frame else { continue };
-            let Ok(reply) = serde_json::from_str::<Value>(&text) else { continue };
-            if reply.get("id") != Some(&serde_json::json!("cmux-mobile-mode")) {
-                continue;
-            }
-            let result = reply.get("result")?;
-            return result
-                .get("currentModeId")
-                .or_else(|| result.pointer("/modes/currentModeId"))
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-        }
-        None
-    };
-    let mode = tokio::time::timeout(std::time::Duration::from_secs(5), ask).await.ok().flatten();
-    if mode.is_none() {
-        // A broken or slow side connection is opened again next time.
-        *side = None;
+/// The error a phone gets for a message whose session could not be resolved (a slow or
+/// failed `_acpmux/info`, a mismatched name): one error per request in it, each carrying that
+/// request's own id, so the phone's waiter for it ends at once. An `id: null` error matched no
+/// waiter: a photo's `_acpmux/file_put_begin` sat at "Uploading 0%" and a chat's history load
+/// spun until the phone's own 30 s timeout, then again on every retry.
+fn unresolved_reply(text: &str) -> String {
+    fn error(id: Value) -> Value {
+        serde_json::json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"Session exposure could not be resolved"}})
     }
-    mode
+    let ids = |value: &Value| value.get("method").is_some().then(|| value.get("id").cloned()).flatten();
+    match serde_json::from_str::<Value>(text) {
+        Ok(Value::Array(items)) => {
+            let errors = items.iter().filter_map(ids).map(error).collect::<Vec<_>>();
+            if errors.is_empty() { error(Value::Null).to_string() } else { Value::Array(errors).to_string() }
+        }
+        Ok(request) => error(ids(&request).unwrap_or(Value::Null)).to_string(),
+        Err(_) => error(Value::Null).to_string(),
+    }
 }
 
 /// Resolve aliases over a fresh trusted side socket. A fresh request id and
@@ -1740,51 +1631,34 @@ async fn trusted_session_query(target: &AcpmuxTarget, method: &str, params: Valu
     tokio::time::timeout(std::time::Duration::from_secs(5), query).await.ok().flatten()
 }
 
-/// Ids acpmux resolved to themselves on one phone link. A canonical session id never
-/// becomes an alias of another session, so it needs no second trusted lookup; exposure is
-/// still checked on every request against the canonical id. Bounded: past the cap it starts
-/// over, which only costs lookups again.
-#[derive(Default)]
-pub(crate) struct CanonicalIds(HashSet<String>);
-
-impl CanonicalIds {
-    const CAP: usize = 4096;
-
-    fn contains(&self, session: &str) -> bool {
-        self.0.contains(session)
-    }
-
-    fn insert(&mut self, session: String) {
-        if self.0.len() >= Self::CAP {
-            self.0.clear();
-        }
-        self.0.insert(session);
-    }
+async fn canonical_session(target: &AcpmuxTarget, session: &str) -> Option<String> {
+    trusted_session_query(target, "_acpmux/info", serde_json::json!({"sessionId":session,"waitLogs":false}))
+        .await?
+        .get("sessionId")?
+        .as_str()
+        .map(str::to_owned)
 }
 
-async fn canonical_session(target: &AcpmuxTarget, session: &str, known: &mut CanonicalIds) -> Option<String> {
-    if known.contains(session) {
-        return Some(session.to_owned());
-    }
-    let canonical = trusted_session_query(
-        target,
-        "_acpmux/info",
-        serde_json::json!({"sessionId":session,"waitLogs":false}),
+/// The chat a brief runs in, from acpmux's own brief ledger (`_acpmux/briefs`), never the
+/// phone's word: `Some(None)` when acpmux lists no such brief or it has no chat yet (acpmux then
+/// answers the request itself), None when acpmux did not answer.
+async fn brief_session(target: &AcpmuxTarget, brief: &str) -> Option<Option<String>> {
+    let listed = trusted_session_query(target, "_acpmux/briefs", serde_json::json!({"limit":500})).await?;
+    let rows = listed.get("briefs")?.as_array()?;
+    Some(
+        rows.iter()
+            .find(|row| row.get("briefId").and_then(Value::as_str) == Some(brief))
+            .and_then(|row| row.get("sessionId")?.as_str().map(str::to_owned)),
     )
-    .await?
-    .get("sessionId")?
-    .as_str()
-    .map(str::to_owned)?;
-    if canonical == session {
-        known.insert(canonical.clone());
-    }
-    Some(canonical)
 }
 
+/// Resolve every chat a phone's message reaches before exposure judges it. `hidden`: the person
+/// hid at least one chat, so a request that reaches a chat through a brief (a steer) is resolved
+/// to that chat too; with every chat exposed (the default) it goes as it is (T45).
 async fn canonicalize_requests(
     target: &AcpmuxTarget,
     text: &str,
-    known: &mut CanonicalIds,
+    hidden: bool,
 ) -> Option<(String, HashSet<String>)> {
     let mut value = serde_json::from_str::<Value>(text).ok()?;
     let mut dependencies = HashSet::new();
@@ -1806,6 +1680,12 @@ async fn canonicalize_requests(
             )
         });
         let Some(params) = request.get_mut("params").and_then(Value::as_object_mut) else { continue };
+        if hidden
+            && let Some(brief) = params.get("briefId").and_then(Value::as_str)
+            && !["sessionId", "session", "name"].iter().any(|key| params.contains_key(*key))
+        {
+            dependencies.extend(brief_session(target, brief).await?);
+        }
         let named = ["sessionId", "session", "name"]
             .iter()
             .filter_map(|key| params.get(*key).and_then(Value::as_str))
@@ -1838,13 +1718,13 @@ async fn canonicalize_requests(
         };
         let canonical = match (named.first(), handoff_target) {
             (Some(named), Some(destination)) => {
-                if canonical_session(target, named, known).await? != destination {
+                if canonical_session(target, named).await? != destination {
                     return None;
                 }
                 destination
             }
             (None, Some(destination)) => destination,
-            (Some(named), None) => canonical_session(target, named, known).await?,
+            (Some(named), None) => canonical_session(target, named).await?,
             (None, None) => continue,
         };
         for key in ["sessionId", "session", "name"] {
@@ -1936,13 +1816,14 @@ fn confine_open(_roots: &[PathBuf], _file: &tokio::fs::File) -> Result<(), Refus
     Ok(())
 }
 
-/// The workspace folders a phone may read from: the folders of the tabs the
-/// Mac's daemon lists, the same folders the app shares with phones for agent
-/// chats (`_acpmux/workspace_roots_set`, agentcwd). A folder that is `/`, the
-/// home folder or any ancestor of it is dropped, as acpmux drops it: a tab in
-/// `~` must not open `~/.ssh` to a phone.
-/// A tab's folder is its shell's last reported cwd (OSC 7), which any output
-/// can set, so a folder inside a credential or settings tree of home
+/// The workspace folders `file` reads as they are: the folders of the tabs the
+/// Mac's daemon lists, the same folders the app shares for agent chats
+/// (`_acpmux/workspace_roots_set`, agentcwd). A folder that is `/`, the home
+/// folder or any ancestor of it is dropped, as acpmux drops it: a tab in `~`
+/// must not open `~/.ssh` to a machine peer, and a phone reads beyond these
+/// folders through `folders::confine_file`, which keeps macOS's guarded folders
+/// unprompted. A tab's folder is its shell's last reported cwd (OSC 7), which
+/// any output can set, so a folder inside a credential or settings tree of home
 /// ([`SENSITIVE_HOME_TREES`]) is dropped too.
 pub fn shareable_workspace_folders(folders: Vec<PathBuf>, home: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
@@ -1955,8 +1836,9 @@ pub fn shareable_workspace_folders(folders: Vec<PathBuf>, home: &Path) -> Vec<Pa
     out
 }
 
-/// Folders of home that are never shared as workspace folders, nor anything
-/// inside them: keys, credentials, app data and settings (PR #22555 review).
+/// Folders of home that are never shared as workspace folders with a machine peer, nor
+/// anything inside them: keys, credentials, app data and settings (PR #22555 review). A
+/// phone reads them like any other file of the Mac (T45).
 pub const SENSITIVE_HOME_TREES: &[&str] =
     &[".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".config", ".password-store", "Library"];
 
@@ -1994,17 +1876,24 @@ pub fn shared_file_roots(file_roots: &[PathBuf], folders: Vec<PathBuf>, home: &P
     roots
 }
 
-/// The regular file `args.path` names, opened inside the shared roots (the Chat Folders, then the
-/// Mac's workspace folders as they are now), checked again where the open descriptor points. `file`,
-/// `file-preview` and `bundle` `get` read only through it.
-pub(crate) async fn open_shared_file(
+/// `file`: stream one regular file of any size, then close with `eof`. The Chat Folders and
+/// then the Mac's workspace folders as they are now are read as they are; with `whole_mac` (a
+/// phone) any other file of this Mac too, unless macOS guards its folder and the app has no
+/// Full Disk Access (`folders::confine_file`: no privacy prompt from a phone). `file-preview`
+/// prepends metadata from the same open descriptor before streaming those bytes.
+async fn file(
     config: &ServiceConfig,
     args: &Value,
-) -> Result<(tokio::fs::File, std::fs::Metadata), Refusal> {
+    sender: &ChannelSender,
+    preview_metadata: bool,
+    whole_mac: bool,
+) -> Result<(), Refusal> {
     let requested = args
         .get("path")
         .and_then(Value::as_str)
         .ok_or_else(|| Refusal::new("bad_request", "missing path"))?;
+    // How the opened file is checked again: inside these roots, or inside the folder scope.
+    let mut granted_scope = None;
     let (resolved, roots) = match confine(&config.file_roots, Path::new(requested)) {
         Ok(resolved) => (resolved, config.file_roots.clone()),
         Err(refusal) if refusal.code == "forbidden" => {
@@ -2014,7 +1903,16 @@ pub(crate) async fn open_shared_file(
             };
             let folders = daemon_folders(config).await.unwrap_or_default();
             let roots = shared_file_roots(&config.file_roots, folders, &home);
-            (confine(&roots, Path::new(requested))?, roots)
+            match confine(&roots, Path::new(requested)) {
+                Ok(resolved) => (resolved, roots),
+                Err(refusal) if refusal.code == "forbidden" && whole_mac => {
+                    let scope = crate::folders::Scope::current()?;
+                    let resolved = crate::folders::confine_file(&scope, requested)?;
+                    granted_scope = Some(scope);
+                    (resolved, Vec::new())
+                }
+                Err(refusal) => return Err(refusal),
+            }
         }
         Err(refusal) => return Err(refusal),
     };
@@ -2028,25 +1926,14 @@ pub(crate) async fn open_shared_file(
         .map_err(|_| Refusal::new("not_found", "cannot open"))?;
     // A path component swapped for a symlink between the check and the open would
     // escape the roots: check again where the open descriptor really points.
-    confine_open(&roots, &file)?;
+    match &granted_scope {
+        Some(scope) => crate::folders::confirm_opened(scope, &file)?,
+        None => confine_open(&roots, &file)?,
+    }
     let metadata = file.metadata().await.map_err(|_| Refusal::new("not_found", "cannot stat"))?;
     if !metadata.is_file() {
         return Err(Refusal::new("bad_request", "not a regular file"));
     }
-    Ok((file, metadata))
-}
-
-/// `file`: stream one regular file of any size inside a workspace root, then
-/// close with `eof`. The roots are the Chat Folders, then (only when the file is
-/// outside them) the Mac's workspace folders as they are now. `file-preview`
-/// prepends metadata from the same open descriptor before streaming those bytes.
-async fn file(
-    config: &ServiceConfig,
-    args: &Value,
-    sender: &ChannelSender,
-    preview_metadata: bool,
-) -> Result<(), Refusal> {
-    let (file, metadata) = open_shared_file(config, args).await?;
     // A distinct service keeps old hosts' raw file bytes from being mistaken for
     // metadata. Read the size from this descriptor, after all confinement checks,
     // so the phone can check free storage before accepting the file's contents.
@@ -2091,7 +1978,7 @@ pub fn safe_file_name(name: &str) -> String {
 }
 
 /// The folders of the tabs the daemon lists (`list-workspaces`), canonical.
-async fn daemon_folders(config: &ServiceConfig) -> Result<Vec<PathBuf>, Refusal> {
+pub(crate) async fn daemon_folders(config: &ServiceConfig) -> Result<Vec<PathBuf>, Refusal> {
     Ok(folders_in(&list_workspaces(&config.daemon_socket()).await?))
 }
 
@@ -2143,8 +2030,8 @@ pub fn browser_urls_in(reply: &Value) -> Vec<String> {
     urls
 }
 
-/// What the Mac shares with phones and what its browser tabs show, for the
-/// `browser` service's address checks (`browser_policy.rs`), from one
+/// What the Mac shares and what its browser tabs show, for a machine peer's
+/// `browser` address checks (`browser_policy.rs`; a phone's tab loads any address), from one
 /// `list-workspaces` answer. No answer (or no home folder): only the Chat
 /// Folders, and no Mac pages.
 impl crate::browser_policy::MacPages for ServiceConfig {
@@ -2164,23 +2051,18 @@ impl crate::browser_policy::MacPages for ServiceConfig {
     }
 }
 
-/// The surface check's query: page records (`page-tabs-v1`), then `list-workspaces`.
-fn surface_query() -> String {
-    format!(
-        "{{\"cmd\":\"set-client-info\",\"id\":\"cmux-mobile-surface-hello\",\"name\":\"cmux-mobile-host\",\"kind\":\"cli\",\"capabilities\":[\"{}\",\"{}\"]}}\n{{\"cmd\":\"list-workspaces\",\"id\":\"cmux-mobile-surface\"}}\n",
-        names::CONVERSATION_TABS,
-        names::PAGE_TABS
-    )
-}
+/// The `list-workspaces` a phone's `surface` stream is checked against. Page tabs read as their
+/// record (`conversation.page`) only for a client that negotiated `page-tabs-v1`; without it every
+/// page tab reads `browser`. It asks as a remote client (site_data.rs `tabs_query`): the stream is
+/// the phone's, so a phone tab in an incognito workspace is not listed to it.
+const SURFACE_TABS_QUERY: &[u8] = b"{\"cmd\":\"set-client-info\",\"id\":\"cmux-mobile-surface-hello\",\"name\":\"cmux-mobile-host\",\"kind\":\"cli\",\"remote\":true,\"device_id\":\"cmux-mobile-host-surface\",\"capabilities\":[\"conversation-tabs-v1\",\"page-tabs-v1\"]}\n{\"cmd\":\"list-workspaces\",\"id\":\"cmux-mobile-surface\"}\n";
 
 /// A phone tab is one this Mac's daemon lists now (`list-workspaces`); no
 /// answer streams nothing.
 impl crate::surface::SurfaceTabs for ServiceConfig {
     fn is_phone_tab(&self, surface: u64) -> futures_util::future::BoxFuture<'_, bool> {
         Box::pin(async move {
-            // Page tabs read as their record (`conversation.page`) only for a client
-            // that negotiated `page-tabs-v1`; without it every page tab reads `browser`.
-            daemon_query(&self.daemon_socket(), surface_query().as_bytes(), "cmux-mobile-surface")
+            daemon_query(&self.daemon_socket(), SURFACE_TABS_QUERY, "cmux-mobile-surface")
                 .await
                 .is_ok_and(|reply| crate::surface::phone_tab_in(&reply, surface))
         })
@@ -2193,29 +2075,33 @@ async fn list_workspaces(path: &Path) -> Result<Value, Refusal> {
         .await
 }
 
-/// Which cached views a side request needs. Ordinary keystrokes bypass this
-/// worker; a cold workspace/group lookup cannot hold terminal input.
+/// A `new-tab` that names its pane: it opens in that pane's folder (`with_pane_folder`).
+fn opens_in_pane(line: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(line).is_ok_and(|v| {
+        v.get("cmd").and_then(Value::as_str) == Some("new-tab")
+            && v.get("pane").and_then(Value::as_u64).is_some()
+    })
+}
+
+/// Which cached views a machine peer's side request needs (`machine_policy::ownership`).
+/// Ordinary keystrokes bypass this worker; a cold workspace/group lookup cannot hold terminal
+/// input.
 fn side_requirements(line: &[u8]) -> Option<(bool, bool, bool)> {
-    use crate::policy::Ownership;
-    match crate::policy::ownership(line) {
+    use crate::machine_policy::Ownership;
+    match crate::machine_policy::ownership(line) {
         Some(Ownership::PersonalWorkspace { .. }) => Some((true, false, false)),
         Some(Ownership::PinnedWorkspaceTile { .. }) => Some((false, false, true)),
         Some(Ownership::OwnGroup { .. }) => Some((true, true, false)),
         Some(Ownership::PlaceWorkspace { group, .. }) => Some((true, group.is_some(), false)),
-        None => serde_json::from_slice::<Value>(line)
-            .ok()
-            .filter(|v| {
-                v.get("cmd").and_then(Value::as_str) == Some("new-tab")
-                    && v.get("pane").and_then(Value::as_u64).is_some()
-            })
-            .map(|_| (true, false, false)),
+        Some(Ownership::DocumentWorkspaceItem { .. }) => Some((true, false, false)),
+        None => opens_in_pane(line).then_some((true, false, false)),
     }
 }
 
-/// Confirm ownership against the live cache; a missing/invalid snapshot never
+/// Confirm a machine peer's objects against the live cache; a missing/invalid snapshot never
 /// grants access. Snapshot refresh runs separately from keystroke forwarding.
 fn owned_check(cache: &crate::workspace_cache::WorkspaceCache, line: &[u8], verdict: Verdict) -> Verdict {
-    use crate::policy::{
+    use crate::machine_policy::{
         Ownership, is_pinned_workspace_tile, lists_workspace, not_owned, ownership, owns_group,
         owns_personal_workspace, registry_id,
     };
@@ -2232,6 +2118,9 @@ fn owned_check(cache: &crate::workspace_cache::WorkspaceCache, line: &[u8], verd
             registry_id(tree).is_some_and(|registry| {
                 cache.personal().as_ref().is_some_and(|personal| owns_group(personal, registry, group))
             })
+        }),
+        Ownership::DocumentWorkspaceItem { session, workspace } => tree.as_ref().is_some_and(|tree| {
+            registry_id(tree) == Some(session.as_str()) && lists_workspace(tree, workspace)
         }),
         Ownership::PlaceWorkspace { workspace, group } => tree.as_ref().is_some_and(|tree| {
             lists_workspace(tree, workspace)
@@ -2272,8 +2161,8 @@ async fn daemon_query(path: &Path, request: &[u8], id: &str) -> Result<Value, Re
         .map_err(|_| unavailable(&"timed out"))?
 }
 
-/// The folder a phone's new terminal in `pane` opens in, chosen by the Mac (a phone
-/// never sends `cwd`): the folder of the pane's active tab, else another tab of that
+/// The folder a phone's new terminal in `pane` opens in when the phone names none, chosen as
+/// the Mac's own new tab would: the folder of the pane's active tab, else another tab of that
 /// pane, else of its workspace. None for no such tab, a folder that is gone, `/`, the
 /// home folder or a folder above it (the daemon's default, home, then stands).
 pub fn pane_folder(reply: &Value, pane: u64, home: Option<&Path>) -> Option<String> {
@@ -2304,8 +2193,8 @@ pub fn pane_folder(reply: &Value, pane: u64, home: Option<&Path>) -> Option<Stri
     None
 }
 
-/// A phone's `new-tab` (no `cwd`: the policy refuses one) gets the Mac's choice of
-/// folder for `pane` ([`pane_folder`]); any other line passes as is.
+/// A phone's `new-tab` that names no `cwd` gets the Mac's choice of folder for `pane`
+/// ([`pane_folder`]); any other line passes as is.
 fn with_pane_folder(reply: Option<&Value>, line: Vec<u8>) -> Vec<u8> {
     let Ok(Value::Object(mut object)) = serde_json::from_slice::<Value>(&line) else { return line };
     if object.get("cmd").and_then(Value::as_str) != Some("new-tab") || object.contains_key("cwd") {
@@ -2319,188 +2208,9 @@ fn with_pane_folder(reply: Option<&Value>, line: Vec<u8>) -> Vec<u8> {
     serde_json::to_vec(&Value::Object(object)).unwrap_or(line)
 }
 
-/// The folder an `upload` writes to. With `cwd` (a folder of one of the
-/// Mac's tabs, or inside a shared root): `<cwd>/.cmux/attachments/phone-<session>`,
-/// next to acpmux's own attachments, so the agent of that workspace reads
-/// it without leaving its folder. Without: `<uploads>/<session>`.
-async fn upload_folder(config: &ServiceConfig, peer: &Peer, cwd: Option<&str>) -> Result<PathBuf, Refusal> {
-    let session: String =
-        peer.session_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(36).collect();
-    if session.is_empty() {
-        return Err(Refusal::new("bad_request", "no link session"));
-    }
-    let Some(cwd) = cwd else {
-        let folder = config.uploads_dir.join(&session);
-        create_private_dir(&config.uploads_dir)?;
-        create_private_dir(&folder)?;
-        return Ok(folder);
-    };
-    if !cwd.starts_with('/') || cwd.chars().any(char::is_control) {
-        return Err(Refusal::new("bad_request", "cwd must be an absolute folder"));
-    }
-    let canonical = std::fs::canonicalize(cwd).map_err(|_| Refusal::new("not_found", "no such folder"))?;
-    if !canonical.is_dir() {
-        return Err(Refusal::new("bad_request", "cwd is not a folder"));
-    }
-    let in_roots = confine(&config.file_roots, &canonical).is_ok();
-    if !in_roots && !daemon_folders(config).await?.contains(&canonical) {
-        return Err(Refusal::new("forbidden", "cwd is not the folder of a tab on this Mac"));
-    }
-    let folder = canonical.join(".cmux").join("attachments").join(format!("phone-{session}"));
-    std::fs::create_dir_all(&folder)
-        .map_err(|e| Refusal::new("io", format!("cannot create the upload folder: {e}")))?;
-    // `.cmux` or `attachments` may be a symlink out of the workspace.
-    let resolved =
-        std::fs::canonicalize(&folder).map_err(|_| Refusal::new("io", "upload folder vanished"))?;
-    if !resolved.starts_with(&canonical) {
-        return Err(Refusal::new("forbidden", "the upload folder leaves the workspace"));
-    }
-    Ok(resolved)
-}
-
-pub(crate) fn create_private_dir(path: &Path) -> Result<(), Refusal> {
-    use std::os::unix::fs::DirBuilderExt;
-    match std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path) {
-        Ok(()) => Ok(()),
-        Err(e) => Err(Refusal::new("io", format!("cannot create {}: {e}", path.display()))),
-    }
-}
-
-/// `<folder>/<name>`, or `<stem> 2.<ext>`, ... when that name is taken:
-/// links `part` there without replacing anything.
-pub(crate) fn publish_upload(folder: &Path, name: &str, part: &Path) -> Result<PathBuf, Refusal> {
-    let (stem, extension) = match name.rfind('.') {
-        Some(dot) if dot > 0 => (&name[..dot], &name[dot..]),
-        _ => (name, ""),
-    };
-    for attempt in 1..=999 {
-        let candidate = if attempt == 1 {
-            folder.join(name)
-        } else {
-            folder.join(format!("{stem} {attempt}{extension}"))
-        };
-        match std::fs::hard_link(part, &candidate) {
-            Ok(()) => {
-                let _ = std::fs::remove_file(part);
-                return Ok(candidate);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(Refusal::new("io", format!("cannot save the upload: {e}"))),
-        }
-    }
-    Err(Refusal::new("io", "too many files with that name"))
-}
-
-/// `upload` `{name, size, cwd?}`: the phone sends exactly `size` bytes as
-/// data frames; hostd writes them to a new file of the upload folder
-/// ([`upload_folder`]) and answers one data frame `{"path","size"}`, then
-/// closes with `eof`. A refusal is answered `{"error","message"}` before the
-/// channel closes with that code. Nothing is overwritten, nothing is
-/// executed, and a short or long upload leaves no file. Any `size` is
-/// accepted: the bytes stream to disk as they arrive (attachments have no
-/// size cap). `size` may be a JSON number or a decimal string (the app's
-/// channel arguments are strings).
-async fn upload(
-    config: &ServiceConfig,
-    peer: &Peer,
-    args: &Value,
-    sender: &ChannelSender,
-    receiver: ChannelReceiver,
-) -> Result<(), Refusal> {
-    match receive_upload(config, peer, args, receiver).await {
-        Ok((path, size)) => {
-            tracing::info!(size, phone = peer.device_id, "upload saved");
-            let reply = serde_json::json!({"path": path.to_string_lossy(), "size": size}).to_string();
-            let _ = sender.send(Bytes::from(reply)).await;
-            Ok(())
-        }
-        Err(refusal) => {
-            let reply = serde_json::json!({"error": refusal.code, "message": refusal.reason}).to_string();
-            let _ = sender.send(Bytes::from(reply)).await;
-            Err(refusal)
-        }
-    }
-}
-
-/// An `upload`'s (or a `bundle` `put`'s) `{name, size, cwd?}`: the safe file name, the declared size
-/// and the folder it lands in ([`upload_folder`]).
-pub(crate) async fn upload_target(
-    config: &ServiceConfig,
-    peer: &Peer,
-    args: &Value,
-) -> Result<(String, u64, PathBuf), Refusal> {
-    let name = args
-        .get("name")
-        .and_then(Value::as_str)
-        .ok_or_else(|| Refusal::new("bad_request", "missing name"))?;
-    let size = match args.get("size") {
-        Some(Value::Number(number)) => number.as_u64(),
-        Some(Value::String(text)) => text.parse().ok(),
-        _ => None,
-    }
-    .ok_or_else(|| Refusal::new("bad_request", "missing size"))?;
-    let name = safe_file_name(name);
-    let cwd = args.get("cwd").and_then(Value::as_str).filter(|cwd| !cwd.is_empty());
-    let folder = upload_folder(config, peer, cwd).await?;
-    Ok((name, size, folder))
-}
-
-async fn receive_upload(
-    config: &ServiceConfig,
-    peer: &Peer,
-    args: &Value,
-    mut receiver: ChannelReceiver,
-) -> Result<(PathBuf, u64), Refusal> {
-    let (name, size, folder) = upload_target(config, peer, args).await?;
-    let part = folder.join(format!(".{}.part", uuid::Uuid::new_v4()));
-    let mut file = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&part)
-        .await
-        .map_err(|e| Refusal::new("io", format!("cannot create the upload: {e}")))?;
-    let received = async {
-        let mut received: u64 = 0;
-        while received < size {
-            match receiver.recv().await {
-                Some(ChannelEvent::Data(bytes)) => {
-                    received += bytes.len() as u64;
-                    if received > size {
-                        return Err(Refusal::new("bad_request", "more bytes than the declared size"));
-                    }
-                    file.write_all(&bytes).await.map_err(|e| Refusal::new("io", e.to_string()))?;
-                }
-                _ => return Err(Refusal::new("bad_request", "the upload ended early")),
-            }
-        }
-        file.flush().await.map_err(|e| Refusal::new("io", e.to_string()))?;
-        file.sync_all().await.map_err(|e| Refusal::new("io", e.to_string()))?;
-        Ok(())
-    }
-    .await;
-    drop(file);
-    if let Err(refusal) = received {
-        let _ = std::fs::remove_file(&part);
-        return Err(refusal);
-    }
-    let path = publish_upload(&folder, &name, &part).inspect_err(|_| {
-        let _ = std::fs::remove_file(&part);
-    })?;
-    Ok((path, size))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The query is the bytes hostd always sent, its capability names now from the registry.
-    #[test]
-    fn surface_query_is_unchanged() {
-        assert_eq!(
-            surface_query(),
-            "{\"cmd\":\"set-client-info\",\"id\":\"cmux-mobile-surface-hello\",\"name\":\"cmux-mobile-host\",\"kind\":\"cli\",\"capabilities\":[\"conversation-tabs-v1\",\"page-tabs-v1\"]}\n{\"cmd\":\"list-workspaces\",\"id\":\"cmux-mobile-surface\"}\n"
-        );
-    }
 
     /// A reply in one frame past tungstenite's default 16 MiB frame limit reads whole: an older
     /// acpmux sends its whole watch list so (24.8 MB on one Mac, 2026-11-06), and the push
@@ -2531,6 +2241,22 @@ mod tests {
         server.await.unwrap();
     }
 
+    /// RFD 0082 path 5: acpmux closing its WebSocket with 1012 (a take-over) ends the phone's
+    /// channel as `restarting`, so the phone redials at once and asks its reads again; any other
+    /// close stays an ordinary end.
+    #[test]
+    fn a_restart_close_is_told_apart_from_other_closes() {
+        use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+        use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+        let close = |code| CloseFrame { code, reason: "update".into() };
+        assert!(restart_close(Some(&close(CloseCode::Restart))));
+        assert!(restart_close(Some(&close(CloseCode::from(1012)))));
+        assert!(!restart_close(Some(&close(CloseCode::Normal))));
+        assert!(!restart_close(Some(&close(CloseCode::Away))));
+        assert!(!restart_close(None));
+        assert_eq!(RESTARTING, "restarting");
+    }
+
     /// The daemon down: only the Chat Folders are shared and no Mac page loads.
     #[tokio::test]
     async fn with_no_daemon_the_browser_checks_fail_closed() {
@@ -2550,7 +2276,6 @@ mod tests {
             chief_socket: None,
             browser: crate::browser::BrowserConfig::default(),
             surface: Default::default(),
-            viewport_sync: None,
         };
         let view = config.view().await;
         assert!(view.browser_urls.is_empty());
@@ -2629,7 +2354,6 @@ mod tests {
             chief_socket: None,
             browser: crate::browser::BrowserConfig::default(),
             surface: Default::default(),
-            viewport_sync: None,
         };
         assert_eq!(
             capabilities(&config),
@@ -2640,12 +2364,7 @@ mod tests {
                 "cloud-directory-v1",
                 "cloud-acpmux-v1",
                 "needs-you-v1",
-                "appearance-v1",
-                "pair-requests-v1",
-                "phone-frames-v1",
-                "tab-snapshots-v1",
-                "mailbox-send-v1",
-                "bundle-v1"
+                "appearance-v1"
             ]
         );
         let launcher: crate::browser::Launcher = std::sync::Arc::new(|_| {
@@ -2662,11 +2381,6 @@ mod tests {
                 "cloud-acpmux-v1",
                 "needs-you-v1",
                 "appearance-v1",
-                "pair-requests-v1",
-                "phone-frames-v1",
-                "tab-snapshots-v1",
-                "mailbox-send-v1",
-                "bundle-v1",
                 BROWSER_STREAM,
                 BROWSER_VIDEO_TRACK
             ]
@@ -2753,7 +2467,6 @@ mod tests {
             chief_socket: None,
             browser: crate::browser::BrowserConfig::default(),
             surface: Default::default(),
-            viewport_sync: None,
         };
         assert!(!capabilities(&config).contains(&CLOUD_DESKTOP));
         config.surface = crate::surface::SurfaceConfig::new(Some(launcher), 1);
@@ -2763,27 +2476,6 @@ mod tests {
         config.surface = config.surface.clone().without_simulators();
         assert!(!capabilities(&config).contains(&SURFACE_STREAM));
         assert!(capabilities(&config).ends_with(&[CLOUD_DESKTOP]));
-        assert!(!capabilities(&config).contains(&MAC_DISPLAY));
-        // The app that also captures this Mac's displays says so (`CMUX_MOBILE_MAC_DISPLAY=1`).
-        config.surface = config.surface.clone().with_mac_display();
-        assert!(capabilities(&config).ends_with(&[CLOUD_DESKTOP, MAC_DISPLAY]));
-        // No source at all: no display either.
-        config.surface = crate::surface::SurfaceConfig::default().with_mac_display();
-        assert!(!capabilities(&config).contains(&MAC_DISPLAY));
-    }
-
-    /// Everything `version` can list is a host name in the registry, and every host name there
-    /// is one `version` can list.
-    #[test]
-    fn version_capabilities_are_the_registry_host_names() {
-        let listed: Vec<&str> = CAPABILITIES
-            .iter()
-            .copied()
-            .chain([BROWSER_STREAM, BROWSER_VIDEO_TRACK, SURFACE_STREAM, CLOUD_DESKTOP, MAC_DISPLAY])
-            .collect();
-        let host: Vec<&str> =
-            names::ALL.iter().filter(|c| c.side == names::Side::Host).map(|c| c.name).collect();
-        assert_eq!(listed, host);
     }
 
     #[test]
@@ -2798,17 +2490,36 @@ mod tests {
         assert!(safe_file_name(&"é".repeat(200)).len() <= 120);
     }
 
+    /// T45: one flag from `serve()` picks the daemon filter. A machine link keeps
+    /// the refusals a phone had before T45; a phone link gets none of them.
     #[test]
-    fn publish_never_replaces() {
-        let folder = tempfile::tempdir().unwrap();
-        std::fs::write(folder.path().join("a.txt"), "old").unwrap();
-        let part = folder.path().join(".x.part");
-        std::fs::write(&part, "new").unwrap();
-        let path = publish_upload(folder.path(), "a.txt", &part).unwrap();
-        assert_eq!(path, folder.path().join("a 2.txt"));
-        assert_eq!(std::fs::read_to_string(folder.path().join("a.txt")).unwrap(), "old");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
-        assert!(!part.exists());
+    fn t45_a_machine_link_keeps_the_old_refusals_and_a_phone_link_gets_none() {
+        let lines = [
+            br#"{"id":1,"cmd":"run","argv":["sh","-c","id"]}"#.as_slice(),
+            br#"{"id":1,"cmd":"shutdown-daemon"}"#,
+            br#"{"id":1,"cmd":"new-tab","pane":1,"argv":["/bin/sh"]}"#,
+            br#"{"id":1,"cmd":"split","cwd":"/"}"#,
+            br#"{"id":1,"cmd":"new-browser-tab","pane":2,"url":"file:///etc/hosts"}"#,
+            br#"{"id":1,"cmd":"set-personal-workspace","session_id":"s","workspace_key":"k","theme":"x"}"#,
+            br#"{"id":1,"cmd":"notification-reply","notification":1,"text":"y","surface":3}"#,
+            br#"{"protocol":"cmux.protocol/2","type":"request","id":"r","operation":"pane.run","params":{},"idempotency_key":"k"}"#,
+        ];
+        let machine = daemon_line_policy(true, "peer-1", Some("install:mac".into()));
+        let phone = daemon_line_policy(false, "peer-1", Some("install:mac".into()));
+        assert!(matches!(machine, LinePolicy::Machine(_)) && matches!(phone, LinePolicy::Daemon(_)));
+        for line in lines {
+            let text = String::from_utf8_lossy(line);
+            assert!(matches!(machine.evaluate(line).0, Verdict::Refuse(_)), "a machine sent {text}");
+            assert!(!matches!(phone.evaluate(line).0, Verdict::Refuse(_)), "a phone was refused {text}");
+        }
+        // Identity stays refused on both.
+        for line in [
+            br#"{"id":1,"cmd":"client-hello","role":"main"}"#.as_slice(),
+            br#"{"id":1,"cmd":"conversation-agent-token"}"#,
+        ] {
+            assert!(matches!(machine.evaluate(line).0, Verdict::Refuse(_)));
+            assert!(matches!(phone.evaluate(line).0, Verdict::Refuse(_)));
+        }
     }
 
     #[test]
@@ -2850,6 +2561,20 @@ mod tests {
                 assert_eq!(commands[1]["capabilities"][0], "cloud-mobile-chat-v1");
             }
         }
+    }
+
+    /// T45: the `surface` stream's tab check asks as a remote client, before its `list-workspaces`.
+    #[test]
+    fn the_surface_tab_check_asks_as_a_remote_client() {
+        let lines: Vec<Value> = std::str::from_utf8(SURFACE_TABS_QUERY)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines[0]["cmd"], "set-client-info");
+        assert_eq!(lines[0]["remote"], true);
+        assert!(lines[0]["device_id"].is_string());
+        assert_eq!(lines[1]["cmd"], "list-workspaces");
     }
 
     #[tokio::test]
@@ -2964,6 +2689,35 @@ mod tests {
 mod session_exposure_queue_tests {
     use super::*;
 
+    #[test]
+    fn an_unresolved_request_gets_its_own_id_back() {
+        let reply: Value = serde_json::from_str(&unresolved_reply(
+            r#"{"jsonrpc":"2.0","id":"put-1","method":"_acpmux/file_put_begin","params":{"sessionId":"s"}}"#,
+        ))
+        .unwrap();
+        assert_eq!(reply["id"], "put-1");
+        assert_eq!(reply["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn an_unresolved_batch_gets_one_error_per_request() {
+        let reply: Value = serde_json::from_str(&unresolved_reply(
+            r#"[{"jsonrpc":"2.0","id":7,"method":"session/load","params":{"sessionId":"s"}},
+               {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s"}},
+               {"jsonrpc":"2.0","id":"r","result":{}}]"#,
+        ))
+        .unwrap();
+        let ids: Vec<Value> = reply.as_array().unwrap().iter().map(|e| e["id"].clone()).collect();
+        assert_eq!(ids, vec![serde_json::json!(7)]);
+    }
+
+    #[test]
+    fn an_unreadable_message_still_gets_an_error() {
+        let reply: Value = serde_json::from_str(&unresolved_reply("not json")).unwrap();
+        assert!(reply["id"].is_null());
+        assert_eq!(reply["error"]["code"], -32602);
+    }
+
     const CHAT: &str = "00000000-0000-7000-8000-000000000001";
 
     #[test]
@@ -2997,5 +2751,53 @@ mod session_exposure_queue_tests {
             serde_json::from_slice(&exposed_daemon_line(reply, Some(&rx)).unwrap()).unwrap();
         assert_eq!(filtered.pointer("/data/tabs").unwrap().as_array().unwrap().len(), 1);
         assert_eq!(filtered["data"]["tabs"][0]["id"], "terminal");
+    }
+
+    /// A page of workspace rows, the size and shape `list-workspaces` sends (repeated keys, paths).
+    fn page_line(rows: usize) -> Vec<u8> {
+        let rows: Vec<Value> = (0..rows)
+            .map(|i| {
+                serde_json::json!({"id": i, "key": format!("ws-{i}"), "name": format!("Agent step {i} on a long task"),
+                    "screens": [{"id": i * 10, "active": true, "panes": [{"id": i * 100, "tabs": [
+                        {"surface": i * 1000, "kind": "pty", "cwd": "/Users/me/work/project", "git_branch": "main",
+                         "title": "zsh", "terminal_id": format!("term-{i}")}]}]}]})
+            })
+            .collect();
+        let mut line =
+            serde_json::json!({"id": "m7", "ok": true, "data": {"workspaces": rows, "next": 64}}).to_string();
+        line.push('\n');
+        line.into_bytes()
+    }
+
+    #[tokio::test]
+    async fn a_large_daemon_line_goes_as_an_envelope_of_its_text_without_the_newline() {
+        use flate2::read::DeflateDecoder;
+        use std::io::Read as _;
+        let line = page_line(200);
+        assert!(line.len() >= crate::link_deflate::DAEMON_MIN_BYTES);
+        let framed = daemon_frame(true, line.clone()).await;
+        assert_eq!(framed[0], crate::link_deflate::MARKER);
+        let text_len = u32::from_be_bytes(framed[1..5].try_into().unwrap()) as usize;
+        assert_eq!(text_len, line.len() - 1, "the newline is not in the envelope");
+        let mut back = Vec::new();
+        DeflateDecoder::new(&framed[9..]).read_to_end(&mut back).unwrap();
+        assert_eq!(back, line[..line.len() - 1]);
+        assert!(
+            framed.len() * 4 < line.len(),
+            "a page of rows deflates well: {} of {}",
+            framed.len(),
+            line.len()
+        );
+    }
+
+    #[tokio::test]
+    async fn small_lines_lines_of_a_phone_that_did_not_ask_and_non_text_lines_stay_as_they_are() {
+        let small = b"{\"id\":\"m1\",\"ok\":true}\n".to_vec();
+        assert_eq!(&daemon_frame(true, small.clone()).await[..], &small[..]);
+        let large = page_line(200);
+        assert_eq!(&daemon_frame(false, large.clone()).await[..], &large[..]);
+        let mut binary = vec![0xFF; crate::link_deflate::DAEMON_MIN_BYTES + 10];
+        binary.push(b'\n');
+        assert_eq!(&daemon_frame(true, binary.clone()).await[..], &binary[..]);
     }
 }

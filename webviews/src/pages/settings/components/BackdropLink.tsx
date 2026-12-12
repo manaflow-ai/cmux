@@ -9,7 +9,7 @@ import { linkRefusal } from "../backdropRefusal";
 import { t } from "../strings";
 import { intl } from "../../../ui/intl";
 
-export function BackdropLink({ onClose }: { onClose: () => void }) {
+export function BackdropLink({ onClose, onAdded }: { onClose: () => void; onAdded?: () => void }) {
   const store = useStore();
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
@@ -21,8 +21,12 @@ export function BackdropLink({ onClose }: { onClose: () => void }) {
     setRefusal(null);
     const code = await store.addBackdropLink(text);
     setBusy(false);
-    if (code === null) onClose();
-    else setRefusal(linkRefusal(code));
+    if (code === null) {
+      onAdded?.();
+      onClose();
+    } else {
+      setRefusal(linkRefusal(code));
+    }
   };
   return (
     <div className="art-browser" data-card="backdrop-link">

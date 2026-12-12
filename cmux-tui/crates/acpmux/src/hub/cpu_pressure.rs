@@ -8,15 +8,14 @@
 //! host's decision (`cpuPressure`).
 //!
 //! macOS only does anything: elsewhere no sampler runs, so the controller never demotes, and the
-//! loop is not started.
+//! loop is not started. While no live session is `dynamic` (the class is opt-in) the loop and the
+//! sampler wait with no timer, so an idle daemon does not wake for them; a session entering the
+//! class wakes the loop ([`wake`]).
 
 use super::*;
 use crate::cpu_class::CpuClass;
 use crate::cpu_class::pressure::{Sample, Sampler, TICK, mono_ms, wants_background};
 use std::time::Duration;
-
-/// Wakes the loop before its next tick: a turn the person waits on just started.
-static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// Advances a periodic deadline past `now` without replaying missed samples. A wake burst can
 /// win the `select!` repeatedly, so the deadline is checked after every wake as well as by the
@@ -31,11 +30,8 @@ fn timer_due(next: &mut tokio::time::Instant, now: tokio::time::Instant) -> bool
     true
 }
 
-/// A turn the person waits on started: its harness leaves background class now, not within a
-/// tick.
-pub(super) fn wake() {
-    WAKE.notify_one();
-}
+use crate::cpu_class::pressure::WAKE;
+pub(crate) use crate::cpu_class::pressure::wake;
 
 impl Hub {
     /// Starts the loop once (macOS, unless `ACPMUX_CPU_PRESSURE=off`). It ends when the daemon
@@ -52,11 +48,27 @@ impl Hub {
         self.scope.spawn_until_cancelled("cpu-pressure", async move {
             let mut next_tick = tokio::time::Instant::now() + TICK;
             loop {
-                tokio::select! {
-                    _ = tokio::time::sleep_until(next_tick) => {},
-                    _ = WAKE.notified() => {},
+                let wanted = match weak.upgrade() {
+                    Some(hub) => hub.cpu_pressure_wants_samples(),
+                    None => break,
                 };
+                Sampler::want(wanted);
+                if wanted {
+                    tokio::select! {
+                        _ = tokio::time::sleep_until(next_tick) => {},
+                        _ = WAKE.notified() => {},
+                    };
+                } else {
+                    // Nothing to decide for: no timer until a session enters the class.
+                    WAKE.notified().await;
+                    next_tick = tokio::time::Instant::now() + TICK;
+                }
                 let Some(hub) = weak.upgrade() else { break };
+                if !hub.cpu_pressure_wants_samples() {
+                    // The last dynamic session ended: never leave a decision standing on it.
+                    hub.cpu_pressure_tick(None).await;
+                    continue;
+                }
                 let now = tokio::time::Instant::now();
                 if timer_due(&mut next_tick, now) {
                     hub.cpu_pressure_tick(Sampler::read()).await;
@@ -67,6 +79,20 @@ impl Hub {
                 }
             }
         });
+    }
+
+    /// Whether the sampler should read the host now: some live harness runs in the `dynamic`
+    /// class (or is still starting toward it).
+    #[doc(hidden)]
+    pub fn cpu_pressure_wants_samples(&self) -> bool {
+        self.live_session_handles().iter().any(|session| {
+            session
+                .child
+                .try_lock()
+                .ok()
+                .and_then(|slot| slot.clone())
+                .is_some_and(|child| child.run_class() == CpuClass::Dynamic)
+        })
     }
 
     /// One pass with `sample` (tests drive it with their own): the decision, then each live
@@ -162,25 +188,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{TICK, timer_due};
-    use std::time::Duration;
-
-    #[test]
-    fn a_wake_burst_cannot_starve_or_replay_periodic_samples() {
-        let start = tokio::time::Instant::now();
-        let mut next = start + TICK;
-        let mut samples = 0;
-        for millis in (0..1000).step_by(10) {
-            if timer_due(&mut next, start + Duration::from_millis(millis)) {
-                samples += 1;
-            }
-        }
-        assert_eq!(samples, 0, "the first deadline has not arrived");
-        assert!(timer_due(&mut next, start + TICK));
-        assert!(!timer_due(&mut next, start + TICK + Duration::from_millis(1)));
-        assert!(timer_due(&mut next, start + Duration::from_secs(4)));
-        assert!(!timer_due(&mut next, start + Duration::from_secs(4)));
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "cpu_pressure_tests.rs"]
+mod tests;

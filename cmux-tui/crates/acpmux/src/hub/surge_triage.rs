@@ -41,6 +41,11 @@ pub(crate) const READ_KIND: &str = "inbox_read";
 /// How long a pass waits after its first call, so one pass takes a burst.
 pub(crate) const DEBOUNCE: Duration = Duration::from_secs(30);
 pub(crate) const PROVENANCE_KIND: &str = "surge_digest";
+
+/// Whether a prompt's provenance is a surge digest's: the daemon's own prompt, never the person's.
+pub(crate) fn is_digest(provenance: Option<&Value>) -> bool {
+    provenance.and_then(|p| p.get("kind")).and_then(Value::as_str) == Some(PROVENANCE_KIND)
+}
 /// How a pass ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PassEnd {
@@ -66,6 +71,39 @@ pub(crate) struct DigestPace {
     pub(crate) running: Option<(String, std::time::Instant)>,
     /// The recipient's measured reply period: a moving average of its digest turns' lengths.
     pub(crate) period: Duration,
+    /// The last digest prompt id sent to this recipient, and when: a new digest waits out
+    /// [`DIGEST_MIN_GAP`] after it, and what is owed in the meantime goes out as one.
+    pub(crate) last_sent: Option<(String, std::time::Instant)>,
+}
+
+/// A recipient gets at most one surge digest in this long; the held items it would have been
+/// sent meanwhile are merged into the next one. (Leo: "we should improve those automated
+/// notices and see how useful they are and if we can reduce noise if there is any".) Tests
+/// run with no gap so that their digest-per-pass cases keep their meaning.
+pub(crate) const DIGEST_MIN_GAP: Duration =
+    if cfg!(test) { Duration::ZERO } else { Duration::from_secs(15 * 60) };
+
+/// How much longer a digest `prompt` waits for its recipient: None when nothing was sent
+/// before, the last one was `prompt` itself (a resend is its duplicate), or the gap has passed.
+pub(crate) fn digest_gap_wait(
+    last: Option<&(String, std::time::Instant)>,
+    prompt: &str,
+    gap: Duration,
+) -> Option<Duration> {
+    let (sent, at) = last?;
+    if sent == prompt {
+        return None;
+    }
+    gap.checked_sub(at.elapsed()).filter(|d| !d.is_zero())
+}
+
+/// `lines` without the items already read (by prompt id), and how many that dropped. A digest
+/// held behind a busy or gap-waiting recipient is not worth sending for what it read meanwhile.
+pub(crate) fn unread_lines(lines: Vec<Line>, read: &BTreeSet<String>) -> (Vec<Line>, usize) {
+    let before = lines.len();
+    let kept: Vec<Line> = lines.into_iter().filter(|l| !read.contains(&l.prompt_id)).collect();
+    let dropped = before - kept.len();
+    (kept, dropped)
 }
 
 /// A failed pass is tried again this many times, then waits for the next call.
@@ -87,8 +125,14 @@ pub(super) fn resume_after_restore(session: &Session) {
 }
 
 /// The thread owners the hub knows: thread to `(at, owner session)`, the newest subscription
-/// of a thread winning. None until the first pass reads every chat's subscriptions.
-pub(crate) type Subscribers = Option<BTreeMap<String, BTreeMap<String, u64>>>;
+/// of a thread winning. No map until the first pass reads every chat's subscriptions.
+#[derive(Default)]
+pub(crate) struct Subscribers {
+    map: Option<BTreeMap<String, BTreeMap<String, u64>>>,
+    /// While a first read runs: every change noted since it began (owner, record, at), replayed
+    /// onto it in order before it is kept, so none is lost and the read holds no lock.
+    noted: Option<Vec<(String, Value, u64)>>,
+}
 
 /// One subscription record of session `owner`'s journal into `map` (thread to every session
 /// subscribed to it, with when): each session's own latest record decides its own entry only,
@@ -277,6 +321,17 @@ fn owner_digest_id(id: &str, owner: &str) -> String {
 
 use sha2::Digest as _;
 
+/// Runs `read` on the blocking pool: a pass's journal and subscription reads scan chat logs,
+/// which can bring a cold-archived one back (seconds of decode, hash and sync), and on a
+/// runtime worker that read stalls every task the worker would have run (RFD 0124 R2).
+async fn off_runtime<T: Send + 'static>(
+    read: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, RpcError> {
+    tokio::task::spawn_blocking(read)
+        .await
+        .map_err(|e| RpcError::internal(format!("surge triage: a store read failed: {e}")))
+}
+
 impl Hub {
     /// Triage `session`'s held messages once, [`DEBOUNCE`] from now (module doc).
     pub(crate) fn schedule_surge_triage(self: &Arc<Self>, session: &Arc<Session>) {
@@ -353,15 +408,18 @@ impl Hub {
     /// The subscription RPC's change (`inbox_subscription.rs`): kept in the owners the hub
     /// knows, once it read them. Before that, the first read finds the record in the journal.
     pub(crate) fn note_inbox_subscription(&self, owner: &str, thread: &str, active: bool) {
+        let msg = json!({"threadId": thread, "ownerSessionId": owner, "active": active});
+        let at = now_ms();
         let mut subs = self.surge_subscribers.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(map) = subs.as_mut() {
-            let msg = json!({"threadId": thread, "ownerSessionId": owner, "active": active});
-            apply_subscription(map, owner, &msg, now_ms());
+        if let Some(map) = subs.map.as_mut() {
+            apply_subscription(map, owner, &msg, at);
+        } else if let Some(noted) = subs.noted.as_mut() {
+            noted.push((owner.to_owned(), msg, at));
         }
     }
 
-    /// The thread owners: every chat's own subscriptions, read once per daemon run. The lock
-    /// is held while reading, so no subscription change is lost between the read and its note.
+    /// The thread owners: every chat's own subscriptions, read once per daemon run
+    /// ([`Self::surge_subscribed`]). It reads chat logs, so it runs off the runtime.
     ///
     /// A subscription alone grants nothing (RFD 0018: a thread name is no access): an owner
     /// is one the recipient authorized, by a grant in its own journal ([`triage::GRANT_KIND`])
@@ -376,28 +434,42 @@ impl Hub {
                 || Some(owner) == parent
                 || Some(owner) == delegator
         };
-        let mut subs = self.surge_subscribers.lock().unwrap_or_else(|e| e.into_inner());
-        authorized_owners(self.surge_subscribed(&mut subs), authorized)
+        self.surge_subscribed();
+        let subs = self.surge_subscribers.lock().unwrap_or_else(|e| e.into_inner());
+        authorized_owners(subs.map.as_ref().unwrap_or(&BTreeMap::new()), authorized)
     }
 
-    /// Every session's own thread subscriptions, read once per daemon run under `subs`.
-    fn surge_subscribed<'a>(
-        &self,
-        subs: &'a mut Subscribers,
-    ) -> &'a BTreeMap<String, BTreeMap<String, u64>> {
-        subs.get_or_insert_with(|| {
-            let mut map = BTreeMap::new();
-            for s in self.session_handles() {
-                let read = self.scan_for_rebuild(&s, &[triage::SUBSCRIPTION_KIND], &mut |e| {
-                    apply_subscription(&mut map, &s.id, &e.msg, e.at);
-                    true
-                });
-                if let Err(e) = read {
-                    tracing::warn!(session = %s.id, "surge triage: subscriptions unread: {e}");
-                }
+    /// Reads every session's own thread subscriptions once per daemon run. The read holds no
+    /// lock: it can bring a cold-archived chat's log back (decode, hash, sync: seconds for a
+    /// large one), and a pass of every other recipient would wait on it. A change noted while
+    /// it runs is replayed onto it before it is kept; a read that finds one kept first drops
+    /// its own.
+    fn surge_subscribed(&self) {
+        {
+            let mut subs = self.surge_subscribers.lock().unwrap_or_else(|e| e.into_inner());
+            if subs.map.is_some() {
+                return;
             }
-            map
-        })
+            subs.noted.get_or_insert_with(Vec::new);
+        }
+        let mut map = BTreeMap::new();
+        for s in self.session_handles() {
+            let read = self.scan_for_rebuild(&s, &[triage::SUBSCRIPTION_KIND], &mut |e| {
+                apply_subscription(&mut map, &s.id, &e.msg, e.at);
+                true
+            });
+            if let Err(e) = read {
+                tracing::warn!(session = %s.id, "surge triage: subscriptions unread: {e}");
+            }
+        }
+        let mut subs = self.surge_subscribers.lock().unwrap_or_else(|e| e.into_inner());
+        if subs.map.is_some() {
+            return;
+        }
+        for (owner, msg, at) in subs.noted.take().unwrap_or_default() {
+            apply_subscription(&mut map, &owner, &msg, at);
+        }
+        subs.map = Some(map);
     }
 
     /// One journal write of a pass. A failure ends the pass with its error; the pass drops its
@@ -448,7 +520,7 @@ impl Hub {
             journal.started = true;
             // As `message_events::recover_message_events_after`: a fork skips everything up to
             // its `forked` marker, all of it when a crash left none.
-            journal.inherited = session.meta().fork_seq.is_some();
+            journal.inherited = session.read_meta(|m| m.fork_seq).is_some();
         }
         let kinds = ["inbox", triage::RECORD_KIND, triage::GRANT_KIND, READ_KIND, "forked"];
         let mut newest = journal.cursor;
@@ -501,7 +573,8 @@ impl Hub {
         self: &Arc<Self>,
         session: &Arc<Session>,
     ) -> Result<PassEnd, RpcError> {
-        let mut journal = self.surge_journal(session)?;
+        let (hub, s) = (self.clone(), session.clone());
+        let mut journal = off_runtime(move || hub.surge_journal(&s)).await??;
         // A failed write leaves the cached state ahead of the disk: the next pass reads it again.
         let end = self.surge_triage_pass_on(session, &mut journal).await?;
         let mut all = self.surge_triage_journals.lock().unwrap_or_else(|e| e.into_inner());
@@ -520,11 +593,12 @@ impl Hub {
         let batches = triage::batches(&session.id, rest);
         let taken: usize = urgent.iter().chain(&batches).map(|b| b.messages.len()).sum();
         let left = journal.held.len() > taken;
-        let harness = session.meta().harness;
+        let harness = session.read_meta(|m| m.harness.clone());
         let owners = if batches.is_empty() {
             Owners::default()
         } else {
-            self.surge_owners(session, &journal.grants)
+            let (hub, s, grants) = (self.clone(), session.clone(), journal.grants.clone());
+            off_runtime(move || hub.surge_owners(&s, &grants)).await?
         };
         let mut decided: Vec<(Batch, Vec<Decision>)> = Vec::new();
         let mut undecided = 0usize;
@@ -588,10 +662,37 @@ impl Hub {
             .collect();
         // A grant revoked or a subscription removed since the decision counts at delivery.
         if owed.iter().any(|(_, lines)| lines.iter().any(|l| l.owner.is_some())) {
-            self.surge_journal_tail(session, journal)?;
+            let (hub, s, mut taken) = (self.clone(), session.clone(), std::mem::take(journal));
+            let (back, read) = off_runtime(move || {
+                let read = hub.surge_journal_tail(&s, &mut taken);
+                (taken, read)
+            })
+            .await?;
+            *journal = back;
+            read?;
         }
         for (id, lines) in owed {
-            let (lines, redirected) = self.surge_reauthorize(session, &journal.grants, lines);
+            let (hub, s, grants) = (self.clone(), session.clone(), journal.grants.clone());
+            let (lines, redirected) =
+                off_runtime(move || hub.surge_reauthorize(&s, &grants, lines)).await?;
+            // An item the recipient read while its digest was held needs no digest. A digest whose
+            // every item was read is journaled delivered and never sent.
+            let read: BTreeSet<String> = session
+                .inbox()
+                .items
+                .iter()
+                .filter(|i| i.read)
+                .map(|i| i.prompt_id.clone())
+                .collect();
+            let (lines, skipped) = unread_lines(lines, &read);
+            let redirected: Vec<Line> = unread_lines(redirected, &read).0;
+            if lines.is_empty() && redirected.is_empty() {
+                let marker = json!({"digestDelivered": id, "items": [], "skippedRead": skipped});
+                journal.read(triage::RECORD_KIND, &marker, crate::store::now_ms());
+                let open = self.surge_need_you(session, journal);
+                self.surge_persist(session, marker, open)?;
+                continue;
+            }
             if let Some(after) = self.surge_digest_busy(session, &id, &lines, &redirected) {
                 return Ok(PassEnd::Busy(after));
             }
@@ -734,8 +835,12 @@ impl Hub {
             .iter()
             .filter_map(|(to, prompt, _, _)| {
                 let p = pace.get(to)?;
-                let (running, since) = p.running.as_ref()?;
-                (running != prompt && since.elapsed() < MAX_HOLD).then_some(p.period.max(DEBOUNCE))
+                let gap = digest_gap_wait(p.last_sent.as_ref(), prompt, DIGEST_MIN_GAP);
+                let turn = p.running.as_ref().and_then(|(running, since)| {
+                    (running != prompt && since.elapsed() < MAX_HOLD)
+                        .then_some(p.period.max(DEBOUNCE))
+                });
+                turn.into_iter().chain(gap).max()
             })
             .max()
     }
@@ -781,7 +886,9 @@ impl Hub {
         let started = std::time::Instant::now();
         {
             let mut pace = self.surge_digest_pace.lock().unwrap_or_else(|e| e.into_inner());
-            pace.entry(to.id.clone()).or_default().running = Some((id.to_owned(), started));
+            let entry = pace.entry(to.id.clone()).or_default();
+            entry.running = Some((id.to_owned(), started));
+            entry.last_sent = Some((id.to_owned(), started));
         }
         let prompt = id.to_owned();
         // Runs on past the accept: a queued prompt's run lasts until its turn ends, which
@@ -819,7 +926,9 @@ impl Hub {
         }
     }
 
-    /// The decisions of `batch`, through `harness` (None: the default harness).
+    /// The decisions of `batch`, through `harness` (None: the default harness). With harness
+    /// magic `consensus` on, [`CONSENSUS_VOTES`] calls run at once and only what most of them
+    /// agree on is decided ([`triage::majority`]); the rest stays held for a later pass.
     pub(crate) async fn surge_triage_batch(
         self: &Arc<Self>,
         harness: Option<&str>,
@@ -829,39 +938,158 @@ impl Hub {
         if batch.messages.is_empty() {
             return Vec::new();
         }
+        let votes = if consensus_enabled() { CONSENSUS_VOTES } else { 1 };
+        self.surge_triage_voted(harness, batch, owners, votes).await
+    }
+
+    /// [`Self::surge_triage_batch`] with `votes` calls: one is the plain single call.
+    pub(crate) async fn surge_triage_voted(
+        self: &Arc<Self>,
+        harness: Option<&str>,
+        batch: &Batch,
+        owners: &Owners,
+        votes: usize,
+    ) -> Vec<Option<Decision>> {
         let prompt = triage::prompt(batch);
+        if votes <= 1 {
+            let answer = self.surge_triage_answer(harness, prompt, batch).await;
+            return triage::decide(batch, answer.as_deref(), owners);
+        }
+        let calls = (0..votes).map(|_| self.surge_triage_answer(harness, prompt.clone(), batch));
+        let ballots: Vec<Vec<Option<Decision>>> = futures::future::join_all(calls)
+            .await
+            .iter()
+            .map(|a| triage::decide(batch, a.as_deref(), owners))
+            .collect();
+        let kept = triage::majority(&ballots);
+        tracing::info!(
+            recipient = %batch.recipient,
+            batch = %batch.batch_id,
+            votes,
+            messages = batch.messages.len(),
+            decided = kept.iter().filter(|d| d.is_some()).count(),
+            split = triage::split_count(&ballots, &kept),
+            "surge triage: consensus"
+        );
+        kept
+    }
+
+    /// One answer for `prompt`: the test triager's, or the harness's small model's (None: the
+    /// call failed or timed out).
+    async fn surge_triage_answer(
+        self: &Arc<Self>,
+        harness: Option<&str>,
+        prompt: String,
+        batch: &Batch,
+    ) -> Option<String> {
         let triager = self.surge_triager.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let answer = match triager {
-            Some(triage_with) => triage_with(prompt),
-            None => {
-                let timeout = Duration::from_millis(triage::TIMEOUT_MS);
-                match self
-                    .complete_own(
-                        harness,
-                        prompt,
-                        triage::MAX_TOKENS,
-                        timeout,
-                        super::complete::ModelFallback::SmallOnly,
-                    )
-                    .await
-                {
-                    Ok(text) => Some(text),
-                    Err(e) => {
-                        tracing::info!(
-                            recipient = %batch.recipient,
-                            batch = %batch.batch_id,
-                            reason = e.reason(),
-                            "surge triage: no model answer; its messages stay held for a later pass"
-                        );
-                        None
-                    }
-                }
+        if let Some(triage_with) = triager {
+            return triage_with(prompt);
+        }
+        let timeout = Duration::from_millis(triage::TIMEOUT_MS);
+        match self
+            .complete_own(
+                harness,
+                prompt,
+                triage::MAX_TOKENS,
+                timeout,
+                super::complete::ModelFallback::SmallOnly,
+            )
+            .await
+        {
+            Ok(text) => Some(text),
+            Err(e) => {
+                tracing::info!(
+                    recipient = %batch.recipient,
+                    batch = %batch.batch_id,
+                    reason = e.reason(),
+                    "surge triage: no model answer; its messages stay held for a later pass"
+                );
+                None
             }
-        };
-        triage::decide(batch, answer.as_deref(), owners)
+        }
+    }
+}
+
+/// RFD 0158 §16's harness magic: surge triage decides by majority of [`CONSENSUS_VOTES`] cheap
+/// calls, not one. Its name in the setting, kill switch and stamp.
+pub(crate) const CONSENSUS_FEATURE: &str = "consensus";
+
+/// The calls a consensus decision takes (RFD 0158 §16: "three cheap votes ... majority wins").
+pub(crate) const CONSENSUS_VOTES: usize = 3;
+
+/// Whether consensus is on: the environment's `ACPMUX_HM_CONSENSUS` (`0` off, `1` on), then
+/// `agents.harnessMagic.consensus.enabled` (off unless `true`).
+pub(crate) fn consensus_enabled_with(doc: Option<&Value>, env: Option<&str>) -> bool {
+    match env.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("0" | "false" | "off" | "no") => return false,
+        Some("1" | "true" | "on" | "yes") => return true,
+        _ => {}
+    }
+    doc.and_then(|d| {
+        crate::user_settings::value(d, &super::harness_magic::setting_key(CONSENSUS_FEATURE))
+    })
+    .and_then(|v| v.as_bool())
+    .unwrap_or(false)
+}
+
+/// [`consensus_enabled_with`] now.
+pub(crate) fn consensus_enabled() -> bool {
+    let doc = match crate::user_settings::read() {
+        crate::user_settings::Settings::Parsed(doc) => Some(doc),
+        _ => None,
+    };
+    let env = std::env::var(super::harness_magic::env_key(CONSENSUS_FEATURE)).ok();
+    consensus_enabled_with(doc.as_ref(), env.as_deref())
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "surge_triage_tests.rs"]
+mod tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+mod gap_tests {
+    use super::digest_gap_wait;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_digest_waits_out_the_gap_after_the_last_one() {
+        let gap = Duration::from_secs(900);
+        let last = ("d1".to_owned(), Instant::now());
+        assert_eq!(digest_gap_wait(None, "d2", gap), None);
+        assert_eq!(digest_gap_wait(Some(&last), "d1", gap), None, "a resend is its duplicate");
+        assert!(
+            digest_gap_wait(Some(&last), "d2", gap).is_some_and(|d| d > Duration::from_secs(890))
+        );
+        assert_eq!(digest_gap_wait(Some(&last), "d2", Duration::ZERO), None);
     }
 }
 
 #[cfg(test)]
-#[path = "surge_triage_tests.rs"]
-mod tests;
+mod read_skip_tests {
+    use super::unread_lines;
+    use crate::surge_triage::Line;
+    use serde_json::json;
+    use std::collections::BTreeSet;
+
+    fn line(id: &str) -> Line {
+        serde_json::from_value(json!({
+            "promptId": id, "threadId": "t", "category": "needs_this_session",
+        }))
+        .expect("a line")
+    }
+
+    #[test]
+    fn a_digest_drops_what_was_read_while_it_was_held() {
+        let read: BTreeSet<String> = ["a".to_owned()].into();
+        let (kept, dropped) = unread_lines(vec![line("a"), line("b")], &read);
+        assert_eq!(
+            (kept.iter().map(|l| l.prompt_id.as_str()).collect::<Vec<_>>(), dropped),
+            (vec!["b"], 1)
+        );
+        let (kept, dropped) = unread_lines(vec![line("a")], &read);
+        assert_eq!((kept.len(), dropped), (0, 1), "every item read: nothing to send");
+        let (kept, dropped) = unread_lines(vec![line("b")], &BTreeSet::new());
+        assert_eq!((kept.len(), dropped), (1, 0));
+    }
+}

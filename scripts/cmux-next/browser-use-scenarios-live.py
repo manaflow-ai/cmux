@@ -32,7 +32,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--socket", required=True)
 parser.add_argument("--out", required=True)
 parser.add_argument("--engines", default="webkit,chromium")
-parser.add_argument("--scenarios", default="login,search,tabs,drag,scroll,frames,upload")
+parser.add_argument("--scenarios", default="login,search,tabs,drag,scroll,frames,upload,viewport")
 parser.add_argument("--record", action="store_true", help="also record each scenario (JPEG frames + GIF when ffmpeg exists)")
 opts = parser.parse_args()
 os.makedirs(opts.out, exist_ok=True)
@@ -268,8 +268,22 @@ def scenario_upload(run, base):
     run.check(wait(lambda: "hello from the agent" in (run.js("names.textContent") or ""), 5), "the page reads the uploaded file")
 
 
+def scenario_viewport(run, base):
+    from browser_viewport import check_fullscreen, check_zoom
+
+    run.page("select_tab")
+    navigate(run, base + "/viewport.html", "bu-viewport")
+    ready = wait(lambda: run.js("""document.visibilityState === 'visible' &&
+        document.title === 'bu-viewport' && navigator.userAgent.includes('Chrome/')"""), 5)
+    run.check(ready, "the viewport fixture is visible in Chromium")
+    if not ready:
+        return
+    check_zoom(run, rpc, wait)
+    check_fullscreen(run, wait)
+
+
 SCENARIOS = {"login": scenario_login, "search": scenario_search, "tabs": scenario_tabs, "drag": scenario_drag,
-             "scroll": scenario_scroll, "frames": scenario_frames, "upload": scenario_upload}
+             "scroll": scenario_scroll, "frames": scenario_frames, "upload": scenario_upload, "viewport": scenario_viewport}
 
 
 LAST_RECORD = [0.0]
@@ -300,7 +314,7 @@ def to_gif(folder, out):
     if gif.endswith(".mp4"):
         args = ["-c:v", "h264_videotoolbox", "-b:v", "6M", "-pix_fmt", "yuv420p", "-vf", "scale=1400:-2"]
     else:
-        args = ["-vf", "fps=15,scale=900:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse"]
+        args = None  # two passes below: the palette into a file, then the frames (no split, flat memory)
     # frames.json has each frame's host time: a concat list keeps the real pace.
     source = ["-framerate", "60", "-pattern_type", "glob", "-i", os.path.join(folder, "frame-*.jpg")]
     try:
@@ -316,7 +330,18 @@ def to_gif(folder, out):
         source = ["-f", "concat", "-safe", "0", "-i", os.path.join(folder, "concat.txt"), "-fps_mode", "vfr"]
     except (OSError, ValueError, KeyError):
         pass
-    subprocess.run([ffmpeg, "-y", "-loglevel", "error"] + source + args + [gif], capture_output=True)
+    if args is not None:
+        subprocess.run([ffmpeg, "-y", "-loglevel", "error"] + source + args + [gif], capture_output=True)
+    else:
+        palette = os.path.join(folder, "palette.png")
+        frames = "fps=15,scale=900:-1:flags=lanczos"
+        made = subprocess.run([ffmpeg, "-y", "-loglevel", "error"] + source
+                              + ["-vf", f"{frames},palettegen", "-frames:v", "1", "-update", "1", palette],
+                              capture_output=True)
+        if made.returncode == 0:
+            subprocess.run([ffmpeg, "-y", "-loglevel", "error"] + source
+                           + ["-i", palette, "-filter_complex", f"[0:v]{frames}[f];[f][1:v]paletteuse", gif],
+                           capture_output=True)
     if os.path.exists(gif):
         subprocess.run(["/bin/rm", "-rf", folder])  # the GIF replaces the frames
         return out
@@ -365,6 +390,8 @@ def main():
             continue
         wait(lambda: (rpc("browser.page.eval", {"tab": tab, "script": "document.title"}) or {}).get("value") == "bu-index", 60)
         for name in [s for s in opts.scenarios.split(",") if s]:
+            if name == "viewport" and engine != "chromium":
+                continue
             print(f"{engine} {name}", flush=True)
             run = Run(engine, tab, name)
             # The recorder takes the window server's image, which leaves out

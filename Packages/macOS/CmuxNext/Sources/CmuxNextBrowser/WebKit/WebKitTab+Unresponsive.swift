@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 public import WebKit
 import os
@@ -65,9 +66,6 @@ extension WebKitTab: BrowserHangAnswering {
 
     /// Whether the page's web content process answers now (WebKit's `_webProcessIsResponsive`).
     var webProcessIsResponsive: Bool {
-        // crash-allow: WebKit SPI, read only after webView.responds(to:) (no unknown-key exception).
-        guard webView.responds(to: NSSelectorFromString("_webProcessIsResponsive")) else { return true }
-        // crash-allow: KVC read of the WebKit SPI key just checked with responds(to:) (no undefined-key exception).
-        return (webView.value(forKey: "_webProcessIsResponsive") as? Bool) ?? true
+        (CheckedKVC.get("_webProcessIsResponsive", of: webView) as? Bool) ?? true
     }
 }

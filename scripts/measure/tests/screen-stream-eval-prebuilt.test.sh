@@ -14,7 +14,7 @@ fi
 
 tools_block=$(sed -n '/^if \[\[ "$tools_only" == 1 \]\]; then$/,/^  exit 0$/p' "$harness")
 # Either an explicit compile, or the tools loop that builds screen-eval-$tool from $tool.swift.
-tools_loop=$(grep -E '^  for tool in .* do$' <<<"$tools_block")
+tools_loop=$(grep -E '^  for tool in .* do$' < <(printf '%s\n' "$tools_block"))
 if ! [[ ( "$tools_block" == *'screen-eval-window-id'* && "$tools_block" == *'window-id.swift'* ) ||
         ( " $tools_loop " == *' window-id '* && "$tools_block" == *'screen-eval-$tool" "$here/$tool.swift"'* ) ]]; then
   echo "FAIL: tools-only does not compile screen-eval-window-id"
@@ -34,7 +34,7 @@ if ! grep -q 'screen-eval-window-id' "$root/screen-stream-eval/README.md" ||
 fi
 
 build_block=$(sed -n '/^  build)$/,/^    ;;$/p' "$apple")
-prebuilt_branch=$(sed -n '/^    if \[\[ -n "${EVAL_PREBUILT:-}" \]\]; then$/,/^    else$/p' <<<"$build_block")
+prebuilt_branch=$(sed -n '/^    if \[\[ -n "${EVAL_PREBUILT:-}" \]\]; then$/,/^    else$/p' < <(printf '%s\n' "$build_block"))
 if [[ "$prebuilt_branch" != *'helper="$EVAL_PREBUILT/screen-eval-window-id"'* ||
       "$prebuilt_branch" != *'[[ -x "$helper" ]]'* ||
       "$prebuilt_branch" != *'cp "$helper" "$EVAL_BIN/screen-eval-window-id"'* ]]; then
@@ -48,7 +48,7 @@ fi
 if ! grep -q 'EVAL_PRESENTED_OBSERVER_BIN' "$apple" ||
    ! grep -q 'cmux.presented-marker/1' "$apple" ||
    ! grep -q 'no supported glass-to-glass timestamp API' "$apple" ||
-   ! grep -q 'AXMenuItemMarkChar' "$apple"; then
+   ! grep -q 'AXMenuItemMarkChar' "$(dirname "$apple")/apple-quality.applescript"; then
   echo "FAIL: Apple latency path does not require a complete presented-marker observer"
   fail=1
 fi
@@ -136,7 +136,7 @@ connect || exit 1
     result = run(connection, "host-stop", PROFILE_STATUS="0")
     assert result.returncode == 0 and receipt.is_file(), result.stderr
     assert all(line == "Screen Sharing|7|42" for line in (root / "helper-calls").read_text().splitlines())
-    assert all(line == "-|Full Quality|7" for line in (root / "menu-calls").read_text().splitlines())
+    assert all(line.endswith("/apple-quality.applescript|Full Quality|7") for line in (root / "menu-calls").read_text().splitlines())
     receipt.unlink()
     (root / "menu-selected").unlink()
     result = run(connection, "host-stop", PROFILE_STATUS="0", WINDOW_CHANGED="1")

@@ -86,7 +86,7 @@ DARWIN_STEPS = ("Set up job", "Checkout caller or requested ref",
                 "Install the macOS cross toolchain", DARWIN_BUILD_STEP, "Stage binary")
 
 
-def leg(target: str, conclusion: str, failed_step: str | None = None, job_id: int = 1) -> dict:
+def leg(target: str, conclusion: str | None, failed_step: str | None = None, job_id: int = 1) -> dict:
     steps = [{"name": "Set up job", "conclusion": "success", "number": 1}]
     if target.endswith("-apple-darwin"):
         steps = []
@@ -105,7 +105,8 @@ def leg(target: str, conclusion: str, failed_step: str | None = None, job_id: in
 
 @unittest.skipIf(shutil.which("jq") is None, "jq runs the step's --jq filters (GitHub's runners have it)")
 class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
-    def run_plan(self, built, jobs=None, build_result="failure", logs=None, attempt="1") -> tuple[dict, str, str]:
+    def run_plan(self, built, jobs=None, build_result="failure", logs=None, attempt="1", base_stubs=None, mac_live_only=False) -> tuple[dict, str, str]:
+        """built=None: the artifacts read fails (the fake gh answers an unrouted path with exit 1)."""
         step = plan_step()
         with tempfile.TemporaryDirectory() as temp:
             temp_path = Path(temp)
@@ -114,11 +115,14 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
             gh = bin_dir / "gh"
             gh.write_text(FAKE_GH, encoding="utf-8")
             gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
-            routes = {f"repos/{REPO}/actions/runs/100/artifacts": artifacts(built)}
+            routes = {} if built is None else {f"repos/{REPO}/actions/runs/100/artifacts": artifacts(built)}
             if jobs is not None:
                 routes[f"repos/{REPO}/actions/runs/100/attempts/{attempt}/jobs"] = {"total_count": len(jobs), "jobs": jobs}
             for job_id, text in (logs or {}).items():
                 routes[f"repos/{REPO}/actions/jobs/{job_id}/logs"] = text
+            if base_stubs is not None:
+                routes[f"repos/{REPO}/commits/feat-cmux-next"] = {"sha": "b" * 40}
+                routes[f"repos/{REPO}/contents/scripts/ci"] = [{"name": "macos-stubs", "sha": base_stubs}]
             (temp_path / "routes.json").write_text(json.dumps(routes), encoding="utf-8")
             output = temp_path / "output"
             output.touch()
@@ -129,7 +133,7 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
                 "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
                 "HOME": temp,
                 "GITHUB_OUTPUT": str(output),
-                "GITHUB_REF": "refs/heads/feat-cmux-next",
+                "GITHUB_REF": "refs/heads/lane/try-mac" if mac_live_only else "refs/heads/feat-cmux-next",
                 "GITHUB_SHA": "a" * 40,
                 "FAKE_GH_ROUTES": str(temp_path / "routes.json"),
                 "FAKE_GH_LOG": str(log),
@@ -140,14 +144,30 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
                 "RUN_ID": "100",
                 "RUN_ATTEMPT": attempt,
                 "BUILD_RESULT": build_result,
+                "MAC_LIVE_ONLY": "1" if mac_live_only else "",
+                "RC_BUILD_MODE": "",
                 "BRANCH_PUSH": "",
             }
             for name in step["env"]:
                 self.assertIn(name, env, f"the test sets the plan step's env {name}")
-            result = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True, timeout=60)
+            result = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True, timeout=60, cwd=ROOT)
             self.assertEqual(result.returncode, 0, result.stderr)
             values = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
             return values, result.stdout, log.read_text()
+
+    def test_mac_live_try_build_needs_no_linux_artifacts(self) -> None:
+        values, out, log = self.run_plan(["aarch64-apple-darwin"], mac_live_only=True)
+        self.assertEqual(values.get("target_set"), "", out)
+        self.assertEqual(values.get("recovered"), "true", out)
+        self.assertNotIn("/jobs", log)
+        self.assertNotIn("build failed too", out)
+
+        # A failed Mac leg still gets its normal retry even when Linux was
+        # intentionally omitted. The fixture supplies the real workflow input.
+        values, out, _ = self.run_plan([], mac_live_only=True)
+        self.assertEqual(values.get("target_set"), "macos-arm64", out)
+        self.assertEqual(values.get("builder"), "mac", out)
+        self.assertNotIn("build failed too", out)
 
     def test_a_cancelled_linux_leg_still_plans_the_macos_fallback(self) -> None:
         # Run 44942698705: x86_64 musl cancelled 60 s in, aarch64 musl built, the macOS link failed.
@@ -194,6 +214,17 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
             self.assertEqual(values.get("target_set"), "", f"{why}: {out}")
             self.assertIn("the x86_64-unknown-linux-musl build failed too", out, why)
 
+    def test_a_linux_leg_still_building_does_not_hold_the_fallback(self) -> None:
+        # FALLBACK_STARTS_WHEN_BUILD_FAILS: the plan no longer waits on build-linux (run 46095639867:
+        # the macOS leg failed at 02:18Z, the plan started at 02:26Z). A leg with no conclusion yet
+        # is still building, not failed.
+        values, out, _ = self.run_plan(["aarch64-unknown-linux-musl"], [
+            leg("x86_64-unknown-linux-musl", None),
+            leg("aarch64-unknown-linux-musl", "success"),
+        ])
+        self.assertEqual(values.get("target_set"), "macos-arm64", out)
+        self.assertIn("the x86_64-unknown-linux-musl leg is still building", out)
+
     def test_a_same_named_leg_of_another_caller_is_not_read(self) -> None:
         # Only build-linux's leg of a Linux target counts (#51895), not a leg of that name in build.
         values, out, _ = self.run_plan(["aarch64-unknown-linux-musl"], [
@@ -201,6 +232,19 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
             leg("x86_64-unknown-linux-musl", "failure", "Build cmux-tui (Linux cross)"),
         ])
         self.assertEqual(values.get("target_set"), "", out)
+
+    def test_an_unreadable_artifacts_list_still_plans_the_macos_fallback(self) -> None:
+        # Run 46179078616 (job 141107781708): the artifacts read hit "API rate limit exceeded for
+        # installation" and the plan exited 1, so the tree got no macOS build. Unread, every macOS
+        # target builds on a Mac; the Linux-leg refusal it cannot read is skipped (publish waits on build-linux).
+        for jobs in (None, [leg("x86_64-unknown-linux-musl", "failure", "Build cmux-tui (Linux cross)")]):
+            values, out, log = self.run_plan(None, jobs)
+            self.assertEqual(values.get("target_set"), "macos-arm64", out)
+            self.assertEqual(values.get("recovered"), "false")
+            self.assertEqual(values.get("builder"), "mac", out)
+            self.assertIn("macOS fallback without the artifacts read", out)
+            self.assertNotIn("build failed too", out)
+            self.assertNotIn("build-linux /", log)
 
     def test_every_linux_target_built_never_reads_the_jobs(self) -> None:
         values, out, log = self.run_plan(list(LINUX))
@@ -236,9 +280,26 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
         values, out = self.darwin_plan(DARWIN_BUILD_STEP, logs={7: "...\n##[error]The runner has received a shutdown signal. This can"})
         self.assertEqual(values.get("builder"), "linux", out)
 
+    def test_a_failed_link_on_older_stubs_relinks_on_linux_with_the_bases(self) -> None:
+        # 2026-11-24: heads from before #53037 failed on kSecGuestAttributePid and went to a Mac.
+        values, out = self.darwin_plan(DARWIN_BUILD_STEP, base_stubs="c" * 40,
+                                       logs={7: "ld64.lld: error: undefined symbol: kSecGuestAttributePid"})
+        self.assertEqual(values.get("builder"), "linux", out)
+        self.assertEqual(values.get("stubs_ref"), "b" * 40)
+        self.assertNotIn("cross_failed", values)
+
+    def test_a_plain_compile_error_has_no_fallback(self) -> None:
+        values, out, _ = self.run_plan(list(LINUX), [
+            leg("aarch64-apple-darwin", "failure", DARWIN_BUILD_STEP, job_id=7),
+        ], logs={7: "error[E0432]: unresolved import\nerror: could not compile `cmux-tui`"})
+        self.assertEqual(values.get("target_set"), "", out)
+        self.assertIn("::error title=no macOS fallback", out)
+
     def test_a_failed_link_still_rebuilds_on_a_mac(self) -> None:
-        for logs in ({7: "ld64.lld: error: undefined symbol: kSecGuestAttributePid"}, None):
-            values, out = self.darwin_plan(DARWIN_BUILD_STEP, logs=logs)
+        head_tree = subprocess.run(["git", "rev-parse", "HEAD:scripts/ci/macos-stubs"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+        # Same stubs as the base's (or an unreadable base): a Mac is the fallback.
+        for logs, base in (({7: "ld64.lld: error: undefined symbol: kSecGuestAttributePid"}, head_tree), (None, None)):
+            values, out = self.darwin_plan(DARWIN_BUILD_STEP, logs=logs, base_stubs=base)
             self.assertEqual(values.get("builder"), "mac", out)
             self.assertEqual(values.get("cross_failed"), "true")
         values, out = self.darwin_plan("Stage binary")
@@ -264,6 +325,7 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
         call = document["jobs"]["build-darwin-fallback"]["with"]
         self.assertEqual(call["darwin_builder"], "${{ needs.darwin-fallback-plan.outputs.builder }}")
         self.assertEqual(call["linux_runner"], "cmux-linux")
+        self.assertEqual(call["macos_stubs_ref"], "${{ needs.darwin-fallback-plan.outputs.stubs_ref }}")
         self.assertEqual(document["jobs"]["darwin-fallback-plan"]["outputs"]["builder"],
                          "${{ steps.plan.outputs.builder || 'mac' }}")
 
@@ -272,6 +334,55 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
         self.assertEqual(step["env"].get("RUN_ATTEMPT"), "${{ github.run_attempt }}")
         document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         self.assertEqual(document["jobs"]["darwin-fallback-plan"]["permissions"].get("actions"), "read")
+
+    def test_rc_x86_64_only_plans_intel_fallback_without_linux_or_arm64_artifacts(self) -> None:
+        step = plan_step()
+        with tempfile.TemporaryDirectory() as temp:
+            temp_path = Path(temp)
+            bin_dir = temp_path / "bin"
+            bin_dir.mkdir()
+            gh = bin_dir / "gh"
+            gh.write_text(FAKE_GH, encoding="utf-8")
+            gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
+            routes = {
+                f"repos/{REPO}/actions/runs/100/artifacts": {"artifacts": []},
+                f"repos/{REPO}/actions/runs/100/attempts/1/jobs": {
+                    "total_count": 1,
+                    "jobs": [leg("x86_64-apple-darwin", "failure", DARWIN_BUILD_STEP, job_id=9)],
+                },
+                f"repos/{REPO}/actions/jobs/9/logs": "error: No space left on device (os error 28)\n",
+            }
+            (temp_path / "routes.json").write_text(json.dumps(routes), encoding="utf-8")
+            output = temp_path / "output"
+            output.touch()
+            log = temp_path / "gh.log"
+            log.touch()
+            env = {
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                "HOME": temp,
+                "GITHUB_OUTPUT": str(output),
+                "GITHUB_REF": "refs/heads/rc/v2.0.0",
+                "GITHUB_SHA": "a" * 40,
+                "FAKE_GH_ROUTES": str(temp_path / "routes.json"),
+                "FAKE_GH_LOG": str(log),
+                "GH_TOKEN": "x",
+                "GH_TOKEN_SPARES": "",
+                "GH_BUDGET_WAIT_MAX_SECONDS": "0",
+                "REPOSITORY": REPO,
+                "RUN_ID": "100",
+                "RUN_ATTEMPT": "1",
+                "BUILD_RESULT": "failure",
+                "RC_BUILD_MODE": "x86_64-only",
+                "BRANCH_PUSH": "",
+                "CMUX_TUI_DARWIN_X86_64": "1",
+            }
+            result = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True, timeout=60, cwd=ROOT)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            values = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
+            self.assertEqual(values.get("target_set"), "macos-x86_64", result.stdout)
+            self.assertEqual(values.get("builder"), "linux", result.stdout)
+            self.assertEqual(values.get("cold"), "true", result.stdout)
+            self.assertNotIn("build failed too", result.stdout)
 
 
 if __name__ == "__main__":

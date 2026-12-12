@@ -210,18 +210,10 @@ fn without_the_setting_each_turn_still_gets_a_fresh_session() {
     assert_eq!(h.agents.inner.lock().unwrap().specs.len(), 2);
 }
 
-/// The first turn after a host restart (an app update) does not wait for
-/// the old host's kept session to end: its prompt goes out first, and the
-/// stale session is ended right after (Leo, 2026-11-03: "why is chief so
-/// slow :(" on the first turn after an update).
-#[test]
-fn after_a_restart_the_stale_kept_session_ends_after_the_new_prompt_goes_out() {
-    let mut h = harness();
-    fill(&h.chat, 120);
-    h.connect();
-    h.say("user_local", "one");
-    h.settle();
-    assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions, vec!["s1"]);
+/// Restarts `h`'s host as an app update's handoff does: the same state and log, a new brain,
+/// and an acpmux that still has the old host's sessions (`s1`) and their events.
+fn restart(h: Harness) -> Harness {
+    let events = h.agents.inner.lock().unwrap().events.clone();
     let Harness {
         dir,
         chat,
@@ -232,18 +224,66 @@ fn after_a_restart_the_stale_kept_session_ends_after_the_new_prompt_goes_out() {
     drop(brain);
     chat.shutdown();
     drop(chat);
-    let s = kept(dir.path());
-    let mut h = Harness::configured(dir, default_script(), owner, s, Arc::new(|_: &str| {}));
+    let mut s = kept(dir.path());
+    s.engine_file = Some(dir.path().join("engine.json"));
+    let h = Harness::configured(dir, default_script(), owner, s, Arc::new(|_: &str| {}));
     {
         let mut inner = h.agents.inner.lock().unwrap();
         inner.system_prompts = true;
         // The new acpmux's ids go on from the old one's (`s1` is the kept one).
         inner.specs.push(inner_spec_placeholder());
+        inner.events = events;
     }
+    h
+}
+
+/// The first turn after a host restart (an app update's handoff, every half hour or so on
+/// NIGHTLY) prompts the session the old host kept, with only its new messages: no
+/// `session/new`, which on a saturated host refused the Chief's reply (Leo, 2026-12-09: "i
+/// dont think the chief should be limited like this").
+#[test]
+fn after_a_restart_the_kept_session_serves_the_next_turn() {
+    let mut h = harness();
+    fill(&h.chat, 120);
+    h.connect();
+    h.say("user_local", "one");
+    h.settle();
+    assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions, vec!["s1"]);
+    let mut h = restart(h);
+    h.connect();
+    h.say("user_local", "two");
+    h.settle();
+    let two = logged(&h, "user", "two")[0];
+    let inner = h.agents.inner.lock().unwrap();
+    assert_eq!(inner.prompt_sessions, vec!["s1"], "the kept session again");
+    assert_eq!(inner.specs.len(), 1, "no session/new");
+    assert!(!inner.ended.contains(&"s1".to_owned()), "the session stays");
+    let tb = texts(&inner.prompts[0]);
+    assert!(
+        tb.iter().all(|t| !t.contains("<chat>")),
+        "no view again: {tb:?}"
+    );
+    assert_eq!(tb[0], format!("{two}+1|user: two\n"));
+}
+
+/// The first turn after a host restart whose kept session no longer fits (here the model
+/// changed) does not wait for that session to end: its prompt goes out first, and the stale
+/// session is ended right after (Leo, 2026-11-03: "why is chief so slow :(" on the first turn
+/// after an update).
+#[test]
+fn after_a_restart_a_kept_session_of_another_shape_ends_after_the_new_prompt_goes_out() {
+    let mut h = harness();
+    fill(&h.chat, 120);
+    h.connect();
+    h.say("user_local", "one");
+    h.settle();
+    assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions, vec!["s1"]);
+    let mut h = restart(h);
     let traces_dir = h.dir.path().join("traces");
     h.brain
         .set_trace(optchat_chief::trace::Trace::open(&traces_dir, false).unwrap());
     h.connect();
+    set_engine_model(&mut h, "claude-other-model");
     let posted = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     h.say_at("user_local", "two", &posted);
     h.settle();

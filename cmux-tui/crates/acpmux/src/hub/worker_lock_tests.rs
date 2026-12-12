@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! `status` answers while a slow writer holds a lock that request tasks take: a chat's append
 //! lock, the outbox's book (`crate::worker_lock`; Leo's daemon, 2026-11-22).
 
@@ -14,7 +15,7 @@ async fn status_alone(hub: &Arc<Hub>) -> Duration {
 }
 
 fn test_hub() -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",

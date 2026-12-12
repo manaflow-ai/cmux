@@ -4,6 +4,7 @@ import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTransport
 import Foundation
+import os
 import Testing
 @testable import CmuxMobileLive
 
@@ -150,7 +151,7 @@ import Testing
         var started = Set<String>()
         let deadline = Task {
             // A watchdog only: it ends the streams if the two calls never both enter.
-            do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            do { try await Task.sleep(for: .seconds(60)) } catch { return } // test: a watchdog that only ends a hang; it is cancelled once both calls enter
             record.finish()
             resume.finish()
         }
@@ -237,6 +238,95 @@ import Testing
         #expect(dialer.dialCount("m1") == dials)
         #expect(session.acpmux.isReady)
         #expect(session.chatsError == nil)
+    }
+
+    /// Moves the coordinator's clock until `done`, at most `steps` seconds of it: the agents
+    /// channel's recovery waits on that clock (``AgentsChannelKeeper/delays``).
+    func advance(steps: Int = 120, until done: () -> Bool) async {
+        for _ in 0..<steps where !done() {
+            clock.advance(by: .seconds(1))
+            for _ in 0..<20 where !done() { try? await Task.sleep(for: .milliseconds(2)) } // test: lets the rebind run
+        }
+    }
+
+    /// Aziz, I62 (2026-12-03): creating an agent chat on the phone said "Agents on Aziz's MacBook
+    /// Pro (NIGHTLY) aren't connected. Try again in a moment." The Mac app had just restarted its
+    /// agents, so the phone's `acpmux` channel closed while its link stayed up, and nothing opened
+    /// another until the person pressed the Feed's Retry or the link redialed. Now the coordinator
+    /// reopens it on the same link by itself: no redial, no Retry.
+    @Test func aClosedAgentsChannelComesBackOnItsOwn() async throws {
+        UserDefaults.standard.removeObject(forKey: Self.teamKey)
+        defer { UserDefaults.standard.removeObject(forKey: Self.teamKey) }
+        let dialer = PerMacDialer(acpmux: Self.acpmux(Answers()))
+        let live = coordinator(store: emptyStore(), feed: FeedStore(items: []), dialer: dialer)
+        defer { end(live) }
+        live.showing(macIDs: ["m1"])
+        await settle { live.sessions["m1"]?.acpmux.isReady == true }
+        let session = try #require(live.sessions["m1"])
+        let link = try #require(session.currentLink)
+        let dials = dialer.dialCount("m1")
+        let channel = try await link.openChannel(service: "acpmux", args: [:])
+        await session.acpmux.bind(channel)
+        #expect(session.acpmux.isReady)
+        await channel.close(code: "eof", reason: "the Mac restarted its agents")
+        await settle { !session.acpmux.isReady }
+
+        await advance { session.acpmux.isReady }
+
+        #expect(session.acpmux.isReady, "the agents channel came back with nobody retrying")
+        #expect(session.currentLink === link, "on the same link")
+        #expect(dialer.dialCount("m1") == dials, "no redial")
+        #expect(session.chatsError == nil)
+    }
+
+    /// I62: the link's own first bind failed (the Mac's agents were still starting): it is tried
+    /// again until it binds, instead of leaving agents off for as long as the link lives.
+    @Test func aFailedFirstAgentsBindIsTriedAgain() async throws {
+        UserDefaults.standard.removeObject(forKey: Self.teamKey)
+        defer { UserDefaults.standard.removeObject(forKey: Self.teamKey) }
+        let refusals = OSAllocatedUnfairLock(initialState: 2)
+        let answer = Self.acpmux(Answers())
+        let dialer = PerMacDialer(acpmux: { mac, data in
+            let method = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["method"] as? String
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if method == "initialize", refusals.withLock({ left in defer { left -= 1 }; return left > 0 }) {
+                let id = object?["id"].map { "\($0)" } ?? "null"
+                return [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32000,"message":"agents are starting"}}"#.utf8)]
+            }
+            return answer(mac, data)
+        })
+        let live = coordinator(store: emptyStore(), feed: FeedStore(items: []), dialer: dialer)
+        defer { end(live) }
+        live.showing(macIDs: ["m1"])
+        await settle { live.sessions["m1"]?.acpmux.lastError != nil || live.sessions["m1"]?.acpmux.isReady == true }
+        let session = try #require(live.sessions["m1"])
+
+        await advance { session.acpmux.isReady }
+
+        #expect(session.acpmux.isReady, "bound once the Mac's agents answered")
+        #expect(dialer.dialCount("m1") == 1, "on the first link")
+    }
+
+    /// I62: while the agents channel comes back, New Agent Chat stays offered (never a tap that
+    /// says agents aren't connected); opening it waits for the channel, or needs none.
+    @Test func newAgentChatStaysOfferedWhileAgentsComeBack() async throws {
+        UserDefaults.standard.removeObject(forKey: Self.teamKey)
+        defer { UserDefaults.standard.removeObject(forKey: Self.teamKey) }
+        let dialer = PerMacDialer(acpmux: Self.acpmux(Answers()))
+        let live = coordinator(store: emptyStore(), feed: FeedStore(items: []), dialer: dialer)
+        defer { end(live) }
+        live.showing(macIDs: ["m1"])
+        await settle { live.sessions["m1"]?.acpmux.isReady == true && live.sessions["m1"]?.creation.canManage(on: "m1") == true }
+        let session = try #require(live.sessions["m1"])
+        let link = try #require(session.currentLink)
+        let channel = try await link.openChannel(service: "acpmux", args: [:])
+        await session.acpmux.bind(channel)
+        await channel.close(code: "eof", reason: "the Mac restarted its agents")
+        await settle { !session.acpmux.isReady }
+
+        #expect(session.creation.tabKinds(on: "m1").contains(.agentChat), "New Agent Chat is offered")
+        #expect(!session.creation.unavailableTabKinds(on: "m1").contains { $0.kind.family == NewTabKind.agentChat.family },
+                "never listed as unavailable")
     }
 
     /// The user's report: the second Mac's agent asks, the first Mac is the

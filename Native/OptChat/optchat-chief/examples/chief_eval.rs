@@ -73,9 +73,19 @@ impl Model {
     fn send(&self, body: &Value) -> Result<Value, (String, bool)> {
         let mut body = body.clone();
         body["stream"] = json!(false);
-        match self
-            .agent
-            .post(&self.url)
+        let mut req = self.agent.post(&self.url);
+        // `CHIEF_EVAL_PRIORITY=interactive` asks the gateway for a person's priority, so a
+        // hand-run before/after does not wait behind the background budget.
+        match std::env::var("CHIEF_EVAL_PRIORITY")
+            .ok()
+            .as_deref()
+            .map(str::trim)
+        {
+            None | Some("") => {}
+            Some(p @ ("interactive" | "background")) => req = req.set("X-Subrouter-Priority", p),
+            Some(p) => panic!("CHIEF_EVAL_PRIORITY must be interactive or background, not {p:?}"),
+        }
+        match req
             .set("x-api-key", &self.key)
             .set("anthropic-version", "2023-06-01")
             .set("user-agent", "claude-cli/2.1.300 (external, cli)")
@@ -112,6 +122,10 @@ struct Case {
     about: String,
     /// The person's profile (person.md); default `evals/person.md`.
     person: Option<String>,
+    /// A first-install Chief home (issue 73987): the profile a new home
+    /// starts with (`prompt::DEFAULT_PERSON`) and the skills cmux ships in
+    /// `~/.cmux/chief/skills`, instead of `evals/person.md` and no skills.
+    fresh_home: bool,
     history: Vec<Item>,
     stubs: Vec<Stub>,
     files: BTreeMap<String, String>,
@@ -181,6 +195,10 @@ struct Stub {
     pattern: String,
     stdout: String,
     exit: i32,
+    /// Answers only once an earlier call of the case (any command) contained
+    /// this text: a read-back after a change (`workspace list` after a
+    /// rename) shows the change. Put it before the stub it replaces.
+    after: String,
 }
 
 #[derive(Deserialize, Clone, Default, serde::Serialize)]
@@ -210,9 +228,12 @@ fn shim(name: &str, args: &[String]) -> ! {
     let stubs: Vec<Stub> =
         serde_json::from_str(&std::fs::read_to_string(dir.join("stubs.json")).unwrap_or_default())
             .unwrap_or_default();
-    let hit = stubs
-        .iter()
-        .find(|s| s.cmd == name && (s.pattern.is_empty() || argv.contains(&s.pattern)));
+    let earlier = std::fs::read_to_string(dir.join("calls.jsonl")).unwrap_or_default();
+    let hit = stubs.iter().find(|s| {
+        s.cmd == name
+            && (s.pattern.is_empty() || argv.contains(&s.pattern))
+            && (s.after.is_empty() || called_before(&earlier, &s.after))
+    });
     let mut log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -226,6 +247,13 @@ fn shim(name: &str, args: &[String]) -> ! {
         }
         None => std::process::exit(0),
     }
+}
+
+/// Whether a logged call (a `calls.jsonl` line) has `text` in its argv.
+fn called_before(log: &str, text: &str) -> bool {
+    log.lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .any(|c| c["argv"].as_str().is_some_and(|a| a.contains(text)))
 }
 
 // ------------------------------------------------------------------ compactor
@@ -1332,7 +1360,11 @@ fn run_case(case: &Case, opts: &Opts, root: &Path) -> Value {
             opts.cases_dir.join(p)
         }
     };
+    if case.fresh_home {
+        optchat_chief::skills::install_builtin(&dir.join("home/.cmux/chief/skills")).unwrap();
+    }
     let person = match (&case.person, &case.person_path) {
+        _ if case.fresh_home => optchat_chief::prompt::DEFAULT_PERSON.to_owned(),
         (Some(text), _) => text.clone(),
         (None, Some(path)) => std::fs::read_to_string(under_cases(path))
             .unwrap_or_else(|e| panic!("{}: person_path {path}: {e}", case.id)),
@@ -1498,7 +1530,7 @@ fn run_case(case: &Case, opts: &Opts, root: &Path) -> Value {
                 item: Item {
                     kind: "user".into(),
                     text: format!(
-                        "[no reply] These messages of the user got no reply:\n- line {id} \"{preview}\" (the turn ended without a reply; retry 1 of 3)\nReply to each now, in words (send, reply, or your final text). NO_REPLY and a stop with nothing sent are not allowed for a person's message in this chat. If you cannot do what it asks, say so and why."
+                        "[no reply] These messages of the user got no reply:\n- line {id} \"{preview}\" (the turn ended without a reply; retry 1 of 3)\nReply to each now, in words (send, reply, or your final text), or with a like reaction (react) to one that only acknowledges. NO_REPLY and a stop with nothing sent are not allowed for a person's message in this chat. If you cannot do what it asks, say so and why."
                     ),
                     ..Item::default()
                 },
@@ -1656,7 +1688,7 @@ fn main() {
     let opts = Opts {
         model: flag("--model").unwrap_or_else(|| "claude-opus-5-5".into()),
         effort: flag("--effort").unwrap_or_else(|| "medium".into()),
-        judge_model: flag("--judge-model").unwrap_or_else(|| "claude-sonnet-5".into()),
+        judge_model: flag("--judge-model").unwrap_or_else(|| "claude-sonnet-5-5".into()),
         compactor: flag("--compactor").unwrap_or_else(|| "api".into()),
         base_url: config.base_url.clone(),
         key: config.api_key.clone(),

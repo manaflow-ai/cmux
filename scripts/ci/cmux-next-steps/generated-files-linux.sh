@@ -11,7 +11,7 @@ export CMUX_BASE_EXPORTS_REGENERATE_ACTIONS="${CMUX_BASE_EXPORTS_REGENERATE_ACTI
 export CMUX_BASE_EXPORTS_REGENERATE_SETTINGS="${CMUX_BASE_EXPORTS_REGENERATE_SETTINGS:-$linux/regenerate-settings-exports-linux.sh}"
 
 case "$step" in
-  # The Mac job's step right after its checkout: why the fleet job gave no verdict, as a warning.
+  # The Mac job's first step: why the fleet job gave no verdict, as a warning.
   fallback)
     why="the fleet job ended $LINUX_RESULT with no verdict"
     [[ "$LINUX_RESULT" != skipped ]] || why="the fleet job is off (vars.CI_GENERATED_FILES_LINUX) or skipped"
@@ -66,7 +66,7 @@ case "$step" in
     if ! grep -q -- '--pr' "$pack"; then echo "the base's pack script makes no PR pack yet"; exit 0; fi
     if git log -1 --format=%B HEAD^2 | grep -q '^Autofix-Run: '; then echo "an autofix head: the PR autofix wants no exports"; exit 0; fi
     areas="$(git diff --no-renames --name-only HEAD^1 HEAD | "$base/scripts/cmux-next/autofix-areas.sh")"
-    if ! grep -qE '^(actions|settings)=true$' <<<"$areas"; then
+    if ! grep -qE '^(actions|settings)=true$' < <(printf '%s\n' "$areas"); then
       echo "no action or settings inputs changed: the PR autofix wants no exports"
       exit 0
     fi

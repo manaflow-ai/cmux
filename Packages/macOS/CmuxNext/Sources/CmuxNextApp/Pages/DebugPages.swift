@@ -97,10 +97,7 @@ enum DebugPages {
             guard let selector = params["selector"]?.stringValue else { return ["error": "selector is required"] }
             return await page.debugClick(selector, metaKey: params["meta"]?.boolValue == true, contextMenu: params["context_menu"]?.boolValue == true) ? ["clicked": .bool(true)] : ["error": .string("no element matches \(selector)")]
         case "drag":
-            let numbers = ["x1", "y1", "x2", "y2"].compactMap { params[$0]?.doubleValue }
-            guard numbers.count == 4 else { return ["error": "x1, y1, x2, y2 (CSS pixels) are required"] }
-            return await page.debugDrag(from: CGPoint(x: numbers[0], y: numbers[1]), to: CGPoint(x: numbers[2], y: numbers[3]), steps: params["steps"]?.intValue ?? 16)
-                ? ["dragged": .bool(true)] : ["error": "the drag did not reach the page: it shows in WebKit, or DevTools refused an event"]
+            return await page.debugDrag(params)
         case "press":
             let numbers = ["x", "y"].compactMap { params[$0]?.doubleValue }
             guard numbers.count == 2 else { return ["error": "x, y (CSS pixels) are required"] }
@@ -140,7 +137,7 @@ enum DebugPages {
             page.setConnected(params["value"]?.boolValue ?? true)
             return ["connected": .bool(page.router.connected)]
         default:
-            return ["error": "unknown action"]
+            return PageDebugReload.answer(params["action"]?.stringValue, page: page) ?? ["error": "unknown action"]
         }
     }
 

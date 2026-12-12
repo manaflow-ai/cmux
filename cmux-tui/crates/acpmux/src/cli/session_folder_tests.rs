@@ -25,3 +25,23 @@ fn a_peer_start_with_no_cwd_sends_none() {
     let given = PathBuf::from("/home/cmux/Projects/x");
     assert_eq!(new_session_cwd(Some("h"), Some(given.clone())).unwrap(), Some(given));
 }
+
+/// A session never takes acpmux's state folder (or a folder in it) as its own: the daemon's
+/// gateway ran `acpmux new` there and the chat's trust card asked to trust `~/.acpmux`.
+#[test]
+fn the_state_folder_is_never_an_implicit_session_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join(".acpmux");
+    let inner = state.join("chats");
+    let project = root.path().join("project");
+    for dir in [&inner, &project] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    assert!(implicit_cwd(state.clone(), &state).is_err());
+    assert!(implicit_cwd(inner, &state).is_err());
+    assert_eq!(implicit_cwd(project.clone(), &state).unwrap(), project);
+    // A sibling that only shares the name's prefix is not inside it.
+    let sibling = root.path().join(".acpmux-old");
+    std::fs::create_dir_all(&sibling).unwrap();
+    assert_eq!(implicit_cwd(sibling.clone(), &state).unwrap(), sibling);
+}

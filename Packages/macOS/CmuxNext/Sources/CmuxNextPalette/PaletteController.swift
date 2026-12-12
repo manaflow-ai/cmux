@@ -63,6 +63,10 @@ public final class PaletteController {
     /// leaves the palette over that chat, not over the divider); nil centers on the window.
     private weak var anchorView: NSView?
     private var presentationGeneration = 0
+    /// Until when the next lost keys step the palette aside instead of closing it (``stepAsideOnNextResign(within:)``).
+    private var stepAsideArmedUntil: TimeInterval?
+    /// When the palette stepped aside, while it is off screen with its pages kept (``isSteppedAside``).
+    private var steppedAside: TimeInterval?
 
     public init(
         registry: ActionRegistry,
@@ -95,6 +99,7 @@ public final class PaletteController {
     /// Returns false for a scope the graph does not have.
     @discardableResult
     public func show(scope: PaletteScopeID, query: String = "", relativeTo window: NSWindow? = nil) -> Bool {
+        endStepAside()
         anchorView = nil
         configureScopes()
         guard model.navigation.graph.contains(scope) else { return false }
@@ -179,25 +184,23 @@ public final class PaletteController {
     }
 
     /// Work of the first open, done ahead of it in steps (the App runs one
-    /// step per idle moment after the first window shows), so the first
-    /// open costs what later opens cost: step 0 creates the panel, its
-    /// views and its window-server window; step 1 loads the command page
-    /// and lays out its visible rows (row views, symbol images). Returns
-    /// false when there is no further step.
+    /// step per idle moment after the first window shows), so the first open
+    /// has its command page ready. The native panel and its views are made by
+    /// `show`, never by this idle warm-up, because AppKit view construction
+    /// can synchronously take the loader lock. Returns false when there is no
+    /// further step.
     @discardableResult
     public func prepare(step: Int) -> Bool {
         guard !isVisible else { return false }
         switch step {
         case 0:
-            guard panel == nil else { return true }
-            let panel = makePanel()
-            panel.contentView?.layoutSubtreeIfNeeded()
+            // Keep the first idle pass free of AppKit construction. In
+            // particular, PaletteContentView creates an NSTableView and can
+            // enter AppKit metadata while dyld holds its loader lock.
             return true
         case 1:
-            guard let panel else { return false }
             configureScopes()
             model.reset(to: commandsPage())
-            panel.contentView?.layoutSubtreeIfNeeded()
             return false
         default:
             return false
@@ -216,6 +219,7 @@ public final class PaletteController {
 
     /// Opens the palette over `window` (default: the key or main window).
     public func show(_ mode: PaletteMode = .commands, relativeTo window: NSWindow? = nil) {
+        endStepAside()
         anchorView = nil
         configureScopes()
         markOpenStarted()
@@ -228,6 +232,7 @@ public final class PaletteController {
     /// Opens the palette on `page` (a keyboard, menu or CLI run of an action
     /// the palette serves as a page), centered on `anchor` when given (a view in `window`), else on the window.
     public func show(page: PalettePageSpec, relativeTo window: NSWindow? = nil, anchor: NSView? = nil) {
+        endStepAside()
         anchorView = anchor
         configureScopes()
         markOpenStarted()
@@ -245,6 +250,7 @@ public final class PaletteController {
     public func collectArguments(for id: ActionID, invocation: ActionInvocation, asking ask: ActionArgumentAsk? = nil,
                                  relativeTo window: NSWindow? = nil) {
         guard let descriptor = registry.descriptor(for: id) else { return }
+        endStepAside()
         // Without its arguments, an action that opens a scope opens it, as its palette row does.
         if ask == nil, invocation.arguments.isEmpty, let scope = scope(openedBy: id), show(scope: scope, relativeTo: window) { return }
         captureContext()
@@ -325,6 +331,7 @@ public final class PaletteController {
             parent.addChildWindow(panel, ordered: .above)
         }
         // Without the keys while the app is inactive (ActiveAppKeyPanel).
+        if panel.alphaValue < 1 { panel.alphaValue = 1 }
         panel.makeKeyAndOrderFront(nil)
         contentView?.focusField()
         contentView?.animateIn()
@@ -349,6 +356,7 @@ public final class PaletteController {
     /// page it closed on (a refused command's notice).
     private func presentAgain() {
         guard !isVisible else { return }
+        steppedAside = nil
         model.didShowAgain()
         // Without a parent (opened while no window was key or main, as in a
         // no-activate run) `present` picks the key or main window again.
@@ -380,6 +388,8 @@ public final class PaletteController {
     /// elsewhere: that window keeps the keys (plans/cmux-next/input-spec.md,
     /// bug B5: re-keying the parent stole the click's window).
     private func hide(restoringKey: Bool) {
+        stepAsideArmedUntil = nil
+        endStepAside()
         guard isVisible, let panel else { return }
         isVisible = false
         registry.context.remove(.paletteOpen)
@@ -401,6 +411,69 @@ public final class PaletteController {
             panel.orderOut(nil)
             self.contentView?.resetAnimations()
         }
+    }
+
+    // MARK: Stepping aside
+
+    /// The longest the palette waits off screen. Its window's keys after that close it, as any hide does.
+    static let stepAsideLimit: TimeInterval = 30 * 60
+
+    /// Off screen with its pages, their state and their owner's session kept, until ``stepBackIfAside()``.
+    public var isSteppedAside: Bool { steppedAside != nil }
+
+    /// A page's pick that opens another window of the app for the person arms this (Connect to GitHub opens GitHub's
+    /// page in the sign-in panel, cmux#55104). The next time the palette loses the keys, within `seconds`, it steps
+    /// aside instead of closing. It leaves the screen as it is, and nothing is left, so the page's owner sees no
+    /// close. The app calls ``stepBackIfAside()`` when that window ends.
+    public func stepAsideOnNextResign(within seconds: TimeInterval = 5) {
+        stepAsideArmedUntil = ProcessInfo.processInfo.systemUptime + seconds
+    }
+
+    /// The panel lost the keys (internal for the step-aside tests).
+    func resignedKey() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let armed = stepAsideArmedUntil.map { now <= $0 } ?? false
+        stepAsideArmedUntil = nil
+        guard armed, isVisible, let panel, let parentWindow, parentWindow.isVisible else {
+            return hide(restoringKey: false)
+        }
+        isVisible = false
+        registry.context.remove(.paletteOpen)
+        onVisibilityChange?(false, parentWindow)
+        model.closeActionsMenu()
+        model.hover(nil)
+        presentationGeneration += 1
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+        contentView?.resetAnimations()
+        steppedAside = now
+    }
+
+    /// The window the palette stepped aside for ended (the app's sign-in panel closed): after the frame that closes it
+    /// (so that window has given up the keys), the palette comes back on the page it stepped aside on, over its window,
+    /// with the page's rows as they are now. Past ``stepAsideLimit``, or with its window gone, it ends as a close.
+    public func stepBackIfAside() {
+        guard steppedAside != nil else { return }
+        scheduleAfterFrameCommit { [weak self] in self?.stepBack() }
+    }
+
+    func stepBack() {
+        guard let since = steppedAside else { return }
+        guard ProcessInfo.processInfo.systemUptime - since <= Self.stepAsideLimit, let parentWindow, parentWindow.isVisible else {
+            return endStepAside()
+        }
+        steppedAside = nil
+        present(relativeTo: parentWindow)
+        model.reload()
+    }
+
+    /// Ends a step-aside as a close: its pages are left, and their owner hears the cancel, as after ``hide()``.
+    private func endStepAside() {
+        guard steppedAside != nil else { return }
+        steppedAside = nil
+        shortcutRecorder.abandon()
+        model.shortcutRecorder = nil
+        model.didHide()
     }
 
     private var contentView: PaletteContentView? { panel?.contentView as? PaletteContentView }
@@ -435,9 +508,9 @@ public final class PaletteController {
         // window closes it like a click outside.
         panel.onKeyElsewhere = { [weak self] in self?.hide(restoringKey: false) }
         panel.onResignKey = { [weak self] in
-            // Clicking elsewhere closes the palette; the
-            // clicked window keeps the keys.
-            self?.hide(restoringKey: false)
+            // Clicking elsewhere closes the palette; the clicked window keeps the keys. A pick that
+            // opened the app's own window for the person steps it aside instead (``stepAsideOnNextResign(within:)``).
+            self?.resignedKey()
         }
         self.panel = panel
         return panel
@@ -450,16 +523,14 @@ public final class PaletteController {
         if moved != panel.frame { panel.setFrame(moved, display: true) }
     }
 
-    /// Top-centered over the anchor view (``show(page:relativeTo:anchor:)``) or else the parent window, at about a
-    /// sixth of its height, clamped to the visible screen.
+    /// Centered over the anchor view (``show(page:relativeTo:anchor:)``) or else the parent window, the card's top where
+    /// Yab's field puts it (``PaletteLayout/cardTop(in:card:)``), clamped to the visible screen.
     private func frame(for parent: NSWindow?, size: CGSize) -> NSRect {
         let screen = parent?.screen ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(origin: .zero, size: size)
         let anchor = anchorRect(in: parent) ?? parent?.frame ?? visible
-        var origin = NSPoint(
-            x: anchor.midX - size.width / 2,
-            y: anchor.maxY - anchor.height / 6 - size.height + PaletteLayout.shadowMargin
-        )
+        let top = PaletteLayout.cardTop(in: anchor.height, card: size.height - 2 * PaletteLayout.shadowMargin)
+        var origin = NSPoint(x: anchor.midX - size.width / 2, y: anchor.maxY - top - size.height + PaletteLayout.shadowMargin)
         origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
         origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
         return NSRect(origin: origin, size: size)

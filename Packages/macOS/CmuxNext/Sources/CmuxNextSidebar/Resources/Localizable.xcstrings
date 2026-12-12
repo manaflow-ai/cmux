@@ -536,7 +536,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No one else is live"
+            "value": "No One Else Is Live"
           }
         },
         "ar": {
@@ -45613,134 +45613,266 @@
         }
       }
     },
-    "sidebar.workspaceColorPlayground.standard": {
-      "comment": "Debug playground row: the app's own workspace color look, a quiet short bar.",
+    "sidebar.workspaceColorPlayground.glass": {
+      "comment": "Debug playground row: the app's own workspace color look, a glass tint of the color lit along the row's top edge.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quiet pill (app)"
+            "value": "Glass Tint (app)"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "شريط هادئ (التطبيق)"
+            "value": "صبغة زجاجية (التطبيق)"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Tiha pilula (aplikacija)"
+            "value": "Stakleni ton (aplikacija)"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Diskret pille (app)"
+            "value": "Glastone (app)"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dezente Pille (App)"
+            "value": "Glastönung (App)"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Píldora discreta (app)"
+            "value": "Tinte de cristal (app)"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Pastille discrète (app)"
+            "value": "Teinte verre (app)"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Pillola discreta (app)"
+            "value": "Tinta vetro (app)"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "控えめなピル（アプリ）"
+            "value": "ガラスの色合い（アプリ）"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "គ្រាប់ស្ងាត់ (កម្មវិធី)"
+            "value": "ពណ៌កញ្ចក់ (កម្មវិធី)"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "은은한 알약 (앱)"
+            "value": "유리 색조 (앱)"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Diskret pille (app)"
+            "value": "Glasstone (app)"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dyskretna pigułka (aplikacja)"
+            "value": "Szklany odcień (aplikacja)"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Pílula discreta (app)"
+            "value": "Tom de vidro (app)"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Тихая пилюля (приложение)"
+            "value": "Стеклянный оттенок (приложение)"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "แคปซูลเรียบ (แอป)"
+            "value": "สีกระจก (แอป)"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Sade hap (uygulama)"
+            "value": "Cam tonu (uygulama)"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Тиха пігулка (застосунок)"
+            "value": "Скляний відтінок (застосунок)"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Viên mờ (ứng dụng)"
+            "value": "Sắc kính (ứng dụng)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "低调胶囊（应用）"
+            "value": "玻璃色调（应用）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "低調膠囊（應用）"
+            "value": "玻璃色調（應用）"
+          }
+        }
+      }
+    },
+    "sidebar.workspaceColorPlayground.leftRail": {
+      "comment": "Debug playground row: the Left Rail workspace color look (workspaceColors.indicatorStyle leftRail), a quiet short bar.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quiet pill (Left Rail)"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "شريط هادئ (شريط جانبي)"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tiha pilula (Lijeva traka)"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Diskret pille (Venstre streg)"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dezente Pille (Linker Balken)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Píldora discreta (Barra izquierda)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pastille discrète (Barre à gauche)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pillola discreta (Barra sinistra)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "控えめなピル（左端のバー）"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "គ្រាប់ស្ងាត់ (របារខាងឆ្វេង)"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "은은한 알약 (왼쪽 막대)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Diskret pille (Venstre strek)"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dyskretna pigułka (Lewy pasek)"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pílula discreta (Barra à esquerda)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Тихая пилюля (Полоса слева)"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "แคปซูลเรียบ (แถบด้านซ้าย)"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sade hap (Sol çubuk)"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Тиха пігулка (Смуга ліворуч)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Viên mờ (Thanh bên trái)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "低调胶囊（左侧竖条）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "低調膠囊（左側直條）"
           }
         }
       }
@@ -47197,6 +47329,138 @@
         }
       }
     },
+    "sidebar.builtin.feed": {
+      "comment": "The sidebar item that opens the Feed page (experiments.feed): every update from agents, approvals, PRs, CI and notifications in one list.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Feed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "フィード"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "الموجز"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Feed"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Feed"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Feed"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Feed"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Fil"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Feed"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ព័ត៌មាន"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "피드"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Feed"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kanał"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Feed"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Лента"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ฟีด"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Akış"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Стрічка"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bảng tin"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "动态"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "動態"
+          }
+        }
+      }
+    },
     "sidebar.builtin.forum": {
       "comment": "The sidebar item that opens the Forum page (experiments.forum): the team's forum of threads from people and their agents.",
       "extractionState": "manual",
@@ -47339,272 +47603,124 @@
             "value": "%@ — fka %@"
           }
         },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ — سابقًا %2$@"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ — ranije %2$@"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ — tidl. %2$@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ — vormals %2$@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ — antes %2$@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ — anciennement %2$@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ — già %2$@"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
             "value": "%1$@ — 旧名 %2$@"
           }
-        }
-      }
-    },
-    "sidebar.subagents.stack.running": {
-      "extractionState": "manual",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld قيد التشغيل"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld radi"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld kører"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld laufen"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld running"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld en curso"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld en cours"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld in esecuzione"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 件が実行中"
-          }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld កំពុងដំណើរការ"
+            "value": "%1$@ — ពីមុនឈ្មោះ %2$@"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld개 실행 중"
+            "value": "%1$@ — 이전 이름 %2$@"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld kjører"
+            "value": "%1$@ — tidl. %2$@"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld działa"
+            "value": "%1$@ — dawniej %2$@"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld em execução"
+            "value": "%1$@ — antes %2$@"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld выполняются"
+            "value": "%1$@ — ранее %2$@"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld กำลังทำงาน"
+            "value": "%1$@ — เดิมชื่อ %2$@"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld çalışıyor"
+            "value": "%1$@ — eski adı %2$@"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld виконуються"
+            "value": "%1$@ — раніше %2$@"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld đang chạy"
+            "value": "%1$@ — trước đây là %2$@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld 个运行中"
+            "value": "%1$@ — 曾用名 %2$@"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld 個執行中"
-          }
-        }
-      }
-    },
-    "sidebar.subagents.stack.done": {
-      "extractionState": "manual",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld مكتمل"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld gotovo"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld færdige"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld fertig"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld done"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld terminados"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld terminés"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld completati"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 件完了"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld រួចរាល់"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld개 완료"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld ferdige"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld gotowe"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld concluídos"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld готово"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld เสร็จแล้ว"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld tamamlandı"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld готово"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld xong"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 个已完成"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 個已完成"
+            "value": "%1$@ — 舊名 %2$@"
           }
         }
       }
@@ -47740,919 +47856,1000 @@
         }
       }
     },
-    "sidebar.subagents.more": {
+    "sidebar.spaceComposer.title": {
       "extractionState": "manual",
       "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld أخرى"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Još %lld"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld mere"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld weitere"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld more"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld más"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld de plus"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Altri %lld"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "他 %lld 件"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld ទៀត"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld개 더"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld til"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jeszcze %lld"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mais %lld"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ещё %lld"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "อีก %lld"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld tane daha"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ще %lld"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thêm %lld"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "另外 %lld 个"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "另外 %lld 個"
+            "value": "Create a Space"
           }
         }
       }
     },
-    "sidebar.subagents.untitled": {
+    "sidebar.spaceComposer.subtitle": {
       "extractionState": "manual",
       "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "وكيل فرعي"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Podagent"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Underagent"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Subagent"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Subagent"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Subagente"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sous-agent"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Subagente"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "サブエージェント"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ភ្នាក់ងាររង"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "하위 에이전트"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Underagent"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Podagent"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Subagente"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Субагент"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "เอเจนต์ย่อย"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Alt ajan"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Субагент"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tác tử phụ"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "子代理"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "子代理"
+            "value": "Keep work, projects and life apart, each with its own workspaces."
           }
         }
       }
     },
-    "sidebar.subagents.a11y.row": {
+    "sidebar.spaceComposer.namePlaceholder": {
       "extractionState": "manual",
       "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "وكيل فرعي %1$@، %2$@"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Podagent %1$@, %2$@"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Underagent %1$@, %2$@"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Subagent %1$@, %2$@"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Subagent %1$@, %2$@"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Subagente %1$@, %2$@"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sous-agent %1$@, %2$@"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Subagente %1$@, %2$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "サブエージェント %1$@、%2$@"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ភ្នាក់ងាររង %1$@, %2$@"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "하위 에이전트 %1$@, %2$@"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Underagent %1$@, %2$@"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Podagent %1$@, %2$@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Subagente %1$@, %2$@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Субагент %1$@, %2$@"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "เอเจนต์ย่อย %1$@, %2$@"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Alt ajan %1$@, %2$@"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Субагент %1$@, %2$@"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tác tử phụ %1$@, %2$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "子代理 %1$@，%2$@"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "子代理 %1$@，%2$@"
+            "value": "Space name"
           }
         }
       }
     },
-    "sidebar.subagents.state.running": {
+    "sidebar.spaceComposer.icon": {
       "extractionState": "manual",
       "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "قيد التشغيل"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "radi"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "kører"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "läuft"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "running"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "en curso"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "en cours"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "in esecuzione"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "実行中"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "កំពុងដំណើរការ"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "실행 중"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "kjører"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "działa"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "em execução"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "выполняется"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "กำลังทำงาน"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "çalışıyor"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "виконується"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "đang chạy"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "运行中"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "執行中"
+            "value": "Choose Icon"
           }
         }
       }
     },
-    "sidebar.subagents.state.done": {
+    "sidebar.spaceComposer.browserProfile": {
       "extractionState": "manual",
       "localizations": {
-        "ar": {
+        "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "مكتمل"
+            "value": "Profile"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ملف تعريف"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "translated",
-            "value": "gotovo"
+            "state": "needs_review",
+            "value": "Profil"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "translated",
-            "value": "færdig"
+            "state": "needs_review",
+            "value": "Profil"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "translated",
-            "value": "fertig"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "done"
+            "state": "needs_review",
+            "value": "Profil"
           }
         },
         "es": {
           "stringUnit": {
-            "state": "translated",
-            "value": "terminado"
+            "state": "needs_review",
+            "value": "Perfil"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "translated",
-            "value": "terminé"
+            "state": "needs_review",
+            "value": "Profil"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "translated",
-            "value": "completato"
+            "state": "needs_review",
+            "value": "Profilo"
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "translated",
-            "value": "完了"
+            "state": "needs_review",
+            "value": "プロファイル"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "translated",
-            "value": "រួចរាល់"
+            "state": "needs_review",
+            "value": "ប្រវត្តិរូប"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "translated",
-            "value": "완료"
+            "state": "needs_review",
+            "value": "프로필"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "translated",
-            "value": "ferdig"
+            "state": "needs_review",
+            "value": "Profil"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "translated",
-            "value": "gotowe"
+            "state": "needs_review",
+            "value": "Profil"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "translated",
-            "value": "concluído"
+            "state": "needs_review",
+            "value": "Perfil"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "translated",
-            "value": "готово"
+            "state": "needs_review",
+            "value": "Профиль"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "translated",
-            "value": "เสร็จแล้ว"
+            "state": "needs_review",
+            "value": "โปรไฟล์"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "translated",
-            "value": "tamamlandı"
+            "state": "needs_review",
+            "value": "Profil"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "translated",
-            "value": "готово"
+            "state": "needs_review",
+            "value": "Профіль"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "translated",
-            "value": "xong"
+            "state": "needs_review",
+            "value": "Hồ sơ"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "translated",
-            "value": "已完成"
+            "state": "needs_review",
+            "value": "配置"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "translated",
-            "value": "已完成"
+            "state": "needs_review",
+            "value": "設定檔"
           }
         }
       }
     },
-    "sidebar.subagents.state.failed": {
+    "sidebar.spaceComposer.theme": {
       "extractionState": "manual",
       "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "فشل"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "nije uspjelo"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "mislykkedes"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "fehlgeschlagen"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "failed"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "con error"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "en échec"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "non riuscito"
+            "value": "Theme"
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "translated",
-            "value": "失敗"
+            "state": "needs_review",
+            "value": "テーマ"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "السمة"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tema"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tema"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Theme"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tema"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Thème"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tema"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "translated",
-            "value": "បរាជ័យ"
+            "state": "needs_review",
+            "value": "ស្បែក"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "translated",
-            "value": "실패"
+            "state": "needs_review",
+            "value": "테마"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "translated",
-            "value": "mislyktes"
+            "state": "needs_review",
+            "value": "Tema"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "translated",
-            "value": "nieudane"
+            "state": "needs_review",
+            "value": "Motyw"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "translated",
-            "value": "com falha"
+            "state": "needs_review",
+            "value": "Tema"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "translated",
-            "value": "ошибка"
+            "state": "needs_review",
+            "value": "Тема"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "translated",
-            "value": "ล้มเหลว"
+            "state": "needs_review",
+            "value": "ธีม"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "translated",
-            "value": "başarısız"
+            "state": "needs_review",
+            "value": "Tema"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "translated",
-            "value": "помилка"
+            "state": "needs_review",
+            "value": "Тема"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "translated",
-            "value": "thất bại"
+            "state": "needs_review",
+            "value": "Chủ đề"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "translated",
-            "value": "失败"
+            "state": "needs_review",
+            "value": "主题"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "translated",
-            "value": "失敗"
+            "state": "needs_review",
+            "value": "主題"
           }
         }
       }
     },
-    "sidebar.subagents.state.stopped": {
+    "sidebar.spaceComposer.create": {
       "extractionState": "manual",
       "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "متوقف"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "zaustavljeno"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "stoppet"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "gestoppt"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "stopped"
+            "value": "Create Space"
           }
-        },
-        "es": {
+        }
+      }
+    },
+    "sidebar.spaceComposer.cancel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "detenido"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "arrêté"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "interrotto"
+            "value": "Cancel"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "停止"
+            "value": "キャンセル"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إلغاء"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otkaži"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Annuller"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abbrechen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Annuler"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Annulla"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "បានបញ្ឈប់"
+            "value": "បោះបង់"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "중지됨"
+            "value": "취소"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "stoppet"
+            "value": "Avbryt"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "zatrzymane"
+            "value": "Anuluj"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "interrompido"
+            "value": "Cancelar"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "остановлен"
+            "value": "Отменить"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "หยุดแล้ว"
+            "value": "ยกเลิก"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "durduruldu"
+            "value": "Vazgeç"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "зупинено"
+            "value": "Скасувати"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "translated",
-            "value": "đã dừng"
+            "state": "needs_review",
+            "value": "Hủy"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已停止"
+            "value": "取消"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "已停止"
+            "value": "取消"
+          }
+        }
+      }
+    },
+    "sidebar.spaceComposer.theme.sameAsApp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Same as App"
+          }
+        }
+      }
+    },
+    "sidebar.spaceComposer.browserProfile.new": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Profile…"
+          }
+        }
+      }
+    },
+    "sidebar.spaceComposer.background": {
+      "comment": "The Create a Space page row that picks the space's own background picture.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Background"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الخلفية"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pozadina"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Baggrund"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hintergrund"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fondo"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arrière-plan"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sfondo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "背景"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ផ្ទៃខាងក្រោយ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "배경"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bakgrunn"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tło"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plano de fundo"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фон"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "พื้นหลัง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arka Plan"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фон"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hình nền"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "背景"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "背景"
+          }
+        }
+      }
+    },
+    "sidebar.spaceComposer.background.none": {
+      "comment": "The Create a Space page background menu choice for no picture behind the space's windows.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بلا"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ništa"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keiner"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ninguno"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucun"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nessuno"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "なし"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "គ្មាន"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "없음"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brak"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ไม่มี"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yok"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Немає"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không có"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無"
+          }
+        }
+      }
+    },
+    "sidebar.spaceComposer.background.set": {
+      "comment": "The title of the palette step that picks a space's own background picture, in its scope chip and foot.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set Space Background"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعيين خلفية المساحة"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Postavi pozadinu prostora"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indstil baggrund for område"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Space-Hintergrund festlegen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Definir fondo del espacio"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Définir l’arrière-plan de l’espace"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imposta sfondo dello spazio"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スペースの背景を設定"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំណត់ផ្ទៃខាងក្រោយលំហ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스페이스 배경 설정"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Angi bakgrunn for område"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ustaw tło obszaru"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Definir plano de fundo do espaço"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Задать фон области"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ตั้งพื้นหลังของพื้นที่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alan Arka Planını Ayarla"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Задати фон простору"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đặt hình nền không gian"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置空间背景"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定空間背景"
+          }
+        }
+      }
+    },
+    "sidebar.spaceComposer.background.choose": {
+      "comment": "The search field placeholder of the palette step that picks a space's own background picture.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Background…"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اختر خلفية…"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odaberi pozadinu…"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vælg baggrund…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hintergrund wählen …"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elegir fondo…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choisir un arrière-plan…"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scegli sfondo…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "背景を選択…"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ជ្រើសផ្ទៃខាងក្រោយ…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "배경 선택…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg bakgrunn …"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wybierz tło…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolher plano de fundo…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выбрать фон…"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เลือกพื้นหลัง…"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arka Plan Seç…"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вибрати фон…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chọn hình nền…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择背景…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇背景…"
           }
         }
       }

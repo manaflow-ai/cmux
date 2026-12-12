@@ -4,7 +4,7 @@ import Foundation
 import Testing
 @testable import CmuxMobileTerminal
 
-/// Leo, 2026-11-21: the link lagged "and my drafted message on ios in the f***ing round composer got
+/// Leo, 2026-11-21: the link lagged "and my drafted message on ios in the round composer got
 /// lost". A reconnect replaces the terminal's model (the placeholder or the dropped session gives
 /// way to a new one): the draft, and a send the Mac never got, come along.
 @MainActor
@@ -32,6 +32,20 @@ import Testing
         let after = model()
         after.adoptComposer(from: before)
         #expect(after.composerText == "half a command")
+    }
+
+    /// A page takes its keyboard down only on the update it stops taking input (a zoom, a swipe,
+    /// the page menu). The tab New Tab slides in is built not taking input and its composer raises
+    /// the keyboard mid-slide; the live host a takeover puts in its place is built the same way.
+    /// Neither stopped, so the keyboard stays (I24: it rose and fell during the slide).
+    @Test func onlyAPageThatStopsTakingInputTakesTheKeyboardDown() {
+        #expect(TerminalTabPage.stopsTakingInput(wasInteractive: true, isInteractive: false))
+        #expect(!TerminalTabPage.stopsTakingInput(wasInteractive: nil, isInteractive: false),
+                "a page built mid-slide never took input")
+        #expect(!TerminalTabPage.stopsTakingInput(wasInteractive: false, isInteractive: false),
+                "a page still sliding in keeps the keyboard its composer raised")
+        #expect(!TerminalTabPage.stopsTakingInput(wasInteractive: true, isInteractive: true))
+        #expect(!TerminalTabPage.stopsTakingInput(wasInteractive: false, isInteractive: true))
     }
 
     @Test func aSendHeldForAnUnreachableMacComesBackWhenItsSessionIsReplaced() {

@@ -11,9 +11,10 @@ import { Icon } from "../icons/Icon";
 import type { AcpmuxRow } from "../model";
 import { BookmarkIcon } from "../threadMinimap/BookmarkIcon";
 import { useRowMark } from "../threadMinimap/promptMarks";
-import { AlertCircle, Check, DoubleCheck, Pin, Speaker, Spinner, StopReading, TurnFork, Undo } from "./icons";
+import { AlertCircle, Check, DoubleCheck, Pin, Speaker, StopReading, TurnFork } from "./icons";
+import { WaitSpinner } from "./WaitSpinner";
 import { canReadAloud, readAloud, useReadingAloud } from "./readAloud";
-import { exactTime, messageAge, messageAgeWidest, nextMessageAge } from "./relativeTime";
+import { exactTime, messageAge, nextMessageAge, messageAgeWidest } from "./relativeTime";
 import { CopyButton } from "./CopyButton";
 import { copyMarkdownResult } from "../richClipboard";
 import { hasMessageMenuHost, openMessageMenu, openForkMenu, releaseMessagePopupOnUnmount } from "./messageMenu";
@@ -21,7 +22,6 @@ import { RowReplyButton } from "./SelectionReply";
 import { TurnActionsContext, type QueuedActions } from "./turnActions";
 import { useTranscriptReadOnly } from "./readOnly";
 import { ROW_ICON } from "./messageActionsModel";
-import { intl } from "../../../ui/intl";
 import { Described } from "../chips/FactsHoverCard";
 import { Slot } from "../../../slots/Slot";
 import { rowHoverSlot } from "../../../slots/rowHover";
@@ -68,15 +68,6 @@ export function ReplyTime({ at, detail }: { at: number; detail?: string }) {
 /// one centered 24px line with equal control slots, including the retry model chevron.
 export function MessageFooterRow({ children, className }: { children: ReactNode; className?: string }) {
   return <span className={["cv-message-footer-row", className].filter(Boolean).join(" ")}>{children}</span>;
-}
-
-/// The dot between a prompt's age and its buttons (Leo's spec for the row under a prompt).
-export function MessageDot() {
-  return (
-    <span className="cv-user__dot" aria-hidden="true">
-      ·
-    </span>
-  );
 }
 
 /// Copy through CopyButton (its name as a tooltip, a check once the clipboard took the text), at the
@@ -183,7 +174,7 @@ export function ForkButton({
           }}
         >
           {state === "pending" ? (
-            <Spinner size={ROW_ICON} loading />
+            <WaitSpinner size={ROW_ICON} until={<TurnFork size={ROW_ICON} />} />
           ) : state === "done" ? (
             <Check size={ROW_ICON} />
           ) : state === "failed" ? (
@@ -195,86 +186,6 @@ export function ForkButton({
       )}
     </Described>
   );
-}
-
-/// Back to before this turn (TurnActions `rewind`): puts a Cloud chat's machine back to the checkpoint
-/// taken before prompt row `rowId`'s turn ran, so that turn's damage is undone in one click. Only on
-/// a prompt whose checkpoint is ready, never in a read-only transcript. A whole-machine rewind takes
-/// seconds, so the button says it is working (a spinner, "Going back…"), then what it took ("· 9.4
-/// s"); a refused or failed rewind says it could not go back and a second click tries again. A
-/// running or finished rewind keeps the prompt's row shown while the pointer is elsewhere
-/// (conversation.css), in the same 24 px slot, so nothing moves. The gallery's other placements of
-/// the same button (UserBubble.gallery.ts) are page attributes (`data-turn-rewind-look`), CSS only.
-export function RewindButton({ rowId }: { rowId: string }) {
-  const t = useT();
-  const language = usePaneLanguage();
-  const { rewind } = useContext(TurnActionsContext);
-  const readOnly = useTranscriptReadOnly();
-  const inFlight = useRef(false);
-  const [state, setState] = useState<
-    { kind: "idle" } | { kind: "pending" } | { kind: "done"; seconds: number } | { kind: "failed" }
-  >({ kind: "idle" });
-  if (!rewind || !rewind.ready.has(rowId) || readOnly) return null;
-  const label =
-    state.kind === "pending"
-      ? t("turn.rewinding")
-      : state.kind === "done"
-        ? Number.isFinite(state.seconds)
-          ? t("turn.rewound", { seconds: rewindSeconds(state.seconds, language) })
-          : t("turn.rewind")
-        : state.kind === "failed"
-          ? t("turn.rewindFailed")
-          : t("turn.rewind");
-  const go = () => {
-    // A finished rewind has put the machine back already: a second one would only wait again.
-    if (inFlight.current || state.kind === "done") return;
-    inFlight.current = true;
-    setState({ kind: "pending" });
-    rewind.before(rowId).then(
-      ({ seconds }) => {
-        inFlight.current = false;
-        setState({ kind: "done", seconds });
-      },
-      () => {
-        inFlight.current = false;
-        setState({ kind: "failed" });
-      },
-    );
-  };
-  return (
-    <button
-      type="button"
-      className="cv-iconbtn cv-iconbtn--compact cv-turn-rewind"
-      aria-label={label}
-      // tooltip-allow: an icon button.
-      title={label}
-      aria-busy={state.kind === "pending"}
-      aria-disabled={state.kind === "done" || undefined}
-      data-rewind-state={state.kind}
-      disabled={state.kind === "pending"}
-      onClick={go}
-    >
-      {state.kind === "pending" ? (
-        <Spinner size={ROW_ICON} loading />
-      ) : state.kind === "done" ? (
-        <Check size={ROW_ICON} />
-      ) : state.kind === "failed" ? (
-        <AlertCircle size={ROW_ICON} />
-      ) : (
-        <Undo size={ROW_ICON} />
-      )}
-      {/* The labelled placement's words (gallery variant B, `data-turn-rewind-look="label"`); hidden
-          in the row's icon placement, where the tooltip names the button. */}
-      <span className="cv-turn-rewind__label" aria-hidden="true">
-        {state.kind === "idle" ? t("turn.rewindShort") : label}
-      </span>
-    </button>
-  );
-}
-
-/// A rewind's time in seconds with one decimal, in the pane's language ("9.4", "9,4").
-export function rewindSeconds(seconds: number, language: string): string {
-  return intl.NumberFormat(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(seconds);
 }
 
 /// Pins the message (row `rowId`): kept with the chat by acpmux; a pinned prompt also shows in the
@@ -403,18 +314,6 @@ export function PromptActions({
     </MessageFooterRow>
   );
   return <div className="cv-user__actions">{pending ? pending(actions, {}) : actions}</div>;
-}
-
-/// The hover row at the end of a message this agent sent another one (MessageCard.tsx): Copy,
-/// kept clear of the line's words.
-export function SentActions({ text }: { text: string }) {
-  return (
-    <span className="cv-sent-actions">
-      <MessageFooterRow>
-        <MessageCopy text={text} />
-      </MessageFooterRow>
-    </span>
-  );
 }
 
 /// The row at the end of another agent's message line (IncomingMessageCard.tsx IncomingMessageLine):

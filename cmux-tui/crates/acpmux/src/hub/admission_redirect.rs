@@ -18,8 +18,12 @@
 //!
 //! A create moves only when every one of these holds ([`considered`]): the
 //! caller asked; this machine has a `lanes` entry (a lane host); this host is at
-//! its cap, or the shadow host-budget verdict for it would defer (full or busy,
-//! `shadow_admission.rs`); the caller may learn this host's peers
+//! its cap, the shadow host-budget verdict for it would defer (full or busy,
+//! `shadow_admission.rs`), or its own free disk is under the registry's
+//! `lanes.free_gb_floor` for it (`under_disk_floor`; 2026-12-01: a lead on a
+//! lane host started 16 lanes there with almost no disk free; Leo, 2026-11-16:
+//! "if my computer is too under load, go distribute the sessions into other vms");
+//! the caller may learn this host's peers
 //! (`Ask::local`, `Ask::peers`: never a Web client or a peer daemon's
 //! connection); it is no person's own start; and `ACPMUX_PLACE_REDIRECT` is not
 //! `0`. The request must carry only what a peer start carries the same way
@@ -79,6 +83,8 @@ pub(crate) enum Reason {
     OverCap,
     /// The shadow host-budget verdict for this host would defer.
     Busy,
+    /// This host's free disk is under its registry floor (`placement::disk_floor`).
+    UnderDiskFloor,
 }
 
 impl Reason {
@@ -86,6 +92,7 @@ impl Reason {
         match self {
             Self::OverCap => "over-cap",
             Self::Busy => "busy",
+            Self::UnderDiskFloor => "under-disk-floor",
         }
     }
 }
@@ -182,9 +189,17 @@ fn off() -> bool {
 
 /// The reason to place a create elsewhere, when every gate holds (module docs):
 /// `lane_host`, this machine has a `lanes` entry; `over`, at its cap; `busy`, its
-/// shadow verdict would defer.
-pub(crate) fn considered(ask: &Ask<'_>, lane_host: bool, over: bool, busy: bool) -> Option<Reason> {
-    let reason = if over {
+/// shadow verdict would defer; `low_disk`, its free disk is under its floor ([`under_disk_floor`]).
+pub(crate) fn considered(
+    ask: &Ask<'_>,
+    lane_host: bool,
+    over: bool,
+    busy: bool,
+    low_disk: bool,
+) -> Option<Reason> {
+    let reason = if low_disk {
+        Reason::UnderDiskFloor
+    } else if over {
         Reason::OverCap
     } else if busy {
         Reason::Busy
@@ -192,6 +207,19 @@ pub(crate) fn considered(ask: &Ask<'_>, lane_host: bool, over: bool, busy: bool)
         return None;
     };
     (ask.redirect && lane_host && ask.local && ask.peers && !ask.person && !off()).then_some(reason)
+}
+
+/// Whether this host's own disk reading (`health`'s `/disk/freeBytes`, the disk that holds
+/// acpmux's home) is under `floor` bytes, the registry's `lanes.free_gb_floor` for it
+/// (`placement::disk_floor`, the floor the peer pick weighs every other host by). No reading
+/// or no floor is never under it. 2026-12-01: a lead on a lane host started 16 lanes on
+/// itself with almost no disk free, as the floor only warned and nothing moved them.
+pub(crate) fn under_disk_floor(health: &Value, floor: u64) -> bool {
+    floor > 0
+        && health
+            .pointer("/disk/freeBytes")
+            .and_then(Value::as_f64)
+            .is_some_and(|free| free < floor as f64)
 }
 
 /// Where the placement engine's `verdict` over the peers puts the create: its pick,
@@ -280,100 +308,6 @@ pub(crate) fn forward_failed(placed: &Placed, error: &str) -> String {
     format!("placing it on {} failed ({error}), so it started here.", placed.host)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn ask(redirect: bool, person: bool, local: bool, peers: bool) -> Ask<'static> {
-        Ask {
-            force: false,
-            can_force: true,
-            person,
-            name: None,
-            who: "test",
-            local,
-            peers,
-            redirect,
-            auto: false,
-            waiting: None,
-            harness: None,
-            caller: None,
-        }
-    }
-
-    #[test]
-    fn only_an_asking_agent_caller_on_a_lane_host_with_no_room_moves() {
-        let agent = ask(true, false, true, true);
-        assert_eq!(considered(&agent, true, true, false), Some(Reason::OverCap));
-        assert_eq!(considered(&agent, true, false, true), Some(Reason::Busy));
-        assert_eq!(considered(&agent, true, false, false), None, "room here: it stays");
-        assert_eq!(considered(&agent, false, true, true), None, "no lanes entry: not a lane host");
-        assert_eq!(
-            considered(&ask(false, false, true, true), true, true, false),
-            None,
-            "old client"
-        );
-        assert_eq!(considered(&ask(true, true, true, true), true, true, false), None, "a person");
-        assert_eq!(considered(&ask(true, false, false, true), true, true, false), None, "Web");
-        assert_eq!(considered(&ask(true, false, true, false), true, true, false), None, "a peer");
-    }
-
-    #[test]
-    fn a_create_tied_to_this_machine_never_moves() {
-        let plain = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {
-            "name": "r", "harness": "codex", "createKey": "k", "argv": ["acpmux"], FIELD: 1,
-        }}});
-        assert!(asked(&plain));
-        assert!(movable(&plain));
-        let without = json!({"cwd": "/w", "_meta": {"acpmux": {"name": "r"}}});
-        assert!(!asked(&without) && !movable(&without), "no opt-in: an old client");
-        for key in
-            ["worktree", "env", "ephemeral", "workspaceId", "adopt", "credentials", "reportTo"]
-        {
-            let mut p = plain.clone();
-            p["_meta"]["acpmux"][key] = json!(true);
-            assert!(!movable(&p), "{key} ties it here");
-        }
-        let mut servers = plain.clone();
-        servers["mcpServers"] = json!([{"name": "x"}]);
-        assert!(!movable(&servers), "an MCP server of this machine");
-    }
-
-    #[test]
-    fn the_pick_must_have_room_and_no_shadow_defer() {
-        let verdict = json!({"pick": "far", "why": "far: 4 cores free", "hosts": []});
-        let room = |v: &Value| pick(v, Reason::OverCap, 13, Some(12));
-        let p = room(&verdict).expect("a pick with room");
-        assert_eq!((p.host.as_str(), p.why.as_str()), ("far", "placed on far: 4 cores free"));
-        let full = json!({"pick": "far", "overloaded": true, "why": "every host is full"});
-        assert_eq!(room(&full), None);
-        let mut deferring = verdict.clone();
-        deferring["shadow"] = json!({"would_defer": true});
-        assert_eq!(room(&deferring), None);
-    }
-
-    #[test]
-    fn the_forward_names_the_peer_and_keeps_no_folder_or_opt_in() {
-        let placed = Placed {
-            host: "far".into(),
-            why: "placed on far".into(),
-            reason: Reason::OverCap,
-            live: 13,
-            max: Some(12),
-        };
-        let p =
-            json!({"cwd": "/here", "mcpServers": [], "_meta": {"acpmux": {"name": "r", FIELD: 1}}});
-        let f = forwarded(&p, &placed);
-        assert_eq!(f.get("cwd"), None);
-        assert_eq!(f.pointer("/_meta/acpmux/peer"), Some(&json!("far")));
-        assert_eq!(f.pointer(&format!("/_meta/acpmux/{FIELD}")), None);
-        assert_eq!(
-            f.pointer("/_meta/acpmux/ifNameTaken"),
-            Some(&json!(super::super::SUFFIX_TAKEN_NAME))
-        );
-        let a = answer(json!({"sessionId": "s1", "peer": "far"}), &placed);
-        assert_eq!(a.pointer("/_meta/acpmux/placedOn"), Some(&json!("far")));
-        assert_eq!(a.pointer("/_meta/acpmux/placement/version"), Some(&json!(VERSION)));
-        assert_eq!(a.pointer("/_meta/acpmux/placement/reason"), Some(&json!("over-cap")));
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "admission_redirect_tests.rs"]
+mod tests;

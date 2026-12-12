@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+import CmuxVisibleRows
 import QuartzCore
 
 /// One pinned region (top or bottom) of the sidebar: the item sections of
@@ -17,10 +18,12 @@ final class SidebarRegionView: NSView {
         /// Content height of each shown app section (none: draws nothing).
         var appHeights: [LayoutSectionID: CGFloat] = [:]
         /// The label font's size (`SidebarStyle.titleFont`): label widths are measured with it.
-        var fontSize: CGFloat = 0
+        var fontSize: CGFloat = 0; var busyUnreadMark: SidebarBusyUnreadMark = .blueDot
     }
 
     let region: SidebarRegion
+    /// The items this region configured, placed and read (the visible-rows contract, `SidebarRegionView+Items`).
+    let listWork = ListWorkMeter()
     var onActivate: ((LayoutItemID) -> Void)?
     /// An item's trailing control was pressed.
     var onActivateWithModifiers: ((LayoutItemID, NSEvent.ModifierFlags) -> Void)?
@@ -42,19 +45,17 @@ final class SidebarRegionView: NSView {
     /// The list this region draws one section in (the sidebar document's
     /// one renderer, `SidebarBlockRowView`): its item drags are the list's.
     weak var docList: SidebarListView?
-    /// The rect, in this region's coordinates, whose items get views (the list's realization rect, for a list block);
-    /// `.null` for none. Nil draws every item (a band, a region on its own).
+    /// The rect, in this region's coordinates, whose items get views (the list's realization rect for a list block, the band's
+    /// shown rect for a band, `realizesItems(in:)`); `.null` for none. Nil draws every item (the footer, a region on its own).
     var itemWindow: (() -> NSRect?)?
     /// The item whose press the list's drag holds (it stays in the window, hidden, until the release).
     var docPressedItem: LayoutItemID?
     /// A press the list's drag ended early (a cancel): it drags nothing more until its release.
     var docSpentPress: LayoutItemID?
     var contextMenuProvider: ((SidebarContextTarget) -> NSMenu?)?
-    /// The App's Pin/Unpin Workspace (`SidebarModel.workspacePin`) for a band region; a list block reads its list's.
-    var workspacePin: (() -> (isPinned: (WorkspaceID) -> Bool, toggle: (WorkspaceID) -> Void)?)?
-    private var pinHook: (isPinned: (WorkspaceID) -> Bool, toggle: (WorkspaceID) -> Void)? {
-        docList?.model.workspacePin ?? workspacePin?()
-    }
+    /// The App's Pin/Unpin Workspace (`SidebarModel.workspacePin`, `workspaceSetPinned`) for a band region; a list block reads its list's.
+    var workspacePin: (() -> (isPinned: (WorkspaceID) -> Bool?, toggle: (WorkspaceID) -> Void)?)?
+    var workspaceSetPinned: (() -> ((WorkspaceID, Bool) -> Void)?)?
     /// The App's Close Workspace for a band region's workspace rows (`SidebarIntent.close`); a list block sends its list's.
     var onCloseWorkspace: ((WorkspaceID) -> Void)?
     private func closeWorkspace(_ id: WorkspaceID) {
@@ -167,7 +168,7 @@ final class SidebarRegionView: NSView {
         }
         SidebarPerfCounters.add(.bandUpdates)
         let shown = displayed(content)
-        let result = Self.layout(shown, width: width)
+        let result = Self.layout(shown, width: width, meter: listWork)
         guard content != self.content || result != layoutResult else {
             self.width = width
             if appViewsReplaced(content) { apply(shown) }
@@ -207,14 +208,16 @@ final class SidebarRegionView: NSView {
         self.content = content
         self.width = width
         let shown = displayed(content)
-        layoutResult = Self.layout(shown, width: width)
+        layoutResult = Self.layout(shown, width: width, meter: listWork)
         springsFrames = true
         apply(shown)
         springsFrames = false
     }
 
     /// The layout of `content` at `width` (a list block's height and hit test).
-    static func layout(of content: Content, width: CGFloat) -> SidebarRegionLayout { layout(content, width: width) }
+    static func layout(of content: Content, width: CGFloat, meter: ListWorkMeter? = nil) -> SidebarRegionLayout {
+        layout(content, width: width, meter: meter)
+    }
 
     /// The lines `layout` draws, each keyed: its separators where `drawsLines` (`appearance.borders`), else, in a
     /// look that separates sections, a tonal step on every other section after Home's (no step under Home,
@@ -231,7 +234,7 @@ final class SidebarRegionView: NSView {
         guard let content else { return }
         let shown = displayed(content)
         let height = layoutResult.height
-        layoutResult = Self.layout(shown, width: width)
+        layoutResult = Self.layout(shown, width: width, meter: listWork)
         if layoutResult.height != height { onHeightChange?() }
         guard animated else { return apply(shown) }
         Motion.sidebar.animate(.move, in: self, {
@@ -254,21 +257,27 @@ final class SidebarRegionView: NSView {
         }
     }
 
-    private func displayed(_ content: Content) -> Content {
+    func displayed(_ content: Content) -> Content {
         var shown = content
         if let reorderSections { shown.sections = reorderSections }
         return shown
     }
 
-    private static func layout(_ content: Content, width: CGFloat) -> SidebarRegionLayout {
+    private static func layout(_ content: Content, width: CGFloat, meter: ListWorkMeter? = nil) -> SidebarRegionLayout {
         SidebarRegionLayout.make(sections: content.sections, width: width, look: content.look,
                                  collapsed: content.collapsed, metrics: content.metrics,
-                                 labelWidths: labelWidths(content, width: width), appHeights: content.appHeights)
+                                 labelWidths: labelWidths(content, width: width, meter: meter), appHeights: content.appHeights)
     }
 
-    private func place(_ view: NSView, _ frame: CGRect, new: Bool = false) {
+    /// `new`: the view enters the region in this change (`SidebarRegionEnterMotion`): at its slot at once, fading in
+    /// when the change animates; only views already shown move. `fades` false: an entering view shows at once (a drag's gap).
+    private func place(_ view: NSView, _ frame: CGRect, new: Bool = false, fades: Bool = true) {
         if springsFrames, !new { return SidebarDragSpring.move(view, to: frame) }
-        if animatesFrames, !new { view.animator().frame = frame } else if springsFrames { Motion.withoutAnimation { view.frame = frame } } else { view.frame = frame }
+        if new {
+            SidebarRegionEnterMotion.enter(view, at: frame, animated: animatesFrames && fades)
+            return
+        }
+        if animatesFrames { view.animator().frame = frame } else { view.frame = frame }
     }
 
     private func apply(_ content: Content) {
@@ -293,7 +302,10 @@ final class SidebarRegionView: NSView {
             case let .app(id):
                 // The provider's view now, not the first one drawn: a section mounted again gets a new
                 // view, and the old one is the dead mount's (its error, a "removed" app).
-                guard let section = sections[id], let view = appView?(section) ?? appViews[id] else { continue }
+                // A provider with no view now (its app was uninstalled or never existed here) draws nothing:
+                // never the dead mount's view kept from before, whose card says "no such app" (Leo 2026-12-07:
+                // "no such app ... what the hell!?"). Only a region with no provider keeps what it drew.
+                guard let section = sections[id], let view = appView.map({ $0(section) }) ?? appViews[id] else { continue }
                 if let drawn = appViews[id], drawn !== view { drawn.removeFromSuperview() }
                 liveApps.insert(id)
                 let new = view.superview !== self
@@ -388,6 +400,7 @@ final class SidebarRegionView: NSView {
             for item in section.items where itemIndex[item.id] == nil { itemIndex[item.id] = (item, section.id) }
         }
         itemRowIndex.removeAll(keepingCapacity: true)
+        listWork.walked(itemIndex.count + layoutResult.rows.count) // the layout and this index read every item
         tallestRow = 0
         for (index, row) in layoutResult.rows.enumerated() {
             tallestRow = max(tallestRow, row.frame.height)
@@ -398,16 +411,17 @@ final class SidebarRegionView: NSView {
         }
     }
 
-    /// An item that keeps its view wherever it is: a drag's gap, the item a press or a drag holds, and the pinned row
+    /// An item that keeps its view wherever it is: a drag's gap, the item a press or a drag holds, the focused item, and the pinned row
     /// a rename is editing (as the list keeps a renamed row's view, `pruneOffscreen`).
     private func mustRealize(_ id: LayoutItemID) -> Bool {
         if id == SidebarListBlocks.gapID || id == docPressedItem { return true }
         guard let view = itemViews[id] else { return false }
+        if window?.firstResponder === view { return true }
         return reorder?.hidden.contains(where: { $0 === view }) == true || docList?.inlineRename.session?.pinnedRow === view
     }
 
     /// Makes or updates item `id`'s view at `row`; false when its section no longer holds it.
-    private func showItem(_ row: SidebarRegionRow, _ id: LayoutItemID, _ section: LayoutSection, _ content: Content) -> Bool {
+    func showItem(_ row: SidebarRegionRow, _ id: LayoutItemID, _ section: LayoutSection, _ content: Content) -> Bool {
         guard let item = itemIndex[id]?.item else { return false }
         let new = itemViews[id] == nil
         let view = itemViews[id] ?? makeItem(id)
@@ -424,15 +438,21 @@ final class SidebarRegionView: NSView {
         case .chip: .chip
         default: section.look == .builtIn ? .builtIn : .list
         }
-        // A pinned workspace's row leads as its list row does: its own icon (or its shown tab's), then its title, with
-        // no pin before them (Leo 2026-11-23, ask c-b5d3e0efb6: "it puts a symbol at the left. immediately
-        // questionable"). Being in Pinned at the top says it is pinned; its hover Unpin undoes it.
-        let info = activeInfo(content.infos[id] ?? .fallback(for: item), id)
+        // Every pinned workspace row leads with its pin (#63247, #64286; earlier #42431, #49583, #56146): pinning showed
+        // no mark once #52050 turned this off, so a pinned row read as any other (Lawrence 2026-11-28: "i dont see pinned
+        // icon for pinned workspaces anymore"). Its close x and regular menu stay (#52050).
+        var info = activeInfo(content.infos[id] ?? .fallback(for: item), id)
+        info.leadingPin = !style.isIconOnly && style != .chip && section.id == SidebarLayoutDocument.pinnedSectionID
+            && item.ref.kind == LayoutItemRef.workspaceKind
+        // A pinned row leads with its pin whatever its shown tab is (msg 40501): a tab's favicon is not the workspace's icon.
+        if info.leadingPin { info = info.droppingShownTabIcon() }
+        if new || info != view.info || style != view.style { listWork.configured() }
         view.configure(info, style: style)
+        listWork.laidOut()
         view.setAccessibilityIdentifier("cmux.sidebar.item.\(id.rawValue)")
         view.activatesOnPress = item.ref.activatesOnPress
         view.isMovable = item.isMovable // Home's press never drags (`LayoutItem.isMovable`)
-        place(view, row.frame, new: new)
+        place(view, row.frame, new: new, fades: id != SidebarListBlocks.gapID)
         if id == SidebarListBlocks.gapID { view.alphaValue = 0 } // a drag's gap: the slot the others make way for
         edit(view, id)
         return true
@@ -440,7 +460,7 @@ final class SidebarRegionView: NSView {
 
     /// After a scroll: views for the items that came near the shown rect, and none for the ones far past it. Visits only
     /// the rows the rect reaches (binary search by y) and the views made, so a scroll costs the same over 50 items as
-    /// over 2,000. A region that draws every item (`itemWindow` nil: a band, a region on its own) does nothing.
+    /// over 2,000. A region that draws every item (`itemWindow` nil: the footer, a region on its own) does nothing.
     func realizeItems() {
         guard let realize = itemWindow?(), let content else { return }
         let shown = displayed(content)
@@ -454,18 +474,13 @@ final class SidebarRegionView: NSView {
         }
         guard !realize.isNull else { return }
         let rows = layoutResult.rows
-        var low = 0, high = rows.count
-        // Rows go down the region (each row's minY at or below the one before it): the first that can reach the rect.
-        let from = realize.minY - tallestRow
-        while low < high {
-            let mid = (low + high) / 2
-            if rows[mid].frame.minY < from { low = mid + 1 } else { high = mid }
-        }
+        // Rows go down the region (each row's minY at or below the one before it): the ones that can reach the rect, by
+        // the pure span search (`RowSpans.reaching`, tested on any platform), O(log n) rows read.
+        var reads = 0
+        let reach = RowSpans.reaching(minY: Double(realize.minY), maxY: Double(realize.maxY), tallest: Double(tallestRow),
+                                      count: rows.count, reads: &reads) { Double(rows[$0].frame.minY) }
         let sections = Dictionary(shown.sections.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        var index = low
-        while index < rows.count, rows[index].frame.minY <= realize.maxY {
-            defer { index += 1 }
-            let row = rows[index]
+        for row in rows[reach] {
             switch row.kind {
             case let .item(id, sectionID), let .tile(id, sectionID), let .chip(id, sectionID):
                 guard itemViews[id] == nil, row.frame.intersects(realize), let section = sections[sectionID] else { continue }
@@ -521,9 +536,10 @@ final class SidebarRegionView: NSView {
             guard let workspace = view?.info.workspace, let pin = self?.pinHook else { return nil }
             return pin.isPinned(workspace)
         }
+        // Its pin (`SidebarPinToggle`) and hover Unpin only unpin (Leo 2026-11-29: "you cant unpin right now").
         view.onUnpin = { [weak self, weak view] in
             guard let workspace = view?.info.workspace else { return }
-            self?.pinHook?.toggle(workspace)
+            self?.unpin(workspace)
         }
         return view
     }
@@ -577,10 +593,4 @@ final class SidebarRegionView: NSView {
 
     /// The item view for `id` (tests, hover cards).
     func itemView(_ id: LayoutItemID) -> SidebarItemRowView? { itemViews[id] }
-
-    /// Up and Down from a focused item walk the whole sidebar (`SidebarArrowWalk`).
-    override func keyDown(with event: NSEvent) {
-        if let item = window?.firstResponder as? SidebarItemRowView, SidebarArrowWalk.step(from: item, event) { return }
-        super.keyDown(with: event)
-    }
 }

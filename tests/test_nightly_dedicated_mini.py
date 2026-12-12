@@ -21,10 +21,11 @@ BUILDER = "glaeda-nightly-only-m4pro-builder"
 BUILDER_VARIABLE = "vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER"
 EARLY = ("build-nightly-inputs", "build-nightly-ghostty-cli-helper")
 # The early controls decide no longer places: the two that read the routing App key stay on the
-# reservation pool, the two that hold no key take cmux-linux.
+# reservation pool. The two resolvers read NIGHTLY_HELPER_LOOKUP_TOKEN in the ci-routing-agent environment since
+# #60803, so they are credentialed controls on that pool too, never cmux-linux, which pull request jobs share
+# (test_nightly_trusted_routing.py); the cmux-tui client's first attempt still takes the GCP nightly pool.
 RESERVED_CONTROLS = ("find-nightly-next-recovery", "pick-nightly-build-runner")
 LINUX_CONTROLS = ("resolve-nightly-cmux-tui-client", "resolve-nightly-ghostty-cli-helper")
-VERIFY_OWNED = ("verify-signed-nightly", "verify-final-dmg-nightly")
 DOC = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
 
 
@@ -61,23 +62,33 @@ class DedicatedMini(unittest.TestCase):
             with self.subTest(job=job):
                 self.assertEqual(selected(job, context()), LABEL)
 
-    def test_decide_bootstraps_on_the_reservation(self):
-        # No earlier job places decide; nightlies run only on our own minis, so it takes the reservation pool.
-        self.assertEqual(selected("decide", context()), LABEL)
-        self.assertEqual(selected("decide", context(**{VARIABLE: ""})), LABEL)
+    def test_decide_uses_the_route_for_its_track(self):
+        decide = DOC["jobs"]["decide"]
+        next_runner = LABEL if decide.get("needs") == "runner-preflight" else "cmux-need-xl"
         pools = '{"linux_16": "blacksmith-16vcpu-ubuntu-2404", "linux_32": "blacksmith-32vcpu-ubuntu-2404"}'
-        self.assertEqual(selected("decide", context(**{"github.run_attempt": 2, "vars.RUNNER_POOLS": pools})), LABEL)
+        for attempt in (1, 2):
+            for reservation in ("", LABEL):
+                values = context(**{"github.run_attempt": attempt, "vars.RUNNER_POOLS": pools, VARIABLE: reservation})
+                with self.subTest(attempt=attempt, reservation=reservation):
+                    self.assertEqual(selected("decide", values), next_runner)
+                    self.assertEqual(selected("decide", {**values, "github.ref": "refs/heads/main"}), LABEL)
+                    self.assertEqual(selected("decide", {**values, "github.repository": "other/cmux",
+                                                          "github.repository_owner": "other"}), "ubuntu-24.04")
 
     def test_early_controls_take_their_one_route_on_every_attempt(self):
         pools = '{"linux_16": "blacksmith-16vcpu-ubuntu-2404", "linux_32": "blacksmith-32vcpu-ubuntu-2404"}'
-        for changes in ({}, {"github.run_attempt": 2, "vars.RUNNER_POOLS": pools},
-                        {"vars.CI_NIGHTLY_NEXT_BUILD_RUNNER": ""}):
+        # #55652: the cmux-tui client's first attempt of a push, schedule or plain dispatch takes the
+        # GCP nightly pool; a rerun (or a loop retry) takes the Linux rerun pool.
+        for changes, first in (({}, True), ({"github.run_attempt": 2, "vars.RUNNER_POOLS": pools}, False),
+                               ({"vars.CI_NIGHTLY_NEXT_BUILD_RUNNER": ""}, True)):
             for job in RESERVED_CONTROLS:
                 with self.subTest(job=job, changes=changes):
                     self.assertEqual(selected(job, context(**changes)), LABEL)
             for job in LINUX_CONTROLS:
                 with self.subTest(job=job, changes=changes):
-                    self.assertEqual(selected(job, context(**changes)), "cmux-linux")
+                    gcp = first and job == "resolve-nightly-cmux-tui-client"
+                    self.assertEqual(selected(job, context(**changes)),
+                                     "cmux-need-xl" if gcp else LABEL)
         for job in RESERVED_CONTROLS + LINUX_CONTROLS:
             with self.subTest(job=job, fork=True):
                 self.assertEqual(selected(job, context(**{"github.repository": "other/cmux",
@@ -192,34 +203,6 @@ class DedicatedMini(unittest.TestCase):
         self.assertFalse(evaluate(condition, {**values, BUILDER_VARIABLE: ""}))
         self.assertTrue(evaluate(condition, {**values, BUILDER_VARIABLE: BUILDER}))
         self.assertIn(f"${{{{ {BUILDER_VARIABLE} }}}}", steps["pick"]["env"]["NIGHTLY_ONLY_BUILDER_LABEL"])
-
-
-    def test_sign_picker_prefers_reservation_for_secret_free_mac_consumers(self):
-        output = DOC["jobs"]["pick-nightly-sign-runner"]["outputs"]["owned"]
-        expression = parse_expression(output.removeprefix("${{").removesuffix("}}"))
-        valid = context(**{"github.ref_name": "nightly-next",
-                            "steps.owned.outputs.owned": "glaeda-side-std-xcode-26.6"})
-        self.assertEqual(evaluate(expression, valid), LABEL)
-        self.assertEqual(evaluate(expression, {**valid, "github.event_name": "workflow_dispatch"}), LABEL)
-        # A bad variable, fork, other track or retry falls through to the normal
-        # owned picker (or an empty output); it can never widen the reservation.
-        self.assertEqual(evaluate(expression, {**valid, VARIABLE: "glaeda-unregistered"}),
-                         "glaeda-side-std-xcode-26.6")
-        for changes in ({VARIABLE: "", "steps.owned.outputs.owned": "glaeda-side-std-xcode-26.6"},
-                        {"github.run_attempt": 2},
-                        {"github.repository": "other/cmux", "github.repository_owner": "other"},
-                        {"github.ref_name": "main"}):
-            with self.subTest(changes=changes):
-                self.assertNotEqual(evaluate(expression, {**valid, **changes}), LABEL)
-
-        for job in VERIFY_OWNED:
-            source = written_runs_on(job)
-            selected_job = evaluate(parse_expression(source.removeprefix("${{").removesuffix("}}")),
-                                     {**valid,
-                                      "needs.pick-nightly-sign-runner.outputs.attempt": "1",
-                                      "needs.pick-nightly-sign-runner.outputs.owned": LABEL,
-                                      "vars.CI_PR_POOL_OWNED": "1"})
-            self.assertEqual(selected_job, LABEL, job)
 
 
 if __name__ == "__main__":

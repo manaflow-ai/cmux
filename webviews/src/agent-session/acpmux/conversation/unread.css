@@ -8,7 +8,7 @@
 .cv-since,
 .acpmux-since-jump {
   --unread-accent: var(--cmux-app-accent, var(--agent-text));
-  --unread-on-accent: var(--cmux-app-on-accent, var(--agent-page-bg));
+  --unread-on-accent: var(--cmux-app-on-accent, var(--agent-on-accent, Canvas));
   --unread-accent-text: var(--cmux-app-accent-text, var(--unread-accent));
   --unread-wash: color-mix(in srgb, var(--agent-text) 6%, transparent);
   --unread-separator: color-mix(in srgb, var(--agent-text) 14%, transparent);
@@ -30,6 +30,10 @@
    next row's) showed. A tool card's row does the same for its card (conversation.css). */
 .acpmux-row.acpmux-sinceDivider {
   contain: layout;
+  /* Raised over the rows after it: every row is its own stacking context, painted in transcript
+     order, so the next row's Worked for line (a later sibling) took the mark's clicks and "N new
+     messages" opened or shut the Worked group under it. Only the shown mark takes pointer events. */
+  z-index: var(--layer-raised);
 }
 .cv-since__menu {
   position: absolute;
@@ -54,9 +58,10 @@
   /* The transcript's own metadata type, as the Worked for line beside it draws it (conversation.css
      .cv-worked): its family, size, tracking and regular weight. Leo, 2026-11-25, of a bold caption
      "2 new messages": "honestly the font is wack it's different from the rest of the app", "size
-     and bolding". */
+     and bolding". The size is --cv-worked-font-size, the one .cv-worked reads, so the two never differ
+     (Leo, 2026-11-27: "the font size on working for and new messages is different"). */
   font-family: var(--cv-font);
-  font-size: var(--cv-font-size);
+  font-size: var(--cv-worked-font-size);
   font-weight: var(--weight-regular);
   letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, normal));
   white-space: nowrap;
@@ -153,19 +158,34 @@
    space above the rule (to the row above, its actions) equals the space under it (to the next row).
    It once hung from the gap's top edge with "New" under it, which read as a line of its own with
    its label below it (manaflow-ai/cmux#51747; user, 2026-11-22: "we need to make sure space top
-   and space down is the same"). With a recap the row starts at the recap: the mark lies on the
-   recap's top edge, "New" in the gap under it. */
+   and space down is the same"). */
+/* B over a recap (the row starts at the recap card, RecapNote.tsx). Leo, 2026-12-03: "the recap thing
+   and what's new line conflict": the mark lay on the card's top edge with "New" hung inside the
+   card's top end, printed over its × and its first point, and its straight rule ran past the card's
+   rounded corners. The card is the news the line marks, so the two read as one: the card's own
+   ring is lit in the accent while the line shows (the rule draws nothing over it), and "New" sits
+   just above the card's top end, in the gap over it, clear of the × and the text. It dissipates as
+   the line does: the ring fades back to the card's hairline, "New" fades out, nothing moves.
+   Compared in agent-pane.unread-marker recap-at-end and agent-pane.since-divider line-recap. */
 .cv-since[data-look="worked"][data-recap] .cv-since__menu {
   top: 0;
-  translate: 0 -1px;
+  translate: none;
   height: auto;
 }
 .cv-since[data-look="worked"][data-recap] .cv-since__line {
-  align-items: flex-start;
+  position: relative;
   height: auto;
 }
+.cv-since[data-look="worked"][data-recap] .cv-since__rule {
+  visibility: hidden;
+}
 .cv-since[data-look="worked"][data-recap] .cv-since__tag {
-  margin-top: var(--ds-space-1);
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: var(--ds-space-1);
+}
+.cv-since[data-look="worked"][data-recap][data-shown] .cv-recap[data-look="card"] {
+  box-shadow: inset 0 0 0 var(--cmux-hairline-ring) var(--unread-accent);
 }
 /* B over the next turn's "Worked for" line (turnFoldStyle puts the line right above it, Leo
    2026-11-10): the mark draws no rule of its own. The Worked for line's own divider
@@ -218,12 +238,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The count gives way whole before the label starts to: the label barely shrinks (its weight is
-   tiny) until the count is down to nothing. The count is a flex row ("·" and the tokens), so its
-   ellipsis is the tokens' own. The doubled class outranks the shared rule above, whose :is()
-   takes its :has() argument's weight. */
+/* The count gives way whole before the label starts to: the label does not shrink, it is only
+   capped at the line's width, so the count is down to nothing before the label's ellipsis shows.
+   A tiny shrink weight (0.001) still took a fraction of a pixel off the label as soon as the count
+   gave way, and that fraction drew its ellipsis: "Worked for 4m 1… · 679.9…" at a 240 px pane (Leo,
+   2026-11-22: "the shifts and animations need to be accounted for/added adn refined"). The count is
+   a flex row ("·" and the tokens), so its ellipsis is the tokens' own. The doubled class outranks
+   the shared rule above, whose :is() takes its :has() argument's weight. */
 .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider .cv-worked__label.cv-worked__label {
-  flex-shrink: 0.001;
+  flex-shrink: 0;
+  max-width: 100%;
 }
 .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider .cv-worked__tokens {
   min-width: 0;
@@ -231,8 +255,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Ultra tight, where "New" fades out, its room goes with it. The selector repeats the room's own
+   (above): a bare `.cv-worked.has-divider` lost to it on specificity, so the room was never given
+   back and the label cut to "Worked fo…" beside an empty end. */
 @container cv-since-line (max-width: 150px) {
-  .cv-worked.has-divider {
+  .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider {
     padding-inline-end: 0;
   }
 }
@@ -257,16 +284,29 @@
       opacity var(--agent-motion-calm) var(--agent-ease-out),
       scale var(--agent-motion-calm) var(--agent-ease-out);
   }
+  /* B's lit recap ring fades to the accent and back to the card's hairline on the same step. */
+  .cv-since[data-look="worked"][data-recap] .cv-recap[data-look="card"] {
+    transition: box-shadow var(--agent-motion-calm) var(--agent-ease-out);
+  }
   /* B's lit Worked for divider fades to the accent and back to the plain rule on the same step. */
   .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider::after {
     transition: background-color var(--agent-motion-calm) var(--agent-ease-out);
   }
+  /* "New"'s room at the line's end opens and closes on the same step as "New" fades, so at the
+     ultra tight step the line's words ease into the room instead of jumping a few characters. */
+  .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider {
+    transition: padding-inline-end var(--agent-motion-calm) var(--agent-ease-out);
+  }
 }
 /* The app's motion gate: with motion off or reduced the line comes and goes in one step. */
 :root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"])
-  :is(.cv-since__line, .cv-since__rule, .cv-since__tag, .cv-since__tag-words, .cv-since__tag-new) {
+  :is(.cv-since__line, .cv-since__rule, .cv-since__tag, .cv-since__tag-words, .cv-since__tag-new, .cv-recap) {
   transition: none;
 }
+:root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"])
+  .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap]))
+  + :is(.acpmux-worked, .acpmux-working)
+  .cv-worked.has-divider,
 :root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"])
   .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap]))
   + :is(.acpmux-worked, .acpmux-working)

@@ -19,24 +19,22 @@
 //   the chain as one. "You stopped after" neither flashes between the cancel and the steer's
 //   record nor comes back when an older history page ends at the steer.
 import { afterEach, expect, test } from "bun:test";
-import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { translate } from "../src/agent-session/acpmux/i18n";
-import {
-  turnFoldFor,
-  turnFooterFrom,
-  turnView,
-  SUPERSEDED,
-  WORKED,
-  THINKING,
-  workedLabel,
-} from "../src/agent-session/acpmux/conversation/turns";
-import { endsTurn, turnRows } from "../src/agent-session/acpmux/diff";
-import { readTurnFromRows } from "../src/agent-session/acpmux/changes/turnCheckpointSource";
-import { runningGroups } from "../src/agent-session/acpmux/subagents/subagentRows";
-import { SUBAGENTS } from "../src/agent-session/acpmux/subagents/subagentFold";
-import { minimapTurns } from "../src/agent-session/acpmux/threadMinimap/model";
-import { endedEditRow, markRows } from "../src/agent-session/acpmux/rowMarks";
+import { importWithDom } from "./support/importWithDom";
+
+const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
+const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { turnFoldFor, turnFooterFrom, turnView, SUPERSEDED, WORKED, THINKING, workedLabel } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/turns"),
+);
+const { endsTurn, turnRows } = await importWithDom(() => import("../src/agent-session/acpmux/diff"));
+const { readTurnFromRows } = await importWithDom(
+  () => import("../src/agent-session/acpmux/changes/turnCheckpointSource"),
+);
+const { runningGroups } = await importWithDom(() => import("../src/agent-session/acpmux/subagents/subagentRows"));
+const { SUBAGENTS } = await importWithDom(() => import("../src/agent-session/acpmux/subagents/subagentFold"));
+const { minimapTurns } = await importWithDom(() => import("../src/agent-session/acpmux/threadMinimap/model"));
+const { endedEditRow, markRows } = await importWithDom(() => import("../src/agent-session/acpmux/rowMarks"));
 
 /// These cases read a steered turn as one fold (turnFoldSteered `nested-open`); its in-order default,
 /// each message that came in mid-turn ending a fold, is turn-fold-in-order.test.ts's.
@@ -78,6 +76,10 @@ async function clientOf(
 ) {
   let socket: any;
   const promptRequests: string[] = [];
+  // The newest record streamed live (`push`): acpmux's log holds it, so its attach and reads end
+  // there, or a reconnect reads as a journal that went back (direct.ts `rewoundTo`).
+  let streamedThrough = 0;
+  const logEnd = () => Math.max(history.at(-1)?.seq ?? 0, streamedThrough);
   let promptSent!: () => void;
   const firstPrompt = new Promise<void>((resolve) => (promptSent = resolve));
   const session = {
@@ -100,14 +102,14 @@ async function clientOf(
       case "_acpmux/attach":
         return {
           session,
-          lastSeq: history.at(-1)?.seq ?? 0,
+          lastSeq: logEnd(),
           events: history.slice(-page),
           hasMore: page < history.length,
         };
       case "_acpmux/events": {
         const before = params?.beforeSeq ?? Infinity;
         const events = params?.kinds?.includes("transcript") ? history.filter((event) => event.seq < before) : [];
-        return { events, hasMore: false, more: false, lastSeq: history.at(-1)?.seq ?? 0 };
+        return { events, hasMore: false, more: false, lastSeq: logEnd() };
       }
       default:
         return null;
@@ -144,8 +146,10 @@ async function clientOf(
   await new Promise((resolve) => setTimeout(resolve, 0));
   /// Live records after the attach, as acpmux streams them.
   const push = (events: ReturnType<typeof record>) => {
-    for (const event of events)
+    for (const event of events) {
+      streamedThrough = Math.max(streamedThrough, event.seq);
       socket.onmessage?.({ data: JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/event", params: event }) });
+    }
   };
   /// The socket closes, as when acpmux restarts or the network drops.
   const drop = () => {
@@ -321,10 +325,10 @@ test("a native steer's turn has ended once its one summary comes, and its edits 
   expect(turnRows(rows, "a1").map((each) => each.id)).toEqual(["u", "a1", "s", "a2", "sum"]);
   const read = await readTurnFromRows(rows, "a1", async () => ({ complete: true }));
   expect(read && "checkpoint_id" in read ? read.checkpoint_id : undefined).toBe("cp-1..cp-2");
-  // Running groups of the turn, and the minimap's one turn.
+  // Running groups still span the steered turn, while the prompt rail ticks every prompt the person typed.
   const group = row("g", SUBAGENTS, { subagents: [{ id: "x", name: "x", state: "running" } as any] });
   expect(runningGroups([rows[0]!, group, rows[2]!, rows[3]!])).toEqual(["g"]);
-  expect(minimapTurns(rows).turns).toHaveLength(1);
+  expect(minimapTurns(rows).turns.map((turn) => turn.id)).toEqual(["u", "s"]);
 });
 
 test("Find and a shell's row open the fold the turn draws, and the hover footer is the chain's", async () => {
@@ -487,7 +491,7 @@ test("a Send now that ends the turn with end_turn goes on as the same turn", asy
   const first = view.find((row) => row.kind === "user" && row.text === "Fix the flaky login test")!;
   const steer = view.find((row) => row.kind === "user" && row.text === "also check the logout path")!;
   expect(steer.continues).toBe(true);
-  expect(view.filter((row) => row.kind === WORKED)).toHaveLength(0);
+  expect(view.filter((row) => row.kind === WORKED).map((row) => row.id)).toEqual([`${WORKED}-${first.id}`]);
   // The stretch before the steer ends on its own footer (turns.ts supersededFooters); the turn's
   // own footer stays one, at its end.
   expect(view.filter((row) => row.kind === "turnSummary" && !row.superseded)).toHaveLength(0);

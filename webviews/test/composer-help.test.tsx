@@ -97,6 +97,7 @@ test("the sheet lists the / list's commands, then skills, then keys, without /he
       .sort((a, b) => ["commands", "skills", "keys"].indexOf(a) - ["commands", "skills", "keys"].indexOf(b)),
   );
   expect(rows.some((row) => row.kind === "key" && row.keys === "⌘↩")).toBe(true);
+  expect(rows.find((row) => row.kind === "key" && row.keys === "⌥↩")?.title).toBe("help.key.newline");
 });
 
 test("a host shortcut shows only with its keycap", () => {
@@ -191,5 +192,29 @@ test("Escape closes the sheet and sends nothing", async () => {
   const search = host.querySelector<HTMLElement>(".acpmux-help-search")!;
   await key(search, "Escape");
   expect(host.querySelector(".acpmux-help-sheet")).toBeNull();
+  expect(sent).toEqual([]);
+});
+
+test("section labels sit outside highlighted option rows and clicking one neither closes nor inserts", async () => {
+  const { field, sent } = await composer("/help");
+  await key(field, "Enter");
+  const sheet = host.querySelector<HTMLElement>(".acpmux-help-sheet")!;
+  const labels = [...sheet.querySelectorAll<HTMLElement>(".acpmux-help-label")];
+  expect(labels.length).toBeGreaterThanOrEqual(3);
+  for (const label of labels) {
+    expect(label.closest('[role="option"]')).toBeNull();
+    const header = label.closest("[data-listbox-header]");
+    expect(header).not.toBeNull();
+    expect(header!.nextElementSibling?.getAttribute("role")).toBe("option");
+  }
+  const active = sheet.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')!;
+  expect(active.querySelector(".acpmux-help-label")).toBeNull();
+  const press = new window.MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
+  await act(async () => {
+    labels[0]!.dispatchEvent(press);
+  });
+  expect(press.defaultPrevented).toBe(true);
+  expect(host.querySelector(".acpmux-help-sheet")).not.toBeNull();
+  expect(field.textContent?.trim()).toBe("");
   expect(sent).toEqual([]);
 });

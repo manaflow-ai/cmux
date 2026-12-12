@@ -16,6 +16,36 @@ extension UpdaterService {
         return UpdateChangelog(version: item.displayVersion, date: item.date, description: item.itemDescription)
     }
 
+    /// Read the item behind the visible offer. A probe can outlive the card that first showed it.
+    func releaseNotesLink(forOfferedVersion version: String?) -> URL? {
+        if let controller, case .updateAvailable(let available) = controller.model.effectiveState {
+            let item = available.appcastItem
+            return item.displayVersionString == version ? Self.publishedReleaseNotesURL(item) : nil
+        }
+        guard case .updateAvailable(let item)? = lastProbe?.outcome, item.displayVersion == version else { return nil }
+        return Self.httpsReleaseNotesURL(item.releaseNotesURL)
+    }
+
+    static func publishedReleaseNotesURL(_ item: SUAppcastItem) -> URL? {
+        httpsReleaseNotesURL(item.fullReleaseNotesURL) ?? httpsReleaseNotesURL(item.releaseNotesURL)
+    }
+
+    private static func httpsReleaseNotesURL(_ url: URL?) -> URL? {
+        guard let url, url.scheme == "https", url.host != nil else { return nil }
+        return url
+    }
+
+    /// Display versions describe builds. The appcast publisher owns their release-page URLs.
+    var channelReleaseNotesURL: URL? {
+        let releases = "\(ChannelBuild.repository)/releases"
+        switch identity.feed().channel {
+        case .nightlyNext: return URL(string: "\(releases)/tag/nightly-next")
+        case .nightly: return URL(string: "\(releases)/tag/nightly")
+        case .rc: return URL(string: "\(releases)/tag/rc")
+        case .stable: return URL(string: releases)
+        }
+    }
+
     /// The staged update's changelog: the staged appcast item, its lines
     /// filled from the signed notes when the item has none.
     public var stagedChangelog: UpdateChangelog? {

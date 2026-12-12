@@ -47,7 +47,7 @@ fn a_plan_over_the_control_limit_still_answers_in_one_reply() {
 
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     set_role_for_test(&mux, client, "main");
     set_verified_app_for_test(&mux, client, true);
     let scheduler =

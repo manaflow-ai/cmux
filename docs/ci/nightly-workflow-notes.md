@@ -63,12 +63,6 @@ build-nightly-app, Mark the kept Release DerivedData built (dedicated nightly-ne
 
 cmux-next ships THIRD_PARTY_LICENSES.md for exactly what this nightly bundles: the daemon, app host and Cloud server come from this tree (pin-cmux-tui.sh tree mode), so the notices do too, with exact closures from `cargo tree`. build-nightly-inputs generates them on Linux beside this job; they are taken when generated at this commit, else generated here as before. The Release build copied the committed file; bundle-notices replaces that copy with this tree's. The sign job verifies the bundle against scripts/cmux-next/notices/bundle-map.json. The dedicated builder's next build may build on this DerivedData only after this one finished (nightly_build_state.py); a build that failed or was cancelled leaves it unmarked, so the next one starts clean.
 
-## note-11
-
-pick-nightly-sign-runner, owned:
-
-An owned label (glaeda-...) or empty: the verify jobs then take the nightly build runner. They read it only while `attempt` is the run's own attempt (a re-run of failed jobs that keeps this job takes `alternate`). Outside attempt 1 of a push (the rescue's workflow_run watch) it stands only once the owned-pool-watch marker is uploaded, as pick-nightly-build-runner's does. The all-nightly reservation is the first owned choice for the secret-free verify and DMG-image jobs. It is deliberately an exact capability check: an unset, stale or foreign value falls through to the normal owned picker. Release-pool signing jobs consume sign_owned instead and keep their existing keychain and claim contract.
-
 ## note-12
 
 sign-release-notes (the job):
@@ -93,6 +87,8 @@ nightly-next-one, Read whether the kept Zig package cache is complete / Install 
 
 The Mac keeps ~/.cache/zig between jobs. "Cache Zig packages" restored 647 MB over it in 69-81 s on every run (runs 43390156751, 43395323737), so the one job skips the restore once a source archive of the same key completed with that cache: "Build the cmux-next source archive" runs `zig build --fetch=all` for Ghostty and ghostty-next into it, and "Mark the kept Zig package cache complete" then writes the key (scripts/ci/nightly-steps/zig-cache-kept.sh). Skipping a restore removes no package; a package missing since then is seeded from our mirror by zig-fetch-all.sh, as on any cache miss. The one job's "Install compilation dependencies" (scripts/ci/nightly-steps/one-job-compile-deps.sh) installs ghostty-next's Zig only when "Install Zig" has not already published CMUX_VT_ZIG (20 s per run).
 
+The restore is restore-only (actions/cache/restore). Its post-job save ran on every run whose Mac had no marker for the key: 169 MB at about 2 MB/s, 15-74 s after publication on the signer Mac (runs 47521795528, 47542281950, 47549413613), into the repository's 10 GB Actions cache (9.3 GB in use on 2026-12-05). The entry saved at 18:07Z was gone two hours later, and every restore in those runs missed both the key and the `zig-packages-` prefix, so no run read what the save wrote. A miss costs nothing: the source archive's zig-fetch-all.sh seeds the packages from our mirror (it seeded 0 of 0 there, all 82 already on the Mac).
+
 ## note-16
 
 resolve-nightly-cmux-tui-client, Leave the build slot to a newer nightly-next push:
@@ -115,13 +111,13 @@ The notices read no build output (git fetches of the pinned crates' sources, car
 
 nightly-next-one (the job):
 
-nightly-next on one Mac, end to end (Leo, 2026-11-12: "Why isn't it just like the single machine does the thing end to end?"). With vars.NIGHTLY_NEXT_ONE_JOB=on, decide sets one_job and the split jobs skip: this one job compiles warm, prepares, signs, notarizes, verifies and writes the feed in one workspace, with the split jobs' own steps (YAML aliases, or a copy where the one job differs: note-15) and no artifact between them. tests/test_nightly_next_one_job.py.
+nightly-next on one Mac, end to end (Leo, 2026-11-12: "Why isn't it just like the single machine does the thing end to end?"). With vars.NIGHTLY_NEXT_ONE_JOB unset or set to on, decide sets one_job and the split jobs skip. Setting it to off selects the split path. The one job compiles warm, prepares, signs, notarizes, verifies and writes the feed in one workspace, with the split jobs' own steps (YAML aliases, or a copy where the one job differs: note-15) and no artifact between them. tests/test_nightly_next_one_job.py.
 
 ## note-19
 
 The workflow-level concurrency group and nightly-next's push slot:
 
-Each lane has its own group and a newer run replaces only a pending one; an in-flight nightly always finishes. nightly-next has its own group: sharing main's (#18150) let every main push replace the pending nightly-next run (run 37579667979), so it starved. Scheduled and manual cache seeds use different groups, so a tick never cancels a manual refresh. A nightly-next push shares one group (nightly-build-nightly-next-push): one run builds and the newest pushed head waits, and GitHub replaces a waiting run (never a started one) with a newer push, so only the newest head is built and signed. Leo, 2026-11-05, when 25 run-scoped nightlies queued behind the one signer: "why do multiple merges even build the f***ing nightlies anyway?". Other nightly-next runs (dispatches) stay run-scoped, except the loop's own retry of a failed run (nightly_next_loop_retry), which takes the push group's pending place like a push; the release/feed writers keep their own groups below. A loop run holds the group through publish and the GitHub release (the next run's decide reads its body and tag), then dispatch-published-in sends the deltas, notes, reel and PR comments to a run-scoped run (nightly_next_post_publish). Holding the group through that whole tail made the newest head wait about 79 min per cycle: 172 of 198 push runs were replaced while pending in 26 h (2026-11-07). With the one job on (vars.NIGHTLY_NEXT_ONE_JOB), the push slot is nightly-next-one's own group (nightly-next-one-push) and the run is run-scoped here: the GitHub release, dSYMs and the dispatch after the feed held this group 5-10 min more, and the next landing waited 22.1 and 23.9 min from landing to run created (holders 43581845419 and 43605506661). The next run's notes start from the live feed's published source, which nightly-next-one writes (publish-prepare-release-notes.sh), not from that tail's release body.
+Each lane has its own group and a newer run replaces only a pending one; an in-flight nightly always finishes. nightly-next has its own group: sharing main's (#18150) let every main push replace the pending nightly-next run (run 37579667979), so it starved. Scheduled and manual cache seeds use different groups, so a tick never cancels a manual refresh. A nightly-next push shares one group (nightly-build-nightly-next-push): one run builds and the newest pushed head waits, and GitHub replaces a waiting run (never a started one) with a newer push, so only the newest head is built and signed. Leo, 2026-11-05, when 25 run-scoped nightlies queued behind the one signer: "why do multiple merges even build the nightlies anyway?". Other nightly-next runs (dispatches) stay run-scoped, except the loop's own retry of a failed run (nightly_next_loop_retry), which takes the push group's pending place like a push; the release/feed writers keep their own groups below. A loop run holds the group through publish and the GitHub release (the next run's decide reads its body and tag), then dispatch-published-in sends the deltas, notes, reel and PR comments to a run-scoped run (nightly_next_post_publish). Holding the group through that whole tail made the newest head wait about 79 min per cycle: 172 of 198 push runs were replaced while pending in 26 h (2026-11-07). With the one job on (vars.NIGHTLY_NEXT_ONE_JOB), the push slot is nightly-next-one's own group (nightly-next-one-push) and the run is run-scoped here: the GitHub release, dSYMs and the dispatch after the feed held this group 5-10 min more, and the next landing waited 22.1 and 23.9 min from landing to run created (holders 43581845419 and 43605506661). The next run's notes start from the live feed's published source, which nightly-next-one writes (publish-prepare-release-notes.sh), not from that tail's release body.
 
 The push slot at nightly-next-one (2026-11-14). With the one job on (vars.NIGHTLY_NEXT_ONE_JOB), a push run and the loop's retry are run-scoped at the workflow level, and nightly-next-one takes its own group, nightly-next-one-push (cancel-in-progress false): one loop run builds and publishes at a time and the newest waits. The workflow-level push group held a loop run through its whole post-feed tail (published-build, keep-published-dsyms, publish-nightly-next-github, dispatch-published-in), 5-10 min after the feed write, and the next landing waited behind it: holder 43581845419 (feed 10:09:17Z, ended 10:19:08Z) delayed 43584856901, holder 43605506661 (feed 14:57:49Z, ended 15:02:43Z) delayed 43608103300, 22.1 and 23.9 min from landing to run created. With the one job off the split jobs keep the workflow-level push group, as before, and so do they with it on while vars.NIGHTLY_NEXT_SUBMISSIONS_PAUSED or vars.NIGHTLY_NEXT_NOTARY_PAUSED is 1: decide then leaves one_job false and builds the split jobs, which nightly-next-one-push does not serialize. The group reads exactly the variables decide's one_job reads (tests/test_nightly_next_push_slot_at_build.py reads oneJob from decide's script).
 
@@ -182,7 +178,7 @@ The nightly-next loop's retry (Leo, 2026-11-06: one nightly at a time, the newes
 
 keep-published-dsyms:
 
-A published nightly-next build's dSYMs, kept on R2. Nothing needs it and it continues on error, so it never delays a publication. The dSYMs come from the run that compiled the published binary (its build number is that run's id and attempt). A rerun repairs a missing object; an existing one (exit 75 from --write-once) counts as kept. A loop run keeps it in the run that published, as the GitHub release. It takes the trusted signing runner (the whole Mac, after the signing is done), never GitHub-hosted Ubuntu, whose queue (39 min for the oldest job on 2026-11-08) held the next push run for as long.
+A published nightly-next build's dSYMs, kept on R2. Nothing needs it and it continues on error, so it never delays a publication. The dSYMs come from the run that compiled the published binary (its build number is that run's id and attempt). A rerun repairs a missing object; an existing one (exit 75 from --write-once) counts as kept. A loop run keeps it in the run that published, as the GitHub release. It runs on the dedicated one-job nightly JIT VM, so artifact download and R2 upload do not claim or occupy the signing Mac.
 
 ## note-26
 
@@ -330,17 +326,6 @@ before transfer does not hide anything from it, and it covers what
 build-nightly-app adds after the compile (cmux-symbols.bin). The password-reader proof reads symbols with nm, which the
 strip removes, so it stays right after the compile in build-nightly-app.
 
-## note-41
-
-Above `- name: Pick a drained owned Mac for the signing jobs` in `.github/workflows/nightly.yml`.
-
-Leo, 2026-10-28: the release signing jobs may run on owned Macs ("we can just read the code"). A mini
-that runs no job now is offered, pinned by its runner label, else an idle nightly slot on the least busy
-mini, which glaeda drains for the job (no new job starts there while it waits, 3600 s at most, then the
-Blacksmith twin signs); glaeda gives a signing job the whole mini (the exclusive class) and the job's
-first step checks that claim (scripts/ci/signing-runner-claim.sh).
-Off unless vars.CI_SIGN_OWNED is 1; any failure leaves it empty and the signing jobs take Blacksmith.
-
 ## note-42
 
 Above `runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_N` in `.github/workflows/nightly.yml`.
@@ -452,8 +437,10 @@ on one commit). This job runs the same `fast_gate_webviews_checks.py` on decide'
 resolve (~4.5 min), so it adds no time to a green run. nightly-next-one skips only when resolve's
 build_sha equals the red sha; the Mac's own check stays the publish guard's input. retry-nightly-next
 skips a webview red (early on the built commit, or the Mac's `webview_red`), which is deterministic, and
-waits for a new commit instead. Route: check-nightly-webviews' owned nightly-only pool, not Linux, since
-test_nightly_owned_minis_only allows a JIT Linux label only for Leo's listed tail and loop jobs.
+waits for a new commit instead. Route: check-nightly-webviews' Linux pool, cmux-linux (a fork: ubuntu-24.04).
+Both jobs run Bun, Node and Python and hold no secret, so neither needs a Mac: ci-web.yml runs the same script on
+Linux for every webviews push. On the nightly-only Mac they held it 2-5 min per nightly run. Leo, 2026-11-26: "How
+about freeing up the Mac's from doing things that don't need Mac's asap?"
 
 ## note-53
 
@@ -465,7 +452,10 @@ Macs sign (cmux15, ultra1), so that tail spaces the train. When nightly-next has
 commit, a newer push is waiting and replaces this item within one build, so after the feed is written
 `newer-push-waiting.sh` sets NEWER_PUSH_WAITING and both skip: the live item stays full-only until the next one,
 and the Mac goes to the next build 6-7 min sooner. The dSYMs, variant artifacts and cleanup still run (later jobs
-and the next build's warm workspace need them). A ref read that fails keeps the tail.
+and the next build's warm workspace need them). The live ref check follows the required uploads so it sees a
+push that arrived while they were running. Git protocol v2 limits the advertisement to branches. A ref read that
+fails keeps the tail. The order and Git query are covered by
+`test_a_newer_push_takes_the_mac_after_the_feed` and `test_newer_push_waiting_reads_the_moved_ref`.
 
 ## note-52
 
@@ -480,4 +470,50 @@ paths, and nothing read it before a publish: a tree whose shelf was red could st
 A red shelf no longer holds a publish (Leo, 2026-11-25: "we need to make sure we can just have stuff be ok"): a
 NIGHTLY blocks on four things (compiles, signed and notarized, launch smoke, update from the previous NIGHTLY).
 `report-nightly-shelf-red` opens or updates "NIGHTLY App Store shelf is red". Webview checks: stale part unless
-`NIGHTLY_COMPONENT_GATES=block`. Route: resolve-nightly-cmux-tui-client's `cmux-linux` (no secret, no Mac).
+`NIGHTLY_COMPONENT_GATES=block`.
+
+Route: the nightly's reserved Linux label `cmux-need-xl` on every attempt (no secret, no Mac; a fork takes
+GitHub-hosted Ubuntu). It was `cmux-linux`, which the owned elastic hosts (ovh-N-el-wK, hetzner-N-el-wK) also serve,
+each slot under a cgroup `memory.max` of 8 GiB. The shelf's cold build has one rustc bigger than that: measured with
+a RUSTC_WRAPPER in cmux run 47004098296 (rustc 1.95, `CARGO_BUILD_JOBS=1`), the acpmux lib peaks at 12.9 GiB with
+debug 0 and 14.0 GiB with line tables, and the same rebuild under `MemoryMax=8G` was killed in acpmux. So no job
+count saves it there: the nightly-next shelf on ovh-2-el-w11 (job 143853692974, 2026-12-02) died with rustc
+"signal: 9, SIGKILL" in cmux-tui-core and acpmux, while every green nightly shelf that day ran on a 25 GiB pool slot.
+`cmux-need-xl` is served by the GCE pool (25 GiB slots), the one-job 16 vCPU `cmux-gha-runner-ng-` VMs,
+gcp-agent-lane-1 and the 24 GiB ovh-2-N/hetzner-2-N runners, never an elastic slot. This departs from RFD 0021,
+which keeps that label for the essential jobs' first attempts (the test_nightly_owned_minis_only.NIGHTLY_PINNED_JOBS
+route), for this advisory job only and on every attempt, since a rerun on `cmux-linux` can land on an elastic slot and die
+(test_nightly_owned_minis_only.RESERVED_MEMORY_JOBS). app-store-shelf.yml keeps `cmux-linux`. Undo it once elastic
+slots get about 24 GiB, as every green shelf had: the pool's job-start hook gives a slot one cargo job per 3 GiB
+(cmuxterm-hq linux-runner-pool pool.sh, `cmux-cargo-jobs:`), so a 16 GiB slot runs 5 rustcs at once, and in job
+143853692974 acpmux (12.9 GiB) and cmux-tui-core (7.9 GiB) were compiling together. 16 GiB holds only with
+`CARGO_BUILD_JOBS=1`.
+
+## note-54
+
+The comments of nightly.yml's "Checkout build ref (warm nightly-next builder)" step (`&x9`, run by
+nightly-next-one and build-nightly-app), moved here word for word to keep the workflow under GitHub's
+512,000-byte limit (over it, every run is a startup failure with no jobs; feat-cmux-next crossed it
+2026-11-26 16:12Z at #56682). In step order:
+
+- The release App's read-only token, minted for this checkout alone (nightly-next-one's "Mint the release App token for the warm checkout"): never the shared cmux-bot token, never the job's GITHUB_TOKEN, never anonymous. Run 45744507889 failed on GitHub's unauthenticated per-IP limit (raw.githubusercontent.com 429 four times, then git fetch 403). Where no step mints it (build-nightly-app, whose environment holds no release App key) the job's own token: never anonymous.
+
+- Every read here goes out with the job's token. Anonymous, nightlies 45744507889 and 45756842046..45763487534 (2026-11-26) got 429s for git_fetch_retry.py and a 403 for the fetch from the fleet's shared address. The header lives in this step's environment only, never in the kept slot's git config.
+
+- Run 45744507889 (11-26) failed here on a cold slot that had borrowed the mirror: its curl and git fetch to github.com got 429 four times, then 403. The mirror (glaeda-git-mirror: main, feat-cmux-next and nightly-next every 60 s) is the one GitHub reader on this host; read it first. Every github.com git transfer this step makes is counted from git's own trace2 events (one file per git process): the goal is 0 per nightly, the commit read from this host's mirror.
+
+- The mirror is fetched from GitHub every minute by the host's one fetcher (glaeda-git-mirror's LaunchAgent, under a flock). A commit pushed seconds ago may not be in it yet: ask that fetcher for a pass now and wait for it, instead of fetching from GitHub here.
+
+- The helper comes from local objects (the slot's, the borrowed mirror's, the mirror itself), never from raw.githubusercontent.com: that anonymous read is what answered 429.
+
+- The mirror never got the commit: fetch only that commit from GitHub, authenticated with the release App's token (the job's own where none is minted), with a bounded backoff on a 429 or 403. Before each try the mirror is read again, so a pass of the host's fetcher that lands meanwhile wins.
+
+- The job's token header is in the step's environment (GIT_CONFIG_*, above).
+
+- nightly-next-one checks out .publish-tooling (the claim script) before this step; the clean keeps it.
+
+- Run 45782377330 timed out here (600 s, 3 tries) reading the submodules from github.com. A mini keeps one bare mirror per submodule at submodules/NAME.git beside cmux.git (glaeda-git-mirror: each pin as refs/pins/<sha>, depth 1, glaeda.url naming its GitHub URL). Each submodule (nested too) whose commit one holds is read from it, through this step's environment only; the rest from github.com.
+
+- A warm slot holds the submodule commits already: check them out with no network (https refused, so a missing one fails here instead of cloning anonymously), then fetch only with the App's token. Without the mirror rewrite: a clone from a mirror here skips its refs/pins and leaves no HEAD.
+
+- A hybrid ref capture (cmux-next.yml, `hybrid_ref_capture`) fetches the same-tree cmux-tui of the PR head it is dispatched at; an unpublished tree fails it before any build. On 2026-11-26 22:3xZ feat-cmux-next took a merge about every 30 s while cmux-tui-artifacts built one tree per 60-min window, so none of the last 186 commits had a published tree (the newest was 328c5eab, 21:12Z). Dispatch a capture at a PR head whose `scripts/cmux-next/pin-cmux-tui.sh key` answers 200 on files.cmux.com, for example a docs-only branch off the newest published commit.

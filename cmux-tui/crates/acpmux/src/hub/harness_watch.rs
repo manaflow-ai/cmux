@@ -73,6 +73,9 @@ pub(crate) struct HarnessWatchState {
     reloader: StdMutex<Option<tokio::task::JoinHandle<()>>>,
     /// Peer state notes and their own feed (`Hub::peer_states`).
     peer_states: std::sync::OnceLock<Arc<crate::peer_states::PeerStates>>,
+    /// The connection state the last `_acpmux/connections.changed` note sent
+    /// (`Hub::send_connections_note`).
+    last_connections: StdMutex<Option<Value>>,
 }
 
 impl Default for HarnessWatchState {
@@ -82,6 +85,7 @@ impl Default for HarnessWatchState {
             changes: broadcast::channel(64).0,
             reloader: StdMutex::new(None),
             peer_states: std::sync::OnceLock::new(),
+            last_connections: StdMutex::new(None),
         }
     }
 }
@@ -124,6 +128,11 @@ impl Hub {
         self.start_settings_watch();
         // And each attached session's HEAD, so its branch stays live (`git_watch.rs`).
         self.start_git_watch();
+        // And each account's sign-in files, so one made in a terminal reaches the composer
+        // (`server/account_sign_in/watch.rs`).
+        if tokio::runtime::Handle::try_current().is_ok() {
+            crate::server::start_account_watch(self);
+        }
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             tracing::warn!("harness watch: no async runtime");
             return;
@@ -214,8 +223,71 @@ impl Hub {
 
     /// Sends a `_acpmux/connections.changed` note (`server/connections.rs` marks it) to the
     /// watchers, through the harness feed every watching connection hears.
-    pub(crate) fn send_watch_note(&self, payload: Value) {
+    /// With `only_changed`, nothing is sent when `payload` is the one the last note sent: a
+    /// credential read that fails again on a state nothing changed (a ChatGPT sign-in that needs
+    /// signing in again) announced it once per read, each note made the app read the credential
+    /// again, and the two looped at the request round trip (about 540 requests a minute). False
+    /// when it sent nothing.
+    pub(crate) fn send_connections_note(&self, payload: Value, only_changed: bool) -> bool {
+        let mut last =
+            self.harness_watch.last_connections.lock().unwrap_or_else(|p| p.into_inner());
+        if only_changed && last.as_ref() == Some(&payload) {
+            return false;
+        }
+        *last = Some(payload.clone());
         let _ = self.harness_watch.changes.send(payload);
+        true
+    }
+
+    /// Sends an account's change (`account_lifecycle::Change`) to the watchers, as
+    /// `_acpmux/accounts_changed` to the local ones that hear it (`server/harness_admin.rs`).
+    pub(crate) fn send_accounts_note(&self, change: &crate::account_lifecycle::Change) {
+        let payload = serde_json::json!({ crate::account_lifecycle::NOTE: change });
+        let _ = self.harness_watch.changes.send(payload);
+    }
+
+    /// Records what a turn of `session` said of its account's sign-in, off the turn's path:
+    /// `failure` (`recovery::auth_kind`, the error text) marks it `expired`, none (a turn that
+    /// worked) clears that. The account is the chat's bound route, else its family's own login;
+    /// only Codex and Claude logins have one.
+    pub(crate) fn note_account_auth(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        failure: Option<(String, String)>,
+    ) {
+        let hub = self.clone();
+        let session = session.clone();
+        let _ = self.scope.spawn_until_cancelled("account-auth-note", async move {
+            let harness = session.read_meta(|m| m.harness.clone());
+            let Some(family) = hub.config.read().await.family(&harness) else { return };
+            let builtin = match family.as_str() {
+                "codex" => crate::routes::CODEX_LOGIN_ROUTE_ID,
+                "claude" => crate::account_lifecycle::CLAUDE_LOGIN_ID,
+                _ => return,
+            };
+            let route = match hub.session_auth(Some(&session), None, false).await {
+                Ok(auth) => auth.route_id,
+                Err(_) => return,
+            };
+            let account = route.unwrap_or_else(|| builtin.to_owned());
+            let registry = crate::account_lifecycle::Registry::global();
+            let event = match failure {
+                Some((reason, message)) => {
+                    crate::account_lifecycle::Event::AuthRejected { reason, message }
+                }
+                None if registry
+                    .mark(&account)
+                    .is_some_and(|m| m.state == crate::account_lifecycle::State::Expired) =>
+                {
+                    crate::account_lifecycle::Event::AuthWorked
+                }
+                None => return,
+            };
+            let now = crate::account_lifecycle::now_ms();
+            if let Ok(change) = registry.record(&account, &family, event, true, now) {
+                hub.send_accounts_note(&change);
+            }
+        });
     }
 
     /// Sends one `_acpmux/harnesses_changed` payload to the watchers.
@@ -243,6 +315,7 @@ impl Hub {
                     .harness_watch
                     .changes
                     .send(json!({"harnesses": reply["harnesses"], "diagnostics": diagnostics}));
+                crate::server::connections::announce_later(self);
                 true
             }
             Err(e) => {
@@ -555,20 +628,6 @@ fn run(
     }
 }
 
-#[cfg(test)]
-mod wake_slot_tests {
-    /// A task that is busy while its folder churns holds one wake however many signals come, and
-    /// its next wait ends once; a gone task is told (RFD 0124 R4).
-    #[test]
-    fn signals_to_a_busy_watch_task_hold_one_wake() {
-        let (signal, mut wakes) = super::wake_slot();
-        for _ in 0..10_000 {
-            assert!(super::wake(&signal), "the task is there");
-        }
-        assert_eq!(signal.capacity(), 0, "one wake waits");
-        assert!(wakes.try_recv().is_ok());
-        assert!(wakes.try_recv().is_err(), "and only one");
-        drop(wakes);
-        assert!(!super::wake(&signal), "a gone task is told");
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "harness_watch_wake_slot_tests.rs"]
+mod wake_slot_tests;

@@ -23,18 +23,20 @@ extension AgentPaneView {
     /// its open asks to show (a subagent's pane: `subagent:<id>`). `moved` runs each time the held page
     /// changes place (out of the window now, back once it drew), so a Chromium page's window follows.
     /// `place`: where a released page of the chat left it (``AgentPaneWakeState/place``), over the tab's kept one.
-    /// False when the page is no untouched, connected New Tab page (``AgentPaneModel/adoptSpareSession(_:)``).
+    /// False when the page is no untouched, connected New Tab page (``AgentPaneModel/adoptSpareSession(_:seed:)``).
     @discardableResult
     public func adoptSession(_ session: String, tab: String? = nil, revealTurn: String? = nil, place: AgentPaneScrollAnchor?? = nil,
                              moved: (@MainActor () -> Void)? = nil) -> Bool {
         guard model.adoptSpareSession(session) else { return false }
+        // A spare adopted for a subagent's pane: the page built again after a crash or reload shows it too.
+        model.shownSubagent = AgentPaneShownSubagent(reveal: revealTurn, session: session)
         holdPageAway(moved: moved)
         // A New Tab page drew without it (AgentTabStore.makeView); the chat's pane keeps it until it drew.
         // On before the loading state begins: that is where the chat-open trace binds and takes its
         // first sample, which would otherwise read the New Tab page's hidden cover as the chat's saved
         // frame and count the cover that follows in the same turn as a flash (cmux#32448).
         showsLoadingState = true
-        beginLoadingState()
+        beginLoadingState(openKind: .adopt)
         // The chat's surface (R55), not the New Tab page's; the loading state takes its color.
         applyTheme()
         // The chat's kept tail rides on the event: the page draws it in the event's own render,
@@ -108,14 +110,14 @@ extension AgentPaneView {
 
     /// Lays the page outside the window now, before the pane shows this view, and back in place in
     /// the turn it reports the chat drawn (or the loading state's give-up marks it painted).
-    func holdPageAway(moved: (@MainActor () -> Void)?) {
+    func holdPageAway(moved: (@MainActor () -> Void)?, bootReveals: Bool = false) {
         holdsPageAway = true
         pageContent.frame = Self.awayFrame(of: topBar.pageFrame(in: bounds))
         moved?()
-        model.whenPainted { [weak self] in
+        (bootReveals ? model.whenBootShowsOrPainted : model.whenPainted) { [weak self] in
             guard let self, holdsPageAway else { return }
+            pageContent.frame = topBar.pageFrame(in: bounds) // back on-screen BEFORE clearing holdsPageAway so didSet syncs Chromium visible
             holdsPageAway = false
-            pageContent.frame = topBar.pageFrame(in: bounds)
             applyNativeRects() // the tab row's holes, taken while it was away, follow it back
             needsLayout = true
             moved?()

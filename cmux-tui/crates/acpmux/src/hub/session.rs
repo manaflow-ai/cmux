@@ -2,6 +2,13 @@
 
 use super::*;
 
+#[path = "meta_cell.rs"]
+mod meta_cell;
+pub(super) use meta_cell::MetaCell;
+#[path = "short_text.rs"]
+mod short_text;
+pub(crate) use short_text::short_text;
+
 /// The steers of a session's running turn that Send now can hurry (`Session::steer_now`).
 #[derive(Default)]
 pub(super) struct SteerNow {
@@ -21,54 +28,19 @@ pub(super) struct SteerNow {
     pub(super) successors: std::collections::VecDeque<(String, String)>,
 }
 
-#[derive(Debug, Clone)]
-pub(super) struct PreparedTurn {
-    pub(super) prompt_id: String,
-    pub(super) turn_id: String,
-    pub(super) queued: bool,
-    pub(super) abandoned: bool,
-    pub(super) attempt_id: String,
-    pub(super) generation: u64,
-    pub(super) connection_id: String,
-}
-
-/// Dropping a waiting prepare future (deadline, cancel, disconnect) releases only that attempt.
-/// Once ready is returned, the caller owns explicit abandonment; snapshot latency is unbounded.
-struct PreparationWait<'a> {
-    session: &'a Session,
-    prompt: &'a str,
-    generation: u64,
-    attempt: &'a str,
-    connection: &'a str,
-    ready: bool,
-}
-
-impl Drop for PreparationWait<'_> {
-    fn drop(&mut self) {
-        if !self.ready {
-            self.session.abandon_prepared(
-                self.prompt,
-                self.generation,
-                self.attempt,
-                self.connection,
-            );
-        }
-    }
-}
-
 pub struct Session {
     pub id: String,
-    pub(super) meta: StdMutex<SessionMeta>,
+    pub(super) meta: MetaCell,
     pub(super) child: Mutex<Option<Arc<ChildAgent>>>,
     /// Held while a child is spawned and initialized, so concurrent
     /// requests for a stopped session start one agent, not several.
-    pub(super) spawn_lock: Mutex<()>,
+    pub(super) spawn_lock: Arc<Mutex<()>>,
     pub(super) fork_lock: Mutex<()>,
     /// Serializes close/purge with transfer retirement before an ID can be reused.
     pub(super) close_lock: Mutex<()>,
     /// Held shared by a request that reaches the harness outside a turn (a start, a mode
     /// change); the idle pass takes it exclusively while it lists and ends the harness.
-    pub(super) harness_use: tokio::sync::RwLock<()>,
+    pub(super) harness_use: Arc<tokio::sync::RwLock<()>>,
     /// The hub clock's time of the last log of why the idle harness stays up (`idle_census.rs`).
     pub(super) idle_refusal_logged: AtomicU64,
     pub(super) seq: AtomicU64,
@@ -77,6 +49,8 @@ pub struct Session {
     pub(super) append_lock: crate::worker_lock::Mutex<()>,
     /// Incremental per-chat wall-time and token attribution, seeded lazily from the journal.
     pub(super) time_breakdown: StdMutex<super::time_breakdown::State>,
+    /// The running turn's timing, for its `turn_result`'s receipt (`history_timing.rs`).
+    pub(super) turn_clock: StdMutex<super::history_timing::TurnClock>,
     /// The one writer of its metadata (`meta_save.rs`): versioned changes, committed to
     /// `session.json` in version order (fuzz row g finding g2).
     pub(super) meta_writer: super::meta_save::MetaWriter,
@@ -84,9 +58,17 @@ pub struct Session {
     /// message acceptance/recovery touches this, never streamed tokens.
     /// Dedupe key is message id plus the target session for sender copies.
     pub(super) message_ids: StdMutex<Option<std::collections::HashSet<String>>>,
+    /// Prompt and inbox records joined by their prompt, digest, and turn ids. Loaded once from
+    /// the journal so resend dedupe never rescans cold segments.
+    pub(super) prompt_index: StdMutex<Option<super::prompt_dedupe_index::PromptDedupeIndex>>,
     /// Tool output snapshots held back from the log while a newer one may replace them
     /// (`store/deferred.rs`); taken only under `append_lock`.
     pub(super) log_deferral: StdMutex<crate::store::Deferral>,
+    /// Its last agent replies, folded on append once a read seeded them (`reply_slot.rs`).
+    pub(super) reply_slot: StdMutex<super::reply_slot::ReplySlot>,
+    /// Its `_acpmux/history` fold through the last record a read folded (`history_fold.rs`).
+    pub(super) history_fold: StdMutex<Option<super::history_fold::HistoryFold>>,
+    pub(super) pending_synthetic_full_access: AtomicU64,
     pub(super) loading: AtomicBool,
     /// The generations of the agents whose `session/load` (or Claude fork prime) replays
     /// history: from the load's start until the inbound loop reaches that agent's
@@ -186,8 +168,6 @@ pub struct Session {
     pub(super) turn: StdMutex<Option<TurnInfo>>,
     /// When the person left it and the recap made meanwhile (`away_recap.rs`).
     pub(super) away: StdMutex<super::away_recap::Away>,
-    /// The person's corrections and the prompt coach's offer (`prompt_coach.rs`).
-    pub(super) coach: OnFirstUse<StdMutex<crate::prompt_coach::Coach>>,
     /// The turn `finish_turn` took and has not ended yet: a shutdown settles it if its end does
     /// not land within the grace (`shutdown.rs` `settle_ends`).
     pub(super) ending: StdMutex<Option<TurnInfo>>,
@@ -196,11 +176,6 @@ pub struct Session {
     pub(super) detaching: AtomicBool,
     pub(super) queued: AtomicU64,
     pub(super) queue: StdMutex<Vec<QueuedPrompt>>,
-    /// Cloud owner capture reservations. Pending reservations serialize prepare calls; accepted
-    /// reservations are retained briefly so a retried prepare can replay its stable turn id.
-    pub(super) prepared: StdMutex<std::collections::VecDeque<PreparedTurn>>,
-    pub(super) prepared_done: StdMutex<std::collections::VecDeque<PreparedTurn>>,
-    pub(super) cloud_generation: AtomicU64,
     /// Durable team notices, indexed once per session; receiving one never queues a turn.
     pub(super) team_information: OnFirstUse<StdMutex<Option<super::team_information::State>>>,
     /// Fired when the queue's head may have changed (a prompt left the queue,
@@ -304,6 +279,9 @@ pub struct Session {
     /// The owner's Cloud credential its agent launches with (`agent_credentials.rs`): in memory
     /// only, never in its meta, log, transcript or events; None runs the machine's own route.
     pub(super) credential: StdMutex<Option<crate::agent_credentials::AgentCredential>>,
+    /// Woken each time the owner's Mac sets `credential` (`hub/credentials.rs`): a start that
+    /// waits for it (`owner_credential_ready`) goes on at once.
+    pub(super) credential_set: Notify,
     /// The chat's route changed during a turn: restart the harness on it when
     /// the turn ends (`route_switch.rs`).
     pub(super) route_switch: AtomicBool,
@@ -318,6 +296,10 @@ pub struct Session {
     /// period instead of the idle one; its next prompt starts it on what is installed then.
     /// Cleared with `profile_respawn`, when its agent ends or starts.
     pub(super) respawn_when_quiet: AtomicBool,
+    /// Whether a retry must wait for the replacement environment before sending. Stale binary
+    /// and profile refreshes are opportunistic; credential, route and proxy changes are required
+    /// so a continuation must not reuse the old child for them.
+    pub(super) respawn_required: AtomicBool,
     /// The chat's inbound channel, made at its first use ([`Session::inbound_channel`]): a chat
     /// loaded from the store that no agent ever started holds none (goals/infinite-items-flat).
     pub(super) inbound: std::sync::OnceLock<InboundChannel>,
@@ -347,10 +329,16 @@ pub struct Session {
     /// Set on a freshly forked Claude session: the parent's agent session id
     /// to pass as `--resume <id> --fork-session` on first spawn.
     pub(super) fork_from: StdMutex<Option<String>>,
+    /// Set on a fresh OpenCode fork: the parent's agent session its own agent forks at its
+    /// first start, in place of a load (`fork_own_process.rs`).
+    pub(super) agent_fork: StdMutex<Option<super::fork_own_process::AgentFork>>,
     /// The model and the effort acpmux last set on this session (its own
     /// start values or a client's set), so a repeated set is no new pick
     /// (`start_defaults.rs`).
     pub(super) applied: OnFirstUse<StdMutex<Applied>>,
+    /// The resolved first-start effort, set before publishing a newly created session. Memory
+    /// only: restored and adopted chats must never borrow a current start default.
+    pub(super) pending_start_effort: std::sync::OnceLock<String>,
     /// Set once the session is purged, so late events do not recreate its
     /// files while the directory is being removed. Shared with the audit writer, which drops an
     /// entry of this copy that reaches it after the purge, even once a new chat took the id.
@@ -419,6 +407,9 @@ pub struct Session {
     /// The turn whose agent acpmux ended because it went on working after Stop (`cancel.rs`):
     /// that turn's prompt, failing as its process ends, answers as the forced cancel.
     pub(super) stop_restart: StdMutex<Option<String>>,
+    /// Who asked to stop the running turn, by its turn id (`stop_cause.rs`): its cancelled
+    /// `turn_result` names it as `stopCause`, so the chat says "You stopped" only for the person.
+    pub(super) stop_cause: StdMutex<Option<(String, super::stop_cause::StopCause)>>,
     /// The generation of the agent a Stop ended that way: what it still had in flight is
     /// not the next turn's (`permissions.rs` inbound loop). 0: none.
     pub(super) stopped_agent: AtomicU64,
@@ -428,6 +419,9 @@ pub struct Session {
     pub(super) stop_respawn: AtomicU64,
     /// How many taps `Hub::session_tap` made for it; each tap knows its number.
     pub(super) taps: AtomicU64,
+    /// The number of the last tap that logged a line the agent wrote (a `claude.*` line):
+    /// a sandboxed agent that writes none fails its start (`remote_start_bound.rs`).
+    pub(super) raw_line_tap: AtomicU64,
     /// Taps numbered up to this one belong to an agent a Stop ended (`cancel.rs`): what they
     /// still log is no sign of work (no `heard`, no unstick, no tool state).
     pub(super) muted_taps: AtomicU64,
@@ -436,7 +430,7 @@ pub struct Session {
     /// The person's Stop's hold, by its number (`Hub::stop_hold_number`); 0: none.
     pub(super) stop_hold: AtomicU64,
     /// `stop_hold` when the running turn started: only a turn started under the hold ends it
-    /// (`turns.rs` `finish_turn`), never one that was ending as the Stop came.
+    /// (`turns/finish.rs` `finish_turn`), never one that was ending as the Stop came.
     pub(super) turn_hold: AtomicU64,
     /// Claude Code reported that its active turn is compacting. This is kept
     /// on the session as hosted agents have their translator in the host.
@@ -498,6 +492,9 @@ pub struct Session {
     /// the first run's end: every redelivery of an inbox message timed out, forever (2026-11-25).
     pub(super) accepted_prompts:
         StdMutex<std::collections::VecDeque<(String, usize, serde_json::Value)>>,
+    /// The turn the chat's log has open, as records are stored (`turn_terminal.rs`): a record
+    /// that opens another ends this one first.
+    pub(super) open_turns: StdMutex<super::turn_terminal::OpenTurns>,
     /// Pending first-run acceptances that fell out of the bounded receipt ring. They live only
     /// while the matching prompt outcome is pending, so a burst cannot evict a live inbox receipt
     /// and cannot grow this map after the prompt settles (`turns.rs`).
@@ -515,11 +512,20 @@ pub struct Session {
     /// requests, its harness's model lines; not its own bookkeeping, `tap.rs`
     /// `from_the_model`); a turn that hears none is silent (`silent_turn.rs`).
     pub(super) heard: AtomicU64,
+    /// `heard` when the running turn's prompt was written (`stalled_turn.rs`
+    /// `watch_stalled_turn`): equal to it while the model has not answered that prompt. codex-acp
+    /// takes a steer then as a new prompt that cancels the running one (`inbox_admit.rs`).
+    pub(super) prompt_heard: AtomicU64,
+    /// A stop-condition chat's open goal left idle (`goal_watch.rs`).
+    pub(super) goal_watch: StdMutex<super::goal_watch::GoalWatch>,
     /// The hub clock's time (`Hub::clock_now`, ns) of the running turn's last sign of its model,
     /// or of its prompt going out if none since; an adopted turn's comes from its log, so it may
     /// be before this daemon started (negative). A turn that hears nothing for `stalledTurnEndMs`
     /// from it ends (`stalled_turn.rs`).
     pub(super) heard_at: std::sync::atomic::AtomicI64,
+    /// The hub clock's time this daemon last logged `turn_alive` for the running turn
+    /// (`stalled_turn.rs` `log_alive`); 0 for never.
+    pub(super) alive_logged_at: std::sync::atomic::AtomicI64,
     /// The hub clock's time before which a turn held at its stalled deadline is not looked at
     /// again (`stalled_turn.rs`); 0 for none.
     pub(super) stalled_recheck: AtomicU64,
@@ -531,6 +537,14 @@ pub struct Session {
     /// (`unread_records.rs`), as a cut turn's continuation counts it ended (`restart_resume.rs`).
     /// Unlike [`Self::open_tools`], a new agent for the turn keeps them.
     pub(super) unclosed_tools: StdMutex<std::collections::HashSet<String>>,
+    /// What the running load replayed of the conversation's past, while a load collects it
+    /// (`load_history.rs` `collect`): the log keeps none of it (`unread_records.rs`). None when
+    /// no load collects.
+    pub(super) loaded_replay: StdMutex<Option<super::load_history::Replayed>>,
+    /// A terminal had this chat's conversation since the chat's last load (`watch.rs`
+    /// `watch_take_over` of a chat that could not follow it): the next load's replay holds turns
+    /// the chat does not show yet (`load_history.rs`).
+    pub(super) terminal_ran: AtomicBool,
     /// Bounded completed tool attempts used to identify a repeated failing call
     /// (`loop_detector.rs`).
     pub(super) loop_detector: OnFirstUse<StdMutex<super::loop_detector::LoopDetector>>,
@@ -548,9 +562,12 @@ pub struct Session {
     /// Bumps on every sign of the model and every new or held count (`stalled_turn.rs`): a
     /// stalled end decided at one value is not carried out at another.
     pub(super) stalled_gen: AtomicU64,
-    /// The turn a refused sign-in's end is scheduled for (`turn_retry.rs`): its later retries
-    /// schedule no second end.
+    /// The turn a forced retry end is scheduled for (`turn_retry.rs`: a refused sign-in, a route
+    /// that never answered): its later retries schedule no second end.
     pub(super) sign_in_refused_turn: StdMutex<Option<String>>,
+    /// Why acpmux, not the person, ended the last turn, until the next prompt says it
+    /// (`cut_cause.rs`).
+    pub(super) cut_cause: StdMutex<Option<String>>,
     /// The running turn's prompt line until Claude Code starts it (`queued_turn.rs`).
     pub(super) queued_prompt: StdMutex<super::queued_turn::QueuedPrompt>,
     /// Unix ms of the agent's last sign of its model at work (as `heard`); 0: none since load.
@@ -560,6 +577,9 @@ pub struct Session {
     pub(super) silent_turn: StdMutex<Option<String>>,
     /// The turn cap's timer for the running turn (`turn_cap.rs`); the next turn aborts it.
     pub(super) turn_cap_timer: StdMutex<Option<tokio::task::AbortHandle>>,
+    /// The tool call its last turn ended with still in flight (RFD 0179 idea 18), kept for its
+    /// death record (`exit_record.rs`); None after a turn that ended with none in flight.
+    pub(super) last_wchan: StdMutex<Option<crate::protocol::session::Wchan>>,
     /// Other agents' messages to this chat, in threads (`inbox.rs`). Read through
     /// [`Session::inbox`], which restores it from the log on first use: a chat's log load no
     /// longer reads its whole inbox history ahead of its first prompt (`restore_point.rs`).
@@ -581,6 +601,9 @@ pub struct Session {
     /// (`idle.rs`), or 0: the next start of its agent is a wake, logged with its cause and how
     /// long it took.
     pub(super) hibernated_at: AtomicU64,
+    /// Its recent gaps between turns, which `adaptive-v1` picks its idle period from
+    /// (`residency.rs`).
+    pub(super) idle_rhythm: StdMutex<super::residency::Rhythm>,
     /// What asked for the agent the next wake starts (`idle.rs` `wake_cause`): `typing`, `prompt`,
     /// else a request that needs the agent.
     pub(super) wake_cause: StdMutex<Option<&'static str>>,
@@ -670,7 +693,65 @@ impl<T: Default> std::ops::Deref for OnFirstUse<T> {
     }
 }
 
+thread_local! {
+    /// The chats whose inbox this thread restores now ([`Session::inbox`]), by address.
+    static RESTORING: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Whether this thread is inside `session`'s own inbox restore. A read of its inbox from there
+/// (`restore_inbox` calling something that calls `Session::inbox`) waited on `inbox_load`, which
+/// this same thread holds: a std Mutex never returns to its own holder. That wedged the daemon
+/// at start (cmux#64241: `archive_aged_inbox`; every runtime worker then queued behind the chat's
+/// inbox, Leo, 2026-11-28: "anyways it mostly just doesnt load"). Such a read now takes the inbox
+/// as the restore left it so far; a debug build fails it, so a test finds the caller.
+fn restoring_here(session: &Session) -> bool {
+    let key = session as *const Session as usize;
+    let here = RESTORING.with(|r| r.borrow().contains(&key));
+    if here {
+        tracing::error!(session = %session.id, "the inbox was read from inside its own restore");
+        debug_assert!(
+            false,
+            "Session::inbox re-entered from its own restore_inbox ({})",
+            session.id
+        );
+    }
+    here
+}
+
+/// Marks this thread as restoring a chat's inbox until dropped ([`restoring_here`]).
+struct RestoringHere(usize);
+
+impl RestoringHere {
+    fn enter(session: &Session) -> Self {
+        let key = session as *const Session as usize;
+        RESTORING.with(|r| r.borrow_mut().push(key));
+        Self(key)
+    }
+}
+
+impl Drop for RestoringHere {
+    fn drop(&mut self) {
+        RESTORING.with(|r| {
+            let mut r = r.borrow_mut();
+            if let Some(at) = r.iter().rposition(|k| *k == self.0) {
+                r.remove(at);
+            }
+        });
+    }
+}
+
 impl Session {
+    /// The pid whose process tree is this chat's agent (`_acpmux/session_resources`): its host's,
+    /// which runs the harness and what it starts, or the agent this daemon runs as its own child.
+    /// `Some(None)`: no agent runs (a new or hibernated chat); `None`: a start or stop held the
+    /// slot past `wait`.
+    pub(crate) async fn agent_root_pid(&self, wait: std::time::Duration) -> Option<Option<u32>> {
+        let slot = tokio::time::timeout(wait, self.child.lock()).await.ok()?;
+        let child = (*slot).clone();
+        drop(slot);
+        Some(child.and_then(|c| c.host_record().map(|r| r.host_pid).or(c.pid)))
+    }
+
     /// The chat's inbound channel, made now when this is its first use.
     pub(super) fn inbound_channel(&self) -> &InboundChannel {
         self.inbound.get_or_init(|| {
@@ -694,11 +775,15 @@ impl Session {
     /// first reads it here, once. Before its log is read a chat's inbox holds what came since, as
     /// before: a reader of many chats (`turn_coming`) never reads their logs.
     pub(super) fn inbox(&self) -> std::sync::MutexGuard<'_, super::inbox::Inbox> {
-        if !self.inbox_loaded.load(Ordering::Acquire) && self.log_loaded.load(Ordering::SeqCst) {
+        if !self.inbox_loaded.load(Ordering::Acquire)
+            && self.log_loaded.load(Ordering::SeqCst)
+            && !restoring_here(self)
+        {
             let _loading = self.inbox_load.lock().unwrap_or_else(|e| e.into_inner());
             if !self.inbox_loaded.load(Ordering::Acquire) {
                 // No hub to read it with: its log load restored it (`Hub::load_session_log`).
                 if let Some(hub) = self.hub_ref.get().and_then(std::sync::Weak::upgrade) {
+                    let _restoring = RestoringHere::enter(self);
                     hub.restore_inbox(self);
                     self.inbox_loaded.store(true, Ordering::Release);
                 }
@@ -775,6 +860,16 @@ impl Session {
     pub fn meta(&self) -> SessionMeta {
         self.meta.lock().unwrap().clone()
     }
+    /// Its metadata as it is now, shared instead of copied (`meta_cell.rs`): what a row reads.
+    pub(crate) fn meta_shared(&self) -> Arc<SessionMeta> {
+        self.meta.shared()
+    }
+    /// Edits the metadata in place, as a test outside the crate sets up a saved state (an
+    /// integration test sees no `pub(super)` field). No row change is told.
+    #[doc(hidden)]
+    pub fn edit_meta_for_test(&self, edit: impl FnOnce(&mut SessionMeta)) {
+        edit(&mut self.meta.lock().unwrap_or_else(|e| e.into_inner()));
+    }
     /// Leaves this chat marked as on its capacity fallback, as a past switch did
     /// (`hub/auto_resume/capacity_failover.rs`). For tests outside the crate, which cannot
     /// reach `meta`.
@@ -790,6 +885,18 @@ impl Session {
     pub fn turn(&self) -> Option<TurnInfo> {
         self.turn.lock().unwrap().clone()
     }
+    /// Ends its turn's row: the call it sleeps on, if any, is kept as [`Session::last_wchan`].
+    pub(super) fn clear_turn(&self) {
+        let ended = self.turn.lock().unwrap().take();
+        if let Some(t) = ended {
+            *self.last_wchan.lock().unwrap_or_else(|e| e.into_inner()) = t.doing.wchan_row();
+        }
+    }
+    /// What it sleeps on, or slept on when its last turn ended (idea 18's `wchan`).
+    pub(super) fn death_wchan(&self) -> Option<crate::protocol::session::Wchan> {
+        let live = self.turn.lock().unwrap().as_ref().and_then(|t| t.doing.wchan_row());
+        live.or_else(|| self.last_wchan.lock().unwrap_or_else(|e| e.into_inner()).clone())
+    }
     /// Whether a prompt holds the turn lock for its turn (`turn_claimed`).
     pub(super) fn turn_claimed(&self) -> bool {
         self.turn_claimed.load(Ordering::SeqCst)
@@ -804,246 +911,6 @@ impl Session {
         self.queue_moved.notified().await;
     }
 
-    /// Call only after backend preparation authorization for this exact scope succeeds.
-    /// `prepared` is also the generation lock; no cloud generation writer may bypass it.
-    pub(crate) async fn prepare_turn(
-        &self,
-        prompt_id: &str,
-        generation: u64,
-        attempt_id: &str,
-        connection_id: &str,
-    ) -> anyhow::Result<(String, bool, bool, u64, String)> {
-        anyhow::ensure!(
-            !prompt_id.is_empty() && !attempt_id.is_empty() && !connection_id.is_empty(),
-            "preparation identity is empty"
-        );
-        {
-            let mut pending = self.prepared.lock().unwrap_or_else(|e| e.into_inner());
-            let current = self.cloud_generation.load(Ordering::SeqCst);
-            anyhow::ensure!(generation >= current, "cloud generation is stale");
-            if generation > current {
-                // A prompt can hold turn_lock before `turn` is populated. Refuse that handoff
-                // too; restoring a generation must never silently replace an active harness.
-                let _idle = self.turn_lock.try_lock().map_err(|_| {
-                    anyhow::anyhow!("cannot replace generation during prompt handoff")
-                })?;
-                anyhow::ensure!(
-                    self.turn().is_none() && !self.harness_turn.load(Ordering::SeqCst),
-                    "cannot replace generation during active turn"
-                );
-                self.cloud_generation.store(generation, Ordering::SeqCst);
-                pending.clear();
-                self.prepared_done.lock().unwrap_or_else(|e| e.into_inner()).clear();
-                self.queue_moved.notify_waiters();
-            }
-        }
-        let mut wait = PreparationWait {
-            session: self,
-            prompt: prompt_id,
-            generation,
-            attempt: attempt_id,
-            connection: connection_id,
-            ready: false,
-        };
-        let mut registered = false;
-        loop {
-            let notified = self.queue_moved.notified();
-            tokio::pin!(notified);
-            // Register before checking state so notify_waiters cannot be lost between the
-            // locked check and the await below.
-            notified.as_mut().enable();
-            let mut handoff_busy = false;
-            {
-                let mut pending = self.prepared.lock().unwrap_or_else(|e| e.into_inner());
-                anyhow::ensure!(
-                    self.cloud_generation.load(Ordering::SeqCst) == generation,
-                    "cloud generation changed while preparing turn"
-                );
-                if let Some(done) = self
-                    .prepared_done
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .iter()
-                    .find(|p| p.prompt_id == prompt_id)
-                    .cloned()
-                {
-                    anyhow::ensure!(
-                        done.generation == generation,
-                        "accepted preparation generation mismatch"
-                    );
-                    wait.ready = true;
-                    // Reauthorization has a fresh attempt; the accepted prompt is immutable.
-                    return Ok((
-                        done.turn_id,
-                        done.queued,
-                        true,
-                        generation,
-                        attempt_id.to_owned(),
-                    ));
-                }
-                if registered {
-                    anyhow::ensure!(
-                        pending.iter().any(|p| p.prompt_id == prompt_id
-                            && !p.abandoned
-                            && p.generation == generation
-                            && p.attempt_id == attempt_id
-                            && p.connection_id == connection_id),
-                        "preparation attempt was abandoned or replaced"
-                    );
-                } else {
-                    // Turn identity is deterministic, so abandoned slots need no allocation.
-                    // A retry rejoins the tail instead of overtaking another live turn.
-                    pending.retain(|p| !p.abandoned);
-                    if let Some(existing) = pending.iter().find(|p| p.prompt_id == prompt_id) {
-                        anyhow::ensure!(
-                            existing.generation == generation
-                                && existing.attempt_id == attempt_id
-                                && existing.connection_id == connection_id,
-                            "preparation is owned by another attempt"
-                        );
-                        registered = true;
-                    }
-                    if !registered {
-                        let queued = self.turn().is_some()
-                            || self.queued() != 0
-                            || self.queue().iter().any(|q| !q.held)
-                            || pending.iter().any(|p| !p.abandoned);
-                        pending.push_back(PreparedTurn {
-                            prompt_id: prompt_id.to_owned(),
-                            turn_id: prompt_id.to_owned(),
-                            queued,
-                            abandoned: false,
-                            attempt_id: attempt_id.to_owned(),
-                            generation,
-                            connection_id: connection_id.to_owned(),
-                        });
-                        registered = true;
-                    }
-                }
-                if let Some(first) = pending.iter().find(|p| !p.abandoned)
-                    && first.prompt_id == prompt_id
-                    && self.turn().is_none()
-                    && self.queue().iter().all(|q| q.held)
-                    && self.queued() == 0
-                {
-                    match self.turn_lock.try_lock() {
-                        Ok(_idle) => {
-                            wait.ready = true;
-                            return Ok((
-                                first.turn_id.clone(),
-                                first.queued,
-                                false,
-                                generation,
-                                attempt_id.to_owned(),
-                            ));
-                        }
-                        Err(_) => handoff_busy = true,
-                    }
-                }
-            }
-            if handoff_busy {
-                // Turn completion may notify just before releasing turn_lock. Also wake on
-                // the release itself, rather than losing the only completion notification.
-                tokio::select! {
-                    _ = &mut notified => {},
-                    _ = self.turn_lock.lock() => {},
-                }
-            } else {
-                notified.await;
-            }
-        }
-    }
-
-    pub(super) fn prepared_turn_id(&self, prompt_id: &str) -> Option<String> {
-        self.prepared
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .find(|p| p.prompt_id == prompt_id && !p.abandoned)
-            .map(|p| p.turn_id.clone())
-    }
-
-    /// Validate an execute envelope against a live or just-accepted reservation. The caller
-    /// still claims the external capability immediately before harness dispatch.
-    pub(crate) fn validate_prepared(
-        &self,
-        prompt_id: &str,
-        turn_id: &str,
-        generation: u64,
-        attempt_id: &str,
-        connection_id: Option<&str>,
-    ) -> anyhow::Result<()> {
-        let pending = self.prepared.lock().unwrap_or_else(|e| e.into_inner());
-        anyhow::ensure!(
-            self.cloud_generation.load(Ordering::SeqCst) == generation,
-            "cloud generation is stale"
-        );
-        let done = self.prepared_done.lock().unwrap_or_else(|e| e.into_inner());
-        anyhow::ensure!(
-            pending.iter().chain(done.iter()).any(|p| !p.abandoned
-                && p.prompt_id == prompt_id
-                && p.turn_id == turn_id
-                && p.generation == generation
-                && p.attempt_id == attempt_id
-                && connection_id.is_none_or(|connection| p.connection_id == connection)),
-            "execution does not match prepared attempt"
-        );
-        Ok(())
-    }
-
-    pub(crate) fn abandon_prepared(
-        &self,
-        prompt_id: &str,
-        generation: u64,
-        attempt_id: &str,
-        connection_id: &str,
-    ) -> bool {
-        let mut pending = self.prepared.lock().unwrap_or_else(|e| e.into_inner());
-        if self.cloud_generation.load(Ordering::SeqCst) != generation {
-            return false;
-        }
-        let Some(item) = pending.iter_mut().find(|p| {
-            p.prompt_id == prompt_id
-                && !p.abandoned
-                && p.generation == generation
-                && p.attempt_id == attempt_id
-                && p.connection_id == connection_id
-        }) else {
-            return false;
-        };
-        item.abandoned = true;
-        self.queue_moved.notify_waiters();
-        true
-    }
-
-    pub(crate) fn abandon_prepared_connection(&self, connection_id: &str) {
-        let mut pending = self.prepared.lock().unwrap_or_else(|e| e.into_inner());
-        for item in pending.iter_mut().filter(|p| p.connection_id == connection_id) {
-            item.abandoned = true;
-        }
-        self.queue_moved.notify_waiters();
-    }
-
-    pub(super) fn accept_prepared(&self, prompt_id: &str, turn_id: &str) {
-        let mut pending = self.prepared.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(pos) = pending.iter().position(|p| {
-            p.prompt_id == prompt_id
-                && !p.abandoned
-                && p.turn_id == turn_id
-                && p.generation == self.cloud_generation.load(Ordering::SeqCst)
-        }) else {
-            return;
-        };
-        let Some(item) = pending.remove(pos) else {
-            return;
-        };
-        let mut done = self.prepared_done.lock().unwrap_or_else(|e| e.into_inner());
-        done.push_back(item);
-        while done.len() > 64 {
-            done.pop_front();
-        }
-        self.queue_moved.notify_waiters();
-    }
     pub fn moving(&self) -> Option<String> {
         self.moving.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -1131,32 +998,6 @@ fn preview_head(s: &str, max: usize) -> &str {
         return s;
     }
     head
-}
-
-/// `s` with its whitespace runs folded to one space, cut to `max` characters (and "…"). It reads
-/// only as far as it keeps, so a long text costs no more than a short one.
-pub(crate) fn short_text(s: &str, max: usize) -> String {
-    let mut out = String::new();
-    let mut count = 0usize;
-    for (i, word) in s.split_whitespace().enumerate() {
-        if i > 0 {
-            if count == max {
-                out.push('…');
-                return out;
-            }
-            out.push(' ');
-            count += 1;
-        }
-        for c in word.chars() {
-            if count == max {
-                out.push('…');
-                return out;
-            }
-            out.push(c);
-            count += 1;
-        }
-    }
-    out
 }
 
 /// The person's text of a prompt: its text blocks, without the hidden context acpmux added
@@ -1348,66 +1189,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
-mod preview_tests {
-    use super::*;
-
-    fn token() -> String {
-        // Assembled at run time, as in `secret_scan_tests.rs`.
-        let body: String = "aZ3kQ9mX7pL2vB8nR4tW6yC1dF5gH0jS".chars().cycle().take(36).collect();
-        format!("gh{}_{}", "p", body)
-    }
-
-    /// The old fold: every word joined, then cut.
-    fn folded(s: &str, max: usize) -> String {
-        let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
-        if s.chars().count() <= max {
-            s
-        } else {
-            let mut out: String = s.chars().take(max).collect();
-            out.push('…');
-            out
-        }
-    }
-
-    #[test]
-    fn short_text_reads_as_the_full_fold_did() {
-        for s in ["", " ", "a", "ab cd", "  ab \n\t cd  ", "ééé ééé", "one two three four"] {
-            for max in 0..12 {
-                assert_eq!(short_text(s, max), folded(s, max), "{s:?} at {max}");
-            }
-        }
-    }
-
-    /// A Chief compactor prompt (about 3.1 MB): its preview reads the same as masking all of it,
-    /// a secret at its head is masked, and only a head is scanned.
-    #[test]
-    fn a_long_prompts_preview_masks_its_head_only() {
-        let secret = token();
-        let long = format!("Compaction: use {secret} now\n{}", "view line\n".repeat(320_000));
-        assert!(long.len() > 3_000_000);
-        let preview = masked_preview(&long, 200);
-        assert_eq!(preview, short_text(&crate::secret_scan::mask(&long), 200));
-        assert!(!preview.contains(&secret), "{preview}");
-        assert!(preview_head(&long, 200).len() < 200 * 1024);
-        let started = std::time::Instant::now();
-        for _ in 0..10 {
-            masked_preview(&long, 200);
-        }
-        let head = started.elapsed() / 10;
-        let started = std::time::Instant::now();
-        short_text(&crate::secret_scan::mask(&long), 200);
-        let whole = started.elapsed();
-        eprintln!("masked_preview of {} bytes: head {head:?}, whole {whole:?}", long.len());
-    }
-
-    /// Whitespace the preview folds away cannot hide a secret past the head: the whole text is
-    /// scanned then.
-    #[test]
-    fn a_head_of_whitespace_scans_the_whole_text() {
-        let secret = token();
-        let long = format!("a{}{secret} b", " ".repeat(400_000));
-        assert_eq!(preview_head(&long, 200).len(), long.len());
-        assert!(!masked_preview(&long, 200).contains(&secret));
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "session_preview_tests.rs"]
+mod preview_tests;

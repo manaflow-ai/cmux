@@ -33,7 +33,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 /// The owner's harness login: the names a Cloud chat's launch credential carries.
-pub const LOGIN_NAMES: [&str; 4] = crate::agent_credentials::NAMES;
+pub const LOGIN_NAMES: &[&str] = crate::agent_credentials::NAMES;
 /// Names that match the shape but hold no secret.
 const NOT_SECRET: [&str; 2] = [crate::agent_credentials::MARKER, "SSH_AUTH_SOCK"];
 const NAME_WORDS: [&str; 5] = ["TOKEN", "KEY", "SECRET", "PASSWORD", "CREDENTIAL"];
@@ -110,7 +110,7 @@ pub struct Proc {
 /// after a move there must be one, and an audit of nothing is no pass.
 pub fn live_processes() -> io::Result<Vec<Proc>> {
     use crate::agent_host::tree;
-    let daemon = crate::cli::process_owner::daemon_pid()
+    let daemon = crate::process_owner::daemon_pid()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no acpmux daemon.pid"))?;
     let env = tree::environ(daemon).ok_or_else(|| {
         io::Error::new(io::ErrorKind::NotFound, "the acpmux daemon is not running or not readable")
@@ -362,6 +362,6 @@ fn env_file_names(path: &Path) -> io::Result<Vec<String>> {
         .collect())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "reach_tests.rs"]
 mod tests;

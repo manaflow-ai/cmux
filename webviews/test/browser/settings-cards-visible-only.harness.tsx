@@ -26,7 +26,7 @@ declare global {
     benchRowRenders: { mark(): void; since(): number };
     /** Changes the `index`th row's share or key and has the page read the list again. Other
      * harnesses declare it returning void (one global Window), so this one's promise is optional. */
-    benchChangeOne(index: number): Promise<void> | void;
+    benchChangeOne(index?: number): void | Promise<void>;
   }
 }
 
@@ -56,7 +56,7 @@ createRoot(document.getElementById("root")!).render(<SettingsPage store={store} 
 window.benchRowSelector = {
   keys: '[data-card="keys"] [data-key]',
   library: '[data-card="customizeLibrary"] [data-library-entry]',
-  search: "[data-search-results] .rows > .collapse",
+  search: "[data-search-results] .rows > .search-slot",
   shares: '[data-card="sharedLinks"] [data-shared-link]',
 }[card];
 window.benchRowRenders = rowPropsRenders(() => document.querySelectorAll(window.benchRowSelector));

@@ -199,9 +199,8 @@ public struct Metrics {
     /// `sidebar.borderWidth`); 0 when off or under `appearance.borders` none.
     public static var sidebarBorderWidth: CGFloat {
         let border = DesignSettings.shared.sidebarBorder
-        // The flush corner picked in Debug Settings parts the sidebar from the card by the frame's
-        // tone, not a straight line; by default `sidebar.border` still decides.
-        if CornerFlush.isChosen { return 0 }
+        // The rounded shell (or an explicit flush corner pick) parts the sidebar from the content card by tone, not a straight line.
+        if CornerFlush.isShellActive || CornerFlush.isChosen { return 0 }
         return border.shows ? lineWidth(border.width.map(scale) ?? dividerThickness) : 0
     }
     public static var dividerHitWidth: CGFloat { MetricTunables.dividerHitWidth.value }
@@ -270,8 +269,8 @@ public struct Metrics {
     /// Metrics.evenIconLeadingInset(rowHeight: 24, iconSize: 14) // 6: ink 8.2 in, 8.1 from the top
     /// ```
     public static func evenIconLeadingInset(rowHeight: CGFloat, iconSize: CGFloat, scale: CGFloat = 2) -> CGFloat {
-        let pixels = max(scale, 1)
-        return max(0, (((rowHeight - iconSize) / 2 + iconSize / 16) * pixels).rounded() / pixels)
+        memo.core.value("tokens.chrome_pane_even_icon_leading_inset", ["rowHeight": rowHeight, "iconSize": iconSize, "scale": scale],
+                        else: (rowHeight - iconSize) / 2)
     }
     /// The one gap at both ends of a tab strip: from the strip's leading edge (the sidebar or the pane's edge) to the
     /// first tab, and from the last tab to the + button (Lucas 2026-11-15: "the padding is the same for left tab and
@@ -284,18 +283,21 @@ public struct Metrics {
         // the card, so its corner stays concentric with the card's (ConcentricCornerSettingTests).
         if DesignSettings.shared.paneChrome.cornerPadding != nil || cornerRadiusIsSet { return paneChromeInset }
         // A density's own end gap (the Density Playground's Strip end insets).
-        return densityToken("tabStripEndGap") ?? PaneChromeMetrics.current.pillTop(scale: 2)
+        return densityToken("tabStripEndGap") ?? PaneChromeMetrics.currentResolved(scale: 2).pillTop
     }
-    /// Where the first tab's icon starts in a pane's strip: the strip's end gap plus the icon's inset in its pill.
-    /// The browser's back arrow starts its ink there (`OmnibarStyle.toolbarInset`).
-    public static var firstTabIconLeading: CGFloat { tabStripEndGap + tabContentLeadingInset }
+    /// Where the first tab's icon starts in a pane's strip: the strip's leading inset (0 under the flush
+    /// shell, where tab 1 aligns flush with the card's leading edge, else ``tabStripEndGap``) plus the
+    /// icon's inset in its pill. The browser's back arrow starts its ink there (`OmnibarStyle.toolbarInset`).
+    public static var firstTabIconLeading: CGFloat {
+        (CornerFlush.isShellActive ? 0 : tabStripEndGap) + tabContentLeadingInset
+    }
     /// The opt-in tight tab strip (`ChromeTunables.compactTabs`), at compact density only.
     public static var compactTabs: Bool { density == .compact && ChromeTunables.compactTabs.value }
     /// The chrome line: tab pills and toolbar button shapes, from the
     /// strip's leading edge (`PaneChromeMetrics.pillLeading`: the pills' top
     /// inset, 0 for outlined panes). On the 2x pixel grid, where every
     /// density's default is whole points.
-    public static var paneChromeInset: CGFloat { PaneChromeMetrics.current.pillLeading(scale: 2) }
+    public static var paneChromeInset: CGFloat { PaneChromeMetrics.currentResolved(scale: 2).pillLeading }
 
     // MARK: Shape
 

@@ -19,8 +19,9 @@ extension PinCommands {
     /// Pins are layout tiles (not the legacy flag).
     var pinsAreTiles: Bool { doc.layoutUnavailableReason(layout) == nil }
 
-    /// Whether `workspace` shows pinned, in the model the sidebar draws.
+    /// Whether `workspace` shows pinned, in the model the sidebar draws: drawn in a window's Pinned reads pinned (Leo 2026-11-29).
     func isWorkspacePinned(_ workspace: WorkspaceModel) -> Bool {
+        if let ref = refs.ref(forWorkspace: workspace.id), context.services.windows.controllers.contains(where: { $0.sidebar.model.layout.isPinned(ref) }) { return true }
         // The sidebar document (pinning-DESIGN.md); a workspace it does not place yet: the daemon flag `setWorkspacePinned` sets.
         if let store = doc.store, store.isActive {
             return doc.item(workspace: workspace.id).map { store.records.isPinned(item: $0) } ?? workspace.pinned
@@ -31,13 +32,13 @@ extension PinCommands {
 
     /// Pins or unpins sidebar workspace `id`. Throws the refusal (no
     /// layout ref for the workspace, the owner refuses, or no pin
-    /// capability on its daemon).
+    /// capability on its daemon). An Unpin the shown rows cannot map takes the item a window draws in Pinned (Leo 2026-11-29).
     func setWorkspacePinned(_ id: String, pinned: Bool, origin: ActionOrigin) throws {
         if let store = doc.store, store.isActive {
-            if let item = doc.item(workspace: id) {
+            if let item = doc.item(workspace: id) ?? (pinned ? nil : refs.ref(forWorkspace: id).flatMap { ref in context.services.windows.controllers.lazy.compactMap { $0.sidebar.model.layout.pinnedItem(ref)?.rawValue }.first }) {
                 pinned ? store.pin([item], title: PinStrings.pinWorkspace) : store.unpin([item], title: PinStrings.unpinWorkspace)
                 // The document is the home daemon's: the workspace's own daemon (any session) gets the flag too.
-                return WorkspacePinFlags.live(context.services.machines).mirror([id], pinned: pinned)
+                return WorkspacePinFlags.live(owner: context.services.machines.workspace(id:)).mirror([id], pinned: pinned)
             }
             // A workspace the document does not place yet (a new one) is not pinned in it. The sidebar adopts
             // and pins it in one change; before its adopt ref is known (no resource id yet), the daemon's pin flag
@@ -78,7 +79,7 @@ extension PinCommands {
             let items = ids.compactMap { doc.item(workspace: $0) }
             if items.count == ids.count {
                 pinned ? store.pin(items, title: title) : store.unpin(items, title: title)
-                return WorkspacePinFlags.live(context.services.machines).mirror(ids, pinned: pinned)
+                return WorkspacePinFlags.live(owner: context.services.machines.workspace(id:)).mirror(ids, pinned: pinned)
             }
         }
         if pinsAreTiles {
@@ -168,12 +169,8 @@ extension PinCommands {
             guard let op = ops.first else { return }
             return try sendLayout(op, title: title, origin: origin)
         }
-        var checked = layout.document
-        for op in ops {
-            switch SidebarLayoutReducer.reduce(checked, op) {
-            case .success(let next): checked = next
-            case .failure(let reject): throw ActionFailure(message: SidebarSectionStrings.rejected(reject.rawValue))
-            }
+        if let reject = SidebarLayoutReducer.append(ops, to: [], over: layout.document).reject { // one call (RFD 0226 row 2)
+            throw ActionFailure(message: SidebarSectionStrings.rejected(reject.rawValue))
         }
         var inverses: [SidebarLayoutOp] = []
         for op in ops {

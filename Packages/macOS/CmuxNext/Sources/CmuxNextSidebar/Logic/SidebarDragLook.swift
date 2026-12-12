@@ -9,6 +9,12 @@ import CoreGraphics
 // group the slot is in), or the dragged rows put in among a section's top-level rows, and the rows after it moved by
 // the difference (one vector add of their y, as a fold). The cost is the rows of that container plus one copy and one
 // y add over the list (`SidebarDragFullMoveCostTests`).
+//
+// A slot inside a group laid the whole group out again, each member's content made and the fold rule asked with every
+// member, at every slot a row took inside a group of 1,000 (user, 2026-12-07: "workspace dragging while scrolling fast
+// is alright but there are still some lost frames ... we need to make it perfectly smooth."). An open group that draws
+// one row a member takes the dragged rows in among its member rows (`amongMembers`): the cost there is the dragged
+// rows, the copy, and one count over the members after the slot (`SidebarRowDragInGroupLayoutCostTests`).
 /// A workspace drag's look, spliced from the drag's base layout (`SidebarListView.dragBase` makes it once per base).
 nonisolated struct SidebarDragLook {
     /// The list without the dragged rows, as the drag's base lays it out.
@@ -50,7 +56,9 @@ nonisolated struct SidebarDragLook {
     /// One pass over the sections and the base's rows, once per drag base.
     init(base: SidebarLayout, sections: [SidebarSection], options: SidebarLayoutOptions, moving dragged: [WorkspaceID]) {
         let wanted = Set(dragged)
-        let archive = SidebarLayout.hidesArchived(options)
+        // Archived rows left out, or drawn last out of their model order (`sinksArchived`): a list holding one is laid
+        // out whole, never spliced.
+        let archive = SidebarLayout.hidesArchived(options) || SidebarLayout.sinksArchived(options)
         var seen = Set<WorkspaceID>(), repeats = false
         var moving: [(ws: SidebarWorkspace, section: Int, group: GroupID?)] = []
         var groups: [GroupID: (section: Int, node: Int)] = [:]
@@ -133,14 +141,14 @@ nonisolated struct SidebarDragLook {
     /// (`gapY`, `gapShift`) over the dragged rows. Nil when the splice cannot lay it out as `make` does; the list lays
     /// it out in full then: a filter, Group by Status, Folder or Recents, the session tree, a row limit, the chat
     /// history, a leaving row, a workspace listed twice, a move `reorder` refuses (another machine's section, a group
-    /// outside a machine), a section the move empties or that is empty, a group in or near the Archive, a document
-    /// section, and for a top-level slot a section with a top-level Done or Archived fold, a folded header or a group
-    /// under a collapsed one; for a slot in a group, a group the base does not draw.
+    /// in Favorites), a section the move empties or that is empty, a group in or near the Archive, and for a
+    /// top-level slot a document section, a section with a top-level Done or Archived fold, a folded header or a
+    /// group under a collapsed one; for a slot in a group (a pinned group's too), a group the base does not draw.
     func layout(to position: DropPosition, metrics: SidebarLayoutMetrics) -> SidebarLayout? {
         guard splices, let s = sections.firstIndex(where: { $0.id == position.section }) else { return nil }
         let section = sections[s]
         // The moves `reorder` refuses leave the rows where they were.
-        if position.group != nil, section.machine == nil { return nil }
+        if position.group != nil, !SidebarEdits.looksIntoGroups(of: section) { return nil }
         guard moving.allSatisfy({ SidebarEdits.canPlace($0.ws, in: section) }) else { return nil }
         // A section the move leaves with no node, or that had none: `make` draws it empty, or not at all.
         guard section.nodes.count - (looseLeaving[s] ?? 0) > 0 else { return nil }
@@ -155,10 +163,12 @@ nonisolated struct SidebarDragLook {
         return gapped(spliced.layout, spliced.slot, metrics: metrics)
     }
 
-    /// The base with group `id`'s rows laid out again with the dragged rows among its members at `index`.
+    /// The base with the dragged rows among group `id`'s members at `index`: put in among its member rows where the
+    /// group draws one row a member (`amongMembers`), else with the group's rows laid out again.
     private func intoGroup(_ id: GroupID, at index: Int, section s: Int, metrics m: SidebarLayoutMetrics) -> (layout: SidebarLayout, slot: Range<Int>)? {
         guard let listed = groups[id], listed.section == s, !archiveBound.contains(id),
               case var .group(group) = sections[s].nodes[listed.node] else { return nil }
+        if let spliced = amongMembers(group, at: index, section: s, metrics: m) { return spliced }
         let kept = group.members.filter { if case let .workspace(ws) = $0 { !ids.contains(ws.id) } else { true } }
         var members = kept
         members.insert(contentsOf: moving.map { SidebarGroupMember.workspace($0.ws) }, at: max(0, min(index, members.count)))
@@ -180,6 +190,64 @@ nonisolated struct SidebarDragLook {
         layout.replaceRows(start..<end, with: rows, shiftingFollowingBy: y - (base.rows[end - 1].maxY + m.rowSpacing))
         SidebarPerfCounters.add(.layoutRows, rows.count)
         return (layout, start..<start + rows.count)
+    }
+
+    /// The base with the dragged rows put in among `group`'s member rows at `index`, no row of the group laid out again:
+    /// what `appendGroup` draws for an open group of workspaces whose every member the drag leaves stands at its own row
+    /// under the header, in member order, when no dragged row folds. Those rows are the base's own then; the members
+    /// after the slot and the header count the dragged rows. Nil for any other group: `intoGroup` lays it out.
+    private func amongMembers(_ group: SidebarGroup, at index: Int, section s: Int,
+                              metrics m: SidebarLayoutMetrics) -> (layout: SidebarLayout, slot: Range<Int>)? {
+        guard group.items.isEmpty, let start = base.position(of: .group(group.id)), !base.rows[start].isCollapsed else { return nil }
+        // The members the drag leaves, each at its row: none folded, none left out, none drawn out of its place.
+        var kept = 0
+        for ws in group.workspaces {
+            let row = start + 1 + kept
+            if row < base.rows.count, base.rows[row].key == .workspace(ws.id) {
+                guard base.rows[row].siblingIndex == kept else { return nil }
+                kept += 1
+            } else if !ids.contains(ws.id) {
+                return nil
+            }
+        }
+        let end = start + 1 + kept
+        guard kept > 0, base.rows[start].childCount == kept, end == base.rows.count || base.rows[end].group != group.id else { return nil }
+        // No dragged row draws out of its place either: behind a Done, Settled or Archived row, or sunk to the group's
+        // end. A row folds by what it is, never by its neighbours (no session tree, no row limit: `splices`), so the
+        // rule is asked with the dragged rows alone, once a group (the model's cache answers the next slot).
+        let fold = SidebarDoneFoldID(section: sections[s].id, group: group.id)
+        let drawn = SidebarLayout.foldingDone(moving.indices.map { (index: $0, depth: 0) }, workspace: { moving[$0].ws }, fold: fold,
+                                              options: options)
+        guard drawn.map({ $0.index }) == Array(moving.indices),
+              moving.allSatisfy({ !$0.ws.isArchived && options.visible($0.ws) }) else { return nil }
+        let q = max(0, min(index, kept)), at = start + 1 + q
+        // The slot's top, as `appendGroup` steps y: where the member now there starts, or one row past the last one.
+        let top = q < kept ? base.rows[at].y : base.rows[at - 1].y + (base.rows[at - 1].height + m.rowSpacing)
+        let (node, label) = (base.rows[start].siblingIndex, SidebarLayout.machineLabel(sections[s], options: options))
+        var rows: [SidebarRow] = []
+        var y = top
+        for (j, entry) in moving.enumerated() {
+            var content = options.rowContent(entry.ws, machine: label)
+            (content.treeDepth, content.treeFold, content.rollUp) = (0, nil, nil)
+            let h = m.height(for: content)
+            var row = SidebarRow(
+                key: .workspace(entry.ws.id), y: y, height: h, section: sections[s].id,
+                group: group.id, siblingIndex: q + j, parentIndex: node, isLastInGroup: q == kept && j == moving.count - 1,
+                isCollapsed: false, childCount: 0, groupColor: group.color, content: content
+            )
+            row.depth = group.depth + 1
+            rows.append(row)
+            y += h + m.rowSpacing
+        }
+        let k = rows.count
+        var layout = base
+        layout.replaceRows(at..<at, with: rows, shiftingFollowingBy: y - top)
+        layout.updateRows(at + k..<end + k) { $0.siblingIndex += k }
+        layout.updateRows(start..<start + 1) { $0.childCount += k }
+        // Dragged rows that end the group are its last rows; the member before them no longer is.
+        if q == kept { layout.updateRows(at - 1..<at) { $0.isLastInGroup = false } }
+        SidebarPerfCounters.add(.layoutRows, k)
+        return (layout, at..<at + k)
     }
 
     /// Where group `id`'s rows start in the base: its header, or the one row it draws as with its members `kept`.

@@ -7,7 +7,7 @@
 // --cmux-motion-settle), so the transcript over it moves with it in one glide instead of jumping a
 // line. Under Reduce Motion (or motion off) both are instant. Stop conditions: the close ends on
 // its animation's end, or at once when no animation runs; unmount ends it either way.
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { Notice } from "../NoticeSlot";
@@ -27,7 +27,7 @@ const motionOff = () => {
   }
 };
 
-export function ShareNudge({
+function ShareNudgeView({
   open,
   look = "line",
   onShare,
@@ -114,3 +114,7 @@ export function ShareNudge({
     </Notice>
   );
 }
+
+/// Drawn again only when its props change: the pane renders on every streamed token and hands it
+/// stable callbacks (pane/paneHeld.ts), so a token draws none of it.
+export const ShareNudge = memo(ShareNudgeView);

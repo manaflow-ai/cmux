@@ -32,7 +32,7 @@ Priority: P0 = first slice, P1 = next, P2 = later, P3 = only if asked.
 |---|---|---|---|---|
 | 2.1 | Open folder / open file with default app | Cmd+Down, Return-free double click | P0 | [x] |
 | 2.2 | Enclosing folder | Cmd+Up | P0 | [x] |
-| 2.3 | Back / Forward history | Cmd+[ / Cmd+] | P0 | [x] |
+| 2.3 | Back / Forward history | Opt+Cmd+, / Opt+Cmd+. (cmux's Go Back / Go Forward; Cmd+[ / ] do nothing outside a web page, Lawrence 2026-12-02) | P0 | [x] |
 | 2.4 | Go to Folder sheet with path completion (Tab), `~` expansion, recents | Cmd+Shift+G | P0 | [~] |
 | 2.5 | Go menu: Home, Desktop, Documents, Downloads, Applications, Utilities, Computer, Network, iCloud Drive, Recents, AirDrop | Cmd+Shift+H/D/O/L/A/U/C/K/I/F/R | P1 | [~] Home, Desktop, Documents, Downloads, Applications, Utilities, Computer, iCloud Drive; no Recents, Network, AirDrop |
 | 2.6 | Recent Folders | | P2 | [ ] |
@@ -192,8 +192,9 @@ Notes:
   comes from AppKit tables, not audited.
 - Keys that keep their cmux meaning inside a Files pane: Cmd+D (split; use the
   menu's Duplicate), Cmd+1/2/3 (workspaces; Files uses Ctrl+Cmd+1/2/3 for
-  icons/list/columns), Cmd+[ and Cmd+] (cmux page history, which the pane
-  plugs into, so they do step through folders).
+  icons/list/columns). Back / Forward are cmux's Go Back / Go Forward,
+  Opt+Cmd+, / . (page history, which the pane plugs into, so they step through
+  folders); Finder's Cmd+[ / ] do nothing there (Lawrence 2026-12-02).
 - Of 88 countable items (90 rows, 2 n/a): `[x]` 28, `[~]` 23. Parity by
   weight (`[~]` = half): (28 + 11.5) / 88 = 45%. P0 rows only (32): (21 + 5.5) / 32 = 83%.
   `[x]` means built and unit-tested in the model; none is verified in a running app yet.

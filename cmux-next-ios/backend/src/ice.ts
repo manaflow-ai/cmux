@@ -2,6 +2,12 @@ import type { Env } from "./env.ts"
 
 export const STUN = "stun:stun.cloudflare.com:3478"
 
+export interface HopServer {
+  kind: "hop"
+  url: string
+  ticket: string
+}
+
 export interface IceServer {
   urls: Array<string>
   username?: string
@@ -18,9 +24,17 @@ const b64 = (bytes: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(b
  * base64 HMAC-SHA1 of it under the relay's shared secret, so minting is a local computation: no vendor call,
  * no per-byte meter, nothing to cache. `TURN_SELF_URLS` is a comma list of turn:/turns: URLs.
  */
-export const selfTurn = async (env: Env, ttl: number, now = Date.now()): Promise<IceServer | undefined> => {
+/** The accepted own-relay URLs, or undefined when the relay is not usable (no turn:/turns: URL, or no secret).
+ * Both `selfTurn` and `cachedIceServers` decide on this one parse, so a malformed `TURN_SELF_URLS` falls back
+ * to the cached Cloudflare path instead of an uncached Cloudflare call per request. */
+export const selfTurnUrls = (env: Env): Array<string> | undefined => {
   const urls = (env.TURN_SELF_URLS ?? "").split(",").map((u) => u.trim()).filter((u) => /^turns?:/.test(u))
-  if (!urls.length || !env.TURN_SELF_SECRET) return undefined
+  return urls.length && env.TURN_SELF_SECRET ? urls : undefined
+}
+
+export const selfTurn = async (env: Env, ttl: number, now = Date.now()): Promise<IceServer | undefined> => {
+  const urls = selfTurnUrls(env)
+  if (!urls || !env.TURN_SELF_SECRET) return undefined
   const username = `${Math.floor(now / 1000) + ttl}:cmux`
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.TURN_SELF_SECRET), { name: "HMAC", hash: "SHA-1" }, false, ["sign"])
   const credential = b64(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(username)))
@@ -83,6 +97,9 @@ const coldWaitMs = 4_500
 const coldFallbackTtl = 60
 let isolate: IceScope | undefined
 
+/** Tests: forget this isolate's TURN answer, as a fresh isolate starts. */
+export const forgetIsolateIce = () => { isolate = undefined }
+
 const remainingMs = (entry: CachedIce) => entry.issuedAt + entry.answer.ttl * 1000 - Date.now()
 const storage = (env: Env, scope: IceScope) => env.TEAM_HUB.get(env.TEAM_HUB.idFromName(scope.key))
 
@@ -96,6 +113,7 @@ async function mint(env: Env, scope: IceScope, ctx: ExecutionContext): Promise<I
     ctx.waitUntil(storage(env, scope).writeIce(entry).catch(() => {
       console.log(JSON.stringify({ msg: "TURN cache write failed" }))
     }))
+    if (coloCacheOn(env)) ctx.waitUntil(writeColo(scope, entry))
     return { ...answer, ttl: Math.floor(remainingMs(entry) / 1000) }
   }).finally(() => { scope.mint = undefined })
   return scope.mint
@@ -109,18 +127,65 @@ function serveCached(env: Env, scope: IceScope, ctx: ExecutionContext): IceAnswe
   return { ...entry.answer, ttl: Math.floor(left / 1000) }
 }
 
+/** `ICE_COLO_CACHE=on` (RFD 0142 C3): the TURN answer is also kept in the Cache API of the colo that took the
+ * request, so an isolate miss reads it there instead of a round trip to the one shared Durable Object. */
+const coloCacheOn = (env: Env) => env.ICE_COLO_CACHE === "on"
+
+/** The colo cache's key: a synthetic URL never served or routed, named by a hash of the scope key (no key id in it). The
+ * Cache API refuses `private`, so the entry is plain `max-age`; only this Worker can read its own colo cache. */
+const coloUrl = async (key: string) => {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key))
+  return `https://ice-colo-cache.invalid/${base64url(digest)}`
+}
+
+/** This colo's cache, or none (a `workers.dev` route or a runtime without the Cache API). */
+const coloCache = (): Cache | undefined => (globalThis as { caches?: { default?: Cache } }).caches?.default
+
+async function readColo(scope: IceScope): Promise<CachedIce | undefined> {
+  const cache = coloCache()
+  if (!cache) return undefined
+  try {
+    const hit = await cache.match(await coloUrl(scope.key))
+    const entry = hit ? ((await hit.json()) as CachedIce) : undefined
+    return entry && Date.now() < entry.usableUntil ? entry : undefined
+  } catch {
+    console.log(JSON.stringify({ msg: "TURN colo cache read failed" }))
+    return undefined
+  }
+}
+
+async function writeColo(scope: IceScope, entry: CachedIce): Promise<void> {
+  const cache = coloCache()
+  const seconds = Math.floor((entry.usableUntil - Date.now()) / 1000)
+  if (!cache || seconds <= 0) return
+  try {
+    await cache.put(await coloUrl(scope.key), new Response(JSON.stringify(entry), {
+      headers: { "content-type": "application/json", "cache-control": `max-age=${seconds}` }
+    }))
+  } catch {
+    console.log(JSON.stringify({ msg: "TURN colo cache write failed" }))
+  }
+}
+
 async function loadShared(env: Env, scope: IceScope, ctx: ExecutionContext): Promise<IceAnswer> {
+  if (coloCacheOn(env)) {
+    const local = await readColo(scope)
+    if (local && (!scope.entry || local.issuedAt > scope.entry.issuedAt)) scope.entry = local
+    const served = local && serveCached(env, scope, ctx)
+    if (served) return served
+  }
   const stored = await storage(env, scope).readIce().catch(() => {
     console.log(JSON.stringify({ msg: "TURN cache read failed" }))
     return undefined
   })
+  if (stored && coloCacheOn(env)) ctx.waitUntil(writeColo(scope, stored))
   if (stored && (!scope.entry || stored.issuedAt > scope.entry.issuedAt)) scope.entry = stored
   return serveCached(env, scope, ctx) ?? mint(env, scope, ctx)
 }
 
 export async function cachedIceServers(env: Env, ctx: ExecutionContext): Promise<IceAnswer> {
   // Our own relay's credentials are an HMAC away: nothing to cache or wait for.
-  if ((env.TURN_SELF_URLS && env.TURN_SELF_SECRET) || !env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return iceServers(env)
+  if (selfTurnUrls(env) || !env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return iceServers(env)
   // A TURN mint uses the Worker's key and TTL, irrespective of caller or team.
   // This reserved object in the existing binding is accessible on every ingress.
   const key = JSON.stringify(["turn-cache-v1", env.ENVIRONMENT, env.TURN_KEY_ID, iceTtl(env)])
@@ -140,4 +205,23 @@ export async function cachedIceServers(env: Env, ctx: ExecutionContext): Promise
   } finally {
     clearTimeout(timer)
   }
+}
+
+const base64url = (bytes: ArrayBuffer) => {
+  let text = ""
+  for (const byte of new Uint8Array(bytes)) text += String.fromCharCode(byte)
+  return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+}
+
+/** Mint a short-lived, per-request hop/1 BIND ticket for the authenticated caller. */
+export async function hopServers(env: Env, ttl: number): Promise<Array<HopServer>> {
+  const url = env.HOP_RELAY_URL
+  const secret = env.HOP_RELAY_TICKET_SECRET
+  if (!url?.startsWith("hop://") || !secret || new TextEncoder().encode(secret).byteLength < 32) return []
+  const expires = Math.floor(Date.now() / 1000) + Math.min(Math.max(ttl, 300), 3600)
+  const session = crypto.randomUUID()
+  const body = `hop1.${session}.${expires}`
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
+  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body))
+  return [{ kind: "hop", url, ticket: `${body}.${base64url(signature)}` }]
 }

@@ -1,6 +1,6 @@
 ---
 name: cmux-chat
-description: "How a cmux chat shows your work: side sessions and offered sessions, links to other sessions, the closing recap, and editing cmux itself live. Load it once per chat, with your first reads, when a task may start or suggest another session, or will change files."
+description: "How a cmux chat shows your work: side and offered sessions, session links, the closing recap, editing cmux live. Load with your first reads when a task may start a session or change files."
 ---
 
 # Working in a cmux chat
@@ -17,12 +17,15 @@ chat outside the cmux app shows no offers); skip what you do not have.
 A sub-session is a new agent chat the person can open, steer and stop. Use one only for
 work with its own result (a branch, a PR, a separate investigation) that can run while
 you go on, never for a step you need the answer to right now: do that yourself or in your
-harness's own subagent (Claude Code's Task/Agent tool), whose result comes back to you.
+harness's own subagent, whose result comes back to you. Fork it by default (Claude Code
+Agent with `subagent_type: "fork"`, Codex with inherited turns). Claude Code refuses a
+fork inside a fork, so a forked helper that needs help starts a fresh one
+(`subagent_type` `lean` or `claude`) with a self-contained brief.
 
 - `start_session` (`cmux.subsessions_start_session` in cmux_exec): starts a child now. Use it when the person
   asked for parallel or background work. Pass `worktree: true` when it edits files that
-  yours may also touch. Its prompt carries the whole task: it starts with none of your
-  context. Read results with `wait_for_sessions` or `get_session`; steer with
+  yours may also touch. A child normally forks your chat. Give it the assignment and
+  expected result. Include the context it needs for a separate worktree or a fresh session. Read results with `wait_for_sessions` or `get_session`; steer with
   `send_message`.
 - `offer_session` (`cmux.sessions_offer_session`): one suggestion mid-turn for work you noticed
   outside the task (a bug, a cleanup). The person starts it or not; do not do that work here.
@@ -53,8 +56,9 @@ short recap, the last thing you write:
 - the one decision the person must make next, if any, as a single question.
 
 Skip it for a short answer or plain conversation. Do not restate the plan or the diff.
-When the cmux tools list `acpmux_wrap_up`, pass the recap to it (it draws the box under
-your answer) instead of also writing it in prose.
+Write the recap in your answer: the chat does not draw a wrap-up's recap. When the cmux tools
+list `acpmux_wrap_up` and a decision waits on the person, pass the question to it as `ask` (it
+draws the question box under your answer).
 
 ## Asking for a connection
 

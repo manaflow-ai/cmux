@@ -3,7 +3,7 @@
 # (scripts/ci/swiftpm-binary-module-guard.sh) returns 75 (fetch failed, no verdict) when GitHub
 # refuses the worker with 403 or 429 on every try, and 1 (the commit's defect) on a 404.
 #
-# Step 0787f5e4 (ultra2, 2026-11-26): every github.com fetch from the worker got 403, the public
+# Step 0787f5e4 (cloud-mac-2, 2026-11-26): every github.com fetch from the worker got 403, the public
 # apple/swift-crypto clone and the release-zip downloads alike; the resolve was read as the commit's
 # failure, so a kit suite went red (exit 1) with no test run. No network, Xcode or real SwiftPM.
 set -euo pipefail

@@ -130,3 +130,19 @@ public struct WindowViewGeometry {
         "\(Int(rect.minX)),\(Int(rect.minY)),\(Int(rect.width)),\(Int(rect.height))"
     }
 }
+
+/// One moved view of a launch frame (``WindowViewGeometry/moves(since:limit:)``): its type name and its rect
+/// before and after, `[x, y, w, h]` in window points, as a `--record-launch` recording's `movedRects` writes it.
+public struct WindowViewMove: Sendable {
+    public let name: String
+    public let from: [Double]
+    public let to: [Double]
+
+    public init(name: String, from: CGRect, to: CGRect) {
+        self.name = name
+        self.from = [from.minX, from.minY, from.width, from.height].map { Double($0) }
+        self.to = [to.minX, to.minY, to.width, to.height].map { Double($0) }
+    }
+
+    public var json: [String: Any] { ["name": name, "from": from, "to": to] }
+}

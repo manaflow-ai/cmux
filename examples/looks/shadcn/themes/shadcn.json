@@ -4,7 +4,7 @@
 // tokens (globals.css :root) or one of its component sizes, named on its line.
 {
   "name": "shadcn",
-  "description": "shadcn/ui neutral, light: white page, #fafafa sidebar, #e5e5e5 hairlines, black primary.",
+  "description": "White with thin outlines.",
 
   "appearance.theme": "Builtin Light",
   // The window, sidebar and pages take that theme too, over an App Theme of your own.
@@ -52,7 +52,7 @@
   "appearance.backgroundBlur": "none",
   "browser.omnibar.glass": "off",
   // Panes are outlined cards on the sidebar's color (shadcn's sidebar variant="inset" layout).
-  "appearance.chromeStyle": "card-outlined",
+  "appearance.chromeStyle": "shell",
   "appearance.borders": "default",
   // Tailwind's `antialiased` on <body>.
   "appearance.fontSmoothing": "antialiased",

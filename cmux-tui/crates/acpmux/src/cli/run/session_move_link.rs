@@ -38,12 +38,12 @@ pub(crate) fn copy_secs(wire: u64, rate: f64) -> f64 {
 /// when the probe could not run at all.
 pub(crate) fn probe_rate(ssh: &str) -> Option<f64> {
     let timed = |bytes: usize| -> Option<(f64, bool)> {
-        let argv = crate::cli::hosts::ssh_argv(ssh, "cat >/dev/null").ok()?;
+        let argv = crate::hosts::ssh_argv(ssh, "cat >/dev/null").ok()?;
         let mut cmd = cmux_process::Command::new("ssh");
         cmd.args(argv);
         let started = Instant::now();
         let ran =
-            crate::cli::owned_child::owned(&mut cmd, Some(noise(bytes)), PROBE_BOUND, "link probe");
+            crate::owned_child::owned(&mut cmd, Some(noise(bytes)), PROBE_BOUND, "link probe");
         let secs = started.elapsed().as_secs_f64();
         match ran {
             Ok(out) if out.status.success() => Some((secs, true)),
@@ -78,24 +78,6 @@ pub(crate) fn rate_text(rate: f64) -> String {
     if rate >= 1e6 { format!("{:.1} MB/s", rate / 1e6) } else { format!("{:.0} KB/s", rate / 1e3) }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_incident_estimates_hours_over_the_relay_and_minutes_over_a_direct_link() {
-        // The 2026-11-22 coordinator chat: 6.8 GB of event log.
-        let wire = wire_bytes(6_800_000_000);
-        assert!(copy_secs(wire, 96_000.0) > SLOW_COPY.as_secs_f64());
-        assert!(copy_secs(wire, 1_000_000.0) < SLOW_COPY.as_secs_f64() / 4.0);
-        assert_eq!(rate_text(96_000.0), "96 KB/s");
-        assert_eq!(rate_text(1_000_000.0), "1.0 MB/s");
-    }
-
-    #[test]
-    fn noise_does_not_compress() {
-        let bytes = noise(1 << 16);
-        let packed = zstd::bulk::compress(&bytes, 3).unwrap();
-        assert!(packed.len() > bytes.len() * 9 / 10);
-    }
-}
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "session_move_link_tests.rs"]
+mod tests;

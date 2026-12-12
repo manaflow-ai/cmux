@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! A client's `$/cancel_request` of its own running `session/prompt` (review F1 of #41361): the
 //! request is answered cancelled at once, and the turn still settles as a finished one does
 //! (`Hub::finish_turn`, the prompt's outcome to its waiters). Before, the cancel dropped the
@@ -9,12 +10,14 @@ use crate::config::{Config, StoreMode};
 use std::time::Duration;
 
 const WAIT: Duration = Duration::from_secs(15);
-const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+fn fake() -> &'static str {
+    crate::manifest_path("/tests/fake_agent.py")
+}
 
 /// A hub on the stand-in agent.
 fn hub() -> Arc<Hub> {
     let cfg = json!({
-        "harnesses": {"fake": {"argv": ["python3", FAKE]}},
+        "harnesses": {"fake": {"argv": ["python3", fake()]}},
         "defaultHarness": "fake",
         "permissionPolicy": "approve-all",
     });

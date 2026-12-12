@@ -30,7 +30,12 @@ export class NotFound extends Schema.TaggedError<NotFound>()(
 
 export class ServiceUnavailable extends Schema.TaggedError<ServiceUnavailable>()(
   "ServiceUnavailable",
-  { message: Schema.String, ...CreationRecovery },
+  {
+    message: Schema.String,
+    ...CreationRecovery,
+    retryAfterMs: Schema.optional(Schema.NonNegativeInt).annotations({ description: "Only when a create waited for the service's provider create queue and got no slot: the estimated wait for one, in ms. The same Idempotency-Key may be retried." }),
+    queueAhead: Schema.optional(Schema.NonNegativeInt).annotations({ description: "With retryAfterMs: how many creates are ahead of this one in that queue." }),
+  },
   HttpApiSchema.annotations({ status: 503 }),
 ) {}
 
@@ -86,8 +91,10 @@ export const unavailable = (cause?: unknown): ServiceUnavailable => {
 
 /** The request conflicts with the resource's current state (for example, starting a VM that is being deleted). */
 /** Machine-readable reasons a 409 can carry; most conflicts carry none. */
-export const ConflictCode = Schema.Literal("mesh.device.intent_revoked").annotations({
-  description: "mesh.device.intent_revoked: the enroll's intentId was revoked (or its device deleted); this intent never makes a device again.",
+export const ConflictCode = Schema.Literal("mesh.device.intent_revoked", "creation.intent_refused").annotations({
+  description:
+    "mesh.device.intent_revoked: the enroll's intentId was revoked (or its device deleted); this intent never makes a device again. " +
+    "creation.intent_refused: this Idempotency-Key's recorded create refuses this attempt (its intent changed, it was cancelled or completed, or its reservation expired); retrying the same key never creates it.",
 });
 
 export class Conflict extends Schema.TaggedError<Conflict>()(

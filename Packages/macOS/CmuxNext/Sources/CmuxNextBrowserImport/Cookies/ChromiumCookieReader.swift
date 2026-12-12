@@ -19,17 +19,26 @@ public struct ChromiumCookieReader {
         let httpOnly = columns.contains("is_httponly") ? "is_httponly" : "httponly"
         let sameSite = columns.contains("samesite") ? "samesite" : "-1"
         let partition = columns.contains("top_frame_site_key") ? "top_frame_site_key" : "''"
+        let hasCrossSiteColumn = columns.contains("has_cross_site_ancestor")
+        let crossSite = hasCrossSiteColumn ? "has_cross_site_ancestor" : "-1"
         let hasExpires = columns.contains("has_expires") ? "has_expires" : "1"
         let sql = """
             SELECT host_key, name, value, encrypted_value, path, expires_utc, \(secure), \(httpOnly), \(sameSite), \
-            \(partition), \(hasExpires), creation_utc, last_access_utc FROM cookies
+            \(partition), \(hasExpires), creation_utc, last_access_utc, \(crossSite) FROM cookies
             """
         var result = CookieReadResult(cookies: [])
         try db.query(sql) { row in
             let host = row.string(0) ?? ""
-            if !(row.string(9) ?? "").isEmpty {
-                result.partitioned += 1
-                return true
+            let partitionSite: String?
+            if let rawBytes = row.data(9), !rawBytes.isEmpty {
+                // Fail closed on embedded NUL or invalid UTF-8 so a malformed partitioned
+                // row can never truncate to "" and be imported as unpartitioned (CMUX-2536).
+                guard !rawBytes.contains(0), let decoded = String(data: rawBytes, encoding: .utf8), !decoded.isEmpty else {
+                    return true
+                }
+                partitionSite = decoded
+            } else {
+                partitionSite = nil
             }
             let encrypted = row.data(3) ?? Data()
             let value: String
@@ -42,12 +51,39 @@ public struct ChromiumCookieReader {
                 return true
             }
             let expires = row.int64(10) != 0 ? BrowserTime().chromium(row.int64(5)) : nil
+            let isSecure = row.int64(6) != 0
+            let crossSiteAncestor: Bool
+            if let partitionSite {
+                let rawCrossSite = row.int64(13)
+                if hasCrossSiteColumn && !row.isNull(13) && (rawCrossSite == 0 || rawCrossSite == 1) {
+                    crossSiteAncestor = rawCrossSite != 0
+                } else {
+                    // Pre-v22 Chromium DB without has_cross_site_ancestor (or NULL):
+                    // conservative schemeful same-site fallback (both scheme and host must match).
+                    let cleanHost = host.hasPrefix(".") ? String(host.dropFirst()).lowercased() : host.lowercased()
+                    let topURL = URL(string: partitionSite)
+                    let topScheme = topURL?.scheme?.lowercased() ?? ""
+                    let topHost = topURL?.host?.lowercased() ?? ""
+                    let cookieScheme = isSecure ? "https" : "http"
+                    let sameSite = !topHost.isEmpty && topScheme == cookieScheme
+                        && (cleanHost == topHost || cleanHost.hasSuffix("." + topHost))
+                    crossSiteAncestor = !sameSite
+                }
+            } else {
+                crossSiteAncestor = false
+            }
             let cookie = ImportedCookie(
                 name: row.string(1) ?? "", value: value, domain: host, path: row.string(4) ?? "/",
-                secure: row.int64(6) != 0, httpOnly: row.int64(7) != 0, sameSite: self.sameSite(row.int64(8)),
-                expires: expires, created: BrowserTime().chromium(row.int64(11)), lastAccess: BrowserTime().chromium(row.int64(12))
+                secure: isSecure, httpOnly: row.int64(7) != 0, sameSite: self.sameSite(row.int64(8)),
+                expires: expires, created: BrowserTime().chromium(row.int64(11)), lastAccess: BrowserTime().chromium(row.int64(12)),
+                partitionTopLevelSite: partitionSite, hasCrossSiteAncestor: crossSiteAncestor
             )
-            if cookie.isExpired(at: now) { result.expired += 1 } else { result.cookies.append(cookie) }
+            if cookie.isExpired(at: now) {
+                result.expired += 1
+            } else {
+                if partitionSite != nil { result.partitioned += 1 }
+                result.cookies.append(cookie)
+            }
             return true
         }
         // A key that decrypts none of many rows is the wrong key or format.

@@ -124,23 +124,22 @@ public nonisolated enum TabTunables {
     public static let pinnedGroupGap = points("pinnedGroupGap", "Pinned gap", help: "Extra space after the last pinned tab, for its divider. Default: the gap between two tabs plus the line.") {
         2 * Metrics.tabBackgroundInset + 1
     }
-    // @intent Lawrence 2026-11-13: "need to match the X icon on helium in terms of hover too (like roundness of it), should
-    // be applied to all densities". Helium's x on its 28 pt tab (2x captures of Helium 0.21.3.1): a 14 pt hover square 6 pt
-    // inside the pill's end, 8 pt of ink; the same shares of the tab at every density (`HeliumTabCloseButtonTests`).
-    public static let contentTrailingInset = points("contentTrailingInset", "Tab trailing inset", help: "Inset of the close button from a tab's trailing edge. Default: Helium's 6 on a 28 pt tab.") {
+    // Match the workspace row close button (`SidebarIconButton.rowClose`): square box `2/3` of the row height,
+    // icon-pack glyph at the row symbol size, and even trailing inset inside the tab pill.
+    public static let contentTrailingInset = points("contentTrailingInset", "Tab trailing inset", help: "Inset of the close button's square from a tab's trailing edge. Default: even padding inside the tab pill.") {
         BrowserChromeTuning.value(.closeTrailing)
     }
-    public static let closeButtonSize = points("closeButtonSize", "Close button size", help: "Side of a tab's close button (its hover square). Default: Helium's 14 on a 28 pt tab.") {
+    public static let closeButtonSize = points("closeButtonSize", "Close button size", help: "Side of a tab's close button square. Default: 2/3 of tab height, matching workspace rows.") {
         BrowserChromeTuning.value(.closeSize)
     }
-    public static let closeGlyphSize = points("closeGlyphSize", "Close glyph size", help: "Side of the x's ink inside the close button. Default: Helium's 8 on a 28 pt tab.") {
+    public static let closeGlyphSize = points("closeGlyphSize", "Close glyph size", help: "Icon-pack glyph side of the close button's x. Default: matches workspace row controls.") {
         BrowserChromeTuning.value(.closeInk)
     }
     public static let iconTitleSpacing = points("iconTitleSpacing", "Icon to title", help: "Gap between a tab's icon and its title.") {
-        Metrics.compactTabs ? Metrics.space2 : (Metrics.densityToken("tabIconTitleGap") ?? Metrics.space3)
+        PaneTabRowFieldRow.iconTitleGap
     }
     public static let titleCloseSpacing = points("titleCloseSpacing", "Title to close", help: "Gap between a tab's title and its close button.") { Metrics.space2 }
-    public static let titleFadeWidth = points("titleFadeWidth", "Title fade", help: "Length of the fade that clips a long title.") { Metrics.space6 + Metrics.space2 }
+    public static let titleFadeWidth = points("titleFadeWidth", "Title fade", help: "Length of the fade that clips a long title.") { PaneTabRowFieldRow.titleFadeWidth }
     public static let badgeSize = points("badgeSize", "Badge size", help: "Diameter of the unread / status dot.") { Metrics.space3 }
     public static let closeMinContentsWidth = points("closeMinContentsWidth", "Close button threshold", help: "Contents width from which a hovered inactive tab shows its x (Helium: 56; Chromium: 68).",
                                                      range: 0...200) { 3 * Metrics.space6 + Metrics.space4 }
@@ -254,6 +253,11 @@ public nonisolated enum TabTunables {
         "tabs.trailingButtons", .tabs, "Tab bar buttons",
         help: "How the tab bar's plus, pane-type chevron and More look and show hover.",
         default: .split, code: "TabTunables.trailingButtons")
+    /// The trailing controls' look in use: the tunable's, unless `appearance.toolbarButtonStyle` asks for bare glyphs
+    /// (plain) or for the pane's pill (grouped, glass), where a fill per button would stack on the pill.
+    @MainActor public static var effectiveTrailingButtons: TabTrailingButtons {
+        DesignSettings.shared.toolbarButtonStyle == .standard ? trailingButtons.value : .glyphs
+    }
     // @intent Leo 2026-10-22 (ask-a8b97f1201): one mark for a busy tab with unread output, not the dot and the
     // spinner side by side; the tab bar playground's Busy + Unread page compares the looks.
     public static let busyUnreadMark = Tunable<TabBusyUnreadMark>.choice(

@@ -256,8 +256,10 @@ class HistoryFetchTests(unittest.TestCase):
                               capture_output=True, text=True)
 
     def has(self, sha: str) -> bool:
+        # No lazy fetch: in this partial clone a missing commit is otherwise fetched from the promisor remote
+        # by the probe itself, and every commit reads as present.
         return subprocess.run(["git", "-C", str(self.clone), "cat-file", "-e", f"{sha}^{{commit}}"],
-                              capture_output=True).returncode == 0
+                              env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}, capture_output=True).returncode == 0
 
     def test_deepens_until_the_merge_base_and_no_further(self):
         result = self.fetch(CMUX_PR_HISTORY_DEPTHS="8 128")
@@ -298,8 +300,7 @@ class HistoryFetchTests(unittest.TestCase):
     def test_a_history_store_gives_the_history_with_no_remote_fetch(self):
         # A cloud runner VM's image: the repository's commits and trees, without the PR's merge ref.
         store = Path(self.tmp.name) / "store.git"
-        subprocess.run(["git", "clone", "-q", "--bare", "--filter=blob:none", f"file://{self.remote}", str(store)],
-                       check=True, capture_output=True)
+        git_fixture_env.clone_repo(f"file://{self.remote}", store, "--bare", "--filter=blob:none")
         git(self.clone, "remote", "set-url", "origin", f"file://{self.tmp.name}/missing")
         result = self.fetch(CMUX_PR_HISTORY_DEPTHS="8", CMUX_PR_HISTORY_STORE=str(store))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

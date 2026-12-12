@@ -95,12 +95,19 @@ The first channel of every link is `auth`:
 4. hostd verifies the signature. Then:
    - the device id with both keys is on the app's approved list: `{ok}`;
    - otherwise hostd emits `pair_request` to the app, sends `{pending}`, and
-     waits up to 120 s for the app's next `devices` line to approve or deny.
+     waits up to 30 minutes (the Mac's prompt never expires) for the app's next `devices` line to
+     approve or deny, so an Allow given any time in that window lets the phone in at once.
      It asks only once the app sent its first `devices` line (waiting up to
      10 s), within the prompt limits in PROTOCOL.md "Pairing" (one `auth` per
      link, 3 new keys per device and 6 in all per 10 minutes, 10 minutes of
      silence for a device after a refusal). `pair_request` carries
      `registered_at_ms`, the device's registration date, for the dialog.
+     The first `{pending}` is `{"pending":true,"asked":false}`: the phone is held while the app
+     decides, and the app may let it in by itself (its stored list still loading after a relaunch,
+     a tagged dev build's own phone, Approve Phone Requests Automatically). hostd sends
+     `{"pending":true,"asked":true}` only once the app's `pair_asking` line names the request (its
+     prompt, or a row in Settings > Mobile). The phone says "Approve this iPhone on <Mac>" only for
+     that, or for a plain `{pending}` from an older Mac; a held phone shows its usual loading state.
 5. A channel the phone opens after `auth` waits for its outcome, at most
    the signature and approval waits, so a link still opens its workspaces,
    chats and Feed channels at once (fast connect). It is served only if
@@ -274,7 +281,7 @@ Following the relay rules in the repository's CLAUDE.md:
     as the existing same-uid file-write risk in acpmux (`hub/person.rs`: an
     agent that edits `config.json` can already widen the policy).
   - The first pairing prompt asks the person at the Mac. If nobody is there,
-    the phone waits 120 s; Retry (Workspaces) asks again on the same link,
+    the phone waits 30 minutes; Retry (Workspaces) asks again on the same link,
     so an Allow given on the Mac since takes effect.
   - Prompt fatigue: hostd limits prompts per device id and in all, and a
     refusal silences that device id for 10 minutes whatever key it brings

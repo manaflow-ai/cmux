@@ -26,6 +26,7 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_AUTO_SESSION_SET,
     method::MUX_AUTO_SESSION_TRANSCRIPT,
     method::MUX_AUTO_SESSION_WAKE,
+    method::MUX_BG_REARM,
     method::MUX_BOOKMARK_GET,
     method::MUX_BOOKMARK_SET,
     method::MUX_BRIEFS,
@@ -39,6 +40,7 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_COMPOSERS,
     method::MUX_COMPOSER_SET,
     method::MUX_CUSTOMIZE_RUN,
+    method::MUX_DELETED,
     method::MUX_DETACH,
     method::MUX_DETACH_PARENT,
     method::MUX_DISPATCH,
@@ -47,6 +49,7 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_EVENTS,
     method::MUX_EXPORT,
     method::MUX_FELT_SNAPSHOT,
+    method::MUX_WATCHDOG_HOLD,
     method::MUX_FILE_PUT,
     method::MUX_FILE_PUT_BEGIN,
     method::MUX_FILE_PUT_CANCEL,
@@ -54,6 +57,7 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_FILE_PUT_FINISH,
     method::MUX_FILE_PUT_STATUS,
     method::MUX_FLEET_HOLD,
+    method::MUX_FORK_MERGE,
     method::MUX_GITHUB_ACTION,
     method::MUX_GITHUB_APP_LEASE,
     method::MUX_GITHUB_REST,
@@ -71,6 +75,8 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_INFO,
     method::MUX_KEEP,
     method::MUX_KILL,
+    method::MUX_LAST_REPLIES,
+    method::MUX_LIFECYCLE,
     method::MUX_MACHINE_INFO,
     method::MUX_MAIL_ACK,
     method::MUX_MAIL_READ,
@@ -100,7 +106,6 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_PROMPTS_DELETE,
     method::MUX_PROMPTS_LIST,
     method::MUX_PROMPTS_SAVE,
-    method::MUX_PROMPT_COACH,
     method::MUX_QUEUE_APPROVE,
     method::MUX_QUEUE_DECLINE,
     method::MUX_QUEUE_EDIT,
@@ -120,6 +125,7 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_SESSION_AUTH,
     method::MUX_SESSION_FILES,
     method::MUX_SESSION_HOLD,
+    method::MUX_SESSION_RESOURCES,
     method::MUX_SET_DIRECTORIES,
     method::MUX_SET_POLICY,
     method::MUX_SET_TOOLS,
@@ -140,15 +146,25 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_TASKS,
     method::MUX_TASK_NEW,
     method::MUX_TEAM_ACK,
+    method::MUX_TEAM_CUSTOMIZATION,
+    method::MUX_TEAM_CUSTOMIZE,
+    method::MUX_TEAM_HANDOFF,
     method::MUX_TEAM_INBOX,
     method::MUX_TEAM_LISTEN,
+    method::MUX_TEAM_NAVIGATOR,
+    method::MUX_TEAM_PICK,
     method::MUX_TEAM_READ,
     method::MUX_TEAM_SEND,
+    method::MUX_TEAM_SESSION_INFO,
     method::MUX_TRANSCRIPT_OFFLOAD,
     method::MUX_TURN_FRAMES,
     method::MUX_TURN_SHOTS,
+    method::MUX_LIVE,
+    method::MUX_LIVE_LIST,
     method::MUX_ROOMS,
+    method::MUX_FOLLOW,
     method::MUX_TYPING,
+    method::MUX_UNDELETE,
     method::MUX_UPLOADS_KEEP,
     method::MUX_USAGE,
     method::MUX_V2,
@@ -176,6 +192,7 @@ const FEATURES: &[&str] = &[
     "eventPaging",
     "eventStream",
     "harnessInventory",
+    crate::last_reply::LAST_REPLY_FEATURE,
     "messageSuperseded",
     "permissionGroups",
     "personChallenge",
@@ -184,6 +201,7 @@ const FEATURES: &[&str] = &[
     "promptAccepted",
     "promptWithdraw",
     "queueEdit",
+    crate::last_reply::REPLY_SLOT_FEATURE,
     "sessionTransfer",
     "steerInterrupt",
     "surfaces",
@@ -212,6 +230,7 @@ const FEATURES: &[&str] = &[
     crate::hub::fork_subagent::FEATURE,
     crate::hub::journal_restore::PAGES_FEATURE,
     crate::hub::pause::FEATURE,
+    crate::hub::presence::PEER_FEATURE,
     crate::hub::register::AUTO_FEATURE,
     crate::hub::release_to_watch::FEATURE,
     crate::hub::require_asking::FEATURE,
@@ -223,6 +242,7 @@ const FEATURES: &[&str] = &[
     crate::prompt_uploads::FEATURE,
     crate::request_cancel::FEATURE,
     crate::sender_token::FEATURE,
+    super::super::bg_rearm::FEATURE,
     super::super::client_features::UNSENT_FEATURE,
     super::super::dual_requests::FEATURE,
     super::super::fork_through::FORK_REQUEST_FEATURE,
@@ -238,8 +258,23 @@ pub(super) fn initialize(
     conn: &Arc<Conn>,
     params: &Value,
 ) -> Result<Value, RpcError> {
+    // A hello that names an ABI range this build shares nothing with is refused, typed, before
+    // anything is noted (`protocol/range.rs`); one that names none is a client from before the
+    // field and is served as before.
+    if params.pointer("/_meta/acpmux/abi").is_some() {
+        let (ours, theirs) = (
+            crate::protocol::range::AbiRange::ours(),
+            crate::protocol::range::AbiRange::of(params),
+        );
+        if ours.common(theirs).is_none() {
+            return Err(crate::protocol::range::refusal(ours, theirs));
+        }
+    }
     // Also set in order before the next request runs (`note_initialize`).
     note_initialize(conn, params);
+    // Its ABI hello, counted once here for `_acpmux/status` (`note_initialize` runs twice per
+    // `initialize`); nothing in it can fail the connection.
+    crate::abi_hello::note(crate::abi_hello::read(params));
     // A client that only observes (cmux-tui's chat notices watch) keeps no daemon whose
     // owner app exited (`daemon/unused_exit.rs`, R-LIFECYCLE ORPHANS).
     if params.pointer("/_meta/acpmux/observer").and_then(Value::as_bool) == Some(true) {
@@ -259,7 +294,7 @@ pub(super) fn initialize(
             "sessionCapabilities": {"list": {}, "fork": {}, "resume": {}, "close": {}, "delete": {}},
         },
         "authMethods": [],
-        "_meta": {"acpmux": {"version": VERSION, "build": crate::hub::build(), "capabilities": capabilities,
+        "_meta": {"acpmux": {"version": VERSION, "abi": crate::protocol::ABI, "abiMin": crate::protocol::range::ABI_MIN, "build": crate::hub::build(), "capabilities": capabilities,
         // `local`: the unix socket or the proven local app
         // (`local_app.rs`), which the session pool serves.
         "origin": match conn.origin { Origin::Web => "remote", Origin::Peer => "peer", _ => "local" },
@@ -286,8 +321,21 @@ pub(super) fn initialize(
         // The daemon run decision proofs bind (`hub/person.rs`).
         "personInstance": hub.person.instance(),
         "extensions": EXTENSIONS, "operations": crate::hub::HANDOFF_OPERATIONS.iter().chain(crate::hub::PERMISSION_GROUP_OPERATIONS.iter()).chain(super::super::fork_through::FORK_OPERATIONS.iter()).collect::<Vec<_>>(), "handoff": {"maxCapsuleBytes": crate::hub::MAX_CAPSULE_BYTES},
-        "features": FEATURES, "trustGate": true}}
+        "features": FEATURES, "trustGate": true,
+        // The phone refusal reasons this acpmux sends beyond `device.revoked` (`pairing.rs`), to
+        // every connection: a phone tells them from an acpmux that sends only that one.
+        "reasons": super::super::pairing::REASONS}}
     });
+    // The `acpmux.v2` surfaces this run serves (read once, at start: `daemon.rs` `v2_handle`), to
+    // a local client: it asks for a v2 surface only where one is on. The pane asked for its chat
+    // rows on every page and was refused on a daemon with none, before it attached as v1. Left
+    // out while a config write holds the lock: a client then asks, as of a daemon before the field.
+    if matches!(conn.origin, Origin::Local | Origin::LocalApp)
+        && let Ok(config) = hub.config.try_read()
+        && let Some(meta) = reply.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut)
+    {
+        meta.insert("v2Surfaces".to_owned(), json!(config.acpmux_v2.enabled()));
+    }
     // This link carries the v2 list stream (`link_v2.rs`): the one change `peers` makes
     // to what v1 sends a link.
     if conn.list_stream
@@ -387,6 +435,9 @@ pub(in crate::server) fn note_initialize(conn: &Conn, params: &Value) {
         if link && let Some(bytes) = peer_send_window() {
             conn.out.set_window(bytes);
         }
+        if link && let Some(machine) = crate::caller_stats::peer_machine(params) {
+            let _ = conn.peer_machine.set(machine);
+        }
     }
     // Only over a link that read this machine's peer token over ssh, never a paired device's
     // (`hub/github_owner.rs`). It counts from its `_acpmux/watch`, once the Mac's side of the
@@ -400,6 +451,9 @@ pub(in crate::server) fn note_initialize(conn: &Conn, params: &Value) {
     conn.peer_row_batches.store(batches == Some(true), Ordering::SeqCst);
     // The features it reads (`client_features.rs`); none listed: a client from before the list.
     conn.client_features.note(params);
+    // The revision its events and replies are written at (`abi_compat.rs`): its own, when older.
+    let down = crate::abi_compat::target(crate::abi_hello::read(params).abi);
+    conn.abi_down.store(down.unwrap_or(0), Ordering::SeqCst);
     // Opt-in too (`chunk_deltas.rs`): a client that does not ask hears every chunk's whole event.
     // A peer's link reads text masked (`peer_text.rs`), so it is never sent the compact form.
     let deltas = params.pointer("/_meta/acpmux/chunkDeltas").and_then(Value::as_bool);
@@ -410,5 +464,11 @@ pub(in crate::server) fn note_initialize(conn: &Conn, params: &Value) {
     // Opt-in too (`time_breakdown_gate.rs`): a client that does not ask keeps every breakdown.
     let omit = params.pointer("/_meta/acpmux/omitTimeBreakdown").and_then(Value::as_bool);
     conn.omit_time_breakdown.store(omit == Some(true), Ordering::SeqCst);
-    *conn.sent_rows.lock_or_recover() = Default::default();
+    *conn.sent_rows.lock_or_recover() = super::super::session_patch::SentRows::bounded(
+        super::super::session_patch::bound(conn.raw_text),
+    );
 }
+
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "initialize_tests.rs"]
+mod tests;

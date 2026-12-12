@@ -1,7 +1,5 @@
-// Initial geometry of PermissionCard and QuestionCard, before their ResizeObserver reports.
-// Keep the frame on the shared grid; interactive expansion is still measured by the transcript.
-import { layout, prepare, prepareWithSegments, layoutWithLines } from "@chenglou/pretext";
-import "../measureContext";
+// Initial geometry of PermissionCard and QuestionCard, before TanStack Virtual's ResizeObserver reports.
+// Keep the frame on the shared grid; interactive expansion is measured natively by the transcript.
 import typeScale from "../../../../../schemas/type-scale/type-scale.json";
 import { chatDensityTextScale, drawnFontSize, chatDisplay, chatMetrics } from "../chatDisplay";
 import { chatUiFontVariables, chatUiMeasureStack, chatUiTracking } from "../chatUiFont";
@@ -16,8 +14,6 @@ import { experimentArm } from "../../../experiments/experiment";
 import type { NextStepAsk } from "../conversation/nextStepAsk";
 import { gridLength } from "../transcriptGrid";
 import {
-  alwaysAllowScope,
-  commandPreview,
   optionButtonLabel,
   permissionAnswers,
   permissionCommand,
@@ -47,47 +43,29 @@ export function cardLetterSpacing(size: number, step?: string): number {
   return name && !chatDisplay().uiFamily ? chatUiTracking(chatDisplay().uiFont, name) * size : 0;
 }
 
-// The same line breaker as prose estimates, using the card's UI font rather than chat text size.
+// Pure-math line height estimate without OffscreenCanvas; real DOM height is measured by ResizeObserver.
 function textHeight(
   text: string,
   width: number,
   size: number,
   line: number,
   mono = false,
-  weight = 400,
+  _weight = 400,
   typography?: { font: string; letterSpacing: number; preserveWhitespace: boolean },
 ): number {
   const room = Math.max(1, width);
   if (!mono && !typography?.preserveWhitespace) text = text.replace(/\s+/g, " ");
-  try {
-    return layout(
-      prepare(text, typography?.font ?? `${weight} ${size}px ${mono ? "monospace" : cardFont()}`, {
-        whiteSpace: "pre-wrap",
-        letterSpacing: typography?.letterSpacing ?? (mono ? 0 : cardLetterSpacing(size)),
-      }),
-      room,
-      line,
-    ).height;
-  } catch {
-    const columns = Math.max(1, Math.floor(room / (size * (mono ? 0.6 : 0.55))));
-    return text.split("\n").reduce((count, part) => count + Math.max(1, Math.ceil(part.length / columns)), 0) * line;
-  }
+  const charW = Math.max(4, size * (mono ? 0.6 : 0.54) + (typography?.letterSpacing ?? 0));
+  const columns = Math.max(1, Math.floor(room / charW));
+  let lines = 0;
+  for (const part of text.split("\n")) lines += Math.max(1, Math.ceil(part.length / columns));
+  return lines * line;
 }
 
 function textWidth(text: string, size: number, weight = 400, step?: string): number {
-  try {
-    return (
-      layoutWithLines(
-        prepareWithSegments(text, `${weight} ${size}px ${cardFont()}`, {
-          letterSpacing: cardLetterSpacing(size, step),
-        }),
-        Infinity,
-        size,
-      ).lines[0]?.width ?? 0
-    );
-  } catch {
-    return text.length * size * 0.55;
-  }
+  const tracking = cardLetterSpacing(size, step);
+  const weightFactor = weight >= 600 ? 0.58 : 0.54;
+  return text.length * (size * weightFactor + tracking);
 }
 
 function wrappedRows(widths: number[], room: number, gap: number): number {
@@ -118,11 +96,19 @@ export function permissionCardHeight(permission: AcpmuxPermission | undefined, w
   return height;
 }
 
-// PermissionCard's frame (a Surface role="ask", ui/surface, the --surface-ask-* variables): 16px
-// padding all round, the header row, the body, the command and scope, the edits and the answers as
-// siblings 8px apart; the body's lines 4px apart; the answers rows of 28px buttons, 8px apart.
-const EDGE = 16;
+// PermissionCard's frame (a Surface role="ask", ui/surface, Unified C2's padding in styles.css): 12px
+// over and under, 14px at the sides, the header row, the body, the command's and the edits' wells and the
+// answers as siblings 8px apart; the body's lines 4px apart; the answers rows of 28px buttons, 8px apart.
+const EDGE = 12;
+const SIDE = 14;
 const GAP = 8;
+/// The wells' heights (permissions/AskCard.tsx, styles.css `.acpmux-ask-well-scroll`): a command at most
+/// 136px, its lines 18px in 8px by 10px of padding; a diff at most 204px.
+const CODE_WELL = 136;
+const DIFF_WELL = 204;
+/// The space between a question card's option rows and a next-step card's answers (questionCard.css
+/// .acpmux-question-rows, NextStepCard.css .acpmux-next-step__answers).
+const ROW_GAP = 4;
 const CONTROL_ROW = 28;
 /// The width of the chevron segment a plan's Approve plan is joined to (styles.css `.acpmux-plan-build-chevron`).
 const PLAN_BUILD_CHEVRON = 26;
@@ -131,7 +117,7 @@ function estimatePermission(permission: AcpmuxPermission, width: number, scale: 
   // The prompt bubble's padding in the card's unscaled units: drawn at the density text scale (conversation.css).
   if (permission.question)
     return questionHeight(permission.question, width / scale, chatDensityTextScale() / scale) * scale;
-  const room = Math.max(1, width / scale - 2 * EDGE);
+  const room = Math.max(1, width / scale - 2 * SIDE);
   const external = permission.externalAccess;
   const plan = permission.plan;
   let height = 2 * EDGE + body.lineHeight;
@@ -144,18 +130,14 @@ function estimatePermission(permission: AcpmuxPermission, width: number, scale: 
   if (lines.length) height += GAP + lines.reduce((sum, line) => sum + line, 0) + 4 * (lines.length - 1);
   const { allowOnce, allowAlways, deny, others } = permissionAnswers(permission.options);
   const command = permissionCommand(permission);
-  const scoped = !external && Boolean(permission.scope || (allowAlways && alwaysAllowScope(permission, allowAlways)));
-  if (command || scoped) height += GAP;
   if (command) {
-    const preview = commandPreview(command);
-    const line = detail.size * 1.5;
-    const full = textHeight(preview.line, room - 2 * GAP, detail.size, line, true);
-    height += 2 * GAP + Math.min(2 * line, full);
-    if (preview.more || full > 2 * line) height += 4 + caption.size * 1.3;
+    const full = textHeight(command, room - 20, detail.size, detail.size * 1.5, true);
+    height += GAP + Math.min(CODE_WELL, 16 + full);
   }
-  if (scoped) height += (command ? GAP : 0) + caption.size * 1.3;
+  // A proposed edit's well: most diffs fill it; ResizeObserver reports a short one.
+  if (permission.diffs?.length) height += GAP + DIFF_WELL;
   const labels = [
-    ...(allowOnce ? [translate(plan ? "permission.plan.approve" : "permission.allowOnce")] : []),
+    ...(allowOnce ? [translate(plan ? "permission.plan.approve" : "permission.allow")] : []),
     ...(allowAlways
       ? [
           translate(
@@ -251,12 +233,13 @@ function questionHeight(question: AgentQuestion, width: number, bubbleScale = 1)
     const flex = layout === "split" ? [220, 2, 280, 3] : layout === "even" ? [260, 1, 280, 1] : undefined;
     const beside = flex !== undefined && box >= flex[0]! + 8 + flex[2]!;
     const rowsWidth = beside ? flex[0]! + ((box - flex[0]! - 8 - flex[2]!) * flex[1]!) / (flex[1]! + flex[3]!) : box;
-    // A row's label: the row's 8 px padding each side, the 20 px mark and its 10 px gap.
+    // A row's label: the row's 8 px padding each side, the 20 px mark and its 10 px gap. Rows sit
+    // 4 px apart (questionCard.css .acpmux-question-rows).
     const rowRoom = Math.max(1, rowsWidth - 46);
     let rows = each.options.reduce(
       (sum, option, index) =>
         sum +
-        (index ? 2 : 0) +
+        (index ? ROW_GAP : 0) +
         Math.max(
           36,
           16 +
@@ -266,9 +249,9 @@ function questionHeight(question: AgentQuestion, width: number, bubbleScale = 1)
       0,
     );
     if (preview) {
-      // Inline opens under its row, 2 px below it, past the mark; beside, the taller column sets the
+      // Inline opens under its row, a row gap below it, past the mark; beside, the taller column sets the
       // height; under the rows, 8 px below them, the body's width.
-      if (layout === "inline") rows += 2 + previewHeight(preview, rowsWidth - 38);
+      if (layout === "inline") rows += ROW_GAP + previewHeight(preview, rowsWidth - 38);
       else if (beside) rows = Math.max(rows, previewHeight(preview, box - rowsWidth - 8));
       else rows += 8 + previewHeight(preview, box);
     }
@@ -302,7 +285,7 @@ function previewHeight(option: QuestionOption, width: number): number {
 /// pane that cannot send draws the same rows read only and its reason in the typed answer's row.
 /// Waiting: the 8 px inset, the 28 px "Needs your input" line, a wrap-up's recap (2 px over it, 8 under),
 /// the question as a 14/20 title (8 lines at most) and its muted line (4 at most) in 8 px of side
-/// padding, Show more under them when either is cut, then each answer's row, 2 px apart: 36 px, or its
+/// padding, Show more under them when either is cut, then each answer's row, 4 px apart: 36 px, or its
 /// label's lines when it wraps beside the number and the arrow; then the last row's 36 px under its 8 px
 /// gap. Answered or superseded: 12 px over and under, the recap and 8 + 8 px under it, the question
 /// and, 2 px under it, the answer, in 16 px of side padding. A recap alone: its box, 12 px over and
@@ -320,15 +303,11 @@ export function nextStepCardHeight(
   const bodyLine = body.lineHeight * textScale;
   const room = Math.max(1, width - 32);
   const prose = (value: string, available = room) => textHeight(plainText(value), available, bodySize, bodyLine);
-  // The recap box's hairline, a device line at any size.
-  if (!ask.question) return ask.recap ? 24 + 1 + prose(ask.recap, room - 1) : 0;
+  if (!ask.question) return 0;
   if (settled && (settled.answer !== undefined || settled.superseded)) {
     const made = ask.options.find((option) => option.key && option.label === settled.answer)?.key;
     return (
-      24 +
-      (ask.recap ? prose(ask.recap) + 16 : 0) +
-      prose(ask.question) +
-      (settled.answer !== undefined ? 2 + prose(made ? translate(made) : settled.answer) : 0)
+      24 + prose(ask.question) + (settled.answer !== undefined ? 2 + prose(made ? translate(made) : settled.answer) : 0)
     );
   }
   const contentSize = drawnFontSize(chatDisplay());
@@ -336,7 +315,6 @@ export function nextStepCardHeight(
   const question = textHeight(plainText(ask.question), room, contentSize, titleLine);
   const detailLines = ask.detail ? prose(ask.detail) : 0;
   let height = 16 + 28;
-  if (ask.recap) height += 2 + prose(ask.recap) + 8;
   height += 2 + Math.min(8 * titleLine, question) + (ask.detail ? 2 + Math.min(4 * bodyLine, detailLines) : 0) + 8;
   // Show more: its caption line, 4 px tucked under the text and 8 px over the answers.
   if (question > 8 * titleLine + 0.5 || detailLines > 4 * bodyLine + 0.5)
@@ -346,7 +324,7 @@ export function nextStepCardHeight(
   const labelRoom = Math.max(1, width - (16 + 16 + 20 + 12 + 2 * 10));
   ask.options.forEach((option, index) => {
     const label = option.key ? translate(option.key) : plainText(option.label);
-    height += (index ? 2 : 0) + Math.max(36, 16 + textHeight(label, labelRoom, bodySize, bodyLine));
+    height += (index ? ROW_GAP : 0) + Math.max(36, 16 + textHeight(label, labelRoom, bodySize, bodyLine));
   });
   return height + (ask.options.length ? 8 + 36 : 0);
 }

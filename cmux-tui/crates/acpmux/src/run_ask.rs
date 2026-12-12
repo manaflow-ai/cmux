@@ -443,7 +443,7 @@ fn exit_code(status: ExitStatus) -> i32 {
 /// error with its reason; a command that ran exits 0 here whatever its own exit, which the result
 /// carries.
 pub async fn run_cli(file: String) -> Result<()> {
-    use crate::cli::errors::{AppError, Code};
+    use crate::errors::{AppError, Code};
     let text = if file == "-" {
         let mut text = String::new();
         std::io::stdin().read_to_string(&mut text)?;
@@ -460,10 +460,10 @@ pub async fn run_cli(file: String) -> Result<()> {
     let scheduler = scheduler_bin();
     let result =
         tokio::task::spawn_blocking(move || execute(&ask, &plan, &remote, &scheduler)).await??;
-    crate::cli::output::print_json(&result.to_json());
+    crate::output::print_json(&result.to_json());
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "run_ask_tests.rs"]
 mod tests;

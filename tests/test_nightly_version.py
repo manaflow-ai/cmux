@@ -16,6 +16,7 @@ import threading
 import sys
 import tempfile
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "nightly_version.py"
@@ -55,12 +56,13 @@ def test_next_track_starts_at_1_0_0():
 
 def test_next_base_comes_from_the_cmux_tui_workspace():
     # cmux-tui/Cargo.toml [workspace.package] is the one cmux-next version;
-    # nightly.yml passes `next-base` to `marketing`. The shipped line is 1.0.0.
+    # nightly.yml passes `next-base` to `marketing`. The shipped line is 2.0.0.
     result = run("next-base")
     assert result.returncode == 0, result.stderr
     base = result.stdout.strip()
-    assert base == "1.0.0", base
-    assert marketing("nightly-next", next_base=base).startswith("1.0.0-nightly.")
+    assert base == "2.0.0", base
+    assert marketing("nightly-next", next_base=base).startswith("2.0.0-nightly.")
+    assert marketing("rc", project=base, next_base=base).startswith("2.0.0-rc.")
 
 
 def test_next_base_refuses_a_workspace_without_a_version():

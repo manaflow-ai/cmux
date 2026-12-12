@@ -1,7 +1,7 @@
 // Who answers a page's permission request (CefPermissionHandler::OnShowPermissionPrompt).
 // Chromium's own bubble anchors to a toolbar cmux never shows, so a request left with Chromium
 // is never answered: the page's promise stays pending for as long as the page lives. The kinds a
-// page waits on (location, camera, microphone, notifications) go to the host's prompt bar instead.
+// page waits on (location, camera, microphone, clipboard, notifications) go to the host's prompt bar instead.
 // No CEF dependency, so the test compiles it alone (scripts/cmux-next/test-permission-prompt-policy-cpp.sh);
 // shim_permissions.mm checks these bit values against CEF's own.
 #ifndef CMUX_SHIM_PERMISSION_PROMPT_POLICY_H_
@@ -14,9 +14,17 @@ namespace cmux_shim {
 // cef_permission_request_types_t bits.
 constexpr uint32_t kPermissionCameraPanTiltZoom = 1u << 1;
 constexpr uint32_t kPermissionCamera = 1u << 2;
+constexpr uint32_t kPermissionClipboard = 1u << 4;
 constexpr uint32_t kPermissionGeolocation = 1u << 8;
 constexpr uint32_t kPermissionMicrophone = 1u << 12;
 constexpr uint32_t kPermissionNotifications = 1u << 15;
+// Chromium Local Network Access (CMUX-2527): unified deprecated bit (1 << 25)
+// and split local-network (1 << 26) / loopback-network (1 << 27) bits.
+constexpr uint32_t kPermissionLocalNetworkAccess = 1u << 25;
+constexpr uint32_t kPermissionLocalNetwork = 1u << 26;
+constexpr uint32_t kPermissionLoopbackNetwork = 1u << 27;
+constexpr uint32_t kLocalNetworkPermissionsMask =
+    kPermissionLocalNetworkAccess | kPermissionLocalNetwork | kPermissionLoopbackNetwork;
 
 // The kinds the host asks about in its prompt bar. Camera and microphone ask there too: left with
 // Chromium, a video call's getUserMedia() never resolved (meet.google.com waited on a camera it
@@ -62,9 +70,14 @@ enum class PermissionPromptRoute {
 };
 
 // The route of a request for `requested` (a set of cef_permission_request_types_t bits).
-// A request that groups a host kind or notifications with another kind stays with Chromium.
+// Clipboard, notifications, and each local/loopback network bit use separate questions.
+// Never grant other bits with them (including mixing local-network with loopback-network).
 inline PermissionPromptRoute RoutePermissionPrompt(uint32_t requested) {
-  if (requested == kPermissionNotifications) return PermissionPromptRoute::kHost;
+  if (requested == kPermissionClipboard || requested == kPermissionNotifications ||
+      requested == kPermissionLocalNetworkAccess || requested == kPermissionLocalNetwork ||
+      requested == kPermissionLoopbackNetwork) {
+    return PermissionPromptRoute::kHost;
+  }
   if (requested == 0 || (requested & ~kHostPermissions) != 0) return PermissionPromptRoute::kChromium;
   return PermissionPromptRoute::kHost;
 }

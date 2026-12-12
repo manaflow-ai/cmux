@@ -7,13 +7,13 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
-use super::copy::{self, Action as CopyAction};
+use super::copy::{self, Action as CopyAction, Source as CopySource};
 use super::helper::{self, Signing};
 use super::live::{self, Daemon, Phases, Store};
 use super::resolve::{self, Spec, Unresolved};
 use super::{
     ChannelApply, Command, Live, Plan, Scope, app_build, apply_channel, choose, finish, nearest,
-    parse, plan_human, plan_json, try_live, try_live_checked, undo_live,
+    parse, plan_human, plan_json, pull_copy, try_live, try_live_checked, undo_live,
 };
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -164,7 +164,9 @@ fn found(targets: Value) -> Live {
 /// owner from the same file (`respawn`), or none comes back.
 struct FakeDaemon {
     pid: Cell<i32>,
-    exe: PathBuf,
+    exe: std::cell::RefCell<PathBuf>,
+    /// Where the next owner runs from, when the app starts it from somewhere else than `exe`.
+    next_exe: Option<PathBuf>,
     respawn: bool,
     terminated: Cell<u32>,
     /// `server status` cannot tell (it timed out, or the daemon is wedged).
@@ -175,7 +177,8 @@ impl FakeDaemon {
     fn new(exe: PathBuf, respawn: bool) -> Self {
         Self {
             pid: Cell::new(100),
-            exe,
+            exe: std::cell::RefCell::new(exe),
+            next_exe: None,
             respawn,
             terminated: Cell::new(0),
             probe_fails: Cell::new(false),
@@ -188,11 +191,14 @@ impl Daemon for FakeDaemon {
         if self.probe_fails.get() {
             return Err("server status gave no answer in 10 s".to_owned());
         }
-        Ok((self.pid.get() > 0).then(|| (self.pid.get(), self.exe.clone())))
+        Ok((self.pid.get() > 0).then(|| (self.pid.get(), self.exe.borrow().clone())))
     }
     fn terminate(&self, pid: i32) {
         assert_eq!(pid, self.pid.get(), "only the current owner is signalled");
         self.terminated.set(self.terminated.get() + 1);
+        if let Some(next) = &self.next_exe {
+            *self.exe.borrow_mut() = next.clone();
+        }
         self.pid.set(if self.respawn { pid + 1 } else { 0 });
     }
     fn owner_wait(&self) -> Duration {
@@ -215,12 +221,33 @@ fn live_files(fixture: &Fixture, live: &Live) -> Vec<live::Wanted> {
 fn app_try_parse_reads_try_undo_status_and_dry_run() {
     assert_eq!(
         parse(&words(&["43455"])).unwrap(),
-        Command::Try { target: "43455".into(), dry_run: false, app: None }
+        Command::Try { target: "43455".into(), dry_run: false, app: None, beside: false }
     );
     assert_eq!(
         parse(&words(&["--dry-run", "lane/app-try", "--app", "/A.app"])).unwrap(),
-        Command::Try { target: "lane/app-try".into(), dry_run: true, app: Some("/A.app".into()) }
+        Command::Try {
+            target: "lane/app-try".into(),
+            dry_run: true,
+            app: Some("/A.app".into()),
+            beside: true
+        }
     );
+    assert_eq!(
+        parse(&words(&["lane/app-try", "--in-place"])).unwrap(),
+        Command::Try { target: "lane/app-try".into(), dry_run: false, app: None, beside: false }
+    );
+    assert_eq!(
+        parse(&words(&["43455", "--beside"])).unwrap(),
+        Command::Try { target: "43455".into(), dry_run: false, app: None, beside: true }
+    );
+    assert_eq!(
+        parse(&words(&["ours/next"])).unwrap(),
+        Command::Try { target: "ours/next".into(), dry_run: false, app: None, beside: true }
+    );
+    assert!(parse(&words(&["ours/next", "--in-place"])).is_err());
+    assert!(parse(&words(&["lane/x", "--beside", "--in-place"])).is_err());
+    assert!(parse(&words(&["status", "--beside"])).is_err());
+    assert!(parse(&words(&[".", "--in-place"])).is_err());
     assert_eq!(parse(&words(&["undo"])).unwrap(), Command::Undo { dry_run: false });
     assert_eq!(parse(&words(&["undo", "--dry-run"])).unwrap(), Command::Undo { dry_run: true });
     assert_eq!(parse(&words(&["status"])).unwrap(), Command::Status);
@@ -361,8 +388,120 @@ fn nightly_live_channel_takes_daemon_from_past_the_whole_app_floor() {
     assert!(error.contains("daemon_from does not start"), "{error}");
 }
 
+#[test]
+fn a_cli_outside_its_app_finds_the_app_through_the_bundled_cli_path() {
+    let nightly = "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux";
+    let clone = Path::new("/Users/u/.local/lib/cmux-copy/cmux");
+    let app = Some(PathBuf::from("/Applications/cmux NIGHTLY.app"));
+    // The bundle's own CLI is its app, whatever the variable says.
+    let stable = "/Applications/cmux.app/Contents/Resources/bin/cmux";
+    assert_eq!(super::exe_app(Some(Path::new(nightly)), Some(stable.as_ref())), app);
+    // A copy outside the bundle is the app the variable names.
+    assert_eq!(super::exe_app(Some(clone), Some(nightly.as_ref())), app);
+    // Neither: no app, as before.
+    assert_eq!(super::exe_app(Some(clone), None), None);
+    assert_eq!(super::exe_app(Some(clone), Some("".as_ref())), None);
+    assert_eq!(super::exe_app(Some(clone), Some("/usr/local/bin/cmux".as_ref())), None);
+}
+
 fn copy_of(tree: &str, from: Option<&str>, action: CopyAction, dry_run: bool) -> Command {
-    Command::Copy { tree: tree.into(), from: from.map(PathBuf::from), action, dry_run }
+    let source = CopySource::Tree(tree.into());
+    Command::Copy { source, from: from.map(PathBuf::from), action, dry_run }
+}
+
+fn pull_copy_of(number: u64, from: Option<&str>, action: CopyAction, dry_run: bool) -> Command {
+    let source = CopySource::Pull(number);
+    Command::Copy { source, from: from.map(PathBuf::from), action, dry_run }
+}
+
+#[test]
+fn app_try_pr_with_a_copy_flag_is_the_pr_in_a_copy() {
+    // A bare PR stays a try: its build first, the copy only when there is none (run_try).
+    assert_eq!(
+        parse(&words(&["43455"])).unwrap(),
+        Command::Try { target: "43455".into(), dry_run: false, app: None, beside: false }
+    );
+    assert_eq!(
+        parse(&words(&["43455", "--stop"])).unwrap(),
+        pull_copy_of(43455, None, CopyAction::Stop, false)
+    );
+    assert_eq!(
+        parse(&words(&["#43455", "--extract"])).unwrap(),
+        pull_copy_of(43455, None, CopyAction::Extract, false)
+    );
+    assert_eq!(
+        parse(&words(&["43455", "--from", "/A.app", "--dry-run"])).unwrap(),
+        pull_copy_of(43455, Some("/A.app"), CopyAction::Run, true)
+    );
+    assert_eq!(
+        parse(&words(&["https://github.com/manaflow-ai/cmux/pull/43455", "--delete"])).unwrap(),
+        pull_copy_of(43455, None, CopyAction::Stop, false)
+    );
+    assert!(parse(&words(&["43455", "--stop", "--dry-run"])).is_err());
+    assert!(parse(&words(&["43455", "--stop", "--extract"])).is_err());
+}
+
+#[test]
+fn app_try_falls_to_a_copy_only_for_a_pr_with_no_build() {
+    let none = Plan::None { why: vec!["the nightly feed has no build".into()] };
+    let full = Plan::Full { build: json!({ "build": "500" }), from: "400".into(), nearest: false };
+    assert_eq!(pull_copy(&Spec::Pull(47198), &none), Some(47198));
+    assert_eq!(pull_copy(&Spec::Pull(47198), &full), None);
+    assert_eq!(pull_copy(&Spec::Branch("lane/x".into()), &none), None);
+    assert_eq!(pull_copy(&Spec::Commit(COMMIT.into()), &none), None);
+}
+
+#[test]
+fn app_try_pr_copy_fetches_the_pr_with_git_into_side_pr_n() {
+    let job = copy::Job::pull(47198, Path::new("/src/cmux"));
+    let from = Path::new("/Applications/cmux NIGHTLY.app");
+    let argv = |action, dry_run| -> Vec<String> {
+        copy::engine_args(action, &job, from, dry_run, false)
+            .iter()
+            .map(|word| word.to_string_lossy().into_owned())
+            .collect()
+    };
+    let engine = "/src/cmux/scripts/cmux-next/hot-verify.py";
+    assert_eq!(
+        argv(CopyAction::Run, false),
+        [
+            engine,
+            "run",
+            "--source",
+            "pr:47198",
+            "--app",
+            "/Applications/cmux NIGHTLY.app",
+            "--repo",
+            "/src/cmux",
+            "--side",
+            "pr-47198",
+            "--label",
+            "cmux PR #47198",
+        ]
+    );
+    assert_eq!(
+        argv(CopyAction::Run, true),
+        [
+            engine,
+            "plan",
+            "--source",
+            "pr:47198",
+            "--app",
+            "/Applications/cmux NIGHTLY.app",
+            "--repo",
+            "/src/cmux"
+        ]
+    );
+    assert_eq!(argv(CopyAction::Stop, false), [engine, "stop", "--side", "pr-47198", "--remove"]);
+    // The way back out names the PR, not a path.
+    let result = json!({ "copy": "/side/cmux PR #47198.app", "socket": "/tmp/s", "applied": {} });
+    let text = copy::running(&result, from, &job.arg);
+    assert!(text.contains("cmux app try 47198 --stop"), "{text}");
+    let needs = json!({ "plan": { "head": COMMIT, "build": { "Swift": ["a.swift"] } } });
+    let text = copy::needs_build_text(&needs, COMMIT, &job.side, "#47198");
+    assert!(text.contains("#47198 needs a build"), "{text}");
+    assert!(text.contains(&format!("--ref {COMMIT} --tag pr-47198")), "{text}");
+    assert_eq!(copy::REPO_ENV, "CMUX_APP_TRY_REPO");
 }
 
 #[test]
@@ -394,9 +533,9 @@ fn app_try_dot_is_the_working_tree_in_a_copy() {
 
 #[test]
 fn app_try_copy_flags_are_refused_where_they_mean_nothing() {
-    // A PR, branch or commit keeps its own behavior: the copy's flags are not its.
-    assert!(parse(&words(&["43455", "--stop"])).is_err());
+    // A branch or commit keeps its own behavior: the copy's flags are not its (a PR's: above).
     assert!(parse(&words(&["main", "--extract"])).is_err());
+    assert!(parse(&words(&["abc1234", "--stop"])).is_err());
     assert!(parse(&words(&["main", "--from", "/A.app"])).is_err());
     assert!(parse(&words(&[".", "--stop", "--extract"])).is_err());
     assert!(parse(&words(&[".", "--stop", "--dry-run"])).is_err());
@@ -450,10 +589,13 @@ fn app_try_copy_names_a_stable_side_per_checkout() {
 
 #[test]
 fn app_try_copy_routes_each_action_to_the_checkout_s_engine() {
-    let tree = Path::new("/src/cmux");
+    let mut job = copy::Job::tree(Path::new("/src/cmux"));
+    assert!(job.side.starts_with("try-cmux-"), "{}", job.side);
+    job.side = "try-cmux-abc123".into();
+    job.label = "cmux try-cmux-abc123".into();
     let from = Path::new("/Applications/cmux NIGHTLY.app");
     let argv = |action, dry_run| -> Vec<String> {
-        copy::engine_args(action, tree, from, "try-cmux-abc123", dry_run, false)
+        copy::engine_args(action, &job, from, dry_run, false)
             .iter()
             .map(|word| word.to_string_lossy().into_owned())
             .collect()
@@ -499,10 +641,10 @@ fn app_try_copy_routes_each_action_to_the_checkout_s_engine() {
 
 #[test]
 fn app_try_copy_with_no_from_lets_the_engine_pick_a_closer_golden_copy() {
-    let tree = Path::new("/src/cmux");
+    let job = copy::Job::tree(Path::new("/src/cmux"));
     let from = Path::new("/Applications/cmux NIGHTLY.app");
     let argv = |dry_run| -> Vec<String> {
-        copy::engine_args(CopyAction::Run, tree, from, "try-cmux-abc123", dry_run, true)
+        copy::engine_args(CopyAction::Run, &job, from, dry_run, true)
             .iter()
             .map(|word| word.to_string_lossy().into_owned())
             .collect()
@@ -895,6 +1037,50 @@ fn app_try_refuses_a_daemon_that_is_not_this_apps() {
     assert_eq!(daemon.terminated.get(), 0);
 }
 
+/// A daemon started from Sparkle's staging copy (deleted after the install), or whose file is gone
+/// or unnamed, is replaceable: the hand-over runs it again from the app's own bin.
+#[test]
+fn app_try_hands_over_a_daemon_from_sparkle_staging_or_a_gone_file() {
+    let staging = "Library/Caches/com.cmuxterm.app.nightly/org.sparkle-project.Sparkle/Installation/u5z/w8/cmux NIGHTLY.app/Contents/Resources/bin/cmux";
+    for stale in
+        [PathBuf::from(staging), PathBuf::from("/gone/cmux NIGHTLY.app/bin/cmux"), PathBuf::new()]
+    {
+        let fixture = fixture();
+        let files = live_files(&fixture, &found(good_targets()));
+        let mut daemon = FakeDaemon::new(stale.clone(), true);
+        daemon.next_exe = Some(fixture.app.join(live::BIN).join("cmux"));
+        let applied = try_live(
+            &fixture.app,
+            &files,
+            None,
+            &fixture.store,
+            &daemon,
+            &NoSigning,
+            &mut Phases::default(),
+        )
+        .unwrap_or_else(|error| panic!("{}: {error}", stale.display()));
+        assert!(applied.changed);
+        assert_eq!(read(&fixture.app, "cmux").as_deref(), Some(NEW_CMUX));
+        assert_eq!(daemon.terminated.get(), 1, "{}", stale.display());
+        assert_eq!(applied.steps["daemon"], "app handoff");
+    }
+}
+
+#[test]
+fn app_try_replaceable_exe_names_staging_gone_and_unnamed_only() {
+    let fixture = fixture();
+    let live_exe = fixture.app.join(live::BIN).join("cmux");
+    fs::create_dir_all(live_exe.parent().unwrap()).unwrap();
+    fs::write(&live_exe, b"x").unwrap();
+    assert!(!live::replaceable_exe(&live_exe));
+    assert!(live::replaceable_exe(Path::new("")));
+    assert!(live::replaceable_exe(Path::new("/nowhere/cmux")));
+    let staged = fixture.store.root.join("org.sparkle-project.Sparkle/Installation/a/cmux");
+    fs::create_dir_all(staged.parent().unwrap()).unwrap();
+    fs::write(&staged, b"x").unwrap();
+    assert!(live::replaceable_exe(&staged), "present, but a staging copy");
+}
+
 #[test]
 fn app_try_reads_the_short_commit_and_status_pid() {
     let fixture = fixture();
@@ -989,6 +1175,35 @@ fn compare_body(status: &str, ahead_by: u64) -> Vec<u8> {
                     listed(C1, &[C0]), listed(C3, &[C2])],
     }))
     .unwrap()
+}
+
+/// A landed commit CI built no live file of its own for takes the oldest later commit's that contains
+/// it: base-coalesce builds one commit per window, so most landed commits have none (2026-12-07: 29 of
+/// the newest 40 feat-cmux-next commits answered 404 for cmux-tui/<sha>/mac-live.json).
+#[test]
+fn app_try_takes_the_nearest_later_live_build_that_contains_the_commit() {
+    let descent = resolve::descent_in(C0, 200, &compare_body("ahead", 4)).unwrap();
+    let asked = std::cell::RefCell::new(Vec::new());
+    let read = |sha: &str| {
+        asked.borrow_mut().push(sha.to_owned());
+        match sha {
+            C2 | C3 => Live::Found(Box::new(
+                live::verify(&envelope(&payload(live::PURPOSE, sha, good_targets())), &keys(), sha)
+                    .unwrap(),
+            )),
+            C1 => Live::Refused("bad signature".to_owned()),
+            _ => Live::Missing,
+        }
+    };
+    let (sha, found) = resolve::nearest_live_in(C0, &descent, read).unwrap();
+    assert_eq!(sha, C2, "the oldest later build, not the newest");
+    assert!(matches!(found, Live::Found(ref payload) if payload.commit == C2));
+    // The commit itself is never asked again, a refused file is passed over, and the walk stops at the first.
+    assert_eq!(*asked.borrow(), vec![C1.to_owned(), C2.to_owned()]);
+    // The merged side branch's commit never contains it, so it is never asked.
+    assert!(!asked.borrow().iter().any(|sha| sha == SIDE));
+    // No later build at all: none.
+    assert!(resolve::nearest_live_in(C0, &descent, |_| Live::Missing).is_none());
 }
 
 #[test]
@@ -2027,4 +2242,127 @@ fn app_build_undo_after_an_update_drops_the_kept_original() {
     assert_eq!(super::undo_app(&global, &store, &last, COMMIT, &app, false), 0);
     assert!(!original.exists());
     assert_eq!(store.last().unwrap()["action"], "undo");
+}
+
+/// The Team-signed set with a zstd copy beside each signed file (`cmux_tui_team_sign.py pack`).
+fn packed_team_set(fixture: &Fixture, packed: &dyn Fn(&[u8]) -> Vec<u8>) -> Value {
+    let root = fixture.base.strip_prefix("file://").unwrap();
+    let mut completion = team_set(fixture);
+    for (file, signed) in [("cmux", SIGNED_CMUX), ("cmux-app-host", SIGNED_HOST)] {
+        let dir = Path::new(root).join(format!("tree/{TREE}/team-signed/{}", sha(signed)));
+        let body = packed(signed);
+        fs::write(dir.join(format!("{file}.zst")), &body).unwrap();
+        completion["files"][file]["zst_size"] = json!(body.len());
+    }
+    completion
+}
+
+#[test]
+fn a_set_with_a_zstd_copy_is_read_from_it_unpacked_and_checked_as_it_arrives() {
+    let fixture = fixture();
+    let completion = packed_team_set(&fixture, &|body| zstd::bulk::compress(body, 3).unwrap());
+    let files = live_files(&fixture, &found(good_targets()));
+    let signed = live::team_signed(files, TREE, &completion, &fixture.base).unwrap();
+    let cmux = signed.iter().find(|wanted| wanted.file == "cmux").unwrap();
+    assert!(cmux.zst_size.is_some());
+    // The plain file is gone: only the zstd copy can give the bytes.
+    let plain = Path::new(cmux.fetch_url.as_ref().unwrap().strip_prefix("file://").unwrap());
+    fs::remove_file(plain).unwrap();
+    let fetched = fixture.store.fetch_all(&signed);
+    assert_eq!(fetched.len(), signed.len());
+    let blob = fetched
+        .iter()
+        .zip(&signed)
+        .find(|(_, wanted)| wanted.file == "cmux")
+        .and_then(|(result, _)| result.clone().unwrap())
+        .unwrap();
+    assert_eq!(fs::read(blob).unwrap(), SIGNED_CMUX);
+    // Files the build lacks come back absent, in their place.
+    for (result, wanted) in fetched.iter().zip(&signed) {
+        assert_eq!(result.as_ref().unwrap().is_some(), wanted.binary.is_some(), "{}", wanted.file);
+    }
+}
+
+#[test]
+fn a_zstd_copy_of_other_bytes_falls_back_to_the_plain_file() {
+    let fixture = fixture();
+    // Each copy unpacks to other bytes than the set names: the sha256 check refuses it.
+    let completion =
+        packed_team_set(&fixture, &|_| zstd::bulk::compress(b"other bytes entirely", 3).unwrap());
+    let files = live_files(&fixture, &found(good_targets()));
+    let signed = live::team_signed(files, TREE, &completion, &fixture.base).unwrap();
+    let cmux = signed.iter().find(|wanted| wanted.file == "cmux").unwrap();
+    let blob = fixture.store.fetch(cmux).unwrap().unwrap();
+    assert_eq!(fs::read(blob).unwrap(), SIGNED_CMUX);
+    // Not zstd at all: the same.
+    let completion = packed_team_set(&fixture, &|_| b"not a zstd frame".to_vec());
+    let files = live_files(&fixture, &found(good_targets()));
+    let signed = live::team_signed(files, TREE, &completion, &fixture.base).unwrap();
+    let host = signed.iter().find(|wanted| wanted.file == "cmux-app-host").unwrap();
+    let blob = fixture.store.fetch(host).unwrap().unwrap();
+    assert_eq!(fs::read(blob).unwrap(), SIGNED_HOST);
+}
+
+#[test]
+fn a_set_from_before_pack_names_no_zstd_copy() {
+    let fixture = fixture();
+    let completion = team_set(&fixture);
+    let files = live_files(&fixture, &found(good_targets()));
+    let signed = live::team_signed(files, TREE, &completion, &fixture.base).unwrap();
+    assert!(signed.iter().all(|wanted| wanted.zst_size.is_none()));
+}
+
+#[test]
+fn a_team_signed_app_holds_every_live_try_to_its_own_team() {
+    // 2026-12-06: `cmux app try SHA` by hand (not the channel) swapped the ad-hoc bin/cmux into
+    // a Team-signed NIGHTLY. The app's own Team ID decides, whoever runs the try.
+    use super::{LiveTeam, live_team};
+    assert_eq!(
+        live_team(Some("7WLXT3NR37".to_owned()), false),
+        LiveTeam::App("7WLXT3NR37".to_owned())
+    );
+    assert_eq!(
+        live_team(Some("7WLXT3NR37".to_owned()), true),
+        LiveTeam::App("7WLXT3NR37".to_owned())
+    );
+    assert_eq!(live_team(None, true), LiveTeam::ThisBuild);
+    assert_eq!(live_team(None, false), LiveTeam::None);
+    assert!(LiveTeam::None.check(Path::new("/nonexistent")).is_ok());
+}
+
+#[test]
+fn a_stale_try_repo_is_named_with_why() {
+    // 2026-12-07: a CMUX_APP_TRY_REPO named a worktree whose repository was deleted, and the
+    // refusal asked to set the variable that was already set.
+    let root = std::env::temp_dir().join(format!("cmux-try-repo-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let tree = root.join("tree");
+    fs::create_dir_all(&tree).unwrap();
+    let gone = root.join("gone/.git/worktrees/tree");
+    fs::write(tree.join(".git"), format!("gitdir: {}\n", gone.display())).unwrap();
+    assert_eq!(
+        copy::checkout_problem(&tree),
+        format!(
+            "CMUX_APP_TRY_REPO={} is not a git checkout (its .git points at missing {})",
+            tree.display(),
+            gone.display()
+        )
+    );
+    let nowhere = root.join("nowhere");
+    assert_eq!(
+        copy::checkout_problem(&nowhere),
+        format!("CMUX_APP_TRY_REPO={} does not exist", nowhere.display())
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_ad_hoc_file_fails_the_apps_team_check() {
+    // The test binary is linker-signed ad hoc, as CI's published mac-live binaries are.
+    let exe = std::env::current_exe().unwrap();
+    assert_eq!(cmux_link::app_caller::team_of_path(&exe).unwrap(), None);
+    let error = super::LiveTeam::App("7WLXT3NR37".to_owned()).check(&exe).unwrap_err();
+    assert!(error.contains("not signed by the app's team 7WLXT3NR37"), "{error}");
+    assert!(super::LiveTeam::App("not a team".to_owned()).check(&exe).is_err());
 }

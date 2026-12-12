@@ -6,7 +6,8 @@
 //! prompt dropped until someone noticed.
 //!
 //! - Only a missed deadline is retried (`data.reason` `deadline_exceeded`, `data.wait`
-//!   `agent_start`). A start that failed (its harness exited, a refused key, no login) or whose
+//!   `agent_start`), and an agent that came up without its models (`agent_unready`, an `agy`
+//!   whose account had not loaded: `held_mode.rs`). A start that failed (its harness exited, a refused key, no login) or whose
 //!   harness did no work (`harness_hung`) fails at once, as before.
 //! - A Stop of the turn while a retry's start runs ends that start, as a stop of the chat ends
 //!   any start (`stopped_during_retry`, raced by the cold start in `lifecycle.rs`): its agent is
@@ -38,10 +39,23 @@ fn first_wait(budget: Duration) -> Duration {
     (budget / 9).clamp(Duration::from_millis(100), Duration::from_secs(30))
 }
 
-/// Whether `e` is `agent_start`'s missed deadline (`RpcError::deadline_exceeded`).
+/// A wait stretched by the host's load: past one runnable task per core, each retry's start only
+/// adds to the load that made the last one miss its deadline, so the wait grows with the load, up
+/// to four times.
+fn backed_off(wait: Duration, per_core: Option<f64>) -> Duration {
+    match per_core {
+        Some(r) if r > 1.0 => wait.mul_f64(r.min(4.0)),
+        _ => wait,
+    }
+}
+
+/// Whether `e` is `agent_start`'s missed deadline (`RpcError::deadline_exceeded`), or a start
+/// whose agent came up without its models (`held_mode::agent_unready`): both are pending, not
+/// failed.
 pub(super) fn is_start_deadline(e: &RpcError) -> bool {
     let field = |k: &str| e.data.as_ref().and_then(|d| d.get(k)).and_then(Value::as_str);
-    field("reason") == Some("deadline_exceeded") && field("wait") == Some("agent_start")
+    matches!(field("reason"), Some("deadline_exceeded" | super::held_mode::AGENT_UNREADY))
+        && field("wait") == Some("agent_start")
 }
 
 /// The row reads `starting` while the wait lasts, however it ends.
@@ -160,7 +174,8 @@ impl Hub {
                 return Err(gave_up(e, attempt + 1));
             }
             attempt += 1;
-            let delay_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+            let nap = backed_off(wait, crate::gauges::host_load_per_core());
+            let delay_ms = u64::try_from(nap.as_millis()).unwrap_or(u64::MAX);
             tracing::warn!(session = %session.id, attempt, delay_ms, "agent start missed its deadline; trying again: {}", e.message);
             self.append(
                 session,
@@ -171,7 +186,7 @@ impl Hub {
             {
                 let _waiting = Waiting::begin(session, &self.events);
                 tokio::select! {
-                    () = tokio::time::sleep(wait) => {}
+                    () = tokio::time::sleep(nap) => {}
                     () = woken => {}
                 }
             }
@@ -242,8 +257,9 @@ impl Hub {
         turn_id: &str,
         e: &RpcError,
         joined: &super::digest::DigestTurn,
+        rules: Option<&super::auto_resume::RefusedRules<'_>>,
     ) -> bool {
-        let ends = self.settled_by_shutdown.lock().unwrap_or_else(|e| e.into_inner());
+        let ends = self.settled_by_shutdown.read().unwrap_or_else(|e| e.into_inner());
         let field = e.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str);
         // A Stop's own end (`stopped_before_prompt`) is written as ever: the Stop settled it.
         let began = self.shutting_down() && field != Some("stopped");
@@ -259,7 +275,7 @@ impl Hub {
                 let _ = release.blocking_recv();
             }
         }
-        self.fail_unstarted_turn(session, prompt_id, turn_id, e, joined);
+        self.fail_unstarted_turn(session, prompt_id, turn_id, e, joined, rules);
         drop(ends);
         true
     }
@@ -281,6 +297,6 @@ fn gave_up(mut e: RpcError, tries: u32) -> RpcError {
     e
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "start_retry_tests.rs"]
 mod tests;

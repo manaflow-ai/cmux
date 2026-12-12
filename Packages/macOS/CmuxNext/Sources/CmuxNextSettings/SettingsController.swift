@@ -84,8 +84,10 @@ public final class SettingsController {
     @ObservationIgnored private var diagnosticToasts: SettingsDiagnosticToasts?
     @ObservationIgnored private var watcher: ConfigFileWatcher?
     /// Watches the active theme file and the themes folder (`ThemeFileSetting`).
-    @ObservationIgnored private var themeWatchers: (name: String?, watchers: [ConfigFileWatcher])?
+    @ObservationIgnored var themeWatchers: (name: String?, watchers: [ConfigFileWatcher])?
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
+    /// Where each reload's time went (`debug.themes` "reload"; ThemeReloadTimeline).
+    @ObservationIgnored public let reloadTimeline = ThemeReloadTimeline()
     @ObservationIgnored private var reloadRequested = false
     @ObservationIgnored private var lastSource: SettingsLoadInputs?
     @ObservationIgnored var sidebarLooksFolder = SidebarLookPreset.bundledFolder
@@ -99,6 +101,10 @@ public final class SettingsController {
     @ObservationIgnored private var loadWaiters: [LoadWaiter] = []
     /// ``onEveryLoad(_:)``'s calls, in the order they were added.
     @ObservationIgnored private var loadHooks: [@MainActor () -> Void] = []
+    /// One observed cell per value read through ``loaded(_:)``, by its key path into ``snapshot``.
+    @ObservationIgnored var loadedCells: [AnyKeyPath: any LoadedSettingCell] = [:]
+    /// ``snapshot`` as written last, read without observing it (a cell's first value: its reader observes the cell only).
+    @ObservationIgnored var untrackedSnapshot: CmuxConfigSnapshot = .empty
     /// The launch's read (`readAtLaunch`), adopted by the first load.
     @ObservationIgnored private var launchRead: LaunchRead?
     /// Writes `appearance.fontSmoothing` to the app's defaults on each load (the app's controller only).
@@ -152,8 +158,8 @@ public final class SettingsController {
             diagnosticToasts = toasts
             toasts.follow(self)
         }
-        let watcher = ConfigFileWatcher(url: file.url) { [weak self] in
-            Task { @MainActor in self?.requestReload() }
+        let watcher = ConfigFileWatcher(url: file.url) { [weak self, timeline = reloadTimeline] in
+            timeline.watcherFired(); Task { @MainActor in self?.requestReload() }
         }
         self.watcher = watcher
         watcher.start()
@@ -351,6 +357,7 @@ public final class SettingsController {
 
     /// Coalesces bursts of file events into one load of the latest content.
     func requestReload() {
+        reloadTimeline.mark(.main)
         reloadRequested = true
         guard reloadTask == nil else { return }
         reloadTask = Task { [weak self] in
@@ -365,14 +372,17 @@ public final class SettingsController {
     private func loadOnce() async {
         let (file, reader, team, lastGood, builds) = (file, managedReader, teamPolicy, fileRoot, buildDefaults)
         let (valid, lastTheme, looksFolder) = (Self.validValues, lastGoodThemeFile, sidebarLooksFolder)
-        adopt(await Task.detached {
+        let loaded = await Task.detached {
             let managed = reader.read()
             let source: Result<String, any Error>
             do { source = .success(try await file.source()) } catch { source = .failure(error) }
             return Self.loaded(source, managed: managed, team: team, lastGood: lastGood, valid: valid,
                                configDirectory: file.url.deletingLastPathComponent(), buildDefaults: builds, lastGoodTheme: lastTheme,
                                sidebarLooksFolder: looksFolder)
-        }.value)
+        }.value
+        reloadTimeline.mark(.read)
+        adopt(loaded)
+        reloadTimeline.mark(.applied)
     }
 
     /// The launch's first load, on the calling thread: the first window
@@ -419,11 +429,26 @@ public final class SettingsController {
     /// settings file made when missing (``CmuxConfigFile/launchFile()``), read and parsed with the managed
     /// preferences and the active theme file. The launch awaits it before its first window and passes it to
     /// ``appliedAtLaunch(_:)``, so the main thread reads no settings file before its first frame.
-    public static func startLaunchRead(buildDefaults: SettingsBuildDefaults) -> Task<LaunchRead, Never> {
-        let (valid, reader) = (validValues, ManagedPreferenceLocation.defaultReader())
+    ///
+    /// `mark` names each step as it ends (`settings_read.*` launch marks, from the detached task's thread): the
+    /// launch waits 289-557 ms on this read past `app.cloud_env_awaited` (dock gamut at 849237d8), and the marks
+    /// say which step that is.
+    public static func startLaunchRead(buildDefaults: SettingsBuildDefaults,
+                                       mark: @escaping @Sendable (String) -> Void = { _ in }) -> Task<LaunchRead, Never> {
+        let valid = validValues
         // concurrency-allow: the launch's settings file read runs detached, off the main actor, while AppKit starts.
+        // The managed reader is made there too: `defaultReader()` lists every published key, and its first use builds
+        // `SettingsSchema.all` (a lazy static, ~41 ms), which this call, in AppDelegate's init, paid on the main thread
+        // before the Dock stops bouncing (CMUX-631).
         return Task.detached(priority: .userInitiated) {
-            launchRead(file: CmuxConfigFile.launchFile(), managedReader: reader, buildDefaults: buildDefaults, valid: valid)
+            mark("settings_read.started")
+            let file = CmuxConfigFile.launchFile()
+            mark("settings_read.file")
+            let reader = ManagedPreferenceLocation.defaultReader()
+            mark("settings_read.managed_reader")
+            let read = launchRead(file: file, managedReader: reader, buildDefaults: buildDefaults, valid: valid, mark: mark)
+            mark("settings_read.done")
+            return read
         }
     }
 
@@ -437,8 +462,9 @@ public final class SettingsController {
     /// ``readAtLaunch(file:buildDefaults:)`` without its process side, on any thread.
     private nonisolated static func launchRead(file: CmuxConfigFile.LaunchFile, managedReader: any ManagedPreferenceReader,
                                                buildDefaults: SettingsBuildDefaults,
-                                               valid: (densities: Set<String>, metrics: Set<String>)) -> LaunchRead {
-        var read = readAtLaunch(fileURL: file.url, managedReader: managedReader, buildDefaults: buildDefaults, valid: valid)
+                                               valid: (densities: Set<String>, metrics: Set<String>),
+                                               mark: (String) -> Void = { _ in }) -> LaunchRead {
+        var read = readAtLaunch(fileURL: file.url, managedReader: managedReader, buildDefaults: buildDefaults, valid: valid, mark: mark)
         read.createdEmptyFile = file.createdEmpty
         read.appliesFontSmoothing = true
         return read
@@ -452,11 +478,15 @@ public final class SettingsController {
     }
 
     private nonisolated static func readAtLaunch(fileURL: URL, managedReader: any ManagedPreferenceReader, buildDefaults: SettingsBuildDefaults,
-                                                 valid: (densities: Set<String>, metrics: Set<String>)) -> LaunchRead {
+                                                 valid: (densities: Set<String>, metrics: Set<String>),
+                                                 mark: (String) -> Void = { _ in }) -> LaunchRead {
         let source = Result { try CmuxConfigFile.source(at: fileURL) }
-        return LaunchRead(loaded: loaded(source, managed: managedReader.read(), team: .none, lastGood: .object([:]), valid: valid,
+        mark("settings_read.source")
+        let managed = managedReader.read()
+        mark("settings_read.managed")
+        return LaunchRead(loaded: loaded(source, managed: managed, team: .none, lastGood: .object([:]), valid: valid,
                                          configDirectory: fileURL.deletingLastPathComponent(), buildDefaults: buildDefaults,
-                                         listingThemes: false),
+                                         listingThemes: false, mark: mark),
                           fileURL: fileURL, buildDefaults: buildDefaults)
     }
 
@@ -471,7 +501,8 @@ public final class SettingsController {
                                            lastGood: JSONValue, valid: (densities: Set<String>, metrics: Set<String>),
                                            configDirectory: URL, buildDefaults: SettingsBuildDefaults,
                                            lastGoodTheme: SettingsLoadInputs.ThemeFile? = nil, listingThemes: Bool = true,
-                                           sidebarLooksFolder: URL? = SidebarLookPreset.bundledFolder) -> Loaded {
+                                           sidebarLooksFolder: URL? = SidebarLookPreset.bundledFolder,
+                                           mark: (String) -> Void = { _ in }) -> Loaded {
         var source = ""
         var problem: String?
         var root = lastGood
@@ -482,21 +513,26 @@ public final class SettingsController {
         } catch {
             problem = JSONC.problem(error, in: source)
         }
+        mark("settings_read.parsed")
         // Managed layers always merge, over the last good file when this one
         // is unreadable, so MDM forced values apply even while the user's
         // file is broken (spec/enterprise.md 5.2).
         var effective = EffectiveSettings.merge(file: root, managed: managed, team: team)
         effective.root = buildDefaults.filling(effective.root)
+        mark("settings_read.merged")
         // The theme file applies over the user's file and under managed values (ThemeFileOverlay).
         let themes = ThemeFilesRead(effective.root, configDirectory: configDirectory, managed: Set(effective.managedKeys.keys),
                                     lastGood: lastGoodTheme, listing: listingThemes)
         effective.root = themes.applied
+        mark("settings_read.themes")
         // The sidebar look fills only what every layer above leaves unset (SidebarLookPreset).
         let look = SidebarLookPreset.applying(to: effective.root, folder: sidebarLooksFolder)
         effective.root = look.root
+        mark("settings_read.sidebar_look")
         var snapshot = CmuxConfigSnapshot.parse(
             effective.root, validDensities: valid.densities, validMetrics: valid.metrics, configDirectory: configDirectory
         )
+        mark("settings_read.snapshot")
         snapshot.themeDensity = themes.density
         if let problem { snapshot.diagnostics.insert(SettingsDiagnostic(kind: .unreadableFile, path: "", message: problem), at: 0) }
         snapshot.diagnostics += effective.diagnostics + themes.diagnostics
@@ -521,7 +557,7 @@ public final class SettingsController {
             previewSnapshot = nil
             // The look's own font files first, so the families it names resolve as it applies.
             themeFonts.use(loaded.themes.overlay?.fontFiles ?? [])
-            diagnostics = applier.apply(loaded.snapshot)
+            var problems = applier.apply(loaded.snapshot)
             // For the next launch: AppKit keeps this launch's text weight (ProcessFontSmoothing).
             // The chrome text cmux draws itself (the sidebar, tabs) takes the new weight now, as
             // web pages do (https://github.com/manaflow-ai/cmux/issues/44844).
@@ -529,23 +565,29 @@ public final class SettingsController {
                 ProcessFontSmoothing.applyLive(loaded.snapshot.fontSmoothing)
             }
             let effective = loaded.effective
-            snapshot = loaded.snapshot
-            themeFile = loaded.themes.overlay
+            // Each observed value is written only when it changed (`update`): an edit of one key of the file
+            // re-runs the readers of what that edit changed, not every reader of the settings. Readers of one
+            // value read it through ``loaded(_:)``, which moves only when that value does.
+            update(\.snapshot, to: loaded.snapshot)
+            untrackedSnapshot = loaded.snapshot
+            refreshLoadedCells()
+            update(\.themeFile, to: loaded.themes.overlay)
             rootUnderThemeFile = loaded.themes.base
             if watcher != nil, themeWatchers?.name != loaded.themes.overlay?.name { watchThemeFiles(named: loaded.themes.overlay?.name) }
-            fileRoot = effective.fileRoot
-            managedKeys = effective.managedKeys
-            managedChatRoots = effective.managedChatRoots
-            managedPolicy = effective.policy
-            let policy = ManagedPreferences.disabledFeatures(in: effective.policy)
+            update(\.fileRoot, to: effective.fileRoot)
+            update(\.managedKeys, to: effective.managedKeys)
+            update(\.managedChatRoots, to: effective.managedChatRoots)
+            update(\.managedPolicy, to: effective.policy)
+            let policy = ManagedPreferences.disabledFeatures(in: effective.policy, root: effective.root)
             applier.registry.disabledFeatures = policy.features
-            if let problem = policy.problem { diagnostics.append(problem) }
+            if let problem = policy.problem { problems.append(problem) }
             // Settings > Menus: the person's right-click menu arrangements (ContextMenusSetting).
             var menuProblems: [SettingsDiagnostic] = []
             let menus = ContextMenusSetting.parse(effective.root, diagnostics: &menuProblems)
             applier.registry.contextMenuLayouts = menus.layouts
             applier.registry.showsCustomizeMenuItem = menus.showsCustomizeItem
-            diagnostics += menuProblems
+            problems += menuProblems
+            update(\.diagnostics, to: problems)
             file.managedGuard.update(effective.managedKeys)
             reportManagedStatus(managed: loaded.inputs.managed, team: loaded.inputs.team, effective: effective)
         }
@@ -557,101 +599,6 @@ public final class SettingsController {
 }
 
 extension SettingsController {
-    /// The theme files one load read: every file in the folder, and the active one applied.
-    fileprivate nonisolated struct ThemeFilesRead: Sendable {
-        /// The root under the theme file.
-        let base: JSONValue
-        /// The root with the theme file applied.
-        let applied: JSONValue
-        let overlay: ThemeFileOverlay?
-        /// The file's own density, unless a managed layer or the person's own density row (an exception) holds it.
-        let density: DensityTokens?
-        let activeSource: String?
-        /// The text the applied overlay was read from: the active file's, or its last good text while
-        /// the file does not parse. Nil when no file applies.
-        let goodSource: String?
-        let sources: [String: String]
-        /// The overlay's, a name that is no theme file name, and a note at each key the file sets.
-        let diagnostics: [SettingsDiagnostic]
-        /// At most this many files are read for the list; the active one always is.
-        static let listLimit = 200
-
-        /// Reads the active theme file and, `listing`, every file in the folder (for the palette and
-        /// previews). File I/O: off the main thread, except the launch read, which reads only the
-        /// active file (as it reads cmux-next.json) so the first window draws in its look.
-        init(_ root: JSONValue, configDirectory: URL, managed: Set<String>, lastGood: SettingsLoadInputs.ThemeFile?, listing: Bool) {
-            base = root
-            var sources: [String: String] = [:]
-            if listing {
-                for name in ThemeFileSetting.names(configDirectory: configDirectory).prefix(Self.listLimit) {
-                    if let text = try? ThemeFileOverlay.source(named: name, configDirectory: configDirectory)?.get() { sources[name] = text }
-                }
-            }
-            self.sources = sources
-            let settingPath = ThemeFileSetting.configPath.joined(separator: ".")
-            guard let name = ThemeFileSetting.name(in: root) else {
-                overlay = nil
-                density = nil
-                activeSource = nil
-                goodSource = nil
-                applied = root
-                diagnostics = root.value(at: ThemeFileSetting.configPath).map { _ in
-                    [SettingsDiagnostic(kind: .invalidValue, path: settingPath,
-                                        message: "expected a theme file name, such as \"tokyo\" for themes/tokyo.json")]
-                } ?? []
-                return
-            }
-            let source = sources[name].map { Result<String, any Error>.success($0) }
-                ?? ThemeFileOverlay.source(named: name, configDirectory: configDirectory)
-            let folder = ThemeFileSetting.folder(configDirectory: configDirectory)
-            var overlay = ThemeFileOverlay(name: name, source: source, base: root, folder: folder)
-            activeSource = try? source?.get()
-            var good = overlay.isLoaded ? activeSource : nil
-            // A save that does not parse keeps the file's last good text, with the problem noted.
-            if overlay.isUnparsable, let lastGood, lastGood.name == name, let text = lastGood.source {
-                let problems = overlay.diagnostics
-                overlay = ThemeFileOverlay(name: name, source: .success(text), base: root, folder: folder)
-                overlay.diagnostics += problems
-                good = text
-            }
-            goodSource = good
-            self.overlay = overlay
-            // The keys the person changed over the file keep their own value (#44894).
-            let exceptions = ThemeFileExceptionsSetting.keys(in: root)
-            applied = overlay.applied(to: root, managed: managed.union(exceptions))
-            // Each row the file sets says where its value comes from.
-            let file = "\(ThemeFileSetting.folderName)/\(name).\(ThemeFileSetting.fileExtension)"
-            // The file's own density is over both density rows, unless the person changed one over the file.
-            density = overlay.density(under: managed.union(exceptions))
-            let densityRows = density == nil ? [] : [DensitySetting.configPath, CustomDensitySelectionSetting.configPath]
-                .filter { path in !overlay.values.contains { $0.path == path } }.map { $0.joined(separator: ".") }
-            diagnostics = overlay.diagnostics + (overlay.values.map { $0.path.joined(separator: ".") } + densityRows)
-                .filter { id in !managed.contains { $0 == id || id.hasPrefix($0 + ".") || $0.hasPrefix(id + ".") } }
-                .map { id in
-                    exceptions.contains(id)
-                        ? SettingsDiagnostic(kind: .overThemeFile, path: id,
-                                             message: "your value applies over the theme file's; Reset returns to the file's", file: file)
-                        : SettingsDiagnostic(kind: .setByThemeFile, path: id,
-                                             message: "set by the theme file; a change here applies over it", file: file)
-                }
-        }
-    }
-
-    /// Watches the theme file `name` (every save style, as cmux-next.json) and the folder (a file
-    /// added, renamed or removed); either reloads. Nil watches the folder only.
-    private func watchThemeFiles(named name: String?) {
-        themeWatchers?.watchers.forEach { $0.stop() }
-        let directory = file.url.deletingLastPathComponent()
-        let urls = [ThemeFileSetting.folder(configDirectory: directory)] + (name.map { [ThemeFileSetting.url(named: $0, configDirectory: directory)] } ?? [])
-        let watchers = urls.map { url in
-            ConfigFileWatcher(url: url) { [weak self] in
-                Task { @MainActor in self?.requestReload() }
-            }
-        }
-        watchers.forEach { $0.start(reportInitialChange: false) }
-        themeWatchers = (name, watchers)
-    }
-
     /// Hands the active theme file's text (nil: none) to ``resolveThemeSlots`` and its answer to
     /// `DesignSettings.themeSlots` as is; the daemon reads and checks the slots.
     fileprivate func passThemeSlots(_ input: SettingsLoadInputs.ThemeFile?) {
@@ -661,12 +608,21 @@ extension SettingsController {
         let design = applier.design
         guard let input, let text = input.source else {
             themeSlotsAsked = (input, nil)
-            design.themeSlots = [:]
+            if !design.themeSlots.isEmpty { design.themeSlots = [:] }
             return
         }
-        themeSlotsAsked = (input, Task { @MainActor in
+        themeSlotsAsked = (input, Task { @MainActor [reloadTimeline] in
             let slots = await resolve(input.name, text)
-            if !Task.isCancelled { design.themeSlots = slots }
+            if !Task.isCancelled { if design.themeSlots != slots { design.themeSlots = slots }; reloadTimeline.mark(.slots) }
         })
+    }
+}
+
+extension SettingsController {
+    /// Writes `value` to the observed property at `path` only when it differs: an equal write still ends every
+    /// tracking that read the property, and a load that changed one key wrote every one of these.
+    fileprivate func update<Value: Equatable>(_ path: ReferenceWritableKeyPath<SettingsController, Value>, to value: Value) {
+        guard self[keyPath: path] != value else { return }
+        self[keyPath: path] = value
     }
 }

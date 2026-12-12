@@ -7,7 +7,8 @@ public import Foundation
 extension UpdaterService {
     /// False when the preflight fails: the update stays staged for a click and nothing opens.
     public func updaterPrepareAutomaticInstall() -> Bool {
-        if let failure = installPreflightFailure() {
+        let failure = if let preflightOverride { preflightOverride() } else { installPreflightFailure() }
+        if let failure {
             log.append("automatic install skipped: preflight failed (\(failure)); the update waits for a click")
             return false
         }
@@ -119,6 +120,13 @@ extension UpdaterService {
         return true
     }
 
+    /// The app launched in a custom home (``launchHomeOptions``) and can reopen itself in it
+    /// (``reopenInFront``): Sparkle's own relaunch would start the new build with launchd's
+    /// environment, so no install is handed to Sparkle to relaunch (cmuxterm-hq#40488).
+    public func updaterSparkleRelaunchLeavesLaunchHome() -> Bool {
+        !launchHomeOptions().isEmpty && reopenInFront != nil
+    }
+
     /// Wires the helpers that quit and reopen the app (``UpdateRelaunchBehind``): behind for an
     /// automatic install (``relaunchBehind``), in front in the launch home for a click's install in
     /// a custom home (``reopenInFront``). `onQuitRefused` hands the App's quit-refused hook the
@@ -156,6 +164,7 @@ extension UpdaterService {
             log.append("update when idle: install \(idleDeclinedInstalls) in a row declined; backing off before the next try")
         }
         UpdateRelaunchFocus.write(nil, defaults: defaults)
+        UpdateRelaunchFront.write(nil, defaults: defaults)
         automaticInstallInFlight = false
         automaticInstallFrontmost = nil
         // The app keeps running: any window the relaunch took off the screen comes back.

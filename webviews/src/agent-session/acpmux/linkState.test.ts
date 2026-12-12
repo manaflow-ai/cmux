@@ -5,7 +5,7 @@
 // mapping as the sidebar (`cmux-layout-reducer` `sidebar_bridge::link::peer_link`), and the row says the
 // cause when acpmux knows it.
 import { expect, test } from "bun:test";
-import { linkWords } from "./MachineLinkStatus";
+import { linkWords } from "./linkWords";
 import { translate } from "./i18n";
 import { ACPMUX_LINKS, readPeerLinkDetail, type AcpmuxLink } from "./linkState";
 import { PEER_LINKS, peerLink } from "./peerLink";
@@ -94,4 +94,10 @@ test("a note's whole state is read field by field, and a word acpmux never sends
   const [[, link]] = [...events.entries()];
   expect(link.state).toBe("reconnecting");
   expect(link.detail).toEqual({ link: "restarting", since: 1, nextRetryAt: 7 });
+});
+
+test("a link's offline reason is read from acpmux's kebab-case word; an unknown one is dropped", () => {
+  expect(readPeerLinkDetail({ link: "reconnecting", reason: "machine-stopped" })?.reason).toBe("machine-stopped");
+  expect(readPeerLinkDetail({ link: "offline", reason: "disk-full" })?.reason).toBe("disk-full");
+  expect(readPeerLinkDetail({ link: "offline", reason: "something-new" })?.reason).toBeUndefined();
 });

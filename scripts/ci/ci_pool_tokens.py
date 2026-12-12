@@ -7,7 +7,7 @@
     CI_POOL_TOKENS='ghs_... ghs_...'           tokens the key home already minted (secrets.CI_POOL_TOKEN_1, _2)
     python3 scripts/ci/ci_pool_tokens.py
 
-Each token is masked, then written to $GITHUB_ENV: CI_POOL_GH_TOKEN (the first pool, chosen by run id so runs spread
+Each token is masked, then written to $GITHUB_ENV: CI_POOL_GH_TOKEN (the first pool, drawn by headroom so runs spread
 over the pools) and CI_POOL_GH_TOKEN_SPARES (the rest, space-separated). A job's step reads them as
 
     GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
@@ -22,8 +22,8 @@ CI_POOL_TOKENS are the quota-goblin pool Apps' one-repo tokens (leo-workspace ma
 push.actions_secrets CI_POOL_TOKEN_*): the key home mints them, narrowed to manaflow-ai/cmux, and sets the secrets every
 15 minutes, so no key is in this repository. Each is checked with GET /rate_limit (free, it counts against no hour):
 a dead one (expired, revoked) or one with its hour spent is left out, and the rest join the minted pools.
-Leo, 2026-11-25: "honestly, all of these + more warrant some fables and some dictators to drastically unfuck allllll
-our fucking ci." The minted pool never came (no CMUX_CI_POOL_APPS), so until these every wired step ran on
+Leo, 2026-11-25: "honestly, all of these + more warrant some fables and some dictators to drastically fix allllll
+our ci." The minted pool never came (no CMUX_CI_POOL_APPS), so until these every wired step ran on
 github.token alone and waited out its hour.
 """
 from __future__ import annotations
@@ -31,6 +31,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -38,6 +39,10 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_http  # noqa: E402
 
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 PEM_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S)
@@ -68,8 +73,9 @@ def mint(app: dict, pem: str, repo: str, perms: dict, now: int) -> str:
         data=json.dumps({"repositories": [repo.split("/", 1)[1]], "permissions": perms}).encode(),
         headers={"Authorization": f"Bearer {app_jwt(int(app['app_id']), pem, now)}",
                  "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        token = json.load(r).get("token")
+    # A write: sent once (gh_http never repeats a POST), with a whole-call deadline.
+    _, body, _ = gh_http.request(req, 20, raise_errors=True)
+    token = json.loads(body).get("token")
     if not isinstance(token, str) or not token:
         raise ValueError("no token in GitHub's answer")
     return token
@@ -80,8 +86,39 @@ def core_left(token: str) -> int:
     req = urllib.request.Request(f"{API}/rate_limit", headers={
         "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28"})
-    with urllib.request.urlopen(req, timeout=10) as r:
-        return int(json.load(r)["resources"]["core"]["remaining"])
+    # Asked again on a passing refusal (gh_http); a 401 (a dead token) raises at once.
+    _, body, _ = gh_http.request(req, 10, raise_errors=True)
+    core = json.loads(body)["resources"]["core"]
+    left = int(core["remaining"])
+    try:
+        RATE[token] = left / max(60.0, float(core.get("reset") or 0) - time.time())
+    except (TypeError, ValueError):
+        pass
+    return left
+
+
+# Each probed token's headroom: core calls left per second until its reset. A token with many calls left but an hour
+# that resets in seconds is worth less than its count; one that just reset is worth its whole hour.
+RATE: dict[str, float] = {}
+
+
+def spread(tokens: list[tuple[str, str]], seed: int) -> list[tuple[str, str]]:
+    """Order tokens for this run: a draw weighted by headroom (RATE), so runs land on each App in proportion to what it
+    has left and no App is drained while another sits idle. A token without a reading (a fresh mint) or equal readings:
+    the run-id rotation."""
+    if not tokens:
+        return tokens
+    rates = [RATE.get(t) for _, t in tokens]
+    if None in rates or len(set(rates)) == 1:
+        start = seed % len(tokens)
+        return tokens[start:] + tokens[:start]
+    rng = random.Random(seed)
+    rest, out = list(tokens), []
+    while rest:
+        weights = [max(RATE[t], 1e-9) for _, t in rest]
+        pick = rng.choices(range(len(rest)), weights=weights)[0]
+        out.append(rest.pop(pick))
+    return out
 
 
 def given_tokens() -> tuple[list[tuple[str, str]], list[str]]:
@@ -108,8 +145,7 @@ def given_tokens() -> tuple[list[tuple[str, str]], list[str]]:
 def write_env(tokens: list[tuple[str, str]]) -> None:
     env = os.environ.get("GITHUB_ENV")
     if tokens and env:
-        start = int(os.environ.get("GITHUB_RUN_ID") or 0) % len(tokens)
-        tokens = tokens[start:] + tokens[:start]
+        tokens = spread(tokens, int(os.environ.get("GITHUB_RUN_ID") or 0))
         with open(env, "a", encoding="utf-8") as f:
             f.write(f"CI_POOL_GH_TOKEN={tokens[0][1]}\n")
             f.write(f"CI_POOL_GH_TOKEN_SPARES={' '.join(t for _, t in tokens[1:])}\n")

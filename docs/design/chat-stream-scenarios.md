@@ -1,6 +1,6 @@
 # Chat stream scenarios: what the agent pane does in every case
 
-Leo, 2026-11-22 08:26Z: "there are probably more bullshit scenarios. we need to map them all out and note what
+Leo, 2026-11-22 08:26Z: "there are probably more nonsense scenarios. we need to map them all out and note what
 expected behaviours are for all. idek."
 
 Every chat-pane bug on 2026-11-22 was found by Leo, by hand. One reply drew as two bubbles cut mid-bold with a
@@ -111,7 +111,7 @@ Status: **pass** or **fail** is the CI result of the sim case on the PR that add
 |---|---|---|---|---|---|
 | ST-01 | start-record-late placeholder | An ended turn draws no placeholder rows. | #49992 | elsewhere: `carriedNoticePlaceholder.test.ts` | queued to merge |
 | ST-02 | Received and Sent-to rows mid-turn (images/1159.png). Leo: "this one seems to have an unnecessary gap due to being a recieved message. these aren't categorized properly under our tool call formatting." | Received-message and sent-to rows are activity rows. They group and space exactly like tool calls (the 22 px rhythm, the same gap) and fold into the turn's activity, with no extra margin. | lane/chat-received-as-activity | elsewhere: sim `received-sent-as-activity` | fix in flight |
-| ST-03 | In-progress activity has no shimmer (images/1160.png). Leo: "these situations, there's no glimmer because... well shit i dont know. you sending messages or whatever aren't being accounted properly a la the "thinking" thing." | Any in-progress activity counts as live work in the status spot and shimmers exactly like "Thinking". That covers sending a message, a helper's notification being handled, and waiting on a reply. | lane/chat-status-shimmer | elsewhere: status-label unit test and gallery | fix in flight |
+| ST-03 | In-progress activity has no shimmer (images/1160.png). Leo: "these situations, there's no glimmer because... well stuff i dont know. you sending messages or whatever aren't being accounted properly a la the "thinking" thing." | Any in-progress activity counts as live work in the status spot and shimmers exactly like "Thinking". That covers sending a message, a helper's notification being handled, and waiting on a reply. | lane/chat-status-shimmer | elsewhere: status-label unit test and gallery | fix in flight |
 | ST-04 | "Waiting" drawn white. Leo: "the "waiting" also shouldnt be special cased as white. all in the "thinking" spot should glimmer like that" | Every status in the thinking spot uses one shimmer style, with no white special case. | lane/chat-status-shimmer | elsewhere: status-label unit test and gallery | fix in flight |
 
 ### Markdown across chunk boundaries

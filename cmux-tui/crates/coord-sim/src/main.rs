@@ -6,12 +6,14 @@
 //!
 //!   coord-sim gen     --shape FILE --seed N --coordinators N --scale X --out DIR   scripts and/or acpmux session dirs
 //!   coord-sim agent   --script FILE --rate X                                       a stand-in ACP agent replaying one script
+//!   coord-sim claude  [--tool-every-ms MS] [--turn-ms MS]                        a stand-in Claude Code (stream-json stdio, hook callbacks)
 //!   coord-sim drive   --coordinators N --rate X --target acpmux|app-host|ios|relay  N coordinators at once, plus readers
 //!   coord-sim degen   --case NAME ...                                              one degenerate case under load
 //!   coord-sim surface --target app-host|relay|ios ...                             the app surfaces' load (surfaces/)
 //!   coord-sim report  RUN_DIR                                                      one JSON of numbers (coord-sim-run.v1)
 
 mod agent;
+mod claude;
 mod degen;
 mod drive;
 mod event;
@@ -31,6 +33,7 @@ fn main() -> std::process::ExitCode {
     let result = match cmd {
         "gen" => generate::run(rest),
         "agent" => agent::run(rest),
+        "claude" => claude::run(rest),
         "fanin" => fanin::run(rest),
         "drive" => drive::run(rest),
         "degen" => degen::run(rest),

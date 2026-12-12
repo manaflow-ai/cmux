@@ -27,6 +27,7 @@
 //! listed 87 running (cmuxterm-hq `docs/findings/2026-11-23-acpmux-ls-peer-down-rows.md`). A miss also starts one detached refresh (`ls --refresh-relay-cache`, at most one at a
 //! time, its child killed at [`send_relay::LS_DEADLINE`]), so the next `ls` serves a newer copy.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -34,12 +35,12 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use crate::cli::send_relay::{self, SendRelay};
 use crate::client::Client;
+use crate::send_relay::{self, SendRelay};
 
 /// How long `ls` waits for the far reads: a healthy `lane-gh sessions` answers well inside it,
 /// and a listing that cannot have them in time is printed without them.
-pub(crate) const FAR_BUDGET: Duration = Duration::from_millis(1500);
+pub(crate) const FAR_BUDGET: Duration = Duration::from_millis(600);
 
 /// Overrides [`FAR_BUDGET`] (milliseconds), for a script that would rather wait.
 const BUDGET_ENV: &str = "ACPMUX_LS_FAR_BUDGET_MS";
@@ -86,6 +87,8 @@ pub(crate) const FROM_CACHE: &str = "from the last listing, refreshing";
 /// After the budget, how long `finish` still waits for a read the deadline already killed.
 const GRACE: Duration = Duration::from_millis(250);
 
+const _: () = assert!(FAR_BUDGET.as_millis() + GRACE.as_millis() < 1000);
+
 /// The far budget: [`BUDGET_ENV`] when set to a number of milliseconds, else [`FAR_BUDGET`].
 pub(crate) fn budget() -> Duration {
     std::env::var(BUDGET_ENV)
@@ -118,7 +121,7 @@ pub(crate) struct RelayRead {
     pub state: RemoteState,
     /// The relay program (`lane-gh`).
     pub source: String,
-    /// Why the fresh read was not used (`not read within 1.5s`, `failed: ...`).
+    /// Why the fresh read was not used (`not read within 0.6s`, `failed: ...`).
     pub missed: Option<String>,
 }
 
@@ -148,7 +151,7 @@ impl RelayRead {
                 return None;
             }
             RemoteState::Stale { as_of_ms } => {
-                format!("listed as of {} ago", crate::cli::ls_table::ago(now, as_of_ms))
+                format!("listed as of {} ago", crate::ls_table::ago(now, as_of_ms))
             }
             RemoteState::Missing => "not listed".to_owned(),
         };
@@ -174,13 +177,27 @@ type RelayTask = tokio::task::JoinHandle<anyhow::Result<Option<Vec<Value>>>>;
 /// cannot be left empty by a killed writer or accidentally reclaimed while its owner is alive.
 struct RelayLease {
     file: std::fs::File,
-    marker: PathBuf,
+    /// The [`REFRESH_MARK`] this lease wrote, removed when it ends unless handed off.
+    marker: Option<PathBuf>,
+}
+
+impl RelayLease {
+    /// Ends the lease but keeps its mark: a detached refresh this process started claims its own
+    /// lease once it runs, and until then the mark says it is coming ([`refreshing`]), so the next
+    /// `ls` neither starts a second one nor waits on the relay. The refresh, or the mark's bound,
+    /// clears it.
+    #[cfg_attr(test, allow(dead_code))]
+    fn hand_off(mut self) {
+        self.marker = None;
+    }
 }
 
 impl Drop for RelayLease {
     fn drop(&mut self) {
         let _ = self.file.unlock();
-        let _ = crate::home_fs::remove_file(&self.marker);
+        if let Some(marker) = self.marker.take() {
+            let _ = crate::home_fs::remove_file(&marker);
+        }
     }
 }
 
@@ -215,7 +232,7 @@ fn claim_refresh(cache: &Path) -> Option<RelayLease> {
             let _ = file.set_len(0);
             let _ = std::io::Write::write_all(&mut file, now.to_string().as_bytes());
             let _ = crate::home_fs::write(&mark, now.to_string());
-            Some(RelayLease { file, marker: mark })
+            Some(RelayLease { file, marker: Some(mark) })
         }
         Err(_) => None,
     }
@@ -270,6 +287,8 @@ pub(crate) struct FarRead {
     relay: Option<RelayPart>,
     /// Read for the down ssh peers in [`FarRead::finish`], beside the relay.
     client: Option<Arc<Client>>,
+    /// The machines whose down ssh peers are read ([`FarRead::only_machines`]); `None`: all.
+    only: Option<BTreeSet<String>>,
 }
 
 /// Starts the far reads for `client`'s listing, each by `budget` from now: the relay's at once
@@ -328,22 +347,31 @@ pub(crate) fn start_with(
         let task = relay_task(relay, deadline, lease);
         RelayPart::Reading(source, cache, task)
     });
-    FarRead { deadline, budget, relay, client }
+    FarRead { deadline, budget, relay, client, only: None }
 }
 
 impl FarRead {
+    /// Only these machines' (lowercase names) down ssh peers are read. A listing whose patterns
+    /// or `--machine` name its machines keeps no other machine's rows, so it does not ssh to
+    /// every down peer for rows it drops (lw#15416's class: 40-odd ssh logins per `ls HOST/*`).
+    pub(crate) fn only_machines(mut self, machines: Option<BTreeSet<String>>) -> Self {
+        self.only = machines;
+        self
+    }
+
     /// What the far reads gave by their deadline (and [`GRACE`] for a killed read to return).
     /// A relay read that missed it is served from the cache, and a refresh is started.
     pub(crate) async fn finish(self) -> Far {
-        let FarRead { deadline, budget, relay, client } = self;
+        let FarRead { deadline, budget, relay, client, only } = self;
         let until = deadline + GRACE;
         let ssh = async move {
             let Some(client) = client else { return (Vec::new(), Vec::new()) };
             let read = async {
                 // Each peer's url and link state (`_acpmux/peers`, the read `machine ls` makes).
                 let socket = client.socket().to_owned();
-                let peers = peer_rows(client).await.unwrap_or_default();
-                crate::cli::ls_ssh::rows(&socket, &peers, false, deadline).await
+                let mut peers = peer_rows(client).await.unwrap_or_default();
+                peers.retain(|peer| named_peer(peer, only.as_ref()));
+                crate::ls_ssh::rows(&socket, &peers, false, deadline).await
             };
             tokio::time::timeout_at(until, read).await.unwrap_or_default()
         };
@@ -433,6 +461,15 @@ impl FarRead {
     }
 }
 
+/// Whether `peer` (a `_acpmux/peers` row) is one of `only`'s machines, any case; `None`: all.
+pub(crate) fn named_peer(peer: &Value, only: Option<&BTreeSet<String>>) -> bool {
+    only.is_none_or(|only| {
+        peer.get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| only.contains(&name.to_ascii_lowercase()))
+    })
+}
+
 pub(crate) fn missed_mark_live(cache: &Path, now: u64) -> bool {
     std::fs::read_to_string(cache.with_file_name(MISSED_MARK))
         .ok()
@@ -501,18 +538,18 @@ pub(crate) fn read_cache(path: &Path, now: u64) -> Option<(u64, Vec<Value>)> {
     Some((at, rows))
 }
 
-/// Whether a detached refresh started within the relay's own deadline is still marked.
+/// Whether a relay read holds the lease, or a detached refresh started within the relay's own
+/// deadline is still marked: one handed off ([`RelayLease::hand_off`]) and not yet claimed.
 fn refreshing(cache: &Path, now: u64) -> bool {
     let lock_path = cache.with_file_name(REFRESH_LOCK);
     if let Ok(file) = crate::home_fs::OpenOptions::new().read(true).write(true).open(lock_path) {
-        return match file.try_lock() {
+        match file.try_lock() {
             Ok(()) => {
                 let _ = file.unlock();
-                false
             }
-            Err(std::fs::TryLockError::WouldBlock) => true,
-            Err(std::fs::TryLockError::Error(_)) => false,
-        };
+            Err(std::fs::TryLockError::WouldBlock) => return true,
+            Err(std::fs::TryLockError::Error(_)) => {}
+        }
     }
     let mark = cache.with_file_name(REFRESH_MARK);
     let started = std::fs::read_to_string(&mark).ok().and_then(|t| t.trim().parse::<u64>().ok());
@@ -529,7 +566,6 @@ fn refresh_detached(cache: &Path) {
         return;
     }
     // Not marked: start none, or two could race.
-    #[cfg_attr(test, allow(unused_variables))]
     let Some(lease) = claim_refresh(cache) else { return };
     #[cfg(not(test))]
     {
@@ -544,9 +580,15 @@ fn refresh_detached(cache: &Path) {
             child.detach(
                 "refreshes the relay cache after this ls exits; its relay child is killed at send_relay::LS_DEADLINE",
             );
+            lease.hand_off();
+        } else {
+            drop(lease);
         }
     }
-    drop(lease);
+    // This process is the test binary, so no child runs: the lease stands for the child's,
+    // held (with its mark) for as long as that read would run, here the rest of the test.
+    #[cfg(test)]
+    std::mem::forget(lease);
 }
 
 /// `ls --refresh-relay-cache`: one relay listing, by [`send_relay::LS_DEADLINE`], kept as the
@@ -582,6 +624,6 @@ pub(crate) async fn relay_rows() -> Vec<Value> {
     far.finish().await.relay.map(|r| r.rows).unwrap_or_default()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "ls_far_tests.rs"]
 pub(crate) mod tests;
