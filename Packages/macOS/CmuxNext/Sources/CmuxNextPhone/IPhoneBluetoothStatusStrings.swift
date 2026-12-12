@@ -11,6 +11,8 @@ public struct IPhoneBluetoothStatusStrings {
         case .allowBluetooth: return t("phone.status.allowBluetooth", "Allow cmux to use Bluetooth.")
         case .pair:
             return String(format: t("phone.status.pair", "On your iPhone, open Settings > Bluetooth and tap “%@”, then Pair."), macName)
+        case .developerMode:
+            return t("phone.status.developerMode", "On your iPhone, turn on Settings > Privacy & Security > Developer Mode, then restart it.")
         case .unavailable(let why): return why
         case .checking: return t("phone.status.checking", "Checking…")
         }

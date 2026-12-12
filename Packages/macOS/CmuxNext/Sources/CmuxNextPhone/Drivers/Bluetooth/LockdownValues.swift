@@ -7,6 +7,9 @@ import Foundation
 struct LockdownValues: Sendable, Equatable {
     var bluetoothAddress: String
     var deviceName: String
+    /// Whether Developer Mode is on (Settings > Privacy & Security > Developer Mode); nil when the phone doesn't say.
+    /// Screenshots and app launches over the cable need it.
+    var developerMode: Bool? = nil
 
     private typealias Subscribe = @convention(c) (
         @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void, UInt32, UInt32,
@@ -68,6 +71,7 @@ struct LockdownValues: Sendable, Equatable {
         defer { _ = stopSession(device) }
         func string(_ key: String) -> String? { copyValue(device, nil, key as CFString)?.takeRetainedValue() as? String }
         guard let address = string("BluetoothAddress"), let name = string("DeviceName") else { return nil }
-        return LockdownValues(bluetoothAddress: address.uppercased(), deviceName: name)
+        let amfi = copyValue(device, "com.apple.security.mac.amfi" as CFString, "DeveloperModeStatus" as CFString)?.takeRetainedValue()
+        return LockdownValues(bluetoothAddress: address.uppercased(), deviceName: name, developerMode: amfi as? Bool)
     }
 }

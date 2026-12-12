@@ -8,8 +8,9 @@ public import Foundation
 ///
 /// The next step, in the order the person does them: plug in and Trust (read over the cable, apart from Bluetooth,
 /// so the phone shows by name even when Bluetooth can't be used yet), Bluetooth on (this Mac), allow cmux to use
-/// Bluetooth (one macOS prompt, through the Mac's Bluetooth helper), then one Pair tap on the iPhone. AssistiveTouch
-/// can't be read, so Ready says it is needed.
+/// Bluetooth (one macOS prompt, through the Mac's Bluetooth helper), one Pair tap on the iPhone, then Developer Mode on
+/// the iPhone (screenshots and app launches over the cable need it). AssistiveTouch can't be read, so Ready says it is
+/// needed.
 public struct IPhoneBluetoothStatus: Sendable, Hashable {
     public enum Next: Sendable, Hashable {
         /// No real iPhone is connected.
@@ -22,6 +23,8 @@ public struct IPhoneBluetoothStatus: Sendable, Hashable {
         case allowBluetooth
         /// One Pair tap on the iPhone.
         case pair
+        /// Developer Mode is off on the iPhone: screenshots and app launches over the cable need it.
+        case developerMode
         /// This Mac can't act as a Bluetooth keyboard and pointer (why, one sentence).
         case unavailable(String)
         /// The first check hasn't finished.
@@ -56,6 +59,8 @@ public struct IPhoneBluetoothStatus: Sendable, Hashable {
         public var phone: PhoneDevice?
         /// Whether the phone answers over the cable (wired, Trust tapped); nil before it is read.
         public var trusted: Bool?
+        /// Whether Developer Mode is on, read over the cable with ``trusted``; nil when unknown.
+        public var developerMode: Bool?
         /// The Bluetooth driver's readiness for the phone; nil before it is read.
         public var readiness: IPhoneDriverReadiness?
         /// Whether this Mac's Bluetooth is on; nil when unknown.
@@ -63,9 +68,10 @@ public struct IPhoneBluetoothStatus: Sendable, Hashable {
         public var macName: String
 
         public init(phone: PhoneDevice?, trusted: Bool? = nil, readiness: IPhoneDriverReadiness? = nil, macBluetoothOn: Bool? = nil,
-                    macName: String = "Mac") {
+                    developerMode: Bool? = nil, macName: String = "Mac") {
             self.phone = phone
             self.trusted = trusted
+            self.developerMode = developerMode
             self.readiness = readiness
             self.macBluetoothOn = macBluetoothOn
             self.macName = macName
@@ -79,7 +85,7 @@ public struct IPhoneBluetoothStatus: Sendable, Hashable {
         }
         guard real != nil else { return status(.connectPhone) }
         switch facts.readiness {
-        case .ready?: return status(nil)
+        case .ready?: return status(facts.developerMode == false ? .developerMode : nil)
         case .needsSetup(BluetoothStrings.connectCable)?: return status(.trust)
         case nil where facts.trusted == nil: return status(.checking)
         default: break
@@ -99,9 +105,12 @@ public struct IPhoneBluetoothStatus: Sendable, Hashable {
     /// For agents (tool errors, `phone.status`): where the person sees the same step. Not localized: agents read it.
     public static let agentPointer = "The person sees the same step in Settings > iPhone Use."
 
-    /// Whether `udid` answers over the cable (wired and trusted), read on `work`'s system lane (up to 3 s).
-    public static func cableTrusted(_ udid: String, on work: BackgroundWork) async -> Bool {
-        (try? await work.run(.userVisible, mayBlock: .system) { LockdownValues.read(udid: udid) != nil }) ?? false
+    /// Whether `udid` answers over the cable (wired and trusted) and, when it does, whether Developer Mode is on; read on
+    /// `work`'s system lane (up to 3 s).
+    public static func cable(_ udid: String, on work: BackgroundWork) async -> (trusted: Bool, developerMode: Bool?) {
+        let values = try? await work.run(.userVisible, mayBlock: .system) { LockdownValues.read(udid: udid) }
+        guard let values = values ?? nil else { return (false, nil) }
+        return (true, values.developerMode)
     }
 
     /// ``readMacBluetoothOn(file:)`` on `work`'s files lane, off the main actor and the cooperative pool.

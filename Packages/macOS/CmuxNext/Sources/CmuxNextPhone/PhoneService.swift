@@ -78,7 +78,9 @@ public final class PhoneService {
             let phone = real.first { $0.state == .ready } ?? real.first
             var facts = IPhoneBluetoothStatus.Facts(phone: phone, macName: await reader.macName())
             if let phone {
-                facts.trusted = await IPhoneBluetoothStatus.cableTrusted(phone.id.raw, on: reader.work)
+                let cable = await IPhoneBluetoothStatus.cable(phone.id.raw, on: reader.work)
+                facts.trusted = cable.trusted
+                facts.developerMode = cable.developerMode
                 facts.readiness = drivers.lastReadiness(phone.id.raw)[.bluetooth]
             }
             facts.macBluetoothOn = await IPhoneBluetoothStatus.macBluetoothOn(on: reader.work)

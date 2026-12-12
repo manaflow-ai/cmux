@@ -9059,6 +9059,137 @@
           }
         }
       }
+    },
+    "phone.status.developerMode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On your iPhone, turn on Settings > Privacy & Security > Developer Mode, then restart it."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "على iPhone، شغّل الإعدادات > الخصوصية والأمن > وضع المطوّر، ثم أعد تشغيله."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Na iPhoneu uključite Postavke > Privatnost i sigurnost > Način rada za programere, a zatim ga ponovo pokrenite."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slå Indstillinger > Anonymitet & sikkerhed > Udviklertilstand til på din iPhone, og genstart den derefter."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktiviere auf deinem iPhone Einstellungen > Datenschutz & Sicherheit > Entwicklermodus und starte es dann neu."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En tu iPhone, activa Ajustes > Privacidad y seguridad > Modo de desarrollador y luego reinícialo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sur votre iPhone, activez Réglages > Confidentialité et sécurité > Mode développeur, puis redémarrez-le."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sull’iPhone, attiva Impostazioni > Privacy e sicurezza > Modalità sviluppatore, poi riavvialo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhoneで「設定」>「プライバシーとセキュリティ」>「デベロッパモード」をオンにしてから、再起動してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "នៅលើ iPhone សូមបើក ការកំណត់ > ឯកជនភាព និងសុវត្ថិភាព > មុខងារអ្នកអភិវឌ្ឍន៍ រួចចាប់ផ្ដើមវាឡើងវិញ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone에서 설정 > 개인정보 보호 및 보안 > 개발자 모드를 켠 다음 재시동하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slå på Innstillinger > Personvern og sikkerhet > Utviklermodus på iPhonen, og start den deretter på nytt."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Na iPhonie włącz Ustawienia > Prywatność i ochrona > Tryb programisty, a potem uruchom go ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No iPhone, ative Ajustes > Privacidade e Segurança > Modo de Desenvolvedor e reinicie-o."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На iPhone включите Настройки > Конфиденциальность и безопасность > Режим разработчика, затем перезапустите его."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "บน iPhone ให้เปิด การตั้งค่า > ความเป็นส่วนตัวและความปลอดภัย > โหมดนักพัฒนา แล้วเริ่มการทำงานใหม่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone’unuzda Ayarlar > Gizlilik ve Güvenlik > Geliştirici Modu’nu açın, ardından yeniden başlatın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На iPhone увімкніть Параметри > Приватність і безпека > Режим розробника, а потім перезапустіть його."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trên iPhone, bật Cài đặt > Quyền riêng tư & Bảo mật > Chế độ nhà phát triển, rồi khởi động lại máy."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 iPhone 上打开“设置”>“隐私与安全性”>“开发者模式”，然后重新启动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 iPhone 上開啟「設定」>「隱私權與安全性」>「開發者模式」，然後重新啟動。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

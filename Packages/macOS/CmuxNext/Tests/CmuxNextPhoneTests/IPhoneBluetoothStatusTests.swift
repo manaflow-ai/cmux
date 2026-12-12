@@ -11,8 +11,9 @@ import Testing
                                        osVersion: "27.0", state: .ready)
 
     static func status(_ readiness: IPhoneDriverReadiness?, trusted: Bool? = true, mac: Bool? = true,
-                       phone: PhoneDevice? = phone) -> IPhoneBluetoothStatus {
-        IPhoneBluetoothStatus.make(.init(phone: phone, trusted: trusted, readiness: readiness, macBluetoothOn: mac, macName: "Aziz’s MacBook Pro"))
+                       developerMode: Bool? = true, phone: PhoneDevice? = phone) -> IPhoneBluetoothStatus {
+        IPhoneBluetoothStatus.make(.init(phone: phone, trusted: trusted, readiness: readiness, macBluetoothOn: mac,
+                                         developerMode: developerMode, macName: "Aziz’s MacBook Pro"))
     }
 
     @Test func noRealPhoneAsksForOne() {
@@ -59,12 +60,23 @@ import Testing
         #expect(status.line.contains("AssistiveTouch"))
     }
 
+    @Test func bluetoothReadyWithDeveloperModeOffAsksForDeveloperMode() {
+        // Taps work without it, but screenshots and app launches over the cable don't: the last step is Developer Mode.
+        let status = Self.status(.ready, developerMode: false)
+        #expect(status.next == .developerMode && !status.isReady)
+        #expect(status.line.contains("Developer Mode"))
+        // Unknown (an older phone that doesn't say) is not a step.
+        #expect(Self.status(.ready, developerMode: nil).isReady)
+        // Earlier steps come first.
+        #expect(Self.status(.needsSetup(BluetoothStrings.pair), developerMode: false).next == .pair)
+    }
+
     @Test func thePairLineNamesThisMac() {
         #expect(Self.status(.needsSetup(BluetoothStrings.pair)).line.contains("Aziz’s MacBook Pro"))
     }
 
     @Test func thePersonsCopyNamesNoInternalParts() {
-        let lines: [IPhoneBluetoothStatus.Next?] = [nil, .connectPhone, .trust, .macBluetoothOff, .allowBluetooth, .pair, .checking]
+        let lines: [IPhoneBluetoothStatus.Next?] = [nil, .connectPhone, .trust, .macBluetoothOff, .allowBluetooth, .pair, .developerMode, .checking]
         let copy = lines.map { IPhoneBluetoothStatusStrings.line($0, macName: "Mac") }
             + [BluetoothStrings.permission, BluetoothStrings.helperOff, BluetoothStrings.pair, BluetoothStrings.connectCable]
         for line in copy {
