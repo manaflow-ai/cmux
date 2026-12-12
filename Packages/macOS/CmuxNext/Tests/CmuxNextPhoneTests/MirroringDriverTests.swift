@@ -249,13 +249,13 @@ private final class FakeLaunchingHost: MirroringHosting {
             if let launchRefusal { throw launchRefusal }
             #expect(fields["wait_ms"] as? Int == MirroringIPhoneDriver.launchWaitMilliseconds)
             state.withLock { $0.running = true }
-            return try JSONSerialization.data(withJSONObject: Self.window(prompt: prompt, launched: !running))
+            return try JSONSerialization.data(withJSONObject: Self.answer(prompt: prompt, launched: !running))
         }
         guard running else { throw MirroringHostError(code: "mirroring_not_running", message: "iPhone Mirroring is not running") }
         if pausedAfterLaunch, op == "perform" || op == "screenshot" {
             throw MirroringHostError.parse("remote host refused: mirroring_in_use: iPhone Mirroring paused because the iPhone is unlocked")
         }
-        var answer = Self.window(prompt: prompt, launched: false)
+        var answer = Self.answer(prompt: prompt, launched: false)
         if op == "screenshot" || fields["content"] as? Bool == true {
             answer["content"] = ["x": screen.x, "y": screen.y, "width": screen.width, "height": screen.height]
         }
@@ -263,7 +263,7 @@ private final class FakeLaunchingHost: MirroringHosting {
         return try JSONSerialization.data(withJSONObject: answer)
     }
 
-    static func window(prompt: String, launched: Bool) -> [String: Any] {
+    static func answer(prompt: String, launched: Bool) -> [String: Any] {
         ["pid": 42, "window": 7, "connected": prompt == "none", "prompt_kind": prompt, "launched": launched,
          "frame": ["x": 2727, "y": 103, "width": window.x, "height": window.y]]
     }
