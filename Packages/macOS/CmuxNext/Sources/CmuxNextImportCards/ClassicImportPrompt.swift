@@ -83,7 +83,7 @@ extension CmuxToastCenter {
 /// `debug.toast {classic_toast: "…"}` shows a toast. The landed prompt uses the shipping strings; `Before` and
 /// the other variants are the looks compared, in English only (they never ship).
 extension ClassicImportPreview {
-    /// What Leo's NIGHTLY found: 8 workspaces, 2 browser tabs and 1 agent chat, saved today at 1:47 PM.
+    /// What Leo's NIGHTLY found: 8 workspaces, 2 browser tabs and 1 agent session, saved today at 1:47 PM.
     public static var leoGallery: ClassicImportPreview {
         ClassicImportPreview(counts: ClassicImportReply.Preview(workspaces: 8, browserTabs: 2, agentChats: 1),
                              bundleID: "com.cmuxterm.app", savedAt: todayAt(hour: 13, minute: 47), classicRunning: false)
@@ -112,6 +112,7 @@ extension CmuxDialogSpec {
             "classicImport": consent.dialogSpec(atLaunch: true),
             "classicImportManual": consent.dialogSpec(atLaunch: false),
             "classicImportCautions": ClassicImportPreview.cautionsGallery.dialogSpec(atLaunch: true),
+            "classicImportCounts": leo.dialogSpec(atLaunch: true),
             // What Leo saw on 2026-11-15.
             "classicImportBefore": CmuxDialogSpec(
                 title: "Import these classic workspaces?",
