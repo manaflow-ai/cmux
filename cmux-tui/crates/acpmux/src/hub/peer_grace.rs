@@ -273,6 +273,8 @@ impl Hub {
             };
             let started = Instant::now();
             let queued = rx.len() as u64;
+            // A run's first notice's share of the run's time, when it led one.
+            let mut run_first_us: Option<u64> = None;
             if let Some(bytes) = notice.list_bytes() {
                 crate::gauges::peer_lists().taken(bytes);
             }
@@ -423,12 +425,15 @@ impl Hub {
                             this.warm_peer_copies(p);
                         }
                         stages.run.record(started.elapsed());
-                        // Each joined notice counted as applied, at the run's time.
-                        let micros =
-                            u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+                        // Each notice of the run counted as applied, at its share of the run's
+                        // time: counted at the whole run's time each, a run of 256 rows added 256
+                        // times its time to `busyMs`, which read as the loop busy for half the
+                        // daemon's life while it was not (`run_share_us`).
+                        let share = run_share_us(started.elapsed(), labels.len() + 1);
                         for label in labels {
-                            crate::gauges::peer_notices().applied(label, micros, queued);
+                            crate::gauges::peer_notices().applied(label, share, queued);
                         }
+                        run_first_us = Some(share);
                     } else {
                         this.apply_peer_notice(&peer, generation, notice);
                         if warms {
@@ -441,11 +446,10 @@ impl Hub {
                 current.mark_settled();
                 this.watches.peer_settled();
             }
-            crate::gauges::peer_notices().applied(
-                label,
-                u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
-                queued,
-            );
+            let micros = run_first_us.unwrap_or_else(|| {
+                u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX)
+            });
+            crate::gauges::peer_notices().applied(label, micros, queued);
         }
     }
 
@@ -504,5 +508,28 @@ struct GraceState {
 impl Grace {
     fn lock(&self) -> std::sync::MutexGuard<'_, GraceState> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// One notice's share of a run of `notices` applied in `took`, in µs: the run's notices sum to
+/// its time, so `peerNotices.busyMs` is the loop's busy time, not that times each run's length.
+pub(super) fn run_share_us(took: std::time::Duration, notices: usize) -> u64 {
+    let us = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
+    us / u64::try_from(notices.max(1)).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod run_share_tests {
+    use super::run_share_us;
+    use std::time::Duration;
+
+    /// Detector for a run's time counted once per notice of it: a run's shares sum to its time.
+    #[test]
+    fn a_runs_notices_sum_to_its_time() {
+        let took = Duration::from_micros(10_000);
+        assert_eq!(run_share_us(took, 1), 10_000);
+        assert_eq!(run_share_us(took, 256) * 256, 9_984);
+        assert!(run_share_us(took, 256) * 256 <= 10_000);
+        assert_eq!(run_share_us(took, 0), 10_000);
     }
 }
