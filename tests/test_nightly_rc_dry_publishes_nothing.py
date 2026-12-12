@@ -437,6 +437,24 @@ class RcDryInputOnFeatCmuxNextPublishesNothing(RcDryRunPublishesNothing):
         self.assertEqual(bare, [], "these cmux-tui-artifacts.yml lines read rc-dry/ refs but not the rc_dry input")
 
 
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RcTestLanePublishesNothing(RcDryRunPublishesNothing):
+    """An rc/<name> that is not a version (rc/tui-reuse-x86-64-only, a test lane merged up from feat-cmux-next) publishes
+    nothing: only rc/vX.Y.Z publishes the RC channel (run 48807410905, 2026-12-11, could have replaced 2.0.1's feed)."""
+    REF = "refs/heads/rc/tui-reuse-x86-64-only"
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RcVersionBranchStillPublishes(unittest.TestCase):
+    def test_rc_version_branches_publish_the_rc_channel(self) -> None:
+        for ref in ("refs/heads/rc/v2.0.1", "refs/heads/rc/v2.1.0-beta.1"):
+            with self.subTest(ref=ref):
+                out = decide_outputs(ref)
+                self.assertEqual(out["track"], "rc")
+                self.assertEqual(out["rc_dry_run"], "false")
+                self.assertEqual(out["environment"], "release")
+
+
 class RcTuiDispatchConcurrencyTests(unittest.TestCase):
     def test_intel_dry_dispatch_has_its_own_workflow_group(self) -> None:
         path = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
@@ -512,6 +530,8 @@ class UniversalPublisherWaitTests(unittest.TestCase):
         planner_red = {"name": "plan the macOS fallback build", "conclusion": "failure", "status": "completed"}
         planner_wait = {"name": "plan the macOS fallback build", "status": "queued", "created_at": old_stamp}
         intel_wait = {"name": intel_red["name"], "status": "queued", "created_at": old_stamp}
+        intel_planner_red = {**planner_red, "name": "plan the Intel macOS fallback build"}
+        intel_planner_wait = {**planner_wait, "name": "plan the Intel macOS fallback build"}
         def run(id, attempt):
             return {"id": id, "run_attempt": attempt, "status": "in_progress", "created_at": old_stamp}
 
@@ -521,6 +541,13 @@ class UniversalPublisherWaitTests(unittest.TestCase):
             ([(run(1, 2), [intel_red, planner_red])], "rebuilding"),
             ([(run(1, 3), [intel_red, planner_wait])], "stalled plan the macOS fallback build"),
             ([(run(1, 3), [intel_red, planner_red]), (run(2, 1), [intel_wait])],
+             "stalled build / build x86_64-apple-darwin"),
+            # Independent Intel fallback (#80405) must have the same terminal and queued semantics.
+            ([(run(1, 3), [intel_red, intel_planner_red])],
+             "failed plan the Intel macOS fallback build (the last attempt):"),
+            ([(run(1, 2), [intel_red, intel_planner_red])], "rebuilding"),
+            ([(run(1, 3), [intel_red, intel_planner_wait])], "stalled plan the Intel macOS fallback build"),
+            ([(run(1, 3), [intel_red, intel_planner_red]), (run(2, 1), [intel_wait])],
              "stalled build / build x86_64-apple-darwin"),
         ]
         for runs, expected in fixtures:

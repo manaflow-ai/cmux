@@ -17,9 +17,6 @@ use crate::cpu_class::CpuClass;
 use crate::cpu_class::pressure::{Sample, Sampler, TICK, mono_ms, wants_background};
 use std::time::Duration;
 
-/// Wakes the loop before its next tick: a turn the person waits on just started.
-static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
-
 /// Advances a periodic deadline past `now` without replaying missed samples. A wake burst can
 /// win the `select!` repeatedly, so the deadline is checked after every wake as well as by the
 /// timer arm itself.
@@ -33,11 +30,8 @@ fn timer_due(next: &mut tokio::time::Instant, now: tokio::time::Instant) -> bool
     true
 }
 
-/// A turn the person waits on started: its harness leaves background class now, not within a
-/// tick.
-pub(crate) fn wake() {
-    WAKE.notify_one();
-}
+use crate::cpu_class::pressure::WAKE;
+pub(crate) use crate::cpu_class::pressure::wake;
 
 impl Hub {
     /// Starts the loop once (macOS, unless `ACPMUX_CPU_PRESSURE=off`). It ends when the daemon
