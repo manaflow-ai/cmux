@@ -40,6 +40,55 @@ struct Request {
     command: String,
     output: String,
     seconds: u32,
+    /// A call that writes no byte in this many seconds failed: it is stopped
+    /// and counted. Set by a `# first-byte-s: N` line in the command; an old
+    /// broker ignores the field.
+    #[serde(default)]
+    first_byte: Option<u32>,
+}
+
+const FIRST_BYTE_MARK: &str = "# first-byte-s:";
+const STUCK: &str = "--warm-shell-stuck";
+
+/// The bound a command asks for with `# first-byte-s: N` (1..=3600 seconds).
+fn first_byte_bound(command: &str) -> Option<u32> {
+    let rest = command.split_once(FIRST_BYTE_MARK)?.1.trim_start();
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok().filter(|n| (1..=3600).contains(n))
+}
+
+fn stuck_log() -> PathBuf {
+    // SAFETY: getuid has no preconditions.
+    let uid = unsafe { libc::getuid() };
+    PathBuf::from(format!("/tmp/acpmux-{uid}/warm-stuck.log"))
+}
+
+/// One line per stopped silent call; `acpmux --warm-shell-stuck` counts them.
+fn record_stuck(bound: u32) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(stuck_log()) {
+        let _ = writeln!(file, "{now}\t{bound}");
+    }
+}
+
+fn count_stuck(text: &str) -> usize {
+    text.lines().filter(|line| !line.trim().is_empty()).count()
+}
+
+/// True when the log is still empty at the bound; false once a byte arrives.
+async fn silent_past(log: File, bound: u32) -> bool {
+    let end = Instant::now() + Duration::from_secs(bound.into());
+    loop {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if log.metadata().map_or(true, |m| m.len() > 0) {
+            return false;
+        }
+        if Instant::now() >= end {
+            return true;
+        }
+    }
 }
 
 pub(crate) fn subcommand(args: &[OsString]) -> Option<anyhow::Result<()>> {
@@ -52,6 +101,11 @@ pub(crate) fn subcommand(args: &[OsString]) -> Option<anyhow::Result<()>> {
                 Ok(false) => crate::errors::exit_code(75),
                 Err(error) => Err(anyhow::Error::new(error).context("acpmux warm shell")),
             })
+        }
+        [mode] if mode == STUCK => {
+            let text = std::fs::read_to_string(stuck_log()).unwrap_or_default();
+            println!("{}", count_stuck(&text));
+            Some(Ok(()))
         }
         [mode] if mode == SERVE => Some(
             tokio::runtime::Builder::new_current_thread()
@@ -219,6 +273,7 @@ fn call(
         command: command.into(),
         output: Path::new(cwd).join(output).to_string_lossy().into_owned(),
         seconds,
+        first_byte: first_byte_bound(command),
     };
     let bytes = serde_json::to_vec(&request).map_err(io::Error::other)?;
     if bytes.len() > MAX_REQUEST {
@@ -446,17 +501,30 @@ done"#,
         // cancellation-safe, so keep the same future alive through TERM.
         let status = self.line();
         tokio::pin!(status);
-        let line = tokio::select! {
-            line = &mut status => line?,
-            _ = &mut deadline => {
-                let _ = writeln!(log, "\n[stopped: ran past its {}s bound]", request.seconds);
-                group.signal(libc::SIGTERM);
-                // Give the entire job group its grace period, even if zsh
-                // exits while a descendant still ignores TERM.
-                tokio::time::sleep(GRACE).await;
-                group.signal(libc::SIGKILL);
-                tokio::time::timeout(HANDSHAKE, status).await??
-            }
+        let mut watching = request.first_byte.is_some();
+        let silent = silent_past(log.try_clone()?, request.first_byte.unwrap_or(0));
+        tokio::pin!(silent);
+        let line = loop {
+            let stop = tokio::select! {
+                line = &mut status => break line?,
+                _ = &mut deadline => format!("ran past its {}s bound", request.seconds),
+                stuck = &mut silent, if watching => {
+                    watching = false;
+                    if !stuck {
+                        continue;
+                    }
+                    let bound = request.first_byte.unwrap_or(0);
+                    record_stuck(bound);
+                    format!("no output in the first {bound}s, so the call failed")
+                }
+            };
+            let _ = writeln!(log, "\n[stopped: {stop}]");
+            group.signal(libc::SIGTERM);
+            // Give the entire job group its grace period, even if zsh
+            // exits while a descendant still ignores TERM.
+            tokio::time::sleep(GRACE).await;
+            group.signal(libc::SIGKILL);
+            break tokio::time::timeout(HANDSHAKE, status).await??;
         };
         group.0 = 0;
         line.parse().map_err(io::Error::other)
@@ -484,6 +552,26 @@ fn quote(value: &str) -> String {
     // Transport one command per line, including when a path or an eval
     // argument contains a newline, quote, or backslash.
     format!("$'{}'", value.replace('\\', "\\\\").replace('\'', "\\'").replace('\n', "\\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_byte_mark_is_read_and_bounded() {
+        assert_eq!(first_byte_bound("run x  # first-byte-s: 90"), Some(90));
+        assert_eq!(first_byte_bound("run x # first-byte-s:5\n"), Some(5));
+        assert_eq!(first_byte_bound("run x"), None);
+        assert_eq!(first_byte_bound("run x # first-byte-s: 0"), None);
+        assert_eq!(first_byte_bound("run x # first-byte-s: 99999"), None);
+    }
+
+    #[test]
+    fn stuck_calls_are_counted_per_line() {
+        assert_eq!(count_stuck(""), 0);
+        assert_eq!(count_stuck("1\t90\n2\t90\n"), 2);
+    }
 }
 
 impl Request {
