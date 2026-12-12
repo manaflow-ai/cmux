@@ -1,0 +1,100 @@
+//! The hand-off's rules: when a relaunch goes beside, when the new copy is
+//! ready, and both copies' steps from launch to the end, the fallbacks included.
+
+use cmux_update_handoff_core::*;
+
+fn beside() -> PlanInput {
+    PlanInput { has_bundle: true, ..PlanInput::default() }
+}
+
+#[test]
+fn a_clicked_relaunch_of_an_installed_build_goes_beside() {
+    assert_eq!(plan(&beside()), Plan { beside: true, reason: "beside" });
+}
+
+#[test]
+fn every_other_relaunch_stays_the_plain_one() {
+    let cases: [(fn(&mut PlanInput), &str); 6] = [
+        (|p| p.disabled = true, "disabled"),
+        (|p| p.has_bundle = false, "no_bundle"),
+        (|p| p.sparkle_staged = true, "sparkle_staged"),
+        (|p| p.unsaved_documents = true, "unsaved_documents"),
+        (|p| p.custom_home = true, "custom_home"),
+        (|p| p.automatic = true, "automatic"),
+    ];
+    for (change, reason) in cases {
+        let mut input = beside();
+        change(&mut input);
+        assert_eq!(plan(&input), Plan { beside: false, reason }, "{reason}");
+    }
+}
+
+#[test]
+fn ready_needs_the_daemon_the_restore_and_a_window() {
+    let input = |daemon_loaded, restore, windows| ReadyInput { daemon_loaded, restore, windows };
+    assert_eq!(ready(&input(false, RestorePhase::Restored, 2)).reason, "daemon");
+    assert_eq!(ready(&input(true, RestorePhase::Restoring, 2)).reason, "restore");
+    assert_eq!(ready(&input(true, RestorePhase::WaitingLaunch, 2)).reason, "restore");
+    assert_eq!(ready(&input(true, RestorePhase::Restored, 0)).reason, "windows");
+    assert!(ready(&input(true, RestorePhase::Restored, 1)).ready);
+    assert!(ready(&input(true, RestorePhase::GaveUp, 1)).ready);
+}
+
+#[test]
+fn the_hand_off_from_launch_to_the_new_copy_owning_the_app() {
+    let (old, action) = old_next(OldState::WaitingReady, OldEvent::Tick, 900);
+    assert_eq!((old, action), (OldState::WaitingReady, OldAction::Wait));
+    let (new, action) = new_next(NewState::Restoring, NewEvent::Ready, 1_200);
+    assert_eq!((new, action), (NewState::ReadySent, NewAction::PostReady));
+    let (old, action) = old_next(old, OldEvent::Ready, 1_200);
+    assert_eq!((old, action), (OldState::WaitingShown, OldAction::PostLeaving));
+    let (new, action) = new_next(new, NewEvent::Leaving, 10);
+    assert_eq!((new, action), (NewState::Shown, NewAction::Show));
+    let (old, action) = old_next(old, OldEvent::Shown, 30);
+    assert_eq!((old, action), (OldState::Quitting, OldAction::HideAndQuit));
+    let (new, action) = new_next(new, NewEvent::OldExited, 400);
+    assert_eq!((new, action), (NewState::Owner, NewAction::Claim));
+}
+
+#[test]
+fn the_old_copy_falls_back_when_the_new_one_is_late_or_gone() {
+    let late = old_next(OldState::WaitingReady, OldEvent::Tick, READY_DEADLINE_MS);
+    assert_eq!(late, (OldState::FellBack, OldAction::FallBack { reason: "ready_timeout" }));
+    let gone = old_next(OldState::WaitingReady, OldEvent::NewExited, 50);
+    assert_eq!(gone, (OldState::FellBack, OldAction::FallBack { reason: "new_exited" }));
+    let gone = old_next(OldState::WaitingShown, OldEvent::NewExited, 50);
+    assert_eq!(gone, (OldState::FellBack, OldAction::FallBack { reason: "new_exited" }));
+    // A lost shown note: it leaves anyway, the new copy shows on the leaving note.
+    let lost = old_next(OldState::WaitingShown, OldEvent::Tick, SHOWN_DEADLINE_MS);
+    assert_eq!(lost, (OldState::Quitting, OldAction::HideAndQuit));
+    // Once quitting or fallen back, nothing moves it.
+    for event in [OldEvent::Ready, OldEvent::Shown, OldEvent::NewExited, OldEvent::Tick] {
+        assert_eq!(old_next(OldState::Quitting, event, u64::MAX).1, OldAction::Wait);
+        assert_eq!(old_next(OldState::FellBack, event, u64::MAX).1, OldAction::Wait);
+    }
+}
+
+#[test]
+fn the_new_copy_exits_on_abort_or_silence_and_shows_when_the_old_one_ends() {
+    assert_eq!(
+        new_next(NewState::Restoring, NewEvent::Abort, 0),
+        (NewState::Gone, NewAction::Exit { reason: "abort" })
+    );
+    assert_eq!(
+        new_next(NewState::ReadySent, NewEvent::Tick, NEW_GIVE_UP_MS),
+        (NewState::Gone, NewAction::Exit { reason: "old_silent" })
+    );
+    assert_eq!(
+        new_next(NewState::Shown, NewEvent::Abort, 0),
+        (NewState::Gone, NewAction::Exit { reason: "quit_refused" })
+    );
+    assert_eq!(
+        new_next(NewState::ReadySent, NewEvent::OldExited, 0),
+        (NewState::Owner, NewAction::ShowAndClaim)
+    );
+    // Its ready note goes once; a second readiness is nothing.
+    assert_eq!(new_next(NewState::ReadySent, NewEvent::Ready, 0).1, NewAction::Wait);
+    // Shown waits for the old copy's exit however long its quit takes.
+    assert_eq!(new_next(NewState::Shown, NewEvent::Tick, u64::MAX).1, NewAction::Wait);
+    assert!(NEW_GIVE_UP_MS > READY_DEADLINE_MS);
+}

@@ -344,6 +344,7 @@ dependencies = [
  "cmux-sign-clone-sweep",
  "cmux-signed-envelope",
  "cmux-terminal-prediction",
+ "cmux-update-handoff-core",
  "cmux-update-prewarm-core",
  "cmux-url-input",
  "cmux-wallpaper",
@@ -978,6 +979,14 @@ name = "cmux-unix-socket"
 version = "0.1.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "cmux-update-handoff-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

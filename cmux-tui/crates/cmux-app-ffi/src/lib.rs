@@ -25,6 +25,9 @@
 //! include/cmux_daemon_conn.h).
 //! `daemon_launch` is how the app starts and keeps its cmux-tui daemon
 //! (include/cmux_daemon_launch.h).
+//! `update_handoff` is the make-before-break update relaunch: whether a relaunch
+//! opens the new build beside the old one, when the new copy is ready, and each
+//! copy's next step (include/cmux_update_handoff.h).
 //! `update_prewarm` is the staged-update pre-warm record: the marker line and
 //! what a build's first launch reads from it (include/cmux_update_prewarm.h).
 //! `health` is the app health model: which part is stuck, its repairs and the
@@ -127,5 +130,6 @@ pub use cmux_screen_stream::ffi as screen_stream;
 pub use cmux_screenshots::ffi as screenshots;
 pub use cmux_sdk_ffi as sdk;
 pub use cmux_terminal_prediction::ffi as terminal_prediction;
+pub use cmux_update_handoff_core::ffi as update_handoff;
 pub use cmux_update_prewarm_core::ffi as update_prewarm;
 pub use cmux_url_input::ffi as url_input;
