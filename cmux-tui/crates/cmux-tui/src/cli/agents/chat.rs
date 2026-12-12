@@ -33,9 +33,9 @@ use super::super::{GlobalArgs, UsageError, wire};
 use cmux_json::JsonSet as _;
 
 mod route;
-pub(super) use route::ChatRoute;
 pub(in crate::cli) use route::app_acpmux;
 use route::scoped_chat_on;
+pub(super) use route::{ChatRoute, ChatTarget};
 
 /// Items one read returns by default and at most.
 pub(in crate::cli) const DEFAULT_READ_LIMIT: usize = 50;
@@ -262,7 +262,7 @@ pub(in crate::cli) fn started(id: &str) -> Option<Chat> {
 /// CMUX_WORKSPACE_ID`) or its tab appears there. When the app reports its local daemon,
 /// the lookup uses that app's acpmux and the scope check uses the paired daemon.
 pub(super) fn scoped_chat(global: &GlobalArgs, target: &str) -> Result<Chat, CallFailure> {
-    let route = ChatRoute::resolve(global, true)?;
+    let route = ChatRoute::resolve(global, ChatTarget::ExistingChat)?;
     scoped_chat_on(&route, target)
 }
 
@@ -537,7 +537,7 @@ fn send(
     idempotency_key: Option<&str>,
     origin: &str,
 ) -> Result<Value, CallFailure> {
-    let route = ChatRoute::resolve(global, true)?;
+    let route = ChatRoute::resolve(global, ChatTarget::ExistingChat)?;
     let global = &route.global;
     let found = scoped_chat_on(&route, target)?;
     refuse_own_chat(&found.id, target)?;
