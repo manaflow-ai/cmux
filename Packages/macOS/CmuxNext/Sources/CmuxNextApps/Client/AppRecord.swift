@@ -91,9 +91,30 @@ public nonisolated struct AppRecord: Sendable, Hashable, Identifiable {
         }
         /// `pageKeyWhen` parsed once (here, not on each key event); a predicate that does not parse is absent.
         private var pageKeyClauses: [String: WhenClause]
+        /// The key chords that run it anywhere (`shortcuts`, `apps/shortcuts.rs`).
+        public var shortcuts: [Chord]
         public var id: String { op }
 
-        public init(op: String, title: AppLocalizedText, when: String? = nil, keys: [Key] = [], pageKeys: [String] = [], pageKeyWhen: [String: String] = [:]) {
+        /// One chord as the daemon sends it: a one-character key (`k`, ` ` for Space) and modifier
+        /// names (`cmd`, `ctrl`, `opt`, `shift`).
+        public struct Chord: Sendable, Hashable {
+            public var key: String
+            public var modifiers: [String]
+
+            public init(key: String, modifiers: [String]) {
+                self.key = key
+                self.modifiers = modifiers
+            }
+
+            init?(json: AppJSON) {
+                guard let key = json["key"]?.stringValue, !key.isEmpty else { return nil }
+                self.init(key: key, modifiers: json["modifiers"]?.arrayValue?.compactMap(\.stringValue) ?? [])
+            }
+
+            var json: AppJSON { ["key": .string(key), "modifiers": .array(modifiers.map(AppJSON.string))] }
+        }
+
+        public init(op: String, title: AppLocalizedText, when: String? = nil, keys: [Key] = [], pageKeys: [String] = [], pageKeyWhen: [String: String] = [:], shortcuts: [Chord] = []) {
             self.op = op
             self.title = title
             self.when = when
@@ -101,6 +122,7 @@ public nonisolated struct AppRecord: Sendable, Hashable, Identifiable {
             self.pageKeys = pageKeys
             self.pageKeyWhen = pageKeyWhen
             pageKeyClauses = Self.parsed(pageKeyWhen)
+            self.shortcuts = shortcuts
         }
 
         private static func parsed(_ when: [String: String]) -> [String: WhenClause] {
@@ -208,7 +230,8 @@ public nonisolated struct AppRecord: Sendable, Hashable, Identifiable {
             let pageKeys = entry["page_keys"]?.arrayValue?.compactMap(\.stringValue) ?? []
             let pageKeyWhen = entry["page_key_when"]?.objectValue?.compactMapValues(\.stringValue) ?? [:]
             return Command(op: op, title: AppLocalizedText(json: entry["title"]) ?? AppLocalizedText(op), when: entry["when"]?.stringValue,
-                           keys: keys, pageKeys: pageKeys, pageKeyWhen: pageKeyWhen)
+                           keys: keys, pageKeys: pageKeys, pageKeyWhen: pageKeyWhen,
+                           shortcuts: entry["shortcuts"]?.arrayValue?.compactMap(Command.Chord.init(json:)) ?? [])
         }
     }
 
@@ -225,7 +248,8 @@ public nonisolated struct AppRecord: Sendable, Hashable, Identifiable {
                 ["op": .string(command.op), "title": .string(command.title.english),
                  "keys": .array(command.keys.map { ["key": .string($0.key), "when": $0.when.map(AppJSON.string) ?? .null] }),
                  "page_keys": .array(command.pageKeys.map(AppJSON.string)),
-                 "page_key_when": .object(command.pageKeyWhen.mapValues(AppJSON.string))]
+                 "page_key_when": .object(command.pageKeyWhen.mapValues(AppJSON.string)),
+                 "shortcuts": .array(command.shortcuts.map(\.json))]
             }),
             "keybindings": .array(keybindings.map { binding in
                 ["key": .string(binding.keys.joined(separator: " ")), "command": .string(binding.command),
