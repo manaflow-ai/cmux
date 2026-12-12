@@ -2301,6 +2301,13 @@
         "Seed the direct LAN handoff": {
           "plumbing": true,
           "note": "seeds the built app into the on-host product cache for the signer; continue-on-error"
+        },
+        "Start the bash 3.2 parse of the signing and notarize scripts": {
+          "pr": "signing-keychain-macos.yml:bash32-syntax:Parse every scripts/ci shell script with bash 3.2"
+        },
+        "Reuse the validated on-host Ghostty CLI helper": {
+          "plumbing": true,
+          "note": "restore-only helper cache reuse on a self-hosted nightly runner; no product check"
         }
       },
       "release-unadopted-nightly-next-source": {
@@ -3463,6 +3470,11 @@
       "report-nightly-shelf-red": {
         "Open or update the App Store shelf issue": {
           "nightly_only": "opens or updates the NIGHTLY App Store shelf issue with an issues: write token after the nightly shelf check fails; a pull request files no issue"
+        }
+      },
+      "nightly-shipping-summary": {
+        "Summarize this attempt's shipping result": {
+          "nightly_only": "summarizes the publication attempt and feed verification outputs from nightly jobs; pull requests do not run the nightly shipping graph"
         }
       }
     },
