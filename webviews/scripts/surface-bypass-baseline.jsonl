@@ -319,7 +319,6 @@
 {"file":"agent-session/acpmux/SandboxRunView.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/SavedEnvironmentPanel.tsx","kind":"raw-button","count":5}
 {"file":"agent-session/acpmux/SavedEnvironmentPanel.tsx","kind":"title-attribute","count":1}
-{"file":"agent-session/acpmux/SecretCard.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/SenderIdentityLabel.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/session-info/AgentSideRows.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/session-info/ChangesSection.tsx","kind":"raw-button","count":1}
@@ -363,7 +362,7 @@
 {"file":"agent-session/acpmux/statusIsland/statusIsland.css","kind":"own-shell","count":1}
 {"file":"agent-session/acpmux/statusIsland/StatusIsland.tsx","kind":"raw-button","count":5}
 {"file":"agent-session/acpmux/statusIsland/StatusIsland.tsx","kind":"title-attribute","count":2}
-{"file":"agent-session/acpmux/styles.css","kind":"own-shell","count":10}
+{"file":"agent-session/acpmux/styles.css","kind":"own-shell","count":9}
 {"file":"agent-session/acpmux/subagents/AgentCard.css","kind":"own-shell","count":1}
 {"file":"agent-session/acpmux/subagents/AgentCard.tsx","kind":"title-attribute","count":2}
 {"file":"agent-session/acpmux/subagents/AgentLine.tsx","kind":"raw-button","count":2}
