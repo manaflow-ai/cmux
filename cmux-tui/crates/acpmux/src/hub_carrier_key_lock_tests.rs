@@ -30,7 +30,7 @@ async fn with_only_the_node_key_the_carrier_comes_up() {
     let serving = start_configured(&hub, home.path(), websocket, None).await;
     assert!(serving.is_some(), "the carrier stayed off with only the node key");
     let carrier = hub.hub_carrier.get().expect("the carrier is on the hub");
-    let public = crate::cli::mesh_node_key::public_key_at(home.path()).expect("a node key");
+    let public = crate::mesh_node_key::public_key_at(home.path()).expect("a node key");
     assert_eq!(
         carrier.public_key(),
         base64::engine::general_purpose::STANDARD.encode(public),
@@ -53,7 +53,7 @@ async fn the_carriers_own_lock_goes_to_the_link_once_it_serves_the_key() {
     let serving = start_configured(&hub, home.path(), websocket, None).await.expect("on");
     let carrier = hub.hub_carrier.get().unwrap();
     std::fs::write(link_dir.path().join("config.json"), "{}").unwrap();
-    crate::cli::mesh_node_key::record_link_home(link_dir.path(), Some(home.path())).unwrap();
+    crate::mesh_node_key::record_link_home(link_dir.path(), Some(home.path())).unwrap();
     let deadline = Instant::now() + LINK_HANDOFF_EVERY * 5;
     while KeyHolder::acquire(home.path()).is_err() {
         assert!(Instant::now() < deadline, "the carrier kept the lock from the link");
@@ -70,9 +70,9 @@ async fn the_carriers_own_lock_goes_to_the_link_once_it_serves_the_key() {
 async fn where_the_link_serves_the_node_key_the_carrier_serves_without_the_lock() {
     let home = tempfile::tempdir().unwrap();
     let link_dir = tempfile::tempdir().unwrap();
-    let key = crate::cli::mesh_node_key::load_or_create_at(home.path()).unwrap();
+    let key = crate::mesh_node_key::load_or_create_at(home.path()).unwrap();
     std::fs::write(link_dir.path().join("config.json"), "{}").unwrap();
-    crate::cli::mesh_node_key::record_link_home(link_dir.path(), Some(home.path())).unwrap();
+    crate::mesh_node_key::record_link_home(link_dir.path(), Some(home.path())).unwrap();
     assert!(link_serves(home.path()), "the fixture's link does not serve the key");
     let hub = joined_hub(home.path());
     let websocket = Some("127.0.0.1:1".parse().unwrap());
@@ -94,7 +94,7 @@ async fn where_the_link_serves_a_missing_node_key_the_carrier_creates_none() {
     let home = tempfile::tempdir().unwrap();
     let link_dir = tempfile::tempdir().unwrap();
     std::fs::write(link_dir.path().join("config.json"), "{}").unwrap();
-    crate::cli::mesh_node_key::record_link_home(link_dir.path(), Some(home.path())).unwrap();
+    crate::mesh_node_key::record_link_home(link_dir.path(), Some(home.path())).unwrap();
     let hub = joined_hub(home.path());
     let websocket = Some("127.0.0.1:1".parse().unwrap());
     assert!(start_configured(&hub, home.path(), websocket, None).await.is_none());
@@ -172,7 +172,7 @@ fn with_the_transports_lock_the_carrier_reads_the_key() {
     let shared = Arc::new(KeyHolder::acquire(home.path()).unwrap());
     let (holder, private) = node_key(home.path(), shared.clone()).unwrap();
     assert!(Arc::ptr_eq(&holder, &shared));
-    let public = crate::cli::mesh_node_key::public_key_at(home.path()).unwrap();
+    let public = crate::mesh_node_key::public_key_at(home.path()).unwrap();
     assert_eq!(
         public,
         x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(*private)).to_bytes()

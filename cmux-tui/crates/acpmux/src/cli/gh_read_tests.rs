@@ -111,7 +111,9 @@ fn a_read_has_a_deadline_shorter_than_any_caller_waits() {
 }
 
 /// A read stalled on a real child (`sleep 60`, standing in for a daemon that never answers) ends
-/// at its deadline with a refusal, and the child it waited on is gone with it.
+/// at its deadline with a refusal, and the child it waited on is gone with it. Unix only: it
+/// reaps and probes the child's pid with waitpid and kill, which windows-gnu's libc lacks.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_read_stalled_on_a_real_child_ends_at_its_deadline_and_takes_the_child() {
     let mut child = tokio::process::Command::new("sleep")

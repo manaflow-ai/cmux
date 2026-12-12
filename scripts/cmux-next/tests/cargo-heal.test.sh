@@ -81,4 +81,53 @@ status=0
 cargo_build_healing "$target" "$TMP" -- "$TMP/cargo" >/dev/null 2>&1 || status=$?
 [[ "$status" == 2 && "$(runs)" == 0 ]] || fail "CLEAN_DIR outside TARGET_DIR was not refused ($status, $(runs) runs)"
 
+# 6. A crate download through a dropped proxy: waited out and run
+# again until it answers (nightly-next run 48282852235, 2026-12-09).
+cat > "$TMP/offline" <<EOF
+#!/usr/bin/env bash
+echo run >> "$TMP/runs"
+if [[ "\$(grep -c . "$TMP/runs")" -le 2 ]]; then
+  echo "error: failed to download from \\\`https://static.crates.io/crates/bytemuck/1.25.2/download\\\`" >&2
+  echo "" >&2
+  echo "Caused by:" >&2
+  echo "  [52] Server returned nothing (no headers, no data) (Empty reply from server)" >&2
+  exit 101
+fi
+echo built
+EOF
+chmod 755 "$TMP/offline"
+: > "$TMP/runs"
+stdout="$(CARGO_HEAL_NET_WAITS="0 0 0" cargo_build_healing "$target" "$triple" -- "$TMP/offline" 2>"$TMP/err")" \
+  || fail "a download failure that clears was not run again: $(cat "$TMP/err")"
+[[ "$(runs)" == 3 && "$stdout" == built ]] || fail "want 3 runs ending built, got $(runs): $stdout"
+grep -q "could not download a crate" "$TMP/err" || fail "the download retry was not announced"
+[[ -d "$triple" ]] || fail "a download failure wiped the target"
+
+# 7. A download failure that never clears stops after CARGO_HEAL_NET_WAITS.
+: > "$TMP/runs.real"
+cat > "$TMP/down" <<EOF
+#!/usr/bin/env bash
+echo run >> "$TMP/runs.real"
+echo "error: failed to get \\\`ureq\\\` as a dependency of package \\\`optchat-host v0.1.0\\\`" >&2
+echo "  [7] Couldn't connect to server (Failed to connect to 127.0.0.1 port 18435)" >&2
+exit 101
+EOF
+chmod 755 "$TMP/down"
+status=0
+CARGO_HEAL_NET_WAITS="0 0" cargo_build_healing "$target" "$triple" -- "$TMP/down" >/dev/null 2>&1 || status=$?
+[[ "$status" == 101 ]] || fail "a download failure that never clears returned $status, not cargo's 101"
+[[ "$(grep -c . "$TMP/runs.real")" == 3 ]] || fail "want 1 run and 2 retries, got $(grep -c . "$TMP/runs.real")"
+
+# 8. A compile error that prints a bracketed number is still not a download failure.
+: > "$TMP/runs"
+cat > "$TMP/bracket" <<EOF
+#!/usr/bin/env bash
+echo run >> "$TMP/runs"
+echo "error[E0308]: mismatched types: expected [52] " >&2
+exit 101
+EOF
+chmod 755 "$TMP/bracket"
+CARGO_HEAL_NET_WAITS="0 0" cargo_build_healing "$target" "$triple" -- "$TMP/bracket" >/dev/null 2>&1 && fail "a compile error passed"
+[[ "$(runs)" == 1 ]] || fail "a compile error was retried as a download failure"
+
 echo "PASS cargo-heal"

@@ -199,9 +199,20 @@ class Chat:
         self.stress.focus_pane(self.pane)
 
 
+RUN = {}
+
+
 def screenshot(name):
-    path = os.path.join(opts.out, f"{opts.label}-{name}.png")
-    subprocess.run(["screencapture", "-x", "-m", path], check=False, timeout=30)
+    """The app's main window as it composites it (debug.window_snapshot: the native window and its pages), which a
+    fleet console session can take where `screencapture` says "could not create image from display"."""
+    path = os.path.abspath(os.path.join(opts.out, f"{opts.label}-{name}.png"))
+    run = RUN.get("run")
+    if run is not None:
+        reply = run.rpc("debug.window_snapshot", {"path": path}, timeout=45) or {}
+        if reply.get("error"):
+            say(f"snapshot {name}: {reply['error']}")
+    if not os.path.exists(path):
+        subprocess.run(["screencapture", "-x", "-m", path], check=False, timeout=30, capture_output=True)
     return path if os.path.exists(path) else None
 
 
@@ -305,6 +316,7 @@ def main():
         home, session = seed(root)
         wipe_state(APP)
         run = Run(home)
+        RUN["run"] = run
         run.launch()
         results["app_version"] = (run.app.identify() or {}).get("version")
         chat = Chat(run)

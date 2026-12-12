@@ -97,6 +97,14 @@ const FIRST_LINE_MAX: usize = 4 * 1024 * 1024;
 /// (a slot is only taken once the line is read, so an idle stream costs no budget).
 const FIRST_LINE_WAIT: Duration = Duration::from_secs(60);
 
+/// The longest one stream may hold its slot (above the longest call lane-gh makes, a merge's 1805 s
+/// timeout): past it the stream is cut and the slot goes back, so a dead holder never keeps one.
+pub(crate) const STREAM_MAX_HOLD: Duration = Duration::from_secs(1900);
+
+/// How long a stream's caller side may stay open after the broker's side has ended (its answer
+/// is out and it closed) before the stream ends and its slot goes back.
+const ANSWERED_GRACE: Duration = Duration::from_secs(5);
+
 /// The longest a `lane` field is kept as a budget key (longer is cut), so the table's keys stay
 /// small whatever a machine sends.
 const LANE_KEY_MAX: usize = 128;
@@ -129,13 +137,32 @@ const CHEAP_TOOLS: &[&str] = &[
     "land_outcomes",
     "rest_breakdown",
     "slack_read",
+    // Control reads: a few hundred bytes that gate other work. `content_pause` is asked before
+    // every queued PR create and `now_keys` before every key lookup; as bulk calls they waited
+    // behind the same machine's routine state syncs and fetches, and a machine whose bulk slots
+    // stayed full never learned the pause was off, so its creates queued for hours.
+    "content_pause",
+    "now_keys",
 ];
+
+/// Creates: a call to one is bulk, but it may take a slot of the machine's `create_reserve`
+/// past `bulk_slots`, so a queued PR create never waits behind the machine's routine state syncs
+/// and fetches. A create queued for 9 h is worth more than a state sync (2026-12-10: a machine's
+/// outbox held 65 creates while its bulk slots were full of routine calls).
+const CREATE_TOOLS: &[&str] = &["pr_create", "pr_reopen", "issue_create"];
 
 /// A call's cost lane. Each lane has slots of its own on a machine, so one never waits on the
 /// other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cost {
-    /// A ping or a read.
+    /// A ping: the liveness probe every broker-forward and lane-gh's failover read. It has slots
+    /// of its own, never shared with reads: a ping that shares the cheap share of a lane is
+    /// refused whenever that lane's long reads (a `ci_wait` holds its stream up to 540 s) fill
+    /// it, and a busy ping reads as "down", so the forward marked a live, busy owner down and
+    /// every call it carried failed over (2026-12-11: "busy: this lane already has its share of
+    /// cheap calls running" on every ping while the broker answered calls).
+    Ping,
+    /// A read.
     Cheap,
     /// A write, a git fetch or push, a ci run, a land, and anything not known to be cheap.
     Bulk,
@@ -144,6 +171,7 @@ pub enum Cost {
 impl Cost {
     fn name(self) -> &'static str {
         match self {
+            Cost::Ping => "ping",
             Cost::Cheap => "cheap",
             Cost::Bulk => "bulk",
         }
@@ -153,6 +181,10 @@ impl Cost {
 /// The knobs of the budget. [`Limits::default`] is what a daemon runs; tests build smaller ones.
 #[derive(Clone, Debug)]
 pub struct Limits {
+    /// Ping streams one machine may have open at once, and one `(machine, lane)` too: a ping is
+    /// answered by the broker itself in milliseconds, so these only ever fill in a flood of
+    /// forwards (2026-12-10: one machine held 91), and a flood never takes the slots of a read.
+    pub ping_slots: usize,
     /// Cheap streams one machine may have open at once, over all its lanes. Reads wait seconds
     /// (a `ci_wait` up to 540 s), so this is generous.
     pub cheap_slots: usize,
@@ -168,17 +200,21 @@ pub struct Limits {
     pub caller_cheap_per_min: usize,
     /// Bulk calls one `(machine, lane)` may start in a minute.
     pub caller_bulk_per_min: usize,
+    /// Bulk slots past `bulk_slots` that only a create ([`CREATE_TOOLS`]) may take.
+    pub create_reserve: usize,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            cheap_slots: 64,
-            bulk_slots: 8,
-            caller_cheap_inflight: 16,
-            caller_bulk_inflight: 3,
+            ping_slots: 32,
+            cheap_slots: 128,
+            bulk_slots: 32,
+            caller_cheap_inflight: 48,
+            caller_bulk_inflight: 12,
             caller_cheap_per_min: 1200,
             caller_bulk_per_min: 120,
+            create_reserve: 2,
         }
     }
 }
@@ -237,6 +273,7 @@ fn busy_line(what: &str, retry_after_s: u64) -> String {
 
 #[derive(Default)]
 struct Machine {
+    ping: usize,
     cheap: usize,
     bulk: usize,
 }
@@ -296,11 +333,12 @@ impl Drop for Admitted {
         let mut table = self.budget.table.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(m) = table.machines.get_mut(&self.machine) {
             let n = match self.cost {
+                Cost::Ping => &mut m.ping,
                 Cost::Cheap => &mut m.cheap,
                 Cost::Bulk => &mut m.bulk,
             };
             *n = n.saturating_sub(1);
-            if m.cheap == 0 && m.bulk == 0 {
+            if m.ping == 0 && m.cheap == 0 && m.bulk == 0 {
                 table.machines.remove(&self.machine);
             }
         }
@@ -334,6 +372,21 @@ impl Budget {
         self.admit_in(machine, lane, cost, None, now)
     }
 
+    /// [`Self::admit_in`] for a call that is a create ([`CREATE_TOOLS`]) when `create`: a bulk
+    /// create may also take the machine's `create_reserve` slots.
+    pub fn admit_call(
+        self: &Arc<Self>,
+        machine: &str,
+        lane: &str,
+        cost: Cost,
+        fetch: Option<&str>,
+        create: bool,
+        now: Instant,
+    ) -> Result<Admitted, Busy> {
+        let extra = if create && cost == Cost::Bulk { self.limits.create_reserve } else { 0 };
+        self.admit_with(machine, lane, cost, fetch, extra, now)
+    }
+
     /// [`Self::admit`] for a call that is part of `fetch` (its `fetch_id`): the first call of a
     /// fetch in a window counts toward the caller's minute, the rest of it do not. Every call
     /// still holds a slot while it runs, so the in-flight caps are unchanged.
@@ -345,8 +398,21 @@ impl Budget {
         fetch: Option<&str>,
         now: Instant,
     ) -> Result<Admitted, Busy> {
+        self.admit_with(machine, lane, cost, fetch, 0, now)
+    }
+
+    fn admit_with(
+        self: &Arc<Self>,
+        machine: &str,
+        lane: &str,
+        cost: Cost,
+        fetch: Option<&str>,
+        extra_slots: usize,
+        now: Instant,
+    ) -> Result<Admitted, Busy> {
         let l = &self.limits;
         let (slots, inflight_cap, per_min) = match cost {
+            Cost::Ping => (l.ping_slots, l.ping_slots, l.caller_cheap_per_min),
             Cost::Cheap => (l.cheap_slots, l.caller_cheap_inflight, l.caller_cheap_per_min),
             Cost::Bulk => (l.bulk_slots, l.caller_bulk_inflight, l.caller_bulk_per_min),
         };
@@ -359,6 +425,7 @@ impl Budget {
             });
         }
         let held = table.machines.get(machine).map_or(0, |m| match cost {
+            Cost::Ping => m.ping,
             Cost::Cheap => m.cheap,
             Cost::Bulk => m.bulk,
         });
@@ -373,7 +440,7 @@ impl Budget {
             Some(Busy { why: Refused::CallerRate, retry_after_s: (wait as u64).max(1) })
         } else if row.inflight >= inflight_cap {
             Some(Busy { why: Refused::CallerInflight, retry_after_s: BUSY_RETRY_AFTER_S })
-        } else if held >= slots {
+        } else if held >= slots.saturating_add(extra_slots) {
             Some(Busy { why: Refused::MachineSlots, retry_after_s: BUSY_RETRY_AFTER_S })
         } else {
             None
@@ -393,6 +460,7 @@ impl Budget {
         }
         let m = table.machines.entry(machine.to_owned()).or_default();
         match cost {
+            Cost::Ping => m.ping += 1,
             Cost::Cheap => m.cheap += 1,
             Cost::Bulk => m.bulk += 1,
         }
@@ -408,25 +476,32 @@ pub struct Classified {
     pub lane: String,
     /// The `fetch_id` the call names (git-remote-lanegh sends one per git fetch), if any.
     pub fetch: Option<String>,
+    /// Whether the call is a create ([`CREATE_TOOLS`]).
+    pub create: bool,
 }
 
-/// Classify a first request line: `{"op":"ping"}` and a `call` of a [`CHEAP_TOOLS`] tool are
-/// cheap; every other op, tool or line that does not parse is bulk.
+/// Classify a first request line: `{"op":"ping"}` is a ping, a `call` of a [`CHEAP_TOOLS`] tool
+/// is cheap; every other op, tool or line that does not parse is bulk.
 pub fn classify(first: &[u8]) -> Classified {
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(first) else {
-        return Classified { cost: Cost::Bulk, lane: String::new(), fetch: None };
+        return Classified { cost: Cost::Bulk, lane: String::new(), fetch: None, create: false };
     };
     let lane = v.get("lane").and_then(|l| l.as_str()).unwrap_or_default().to_owned();
     let fetch =
         v.get("fetch_id").and_then(|f| f.as_str()).filter(|f| !f.is_empty()).map(str::to_owned);
-    let cheap = match v.get("op").and_then(|o| o.as_str()) {
-        Some("ping") => true,
-        Some("call") => {
-            v.get("tool").and_then(|t| t.as_str()).is_some_and(|t| CHEAP_TOOLS.contains(&t))
-        }
-        _ => false,
+    let ping = v.get("op").and_then(|o| o.as_str()) == Some("ping");
+    let cheap = v.get("op").and_then(|o| o.as_str()) == Some("call")
+        && v.get("tool").and_then(|t| t.as_str()).is_some_and(|t| CHEAP_TOOLS.contains(&t));
+    let create = v.get("op").and_then(|o| o.as_str()) == Some("call")
+        && v.get("tool").and_then(|t| t.as_str()).is_some_and(|t| CREATE_TOOLS.contains(&t));
+    let cost = if ping {
+        Cost::Ping
+    } else if cheap {
+        Cost::Cheap
+    } else {
+        Cost::Bulk
     };
-    Classified { cost: if cheap { Cost::Cheap } else { Cost::Bulk }, lane, fetch }
+    Classified { cost, lane, fetch, create }
 }
 
 /// Read the stream until its first newline (the bytes read, including any past it), or `None`
@@ -460,8 +535,10 @@ where
 {
     let Some(first) = read_first_line(&mut client).await else { return };
     let line = first.split(|b| *b == b'\n').next().unwrap_or_default();
-    let Classified { cost, lane, fetch } = classify(line);
-    let _admitted = match budget.admit_in(&machine, &lane, cost, fetch.as_deref(), Instant::now()) {
+    let Classified { cost, lane, fetch, create } = classify(line);
+    let admitted =
+        budget.admit_call(&machine, &lane, cost, fetch.as_deref(), create, Instant::now());
+    let _admitted = match admitted {
         Ok(admitted) => admitted,
         Err(busy) => {
             tracing::warn!(
@@ -493,7 +570,37 @@ where
     if broker.write_all(&first).await.is_err() {
         return;
     }
-    let _ = tokio::io::copy_bidirectional(&mut client, &mut broker).await;
+    // Each way on its own, so the slot goes back once the broker's side is done: the broker
+    // answers and closes, and the caller's side gets ANSWERED_GRACE to end. With
+    // copy_bidirectional a caller whose stream never ended (its process gone, its circuit
+    // dropped without a close reaching here) held its slot for the daemon's life; a machine's 8
+    // bulk slots filled that way while it had no call at the broker at all, and its creates
+    // queued for hours behind "all of this machine's bulk slots are held" (2026-12-10).
+    let (mut client_read, mut client_write) = tokio::io::split(client);
+    let (mut broker_read, mut broker_write) = broker.into_split();
+    let up = async move {
+        let _ = tokio::io::copy(&mut client_read, &mut broker_write).await;
+        let _ = broker_write.shutdown().await;
+    };
+    let down = async move {
+        let _ = tokio::io::copy(&mut broker_read, &mut client_write).await;
+        let _ = client_write.shutdown().await;
+    };
+    // And the whole stream is bounded: a broker side that never ends (no answer, no close) would
+    // otherwise keep the slot for good, so past STREAM_MAX_HOLD the stream is cut either way.
+    let _ = tokio::time::timeout(STREAM_MAX_HOLD, async move {
+        tokio::pin!(up);
+        tokio::pin!(down);
+        tokio::select! {
+            () = &mut down => {
+                let _ = tokio::time::timeout(ANSWERED_GRACE, &mut up).await;
+            }
+            () = &mut up => {
+                down.await;
+            }
+        }
+    })
+    .await;
 }
 
 /// No unix sockets: no broker to reach.
@@ -563,11 +670,12 @@ pub fn admit(
 ) -> Result<PathBuf, ServiceRefusal> {
     let configured = configured.ok_or_else(off)?;
     let broker = broker_socket(configured)?;
-    let mut names = machines.iter().filter(|(key, _)| key == from).map(|(_, host)| host);
-    let (Some(host), None) = (names.next(), names.next()) else {
+    let names: Vec<&str> =
+        machines.iter().filter(|(key, _)| key == from).map(|(_, host)| host.as_str()).collect();
+    let [host] = names.as_slice() else {
         return Err(ServiceRefusal::new(
             "service.unknown_machine",
-            "the hub's address book does not name the dialing machine once",
+            not_once(machines, from, &names),
         ));
     };
     if !plain_name(host) {
@@ -577,6 +685,28 @@ pub fn admit(
         ));
     }
     Ok(broker.with_file_name(format!("client-{host}.sock")))
+}
+
+/// Why the book does not name `from` once, in words that tell the two cases apart: its key is in
+/// no row (a key the hub has not taken since a restart or rekey, a book read still partial) or in
+/// more than one (two daemons under one key, a name the hub lists twice). Without it, hours of
+/// bursts of this refusal said only "does not name the dialing machine once": no line said which
+/// key or which case, so neither the hub's logs nor the daemon's could attribute one.
+fn not_once(machines: &[(String, String)], from: &str, names: &[&str]) -> String {
+    let key = from.get(..12).unwrap_or(from);
+    if names.is_empty() {
+        format!(
+            "the hub's address book does not name the dialing machine once: its key {key}... is in \
+             none of the book's {} rows",
+            machines.len()
+        )
+    } else {
+        format!(
+            "the hub's address book does not name the dialing machine once: its key {key}... is \
+             listed as {}",
+            names.join(", ")
+        )
+    }
 }
 
 /// `configured` as an absolute path (`~/` is this user's home).

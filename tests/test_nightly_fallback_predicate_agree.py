@@ -255,6 +255,9 @@ class RefusedFallbackSkips(unittest.TestCase):
             "CMUX_TUI_CLIENT_COMMIT": TIP_COMMIT, "CMUX_TUI_CLIENT_KEY": TIP_KEY,
             "CMUX_TUI_CLIENT_CACHE": str(self.tmp / "cache"), "TREE_PENDING": "true",
             "TREE_CANDIDATES": TIP_COMMIT, "TREE_FALLBACK": f"{BAD_COMMIT} {BAD_KEY}",
+            # These cases test the fallback chain under the in-run tree (RFD 0021), which builds the tip's
+            # client set when its tree is not published; off here, as when that build fails.
+            "CMUX_TUI_TREE_IN_RUN": "off",
         })
         self.next_out = f"commit={NEXT_COMMIT}\\nkey={NEXT_KEY}\\nsource_commit={TIP_COMMIT}\\ntree_from={'1' * 40} 9 1\\n"
 

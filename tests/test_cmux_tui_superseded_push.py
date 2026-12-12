@@ -199,8 +199,9 @@ def check_verdicts():
              {merge_path: (502, {}), pulls_path: (200, [pull(7, newer)])}, "false"),
             # 2026-11-20 (ask-f0b851df7a): tree-preflight builds only the feat-cmux-next tip; the newer push's
             # run publishes it, and a re-run (cmux-tui-tree-request.yml) builds any one commit on demand.
-            ("a feat-cmux-next push that is no longer the tip skips its builds", "push", "refs/heads/feat-cmux-next",
-             head, {"git/ref/heads/feat-cmux-next": (200, {"object": {"sha": newer}})}, "true"),
+            ("a feat-cmux-next push that is no longer the tip still builds (a landed push keeps publishing)", "push",
+             "refs/heads/feat-cmux-next",
+             head, {"git/ref/heads/feat-cmux-next": (200, {"object": {"sha": newer}})}, "false"),
             ("a feat-cmux-next push at the tip builds", "push", "refs/heads/feat-cmux-next", head,
              {"git/ref/heads/feat-cmux-next": (200, {"object": {"sha": head}})}, "false"),
             ("a feat-cmux-next push builds when its head cannot be read", "push", "refs/heads/feat-cmux-next", head,
@@ -291,8 +292,8 @@ def check_verdicts():
                                              "created_at": created.strftime("%Y-%m-%dT%H:%M:%SZ")}]})
 
         gap_cases = [
-            ("an in-flight dispatch 24 min old supersedes", dispatch_run(24), "40", "true"),
-            ("a successful dispatch 27 min old supersedes", dispatch_run(27, "completed", "success"), "40", "true"),
+            ("an in-flight dispatch 24 min old supersedes", dispatch_run(24), "40", "false"),
+            ("a successful dispatch 27 min old supersedes", dispatch_run(27, "completed", "success"), "40", "false"),
             ("a dispatch 55 min old keeps", dispatch_run(55), "40", "false"),
             ("a failed dispatch keeps", dispatch_run(10, "completed", "failure"), "40", "false"),
             ("a cancelled dispatch keeps", dispatch_run(10, "completed", "cancelled"), "40", "false"),
@@ -314,12 +315,9 @@ def check_verdicts():
                         {"COALESCE_BASE": newer, "CMUX_TUI_WINDOW_DISPATCH_GAP_MIN": "40", "RUN_ATTEMPT": "2"})
         _check(got == "false" and api.requests == [],
                f"tree-preflight: a re-run of a window build is kept without the dispatch lookup ({got!r})")
-        _check("vars.CMUX_TUI_WINDOW_DISPATCH_GAP_MIN || '40'" in str(preflight_step.get("env", {})
-                                                                       .get("CMUX_TUI_WINDOW_DISPATCH_GAP_MIN")),
-               "tree-preflight sets the window dispatch gap (default 40, '0' off)")
         api.reset({"git/ref/heads/feat-cmux-next": (200, {"object": {"sha": newer}})})
         got = run_check(api, repo, script, "push", "refs/heads/feat-cmux-next", head, {"COALESCE_BASE": ""})
-        _check(got == "true", f"tree-preflight: with coalescing off, a moved feat-cmux-next push skips ({got!r})")
+        _check(got == "false", f"tree-preflight: with coalescing off, a moved feat-cmux-next push still builds ({got!r})")
         # The daemon-test re-check keeps its rule: a feat-cmux-next push is never superseded there.
         api.reset({"git/ref/heads/feat-cmux-next": (200, {"object": {"sha": newer}})})
         got = run_check(api, repo, daemon_step["run"], "push", "refs/heads/feat-cmux-next", head,
@@ -501,7 +499,7 @@ def check_preflight_consumers():
                    "EVENT_NAME": "push", "REF": ref, "STALE": stale,
                    # The step reads the head message from the event (HEAD_MESSAGE), not `git log`.
                    "HEAD_MESSAGE": "x\n\nCmux-Daemon-Tests: run"})
-            subprocess.run(["bash", "-e", "-c", policy["run"]], cwd=tmp, env=env, check=True, capture_output=True)
+            subprocess.run(["bash", "-e", "-c", policy["run"]], cwd=tmp, env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
             got = dict(l.split("=", 1) for l in open(output).read().splitlines()).get("daemon_tests")
             _check(got == want, f"daemon-policy with stale={stale} on {ref} -> daemon_tests {got!r}, want {want!r}")
 

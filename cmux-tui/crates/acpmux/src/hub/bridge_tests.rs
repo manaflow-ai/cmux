@@ -59,7 +59,7 @@ async fn a_resend_of_a_delivery_that_failed_fails_too() {
     assert!(err.message.contains("bridge.undelivered: refused"), "{}", err.message);
 }
 
-fn scratch(name: &str) -> PathBuf {
+pub(super) fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("acpmux-bridge-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("sessions")).unwrap();
@@ -84,7 +84,7 @@ fn fake_claude(
 /// [`fake_claude`] whose answer to its `n`th message (from 0) is `answer(n)`, keeping each
 /// message's text as its inbox got it.
 #[cfg(unix)]
-fn fake_claude_answering(
+pub(super) fn fake_claude_answering(
     config: &std::path::Path,
     sid: &str,
     transcript: PathBuf,
@@ -174,7 +174,7 @@ async fn a_prompt_to_a_watched_desktop_chat_is_delivered_and_its_answer_shown() 
     std::fs::write(&transcript, "").unwrap();
     let inbox = fake_claude(&config, "sid-1", transcript.clone());
 
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -262,7 +262,7 @@ async fn a_bridged_prompts_context_reaches_the_app_but_never_the_transcript() {
     };
     let (_, got) = fake_claude_answering(&config, "sid-ctx", transcript.clone(), pong);
 
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -345,7 +345,7 @@ async fn a_resend_after_the_daemon_forgot_the_delivery_is_not_delivered_again() 
     std::fs::write(&transcript, "").unwrap();
     let inbox = fake_claude(&config, "sid-r", transcript.clone());
 
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -415,7 +415,7 @@ async fn a_watched_chat_with_no_live_app_is_still_read_only() {
     crate::claude_peers::TEST_ENABLED.store(true, std::sync::atomic::Ordering::SeqCst);
     let config = scratch("gone");
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -450,7 +450,7 @@ async fn a_watched_chat_with_no_live_app_is_still_read_only() {
 async fn a_registered_chat_whose_app_is_not_running_waits_instead_of_failing() {
     let config = scratch("registered-gone");
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -508,6 +508,21 @@ async fn a_registered_chat_whose_app_is_not_running_waits_instead_of_failing() {
         .await
         .unwrap_err();
     assert!(err.message.contains("bridge.not_running"), "tag removed: {}", err.message);
+    // Archived by the lifecycle: nothing runs it again on its own, so the send fails now and
+    // says so, instead of waiting out the outbox's day.
+    session.meta.lock().unwrap().tags.insert(
+        crate::hub::plan_build::ARCHIVED_TAG.into(),
+        crate::store::Tag { value: "1796890332336".into(), expires_at: None },
+    );
+    let blocks = vec![json!({"type": "text", "text": "hi"})];
+    let err = hub
+        .prompt_with(&session, blocks, "acpmux-outbox#4", false, PromptOptions::default())
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("bridge.archived"), "archived: {}", err.message);
+    let data = err.data.unwrap();
+    assert_eq!(data["reason"], "bridge.archived");
+    assert_eq!(data["retryable"], false, "the outbox fails it rather than holding it a day");
 }
 
 /// A registered chat whose live process handed over no token (a restarted session that has not
@@ -527,7 +542,7 @@ async fn a_registered_chat_with_no_token_from_its_process_waits_for_register() {
     doc["entrypoint"] = json!("cli");
     std::fs::write(&entry, doc.to_string()).unwrap();
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -593,7 +608,7 @@ async fn a_registered_chat_two_processes_claim_names_the_contest() {
     std::fs::write(config.join(format!("sessions/{}.json", other.id())), entry.to_string())
         .unwrap();
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -649,7 +664,7 @@ async fn a_watched_chat_the_bridge_did_not_list_is_still_read_only() {
     std::fs::write(&transcript, "").unwrap();
     let inbox = fake_claude(&config, "sid-u", transcript.clone());
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -772,7 +787,7 @@ fn a_sender_with_no_inbox_gets_no_answer_command() {
 async fn only_a_deliverable_sender_is_routable() {
     let config = scratch("routable");
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -804,7 +819,7 @@ async fn a_send_from_the_desktop_apps_process_tree_is_its_bridged_chats() {
     std::fs::write(&transcript, "").unwrap();
     // This test process stands in for the app's Claude Code: it is its own ancestor.
     let _inbox = fake_claude(&config, "sid-bind", transcript.clone());
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -942,7 +957,7 @@ async fn a_prompt_to_a_watched_codex_desktop_chat_is_queued_and_its_answer_shown
         writeln!(f, "{user}\n{answer}\n{end}").unwrap();
     });
 
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -1020,7 +1035,7 @@ async fn a_watched_codex_chat_with_no_live_thread_is_still_read_only() {
     codex::state_db(&home, &[(thread, "codex_desktop", "/w", false)]);
     let added = codex::fake_daemon(&home, |_| {});
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -1063,7 +1078,7 @@ async fn a_prompt_awaiting_the_owners_approval_never_reaches_the_app() {
     std::fs::write(&transcript, "").unwrap();
     let inbox = fake_claude(&config, "sid-a", transcript.clone());
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -1115,7 +1130,7 @@ async fn a_prompt_awaiting_the_owners_approval_never_reaches_the_codex_thread() 
     let _lock = codex::hold(&home, thread);
     let added = codex::fake_daemon(&home, |_| {});
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -1162,7 +1177,7 @@ async fn a_prompt_the_dispatch_gate_refuses_never_reaches_the_app() {
     std::fs::write(&transcript, "").unwrap();
     let inbox = fake_claude(&config, "sid-d", transcript.clone());
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -1245,7 +1260,7 @@ async fn a_codex_chat_its_terminal_drives_takes_prompts_into_that_terminals_queu
         writeln!(f, "{user}\n{answer}\n{end}").unwrap();
     });
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -1335,7 +1350,7 @@ async fn a_live_terminal_claude_reply_uses_the_typed_terminal_queue() {
         "startedAt": u64::try_from(now.as_millis()).unwrap()});
     std::fs::write(config.join(format!("sessions/{pid}.json")), entry.to_string()).unwrap();
 
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -1404,7 +1419,7 @@ async fn a_live_terminal_claude_reply_uses_the_typed_terminal_queue() {
 /// What Claude Code writes when the provider refuses a turn on the account's rate limit
 /// (a lane's transcript, 2026-11-10).
 #[cfg(unix)]
-fn rate_limited_line() -> Value {
+pub(super) fn rate_limited_line() -> Value {
     json!({"type": "assistant", "isSidechain": false, "isApiErrorMessage": true,
         "error": "rate_limit", "apiErrorStatus": 429, "apiErrorIsTransient": false,
         "message": {"model": "<synthetic>", "role": "assistant", "stop_reason": "stop_sequence",
@@ -1434,7 +1449,7 @@ async fn a_desktop_chat_the_rate_limit_stopped_holds_its_messages_and_sends_them
     };
     let (inbox, got) = fake_claude_answering(&config, "sid-429", transcript.clone(), answers);
 
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -1629,7 +1644,7 @@ async fn a_desktop_chat_on_its_weekly_limit_gets_no_turn_before_the_reset_and_on
     let (inbox, got) = fake_claude_answering(&config, "sid-weekly", transcript.clone(), answers);
     let sent = || inbox.load(std::sync::atomic::Ordering::SeqCst);
 
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",

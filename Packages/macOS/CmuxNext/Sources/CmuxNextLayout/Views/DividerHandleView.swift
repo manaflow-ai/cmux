@@ -242,6 +242,12 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
     /// AppKit sends `cursorUpdate` to the view under the pointer when the pointer crosses any cursor area (a terminal's
     /// I-beam rect beside this handle): the handle on top answers with its resize cursor inside its clip, as its cursor
     /// rect did. It needs no tracking area of its own for that.
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        // In a workspace the screen owns pointer tracking. A window dock's divider sits outside that screen.
+        if superview != nil, !(superview is ScreenContentView) { addCursorRect(bounds, cursor: resizeCursor) }
+    }
+
     override func cursorUpdate(with event: NSEvent) {
         guard cursorRectInBounds.contains(convert(event.locationInWindow, from: nil)) else { return super.cursorUpdate(with: event) }
         // An overlay that takes the mouse here (a toast over the divider) is on top: no resize cursor on it.

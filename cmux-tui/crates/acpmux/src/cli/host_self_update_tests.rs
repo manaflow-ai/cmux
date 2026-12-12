@@ -9,10 +9,10 @@ use super::super::host_self_update::{
     signed::signed_channel_url as signed_url, tui::TuiOutcome, unpack,
 };
 use super::*;
-use crate::cli::hosts::host_auto_update::{
+use crate::hosts::host_auto_update::{
     AUTO_UPDATE_OFF, NO_AUTO_UPDATE, UPDATE_SERVICE, UPDATE_TIMER, install_script,
 };
-use crate::cli::hosts::{Remote, lock_to_install, lock_updates};
+use crate::hosts::{Remote, lock_to_install, lock_updates};
 use futures::future::BoxFuture;
 use std::collections::HashMap;
 use std::path::Path;
@@ -1624,12 +1624,12 @@ impl Remote for SetupPeer {
 #[test]
 fn a_setup_says_when_the_host_does_not_update_itself() {
     let peer = SetupPeer(FakePeer::new("setup-auto-off"));
-    let (_, off) = crate::cli::hosts::install_daemon(&peer, 47811, true).unwrap();
+    let (_, off) = crate::hosts::install_daemon(&peer, 47811, true).unwrap();
     assert_eq!(off, None);
 
     let peer = SetupPeer(FakePeer::new("setup-auto-off-theirs"));
     peer.0.write(&format!("{UNITS}/acpmux-update.service"), "[Service]\nExecStart=/bin/true\n");
-    let (status, off) = crate::cli::hosts::install_daemon(&peer, 47811, true).unwrap();
+    let (status, off) = crate::hosts::install_daemon(&peer, 47811, true).unwrap();
     let why = off.unwrap_or_default();
     assert!(why.contains("acpmux-update.service is a unit acpmux did not write"), "{why}");
     assert!(!status.contains(AUTO_UPDATE_OFF), "{status}");

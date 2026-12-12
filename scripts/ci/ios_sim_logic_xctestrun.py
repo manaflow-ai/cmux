@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Rewrite an .xctestrun so agent-sim runs its logic-test targets.
+"""Rewrite an .xctestrun so the Linux simulator runner runs its logic-test targets.
 
 `xcodebuild build-for-testing` on a Swift package (CmuxMobileKit-Package) writes every test target as a logic
 test: no app hosts it, so xcodebuild runs it under Xcode's `xctest` agent, and the .xctestrun says so with
-TestHostPath = __PLATFORMS__/iPhoneSimulator.platform/Developer/Library/Xcode/Agents/xctest. agent-sim reads any
+TestHostPath = __PLATFORMS__/iPhoneSimulator.platform/Developer/Library/Xcode/Agents/xctest. The runner reads any
 TestHostPath as "app-hosted" and refuses the target ("app-hosted unit bundles are not supported yet"), so every kit
 run on a pool phone ended with 0 tests and one error per target (17 for CmuxMobileKit).
 
-A host that is not an .app is the xctest tool itself, which agent-sim already runs the bundle under (the runtime's
-own Developer/usr/bin/xctest). Dropping that TestHostPath (and its bundle id) makes agent-sim run the bundle as the
+A host that is not an .app is the xctest tool itself, which the runner already runs the bundle under (the runtime's
+own Developer/usr/bin/xctest). Dropping that TestHostPath (and its bundle id) makes the runner run the bundle as the
 logic test it is. Targets hosted by a real .app (app-hosted unit tests, UI tests' runners) are left as they are.
 
 Usage: ios_sim_logic_xctestrun.py IN.xctestrun OUT.xctestrun

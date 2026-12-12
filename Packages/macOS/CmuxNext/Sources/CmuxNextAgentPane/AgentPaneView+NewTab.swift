@@ -37,6 +37,8 @@ extension AgentPaneView {
     /// its new screen where it waits (``oweNewTabFrame()``). Returns whether it took it.
     @discardableResult
     public func prepareNewTab(_ page: AgentPaneNewTab) -> Bool {
+        var page = page
+        page.postOnboardingAgents = nil
         guard model.hasHandshake, model.hasPainted, model.newTab != nil, !model.userTouched,
               model.newTab?.drawsSameScreen(as: page) != true else { return false }
         model.adoptNewTab(page)
@@ -44,6 +46,23 @@ extension AgentPaneView {
         show(page)
         oweNewTabFrame()
         return true
+    }
+
+    /// Promotes an already-visible blank New Tab to display the one-time post-onboarding
+    /// inline agent setup rows right after onboarding finishes.
+    public func showPostOnboardingAgentsIfPending() {
+        guard UserDefaults.standard.bool(forKey: NewTabChoiceMemory.postOnboardingAgentsKey),
+              window?.isVisible == true,
+              !isHiddenOrHasHiddenAncestor,
+              model.sessionId == nil,
+              var page = model.newTab,
+              page.parked != true,
+              page.history != true,
+              page.startsRemote != true,
+              page.postOnboardingAgents != true else { return }
+        UserDefaults.standard.set(false, forKey: NewTabChoiceMemory.postOnboardingAgentsKey)
+        page.postOnboardingAgents = true
+        adoptNewTab(page)
     }
 
     /// Outcome of preparing a parked or reserved New Tab view (``AgentPaneNewTabPreparer``).

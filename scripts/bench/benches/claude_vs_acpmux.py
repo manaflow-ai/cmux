@@ -20,6 +20,7 @@ log. The harness's own `--guard` holds the regression limits (its GUARDS).
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -32,7 +33,7 @@ UNITS = {"throughput": ("per_s", "higher"), "cpu_s": ("s", "lower"), "daemon_cpu
          "rss_mb": ("MB", "lower")}
 METRICS = ("spawn", "start_wait", "first_token", "daemon_first_token", "first_block", "first_tool", "tool_rt",
            "model_after_tool", "throughput", "total", "cpu_s", "daemon_cpu_s", "rss_mb", "initialize", "first_list")
-PASS_THROUGH = ("arms", "runs", "mcp_runs", "model", "effort", "harness", "app_socket", "acpmux_bin")
+PASS_THROUGH = ("arms", "runs", "mcp_runs", "model", "effort", "harness", "app_socket", "acpmux_bin", "claude")
 
 
 def report(text: str) -> dict | None:
@@ -54,7 +55,7 @@ class ClaudeVsAcpmux(Bench):
     owner = "agent path (acpmux), cmux#57487"
     hosts = ("anywhere",)
     harness = HARNESS
-    version = "1"
+    version = "2"
     nightly = False
 
     def run(self, ctx: Context) -> None:
@@ -66,22 +67,31 @@ class ClaudeVsAcpmux(Bench):
         log = ctx.workdir / "claude-vs-acpmux.log"
         got = subprocess.run(cmd, capture_output=True, text=True, timeout=7200)
         log.write_text(got.stdout + got.stderr, encoding="utf-8")
+        if got.returncode:
+            raise BenchError(f"claude-vs-acpmux: harness exited {got.returncode}; diagnostic log: {log}")
         self.ingest(ctx, log)
 
     def ingest(self, ctx: Context, path: Path) -> None:
         found = report(Path(path).read_text(encoding="utf-8", errors="replace"))
         if found is None:
             raise BenchError(f"claude-vs-acpmux: no {MARK.strip()} line in {path}")
+        if found.get("errors") or found.get("complete") is not True:
+            raise BenchError(f"claude-vs-acpmux: incomplete measurement: {found.get('errors') or 'no completion receipt'}")
         samples: dict[tuple[str, str, str], list[float]] = {}
         for row in found.get("rows") or []:
             for metric in METRICS:
-                if isinstance(row.get(metric), (int, float)):
-                    samples.setdefault((row["arm"], row["turn"], metric), []).append(float(row[metric]))
+                value = row.get(metric)
+                if value is not None:
+                    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                        raise BenchError(f"claude-vs-acpmux: invalid {metric}: {value}")
+                    samples.setdefault((row["arm"], row["turn"], metric), []).append(float(value))
         if not samples:
             raise BenchError("claude-vs-acpmux: the run measured no turn")
         for (arm, turn, metric), values in sorted(samples.items()):
             unit, better = UNITS.get(metric, ("ms", "lower"))
-            ctx.row(metric, unit=unit, samples=values, better=better, labels={"arm": arm, "turn": turn})
+            labels = {"arm": arm, "turn": turn}
+            labels.update({key: found["env"][key] for key in ("model", "effort", "harness") if key in found.get("env", {})})
+            ctx.row(metric, unit=unit, samples=values, better=better, labels=labels)
 
 
 BENCH = ClaudeVsAcpmux()

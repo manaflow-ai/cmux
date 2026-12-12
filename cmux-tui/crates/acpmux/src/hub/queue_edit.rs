@@ -23,10 +23,24 @@ mod withdraw;
 #[path = "queue_text.rs"]
 mod queue_text;
 
-/// The Full-access machine an edited prompt keeps (`PromptRun::full_access_device`): its own,
-/// only when the edit comes from that same machine.
-fn same_device(run: Option<&str>, editor: Option<&str>) -> Option<String> {
-    run.filter(|d| editor == Some(*d)).map(str::to_owned)
+/// Who a waiting prompt runs for (`PromptRun::full_access_device`) under `control` once `editor`
+/// sends it now or approves it: a Web one keeps its Full-access machine only when that same
+/// machine does; a Local one stays the phone served as the app's that sent it, else is the
+/// editor's, so a phone's words run as the app only while its Full access holds.
+fn same_device(control: Control, run: Option<&str>, editor: Option<&str>) -> Option<String> {
+    match control {
+        Control::Local => run.or(editor).map(str::to_owned),
+        _ => run.filter(|d| editor == Some(*d)).map(str::to_owned),
+    }
+}
+
+/// [`same_device`] of a prompt `editor` rewrote: a Local one's words are its editor's now, the
+/// phone served as the app or none (the Mac app).
+fn edited_device(control: Control, run: Option<&str>, editor: Option<&str>) -> Option<String> {
+    match control {
+        Control::Local => editor.map(str::to_owned),
+        _ => same_device(control, run, editor),
+    }
 }
 
 /// Whether the waiting prompt `prompt_id` is one of the agent's own slash commands: its first
@@ -75,10 +89,11 @@ impl PromptRun {
         trust_gate: bool,
         device: Option<&str>,
     ) -> PromptRun {
+        let strict = stricter(self.control, control);
         PromptRun {
-            control: stricter(self.control, control),
+            control: strict,
             trust_gate: self.trust_gate || trust_gate,
-            full_access_device: same_device(self.full_access_device.as_deref(), device),
+            full_access_device: same_device(strict, self.full_access_device.as_deref(), device),
             ..self.clone()
         }
     }
@@ -442,7 +457,11 @@ impl Hub {
                 agent: None,
                 class: None,
                 supersede: None,
-                full_access_device: same_device(q.run.full_access_device.as_deref(), device),
+                full_access_device: edited_device(
+                    stricter(q.run.control, control),
+                    q.run.full_access_device.as_deref(),
+                    device,
+                ),
                 message_id: None,
                 message_sender: None,
             });
@@ -454,7 +473,7 @@ impl Hub {
             }
             (q.turn_id.clone(), q.run.clone(), text, again.then_some(q.revision), was)
         };
-        let mut msg = json!({"promptId": prompt_id, "turnId": turn_id, "text": text, "prompt": run.blocks, "control": run.control.as_str(), "trustGate": run.trust_gate});
+        let mut msg = json!({"promptId": prompt_id, "turnId": turn_id, "text": text, "prompt": run.blocks, "control": run.control.as_str(), "trustGate": run.trust_gate, "phoneAsApp": self.phone_record(run.control, run.full_access_device.as_deref())});
         if let Some(revision) = revision {
             msg.set("awaitingOwner", json!(true));
             msg.set("revision", json!(revision));
@@ -546,7 +565,7 @@ impl Hub {
             };
             // The steer runs under the stricter rules of the prompt and of who sent it now.
             let control = stricter(waiting.run.control, control);
-            let device = same_device(waiting.run.full_access_device.as_deref(), device);
+            let device = same_device(control, waiting.run.full_access_device.as_deref(), device);
             self.check_steer(session, control, device.as_deref())?;
             {
                 let mut queue =

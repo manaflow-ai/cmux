@@ -64,8 +64,8 @@ class Prune(unittest.TestCase):
             archive("git-seed-v1-" + "b" * 40, 0.5),
             archive("cmux-next-daemon-tests-cargo-v1-0123456789abcdef-20261122h8", 2),
             archive("cmux-next-daemon-tests-cargo-v1-0123456789abcdef-20261124h8", 0.5),
-            archive("spm-a", 31),
-            archive("spm-b", 29),
+            archive("spm-a", 4),
+            archive("spm-b", 3),
             archive("spm-c", 2),
         ], {})
         prune.prune(bucket, NOW, delete=True)

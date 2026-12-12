@@ -76,6 +76,17 @@ describe("relock.ts apply", () => {
   });
 });
 
+describe("withFingerprint keeps the lock's own formatting", () => {
+  test("only the four fingerprint lines change, so a relock PR's body stays small", () => {
+    const written = withFingerprint(lockText, { kernelRelease: "6.1.200", dpkgListSha256: SHA_A, dpkgPackageCount: 420 }, "2026-12-09T00:00:00Z");
+    const before = lockText.split("\n");
+    const after = written.split("\n");
+    expect(after.length).toBe(before.length);
+    expect(after.filter((line, i) => line !== before[i]).length).toBeLessThanOrEqual(4);
+    expect(JSON.parse(written).base.fingerprint).toEqual({ kernelRelease: "6.1.200", dpkgListSha256: SHA_A, dpkgPackageCount: 420, recordedAt: "2026-12-09T00:00:00Z" });
+  });
+});
+
 describe("images/cmux-vm/relock-pr.sh", () => {
   const script = path.join(REPO_ROOT, "images/cmux-vm/relock-pr.sh");
   const git = async (cwd: string, ...args: string[]) => {
@@ -102,7 +113,7 @@ describe("images/cmux-vm/relock-pr.sh", () => {
     const gh = path.join(bin, "gh");
     writeFileSync(
       gh,
-      `#!/usr/bin/env bash\necho "$*" >> "${dir}/gh.log"\ncase "$1 $2" in\n  "pr list") if [[ " $* " == *" --head "* ]]; then cat "${dir}/head_pr" 2>/dev/null; else cat "${dir}/others" 2>/dev/null; fi ;;\n  "pr diff") cat "${dir}/other_diff" 2>/dev/null ;;\n  "pr create") echo "https://github.com/manaflow-ai/cmux/pull/900" ;;\nesac\nexit 0\n`,
+      `#!/usr/bin/env bash\necho "$*" >> "${dir}/gh.log"\nprev=\nfor a in "$@"; do [ "$prev" = --body-file ] && cat "$a" >> "${dir}/gh.log"; prev="$a"; done\ncase "$1 $2" in\n  "pr list") if [[ " $* " == *" --head "* ]]; then cat "${dir}/head_pr" 2>/dev/null; else cat "${dir}/others" 2>/dev/null; fi ;;\n  "pr diff") cat "${dir}/other_diff" 2>/dev/null ;;\n  "pr create") echo "https://github.com/manaflow-ai/cmux/pull/900" ;;\nesac\nexit 0\n`,
     );
     chmodSync(gh, 0o755);
     return { dir, co: path.join(dir, "co"), origin: path.join(dir, "origin.git"), ghLog: () => (existsSync(path.join(dir, "gh.log")) ? readFileSync(path.join(dir, "gh.log"), "utf8") : "") };

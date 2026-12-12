@@ -60,6 +60,9 @@ extension RemoteLocalhostService {
         return fallback.map { .text(text: $0.text, help: $0.help) } ?? .none
     }
 
+    /// Whether a tab strip `.text` badge says this Mac (its tab draws the Mac glyph, any other the computer, cmux#76980).
+    public static func badgeIsThisMac(_ text: String) -> Bool { text == RemoteLocalhostStrings.thisMac }
+
     /// Computes the omnibar loopback chip for tab `key`: nil for Cloud browser tabs (which show only the cloud icon in
     /// the tab strip, cmux#57249); SSH/remote Mac browser tabs keep their chip.
     public func omnibarBadge(for key: String, url: URL?, engine: BrowserEngineKind? = nil, fallbackMachineID: String?,

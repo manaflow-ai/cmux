@@ -362,8 +362,16 @@ Grants: TCC keys a Screen Recording or Accessibility grant to the helper's bundl
 not a cdhash. replayd's screen-capture approval is keyed to the executable path. A same-team,
 same-identifier helper at the same path therefore keeps its grants, and the restarted worker
 reads them fresh. A DEV build's ad hoc helper has a cdhash requirement that no other build can
-meet, so the upgrade refuses it. Swapping the nested helper also breaks the app's outer seal,
-as `cmux app try` does.
+meet, so the upgrade refuses it.
+
+A signed app is never changed. Swapping the nested helper breaks the app's outer seal:
+`codesign --verify --deep --strict` fails with "a sealed resource is missing or invalid", every
+exec of its `bin/cmux` then waits on Gatekeeper, and GUI CI steps broke. So an app
+with a seal (`Contents/_CodeSignature/CodeResources`, every Release and NIGHTLY) is refused before
+anything is fetched, and the message names the whole-app signed updater of RFD 0224 ("One update
+system for every place cmux runs"): `cmux nightly install latest`, or Check for Updates. The hot
+swap above runs only on an unsealed app. `--undo` still puts back the helper an earlier upgrade
+replaced, which restores the original sealed bytes.
 
 ## Trust
 

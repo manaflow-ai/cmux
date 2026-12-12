@@ -35,8 +35,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use crate::cli::send_relay::{self, SendRelay};
 use crate::client::Client;
+use crate::send_relay::{self, SendRelay};
 
 /// How long `ls` waits for the far reads: a healthy `lane-gh sessions` answers well inside it,
 /// and a listing that cannot have them in time is printed without them.
@@ -151,7 +151,7 @@ impl RelayRead {
                 return None;
             }
             RemoteState::Stale { as_of_ms } => {
-                format!("listed as of {} ago", crate::cli::ls_table::ago(now, as_of_ms))
+                format!("listed as of {} ago", crate::ls_table::ago(now, as_of_ms))
             }
             RemoteState::Missing => "not listed".to_owned(),
         };
@@ -186,7 +186,6 @@ impl RelayLease {
     /// lease once it runs, and until then the mark says it is coming ([`refreshing`]), so the next
     /// `ls` neither starts a second one nor waits on the relay. The refresh, or the mark's bound,
     /// clears it.
-    #[cfg_attr(test, allow(dead_code))]
     fn hand_off(mut self) {
         self.marker = None;
     }
@@ -371,7 +370,7 @@ impl FarRead {
                 let socket = client.socket().to_owned();
                 let mut peers = peer_rows(client).await.unwrap_or_default();
                 peers.retain(|peer| named_peer(peer, only.as_ref()));
-                crate::cli::ls_ssh::rows(&socket, &peers, false, deadline).await
+                crate::ls_ssh::rows(&socket, &peers, false, deadline).await
             };
             tokio::time::timeout_at(until, read).await.unwrap_or_default()
         };
@@ -581,14 +580,11 @@ fn refresh_detached(cache: &Path) {
                 "refreshes the relay cache after this ls exits; its relay child is killed at send_relay::LS_DEADLINE",
             );
             lease.hand_off();
-        } else {
-            drop(lease);
         }
     }
-    // This process is the test binary, so no child runs: the lease stands for the child's,
-    // held (with its mark) for as long as that read would run, here the rest of the test.
+    // A test starts no child, and stands in for one that is still coming.
     #[cfg(test)]
-    std::mem::forget(lease);
+    lease.hand_off();
 }
 
 /// `ls --refresh-relay-cache`: one relay listing, by [`send_relay::LS_DEADLINE`], kept as the

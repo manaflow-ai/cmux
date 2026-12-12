@@ -41,7 +41,13 @@ pr_router.json lists each routed workflow ("callee") with what used to start it:
              itself skips it unless $CI_MC_HANDOFF_LABEL_SKIP is 0 (handoff_label_skip). Any other head,
              full tier or not, skips it;
   land_affected
-             true to consider the callee's paths on the affected landing tier as well as the full tier;
+             true to consider the callee's paths on the affected landing tier as well as the full tier; or a list
+             of globs: on the affected landing tier the callee starts only when a changed file matches one of them
+             (land_affected_hit), its own paths still deciding every other tier;
+  gate_producer
+             true for the callee that posts a check land-judge requires for a path only the nightly compiles
+             (scripts/ci/nightly_only_compile_paths.py): it also starts on a ready-to-land head held at the land-ask
+             cheap tier when a changed file is in `affects` (gate_producer_held), not only at the land pulse;
   land_ask_only
              with land_affected: on the affected landing tier it starts only on the land handoff (the `labeled`
              event adding ready-to-land or full-ci, which land-judge pulses at the head it lands) and the merge
@@ -49,6 +55,11 @@ pr_router.json lists each routed workflow ("callee") with what used to start it:
              it on every landing head again (land_ask_only_on);
   trunk_only true for a callee that runs on the feat-cmux-next tip instead (its own coalesced push trigger): it
              starts on no pull request unless $CI_NIGHTLY_PR_BUILD_PER_PR=1 (per_pr_on);
+  post_merge_only
+             true for a callee that runs on the feat-cmux-next tip after the merge (its own push trigger) and starts
+             on no pull request: a PR check over 5 min that the base-red watch can judge after the merge
+             (.github/pr-slow-checks.json class post_merge). $CI_PR_POST_MERGE_ONLY=0 starts it on pull requests
+             again (post_merge_only_on);
   draft      true for a workflow that also runs on a draft head (scripts/ci/head_tier.py's cheap tier);
              any other callee starts on a draft only with full-ci, and runs when the PR is marked ready
              for review, so every callee must listen to `ready_for_review` (`check` says so).
@@ -138,6 +149,11 @@ def per_pr_on() -> bool:
     return os.environ.get("CI_NIGHTLY_PR_BUILD_PER_PR", "0").strip() == "1"
 
 
+def post_merge_only_on() -> bool:
+    """Whether a post_merge_only callee waits for the merge ($CI_PR_POST_MERGE_ONLY, on unless 0)."""
+    return os.environ.get("CI_PR_POST_MERGE_ONLY", "1").strip() != "0"
+
+
 def land_ask_only_on() -> bool:
     """Whether a land_ask_only callee waits for land's ask ($CI_NIGHTLY_PR_BUILD_AT_LAND, on unless 0)."""
     return os.environ.get("CI_NIGHTLY_PR_BUILD_AT_LAND", "1").strip() != "0"
@@ -162,8 +178,9 @@ ENTRY = ROOT / ".github" / "workflows" / "pr-router.yml"
 FULL_CI = "full-ci"
 # Workflows pr-router.yml calls that are not routed callees: no `start` gate, each called by a job of its own after
 # another job's result. head-fail-fast.yml: pipeline-fail-fast cancels the head's other heavy runs once pr pipeline
-# fails (scripts/ci/head_fail_fast.py). `check` named it "calls it but pr_router.json does not route it" on every run.
-NOT_ROUTED = frozenset({"head-fail-fast.yml"})
+# fails (scripts/ci/head_fail_fast.py). ci-infra-overlay.yml is shared plumbing that only stages scripts/ci for the
+# router; neither has a route start gate, so `check` must not require either in the callee manifest.
+NOT_ROUTED = frozenset({"head-fail-fast.yml", "ci-infra-overlay.yml"})
 
 
 def load_manifest(path: Path = MANIFEST) -> dict:
@@ -193,6 +210,25 @@ def matches_filter(config: dict, files: list[str]) -> bool:
     if "paths-ignore" in config:
         return any(filters.admits("paths-ignore", config["paths-ignore"], f) for f in files)
     return True
+
+
+def land_affected_hit(config: dict, files: list[str] | None) -> bool:
+    """Whether the callee runs on the affected landing tier for FILES: `land_affected` true, or a list of globs one
+    changed file matches (unknown files: it starts). cmux-next-ui-shells.yml's paths are every CmuxNext source, a
+    20 min fleet build; only the UI hosts' own files (cmux-ui-gallery among them) have no other compile before merge."""
+    value = config.get("land_affected")
+    if isinstance(value, list):
+        return files is None or any(filters.admits("paths", value, f) for f in files)
+    return bool(value)
+
+
+def gate_producer_held(config: dict, decided: tuple[str, str], files: list[str] | None) -> bool:
+    """Whether a `gate_producer` callee starts on a ready-to-land head held at the land-ask cheap tier: its changed
+    files are known and reach the callee's affects. cmux#72697 (CEFShim/src/shim_page_scheme.mm, 2026-12-10): the
+    router skipped the shim compile at every push while land-judge waited on compile_missing for the check only it
+    posts."""
+    return bool(config.get("gate_producer") and files and head_tier.land_ask_held(decided)
+                and affects(config, files))
 
 
 def affects(config: dict, files: list[str]) -> bool:
@@ -351,6 +387,10 @@ def route_candidates(event: dict, callees: dict, files: list[str] | None,
             why[name] = ("trunk only: runs once per 30-minute window on the feat-cmux-next tip (base-red-watch bisects a "
                          "red); $CI_NIGHTLY_PR_BUILD_PER_PR=1 starts it on pull requests too")
             continue
+        if config.get("post_merge_only") and post_merge_only_on():
+            why[name] = ("post merge: runs on the feat-cmux-next push after the merge (.github/pr-slow-checks.json); "
+                         "the base-red watch names the owner of a red; $CI_PR_POST_MERGE_ONLY=0 starts it on pull requests")
+            continue
         if config.get("land_handoff_only") and train_tip and action in ("opened", "reopened", "synchronize"):
             # The merge train's combined tip is the tree its last member squashes to: the one head whose build a
             # merge can take when every member's own head is behind the base (cmux_machine_channel_pr_head.py).
@@ -407,7 +447,14 @@ def route_candidates(event: dict, callees: dict, files: list[str] | None,
         if cheap and fast and not config.get("draft"):
             why[name] = "fast-track: runs after the merge (post-merge batch and push runs)"
             continue
-        if cheap and not config.get("draft") and not (landing_affected and config.get("land_affected")):
+        # A gate producer (pr_router.json `gate_producer`) posts the only check land-judge accepts for a path only the
+        # nightly compiles. A ready-to-land head's cheap tier waits for a land pulse, and land-judge refuses
+        # compile_missing before it sends one, so such a head runs the producer when its changed files reach it.
+        if gate_producer_held(config, (tier, tier_reason), files):
+            start.append(name)
+            why[name] = f"gate producer: land-judge refuses compile_missing until it passes ({tier_reason})"
+            continue
+        if cheap and not config.get("draft") and not (landing_affected and land_affected_hit(config, files)):
             why[name] = ("draft: starts when marked ready for review (or with full-ci)" if pr.get("draft") is not False
                          else tier_reason)
             continue
@@ -894,6 +941,48 @@ def land_status(event: dict, decided: tuple[str, str]) -> str:
             or head_tier.full_carried(decided) or head_tier.same_head_carried(decided) else "pending")
 
 
+# A land tier with nothing to compile. Leo, 2026-12-08: "Ok then we should make things obvious/not have it be needed
+# when it won't need a compile". cmux#77413 changed two scripts/measure files: its cheap-tier run went green, nothing
+# posted cmux/land-tier anything but `pending`, and `cmux-ci merge` refused; adding ready-to-land by hand ran no job
+# and turned it green six minutes later. A head every changed path of which is compile-free carries `success` at once,
+# saying why; its non-compile checks run after the merge (the post-merge batch, the push tier). Anything a build can
+# read, a workflow, a package's Tests, web/, workers/ and the like keeps the land tier: when unsure, it compiles.
+# vars.CI_LAND_COMPILE_FREE=0 gives such a head the land tier again.
+LAND_COMPILE_FREE_DESC = "Nothing here compiles (docs, plans, prose, measure or test scripts): no land tier; its checks run after the merge"
+# Trees app_input_digest denies (never in the app bundle) that still compile, or publish, on their own.
+COMPILING_DENIED_ROOTS = frozenset({"web", "workers", "ios", "daemon/remote", "evals", "experiments", "agent-chat",
+                                    "homebrew-cmux", "scripts/fuzz", ".asc", "capture-scratch"})
+
+
+def land_compile_free_on() -> bool:
+    return os.environ.get("CI_LAND_COMPILE_FREE", "1").strip() != "0"
+
+
+def compile_free(files: list[str] | None) -> bool:
+    """Whether no changed path is one a compile reads: each is in a tree app_input_digest.deny_root denies (never
+    bundled) that is not one of COMPILING_DENIED_ROOTS and not a package's Tests. False for unknown or no files."""
+    if not files:
+        return False
+    try:
+        import app_input_digest
+    except ImportError:
+        return False
+    for path in files:
+        root = app_input_digest.deny_root(path)
+        if root is None or root in COMPILING_DENIED_ROOTS or app_input_digest.PACKAGE_TESTS_RE.match(path):
+            return False
+    return True
+
+
+def land_status_compile_free(event: dict, files: list[str] | None, status: str) -> tuple[str, str]:
+    """(status, description) for cmux/land-tier: an agent head held `pending` on the cheap tier whose change is
+    compile_free carries `success` with LAND_COMPILE_FREE_DESC; any other answer is STATUS unchanged with no
+    description (pr-router.yml then words it by state). Never turns a `success` into anything else."""
+    if status == "pending" and pr_author.agent_pr(event) and land_compile_free_on() and compile_free(files):
+        return "success", LAND_COMPILE_FREE_DESC
+    return status, ""
+
+
 def ios_status(event: dict, files: list[str] | None, start: list[str], land: str,
                decided: tuple[str, str] | None = None) -> tuple[str, str]:
     """The `cmux/ios-fast` commit status for EVENT's head (pr-router.yml posts it; the ios fast verdict's own result
@@ -1183,13 +1272,15 @@ def areas_output(files: list[str] | None) -> str:
 def write_outputs(start: list[str], why: dict[str, str], files: list[str] | None,
                   table: list[str] | None = None, status: str = "", ios: tuple[str, str] = ("", ""),
                   ui: tuple[str, str] = ("", ""), only: list[str] | None = None,
-                  preflight: tuple[bool, str] = (True, ""), ios_skip: tuple[bool, str] = (False, "")) -> None:
+                  preflight: tuple[bool, str] = (True, ""), ios_skip: tuple[bool, str] = (False, ""),
+                  land_desc: str = "") -> None:
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
         out.write(f"start={json.dumps(start, separators=(',', ':'))}\n")
         out.write(f"areas={areas_output(files)}\n")
         out.write(f"table={json.dumps(table or [], separators=(',', ':'))}\n")
         out.write(f"only={' '.join(only or [])}\n")
         out.write(f"land_status={status}\n")
+        out.write(f"land_status_description={land_desc}\n")
         out.write(f"ios_status={ios[0]}\n")
         out.write(f"ios_status_description={ios[1]}\n")
         out.write(f"ui_status={ui[0]}\n")
@@ -1246,11 +1337,12 @@ def main(argv: list[str]) -> int:
         # rule's rerun is the land tier itself, on the label land pulsed, so it keeps success (else land pulses again).
         held = (carried or rows) and not head_tier.full_rerun(decided)
         status = "pending" if status and held and pr_author.agent_pr(event) else status
+        status, land_desc = land_status_compile_free(event, files, status)
         write_outputs(start, why, files, table, status, ios_status(event, files, start, status, decided),
                       ui_status(event, files), only,
                       preflight_same_head(event, decided, callees, same_head, candidates,
                                           preflight_web(event, callees, files, start)),
-                      ios_fast_skip(files, event))
+                      ios_fast_skip(files, event), land_desc)
         return 0
     if mode == "check":
         problems = check(callees, ENTRY.read_text(), ENTRY.parent)

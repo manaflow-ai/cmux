@@ -68,6 +68,22 @@ pub(crate) fn of(
     Some(CapacityWait { reason, resumes_at, turn_id, since, error })
 }
 
+impl super::Hub {
+    /// The running turn's model answered for the first time (`tap.rs`): a wait the row showed
+    /// until now, [`of`] drops from now on. The watchers are told, since the agent's own stream
+    /// tells no row (`row_log.rs` `row_change`): the TUI line and the lane's "paused for
+    /// capacity" stayed until the turn ended. Lawrence, 2026-12-07: "we have capacity now but the
+    /// error message still exists". A row that showed no wait is not told.
+    pub(super) fn capacity_answered(&self, session: &super::Session) {
+        let last = session.read_meta(|m| m.last_turn.clone());
+        let (retry, deciding) = self.retry_row(session, last.as_ref());
+        let rate_until = session.rate_hold.until();
+        if of(last.as_ref(), retry.as_ref(), deciding, rate_until, false).is_some() {
+            self.events.row_changed_told(session);
+        }
+    }
+}
+
 /// A list row's line for the row's serialized `capacityWait`: "paused for capacity, resumes
 /// ~22:41Z", or "paused for capacity" while its time is not known. None without a wait.
 pub(crate) fn paused_line(wait: &Value) -> Option<String> {

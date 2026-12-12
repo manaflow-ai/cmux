@@ -483,6 +483,7 @@ fn a_stall_names_the_polls_threads_are_stuck_inside() {
 }
 
 /// The page-in count reads on the platforms the daemon runs on, and only grows.
+#[cfg(unix)]
 #[test]
 fn page_ins_read_and_grow() {
     let first = page_ins().expect("getrusage");

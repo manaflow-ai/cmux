@@ -91,7 +91,10 @@ rm -f "$app/Contents/CodeResources"
 
 # Profile: the NIGHTLY Developer ID profile for this exact App ID.
 profile_plist="$(mktemp)"
-security cms -D -i "$NIGHTLY_PROFILE_PATH" > "$profile_plist"
+# A signer user with no default keychain (a LaunchDaemon, a fresh service user) fails `security cms -D` with "A default
+# keychain could not be found" (a signer Mac NIGHTLY, 2026-12-10 07:42Z, [105]); openssl decodes the same CMS blob with none.
+security cms -D -i "$NIGHTLY_PROFILE_PATH" > "$profile_plist" 2>/dev/null \
+  || openssl smime -verify -noverify -inform der -in "$NIGHTLY_PROFILE_PATH" -out "$profile_plist"
 profile_app_id="$(/usr/libexec/PlistBuddy -c "Print :Entitlements:com.apple.application-identifier" "$profile_plist")"
 [[ "$profile_app_id" == "$TEAM_ID.$LEGACY_ID" ]] || { echo "NIGHTLY profile targets $profile_app_id" >&2; exit 1; }
 [[ "$(/usr/libexec/PlistBuddy -c "Print :ProvisionsAllDevices" "$profile_plist")" == true ]] || { echo "NIGHTLY profile is not Developer ID" >&2; exit 1; }

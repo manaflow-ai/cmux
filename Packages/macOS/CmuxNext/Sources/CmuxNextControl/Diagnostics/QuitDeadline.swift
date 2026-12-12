@@ -39,6 +39,18 @@ public nonisolated final class QuitDeadline: Sendable {
     /// Chromium gives a page's beforeunload about 1 s, so a page that spins
     /// in it still closes within this wait.
     public static let engineCloseWait: Duration = .seconds(2)
+    /// Time reserved inside the quit deadline for Chromium to commit every cookie store
+    /// (`CEFRuntime.cookieFlushLimit`) after pages close, especially on update relaunches that skip `CefShutdown`.
+    public static let cookieFlushReserve: Duration = .milliseconds(500)
+    /// Caps the browser-close wait so `cookieFlushReserve` always remains before the quit deadline ends the process.
+    public static func boundedEngineCloseWait(
+        defaultWait: Duration = engineCloseWait,
+        remaining: Duration?,
+        cookieFlushReserve: Duration = cookieFlushReserve
+    ) -> Duration {
+        guard let remaining else { return defaultWait }
+        return min(defaultWait, max(.zero, remaining - cookieFlushReserve))
+    }
     /// How long CefShutdown may hold the main thread before the deadline ends the process
     /// (`endSooner`). By then the cookie stores are committed and the agent panes' state files
     /// drained; what it still holds is Chromium's own shutdown-blocking work. In every quit hang

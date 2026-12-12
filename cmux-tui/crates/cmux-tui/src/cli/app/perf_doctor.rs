@@ -33,6 +33,11 @@
 //! Every number is measured now; nothing is cached or estimated. A probe the app does not have
 //! (an older build) is reported `unavailable` with its error; the rest still run.
 //!
+//! - interactions (`--probe [--probe-samples N]` only): through the window, on a second connection,
+//!   the CLI drives tab, workspace, sidebar, palette and typing (cli/app/perf/probe.rs) and times
+//!   each round trip; p50, p95 and max per element against 16.7 ms (input to the next frame at 60 Hz).
+//! - host (`--gpu` only, macOS): the GPU's busy percent once a second (`ioreg`), host-wide.
+//!
 //! `--log` appends the report as one JSON line to the opt-in log (macOS
 //! `~/Library/Logs/cmux-next/perf-doctor.jsonl`, else `$XDG_STATE_HOME/cmux-next/perf-doctor.jsonl`);
 //! `--log-file <path>` to another file. Without either nothing is written.
@@ -58,7 +63,7 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// The probes stay on at most this long past the window if the CLI dies before it turns them off.
 const TTL_MARGIN_S: u64 = 60;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::cli) struct Command {
     pub seconds: u64,
     pub top: usize,
@@ -66,6 +71,10 @@ pub(in crate::cli) struct Command {
     pub log: Option<PathBuf>,
     /// `--record`: also sum the app's signposted passes and symbolicate its stalls over the window.
     pub record: bool,
+    /// `--probe`: drive and time this many samples of each interactive element through the window.
+    pub probe: Option<usize>,
+    /// `--gpu`: sample the host's GPU busy percent through the window.
+    pub gpu: bool,
 }
 
 /// `rest` starts with `perf`.
@@ -77,8 +86,8 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
     }
     let options = Options::parse(
         rest.get(2..).unwrap_or_default(),
-        &["seconds", "top", "log-file", "record"],
-        &["log"],
+        &["seconds", "top", "log-file", "record", "probe-samples"],
+        &["log", "probe", "gpu"],
     )?;
     let window = |text: &str| {
         text.parse::<u64>()
@@ -107,7 +116,16 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
         (None, true) => Some(default_log_path().ok_or_else(usage)?),
         (None, false) => None,
     };
-    Ok(AppCommand::PerfDoctor(Command { seconds, top, log, record }))
+    let probe = super::perf::probe_option(options.flag("probe"), options.value("probe-samples"))?;
+    let gpu = options.flag("gpu");
+    Ok(AppCommand::Perf(super::perf::Command::Doctor(Command {
+        seconds,
+        top,
+        log,
+        record,
+        probe,
+        gpu,
+    })))
 }
 
 /// The opt-in log's default place.
@@ -193,6 +211,10 @@ pub(super) struct Measured {
     pub layout: Option<(Result<Value, Value>, Result<Value, Value>)>,
     /// `perf.record`'s report at the window's end (`--record` only).
     pub record: Option<Result<Value, Value>>,
+    /// The driven interactions' summary (`--probe` only).
+    pub interactions: Option<Value>,
+    /// The host GPU's busy percent, once a second (`--gpu` only).
+    pub gpu: Option<Vec<f64>>,
 }
 
 impl Default for Measured {
@@ -213,6 +235,8 @@ impl Default for Measured {
             hangs: None,
             layout: None,
             record: None,
+            interactions: None,
+            gpu: None,
         }
     }
 }
@@ -246,20 +270,37 @@ fn round2(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
 
-/// Runs the window: probes on, read, wait, read, probes back as they were.
+/// Runs the window and prints its report.
 pub(super) fn run(global: &GlobalArgs, stream: &mut UnixStream, command: &Command) -> i32 {
+    let report = match measure(global, stream, command) {
+        Ok(report) => report,
+        Err(transport) => {
+            return super::super::wire::print_local_error(&transport, global.output, 3);
+        }
+    };
+    match global.output {
+        OutputMode::Human => {
+            print!("{}", human(&report));
+            0
+        }
+        _ => super::super::wire::print_local_success(&report, global.output),
+    }
+}
+
+/// Runs the window: probes on, read, wait, read, probes back as they were; the report (logged
+/// when asked), or the transport error that stopped it before the window.
+pub(super) fn measure(
+    global: &GlobalArgs,
+    stream: &mut UnixStream,
+    command: &Command,
+) -> Result<Value, Value> {
     let mut call = |method: &str, params: Value| -> Result<Result<Value, Value>, Value> {
         super::wait::request(global, stream, method, &params, Some(CALL_TIMEOUT))
     };
     let mut measured =
         Measured { seconds: command.seconds, top: command.top, ..Measured::default() };
 
-    measured.handover = match call("agent.chat.memory", json!({})) {
-        Ok(answer) => answer,
-        Err(transport) => {
-            return super::super::wire::print_local_error(&transport, global.output, 3);
-        }
-    };
+    measured.handover = call("agent.chat.memory", json!({}))?;
     let mut pids = measured.handover.as_ref().map(pids).unwrap_or_default();
     if let Ok(handover) = &measured.handover {
         measured.related = related_pids(handover, &pids);
@@ -310,7 +351,20 @@ pub(super) fn run(global: &GlobalArgs, stream: &mut UnixStream, command: &Comman
         }
     }
     let started = Instant::now();
-    std::thread::sleep(Duration::from_secs(command.seconds));
+    let window = Duration::from_secs(command.seconds);
+    // `--probe` drives the app on its own connection and `--gpu` samples on its own thread, so
+    // the window's reads above and below stay as they are.
+    std::thread::scope(|scope| {
+        let gpu = command.gpu.then(|| super::perf::host::GpuSampler::start(scope));
+        match command.probe {
+            Some(samples) => {
+                measured.interactions =
+                    Some(super::perf::probe::run_window(global, window, samples));
+            }
+            None => std::thread::sleep(window),
+        }
+        measured.gpu = gpu.map(super::perf::host::GpuSampler::finish);
+    });
     for &pid in &pids {
         if let Some((_, sample)) = sample(pid) {
             measured.after.insert(pid, sample);
@@ -346,13 +400,7 @@ pub(super) fn run(global: &GlobalArgs, stream: &mut UnixStream, command: &Comman
             fields.insert("log".into(), log);
         }
     }
-    match global.output {
-        OutputMode::Human => {
-            print!("{}", human(&report));
-            0
-        }
-        _ => super::super::wire::print_local_success(&report, global.output),
-    }
+    Ok(report)
 }
 
 fn append_line(path: &Path, report: &Value) -> std::io::Result<()> {
@@ -411,6 +459,14 @@ pub(super) fn report(measured: &Measured) -> Value {
         && let Some(fields) = report.as_object_mut()
     {
         fields.insert("passes".to_owned(), probe_value(Some(record), None));
+    }
+    if let Some(fields) = report.as_object_mut() {
+        if let Some(interactions) = &measured.interactions {
+            fields.insert("interactions".to_owned(), interactions.clone());
+        }
+        if let Some(gpu) = &measured.gpu {
+            fields.insert("host".to_owned(), super::perf::host::section(gpu));
+        }
     }
     report
 }
@@ -779,6 +835,27 @@ pub(super) fn human(report: &Value) -> String {
             num(&pages["max_pages_per_process"]),
         );
     }
+    interactions(&mut out, &report["interactions"], messages);
+    let host = &report["host"];
+    if host.is_object() {
+        let perf = &crate::localization::catalog().app_control.perf;
+        if host["unavailable"] == true {
+            let _ = writeln!(out, "  GPU: {} {}", messages.unavailable, host["error"]);
+        } else {
+            let _ = writeln!(
+                out,
+                "  {}",
+                super::perf::fill(
+                    perf.doctor_gpu,
+                    &[
+                        ("avg", num(&host["gpu_avg_pct"])),
+                        ("peak", num(&host["gpu_peak_pct"])),
+                        ("samples", num(&host["gpu_samples"])),
+                    ],
+                )
+            );
+        }
+    }
     if report.pointer("/probes/left_on") == Some(&Value::Bool(true)) {
         let _ = writeln!(out, "  {}", messages.left_on);
     }
@@ -838,6 +915,72 @@ fn passes(out: &mut String, passes: &Value, messages: &crate::localization::Perf
         for frame in stall["frames"].as_array().into_iter().flatten().take(FRAMES_SHOWN) {
             let _ = writeln!(out, "      {}", frame.as_str().unwrap_or(""));
         }
+    }
+}
+
+/// `--probe`'s lines: each driven element's round trips against 16.7 ms.
+fn interactions(
+    out: &mut String,
+    interactions: &Value,
+    messages: &crate::localization::PerfDoctorMessages,
+) {
+    if !interactions.is_object() {
+        return;
+    }
+    let perf = &crate::localization::catalog().app_control.perf;
+    if interactions["unavailable"] == true {
+        let _ = writeln!(
+            out,
+            "  {}: {} {}",
+            super::perf::fill(
+                perf.doctor_interactions,
+                &[("rounds", "0".into()), ("budget", "16.67".into())]
+            ),
+            messages.unavailable,
+            interactions["error"]
+        );
+        return;
+    }
+    let _ = writeln!(
+        out,
+        "  {}:",
+        super::perf::fill(
+            perf.doctor_interactions,
+            &[
+                ("rounds", num(&interactions["rounds"])),
+                ("budget", num(&interactions["budget_ms"]))
+            ],
+        )
+    );
+    for (element, row) in interactions["elements"].as_object().into_iter().flatten() {
+        let _ = writeln!(
+            out,
+            "    {:<10} n {:>4} p50 {} ms p95 {} ms max {} ms failed {}{}",
+            element,
+            num(&row["count"]),
+            num(&row["p50_ms"]),
+            num(&row["p95_ms"]),
+            num(&row["max_ms"]),
+            num(&row["failed"]),
+            if row["low_n"] == true { " (low-n)" } else { "" },
+        );
+    }
+    if interactions["extended"] == true {
+        let _ = writeln!(
+            out,
+            "    {}",
+            super::perf::fill(
+                perf.note_probe_extended,
+                &[
+                    ("rounds", num(&interactions["rounds"])),
+                    ("elapsed", num(&interactions["elapsed_s"])),
+                    ("seconds", num(&interactions["window_s"])),
+                ],
+            )
+        );
+    }
+    if interactions["sim_terminals"].as_u64() == Some(0) {
+        let _ = writeln!(out, "    {}", perf.note_no_sim_terminal);
     }
 }
 

@@ -11,6 +11,7 @@ import { AskCmuxRow } from "./AskCmuxRow";
 import { GroupList, SearchCategory } from "./GroupList";
 import { SearchMarks } from "./searchMarks";
 import { Button } from "../../../ui/Button";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
 /** Each category's page title (the sidebar section that holds it), for a result's crumb. */
 const pageTitles = new Map(
@@ -58,8 +59,13 @@ type SearchInputs = ReturnType<typeof searchInputs>;
 
 const Results = memo(function Results({ query, rows, revision, devBuild, join }: { query: string } & SearchInputs) {
   const store = useStore();
-  const categories = useMemo(() => shownCategories(devBuild), [devBuild]);
-  const matches = useMemo(() => filterNarrowing(query, rows, revision, devBuild), [devBuild, query, rows, revision]);
+  // cmux Cloud's categories hide and show with its release flag (categories.ts categoryHidden).
+  const cloudOn = useReleaseFlag("cloudRelease");
+  const categories = useMemo(() => shownCategories(devBuild), [devBuild, cloudOn]);
+  const matches = useMemo(
+    () => filterNarrowing(query, rows, revision, devBuild, cloudOn),
+    [devBuild, query, rows, revision, cloudOn],
+  );
   const shown = useMemo(() => new Set(matches.flatMap((match) => match.rows.map((row) => row.key))), [matches]);
   // Each category's matching rows, in the page's order: the filter's own groups, no scan of every row.
   const byCategory = useMemo(() => new Map(matches.map((match) => [match.category.id, match.rows])), [matches]);
@@ -166,6 +172,7 @@ type PriorFilter = {
   rows: SearchInputs["rows"];
   revision: number;
   devBuild: boolean;
+  cloudOn: boolean;
   matches: ReturnType<typeof filterRows>;
 };
 
@@ -179,10 +186,21 @@ const keySet = (keys: string) => new Set(keys ? keys.split("\n") : []);
  */
 let lastFilter: PriorFilter | null = null;
 
-function filterNarrowing(query: string, rows: SearchInputs["rows"], revision: number, devBuild: boolean) {
+function filterNarrowing(
+  query: string,
+  rows: SearchInputs["rows"],
+  revision: number,
+  devBuild: boolean,
+  cloudOn: boolean,
+) {
   const last = lastFilter;
   const within =
-    last && last.rows === rows && last.revision === revision && last.devBuild === devBuild && narrows(query, last.query)
+    last &&
+    last.rows === rows &&
+    last.revision === revision &&
+    last.devBuild === devBuild &&
+    last.cloudOn === cloudOn &&
+    narrows(query, last.query)
       ? last.matches
       : undefined;
   const matches = filterRows({
@@ -193,7 +211,7 @@ function filterNarrowing(query: string, rows: SearchInputs["rows"], revision: nu
     revision,
     within,
   });
-  lastFilter = { query, rows, revision, devBuild, matches };
+  lastFilter = { query, rows, revision, devBuild, cloudOn, matches };
   return matches;
 }
 

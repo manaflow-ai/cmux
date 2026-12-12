@@ -379,6 +379,7 @@ public final class AgentPaneView: NSView {
         model.onTabRowToolMenuRequested = { [weak self] id, menuItemID in
             self?.onNativeToolMenuRequested?(id, menuItemID)
         }
+        bindTabRowPopups()
         openURL = { [weak self] url, modifiers in
             if let self { LinkRouter.shared.open(url, modifiers: modifiers, from: self) } else { Self.routedOpenURL(url, modifiers) }
         }
@@ -666,6 +667,7 @@ public final class AgentPaneView: NSView {
         model.transport.onRemoteApprovalsOff = nil
         model.transport.onPeerApprovalsOff = nil
         model.onTabRowToolMenuRequested = nil
+        unbindTabRowPopups()
         model.onCustomizationsMenuRequested = nil
         model.onNewTabToolbarMenuRect = nil
         toolbarMenuPresenter.dismiss()

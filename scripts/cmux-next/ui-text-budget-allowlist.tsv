@@ -89,7 +89,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/Resources/Cloud.xcstrings	
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/Resources/Cloud.xcstrings	cloud.failed.notConnected	24	12
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/Resources/Cloud.xcstrings	cloud.failed.tunnelDaemonUnavailable	21	20
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/Resources/Cloud.xcstrings	cloud.link.helperNotRunning	15	12
-Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/Resources/Cloud.xcstrings	cloud.unavailable.noClient	27	20
+Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/Resources/Cloud.xcstrings	cloud.unavailable.noClient	26	20
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/Resources/Cloud.xcstrings	cloud.workspace.closeKeepsMachineUntil	26	25
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/Resources/Refusals.xcstrings	handlers.refusal.agentRemoteStart.untrustedSource	38	30
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/Resources/Refusals.xcstrings	refusal.app.notDeployed	22	20

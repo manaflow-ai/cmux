@@ -804,8 +804,7 @@ def v2_machine_state(machine: str) -> str:
 
 
 def v2_run_machines(title: str) -> tuple[int, list[str]]:
-    """The machines of the chats titled TITLE (a start's `--title` names its chat; the machine keeps the backend's
-    name): (exit of `cloud chats`, machine ids)."""
+    """Find this run's chats and pre-chat fixture machines by exact title/name."""
     code, out, _err = bridge("chats", "--json", timeout=120)
     chats = parsed(out).get("chats") if code == 0 else None
     ids = []
@@ -813,7 +812,14 @@ def v2_run_machines(title: str) -> tuple[int, list[str]]:
         if isinstance(chat, dict) and chat.get("title") == title and isinstance(chat.get("machine_id"), str):
             if chat["machine_id"] not in ids:
                 ids.append(chat["machine_id"])
-    return code, ids
+    # A model fixture has no chat until it is ready. Include its exact run name so
+    # cancellation or a timed-out create still cleans it up before any chat exists.
+    machine_code, machine_out, _err = bridge("machines", "list", "--json", timeout=120)
+    for row in parsed(machine_out).get("machines") or []:
+        if isinstance(row, dict) and row.get("name") == title and isinstance(row.get("machine_id"), str):
+            if row["machine_id"] not in ids:
+                ids.append(row["machine_id"])
+    return code or machine_code, ids
 
 
 def v2_machine_by_title(title: str) -> str | None:
@@ -889,41 +895,94 @@ def event_text(event: dict) -> str:
     return json.dumps(event_update(event), ensure_ascii=False, separators=(",", ":"))
 
 
-def browser_event_proof(events: list[dict]) -> dict:
+def terminal_ids(value: object) -> set[str]:
+    """Return terminal attachment identifiers nested in a tool event's content."""
+    if isinstance(value, dict):
+        found = {value["terminalId"]} if isinstance(value.get("terminalId"), str) else set()
+        for nested in value.values():
+            found.update(terminal_ids(nested))
+        return found
+    if isinstance(value, list):
+        found: set[str] = set()
+        for nested in value:
+            found.update(terminal_ids(nested))
+        return found
+    return set()
+
+
+def browser_event_proof(events: list[dict], codex_success: dict[str, bool]) -> dict:
     call_text: dict[str, str] = {}
     browser_call_ids = set()
-    browser_result_seen = False
+    call_status: dict[str, str] = {}
+    call_output: dict[str, list[str]] = {}
+    terminal_output: dict[str, list[str]] = {}
+    terminal_call_ids: dict[str, str] = {}
+    pending_terminal_output: list[tuple[str | None, str | None, str]] = []
     for event in events:
         update = event_update(event)
         kind = update.get("sessionUpdate") or event.get("kind")
-        text = event_text(event)
-        lower = text.lower()
         call_id = update.get("toolCallId") or event.get("toolCallId")
-        if isinstance(call_id, str) and call_id:
-            call_text[call_id] = f"{call_text.get(call_id, '')} {text}"
-        accumulated = call_text.get(call_id, "") if isinstance(call_id, str) else ""
+        if event.get("t") == "tool_output":
+            if isinstance(event.get("data"), str):
+                pending_terminal_output.append((
+                    call_id if isinstance(call_id, str) and call_id else None,
+                    event.get("terminalId") if isinstance(event.get("terminalId"), str) else None,
+                    event["data"],
+                ))
+            continue
+        if not isinstance(call_id, str) or not call_id:
+            continue
+        if kind not in {"tool_call", "tool_call_update"}:
+            continue
+        for terminal_id in terminal_ids(event.get("content")) | terminal_ids(update.get("content")):
+            terminal_call_ids[terminal_id] = call_id
+        accumulated = call_text[call_id] = f"{call_text.get(call_id, '')} {event_text(event)}"
         accumulated_lower = accumulated.lower()
         has_browser_tool = "agent-browser" in accumulated_lower or re.search(
             r"\bbrowser(?:[._ -](?:navigate|open|snapshot|page|tab|goto))?\b", accumulated_lower
         )
-        if kind == "tool_call":
-            if has_browser_tool and BROWSER_PROOF_URL in accumulated and isinstance(call_id, str) and call_id:
-                browser_call_ids.add(call_id)
-        elif kind == "tool_call_update":
-            if has_browser_tool and BROWSER_PROOF_URL in accumulated and isinstance(call_id, str) and call_id:
-                browser_call_ids.add(call_id)
-            tied_to_browser = isinstance(call_id, str) and call_id in browser_call_ids
-            status = str(update.get("status", "")).lower()
-            if tied_to_browser and status in {"completed", "complete", "success", "succeeded"}:
-                # A completed browser update carrying the page text is the readback proof. The
-                # final assistant marker alone is deliberately not accepted as this evidence.
-                browser_result_seen |= "example domain" in accumulated_lower
+        if has_browser_tool and BROWSER_PROOF_URL in accumulated:
+            browser_call_ids.add(call_id)
+        if status := update.get("status"):
+            call_status[call_id] = str(status).lower()
+        said = next((update.get(k) for k in ("output", "rawOutput", "content") if update.get(k)), None)
+        if said:
+            call_output.setdefault(call_id, []).append(
+                said if isinstance(said, str) else json.dumps(said, ensure_ascii=False)
+            )
+
+    for output_id, terminal_id, data in pending_terminal_output:
+        call_id = terminal_call_ids.get(output_id or "") or terminal_call_ids.get(terminal_id or "") or output_id
+        if call_id:
+            terminal_output.setdefault(call_id, []).append(data)
+
+    browser_result_seen = False
+    browser_said = ""
+    for call_id in sorted(browser_call_ids):
+        # Cloud's terminal deltas can follow the completed tool state. The title must be in this call's output.
+        terminal = "".join(terminal_output.get(call_id, []))
+        output = "\n".join([*call_output.get(call_id, []), terminal]).strip()
+        if output:
+            browser_said = output
+        stub_succeeded = codex_success.get(call_id)
+        if stub_succeeded is False:
+            continue
+        # Cloud v2's raw events say "done" (its protocol ToolStatus); ACP says "completed".
+        status = call_status.get(call_id)
+        if status in {"completed", "complete", "done", "success", "succeeded"}:
+            browser_result_seen |= "example domain" in output.lower()
+        elif status in {"pending", "running", "in_progress"} and stub_succeeded:
+            # The pinned Codex adapter may stream stdout and return the result to the model without emitting
+            # ACP completion. Require the same call's streamed title and its exit receipt from the stub.
+            browser_result_seen |= any(line.strip() == "Example Domain" for line in terminal.splitlines())
     return {
         "raw_event_count": len(events),
         "navigation_observed": bool(browser_call_ids),
         "page_read_observed": browser_result_seen,
         "browser_tool_call": bool(browser_call_ids),
         "browser_tool_result": browser_result_seen,
+        **({"browser_said": "[left out: it looks like it holds a secret]" if EVIDENCE_SCAN.search(browser_said)
+            else clean(browser_said[-600:], 600)} if browser_said and not browser_result_seen else {}),
     }
 
 
@@ -1189,6 +1248,30 @@ if launchable_cleanup:
         record("launch app", 1, "", str(error))
         finish("fail: launch app")
     record("launch app", 0, "", "", launch_flag=args.cloud_backend)
+    # Run 48815776180 (claude, from a folder): the app sat 263 s in NSApplication init, blocked on a CoreServices
+    # file-cache lock (_FileCacheLockTransitionToPreparer) before it ever bound its socket; the same app on the
+    # same sha passed in the sibling run. A normal launch answers within seconds, so a launch that has not
+    # answered after the stall window with its main thread stuck there is stopped and launched once more,
+    # recorded as its own passing step so the stall stays visible in the evidence.
+    stall_window = int(os.environ.get("CMUX_PROOF_LAUNCH_STALL_WINDOW", "75"))
+    stall_deadline = time.monotonic() + stall_window
+    unanswered = True
+    while time.monotonic() < stall_deadline:
+        code, out, _ = cmux("app", "identify", "--json", timeout=10)
+        if code == 0 and parsed(out).get("pid"):
+            unanswered = False
+            break
+        time.sleep(3)
+    if unanswered:
+        stuck = launch_diagnostics(app_path, app_launcher, LAUNCH_STARTED)
+        sample = " ".join((stuck.get("main_thread_sample") or {}).get("lines") or [])
+        if "NSApplication init" in sample and not stuck["socket"]["path_exists"]:
+            stop_bundle(app_path, "stop the stalled launch")
+            record("relaunch after launch stall", 0, "", "", waited_s=stall_window,
+                   main_thread_sample=stuck["main_thread_sample"])
+            LAUNCH_STARTED = time.time()
+            app_launcher = subprocess.Popen(launch, env=launch_env(ENV), stdout=subprocess.DEVNULL,
+                                            stderr=subprocess.DEVNULL)
     wait_for("launched app ready", ("app", "identify", "--json"),
              lambda value: bool(value.get("pid")) and value.get("app_bundle_path") == app_path,
              timeout=int(os.environ.get("CMUX_PROOF_READY_TIMEOUT", "240")),
@@ -1519,32 +1602,19 @@ if args.empty_folder:
 machine, session, thread = None, None, None
 stub_port = None
 if args.model_stub:
-    # One chat with no prompt makes the machine; the stub goes on it before the proof's chat starts there.
+    # The fixture must exist before any agent starts: a holder chat with no login is
+    # correctly refused by model access, which deletes its machine before stub install.
     stub_started = time.monotonic()
-    code, out_text, err = bridge("start-chat", "--agent", args.agent, "--title", args.tag, "--no-model-login",
-                                 "--no-github-login", "--json", timeout=900)
+    code, out_text, err = proof_model_stub.create_machine(BRIDGE, BRIDGE_ENV, args.tag)
     holder = parsed(out_text) if code == 0 else {}
-    machine = holder.get("machine_id") or v2_machine_by_title(args.tag)
-    # A start without --wait answers as soon as the chat exists; a new machine is named on the chat a moment later
-    # (ops.ts chatStart: machine_id is the createThread answer's, null until the backend places it). Run 48127109428
-    # (prod) failed here 6.5 s in with thread_id set and no machine_id, so the proof asks the chat until it names one.
-    thread_for_machine = holder.get("thread_id") if isinstance(holder.get("thread_id"), str) else None
-    if not machine and thread_for_machine:
-        def machine_of_chat():
-            s_code, s_out, _s_err = bridge("status", thread_for_machine, "--json", timeout=60)
-            state = parsed(s_out) if s_code == 0 else {}
-            if isinstance(state.get("machine_id"), str) and state["machine_id"]:
-                return state["machine_id"]
-            return "failed" if state.get("status") == "error" or state.get("state") == "failed" else None
-        found = poll(600, 5, machine_of_chat)
-        machine = found if found and found != "failed" else v2_machine_by_title(args.tag)
-    chat_reason = "" if machine else v2_chat_failure(thread_for_machine)
-    record("cloud start-chat (machine for the model stub)", 0 if machine else (code or 1), "",
-           "" if machine else "; ".join(x for x in (failure_text(err, out_text), chat_reason) if x),
+    machine = holder.get("machine_id")
+    machine = machine if isinstance(machine, str) and machine else None
+    record("cloud create machine (model stub)", 0 if machine else (code or 1), "",
+           "" if machine else failure_text(err, out_text),
            machine_id=clean(machine or "") or None,
-           thread_id=clean(holder.get("thread_id") or "") or None,
            elapsed_ms=round((time.monotonic() - stub_started) * 1000))
     if not machine:
+        v2_delete_titled(None, args.tag)
         finish("fail: Cloud v2 made no machine for the model stub")
     # The last refusal is kept: run 48195994091 (staging codex) recorded only "ran no command in 900 s", so
     # whether exec was refused, timed out or ran a failing shell could not be told from its evidence.
@@ -1574,7 +1644,7 @@ if args.model_stub:
         waited = round(time.monotonic() - exec_started)
         home_err = (f"the machine ran no command in {waited} s ({len(exec_tries)} tries; the last: exit {last_code}: "
                     f"{clean(last_err or last_out, 400) or 'no output'}); machine: {v2_machine_state(machine)}; "
-                    f"chat: {v2_chat_failure(thread_for_machine or holder.get('thread_id'))}")
+                    f"fixture creation: {failure_text(err, out_text) or 'accepted'}")
     record("machine answers exec (model stub)", home_code, home_out, home_err)
     if home_code != 0:
         v2_delete_titled(machine, args.tag)
@@ -1583,7 +1653,8 @@ if args.model_stub:
     turn_script = proof_model_stub.script(
         BROWSER_PROOF_URL, BROWSER_PROOF_MARKER,
         FOLDER_PROOF_FILE if FOLDER_PROOF_DIR and not args.empty_folder else None,
-        EMPTY_PROOF_FILE if args.empty_folder and FOLDER_PROOF_DIR else None, EMPTY_PROOF_WORD)
+        EMPTY_PROOF_FILE if args.empty_folder and FOLDER_PROOF_DIR else None, EMPTY_PROOF_WORD,
+        codex=not claude_chat(args.agent))
     install = proof_model_stub.install_command(claude_chat(args.agent), STUB_NONCE, turn_script,
                                                claude_key=CLAUDE_TOKEN if claude_chat(args.agent) else "",
                                                codex_auth="" if claude_chat(args.agent) else CODEX_AUTH)
@@ -1607,8 +1678,10 @@ if args.model_stub:
         v2_delete_titled(machine, args.tag)
         finish("fail: model stub on the machine")
     stub_port = (re.search(r"stub-ready (\d+)", said) or [None, None])[1]
-    if claude_chat(args.agent) and stub_port:
-        k_code, k_said, k_err = v2_exec(machine, proof_model_stub.keep_command(stub_port, CLAUDE_TOKEN), timeout=120)
+    if stub_port:
+        keep = (proof_model_stub.keep_command(stub_port, CLAUDE_TOKEN) if claude_chat(args.agent)
+                else proof_model_stub.codex_keep_command(stub_port))
+        k_code, k_said, k_err = v2_exec(machine, keep, timeout=120)
         record("model stub kept before the start", 0 if proof_model_stub.kept(k_said) else 1, clean(k_said[-400:]),
                k_err if k_code else "")
 chat_started = time.monotonic()
@@ -1617,16 +1690,28 @@ code, out, err = bridge("start-chat", "--prompt", BROWSER_PROOF_PROMPT, "--agent
                         *(("--machine", machine) if machine else ()), "--title", args.tag,
                         *(("--no-model-login",) if args.model_stub else ()), "--no-github-login",
                         "--wait", "--timeout", "600", "--json", timeout=900)
-answer = parsed(out) if code == 0 else {}
+# A failed turn answers too: its turn view (`state: failed`, `error`, `thread_id`) on stdout with exit 1 (ops.ts
+# TurnView). Run 48337228119 (prod codex) dropped it: the step kept stderr's last line (the projection's stats), no
+# thread meant no events were read, and the red blamed the model stub's route for a chat whose turn never ran.
+answer = parsed(out)
+turn_failed = code != 0 and isinstance(answer.get("state"), str) and isinstance(answer.get("error"), str)
+if code != 0 and not turn_failed:
+    answer = {}
 reply = answer.get("reply")
 reply_text = reply if isinstance(reply, str) else ""
 thread = answer.get("thread_id") or (error_object(err, out).get("details") or {}).get("thread_id")
+start_cause = ""
+if turn_failed:
+    said = answer["error"] + (f"; chat events: {v2_chat_failure(thread)}" if thread else "")
+    start_cause = failure_text("", json.dumps({"code": f"chat.{answer['state']}", "message": said}))
+elif code != 0:
+    start_cause = failure_text(err, out)
 machine = machine or answer.get("machine_id") or v2_machine_by_title(args.tag)
 browser_marker = has_browser_proof_reply(reply_text)
 folder_read = FOLDER_PROOF_DIR is None or f"folder={FOLDER_PROOF_WORD}" in reply_text
 reply_for_evidence = EXPECTED_REPLY if browser_marker else ("[withheld: unexpected reply]" if reply_text else None)
 folder_answer = answer.get("folder") if isinstance(answer.get("folder"), dict) else {}
-record("cloud start-chat", code, "", failure_text(err, out) if code != 0 else "", reply=reply_for_evidence,
+record("cloud start-chat", code, "", start_cause, reply=reply_for_evidence,
        browser_proof={"url": BROWSER_PROOF_URL, "marker": BROWSER_PROOF_MARKER,
                       "reply_observed": bool(reply_text), "reply_matches": browser_marker},
        **({"folder_proof": {"file": FOLDER_PROOF_FILE, "word_in_reply": folder_read,
@@ -1635,20 +1720,17 @@ record("cloud start-chat", code, "", failure_text(err, out) if code != 0 else ""
        stages=answer.get("stages") if isinstance(answer.get("stages"), dict) else None,
        elapsed_ms=round((time.monotonic() - chat_started) * 1000))
 
-# 4. The reply's marker is not browser evidence: the chat's own events must hold a browser tool call with the URL
-# and a completed one with the page text (v2's `tool` events: one per call state, by id).
+# 4. Use the chat events to link the URL, tool call, and page text by call ID.
 raw_events, event_code, event_err = [], 1, "no chat in the start result"
 if thread:
     event_code, events_out, event_err = bridge("events", thread, "--raw", "--json", timeout=120)
     raw_events = [e for e in parsed(events_out).get("events") or [] if isinstance(e, dict)] if event_code == 0 else []
     event_err = failure_text(event_err, events_out) if event_code else ""
-event_proof = browser_event_proof(raw_events)
-browser_tools = event_proof["navigation_observed"]
-record("cloud browser event proof", event_code, "", event_err, browser_proof={"url": BROWSER_PROOF_URL, **event_proof})
 empty_proof = None
 
 # 4c. --model-stub: the agent's model requests reached the stub, each with the login this run passed.
 stub_ok, stub_cause = True, ""
+codex_success: dict[str, bool] = {}
 if args.model_stub:
     log_code, log_out, log_err = (v2_exec(machine, proof_model_stub.LOG_COMMAND, timeout=120)
                                   if machine else (1, "", "no machine to read the stub log on"))
@@ -1656,21 +1738,28 @@ if args.model_stub:
     stub_ok, stub_cause, stub_summary = proof_model_stub.verdict(log_out if log_code == 0 else "", want)
     record("model stub route", 0 if stub_ok else 1, "", "" if stub_ok else f"cause: {stub_cause}",
            model_stub={"verdict": stub_cause, **stub_summary})
+    if stub_ok and not claude_chat(args.agent):
+        codex_success = proof_model_stub.codex_call_success(log_out)
+event_proof = browser_event_proof(raw_events, codex_success)
+record("cloud browser event proof", event_code, "", event_err, browser_proof={"url": BROWSER_PROOF_URL, **event_proof})
 
 # 5. The machine the chat made goes, pass or fail.
 killed = v2_delete_titled(machine, args.tag) if machine else False
 evidence["machine_cleanup"] = ("killed" if killed else "failed") if machine else "none"
 
+if not stub_ok and code != 0 and not stub_summary.get("requests"):
+    # The start failed and no request reached the stub: the start's cause is the red, not the stub's route.
+    finish(f"fail: cloud start-chat: {start_cause or f'exit {code}'} (the model stub logged no request)")
 if not stub_ok:
     finish(f"fail: model stub route: {stub_cause}")
 if not (code == 0 and reply_text):
-    finish("fail: cloud start-chat gave no reply")
+    finish("fail: cloud start-chat gave no reply" + (f": {start_cause}" if start_cause else ""))
 if empty_proof is not None and empty_proof["projected_said"] != "true":
     finish("fail: the agent did not say its empty folder is projected (this_folder)")
 if empty_proof is not None and not empty_proof["word_matches"]:
     finish("fail: the file the agent wrote in the empty folder did not come back to this Mac's folder")
 if not folder_read:
     finish("fail: the reply does not hold the word from the chat's folder (not copied, or not read)")
-if not (browser_marker and browser_tools and event_proof["navigation_observed"] and event_proof["page_read_observed"]):
+if not (browser_marker and event_proof["navigation_observed"] and event_proof["page_read_observed"]):
     finish("fail: the Cloud agent did not produce a browser navigation and page readback")
 finish("pass" if killed else "fail: the chat replied but its machine was not killed")

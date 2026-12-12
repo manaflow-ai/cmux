@@ -8845,7 +8845,7 @@
 			<key>pfm_default</key>
 			<string>app</string>
 			<key>pfm_description</key>
-			<string>What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Usage, Help and Sign Out.</string>
+			<string>What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Help and Sign Out.</string>
 			<key>pfm_name</key>
 			<string>sidebar.profileMenu.style</string>
 			<key>pfm_range_list</key>
@@ -11537,7 +11537,7 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<true/>
+			<false/>
 			<key>pfm_description</key>
 			<string>Feed notices show among the Chief's messages. The Chief does not read them.</string>
 			<key>pfm_name</key>
@@ -12800,18 +12800,7 @@
 			<key>pfm_type</key>
 			<string>boolean</string>
 		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<false/>
-			<key>pfm_description</key>
-			<string>Shows your machines in the sidebar with Add Host and per-host terminal actions.</string>
-			<key>pfm_name</key>
-			<string>labs.hostsSidebar</string>
-			<key>pfm_title</key>
-			<string>Hosts Sidebar</string>
-			<key>pfm_type</key>
-			<string>boolean</string>
-		</dict>
+
 		<dict>
 			<key>pfm_default</key>
 			<false/>
@@ -12824,6 +12813,7 @@
 			<key>pfm_type</key>
 			<string>boolean</string>
 		</dict>
+
 		<dict>
 			<key>pfm_default</key>
 			<false/>
@@ -14299,6 +14289,18 @@
 			<key>pfm_default</key>
 			<false/>
 			<key>pfm_description</key>
+			<string>Adds Point at Element… to right-click menus.</string>
+			<key>pfm_name</key>
+			<string>developerTools.pointAtElement</string>
+			<key>pfm_title</key>
+			<string>Point at Element in Menus</string>
+			<key>pfm_type</key>
+			<string>boolean</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
+			<false/>
+			<key>pfm_description</key>
 			<string>Shows "Debug: …" commands in the Command Palette.</string>
 			<key>pfm_name</key>
 			<string>app.internalDeveloperMode</string>
@@ -14347,7 +14349,7 @@
 			<key>pfm_default</key>
 			<false/>
 			<key>pfm_description</key>
-			<string>Mac Screen tabs connect only through the relay, to test it.</string>
+			<string>Screen Sharing skips direct paths and sends every stream through the TURN relay, to check the relay works. Open tabs switch at once. DEV builds only.</string>
 			<key>pfm_name</key>
 			<string>macScreen.debug.relayOnly</string>
 			<key>pfm_title</key>
@@ -14503,7 +14505,7 @@
 			<key>pfm_default</key>
 			<string></string>
 			<key>pfm_description</key>
-			<string>The device hub for Mac Screen sharing. Empty uses the built-in one.</string>
+			<string>The server Screen Sharing and Your Devices connect through, such as a local or staging hub. Empty uses cmux's built-in hub; an address that is not a valid URL turns sharing off. DEV builds only.</string>
 			<key>pfm_name</key>
 			<string>deviceHub.url</string>
 			<key>pfm_title</key>

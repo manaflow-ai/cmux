@@ -134,6 +134,10 @@ impl World {
     fn seed_with_stdin(&self, args: &[&str], stdin: &str) -> (bool, Value, Vec<Value>) {
         let mut child = Command::new(env!("CARGO_BIN_EXE_cmux-tui"))
             .env("CMUX_TUI_STATE_DIR", self.root.join("state"))
+            // These tests pin the seed and the copy. A full push projects first when moves are
+            // on (the default) and says `projection.unserved` for this machine, which serves no
+            // `projection-v1`: the link_project tests own that path.
+            .env("CMUX_PROJECTED_MOVES", "0")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .args(["link", "seed"])

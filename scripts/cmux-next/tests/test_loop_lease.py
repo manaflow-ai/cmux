@@ -9,11 +9,14 @@ import importlib.util
 import io
 import json
 import os
+import signal
 import tempfile
 import time
+import types
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parent.parent / "loop.py"
 spec = importlib.util.spec_from_file_location("cmux_loop_lease", SCRIPT)
@@ -29,9 +32,9 @@ class Classify(unittest.TestCase):
     def test_web_package_change_rebuilds(self):
         self.assertEqual(loop.classify([("M", "webviews/src/a.tsx"), ("M", "webviews/package.json")]), "rebuild")
 
-    def test_web_and_swift_rebuild(self):
+    def test_web_and_swift_take_both_live_rungs(self):
         rows = [("M", "webviews/src/a.tsx"), ("M", "Packages/macOS/CmuxNext/Sources/CmuxNextHome/Home.swift")]
-        self.assertEqual(loop.classify(rows), "rebuild")
+        self.assertEqual(loop.classify(rows), "swift-web-live")
 
     def test_docs_beside_web_stay_web_live(self):
         self.assertEqual(loop.classify([("M", "webviews/src/a.tsx"), ("M", "docs/x.md")]), "web-live")
@@ -86,6 +89,123 @@ class LeaseIds(unittest.TestCase):
         self.assertTrue(loop.lease_free({"slot": "a", "ready": True, "lease": {"expires_at": now - 1}}, now))
         self.assertFalse(loop.lease_free({"slot": "a", "ready": True, "lease": {"expires_at": now + 60}}, now))
         self.assertFalse(loop.lease_free({"slot": "a", "ready": False, "lease": None}, now))
+        # A slot that lacks what a lease needs is never handed out, though it is set up and unleased.
+        self.assertFalse(loop.lease_free({"slot": "a", "ready": True, "lease": None, "state": "unhealthy",
+                                          "unhealthy": ["no side-instance.sh"]}, now))
+
+
+class StandaloneCopy(unittest.TestCase):
+    """loop.py runs as one file on a slot Mac (~/.cache/cmux-loop/loop-HASH.py) and in warm-slot's state folder: the
+    lease died on FileNotFoundError ~/.cache/measure/unattended_capture.py when it read the gate beside a checkout."""
+
+    ENVS = ({}, {"CI": "true"}, {"CI": "false"}, {"CMUX_CI_JOB_ID": "j"}, {"GITHUB_ACTIONS": "true"},
+            {"CI": "1", "CMUX_CAPTURE_ATTENDED": "1"}, {"CI": "0"})
+
+    def test_inline_rule_matches_the_gate(self):
+        gate_path = SCRIPT.parents[1] / "measure/unattended_capture.py"
+        spec = importlib.util.spec_from_file_location("unattended_capture_ref", gate_path)
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        with tempfile.TemporaryDirectory() as raw:
+            plist = Path(raw) / "managed.plist"
+            import plistlib
+            for bypass in (None, True, False):
+                if bypass is None:
+                    managed = Path(raw) / "missing.plist"
+                else:
+                    plist.write_bytes(plistlib.dumps({gate.BYPASS_KEY: bypass}))
+                    managed = plist
+                for env in self.ENVS:
+                    self.assertEqual(loop.capture_refusal_inline(env, managed), gate.capture_refusal(env, managed),
+                                     (env, bypass))
+        self.assertEqual(loop._CAPTURE_BYPASS_KEY, gate.BYPASS_KEY)
+        self.assertEqual(loop._CAPTURE_MANAGED, gate.MANAGED)
+
+    def test_a_lone_copy_answers_and_reads_its_slot_healthy(self):
+        import shutil
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw)
+            lone = home / ".cache/cmux-loop/loop-0123456789abcdef.py"
+            lone.parent.mkdir(parents=True)
+            shutil.copy2(SCRIPT, lone)
+            probe = ("import importlib.util, json, sys\n"
+                     "spec = importlib.util.spec_from_file_location('lone', sys.argv[1])\n"
+                     "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+                     "p = m.slot_paths('a')\n"
+                     "(p['checkout'] / 'scripts/cmux-next').mkdir(parents=True)\n"
+                     "(p['checkout'] / 'scripts/cmux-next/side-instance.sh').write_text('')\n"
+                     "print(json.dumps({'gate': str(m.capture_gate_path()), 'refusal': m.capture_refusal(),"
+                     " 'unmet': m.slot_unmet(p, {'ready': True})}))\n")
+            env = {"HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "CI": "true"}
+            done = subprocess.run([sys.executable, "-I", "-c", probe, str(lone)], env=env, capture_output=True,
+                                  text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            out = json.loads(done.stdout.strip().splitlines()[-1])
+            self.assertEqual(out["gate"], "None")
+            self.assertEqual(out["unmet"], [])
+            self.assertIn("unattended Mac", out["refusal"] or "")
+
+    def test_missing_prerequisites_read_unhealthy_and_lease_refuses(self):
+        with tempfile.TemporaryDirectory() as raw:
+            old_home = os.environ.get("HOME")
+            os.environ["HOME"] = raw
+            saved = loop.capture_refusal
+            try:
+                p = loop.slot_paths("a")
+                p["cache"].mkdir(parents=True)
+                loop.save_state(p, {"slot": "a", "ready": True})
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    loop.remote_status(argparse.Namespace(fast=True, json=True))
+                row = json.loads(buf.getvalue())["slots"][0]
+                self.assertEqual(row["state"], "unhealthy")
+                self.assertIn("side-instance.sh", row["unhealthy"][0])
+                self.assertFalse(loop.lease_free(dict(row, host="h"), time.time()))
+
+                (p["checkout"] / "scripts/cmux-next").mkdir(parents=True)
+                (p["checkout"] / "scripts/cmux-next/side-instance.sh").write_text("")
+
+                def broken():
+                    raise FileNotFoundError("unattended_capture.py")
+                loop.capture_refusal = broken
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    code = loop.remote_lease(argparse.Namespace(slot="a", id="h:a:1", holder="x", branch="b", pr=None,
+                                                                sha=None, release=False, ttl=60))
+                out = json.loads(buf.getvalue())
+                self.assertEqual(code, loop.EXIT_NONE_FREE)
+                self.assertIn("capture gate does not load", out["error"])
+                self.assertIn("next", out)
+                self.assertIsNone(loop.read_lease(p), "a refused lease takes nothing")
+                # A gate that breaks mid-lease skips the capture instead of raising.
+                self.assertTrue(loop.shot(p, "a", str(Path(raw) / "x.png"))["skipped"])
+
+                # Any crash after the lease was written gives the slot back instead of leaving it leased.
+                loop.capture_refusal = saved
+                saved_fetch, saved_preempt = loop.fetch_target, loop.preempt_keep_warm
+                loop.preempt_keep_warm = lambda p: None
+
+                def crash(p, args):
+                    raise FileNotFoundError("~/.cache/measure/unattended_capture.py")
+                loop.fetch_target = crash
+                try:
+                    buf = io.StringIO()
+                    with redirect_stdout(buf):
+                        code = loop.remote_lease(argparse.Namespace(slot="a", id="h:a:2", holder="x", branch="b",
+                                                                    pr=None, sha=None, release=False, ttl=60))
+                finally:
+                    loop.fetch_target, loop.preempt_keep_warm = saved_fetch, saved_preempt
+                self.assertEqual(code, 1)
+                self.assertIn("given back", json.loads(buf.getvalue().strip().splitlines()[-1])["error"])
+                self.assertIsNone(loop.read_lease(p), "a crashed lease leaves no lease behind")
+            finally:
+                loop.capture_refusal = saved
+                if old_home is None:
+                    os.environ.pop("HOME", None)
+                else:
+                    os.environ["HOME"] = old_home
 
 
 class LeaseFileAndKeepWarm(unittest.TestCase):
@@ -97,11 +217,13 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         self.p = loop.slot_paths("a")
         self.p["cache"].mkdir(parents=True)
         loop.save_state(self.p, {"slot": "a", "ready": True, "built_sha": "x", "last": {"ts": time.time()}})
-        self.saved = {k: getattr(loop, k) for k in ("trim_disk", "refresh_slot", "web_off")}
+        self.saved = {k: getattr(loop, k) for k in ("trim_disk", "refresh_slot", "web_off", "side")}
         self.refreshed = []
         loop.trim_disk = lambda slots: {"low": False}
         loop.refresh_slot = lambda p, state, exact_tip, owner: self.refreshed.append(owner) or {"slot": state["slot"]}
         loop.web_off = lambda p, state: None
+        # The slot's checkout is not here: stopping its side instance would run a script that is not.
+        loop.side = lambda p, *args, **kw: types.SimpleNamespace(returncode=0, stdout="not running", stderr="")
 
     def tearDown(self):
         for k, v in self.saved.items():
@@ -115,7 +237,7 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
     def keep_warm(self) -> dict:
         buf = io.StringIO()
         with redirect_stdout(buf):
-            loop.remote_keep_warm(argparse.Namespace(idle_after=600, json=True))
+            loop.remote_keep_warm(argparse.Namespace(idle_after=600, idle_release=loop.IDLE_RELEASE_S, json=True))
         return json.loads(buf.getvalue().strip().splitlines()[-1])
 
     def test_lease_lifecycle(self):
@@ -171,7 +293,9 @@ class UnreachableHost(unittest.TestCase):
                 return loop.subprocess.CompletedProcess(argv, 255, b"", b"ssh: connect to host: Operation timed out")
             if kw.get("text"):
                 return loop.subprocess.CompletedProcess(argv, 0, json.dumps({"slots": [{"slot": "a", "ready": True}],
-                                                                             "load": [1.0]}), "")
+                                                                             "load": [1.0],
+                                                                             "capacity": {"cpu": {"load_ratio": 0.125}},
+                                                                             "disk": {"free_gb": 80.0, "low": False}}), "")
             return loop.subprocess.CompletedProcess(argv, 0, b"", b"")
         loop.subprocess.run = run
 
@@ -180,11 +304,47 @@ class UnreachableHost(unittest.TestCase):
         slots = loop.all_slots(["down", "up"])
         self.assertEqual([(s["host"], s.get("slot")) for s in slots], [("down", None), ("up", "a")])
         self.assertIn("timed out", slots[0]["error"])
+        self.assertEqual(slots[1]["capacity"]["cpu"]["load_ratio"], 0.125)
+        self.assertEqual(slots[1]["disk"]["free_gb"], 80.0)
 
     def test_check_still_raises(self):
         self.fake({"down"})
         with self.assertRaises(loop.subprocess.CalledProcessError):
             loop.remote("down", ["status"], check=True)
+
+
+class RemotePrebuildPreemption(unittest.TestCase):
+    def test_only_the_matching_background_process_yields(self):
+        invocation = "python3 /Users/cmux/.cache/cmux-loop/loop-0123456789abcdef.py remote prebuild --slot b --pr 80436"
+        cases = (
+            ("prebuild pr/80436", invocation, 234, True),
+            ("lease active", invocation, 234, False),
+            ("prebuild pr/111", invocation, 234, False),
+            ("prebuild pr/80436", invocation, 499, False),
+            ("prebuild pr/80436", f"echo {invocation}", 234, False),
+            ("prebuild pr/80436", invocation.replace("remote prebuild", "remote push"), 234, False),
+        )
+        for owner, command, actual_pgid, should_stop in cases:
+            with self.subTest(owner=owner, command=command, pgid=actual_pgid), tempfile.TemporaryDirectory() as tmp:
+                state = {"busy": True, "owner": owner, "busy_pid": 123, "busy_pgid": 234}
+                fake_os = argparse.Namespace(getpgid=lambda p: 77 if p == 0 else actual_pgid,
+                                             kill=mock.Mock(), killpg=mock.Mock())
+                with (
+                    mock.patch.object(loop, "load_state", return_value=state),
+                    mock.patch.object(loop, "run", return_value=argparse.Namespace(stdout=command)),
+                    mock.patch.object(loop, "descendants", return_value=[345, 123]),
+                    mock.patch.object(loop, "os", fake_os),
+                ):
+                    result = loop.preempt_keep_warm({"lock": Path(tmp) / "slot.lock"}, wait_s=1)
+                if should_stop:
+                    self.assertEqual(result, "stopped keep-warm build 123")
+                    self.assertEqual(fake_os.kill.call_args_list,
+                                     [mock.call(345, signal.SIGTERM), mock.call(123, signal.SIGTERM)])
+                    fake_os.killpg.assert_called_once_with(234, signal.SIGTERM)
+                else:
+                    self.assertIsNone(result)
+                    fake_os.kill.assert_not_called()
+                    fake_os.killpg.assert_not_called()
 
 
 if __name__ == "__main__":

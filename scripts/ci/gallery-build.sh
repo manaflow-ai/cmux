@@ -3,7 +3,7 @@
 #
 #   cmux-ci run --script scripts/ci/gallery-build.sh --class light --ref SHA --artifact .gallery-out
 #
-# The gallery host (manaflow-ai/cmux-gallery on cmux-lawrence) built every pushed branch's gallery itself, about
+# The gallery host (manaflow-ai/cmux-gallery on a fleet Mac) built every pushed branch's gallery itself, about
 # 130 % CPU for 2-3 minutes a build, 400 builds taking 69,491 s, on the host that also runs the build controller.
 # That host kernel-panicked 13 times from 2026-11-24 to 12-01 under its load. Now the host asks a fleet Mac for the
 # build and only serves the result. Writes CMUX_GALLERY_OUT_DIR (default .gallery-out at the checkout root): the

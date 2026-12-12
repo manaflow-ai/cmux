@@ -180,11 +180,12 @@ class BaseComparisonNarrowingTests(unittest.TestCase):
         self.assertIn("tests/test_red_a.py", called_cmd)
         self.assertNotIn("tests/test_ok.py", called_cmd)
 
-    def test_worker_jobs_scales_up_to_sixteen_without_exceeding_cpus(self) -> None:
-        self.assertEqual(step.worker_jobs(None), 1)
-        self.assertEqual(step.worker_jobs(4), 4)
-        self.assertEqual(step.worker_jobs(16), 16)
-        self.assertEqual(step.worker_jobs(64), 16)
+    def test_worker_jobs_respects_shard_cap_without_exceeding_cpus(self) -> None:
+        # Each shard shares its runner with three others; the copied runner caps each at eight.
+        for cpus, expected in ((None, 1), (-1, 1), (0, 1), (1, 1), (4, 4),
+                               (7, 7), (8, 8), (9, 8), (16, 8), (64, 8)):
+            with self.subTest(cpus=cpus):
+                self.assertEqual(step.worker_jobs(cpus), expected)
 
 
 class LongestFirstSubmitOrderTests(unittest.TestCase):

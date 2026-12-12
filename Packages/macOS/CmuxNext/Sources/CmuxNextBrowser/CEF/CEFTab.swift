@@ -271,6 +271,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// entry). Renderer debug URLs (chrome://crash) never commit.
     @ObservationIgnored var committedURL: URL?
     @ObservationIgnored var firstCommittedURL: URL?
+    /// When Chromium hears this tab's zoom (``CEFZoomSync``): only for the document the level is for.
+    @ObservationIgnored var zoomSync = CEFZoomSync()
     /// An adopted page's commit check and deferred post-thaw URL (`CEFPaneHost.adoptPlaceholder`).
     @ObservationIgnored var adoptedCommitCheck: DemandTimer?; @ObservationIgnored var placeholderThaw: (waiting: Bool, url: String?) = (false, nil)
     /// The address this tab showed from its adoption (``startsAdoptedLoad(to:)``) until a document commits.
@@ -344,9 +346,9 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         return view
     }()
 
-    /// The remote-localhost derived store, nil for the profile's own store.
     @ObservationIgnored public internal(set) var machineStore: BrowserMachineStore?
     @ObservationIgnored var navigationGuard: BrowserNavigationGuard = .none
+    @ObservationIgnored var pendingRerouteURL: URL?
 
     init(id: BrowserTabID, profile: BrowserProfileID, host: CEFPaneHost, runtime: CEFRuntime) {
         self.id = id
@@ -457,6 +459,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
 
     func attach(browser: Int32) {
         browserID = browser
+        zoomSync.browserCreated() // its blank first document never hears a zoom: the first commit does
         runtime.ownChatRenderer.attached(ObjectIdentifier(self), browser: browser)
         // A page asked to show something (an address, a saved navigation, an agent's load) waits for that document; a
         // page with nothing to load takes keys now (lead on STATUS 7916: a reopen by address is no saved navigation).
@@ -497,8 +500,6 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         applyDeviceEmulation()
         agentRelay.browserAttached()
         if host.freezesPlaceholder, host.placeholder === self { freezeNeverShownPage(browser) }
-        let zoom = machine.state.zoom
-        if zoom != 1 { runtime.shim?.setZoomLevel(browser, CEFZoom.level(forFactor: zoom)) }
         if machine.state.isAudioMuted { applyAudioMute() }
         // Focus asked for while the page was being created applies only if
         // the page is still shown: CEF's SetFocus activates (orders front)
@@ -924,7 +925,23 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
 
     public func setZoom(_ zoom: Double) {
         machine.apply(.zoomChanged(zoom))
-        browserID.map { runtime.shim?.setZoomLevel($0, CEFZoom.level(forFactor: zoom)) }
+        guard let browserID, let level = zoomSync.zoomChanged(state.zoom, navigating: state.phase == .provisional) else { return }
+        runtime.shim?.setZoomLevel(browserID, level)
+    }
+
+    /// A main-frame document committed at `url`: Chromium applied the level it stores for the host by
+    /// itself, and hears the tab's own now (``CEFZoomSync``).
+    func zoomDocumentCommitted(_ url: URL?) {
+        guard let browserID, let level = zoomSync.documentCommitted(url, zoom: state.zoom) else { return }
+        runtime.shim?.setZoomLevel(browserID, level)
+    }
+
+    /// Chromium's load ended: a zoom that waited for a commit that never came applies if the tab is back on the
+    /// committed document's site.
+    func zoomLoadEnded() {
+        let back = CEFZoomSync.siteKey(state.url) == CEFZoomSync.siteKey(committedURL)
+        guard let browserID, let level = zoomSync.loadEnded(zoom: state.zoom, onCommittedSite: back) else { return }
+        runtime.shim?.setZoomLevel(browserID, level)
     }
 
     public func exitContentFullscreen() {

@@ -24,7 +24,7 @@ const WAIT: Duration = Duration::from_secs(30);
 /// exists (`FAKE_START_GATE`, removed), under a start budget of `budget_ms`.
 async fn gated(budget_ms: u64) -> (Arc<Hub>, Arc<Session>, std::path::PathBuf) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let gate = std::env::temp_dir().join(format!("acpmux-retry-{}", uuid::Uuid::now_v7()));
     std::fs::write(&gate, b"").unwrap();
     let env = format!("FAKE_START_GATE={}", gate.display());
@@ -261,7 +261,7 @@ async fn a_restart_while_the_agent_starts_answers_that_the_daemon_restarts() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_turn_the_store_refused_on_a_full_disk_goes_on_once_it_has_room() {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;
@@ -280,6 +280,7 @@ async fn a_turn_the_store_refused_on_a_full_disk_goes_on_once_it_has_room() {
         control: Control::default(),
         trust_gate: false,
         from: None,
+        device: None,
         slash: Some("/compact --all"),
         goes_on: true,
     };
