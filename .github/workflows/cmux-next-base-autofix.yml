@@ -207,7 +207,7 @@ jobs:
     name: batch window
     if: >-
       ${{ github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 3
     permissions:
       actions: write # list this workflow's runs; cancel this run when it is held
@@ -429,7 +429,7 @@ jobs:
     needs: [ci-infra-overlay, action-areas]
     if: >-
       ${{ !cancelled() && !failure() && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) && needs.action-areas.result == 'success' && ((needs.action-areas.outputs.actions == 'true' || needs.action-areas.outputs.settings == 'true') && needs.action-areas.outputs.mac_busy != 'true') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # The steps' limits add up to 65 since the pool token step and its join (cmux#69728): 67 keeps two minutes over them.
     timeout-minutes: 67
     permissions:
@@ -1361,6 +1361,38 @@ jobs:
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
 
+  # The package manifest dumped in the pinned Swift 6.2 container, for the CI target graph. The jobs that hold the
+  # push token (target-graph, autofix) run on cmux-need-secret runners, which have no Docker since the 2026-12-07
+  # runner change: their dumps failed "permission denied while trying to connect to the docker API" and the
+  # CI target graph stayed red (run 48203340246). A Docker runner never holds a secret, so this job holds none: a
+  # read-only token on a one-job cmux-has-docker VM. They use its dump while their manifests match
+  # (base-autofix-repair.sh, PACKAGE_DUMP_DIR).
+  package-dump:
+    name: Swift package dump (Docker, no secrets)
+    needs: [window]
+    if: >-
+      ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
+    # Why: needs Docker (the Swift 6.2 container); overflow VMs have Docker, and cmux-has-docker keeps the owned
+    # fallback in a one-job VM.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-has-docker' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Dump the package
+        run: scripts/cmux-next/base-autofix-repair.sh --dump "$GITHUB_WORKSPACE" "$RUNNER_TEMP/package-dump"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: package-dump
+          path: ${{ runner.temp }}/package-dump
+          if-no-files-found: error
+          retention-days: 1  # retention-class: handoff
+
   # The CI target graph on its own Linux job, so it never waits for the Mac exports job: the
   # graph is made from the package manifest alone (base-autofix-repair.sh dumps it in the Swift 6.2
   # container). 2026-10-21: a push added a test target without the graph and every PR's Tier
@@ -1368,7 +1400,7 @@ jobs:
   # still makes the graph too; whichever lands second finds it current.
   target-graph:
     name: CI target graph
-    needs: [window, push-preflight]
+    needs: [window, push-preflight, package-dump]
     if: >-
       ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && needs.push-preflight.outputs.push != 'refused' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
     # A running one finishes and lands on the newest tip; a newer push replaces only a pending one,
@@ -1390,12 +1422,21 @@ jobs:
       - name: Set up pinned cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
+      - name: Download the package dump
+        if: needs.package-dump.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: package-dump
+          path: ${{ runner.temp }}/package-dump
+
       # The graph only, as base-autofix-land.sh makes a repair again on a moved tip: nothing from
       # or built from the Mac exports, no formatting.
       - name: Make the graph
         env:
           GRAPH: "true"
           CMUX_BASE_AUTOFIX_AGAIN: "1"
+          PACKAGE_DUMP_DIR: ${{ runner.temp }}/package-dump
         run: |
           set -euo pipefail
           scripts/cmux-next/base-autofix-repair.sh "$GITHUB_WORKSPACE" | tee "$RUNNER_TEMP/graph.txt"
@@ -1440,6 +1481,7 @@ jobs:
         env:
           GRAPH: "true"
           CMUX_BASE_AUTOFIX_AGAIN: "1"
+          PACKAGE_DUMP_DIR: ${{ runner.temp }}/package-dump
           TOKEN: ${{ steps.push-token.outputs.token || github.token }}
           ENABLED: ${{ vars.CMUX_NEXT_BASE_AUTOFIX == '1' }}
           HEAD_SHA: ${{ github.sha }}
@@ -1504,13 +1546,13 @@ jobs:
         with:
           name: objc-probe
           path: ${{ runner.temp }}/objc-probe/answers.json
-          retention-days: 3  # retention-class: report
+          retention-days: 1  # retention-class: handoff
 
   autofix:
     name: autofix feat-cmux-next
     # The other repairs still run when the webviews formatting or the Mac
     # action exports job fails or is skipped.
-    needs: [window, push-preflight, action-areas, webviews-fmt, clippy-fix, cargo-repairs, action-exports-linux, settings-exports-linux, action-exports, pushed-exports, objc-probe]
+    needs: [window, push-preflight, action-areas, webviews-fmt, clippy-fix, cargo-repairs, action-exports-linux, settings-exports-linux, action-exports, pushed-exports, objc-probe, package-dump]
     if: >-
       ${{ !cancelled() && needs.window.outputs.run == 'true' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
     # A running repair finishes and lands on whatever feat-cmux-next is by then
@@ -1749,6 +1791,14 @@ jobs:
           name: settings-exports-linux
           path: ${{ runner.temp }}/action-exports
 
+      - name: Download the package dump
+        if: needs.package-dump.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: package-dump
+          path: ${{ runner.temp }}/package-dump
+
       # scripts/cmux-next/base-autofix-repair.sh turns the areas into base-autofix.sh's repairs (including
       # the source-derived daemon capability export; it dumps
       # the package manifest for the CI target graph in the Swift 6.2 container); the push step runs
@@ -1756,6 +1806,7 @@ jobs:
       - name: Repair
         env:
           GRAPH: ${{ steps.areas.outputs.graph }}
+          PACKAGE_DUMP_DIR: ${{ runner.temp }}/package-dump
           STRINGS: ${{ steps.areas.outputs.strings }}
           SDK: ${{ steps.areas.outputs.sdk }}
           CAPABILITIES: ${{ steps.areas.outputs.capabilities }}
@@ -1911,6 +1962,7 @@ jobs:
         env:
           # The areas again, for the repair on a moved tip (base-autofix-repair.sh).
           GRAPH: ${{ steps.areas.outputs.graph }}
+          PACKAGE_DUMP_DIR: ${{ runner.temp }}/package-dump
           STRINGS: ${{ steps.areas.outputs.strings }}
           SDK: ${{ steps.areas.outputs.sdk }}
           CAPABILITIES: ${{ steps.areas.outputs.capabilities }}
