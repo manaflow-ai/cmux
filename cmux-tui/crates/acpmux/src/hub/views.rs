@@ -1338,10 +1338,7 @@ impl Hub {
                 if loading {
                     return Value::Null;
                 }
-                // Reused for a second (`qos::Recent`): no blocking hop on most calls.
-                static DISK: crate::qos::Recent<u64, Value> =
-                    crate::qos::Recent::new(crate::qos::STATUS_READ_KEEP);
-                DISK.get(low, move || crate::recovery::disk_status(low))
+                tokio::task::spawn_blocking(move || crate::recovery::disk_status(low))
                     .await
                     .unwrap_or(Value::Null)
             }),
