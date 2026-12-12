@@ -48,8 +48,8 @@ export function AccentRowEditor({ row, value, disabled, labelId }: EditorProps) 
     return (name ? colors?.get(name) : undefined) ?? config ?? undefined;
   }, [name, themeColors, edits, config]);
   const current = typeof value === "string" ? value : String(row.default ?? "");
-  // Each color once: Theme is the palette's magenta, blue or cyan, so it repeats one named hue. A
-  // theme with its own accent gives every choice that one color: then all choices stay, so the
+  // Theme is the palette's magenta, blue or cyan, so it is left out when it repeats a named hue;
+  // named accents always stay, even when they render alike. A theme with its own accent gives every choice that one color: then all choices stay, so the
   // value that applies after a theme change can still be set.
   const choices = useMemo(() => {
     const all = accentChoices(row, source).filter((choice) => !choice.art);

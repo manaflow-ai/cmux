@@ -32,20 +32,20 @@ function oklab(hex: string): [number, number, number] | null {
   return [l, c * Math.cos(rad), c * Math.sin(rad)];
 }
 
-/** `choices` with each color once: a swatch that reads as an earlier one is left out, but the
- * chosen value (`current`) always shows, in place of the copy it matches. Choices with no swatch
- * yet (theme colors still loading) all stay. */
+/** `choices` with the theme alias removed when it repeats a named accent. Named accents remain
+ * independently selectable even when contrast fitting makes their rendered colors close: the
+ * setting value is the choice, not the final swatch color. The chosen theme value always shows.
+ * Choices with no swatch yet (theme colors still loading) all stay. */
 export function distinctSwatches(choices: readonly AccentChoice[], current: string): AccentChoice[] {
-  const kept: { choice: AccentChoice; lab: [number, number, number] | null }[] = [];
-  for (const choice of choices) {
-    const lab = choice.swatch ? oklab(choice.swatch) : null;
-    const copy = lab
-      ? kept.findIndex(
-          (other) => other.lab !== null && Math.hypot(...other.lab.map((v, i) => v - lab[i]!)) < SAME_SWATCH_DISTANCE,
-        )
-      : -1;
-    if (copy === -1) kept.push({ choice, lab });
-    else if (choice.value === current) kept.splice(copy, 1, { choice, lab });
-  }
-  return kept.map((entry) => entry.choice);
+  const theme = choices.find((choice) => choice.value === "theme");
+  if (!theme || theme.value === current || !theme.swatch) return [...choices];
+  const themeLab = oklab(theme.swatch);
+  const repeatsNamedAccent =
+    themeLab !== null &&
+    choices.some((choice) => {
+      if (choice.value === "theme" || !choice.swatch) return false;
+      const lab = oklab(choice.swatch);
+      return lab !== null && Math.hypot(...lab.map((v, i) => v - themeLab[i]!)) < SAME_SWATCH_DISTANCE;
+    });
+  return repeatsNamedAccent ? choices.filter((choice) => choice.value !== "theme") : [...choices];
 }
