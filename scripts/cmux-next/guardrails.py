@@ -255,15 +255,19 @@ def escape_neighbours(lines: list[str], touched: set[int]) -> set[int]:
     """0-based lines whose escape_window() can hold a TOUCHED (1-based) line: the line itself, the line below
     it, and further down while every line from the touched one on is a comment or attribute line (the block
     above the code line it escapes). crash_ratchet.allow_lines() (the line and the one above) is inside."""
-    out = set()
+    out, walked, n = set(), set(), len(lines)
     for number in touched:
         i = number - 1
-        out.update((i, i + 1))
+        out.add(i)
+        out.add(i + 1)
         k = i
-        while 0 <= k < len(lines) and swift_scope.comment_or_attribute(lines[k]):
+        # A block another touched line already walked from k down is in OUT: stop there, so a push that touches
+        # every line of a long comment block walks it once, not once per line.
+        while 0 <= k < n and k not in walked and swift_scope.comment_or_attribute(lines[k]):
+            walked.add(k)
             out.add(k + 1)
             k += 1
-    return {i for i in out if 0 <= i < len(lines)}
+    return {i for i in out if 0 <= i < n}
 
 
 def is_debt(version: Version, index: int, matcher: Matcher) -> tuple[bool, list[int]]:
@@ -281,6 +285,10 @@ def rejudged(version: Version, matcher: Matcher) -> set[int]:
     `final class` around an old static, a view renamed to `...Row` around an old store reference, an edit or a
     deletion inside a generic class's body."""
     lines = version.lines
+    # Only an unchanged line is rejudged, so a version whose every line the push changed (a new file) has none: skip
+    # the walk over its escape windows (an 8,600-line new file walked every line once per rule and side).
+    if all(i + 1 in version.changed for i in range(len(lines) - (1 if lines and lines[-1] == "" else 0))):
+        return set()
 
     def matches(index: int) -> bool:
         return (index + 1 not in version.changed and matcher.pattern.search(lines[index]) is not None
@@ -326,10 +334,10 @@ def file_debt(change: FileChange, matcher: Matcher) -> tuple[list[Added], list[A
     each side's candidates on that side alone counted old debt as new when only the head reached the edit.
     """
     head, base = change.head, change.base
-    head_debt = [a for a in change.added if matcher.pattern.search(matcher.code(a.text))
-                 and is_debt(head, a.number - 1, matcher)[0]]
-    base_debt = [r for r in change.removed if matcher.pattern.search(matcher.code(r.text))
-                 and is_debt(base, r.number - 1, matcher)[0]]
+    # A push repeats lines (`}`, blank lines, a pasted block): search each distinct text once per rule.
+    hit = {t for t in {line.text for line in change.added + change.removed} if matcher.pattern.search(matcher.code(t))}
+    head_debt = [a for a in change.added if a.text in hit and is_debt(head, a.number - 1, matcher)[0]]
+    base_debt = [r for r in change.removed if r.text in hit and is_debt(base, r.number - 1, matcher)[0]]
     head_lines, base_lines = rejudged(head, matcher), rejudged(base, matcher)
     if not head_lines and not base_lines:
         return head_debt, base_debt
