@@ -108,14 +108,17 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      # Both tries tolerate a failure, as the first always did; the Lay runs only into a directory one of them cleaned.
       - name: Retry the checkout, so the Lay below never writes into a stale directory
+        id: checkout-retry
         if: steps.checkout-first.outcome == 'failure'
+        continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           fetch-depth: 2
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.event_name == 'pull_request'"
+        if: "(github.event_name == 'pull_request') && (steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -245,7 +248,9 @@ jobs:
           persist-credentials: false
           fetch-depth: ${{ matrix.group == 'listed' && 2 || 1 }}
 
+      # A group the change cannot fail skips every step: it checks nothing out, so it lays nothing either.
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: env.REACHED == '1'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -257,6 +262,7 @@ jobs:
       # Linux shape links CCmuxAppFFI as libcmux_app_ffi.a, which the lane builds with scripts/ci/app_ffi_linux.py
       # (rustup under the package's .build, so the cache below keeps it; clang compiles the crates' C).
       - name: Swift 6.2 toolchain
+        if: env.REACHED == '1'
         run: bash scripts/ci/ensure-swift.sh
       - name: Install python3, SQLite and zlib headers, xz
         if: env.REACHED == '1'

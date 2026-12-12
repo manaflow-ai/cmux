@@ -539,8 +539,11 @@ jobs:
             scripts/cmux-next
           persist-credentials: false
 
+      # Both tries tolerate a failure, as the first always did; the Lay runs only into a directory one of them cleaned.
       - name: Retry the checkout, so the Lay below never writes into a stale directory
+        id: checkout-retry
         if: steps.base.outcome == 'failure'
+        continue-on-error: true
         timeout-minutes: 5
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -604,7 +607,7 @@ jobs:
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "(steps.checkout.outcome == 'success' && vars.GLAEDA_ROUTE_APP_ID != '') && steps.read-token-bot.outputs.token == ''"
+        if: "((steps.checkout.outcome == 'success' && vars.GLAEDA_ROUTE_APP_ID != '') && steps.read-token-bot.outputs.token == '') && (steps.base.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
