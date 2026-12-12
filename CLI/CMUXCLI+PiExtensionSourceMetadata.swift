@@ -54,7 +54,7 @@ async function publishPiWorkspaceMetadata(
   if (!target) return;
 
   await dispatcher.run(
-    ["report_pwd", context.cwd, `--path=${context.cwd}`, ...target],
+    ["report_pwd", context.cwd, ...target],
     context.cwd,
     undefined,
     context,
