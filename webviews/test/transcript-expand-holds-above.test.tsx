@@ -147,7 +147,7 @@ function notifyResizes(target?: Element) {
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+const { turnView, WORKED } = await import("../src/agent-session/acpmux/conversation/turns");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 
 afterEach(() => {
@@ -172,7 +172,14 @@ const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRo
 // live turn that has room under it (the turn's viewport floor), and the screen top of every row
 // above it is sampled on each scroll write and each frame; a single sample off by more than half a
 // pixel fails. The idle variant runs the same expands with the turn ended.
-type Opener = { name: string; rows: (live: boolean) => AcpmuxRow[]; toggle: (el: HTMLElement) => HTMLElement | null };
+type Opener = {
+  name: string;
+  rows: (live: boolean) => AcpmuxRow[];
+  toggle: (el: HTMLElement) => HTMLElement | null;
+  /** Idle only: the ended turn stays folded under "Worked for" (the opener is that line). */
+  keepsFold?: boolean;
+  idleOnly?: boolean;
+};
 
 const history = (): AcpmuxRow[] =>
   Array.from({ length: 6 }, (_, i) => [
@@ -216,6 +223,13 @@ const openers: Opener[] = [
     toggle: (el) =>
       el.querySelector<HTMLElement>('[data-row-id="x-think"] [aria-expanded="false"]:not([aria-haspopup])'),
   },
+  {
+    name: "Worked for line",
+    rows: () => [toolRow("x-worked")],
+    toggle: (el) => el.querySelector<HTMLElement>(`[data-row-id="${WORKED}-u-live"] button.cv-worked`),
+    keepsFold: true,
+    idleOnly: true,
+  },
 ];
 
 async function expandHoldsAbove(opener: Opener, live: boolean) {
@@ -224,6 +238,9 @@ async function expandHoldsAbove(opener: Opener, live: boolean) {
   let rows: AcpmuxRow[] = turnView(base, new Set());
   let sends = 0;
   let working = false;
+  // After the turn ends its steps fold under "Worked for"; the idle variant opens that first,
+  // as a reader does, so the row is there to expand.
+  let expanded = new Set<string>();
   const root = createRoot(dom.window.document.getElementById("root")!);
   const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
   const render = () =>
@@ -235,7 +252,7 @@ async function expandHoldsAbove(opener: Opener, live: boolean) {
           sends={sends}
           sessionId={`expand-holds-${opener.name}-${live}`}
           rows={rows}
-          expanded={new Set()}
+          expanded={expanded}
           onToggleActivity={() => {}}
         />,
       );
@@ -305,7 +322,7 @@ async function expandHoldsAbove(opener: Opener, live: boolean) {
     } finally {
       delete (el as unknown as { scrollTop?: number }).scrollTop;
     }
-    expect(heightOfRow(target)).toBeGreaterThan(COLLAPSED_ROW_HEIGHT);
+    if (!opener.keepsFold) expect(heightOfRow(target)).toBeGreaterThan(COLLAPSED_ROW_HEIGHT);
     expect(moves).toEqual([]);
   } finally {
     await act(async () => root.unmount());
@@ -313,8 +330,9 @@ async function expandHoldsAbove(opener: Opener, live: boolean) {
 }
 
 for (const opener of openers) {
-  test(`expand holds above: opening a ${opener.name} in a live turn with room below moves nothing above it`, () =>
-    expandHoldsAbove(opener, true));
+  if (!opener.idleOnly)
+    test(`expand holds above: opening a ${opener.name} in a live turn with room below moves nothing above it`, () =>
+      expandHoldsAbove(opener, true));
   test(`expand holds above: opening a ${opener.name} after the turn ends moves nothing above it`, () =>
     expandHoldsAbove(opener, false));
 }
