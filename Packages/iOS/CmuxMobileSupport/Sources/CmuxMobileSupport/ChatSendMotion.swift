@@ -32,7 +32,8 @@ import Foundation
 /// Reduce Motion: no flight and no scroll spring; the message is drawn where it rests and fades in
 /// (`reducedFade`), as HIG Accessibility asks ("Replacing transitions in x-, y-, and z-axes with
 /// fades").
-public enum ChatSendMotion {
+public struct ChatSendMotion {
+    public init() {}
     /// A cubic Bezier easing from (0, 0) to (1, 1) over `duration`, starting `delay` after the tap.
     public struct Easing: Sendable, Equatable {
         public var x1: Double, y1: Double, x2: Double, y2: Double

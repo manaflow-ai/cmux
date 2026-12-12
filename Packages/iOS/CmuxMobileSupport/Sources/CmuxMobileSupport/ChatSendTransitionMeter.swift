@@ -221,7 +221,8 @@ public protocol ChatSendTransitionSource: AnyObject {
 
 /// Marks a view of the composer for the trace (the send button, the card): a clear view that takes
 /// no touches, found by its identifier and read as drawn.
-public enum ChatSendTransitionMark {
+public struct ChatSendTransitionMark {
+    public init() {}
     public static let sendButton = "chat.composer.mark.send"
     public static let card = "chat.composer.mark.card"
     /// The launch argument of the DEBUG keyboard pin trace: marks are made only under it.
