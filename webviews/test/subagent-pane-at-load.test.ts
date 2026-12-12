@@ -176,6 +176,10 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
       server: { port: 0, host: "127.0.0.1", strictPort: false },
       logLevel: "error",
     });
+    vite.middlewares.use("/__test/state", (_request, response) => {
+      response.setHeader("Content-Type", "application/json");
+      response.end(JSON.stringify({ attaches: knobs.attaches, chatMissing: knobs.chatMissing }));
+    });
     await vite.listen();
     await warmViteServer(vite, "/");
     browser = await chromium.launch({ headless: true });
