@@ -101,7 +101,8 @@ public struct RightColumnPlacement {
             pane != source && rect.minX >= origin.maxX - 1 && rect.minY < origin.maxY && rect.maxY > origin.minY
         }
         guard let nearest = beside.values.map(\.minX).min(), nearest - origin.maxX <= gap else { return [] }
-        return beside.filter { abs($0.value.minX - nearest) <= 1 }.sorted { $0.value.minY < $1.value.minY }.map(\.key)
+        let aligned: [Pane: CGRect] = beside.filter { abs($0.value.minX - nearest) <= 1 }
+        return aligned.sorted { $0.value.minY < $1.value.minY }.map(\.key)
     }
 
     /// ``decide(sourceWidth:column:width:opening:holds:)`` for a column the app measured.
