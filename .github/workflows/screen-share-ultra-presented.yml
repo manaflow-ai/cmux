@@ -165,8 +165,9 @@ jobs:
           }
           # The viewer serves peer-serve with its NIGHTLY copy up; the host drives it. Rate legs: the synthetic churn
           # picture from the commit's cmux-rd (the NIGHTLY's helper has no synthetic source); the presented leg: the
-          # host's NIGHTLY sharing its display to the viewer's NIGHTLY pane.
-          half viewer "$VIEWER_WORKER" --arg=role=viewer &
+          # host's NIGHTLY sharing its display to the viewer's NIGHTLY pane. The viewer's copy asks for ultra
+          # too: remote.screenSharingProfile is what the viewing Mac asks for, so the presented pane is ultra.
+          half viewer "$VIEWER_WORKER" --arg=role=viewer --arg=profile=ultra &
           vpid=$!
           half host "$HOST_WORKER" --arg=mode=run "--arg=partner=$VIEWER_WORKER" "--arg=partner-ip=$VIEWER_IP" \
             --arg=profile=ultra --arg=host=commit --arg=source=synthetic --arg=scene=churn --arg=stats-ms=100 \

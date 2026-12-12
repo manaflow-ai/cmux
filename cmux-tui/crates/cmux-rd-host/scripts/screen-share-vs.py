@@ -621,6 +621,46 @@ APP_TIMING_WINDOW = 120
 # The pane-timings read every build registers (Release too: `cmux app mac-screens`,
 # MacScreenStateControl.releaseMethods); debug.mac_screen is DEV only.
 APP_STATE_METHOD = "mac_screen.state"
+# The typed readiness fields of a device hub row (mac_screen.state `hub`, debug.device_hub state)
+# a failure keeps: no device list, no account, no RPC error body beyond a bounded string.
+HUB_BRIEF_FIELDS = ("signed_in", "configured", "running", "startup_error", "restoring", "connecting",
+                    "status", "connection", "connection_detail", "registered", "last_error")
+
+
+def hub_brief(st):
+    """The readiness fields of hub row ST, strings cut to 200 chars (a failure's evidence)."""
+    st = st if isinstance(st, dict) else {}
+    out = {k: (v[:200] if isinstance(v, str) else v) for k, v in st.items() if k in HUB_BRIEF_FIELDS}
+    err = st.get("error")
+    if err:
+        out["rpc_error"] = (err.get("code") if isinstance(err, dict) else None) or str(err)[:200]
+    return out
+
+
+def hub_not_ready(st, release):
+    """Why the app viewer's hub row ST never ran with this device registered, naming the step
+    that stopped. A Release viewer (NIGHTLY, a side copy) is signed in through its own token
+    store: its hub row says whether the account, the hub's start (device identity) or the
+    registration is missing. Only a DEV viewer takes --app-viewer-env CMUX_AUTH_CREDENTIALS_FILE."""
+    b = hub_brief(st)
+    fields = " ".join(f"{k}={json.dumps(v)}" for k, v in b.items())
+    if b.get("rpc_error"):
+        why = "its hub state call failed"
+    elif not release:
+        why = ("it is not signed in to the hub "
+               "(pass --app-viewer-env CMUX_AUTH_CREDENTIALS_FILE=...)")
+    elif b.get("startup_error"):
+        why = "its device hub did not start (device identity or hub startup failed)"
+    elif not b.get("running") and b.get("configured") is False:
+        why = "it has no hub address (deviceHub.url, or the cloud backend's)"
+    elif not b.get("running") and b.get("restoring"):
+        why = "its account sign-in is still restoring"
+    elif not b.get("running"):
+        why = ("its device hub never started (the hub starts once a signed-in account reaches it "
+               "and the device identity loads)")
+    else:
+        why = "its device hub runs but this device never registered"
+    return f"the app viewer is not ready on the hub: {why} [{fields}]"
 
 
 def presented_source(kind, **fields):
@@ -2820,6 +2860,8 @@ def readline(proc, deadline):
 
 
 class Orchestrator:
+    HUB_WAIT = 120  # s for the app viewer's device hub to run with this device registered
+
     def __init__(self, args):
         self.a = args
         self.ff_rows = []
@@ -3614,10 +3656,16 @@ class Orchestrator:
             raise RuntimeError(launch["error"])
         self.app_launched = not launch.get("reused")
         self.app_release = rec["release"] = bool(launch.get("release"))
-        hub = self.until(120, lambda: (lambda st: st if st.get("signed_in") else None)(self.viewer_hub()), 2)
+        seen = [{}]
+
+        def signed_in():
+            st = seen[0] = self.viewer_hub()
+            return st if st.get("signed_in") else None
+
+        hub = self.until(self.HUB_WAIT, signed_in, 2)
         if not hub:
-            raise RuntimeError("the app viewer is not signed in to the hub "
-                               "(pass --app-viewer-env CMUX_AUTH_CREDENTIALS_FILE=...)")
+            rec["viewer_hub"] = hub_brief(seen[0])
+            raise RuntimeError(hub_not_ready(seen[0], self.app_release))
         device, rec["host_device_via"] = self.host_device()
         rec["host_device"] = device
 
@@ -3679,7 +3727,10 @@ class Orchestrator:
         a = self.a
         if not getattr(self, "app_release", False):
             return self.app_rpc(self.viewer, a.app_viewer, "debug.device_hub", {"action": "state"})
-        hub = self.app_rpc(self.viewer, a.app_viewer, APP_STATE_METHOD, {}).get("hub") or {}
+        reply = self.app_rpc(self.viewer, a.app_viewer, APP_STATE_METHOD, {})
+        if reply.get("error"):  # kept for the failure's reason (hub_not_ready)
+            return {"error": reply["error"], "signed_in": False}
+        hub = reply.get("hub") or {}
         return dict(hub, signed_in=bool(hub.get("running") and hub.get("registered")))
 
     def pane_rows(self, tab=None):
