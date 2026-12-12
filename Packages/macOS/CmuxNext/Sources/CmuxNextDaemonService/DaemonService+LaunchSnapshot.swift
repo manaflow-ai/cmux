@@ -1,3 +1,4 @@
+import CmuxNextAgentPane
 import CmuxNextApps
 import CmuxNextCompat
 public import CmuxNextControl
@@ -92,13 +93,17 @@ extension DaemonService {
             let health = DaemonHealthSink()
             guard let launcher = try? DaemonLauncher.forApp(build: launch.build,
                                                     terminalEnvironment: terminalEnvironment,
-                                                    daemonEnvironment: firstPartyAppsEnvironment,
+                                                    daemonEnvironment: daemonEnvironment(build: launch.build),
                                                     webSocketPageOrigins: pageOrigins, health: health), !Task.isCancelled else { return nil }
             return DaemonPrestart(launcher: launcher, configuration: launcher.handingOffIncompatibleOwners(localConfiguration(
                 terminalEnvironment: terminalEnvironmentProvider, resolvesShellIntegration: resolvesShellIntegration,
                 installKey: launcher.configuration.installKey, echoesPlacementShift: echoesPlacementShift,
                 requestLatency: newRequestLatency(), slowRequestLog: SlowRequestLog(), health: health)))
         }
+    }
+
+    nonisolated static func daemonEnvironment(build: BuildIdentity) -> [String: String] {
+        firstPartyAppsEnvironment.merging(AcpmuxEnvironment.daemonRouteEnvironment(build: build)) { _, route in route }
     }
 
     /// What the local daemon's supervisor needs from this app at launch: the

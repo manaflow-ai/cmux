@@ -2909,7 +2909,8 @@ def test_every_github_file_is_placed_by_the_helper_walk() -> None:
     assert module.referrer_role(".github/some-new-sweep/nested/request") is None
     # A table directly under .github/ is data by its suffix: six landed unlisted (ci-infra.manifest, ci-infra.pin,
     # job-size-classes.json, ...), went unplaced, and the manifest made every scripts/ci copy it lists every area.
-    for table in (".github/some-new-table.json", ".github/ci-infra.manifest", ".github/ci-infra.pin",
+    # (The pin itself is gone, RFD 0284; tests/test_no_pin_file_under_github.py refuses a path that names one.)
+    for table in (".github/some-new-table.json", ".github/ci-infra.manifest",
                   ".github/x.toml", ".github/x.yml", ".github/x.tsv", ".github/gallery/shot.png"):
         assert module.referrer_role(table) == "data", table
     # Only directly under .github/: a nested table, or one in workflows/ or actions/, is not one by suffix.
