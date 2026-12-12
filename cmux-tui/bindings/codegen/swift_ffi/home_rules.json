@@ -158,6 +158,126 @@
       "swift": "HomeRules.WatchdogReply",
       "access": "internal"
     },
+    "dock::HomeReq": {
+      "swift": "HomeRules.DockRequest",
+      "access": "internal",
+      "fields": {
+        "capabilities": {
+          "type": "HomeRules.DockCapabilities",
+          "default": "HomeRules.DockCapabilities()"
+        }
+      }
+    },
+    "dock::home_dock::Capabilities": {
+      "swift": "HomeRules.DockCapabilities",
+      "access": "internal"
+    },
+    "dock::home_dock::EnsurePlan": {
+      "swift": "HomeRules.EnsurePlan",
+      "access": "internal"
+    },
+    "dock::home_dock::PinPlan": {
+      "swift": "HomeRules.PinPlan",
+      "access": "internal"
+    },
+    "dock::home_dock::AllowTabsPlan": {
+      "swift": "HomeRules.AllowTabsPlan",
+      "access": "internal"
+    },
+    "dock::home_dock::PlaceholderPlan": {
+      "swift": "HomeRules.PlaceholderPlan",
+      "access": "internal"
+    },
+    "dock::PlaceReq": {
+      "swift": "HomeRules.SidebarPlaceRequest",
+      "access": "internal",
+      "fields": {
+        "index": {
+          "type": "Int"
+        }
+      }
+    },
+    "dock::pins::Placed": {
+      "swift": "HomeRules.SidebarPlaced",
+      "access": "internal"
+    },
+    "dock::pins::PlacePlan": {
+      "swift": "HomeRules.SidebarPlacePlan",
+      "access": "internal"
+    },
+    "dock::MarkReq": {
+      "swift": "HomeRules.SidebarMarkRequest",
+      "access": "internal",
+      "fields": {
+        "marks": {
+          "type": "[String]"
+        }
+      }
+    },
+    "dock::pins::SeqRow": {
+      "swift": "HomeRules.SidebarSeqRow",
+      "access": "internal"
+    },
+    "dock::HideReq": {
+      "swift": "HomeRules.SidebarHideRequest",
+      "access": "internal",
+      "fields": {
+        "rows": {
+          "type": "[HomeRules.SidebarSeqRow]"
+        }
+      }
+    },
+    "dock::chief_tab_key::KeyState": {
+      "swift": "HomeRules.ChiefTabKeyState",
+      "access": "internal"
+    },
+    "dock::chief_tab_key::KeyEvent": {
+      "swift": "HomeRules.ChiefTabKeyEvent",
+      "access": "internal"
+    },
+    "dock::chief_tab_key::KeyStep": {
+      "swift": "HomeRules.ChiefTabKeyStep",
+      "access": "internal"
+    },
+    "dock::tree::Workspace": {
+      "swift": "DockWorkspace",
+      "access": "internal"
+    },
+    "dock::tree::Screen": {
+      "swift": "DockWorkspace.DockScreen",
+      "access": "internal",
+      "fields": {
+        "resource_id": {
+          "swift": "resourceID"
+        }
+      }
+    },
+    "dock::tree::Column": {
+      "swift": "DockWorkspace.DockColumn",
+      "access": "internal",
+      "fields": {
+        "pane_ids": {
+          "swift": "paneIDs"
+        }
+      }
+    },
+    "dock::tree::Dock": {
+      "swift": "DockWorkspace.DockEnd",
+      "access": "internal"
+    },
+    "dock::tree::Pane": {
+      "swift": "DockWorkspace.DockPane",
+      "access": "internal",
+      "fields": {
+        "resource_id": {
+          "swift": "resourceID"
+        }
+      }
+    },
+    "dock::tree::Tab": {
+      "swift": "DockWorkspace.DockTab",
+      "access": "internal"
+    },
     "cloud::edit_echo::Hold": {
       "swift": "HomeRules.EchoHold",
       "access": "internal"
@@ -246,20 +366,8 @@
         }
       }
     },
-    "dock::chief_tab_key::KeyState": {
-      "swift": "HomeRules.ChiefTabKeyState",
-      "access": "internal"
-    },
-    "dock::chief_tab_key::KeyEvent": {
-      "swift": "HomeRules.ChiefTabKeyEvent",
-      "access": "internal"
-    },
     "dock::chief_tab_key::StepRequest": {
       "swift": "HomeRules.ChiefTabKeyStepRequest",
-      "access": "internal"
-    },
-    "dock::chief_tab_key::KeyStep": {
-      "swift": "HomeRules.ChiefTabKeyStep",
       "access": "internal"
     },
     "dock::chief_tab_key::OpenRequest": {
