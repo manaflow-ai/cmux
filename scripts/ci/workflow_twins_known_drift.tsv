@@ -14,6 +14,7 @@
 .github/workflows/cmux-tui-release-delivery.yml	delivery
 .github/workflows/feature-flag-review-drift.yml	report
 .github/workflows/fleet-artifact-cdn.yml	deploy
+.github/workflows/fleet-compile-check.yml	compile-check
 .github/workflows/relay-tls.yml	diagnostic-presentation
 .github/workflows/relay-tls.yml	system-keychain
 .github/workflows/remote-daemon.yml	remote-daemon-macos-tests

@@ -166,6 +166,7 @@ class Take(unittest.TestCase):
                 patch.object(pb, "take_wait", return_value=("ready", "")),
                 patch.object(pb, "sign_only", return_value=True),
                 patch.object(pb, "archive_size", return_value=None),
+                patch.object(pb.time, "monotonic", return_value=100.0),
                 patch.object(pb.subprocess, "run", side_effect=stall),
                 contextlib.redirect_stdout(io.StringIO()) as log,
             ):
@@ -755,6 +756,39 @@ class HandoffContract(unittest.TestCase):
                 # copy must remain readable for the canonical unpacker.
                 cache.reclaim(store, 0)
                 self.assertEqual((copy / pb.ARCHIVE_NAME).read_bytes(), (out / pb.ARCHIVE_NAME).read_bytes())
+
+    def test_same_node_uses_seed_written_before_github_assigns_transport_id(self):
+        import node_product_cache as cache
+        from dataclasses import replace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out, manifest = self.packed(root)
+            env = {
+                "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "PREBUILT_APP_SHA256": manifest["sha256"],
+                "PREBUILT_APP_MANIFEST": base64.urlsafe_b64encode(json.dumps(manifest).encode()).decode(),
+                "PREBUILT_APP_ARTIFACT_ID": "12345",
+                "PREBUILT_APP_PROVIDER_DIGEST": "b" * 64,
+                "CMUX_NODE_PRODUCT_CACHE_ROOT": str(root / "cache"),
+                "NIGHTLY_PREBUILD_RELAY": "on",
+            }
+            fake_peer = types.SimpleNamespace(lan_helper=lambda: self.fail("same-node hit contacted LAN"))
+            with patch.dict(os.environ, env), patch.dict(sys.modules, {"peer_product_source": fake_peer}):
+                identity = pb._peer_identity(manifest["sha256"], self.SOURCE, RUN, "1")
+                seed = replace(identity, artifact_id=1, provider_digest=manifest["sha256"])
+                store = cache.configured_store()
+                for wrong_seed in (replace(seed, producer_run_attempt=2), replace(seed, source_revision="f" * 40)):
+                    self.assertEqual(cache.seed_nightly(store, wrong_seed, out / pb.ARCHIVE_NAME)["status"],
+                                     "seeded")
+                with patch.object(fake_peer, "lan_helper", return_value=None):
+                    self.assertIsNone(pb.stage_direct_archive(root / "downloads", RUN))
+                self.assertEqual(cache.seed_nightly(store, seed, out / pb.ARCHIVE_NAME)["status"], "seeded")
+                copy = pb.stage_direct_archive(root / "downloads", RUN)
+                self.assertIsNotNone(copy)
+                self.assertEqual(pb.check_handoff(copy, RUN, self.SOURCE, manifest["sha256"])["sha256"],
+                                 manifest["sha256"])
 
     def test_receiver_does_not_seed_without_exact_producer_digest(self):
         with tempfile.TemporaryDirectory() as tmp:

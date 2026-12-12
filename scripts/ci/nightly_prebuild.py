@@ -69,6 +69,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
@@ -889,7 +890,16 @@ def stage_direct_archive(workdir: Path, run_id: str) -> Path | None:
             destination = Path(raw) / "peer-product"
             local = False
             if os.environ.get("NIGHTLY_PREBUILD_RELAY", "on") != "off":
-                local = cache.materialize_nightly(cache.configured_existing_store(), identity, destination)
+                store = cache.configured_existing_store()
+                local = cache.materialize_nightly(store, identity, destination)
+                if store is not None and not local:
+                    # The producer seeds before GitHub assigns a transport ID and ZIP digest.
+                    seeded = replace(identity, artifact_id=1, provider_digest=identity.archive_digest)
+                    if seeded != identity:
+                        seed_destination = Path(raw) / "producer-seed"
+                        local = cache.materialize_nightly(store, seeded, seed_destination)
+                        if local:
+                            destination = seed_destination
             result = {}
             if not local:
                 helper = peer.lan_helper()
