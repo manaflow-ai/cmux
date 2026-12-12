@@ -642,7 +642,7 @@ def origin_has(repo: Path, branch: str | None, sha: str, env: dict) -> bool:
 
 # The new commits travel to the slot inside the apply call itself, as a bundle against the heads the slot already has:
 # no GitHub round trip and no git push negotiation. Leo: "stop uploading/downloading from github all the time". The
-# slot fetching a pushed commit from origin took 0.7 to 16 s (cmux-austin-mini-1, 2026-12-12: a cold push 9.7 s, 8.8 s
+# slot fetching a pushed commit from origin took 0.7 to 16 s (a slot Mac, 2026-12-12: a cold push 9.7 s, 8.8 s
 # of it that fetch), a warm whole push 2.96 s. The pack is not thin: a thin one takes older versions of the changed
 # files as delta bases, which a blob:none clone lacks (wt_push.py push_command; cmux#81726: pack-objects sat 17 min in
 # is_promisor_object). It holds only the objects the slot lacks, so a UI edit's bundle is a few KB.
