@@ -1338,8 +1338,25 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// content height, so the content is placed against the stack again in the same pass
     /// (a following reader stays on the newest row while it streams).
     private func transcriptLaidOut() {
+        guard takeContentHeight() else { return }
+        // While a disclosure is held, the offset may glide into range on the disclosure's
+        // spring (`holdFoldLine`), so that pass is not inside performWithoutAnimation.
+        if foldHolding { updateInsets() } else { UIView.performWithoutAnimation { updateInsets() } }
+        // Rows that drew shorter leave their room until the content is still (each change waits again).
+        if holdsRoom { holdRoomUntilStill() }
+    }
+
+    /// The list's content height becomes this controller's. False: it is the same.
+    ///
+    /// Before each placement that is not the list's own layout pass too (`stackHeightFrame`, with
+    /// `ChatStackStill`): the list's reload changes its content and moves the offset at once, and
+    /// this controller hears of the height in the layout pass after. A frame of the composer's
+    /// spring in between placed a following chat against the height before the reload (a slot,
+    /// 2026-12-12: 4,064 for 6,511 pt, so the offset went from 5,735.7 to 3,286.3 in one frame and
+    /// the follow then rose 2,449 pt back over 12 frames).
+    private func takeContentHeight() -> Bool {
         let height = list.layout.contentHeight
-        guard abs(height - contentHeight) > 0.25 else { return }
+        guard abs(height - contentHeight) > 0.25 else { return false }
         #if DEBUG
         noteMotion("content", detail: String(format: "%.1f->%.1f", contentHeight, height))
         #endif
@@ -1350,11 +1367,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if contentHeight < 1, height >= 1 { landAtOnceForAWhile() }
         contentHeight = height
         followTopIntent()
-        // While a disclosure is held, the offset may glide into range on the disclosure's
-        // spring (`holdFoldLine`), so that pass is not inside performWithoutAnimation.
-        if foldHolding { updateInsets() } else { UIView.performWithoutAnimation { updateInsets() } }
-        // Rows that drew shorter leave their room until the content is still (each change waits again).
-        if holdsRoom { holdRoomUntilStill() }
+        return true
     }
 
     // MARK: Disclosures
@@ -1465,6 +1478,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         dockHeightConstraint?.constant = height
         view.setNeedsLayout()
         UIView.performWithoutAnimation {
+            if ChatStackStill.isOn, !foldHolding { _ = takeContentHeight() }
             updateInsets()
             // The jump button sits on the stack's top edge. Its constraint moves it in the next
             // layout pass, a frame or more after the stack drew at this height (it trailed the

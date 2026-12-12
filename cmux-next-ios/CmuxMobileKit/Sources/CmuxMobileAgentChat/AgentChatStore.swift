@@ -398,6 +398,19 @@ public final class AgentChatStore {
     /// Set by the composer when it took its place without motion (the chat opened on its
     /// history): the bottom stack's next height lands at once too (then cleared).
     @ObservationIgnored var placeBottomStackInstantly = false
+    /// The chat's first turns came in a replayed batch (its history, as it opened), noted when they
+    /// came. `lastChangeWasReplay` says the same only until the next event, and the composer reads
+    /// it a view update later: an event in between made the composer of a chat that had just opened
+    /// collapse on its spring, and the rows rode the stack down with it (`ChatStackStill`).
+    @ObservationIgnored private(set) var openedOnHistory = false
+    #if DEBUG
+    /// The event that ended `lastChangeWasReplay` (the motion log's line for the composer's collapse).
+    @ObservationIgnored private(set) var replayEndedBy = ""
+    /// `CMUX_MOBILE_CHAT_BENCH_OPEN_EVENT=1`: the history that brings a chat's first turns stops being the
+    /// newest change at once, as when an event lands right behind it (a slot's launches: `historyLoading`,
+    /// 3 of 16), so every launch opens the way those did (`ChatJumpTopLandsUITests`' hold case).
+    private static let benchOpenEvent = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_OPEN_EVENT"] == "1"
+    #endif
     private var currentMessageID: String?
     /// Retained output belongs to the failed attempt, even when chunks carry no message ID.
     private var startsNewAttempt = false
@@ -554,6 +567,17 @@ public final class AgentChatStore {
     /// `lastTurnOnly`: only the newest turn changed (streamed text).
     private func refreshDerived(lastTurnOnly: Bool = false) {
         let last = turns.last
+        if turns.isEmpty {
+            openedOnHistory = false
+        } else if !hasTurns {
+            openedOnHistory = lastChangeWasReplay
+            #if DEBUG
+            if Self.benchOpenEvent, lastChangeWasReplay {
+                lastChangeWasReplay = false
+                replayEndedBy = "plant"
+            }
+            #endif
+        }
         assign(\.hasTurns, !turns.isEmpty)
         assign(\.isRunning, last?.status == .running)
         steadyRunning(isRunning)
@@ -1110,6 +1134,9 @@ public final class AgentChatStore {
     private func applyEvent(_ event: AgentSessionEvent) {
         if !spilledTurnIDs.isEmpty || !newerSpilledIDs.isEmpty, replaysSpilledTurn(event) { return }
         revision &+= 1
+        #if DEBUG
+        if lastChangeWasReplay { replayEndedBy = Mirror(reflecting: event).children.first?.label ?? "\(event)" }
+        #endif
         lastChangeWasReplay = false
         placeBottomStackInstantly = false
         if gapFiller != nil { noteNewer(event) }
