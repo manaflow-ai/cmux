@@ -170,6 +170,32 @@ impl SocketSessionConnector {
     }
 }
 
+/// The oldest cmux session protocol a machine agent still drives. Raising it is its own PR.
+pub(crate) const OLDEST_SESSION_PROTOCOL: u64 = 12;
+
+/// The protocol window, as the app's handshake (`cmux-daemon-conn-core` `protocol_verdict`) and
+/// hq `docs/rfd/drafts/compat-rules-capabilities.md` set it: a session from
+/// [`OLDEST_SESSION_PROTOCOL`] up connects, and so does a newer one whose `min_protocol` still
+/// serves this agent. Equality refused a session one protocol ahead or behind, so a guest image
+/// and a daemon at different versions could not pair (Leo, 2026-11-29: "ok well we need to add
+/// better gracefulness for all our various version changes").
+pub(crate) fn session_protocol_verdict(
+    protocol: u64,
+    min_protocol: Option<u64>,
+) -> anyhow::Result<()> {
+    if protocol < OLDEST_SESSION_PROTOCOL {
+        anyhow::bail!(
+            "selected cmux session speaks protocol {protocol}, older than the oldest this machine agent drives ({OLDEST_SESSION_PROTOCOL}): update the session"
+        );
+    }
+    if let Some(min) = min_protocol.filter(|&min| min > u64::from(PROTOCOL_VERSION)) {
+        anyhow::bail!(
+            "selected cmux session needs protocol {min} or newer, this machine agent speaks {PROTOCOL_VERSION}: update the machine agent"
+        );
+    }
+    Ok(())
+}
+
 impl LocalSessionConnector for SocketSessionConnector {
     fn verify_protocol(&self) -> anyhow::Result<()> {
         let mut stream = self.connect().map_err(|error| {
@@ -192,12 +218,10 @@ impl LocalSessionConnector for SocketSessionConnector {
             .pointer("/data/protocol")
             .and_then(Value::as_u64)
             .ok_or_else(|| anyhow::anyhow!("selected cmux session omitted its protocol version"))?;
-        if protocol != u64::from(PROTOCOL_VERSION) {
-            anyhow::bail!(
-                "selected cmux session speaks protocol {protocol}, expected {PROTOCOL_VERSION}"
-            );
-        }
-        Ok(())
+        session_protocol_verdict(
+            protocol,
+            value.pointer("/data/min_protocol").and_then(Value::as_u64),
+        )
     }
 
     fn open(&self) -> io::Result<DuplexConnection> {
