@@ -544,9 +544,8 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(mint["with"]["permission-administration"], "read")
         # The minis are org runners (glaeda-minis), listed with the org permission.
         self.assertEqual(mint["with"]["permission-organization-self-hosted-runners"], "read")
-        # e4491c9598b2: cmux-bot mints it when its App is set, the controller's App only otherwise.
-        self.assertEqual(mint["with"]["private-key"],
-                         "${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}")
+        # cmux-bot's installation lacks administration, so the routing App mints it (test_app_token_admin_mints).
+        self.assertEqual(mint["with"]["private-key"], "${{ secrets.GLAEDA_ROUTE_APP_KEY }}")
         self.assertEqual(steps[ids.index("macos-pool")]["env"]["ROUTE_TOKEN"], BOTH_TOKENS)
         self.assert_repo_fallback_mint(steps, "read")
         late = yaml.safe_load((WORKFLOWS / "ci-macos.yml").read_text())

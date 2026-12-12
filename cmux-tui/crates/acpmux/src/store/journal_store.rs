@@ -950,6 +950,16 @@ impl Store for JournalStore {
         self.inner
             .fenced(id, || Store::turn_offsets_before(&self.inner.local, id, before, max_turns))
     }
+    fn warm_turn_offsets_before(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Option<Vec<TurnOffset>>> {
+        self.inner.fenced(id, || {
+            Store::warm_turn_offsets_before(&self.inner.local, id, before, max_turns)
+        })
+    }
     fn turn_offset_at_or_before(&self, id: &str, seq: u64) -> Result<Option<TurnOffset>> {
         self.inner.fenced(id, || Store::turn_offset_at_or_before(&self.inner.local, id, seq))
     }

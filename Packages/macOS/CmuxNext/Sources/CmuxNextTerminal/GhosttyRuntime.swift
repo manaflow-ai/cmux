@@ -4,7 +4,7 @@ public import CmuxNextDesign
 import CmuxNextWakeups
 import GhosttyNextKit
 import os
-import CmuxNextCompat
+public import CmuxNextCompat
 
 /// Process-wide libghostty app (`ghostty_app_t`) plus the user's Ghostty
 /// configuration.
@@ -18,6 +18,9 @@ import CmuxNextCompat
 /// Created lazily; the first access to ``shared`` runs `ghostty_init`.
 public final class GhosttyRuntime {
     public static let shared = GhosttyRuntime()
+
+    /// Where a BEL's audio file loads and plays, off the main thread (``GhosttyBellSettings/ring(on:)``, #79960).
+    public let bellSounds = SoundLane()
 
     /// Nil when libghostty failed to initialize; surfaces then stay blank.
     private(set) var app: ghostty_app_t?

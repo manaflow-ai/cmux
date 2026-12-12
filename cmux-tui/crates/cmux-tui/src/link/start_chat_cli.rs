@@ -698,7 +698,9 @@ fn plan_with_calls(
                 // a second chat would get the first's machine. Retries reuse the key and machine.
                 workspace: keys.create.clone(),
                 create_key: keys.create,
-                repo: repo.clone(),
+                // Admit the machine first. The local folder is hydrated after admission by projection,
+                // git carry, or the existing held-copy fallback, so the platform does not clone it here.
+                repo: None,
                 // No project key: one workspace per machine.
                 project_key: None,
                 git_ref: None,

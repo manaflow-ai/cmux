@@ -46,7 +46,7 @@ impl Store for FaultStore {
 }
 
 fn hub() -> (Arc<Hub>, Arc<Faults>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake",
         "meshRelay": {"url": "https://hub.invalid", "tokenCommand": ["false"], "teamMessaging": true},

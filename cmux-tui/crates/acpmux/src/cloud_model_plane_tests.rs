@@ -241,12 +241,14 @@ fn the_route_wait_runs_once_per_machine_not_per_turn() {
     );
     assert_eq!(wait_left(Some(first), first, Duration::ZERO), Duration::ZERO);
 
-    // The earliest "no" is kept; a "yes" clears it, so a later outage gets a whole wait again.
-    let later = first + Duration::from_secs(30);
-    assert_eq!(missing_from(None, false, first), Some(first));
-    assert_eq!(missing_from(Some(first), false, later), Some(first));
-    assert_eq!(missing_from(Some(first), true, later), None);
-    assert_eq!(missing_from(None, false, later), Some(later));
+    // A wait's start is kept through later "no"s; a "yes" clears it, so a later outage gets a
+    // whole wait again. A "no" with no wait running (a spare's boot-time probe) starts nothing, so
+    // the first start after the claim still gets the whole wait.
+    assert_eq!(missing_after(Some(first), false), Some(first));
+    assert_eq!(missing_after(Some(first), true), None);
+    assert_eq!(missing_after(None, false), None);
+    let claimed = first + Duration::from_secs(3 * 3600);
+    assert_eq!(wait_left(missing_after(None, false), claimed, ROUTE_WAIT), ROUTE_WAIT);
 }
 
 #[test]

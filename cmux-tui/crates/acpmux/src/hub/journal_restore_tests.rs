@@ -11,7 +11,7 @@ use std::time::Duration;
 /// so no record of the restore goes back into the purged chat.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_restore_during_a_purge_writes_nothing_back() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -59,7 +59,7 @@ async fn hub_with_chat(at_91b: bool) -> (Arc<Hub>, Arc<Session>) {
 
 /// A hub on a memory store, with one chat, replaying the rules `rules` (0: now).
 async fn hub_at(rules: u8) -> (Arc<Hub>, Arc<Session>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -420,7 +420,7 @@ impl crate::store::Store for RefusingStore {
 /// the chat's next record: whether its caller heard the kept one stored, and the `detail` of
 /// each `status` past where it began, in order.
 async fn a_kept_record_the_disk_refuses(rules: u8) -> (bool, Vec<String>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -648,7 +648,7 @@ async fn a_queue_change_between_the_drain_and_the_rebuild_stands() {
 /// records; then the owner's next tries: whether the first of them succeeded, and each waiting
 /// prompt's id and preview once one did.
 async fn edits_the_disk_refuses(rules: u8) -> (bool, Vec<(String, String)>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -810,7 +810,7 @@ fn crashing_hub(
     inner: &Arc<dyn crate::store::Store>,
     rules: u8,
 ) -> (Arc<Hub>, Arc<std::sync::atomic::AtomicBool>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -913,7 +913,7 @@ async fn a_crash_between_restored_records_skips_no_record_after_a_restart() {
 /// and at the end whether the journal holds every seq of the copy, and the copy's queued prompt.
 async fn cut_then_failed(rules: u8) -> (u64, u64, bool, bool) {
     let dir = std::env::temp_dir().join(format!("acpmux-cut-failed-{}", uuid::Uuid::now_v7()));
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -1121,7 +1121,7 @@ fn copy_tree(from: &Path, to: &Path) {
 /// A hub on a store on disk in `dir` (`segment_bytes`: its logs' segment size, None: the
 /// default), replaying the rules `rules` (0: now).
 fn hub_on_disk(dir: &Path, rules: u8, segment_bytes: Option<u64>) -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",

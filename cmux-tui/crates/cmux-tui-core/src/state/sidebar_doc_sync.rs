@@ -371,22 +371,39 @@ fn placed_loose_before(
 }
 
 /// The item of the nearest earlier member of `group` (before `position`)
-/// that is in the group's item `parent`, passing over closed members.
+/// that is in the group's item `parent` on the same side as the placed
+/// workspace (`pinned`: pinned inside the group or not), passing over closed
+/// members. The reducer lists a group's pinned members first, so an anchor on
+/// the other side would put an unpinned member at the top of the unpinned
+/// ones (classic import's grouped pins, cmux#79361). An unpinned workspace
+/// with no earlier unpinned member goes right after the group's last pinned
+/// member, which is first among the unpinned ones.
 fn placed_member_before(
     connection: &Connection,
     doc: &Doc,
     local: &str,
     (section, parent): (&str, &str),
     group: &str,
-    mut position: i64,
+    (mut position, pinned): (i64, bool),
 ) -> anyhow::Result<Option<ItemId>> {
     while let Some(row) = member_before(connection, group, position)? {
-        if let Some(id) = row_sibling(connection, doc, local, &row, section, Some(parent))? {
+        if let Some(id) = row_sibling(connection, doc, local, &row, section, Some(parent))?
+            && doc.item(&id).is_some_and(|item| item.pinned_in_group() == pinned)
+        {
             return Ok(Some(id));
         }
         position = row.position;
     }
-    Ok(None)
+    if pinned {
+        return Ok(None);
+    }
+    Ok(doc.list_entries(section, Some(parent)).and_then(|list| {
+        list.iter()
+            .map(|(_, id)| id)
+            .filter(|id| doc.item(id).is_some_and(Item::pinned_in_group))
+            .next_back()
+            .cloned()
+    }))
 }
 
 /// Where an item lands among `(section, parent)`: right after `anchor`
@@ -453,7 +470,20 @@ fn sync_row(
     }
     let anchor = match (&row.group, parent.as_deref()) {
         (Some(group), Some(parent)) => {
-            placed_member_before(connection, doc, local, (&section, parent), group, row.position)?
+            // A pinned workspace keeps its pin in the group (a band row moved in,
+            // or a member pinned there): it lists among the pinned members.
+            let pinned = placed.as_ref().is_some_and(|item| {
+                item.pinned_in_group()
+                    || (item.section == PINNED_SECTION_ID && item.parent.is_none())
+            });
+            placed_member_before(
+                connection,
+                doc,
+                local,
+                (&section, parent),
+                group,
+                (row.position, pinned),
+            )?
         }
         _ => placed_loose_before(connection, doc, local, &section, row.position, true)?,
     };

@@ -255,16 +255,31 @@ jobs:
         id: commit
         env:
           BUILD: ${{ steps.pick.outputs.build }}
+          SOURCE_COMMIT: ${{ steps.pick.outputs.source_commit }}
         run: |
           set -euo pipefail
-          # nightly.yml publishes the notes a few minutes after the feed names the build (publish-release-notes
-          # follows publish-nightly), so a build picked right after it went live waits for them (run 41153970072).
-          curl -fsS --retry 20 --retry-delay 30 --retry-all-errors -A cmux-stable-next/1 \
-            -o "$RUNNER_TEMP/notes.json" "$NEXT_FEED_BASE/notes/$BUILD.json" \
-            || { echo "::error title=cmux NEXT Stable::notes/$BUILD.json is not published after 10 minutes"; exit 1; }
-          sha="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["build"] == sys.argv[2]; print(d["head"])' \
-            "$RUNNER_TEMP/notes.json" "$BUILD")"
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "notes/$BUILD.json names no commit" >&2; exit 1; }
+          sha=""
+          if [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            # One-Mac nightly builds stamp <cmux:sourceCommit> directly on the appcast item without a
+            # GitHub Actions sign-release-notes tail; prefer notes/$BUILD.json if present, else fall back
+            # to the appcast sourceCommit (still verified against the signed bundle's CMUXCommit).
+            if curl -fsS --max-time 15 -A cmux-stable-next/1 -o "$RUNNER_TEMP/notes.json" "$NEXT_FEED_BASE/notes/$BUILD.json"; then
+              sha="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["build"] == sys.argv[2]; print(d["head"])' \
+                "$RUNNER_TEMP/notes.json" "$BUILD")"
+            else
+              sha="$SOURCE_COMMIT"
+              echo "::notice title=cmux NEXT Stable::notes/$BUILD.json not published; using appcast cmux:sourceCommit $sha"
+            fi
+          else
+            # nightly.yml publishes the notes a few minutes after the feed names the build (publish-release-notes
+            # follows publish-nightly), so a build picked right after it went live waits for them (run 41153970072).
+            curl -fsS --retry 20 --retry-delay 30 --retry-all-errors -A cmux-stable-next/1 \
+              -o "$RUNNER_TEMP/notes.json" "$NEXT_FEED_BASE/notes/$BUILD.json" \
+              || { echo "::error title=cmux NEXT Stable::notes/$BUILD.json is not published after 10 minutes"; exit 1; }
+            sha="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["build"] == sys.argv[2]; print(d["head"])' \
+              "$RUNNER_TEMP/notes.json" "$BUILD")"
+          fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "build $BUILD resolved no commit" >&2; exit 1; }
           echo "commit=$sha" >> "$GITHUB_OUTPUT"
           echo "build $BUILD was compiled from $sha"
 
@@ -369,13 +384,17 @@ jobs:
             echo "::notice title=cmux NEXT Stable::no stable build yet; the crash-class delta has no base"
             exit 0
           fi
-          # Notes of builds from before the feed move (2026-11-05) may sit only in the retired folder.
+          # Notes of builds from before the feed move (2026-11-05) may sit only in the retired folder;
+          # one-Mac nightly builds promoted to stable carry <cmux:sourceCommit> on the stable appcast item.
           notes="$RUNNER_TEMP/served-notes.json"
-          curl -fsS --retry 3 -A cmux-stable-next/1 -o "$notes" "$NEXT_FEED_BASE/notes/$served.json" \
-            || curl -fsS --retry 3 -A cmux-stable-next/1 -o "$notes" "$NEXT_VERDICTS_BASE/notes/$served.json" \
-            || { echo "::error title=cmux NEXT Stable::no notes/$served.json in $NEXT_FEED_BASE or $NEXT_VERDICTS_BASE"; exit 1; }
-          base="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["head"])' "$notes")"
-          [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { echo "notes/$served.json names no commit" >&2; exit 1; }
+          base=""
+          if curl -fsS --retry 3 -A cmux-stable-next/1 -o "$notes" "$NEXT_FEED_BASE/notes/$served.json" \
+             || curl -fsS --retry 3 -A cmux-stable-next/1 -o "$notes" "$NEXT_VERDICTS_BASE/notes/$served.json"; then
+            base="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["head"])' "$notes")"
+          else
+            base="$(python3 -c 'import re,sys; xml=open(sys.argv[1]).read(); ver=sys.argv[2]; items=re.findall(r"<item\b[^>]*>.*?</item>", xml, re.S); m=[re.search(r"<cmux:sourceCommit\b[^>]*>\s*([0-9a-f]{40})\s*</cmux:sourceCommit>", it) for it in items if f"<sparkle:version>{ver}</sparkle:version>" in it]; print(m[0].group(1) if m and m[0] else "")' "$RUNNER_TEMP/stable.xml" "$served")"
+          fi
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=cmux NEXT Stable::no notes/$served.json or cmux:sourceCommit for $served"; exit 1; }
           git fetch --no-recurse-submodules --no-tags --depth=1 origin "$base" "$COMMIT"
           mkdir -p "$RUNNER_TEMP/base-tree" "$RUNNER_TEMP/head-tree"
           git archive "$base" | tar -x -C "$RUNNER_TEMP/base-tree"
@@ -404,9 +423,11 @@ jobs:
     # Only submits and waits: the measurement runs on the M4 Pro its cmux-ci labels pick (measure + macos-27
     # + ram48 + cmux), never here. mac-gui (#61222) also takes M6 minis, which the old M6 refusal then failed
     # (run 46870053777); a re-run's Blacksmith route had no cmux-ci and failed closed.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     timeout-minutes: 600
-    permissions: {}
+    permissions:
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     steps:
       - name: Name the submitting runner (the measuring host is the step's M4 Pro)
         run: |
@@ -454,6 +475,16 @@ jobs:
               ${build_first[@]+"${build_first[@]}"} ${priority[@]+"${priority[@]}"} --artifact artifacts/split-spring/report.json \
               --arg=--suite=budgets --arg=--gate --arg=--profile --arg=--vdisplay=120 \
               --timeout 7200 --queue-timeout "$queue" 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
+            if [ "$status" != 0 ] && [ "${#priority[@]}" -gt 0 ] && grep -q 'request_class base-verdict' "$log"; then
+              echo "::warning title=stable perf::controller refused --priority base-verdict; retrying at --priority pr"
+              priority=(--priority pr)
+              status=0
+              "$client" run --class exclusive --measurement --script scripts/measure/split-spring.sh --ref "$COMMIT" \
+                --label measure --label macos-27 --label ram48 --label cmux --key "$KEY-$n" \
+                ${build_first[@]+"${build_first[@]}"} ${priority[@]+"${priority[@]}"} --artifact artifacts/split-spring/report.json \
+                --arg=--suite=budgets --arg=--gate --arg=--profile --arg=--vdisplay=120 \
+                --timeout 7200 --queue-timeout "$queue" 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
+            fi
             case "$status" in
               0) exit 0 ;;
               # Still queued: no idle M4 Pro measured this build yet. Stable ships only measured builds
@@ -712,7 +743,9 @@ jobs:
           path: .stable-next-smoke
           sparse-checkout: |
             scripts/ci/fresh_home_launch_smoke.py
+            scripts/ci/apfs_clone.py
             scripts/ci/stable_next_ui_journey.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/nightly_next_launch_smoke.py
             scripts/ci/frame-pacing/console-session.sh
             scripts/ci/lib/signing-runtime-guard.sh
@@ -749,7 +782,9 @@ jobs:
   smoke-26:
     needs: [plan, sign]
     if: needs.plan.outputs.go == 'true' && needs.sign.result == 'success'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    # Never vars.CI_SIDE_LANE_RUNNER: the side lane is the glaeda Xcode 27.2 pool on macOS 27, and
+    # the first step below refuses anything but macOS 26 (run 48235870162 landed on 27.2.1).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -769,7 +804,9 @@ jobs:
           path: .stable-next-smoke
           sparse-checkout: |
             scripts/ci/fresh_home_launch_smoke.py
+            scripts/ci/apfs_clone.py
             scripts/ci/stable_next_ui_journey.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/nightly_next_launch_smoke.py
             scripts/ci/frame-pacing/console-session.sh
             scripts/ci/lib/signing-runtime-guard.sh

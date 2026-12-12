@@ -8,7 +8,7 @@ import Foundation
 /// connected.
 @MainActor
 public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, WorkspaceArrangementBackend, NotificationClearing, WorkspaceGroupBackend,
-    AgentChatsBackend, WorkspacePaneBackend, TerminalChatBackend {
+    AgentChatsBackend, WorkspacePaneBackend, TerminalChatBackend, FolderTrustRecording {
     /// Internal so this backend's other files (LiveMacFolders.swift) reach the Macs' links.
     weak var coordinator: LiveCoordinator?
 
@@ -32,6 +32,12 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
         // A change to a Mac whose link closed (idle) opens it again.
         if coordinator?.session(macID: macID)?.link.target == nil { coordinator?.touch(macID) }
         return backend
+    }
+
+    /// The person's Trust Folder for a start `macID` refused for its folder's trust (`homeConfirmed`:
+    /// they chose to start in the home folder itself first).
+    public func trustFolder(_ folder: String, on macID: String, homeConfirmed: Bool) async throws {
+        try await backend(macID).trustFolder(folder, on: macID, homeConfirmed: homeConfirmed)
     }
 
     // MARK: WorkspaceCreationBackend

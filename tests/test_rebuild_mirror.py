@@ -129,9 +129,16 @@ class CandidateInputs(unittest.TestCase):
                 self.assertNotEqual(before, self.key(**changes))
 
     def test_missing_or_malformed_graph_records_uncertainty_not_a_skip(self):
+        good = (self.root / mirror.inputs.GRAPH).read_text()
         for graph in (None, "{", '{"targets": {}}', "[]",
                       '{"targets": {"Test": {"reads": "docs"}}}'):
             with self.subTest(graph=graph):
+                # release-compile's product closure reads the graph too (#77360, RFD 0275), so its
+                # fingerprint fails closed on a bad graph; take the key first and break the graph after,
+                # as the planner sees it when the fingerprint was read from a different step.
+                self.write(mirror.inputs.GRAPH, good)
+                self.commit()
+                full = self.full()
                 path = self.root / mirror.inputs.GRAPH
                 if graph is None:
                     path.unlink(missing_ok=True)
@@ -140,7 +147,7 @@ class CandidateInputs(unittest.TestCase):
                 self.commit()
                 plan = self.root / "plan.json"
                 with mock.patch.object(mirror.job_reuse, "lookup") as lookup, contextlib.redirect_stdout(io.StringIO()):
-                    mirror.start(str(self.root), "HEAD", "release-compile", self.full(), plan)
+                    mirror.start(str(self.root), "HEAD", "release-compile", full, plan)
                 receipt = json.loads(plan.read_text())
                 self.assertFalse(receipt["candidate_skip"])
                 self.assertTrue(receipt["uncertain"])

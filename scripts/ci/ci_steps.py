@@ -1080,8 +1080,42 @@ def drain(proc: subprocess.Popen) -> str:
 
 def print_log(r: Result, out=sys.stdout) -> None:
     """One step's output as one log group, whole: steps end on several threads."""
+    lines = r.output.rstrip("\n").split("\n")
+    depth = 0
+    # Fail-fast can kill a child while its test group is open. Close those groups inside
+    # the step so later verdict annotations still belong to the runner's outer log.
+    for i, line in enumerate(lines):
+        if line.startswith(("::group::", "##[group]")):
+            depth += 1
+        elif line in ("::endgroup::", "##[endgroup]"):
+            if depth:
+                depth -= 1
+            else:
+                lines[i] = f"ci/run: unmatched group closer {line}"
+    lines.extend(["::endgroup::"] * depth)
+    output = "\n".join(lines)
     with LOG_LOCK:
-        print(f"::group::{r.step.name}\n{r.output.rstrip(chr(10))}\n::endgroup::", file=out, flush=True)
+        print(f"::group::{r.step.name}\n{output}\n::endgroup::", file=out, flush=True)
+
+
+# A red step whose output carries no annotation of its own reads as "step X exited 1" alone, and land-judge cannot
+# judge it: cmux#78989 (run 48636558643, 2026-12-10) failed workflow-twins on a plain-text twin mismatch, and its log
+# "names no failing test". red_cause names the first failing test (unittest FAIL:/ERROR:, pytest FAILED, a Rust
+# panic), else the last line the step printed. A step that annotated its own red (::error) names it already.
+RED_TEST = re.compile(r"^(?:(?:FAIL|ERROR): \S|FAILED \S|thread '.*' panicked at|test \S+ \.\.\. FAILED$|error(?:\[E\d+\])?: )")
+RED_NOISE = re.compile(r"^(?:-+|=+|OK|Ran \d+ tests? in .*|FAILED \(.*\)|::(?:end)?group::.*|\.+[sxEF.]*)$")
+
+
+def red_cause(output: str) -> str:
+    """The line that names why a red step failed, for its annotation; empty when the step annotated it itself."""
+    lines = [l.strip() for l in (output or "").splitlines() if l.strip()]
+    if any(l.startswith(("::error", "##[error]")) for l in lines):
+        return ""
+    hit = next((l for l in lines if RED_TEST.match(l)), None)
+    if hit is None:
+        hit = next((l for l in reversed(lines) if not RED_NOISE.match(l)), "")
+    hit = hit.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return hit if len(hit) <= 300 else hit[:297] + "..."
 
 
 def report(results: list[Result], job: str, out=sys.stdout, logs: bool = True) -> str:
@@ -1098,6 +1132,9 @@ def report(results: list[Result], job: str, out=sys.stdout, logs: bool = True) -
             what = f"ran past its {r.step.timeout} s" if r.code is None else f"exited {r.code}"
             note = "" if r.step.blocks else " (advisory: never blocks)"
             print(f"::{level} title={r.step.title or r.step.name}::step {r.step.name} {what}{note}; see its log group", file=out)
+            why = red_cause(r.output)
+            if why:
+                print(f"::{level} title={r.step.name} failed at::{why}", file=out)
         rows.append(f"| {r.step.name} | {'yes' if r.step.blocks else 'no'} | {r.step.klass} | {result} | {r.seconds:.1f} |")
     return "\n".join(rows) + "\n"
 

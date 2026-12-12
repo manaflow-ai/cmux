@@ -15,8 +15,8 @@ is staged (downloaded and verified, delta when the feed has one), then:
      relaunch, then streams "after-gate"; two prompts queued behind that turn
      run after it in order, each prompt reaches the agent exactly once, and
      the chat's unsent draft is kept;
-  2. (--click) a second older build, staged the same way, installs with the
-     one-click action and Sparkle relaunches it by itself.
+  2. (--click) an older build, preferably distinct from the first leg's source, installs
+     with the one-click action and Sparkle relaunches it by itself.
   3. (--idle) an older build with the nightly-next idle-install policy stages
      and replaces itself without a click, while its daemon terminal survives.
 
@@ -41,7 +41,7 @@ app's `updates.status` build, the feed's expected build) and fails unless all th
 
   scripts/cmux-next/update-e2e.py [--channel nightly|stable] [--feed URL] [--from BUILD] [--to BUILD] [--click] [--idle] [--keep]
 """
-import argparse, json, os, plistlib, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request
+import argparse, http.client, json, os, plistlib, re, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from collections import deque
 
 # nightly-next ships as cmux NIGHTLY (.github/workflows/nightly.yml, track nightly-next: bundleId
@@ -211,6 +211,46 @@ def fetch(url, timeout=600):
     return urllib.request.urlopen(urllib.request.Request(url, headers=USER_AGENT), timeout=timeout)
 
 
+# A feed or DMG GET that fails in transport (a connect or read timeout, a reset, a refused or dropped connection,
+# a failed name lookup) or with a 5xx is tried again: run 48686913014 lost a whole 40-minute stable e2e to one
+# 30 s connect timeout to the appcast. A 4xx, or any other error, is the answer and fails at once. FETCH_TRIES
+# tries with FETCH_BACKOFF s, then 2 x FETCH_BACKOFF s between them, so the feed read ends within 3 x 30 s + 15 s.
+# (scripts/ci/deadline_http.py bounds one call but does not retry, and this step checks out only this file.)
+FETCH_TRIES = 3
+FETCH_BACKOFF = 5
+_TRANSIENT = (TimeoutError, socket.timeout, ConnectionError, socket.gaierror, http.client.IncompleteRead,
+              http.client.RemoteDisconnected)
+
+
+def transient(error):
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code >= 500
+    if isinstance(error, urllib.error.URLError):
+        return isinstance(error.reason, _TRANSIENT)
+    return isinstance(error, _TRANSIENT)
+
+
+def with_retry(what, call):
+    """call(), tried again (printed) after a transient failure, at most FETCH_TRIES times in all."""
+    for attempt in range(1, FETCH_TRIES + 1):
+        try:
+            return call()
+        except Exception as error:
+            if attempt == FETCH_TRIES or not transient(error):
+                raise
+            pause = FETCH_BACKOFF * attempt
+            print(f"fetch retry: {what}: {error!r} (try {attempt} of {FETCH_TRIES}); trying again in {pause} s",
+                  flush=True)
+            time.sleep(pause)
+
+
+def fetch_bytes(url, timeout):
+    def get():
+        with fetch(url, timeout=timeout) as response:
+            return response.read()
+    return with_retry(url, get)
+
+
 # The channels a Nightly app accepts (scripts/ci/nightly_next_launch_smoke.py NIGHTLY_CHANNELS): no channel,
 # cmux-next-stable or cmux-next. A Dev-ring (cmux-next-dev) or Canary-only item is never offered to a Nightly app,
 # so it is never the build an update is expected to reach, nor the one installed before it.
@@ -218,7 +258,7 @@ NIGHTLY_CHANNELS = (None, "cmux-next-stable", "cmux-next")
 
 
 def feed_items():
-    xml = fetch(opts.feed, timeout=30).read().decode()
+    xml = fetch_bytes(opts.feed, timeout=30).decode()
     items = []
     for item in re.findall(r"<item>.*?</item>", xml, re.S):
         channel = re.search(r"<sparkle:channel>\s*([^<]*?)\s*</sparkle:channel>", item)
@@ -238,8 +278,12 @@ def feed_items():
 def install(item, folder):
     dmg = os.path.join(folder, "build.dmg")
     print(f"downloading {item['url']}")
-    with fetch(item["url"]) as response, open(dmg, "wb") as out:
-        shutil.copyfileobj(response, out, 1 << 20)
+
+    def download():
+        # "wb": a retry starts the file over.
+        with fetch(item["url"]) as response, open(dmg, "wb") as out:
+            shutil.copyfileobj(response, out, 1 << 20)
+    with_retry(item["url"], download)
     mount = os.path.join(folder, "mnt")
     os.makedirs(mount, exist_ok=True)
     attach = run("hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, dmg, timeout=300)
@@ -678,6 +722,19 @@ def stable_click_leg(app, path, to_item):
     raise StableDone()
 
 
+def click_start_item(items, from_item, to_item):
+    target = int(to_item["build"])
+    other = next(
+        (item for item in items if item["build"] != from_item["build"] and int(item["build"]) < target),
+        None,
+    )
+    if other is not None:
+        return other
+    if int(from_item["build"]) < target:
+        return from_item
+    raise ValueError(f"no older build available for the one-click update to {target}")
+
+
 def main():
     preflight()
     before = snapshot()
@@ -812,9 +869,9 @@ def main():
             record("each prompt reached the agent exactly once", expected <= set(sent) and all(sent[k] == 1 for k in expected), str(sent))
             record("draft kept across the update", draft(acp, agent_session) == DRAFT, repr(draft(acp, agent_session)))
 
-        if opts.click and len(items) > 2:
+        old = click_start_item(items, from_item, to_item) if opts.click else None
+        if old is not None:
             app.quit()
-            old = next(i for i in items if i["build"] not in (to_item["build"], from_item["build"]))
             shutil.rmtree(path)
             path = install(old, apps)
             app = App(path, config)

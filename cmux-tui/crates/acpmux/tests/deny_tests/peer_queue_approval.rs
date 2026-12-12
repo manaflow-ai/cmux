@@ -6,8 +6,6 @@
 //! a peer that lists `queueGet`.
 #![cfg(unix)]
 
-use crate::daemon_env;
-
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
 use acpmux::rpc::{Message, method};

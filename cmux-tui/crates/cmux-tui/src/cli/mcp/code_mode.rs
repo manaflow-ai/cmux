@@ -15,6 +15,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::mem::ManuallyDrop;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -277,21 +278,19 @@ pub(super) const WRAP_UP_STEER: &str = " When you end a turn that did work, end 
     with learned: at most three one-line facts about this project for its instructions file \
     (\"Use pnpm, not npm.\"). Then end the turn.";
 
-/// acpmux's `offer_session` behind this server (acpmux `offer_mcp.rs`, its upstream `cmux-sessions`
-/// folds as `sessions`): a new chat the agent suggests, which the agent pane draws as a card with
-/// Options, Do it here and Start (webviews `offer/SuggestedTasks.tsx`). Its server's instructions
-/// reach a code-mode chat only through `cmux.docs`, so a default chat never offered one; the steer
-/// goes in `cmux_exec`'s description, as the wrap-up's does. Leo,
-/// 2026-11-05, on Claude Desktop's suggested-session card: "I want to be able to, like, recommend
-/// Claude to be able to do that as well. in our cmux-next app. and have it be rendered."
+/// acpmux's `offer_session` (`offer_mcp.rs`, folded under `sessions`): a new chat the agent
+/// suggests, drawn with Options, Do it here and Start (`offer/SuggestedTasks.tsx`). Code mode only
+/// exposes server instructions via `cmux.docs`, so the steer lives in `cmux_exec`'s description.
+/// Leo, 2026-11-05, on Claude Desktop's suggested-session card: "I want to be able to, like,
+/// recommend Claude to be able to do that as well. in our cmux-next app. and have it be rendered."
 pub(super) const OFFER: &str = "sessions_offer_session";
 pub(super) const OFFER_STEER: &str = " When you notice work outside the task at hand that the \
     person would likely want (a bug, a follow-up, a cleanup), do not do it inline and do not only \
-    mention it: call `cmux.sessions_offer_session({title, prompt, worktree?})` from cmux_exec. It \
+    mention it: call `cmux.sessions_offer_session({title, prompt, cwd?, worktree?})` from cmux_exec. It \
     draws a card in this chat; the person starts it as a new chat (or has you do it here) with your \
     prompt, which must carry the whole task and its context, since the new chat has none of this \
     one's history. It returns at once: go on with your task. For a few follow-ups at the end of a \
-    turn, `cmux.sessions_suggest_tasks({tasks: [{title, prompt}]})`.";
+    turn, `cmux.sessions_suggest_tasks({tasks: [{title, prompt, cwd?}]})`.";
 
 /// acpmux's `send` behind this server (acpmux `acpmux_mcp_send.rs`). Its own description says to
 /// use it instead of `acpmux send` in a shell, but code mode shows that description only after a
@@ -650,7 +649,9 @@ fn exec_mode(
                     Request::Call { name, arguments } if name.as_str() == WRAP_UP => {
                         acpmux::acpmux_mcp::wrap_up_box(&Value::Object(arguments.clone()))
                     }
-                    Request::Call { name, arguments } if name.as_str() == super::render_tool::NAME => {
+                    Request::Call { name, arguments }
+                        if name.as_str() == super::render_tool::NAME =>
+                    {
                         super::render_tool::shown(arguments)
                     }
                     _ => None,
@@ -973,6 +974,31 @@ fn block_end(text: &str, open: usize) -> Option<usize> {
     None
 }
 
+/// One script's engine. It is freed on drop unless its interrupt fired: QuickJS's error paths
+/// are not all sound when an interrupt lands inside a builtin (an interrupted
+/// `Array.prototype.find` frees an element twice, fixed upstream after the release rquickjs
+/// ships), and freeing such a runtime aborts the whole process in `JS_RunGC`
+/// (cmuxterm-hq#15405). A leaked engine costs at most its memory limit.
+struct Engine {
+    context: ManuallyDrop<Context>,
+    runtime: ManuallyDrop<Runtime>,
+    stopped: Arc<Mutex<bool>>,
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        if self.stopped.lock().map(|stopped| *stopped).unwrap_or(true) {
+            return;
+        }
+        // SAFETY: each field is dropped once, here, the context before its runtime, and the
+        // engine is not used afterwards.
+        unsafe {
+            ManuallyDrop::drop(&mut self.context);
+            ManuallyDrop::drop(&mut self.runtime);
+        }
+    }
+}
+
 /// Runs one script on this (the engine) thread.
 fn run_script(
     script: &str,
@@ -1013,6 +1039,12 @@ fn run_script(
         Ok(context) => context,
         Err(error) => return failed(format!("engine: {error}")),
     };
+    let engine = Engine {
+        context: ManuallyDrop::new(context),
+        runtime: ManuallyDrop::new(runtime),
+        stopped: stopped.clone(),
+    };
+    let (runtime, context) = (&*engine.runtime, &*engine.context);
     let mut workflow_poll: Option<Persistent<Function<'static>>> = None;
     let evaluated = context.with(|ctx| -> Result<(), String> {
         let native = Object::new(ctx.clone()).map_err(|e| e.to_string())?;

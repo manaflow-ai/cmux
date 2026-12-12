@@ -32,7 +32,7 @@ fn stop_blips() {
 
 /// A hub on the stand-in agent, run with `env` and the extra arguments `args`.
 fn hub_on(env: &[&str], args: &[&str]) -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut argv = vec!["/usr/bin/env"];
     argv.extend(env);
     argv.extend(["python3", fake]);

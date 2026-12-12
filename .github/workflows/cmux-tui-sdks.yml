@@ -236,6 +236,7 @@ on:
       - "scripts/ci/toolchain-r2.sh"
       - "scripts/ci/warnings_policy.py"
       - "schemas/settings/source/agent-pane-display.json"
+      - "scripts/ci/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -457,6 +458,7 @@ on:
       - "scripts/ci/toolchain-r2.sh"
       - "scripts/ci/warnings_policy.py"
       - "schemas/settings/source/agent-pane-display.json"
+      - "scripts/ci/**"
   workflow_dispatch:
 
 concurrency:

@@ -54,6 +54,15 @@ env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
+# One push run at a time per branch; a newer push replaces the pending one, a started run always finishes
+# (cancel-in-progress false). Each run covers every commit since the last one it verified, and base-red-watch bisects
+# a red over the skipped range. A re-run (run_attempt > 1) and a dispatch get their own group, so they never replace
+# the newest pending push (note-367). Leo: "good recovery and bisecting either automatically".
+# tests/test_ci_push_runs_coalesce.py.
+concurrency:
+  group: ${{ github.event_name == 'push' && github.run_attempt == '1' && format('cmux-next-head-compile-run-push-{0}', github.ref) || format('cmux-next-head-compile-run-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 jobs:
   ci-infra-overlay:
     uses: ./.github/workflows/ci-infra-overlay.yml
@@ -65,7 +74,8 @@ jobs:
   compile-fleet:
     name: cmux-next head compile
     if: ${{ github.repository == 'manaflow-ai/cmux' && (github.ref == 'refs/heads/feat-cmux-next' || inputs.head != '') && vars.CI_COMPILE_CHECK_GATEWAY != '' && vars.CI_HEAD_COMPILE == 'on' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_COMPILE_CHECK_GATEWAY (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     permissions:
       contents: read
       actions: read
@@ -73,6 +83,7 @@ jobs:
     # One compile at a time; GitHub keeps one newer one pending and drops older pending ones, and the next covers
     # every push since the last verified commit. A replay is keyed by its head, so it never evicts the push's run.
     # Job-level, so each push's merged-unverified record still runs.
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     concurrency:
       group: cmux-next-head-compile${{ inputs.head && format('-replay-{0}', inputs.head) || '' }}
       cancel-in-progress: false
@@ -93,6 +104,12 @@ jobs:
           persist-credentials: false
           submodules: false
           fetch-depth: 1
+          # The coordinator only reads Git history and CI scripts. Source trees
+          # are checked out by the fleet workers at the requested commit.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci/
+            /.gitmodules
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 2
@@ -123,7 +140,7 @@ jobs:
           {
             echo "### cmux-next head compile plan"
             echo
-            echo "Since \`$base\`: $(git diff --name-only "$base" "$HEAD_SHA" | wc -l | tr -d ' ') files, plan \`$plan\`."
+            echo "Since \`$base\`: $(git diff --no-renames --name-only "$base" "$HEAD_SHA" | wc -l | tr -d ' ') files, plan \`$plan\`."
           } >> "$GITHUB_STEP_SUMMARY"
           { echo "base=$base"; echo "head=$HEAD_SHA"; echo "checks=$checks"; } >> "$GITHUB_OUTPUT"
 
@@ -168,7 +185,7 @@ jobs:
       deployment: false
     needs: compile-fleet
     if: ${{ !cancelled() && inputs.head == '' && needs.compile-fleet.outputs.verdict != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: holds a secret that must not reach a vendor runner (cmux#79871)
     permissions:
       issues: write
       pull-requests: write
@@ -192,9 +209,13 @@ jobs:
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
+            scripts/ci/ci_process_tree.py
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "needs.compile-fleet.outputs.verdict != 'pass' && needs.compile-fleet.outputs.verdict != 'fail'"
+        id: ci_scripts
+        if: ${{ needs.compile-fleet.outputs.verdict != 'pass' && needs.compile-fleet.outputs.verdict != 'fail' }}
+        continue-on-error: true
         timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -202,7 +223,7 @@ jobs:
           merge-multiple: true
           path: "scripts/ci"
       - name: Mint the CI pool's tokens for the no-verdict cancel
-        if: ${{ needs.compile-fleet.outputs.verdict != 'pass' && needs.compile-fleet.outputs.verdict != 'fail' }}
+        if: ${{ needs.compile-fleet.outputs.verdict != 'pass' && needs.compile-fleet.outputs.verdict != 'fail' && steps.ci_scripts.outcome == 'success' }}
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -310,17 +331,36 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -uo pipefail
+          # Only 40-hex shas are commits, and the first refusal for a spent hour ends the step's reads. On a 403
+          # `gh api` prints GitHub's error body on stdout, so the old `$(gh api compare ...) || echo` word-split
+          # "API rate limit exceeded for installation ..." into commits and read commits/rate/pulls,
+          # commits/limit/pulls and so on: about 52 calls a run, each a refusal that keeps the shared 5,000/h
+          # github.token hour spent for every other job (2026-12-11 measure: 2,100-3,700 calls/h).
+          refused='rate limit|HTTP 403|HTTP Error 403|QuotaSpent|secondary rate'
+          err="$(mktemp)"
           commits="$GITHUB_SHA"
           if [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
-            commits="$(gh api "repos/$GH_REPO/compare/$BEFORE...$GITHUB_SHA" --jq '.commits[].sha' || echo "$GITHUB_SHA")"
+            if listed="$(gh api "repos/$GH_REPO/compare/$BEFORE...$GITHUB_SHA" --jq '.commits[].sha' 2>"$err")"; then
+              commits="$(printf '%s\n' "$listed" | grep -E '^[0-9a-f]{40}$' || true)"
+            elif grep -qiE "$refused" "$err"; then
+              echo "::warning::compare refused ($(head -c 200 "$err")); no merge recorded this push"
+              exit 0
+            fi
           fi
           gh label create merged-unverified --color d93f0b \
             --description "Merged with a marked check pending, red or superseded (pr_red_checks_comment.py TRACKED)" 2>/dev/null || true
           for c in $commits; do
-            pr="$(gh api "repos/$GH_REPO/commits/$c/pulls" --jq "map(select(.merge_commit_sha == \"$c\"))[0] | select(.) | \"\(.number) \(.head.sha) \(.user.login)\"" 2>/dev/null || true)"
+            [[ "$c" =~ ^[0-9a-f]{40}$ ]] || continue
+            pr="$(gh api "repos/$GH_REPO/commits/$c/pulls" --jq "map(select(.merge_commit_sha == \"$c\"))[0] | select(.) | \"\(.number) \(.head.sha) \(.user.login)\"" 2>"$err")" || {
+              if grep -qiE "$refused" "$err"; then echo "::warning::GitHub refused ($(head -c 200 "$err")); stopping"; exit 0; fi
+              continue
+            }
             [ -n "$pr" ] || continue
             read -r num head login <<< "$pr"
-            found="$(python3 scripts/ci/pr_red_checks_comment.py unverified "$head")" || { echo "::warning::#$num: marked checks unread"; continue; }
+            found="$(python3 scripts/ci/pr_red_checks_comment.py unverified "$head" 2>"$err")" || {
+              if grep -qiE "$refused" "$err"; then echo "::warning::GitHub refused ($(head -c 200 "$err")); stopping"; exit 0; fi
+              echo "::warning::#$num: marked checks unread"; continue
+            }
             [ "$found" != "[]" ] || continue
             states="$(python3 -c 'import json,sys; print(", ".join(c["name"] + ": " + c["state"] for c in json.loads(sys.argv[1])))' "$found")"
             echo "::notice title=merged unverified::#$num ($login) merged with $states"

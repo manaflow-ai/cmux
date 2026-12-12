@@ -90,6 +90,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_scratch  # noqa: E402
 import pr_head_ref  # noqa: E402  (every PR head fetch: a missing refs/pull/N/head falls back to the head commit)
+from ci_process_tree import run_bounded  # noqa: E402
 
 BRANCH = "feat-cmux-next"
 PR_NUMBER = re.compile(r"^[0-9]{1,7}$")
@@ -213,6 +214,10 @@ PANIC_WORKSPACE_WIDE = re.compile(r"^cmux-tui/(Cargo\.(toml|lock)|\.?clippy\.tom
                                   r"|^scripts/cmux-next/rust_panic_ratchet\.py$")
 
 
+# A file whose change can move its crate's panic counts: Rust source, a manifest, clippy config.
+PANIC_SOURCE = re.compile(r"(\.rs|/Cargo\.toml|/\.?clippy\.toml)$")
+
+
 def panic_rows(repo: Path, ref: str) -> tuple[dict, list[str]] | None:
     """The baseline's crate rows and deny lints at `ref`, or None when it has none."""
     shown = git(repo, "show", f"{ref}:{PANIC_BASELINE}", check=False)
@@ -236,25 +241,31 @@ def panic_crate(path: str) -> str | None:
 
 
 def ratchet_needed(repo: Path, event: str, base: str, head: str) -> list[str]:
-    """The crates whose panic-ratchet verdict a dispatch must redo: a deny-lint row BASE lowered since the
-    merge base, of a crate the pull request changes (every lowered crate for a workspace-wide input). A pull
-    request event has none: cmux-tui-spec.yml's clippy job ran the ratchet on this same merge."""
+    """The crates whose panic-ratchet verdict a dispatch (the landing verdict) must give: every crate the pull
+    request changes a Rust source or manifest of since its merge base, a crate the baseline does not list included
+    (it starts at zero), and every baseline crate for a workspace-wide input.
+
+    cmux-tui-spec.yml's clippy job is the ratchet's only pull request run, and Tier B of the merged pull request
+    replay skips it on a feat-cmux-next pull request without full-ci. This used to rerun only a crate whose
+    deny-lint row the base lowered since the merge base, on the belief that the clippy job had judged the rest;
+    with that job skipped no check judged a pull request's own new hits, and landings took acpmux and cmux-tui-lib
+    over their indexing_slicing rows again and again (#73173 and #73176 on 2026-12-02, #80378 and #80385 on
+    2026-12-11). The job runs with --compare-base, so a crate within its row is green without a base lint and a
+    base already over its row is charged only the hits the pull request adds. A pull request event has none:
+    the panic-ratchet job merges the dispatch's head with the tip, and the landing dispatch judges it."""
     if event != "workflow_dispatch":
         return []
     since = git(repo, "merge-base", head, base, check=False).stdout.split()
-    old, new = (panic_rows(repo, since[0]) if since else None), panic_rows(repo, base)
-    if old is None or new is None:
-        return []
-    rows, deny = new
-    lowered = {crate for crate, row in old[0].items()
-               if isinstance(row, dict) and any(int((rows.get(crate) or {}).get(lint, 0)) < int(row.get(lint, 0))
-                                                for lint in deny)}
-    if not lowered:
+    if not since:
         return []
     changed = git(repo, "diff", "--name-only", since[0], head).stdout.split()
     if any(PANIC_WORKSPACE_WIDE.match(path) for path in changed):
-        return sorted(lowered)
-    return sorted(lowered & {crate for path in changed if (crate := panic_crate(path))})
+        rows = panic_rows(repo, base)
+        crates = set(rows[0]) if rows else set()
+        crates |= {crate for path in changed if (crate := panic_crate(path))}
+        return sorted(crates) or ["(workspace)"]
+    return sorted({crate for path in changed
+                   if PANIC_SOURCE.search(path) and (crate := panic_crate(path))})
 
 
 def deep_enough(repo: Path, head: str, base: str) -> bool:
@@ -454,8 +465,8 @@ def prepare(args: argparse.Namespace) -> int:
         merge = rev(repo, "HEAD")
         ratchet = ratchet_needed(repo, args.event, base, head)
         if ratchet:
-            log(f"fast-gates: {BRANCH} lowered the panic-ratchet rows of {', '.join(ratchet)} since #{args.pr}'s "
-                "merge base, and it changes them: the panic-ratchet job runs again on this merge")
+            log(f"fast-gates: #{args.pr} changes {', '.join(ratchet)}: the panic-ratchet job judges them on this merge "
+                "against the tip's baseline")
     else:
         ratchet = []
         merge = rev(repo, "HEAD")
@@ -847,7 +858,7 @@ def fixit_lint(repo: Path, base: str, merge: str, deadline: float | None) -> Non
     script = Path(__file__).resolve().parent / "oops" / "fixit_lint.py"
     print("::group::fixit-lint", flush=True)
     try:
-        subprocess.run([sys.executable, "-I", str(script), "run", "--base", base, "--merge", merge, "--repo", str(repo),
+        run_bounded([sys.executable, "-I", str(script), "run", "--base", base, "--merge", merge, "--repo", str(repo),
                         "--seconds", str(int(seconds))], cwd=repo, timeout=seconds + 60, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(f"fixit-lint: {type(exc).__name__}: {exc}", flush=True)
@@ -1006,7 +1017,10 @@ def run(args: argparse.Namespace) -> int:
 # you would've seen block scompiles and thereforeshouldnt merge".
 # The app build compiles the packages' ObjC/C/C++ targets too (CEFShim's .mm): cmux#68565 fixed forward a
 # shim_history_actor.mm break that no compile gate saw, since this matched only .swift.
-SWIFT_COMPILE_PATHS = r"^Packages/macOS/.+(\.(swift|m|mm|c|cc|cpp|h|hpp|modulemap)|/Package\.resolved)$"
+# CmuxNext links local packages from both Packages/macOS and Packages/Shared. A
+# change in either package tree can change the app compile, even when the changed
+# file is outside the app package itself (the target graph's package closure).
+SWIFT_COMPILE_PATHS = r"^Packages/(macOS|Shared)/.+(\.(swift|m|mm|c|cc|cpp|h|hpp|modulemap)|/Package\.resolved)$"
 RUST_COMPILE_PATHS = (r"^cmux-tui/.+\.rs$|^cmux-tui/(.+/)?Cargo\.(toml|lock)$"
                       r"|^cmux-tui/(rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$|^\.cargo/config\.toml$")
 # Any Cargo manifest, lock, toolchain pin or cargo config in any tracked workspace: what cargo-locks.py check reads.
@@ -1105,22 +1119,55 @@ def ts_errors(output: str) -> set[str]:
             if re.search(r"\berror\b", line, re.IGNORECASE)}
 
 
-def ts_typecheck(root: Path, name: str) -> tuple[int, str, float]:
+def run_ts_command(cwd: Path, script: str, bound: float) -> tuple[int, str]:
+    """Capture a typecheck's output and stop its entire process group on timeout."""
+    # A regular file avoids a pipe held open by a surviving grandchild.
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as output:
+        process = subprocess.Popen(["bash", "-o", "pipefail", "-c", script], cwd=cwd,
+                                   stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+                                   start_new_session=True)
+        timed_out = False
+        try:
+            code = process.wait(timeout=bound)
+        except subprocess.TimeoutExpired:
+            stop_gate(process)
+            code, timed_out = 124, True
+        except BaseException:
+            stop_gate(process)
+            raise
+        output.seek(0)
+        text = output.read()
+    return code, text + (f"\nstopped after {bound} s\n" if timed_out else "")
+
+
+def ts_typecheck(root: Path, name: str, *, bindings_prepared: bool = False) -> tuple[int, str, float]:
     """(exit code, output, seconds) of NAME's setup and typecheck in ROOT; 127 when ROOT lacks the workspace."""
     directory, setup, command, _ = TS_WORKSPACES[name]
+    # The SDK's successful standalone check already installed this exact checkout.
+    # The frontend still needs the SDK build and its own install and typecheck.
+    if bindings_prepared and name == "cmux-tui-frontends-web":
+        sdk_setup = "cd ../../bindings/typescript && npm ci --no-audit --no-fund && npm run build"
+        setup = tuple("cd ../../bindings/typescript && npm run build" if step == sdk_setup else step
+                      for step in setup)
     cwd = root / directory
     if not (cwd / "package.json").is_file():
         return 127, f"{directory}/package.json is missing\n", 0.0
     script = " && ".join([f"( {step} )" for step in setup] + [command])
     bound = TS_TIMEOUTS.get(name, TS_TIMEOUT_S)
     start = time.monotonic()
-    try:
-        done = subprocess.run(["bash", "-o", "pipefail", "-c", script], cwd=cwd, text=True, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, timeout=bound, check=False)
-        return done.returncode, done.stdout, time.monotonic() - start
-    except subprocess.TimeoutExpired as stopped:
-        out = stopped.stdout.decode(errors="replace") if isinstance(stopped.stdout, bytes) else (stopped.stdout or "")
-        return 124, out + f"\nstopped after {bound} s\n", time.monotonic() - start
+    code, out = run_ts_command(cwd, script, bound)
+    return code, out, time.monotonic() - start
+
+
+# Node's report of a child the host killed (oxlint-tsgolint's wrapper: `signal: 'SIGKILL'` in its execFileSync error):
+# webviews' `vp check` on a 4x8 runner, cmux#78485 run 48714129846, "Linting could not start" with no type error.
+TS_KILL_MARK = re.compile(r"\bsignal: '(?:SIGKILL|SIGTERM)'")
+
+
+def ts_killed(code: int, output: str) -> bool:
+    """True when a red typecheck is the host killing a tool (out of memory), not a type error: its exit is a kill, or its
+    output carries a kill mark (KILL_MARK, TS_KILL_MARK). It judged nothing, so ts_check runs it once more, alone."""
+    return code not in (0, 124) and (code in KILL_CODES or bool(KILL_MARK.search(output) or TS_KILL_MARK.search(output)))
 
 
 def ts_judge(name: str, merge: tuple[int, str], base: tuple[int, str] | None) -> tuple[str, str]:
@@ -1131,6 +1178,8 @@ def ts_judge(name: str, merge: tuple[int, str], base: tuple[int, str] | None) ->
         return "pass", "typechecks"
     if code == 124:
         return "fail", "stopped on the merge at its time bound (judged nothing; a rerun on a quieter runner judges it)"
+    if ts_killed(code, out):
+        return "fail", "the host killed a tool twice, the second time run alone (out of memory?); judged nothing"
     if base is None or base[0] == 127:
         return "fail", "red, and the base has no such workspace to compare"
     if base[0] == 0:
@@ -1141,9 +1190,41 @@ def ts_judge(name: str, merge: tuple[int, str], base: tuple[int, str] | None) ->
     return "base-red", "red on the base with the same errors (base debt, not this change)"
 
 
-def ts_check(args: argparse.Namespace) -> int:
+def ts_typecheck_many(root: Path, names: list[str]) -> dict[str, tuple[int, str, float]]:
+    """Run independent workspaces concurrently, but never run two npm installs in the SDK directory.
+
+    The frontend imports the local bindings and its setup builds them in place. The standalone
+    SDK check installs there too. npm ci deletes node_modules, so concurrent checks can remove
+    each other's compiler or inputs. This also applies to the separate base checkout.
+    """
     from concurrent.futures import ThreadPoolExecutor
-    names = [n for n in (args.workspaces or "").split(",") if n]
+
+    bindings = "cmux-tui-bindings-ts"
+    frontend = "cmux-tui-frontends-web"
+    requested = list(dict.fromkeys(names))
+    if not requested:
+        return {}
+    groups = [[name] for name in requested]
+    if bindings in requested and frontend in requested:
+        groups = [[name] for name in requested if name not in (bindings, frontend)]
+        groups.insert(0, [bindings, frontend])
+
+    def run(group: list[str]) -> list[tuple[str, tuple[int, str, float]]]:
+        results = []
+        for name in group:
+            if name == frontend and results and results[0][0] == bindings and results[0][1][0] == 0:
+                result = ts_typecheck(root, name, bindings_prepared=True)
+            else:
+                result = ts_typecheck(root, name)
+            results.append((name, result))
+        return results
+
+    with ThreadPoolExecutor(max_workers=min(4, len(groups))) as pool:
+        return {name: result for group in pool.map(run, groups) for name, result in group}
+
+
+def ts_check(args: argparse.Namespace) -> int:
+    names = list(dict.fromkeys(n for n in (args.workspaces or "").split(",") if n))
     unknown = [n for n in names if n not in TS_WORKSPACES]
     if unknown:
         log(f"ts check: unknown workspace(s) {', '.join(unknown)}; known: {', '.join(TS_WORKSPACES)}")
@@ -1152,11 +1233,17 @@ def ts_check(args: argparse.Namespace) -> int:
         log("ts check: no workspace routed")
         return 0
     repo = args.repo.resolve()
-    with ThreadPoolExecutor(max_workers=min(4, len(names))) as pool:
-        merged = dict(zip(names, pool.map(lambda n: ts_typecheck(repo, n), names)))
+    merged = ts_typecheck_many(repo, names)
+    # A typecheck the host killed (a tool out of memory beside the others) judged nothing: once more, alone, so it has
+    # the runner's memory to itself. One retry bounds the step at twice the workspace's time.
+    for name in [n for n in names if ts_killed(*merged[n][:2])]:
+        log(f"ts check: {name}: the host killed a tool (exit {merged[name][0]}); running it once more, alone")
+        first = merged[name][2]
+        code, out, seconds = ts_typecheck(repo, name)
+        merged[name] = (code, out, first + seconds)
     # A stopped typecheck (124) fails whatever the base says (ts_judge), so its base is not typechecked: the two runs
     # together would pass the step's bound.
-    red = [n for n in names if merged[n][0] not in (0, 124)]
+    red = [n for n in names if merged[n][0] not in (0, 124) and not ts_killed(*merged[n][:2])]
     based: dict[str, tuple[int, str, float]] = {}
     if red:
         worktree = Path(tempfile.mkdtemp(prefix="ts-check-base-", dir=ci_scratch.scratch_root(repo)))
@@ -1164,8 +1251,7 @@ def ts_check(args: argparse.Namespace) -> int:
                               capture_output=True, text=True, check=False)
         if made.returncode == 0:
             try:
-                with ThreadPoolExecutor(max_workers=min(4, len(red))) as pool:
-                    based = dict(zip(red, pool.map(lambda n: ts_typecheck(worktree, n), red)))
+                based = ts_typecheck_many(worktree, red)
             finally:
                 # A pool runner keeps its checkout: the base tree (and its installs) goes with this run.
                 subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(worktree)],

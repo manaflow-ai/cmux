@@ -287,6 +287,8 @@ async fn run_with_changes(
     });
     // Per-service byte rates for `cmux device traffic` (traffic.rs).
     let _traffic = AbortTask(tokio::spawn(crate::traffic::run_sampler()));
+    // The Mac's half of the verbose session timeline: on only when the service grants it to this account.
+    let _timeline = AbortTask(tokio::spawn(crate::timeline::run(config.clone(), Arc::clone(&tokens))));
     // Phones keep their WireGuard sessions when the Mac changes networks.
     let _network_watch = AbortTask(tokio::spawn(crate::netwatch::run()));
     // Live tunnels can roam even while signaling is unreachable. Rehome resends
@@ -321,6 +323,10 @@ async fn run_with_changes(
             }
             Ok(reason) => {
                 tracing::warn!(reason, "signaling ended; reconnecting");
+                crate::timeline::Event::new("signal", "down")
+                    .reason(&reason)
+                    .num("ms", u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX))
+                    .emit();
                 // A socket that was up for a while and then reset (every Worker
                 // deploy resets all sockets) comes back at once, so a phone
                 // dialing now finds the Mac; quick repeated failures back off.
@@ -405,6 +411,7 @@ async fn connect_once(
         published: signaling_now.clone(),
     };
     tracing::info!(device_id = config.device_id, "signaling connected");
+    crate::timeline::Event::new("signal", "up").emit();
     // Sessions of the previous socket (WireGuard tunnels outlive it) send
     // their `bye` on this one now.
     let moved = dial::wireguard::rehome(&signaling);
@@ -509,7 +516,7 @@ fn mailbox_for(
         applier: Arc::new(crate::mailbox_apply::LiveApplier {
             acpmux: services.acpmux.clone(),
             daemon_socket,
-            chief_socket: services.chief_socket.clone(),
+            chief_socket: services.chief_socket.as_ref().map(|chief| chief.path.clone()),
             session_exposure,
         }),
     }))
@@ -716,6 +723,11 @@ async fn answer_session(
         Ok(connected) => connected,
         Err(error) => {
             tracing::warn!(session_id, ?kind, %error, timings = %timeline.summary(), "answer failed");
+            crate::timeline::Event::new("dial", "answer_failed")
+                .code("outcome", "failure")
+                .hashed("link_id", &session_id)
+                .reason(&error.to_string())
+                .emit();
             return;
         }
     };
@@ -737,6 +749,14 @@ async fn answer_session(
         timings = %timeline.summary(),
         "link up"
     );
+    let link_started = std::time::Instant::now();
+    crate::timeline::Event::new("link", "up")
+        .phone(&peer.device_id)
+        .hashed("link_id", &session_id)
+        .code("path", crate::timeline::path_word(report.path.as_str()))
+        .id("transport", control::transport_name(kind))
+        .id("route", report.path.as_str())
+        .emit();
     // `cmux-mobile-host links` reads this phone's line until the link ends.
     let _board = crate::link_board::register(
         &crate::config::default_state_dir(),
@@ -753,6 +773,7 @@ async fn answer_session(
     let mut paths = connected.path.clone();
     let path_peer = connected.peer.clone();
     let path_session = session_id.clone();
+    let path_phone = peer.device_id.clone();
     let path_watch = tokio::spawn(async move {
         while paths.changed().await.is_ok() {
             let path = *paths.borrow_and_update();
@@ -760,6 +781,13 @@ async fn answer_session(
             // TLS after link up (roams, a direct path found again); this says when.
             let label = cmux_mobile_link::link_report::path_label(path, *path_peer.borrow());
             tracing::info!(session_id = path_session, ?path, label = label.as_str(), "link path changed");
+            crate::timeline::Event::new("link", "path")
+                .phone(&path_phone)
+                .hashed("link_id", &path_session)
+                .code("path", crate::timeline::path_word(label.as_str()))
+                .code("to", crate::timeline::path_word(label.as_str()))
+                .id("route", label.as_str())
+                .emit();
             control::emit(&Event::PhonePath {
                 session_id: path_session.clone(),
                 path: control::path_name(path).into(),
@@ -780,13 +808,35 @@ async fn answer_session(
         _ => None,
     };
     // The owner removed this phone (Settings > Mobile > Remove): end its link now.
-    let mut drops = control::drops();
     let removable = connected.link.clone();
-    let phone = peer.device_id.to_lowercase();
-    let drop_watch = tokio::spawn(async move {
-        if drop_watch_requires_reauthentication(&mut drops, &phone).await {
-            removable.close("removed");
-        }
+    let drop_watch = close_on_removal(&peer.device_id, move || removable.close("removed"));
+    // A replacement approved-device list can revoke or re-key this phone
+    // without a separate `drop_phone` message (for example, a new pairing).
+    // Check the newest list after auth too, so an update during pairing is not missed.
+    let trust_watch = context.services.pairing.as_ref().map(|pairing| {
+        let trust = pairing.trust.clone();
+        let auth = Arc::clone(&auth);
+        let removable = connected.link.clone();
+        let phone = peer.device_id.clone();
+        let activity = Arc::clone(&pairing.activity);
+        tokio::spawn(async move {
+            if crate::pairing::trust_watch_requires_reauthentication(&auth, &phone, trust).await {
+                // A machine's activity records the revocation that ends its link, before the
+                // link closes: no later open reaches the per-open `revoked` refusal.
+                if let Some((kind, _)) = auth.peer().filter(|(kind, _)| kind.is_machine()) {
+                    activity.record(crate::activity::Entry {
+                        at_ms: crate::activity::now_ms(),
+                        peer: phone.clone(),
+                        kind: kind.as_str(),
+                        direction: "in",
+                        service: "link".to_owned(),
+                        decision: "revoked".to_owned(),
+                        target: None,
+                    });
+                }
+                removable.close("removed");
+            }
+        })
     });
     let mut first = true;
     while let Some(incoming) = connected.link.accept().await {
@@ -814,13 +864,37 @@ async fn answer_session(
     let reason = connected.link.closed().await;
     path_watch.abort();
     drop_watch.abort();
+    if let Some(trust_watch) = trust_watch {
+        trust_watch.abort();
+    }
     tracing::info!(session_id, reason, "link down");
+    crate::timeline::Event::new("link", "down")
+        .phone(&peer.device_id)
+        .hashed("link_id", &session_id)
+        .reason(&reason)
+        .num("ms", u64::try_from(link_started.elapsed().as_millis()).unwrap_or(u64::MAX))
+        .emit();
     control::emit(&Event::PhoneDown { session_id, reason });
 }
 
-/// A missed removal may have been for this phone. Close the link so a new auth
-/// checks the current approved-device list before any more channels open.
-async fn drop_watch_requires_reauthentication(drops: &mut tokio::sync::broadcast::Receiver<String>, phone: &str) -> bool {
+/// Runs `close` once the app removes `phone` ([`control::drops`]): the phone's link ends, and with
+/// it every channel spliced over it, its daemon lane included (T45: a removed phone keeps no lane
+/// into the Mac's agents). A missed removal may have been for this phone, so a lagged watch
+/// closes too: a new auth checks the current approved-device list before any more channels open.
+fn close_on_removal(phone: &str, close: impl FnOnce() + Send + 'static) -> tokio::task::JoinHandle<()> {
+    let mut drops = control::drops();
+    let phone = phone.to_lowercase();
+    tokio::spawn(async move {
+        if drop_watch_requires_reauthentication(&mut drops, &phone).await {
+            close();
+        }
+    })
+}
+
+async fn drop_watch_requires_reauthentication(
+    drops: &mut tokio::sync::broadcast::Receiver<String>,
+    phone: &str,
+) -> bool {
     loop {
         match drops.recv().await {
             Ok(id) if id == phone => return true,
@@ -834,6 +908,26 @@ async fn drop_watch_requires_reauthentication(drops: &mut tokio::sync::broadcast
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T45: removing a phone ends its link (and so its daemon lane); another phone's removal
+    /// leaves it, and the id matches whatever its case.
+    #[tokio::test]
+    async fn removing_a_phone_closes_its_link_and_no_other() {
+        let (closed_tx, mut closed) = tokio::sync::oneshot::channel();
+        let watch = close_on_removal("4F1C2B7A-T45-REMOVAL", move || {
+            let _ = closed_tx.send(());
+        });
+        tokio::task::yield_now().await;
+        control::drop_phone_for_test("another-t45-phone");
+        let other = tokio::time::timeout(std::time::Duration::from_millis(100), &mut closed).await;
+        assert!(other.is_err(), "another phone's removal closed this link");
+        control::drop_phone_for_test("4f1c2b7a-t45-removal");
+        tokio::time::timeout(std::time::Duration::from_secs(5), closed)
+            .await
+            .expect("the removal closed the link")
+            .unwrap();
+        watch.await.unwrap();
+    }
 
     #[tokio::test]
     async fn a_lagged_drop_watch_requires_reauthentication() {

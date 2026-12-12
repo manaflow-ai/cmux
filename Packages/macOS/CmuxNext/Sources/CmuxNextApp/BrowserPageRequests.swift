@@ -151,9 +151,9 @@ final class BrowserPageRequests: BrowserTabDelegate {
         // A popup panel's page: the panel handles it (window.close closes
         // the panel), except links it opens in tabs (its opener's pane).
         if let services, services.popups.handle(page, intent) { return }
-        if case .close = intent, let services, services.cache.key(of: page) == nil {
-            // Not installed yet: its daemon tab is still being created.
-            return pageClosedBeforeAdoption(page)
+        if let services, services.cache.key(of: page) == nil {
+            if case .close = intent { return pageClosedBeforeAdoption(page) }
+            if case .rerouteStore(let url) = intent { (page as? CEFTab)?.rememberPendingReroute(url); return }
         }
         if runMenuRow(intent, of: page) { return }
         guard let services, let key = services.cache.key(of: page) ?? services.popups.openerKey(of: page),
@@ -165,13 +165,13 @@ final class BrowserPageRequests: BrowserTabDelegate {
             }
             return
         }
-        // A page an agent drives passes that on to the pages it makes (an
-        // OAuth popup must not get a saved password filled either).
+        // A page an agent drives passes that on to the pages it makes (an OAuth popup must not get a saved password
+        // filled either), and they open behind it: never a new workspace, a panel or a selection (fromAgentDrivenPage).
+        var intent = intent
         if services.cache.agentDrivenTabs.contains(key) {
-            switch intent {
-            case .adoptTab(let child, _), .openPopup(let child, _): child.takeOpenersAgentMark()
-            default: break
-            }
+            if case .adoptTab(let child, _) = intent { child.takeOpenersAgentMark() } else if case .openPopup(let child, _) = intent { child.takeOpenersAgentMark() }
+            guard let behind = intent.fromAgentDrivenPage else { return }
+            intent = behind
         }
         if case .adoptTab(let child, _) = intent { siteEngines.keepsOpener(child) } // `window.opener` lives in one engine
         // Chromium's password manager asked for as a new tab (an omnibar
@@ -252,11 +252,9 @@ final class BrowserPageRequests: BrowserTabDelegate {
             services.verificationAutofill.pageWaiting(page)
         case .designMode(let message):
             services.designMode.receive(message, from: page)
-        case .devTools, .goToHistoryEntry:
-            break // run above (`runMenuRow`)
         case .protectedMediaUnavailable(let media):
             drm.failed(page, media)
-        case .unhandledEscape, .resizePopup:
+        case .devTools, .goToHistoryEntry, .unhandledEscape, .resizePopup:
             break
         case .takeFocus:
             services.focusAddressBarAfterPage(key)

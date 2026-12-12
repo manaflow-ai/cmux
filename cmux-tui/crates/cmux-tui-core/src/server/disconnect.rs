@@ -241,11 +241,15 @@ pub(super) fn complete_daemon_shutdown_after_ack(
         mux.cancel_daemon_handoff(requesting_client);
         return false;
     }
+    #[cfg(unix)]
+    super::takeover::trace::mark("committed");
     let restart = mux.control_clients().daemon_handoff_restart();
     // A replacement that asked for the listener gets it before any client
     // hears of the shutdown, so their reconnects reach it (`takeover.rs`).
     #[cfg(unix)]
     super::takeover::hand_listener(mux);
+    #[cfg(unix)]
+    super::takeover::trace::mark("fd-passed");
     let notice_for = |client: u64| {
         let negotiated =
             mux.control_clients().supports_capability(client, DAEMON_SHUTDOWN_RESTART_CAPABILITY);
@@ -278,7 +282,11 @@ pub(super) fn complete_daemon_shutdown_after_ack(
     // Keep the owner alive until every detached client has received the
     // shutdown notice. The committed handoff reservation fences new work
     // while these notices are being flushed.
+    #[cfg(unix)]
+    super::takeover::trace::mark("notified");
     mux.request_daemon_shutdown();
+    #[cfg(unix)]
+    super::takeover::trace::mark("shutdown-requested");
     requester_notice_sent
 }
 

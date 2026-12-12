@@ -26,7 +26,7 @@ manifest_digest="$(sha256sum "$stage/manifest.json" | cut -d ' ' -f 1)"
   "https://files.cmux.com/cmux-tui-attestations/sha256-$manifest_digest.sigstore.json" -o "$stage/manifest.sigstore.json"
 
 source scripts/ci/ensure-gh-attestation.sh
-timeout 30s gh attestation verify "$stage/manifest.json" \
+bash scripts/ci/timeout.sh 30s gh attestation verify "$stage/manifest.json" \
   --bundle "$stage/manifest.sigstore.json" \
   --repo manaflow-ai/cmux \
   --signer-workflow manaflow-ai/cmux/.github/workflows/cmux-tui-artifacts.yml \
@@ -35,7 +35,7 @@ timeout 30s gh attestation verify "$stage/manifest.json" \
 "${download[@]}" --max-time 90 --max-filesize 536870912 "$base/$binary" -o "$stage/daemon"
 echo "$digest  $stage/daemon" | sha256sum --check --quiet
 chmod u+x "$stage/daemon"
-version="$(timeout 10s "$stage/daemon" --version)"
+version="$(bash scripts/ci/timeout.sh 10s "$stage/daemon" --version)"
 [[ "$version" == *"${sha:0:7}"* ]]
 
 # Standalone release daemons find bundled packages next to the executable.

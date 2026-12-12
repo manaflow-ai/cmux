@@ -349,6 +349,18 @@
         "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/first-party/*/dist/main.js"
       ],
       "status": "committed"
+    },
+    {
+      "id": "github-refs-wasm",
+      "generator": "webviews/scripts/gen-github-refs-wasm.mjs",
+      "outputs": [
+        "webviews/src/githubRefs.wasm.ts"
+      ],
+      "inputs": [
+        "cmux-tui/crates/cmux-github-refs/Cargo.toml",
+        "cmux-tui/crates/cmux-github-refs/src/**"
+      ],
+      "status": "build"
     }
   ]
 }

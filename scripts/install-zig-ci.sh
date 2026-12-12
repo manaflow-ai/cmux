@@ -699,6 +699,40 @@ install_zig_without_sudo() {
   "${target_root}/zig" version
 }
 
+# Whether ROOT is a complete, reviewed install of ZIG_REQUIRED (the zig binary, its std, the std fix).
+zig_tree_is_complete() {
+  local root="$1"
+  [ -x "$root/zig" ] && [ -f "$root/lib/std/std.zig" ] && zig_std_is_reviewed "$root/lib" &&
+    [ "$("$root/zig" version 2>/dev/null || true)" = "$ZIG_REQUIRED" ]
+}
+
+# What is missing from ROOT, for the failure message.
+zig_tree_missing() {
+  local root="$1"
+  if [ ! -x "$root/zig" ]; then echo "no executable ${root}/zig"
+  elif [ ! -f "$root/lib/std/std.zig" ]; then echo "no ${root}/lib/std/std.zig"
+  elif ! zig_std_is_reviewed "$root/lib"; then echo "${root}/lib/${ZIG_STD_PATCH_FILE} is not the reviewed one"
+  else echo "${root}/zig version is '$("$root/zig" version 2>/dev/null || true)', not ${ZIG_REQUIRED}"
+  fi
+}
+
+# Rename SRC to DEST only when DEST does not exist (os.rename onto a non-empty directory fails on Linux and
+# macOS alike), so two jobs never nest one tree inside the other the way `mv SRC DEST` does when DEST is a dir.
+sudo_rename_into_place() {
+  sudo -n python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$1" "$2" 2>/dev/null
+}
+
+# Rebuilds ZIG_DIR from the CI cache or the verified tarball. A failed system
+# install moved ZIG_DIR away, so the job-local fallback starts from a fresh,
+# checked tree rather than exiting.
+refetch_zig_tree() {
+  rm -rf "$ZIG_DIR"
+  if ! restore_zig_tree_from_bucket; then
+    install_downloaded_zig_tree
+  fi
+  patch_zig_std "$ZIG_DIR/lib"
+}
+
 install_zig_with_sudo() {
   local system_prefix="$ZIG_SYSTEM_PREFIX"
   local bin_dir="${system_prefix}/bin"
@@ -716,17 +750,39 @@ install_zig_with_sudo() {
       ;;
   esac
   sudo -n mkdir -p "$bin_dir" "$lib_dir"
-  sudo -n rm -rf "${lib_dir}/zig" "$install_root"
-  # ZIG_DIR is this run's own scratch copy: move it (a rename on one filesystem) rather than copy it file by
-  # file (`sudo cp -R` took 5 min on a slow Freestyle disk, 2026-11-25), then make it root's as a copy was.
-  if ! sudo -n mv "$ZIG_DIR" "$install_root"; then
-    sudo -n rm -rf "$install_root"
-    sudo -n cp -R "$ZIG_DIR" "$install_root"
+  # Runner slots that share one host (cmux-runner-pool-w1a-0003-2 beside -0003) install this same
+  # content-addressed tree at the same time. The old install removed INSTALL_ROOT and moved its own copy in, so
+  # one slot's `rm -rf` ran between another's move and its check: "Installed zig 0.17.0 at /usr/local/bin/zig,
+  # but its lib_dir is incomplete" (cmux#79814 job 149693102096, cmux#74719 job 149698341474, 2026-12-11).
+  # Now a complete tree already there is used as it is; else this job stages its copy beside it and renames it
+  # in only when nothing is there, and a broken tree is renamed aside, never removed under a running job.
+  if zig_tree_is_complete "$install_root"; then
+    echo "zig ${ZIG_REQUIRED} is already installed at ${install_root}; using it"
+  else
+    local staged="${install_root}.staging.$$"
+    # ZIG_DIR is this run's own scratch copy: move it (a rename on one filesystem) rather than copy it file by
+    # file (`sudo cp -R` took 5 min on a slow Freestyle disk, 2026-11-25), then make it root's as a copy was.
+    # (STAGED is this job's own pid-named path: nothing to clear before the copy.)
+    sudo -n mv "$ZIG_DIR" "$staged" || sudo -n cp -R "$ZIG_DIR" "$staged"
+    # Root's (0:0 on Linux and macOS), as `sudo cp -R` left it. Every call takes -n: one that
+    # would ask a password fails at once rather than waiting on a terminal the job has not got.
+    sudo -n chown -R 0:0 "$staged"
+    # Every runner user on this host reads the shared tree (slots may run as different users).
+    sudo -n chmod -R a+rX "$staged"
+    if [ -e "$install_root" ] && ! zig_tree_is_complete "$install_root"; then
+      local aside="${install_root}.broken.$$"
+      if sudo_rename_into_place "$install_root" "$aside"; then
+        sudo -n rm -rf "$aside"
+      fi
+    fi
+    if ! sudo_rename_into_place "$staged" "$install_root"; then
+      # Another slot renamed its tree in first; it is the same content-addressed tree.
+      echo "zig ${ZIG_REQUIRED}: another job installed ${install_root} first; using it"
+    fi
+    sudo -n rm -rf "$staged"
   fi
-  # Owned by whoever sudo runs as (root on a runner), as `sudo cp -R` left it. Every call takes -n: one that
-  # would ask a password fails at once rather than waiting on a terminal the job has not got.
-  sudo -n chown -R "$(sudo -n id -u):$(sudo -n id -g)" "$install_root"
-  sudo -n ln -s "${install_root}/lib" "${lib_dir}/zig"
+  # Always a symlink this script made: replaced in one step (-n: never followed into the old tree).
+  sudo -n ln -sfn "${install_root}/lib" "${lib_dir}/zig"
   # Zig 0.16 on Linux can derive lib_dir from the invoked /usr/local/bin/zig
   # symlink instead of the target executable. A wrapper pins the library root
   # explicitly while keeping the content-addressed install under /usr/local/lib.
@@ -734,16 +790,17 @@ install_zig_with_sudo() {
   printf '%s\n' '#!/bin/bash' \
     "export ZIG_LIB_DIR=$(printf '%q' "${install_root}/lib")" \
     "exec $(printf '%q' "${install_root}/zig") \"\$@\"" > "$wrapper"
-  sudo -n rm -f "${bin_dir}/zig"
-  sudo -n cp "$wrapper" "${bin_dir}/zig"
-  sudo -n chmod 0755 "${bin_dir}/zig"
+  # Written beside the wrapper and renamed over it, so a concurrent job never runs a half-written one.
+  sudo -n cp "$wrapper" "${bin_dir}/.zig.$$"
+  sudo -n chmod 0755 "${bin_dir}/.zig.$$"
+  sudo -n mv -f "${bin_dir}/.zig.$$" "${bin_dir}/zig"
   # Zig 0.16's `zig env` may report a stale lib_dir when installed behind a
   # system wrapper. Verify the version and extracted root directly; the
   # wrapper still exports ZIG_LIB_DIR for compiler invocations.
   if [ "$("${bin_dir}/zig" version 2>/dev/null || true)" != "$ZIG_REQUIRED" ] ||
-     [ ! -f "${install_root}/lib/std/std.zig" ]; then
-    echo "Installed zig ${ZIG_REQUIRED} at ${bin_dir}/zig, but its lib_dir is incomplete" >&2
-    exit 1
+     ! zig_tree_is_complete "$install_root"; then
+    echo "Installed zig ${ZIG_REQUIRED} at ${bin_dir}/zig, but its lib_dir is incomplete: $(zig_tree_missing "$install_root")" >&2
+    return 1
   fi
   publish_zig_for_later_steps "${bin_dir}/zig"
   "${bin_dir}/zig" version
@@ -867,8 +924,30 @@ sudo_can_install_system_zig() {
   sudo -n mkdir -p "${ZIG_SYSTEM_PREFIX}/bin" "${ZIG_SYSTEM_PREFIX}/lib" >/dev/null 2>&1
 }
 
+# Without the classic manifest (a ghostty-next-only checkout, as the pool's
+# Actions-fallback compile jobs) the owner of the system zig is unknown: it is
+# the classic Zig other runner slots on this host use. Replacing it under them
+# failed 8 pool jobs on 2026-12-11 ("lib_dir is incomplete" right after a cache
+# restore), so only an absent or same-version system zig is replaced; anything
+# else installs job-locally.
+if [ "${ZIG_FORCE_LOCAL_INSTALL:-0}" != "1" ] && [ -z "$system_zig_version" ] &&
+   [ -e "${ZIG_SYSTEM_PREFIX}/bin/zig" ]; then
+  current_system_zig="$("${ZIG_SYSTEM_PREFIX}/bin/zig" version 2>/dev/null || true)"
+  if [ "$current_system_zig" != "$ZIG_REQUIRED" ]; then
+    echo "system zig ${ZIG_SYSTEM_PREFIX}/bin/zig is ${current_system_zig:-unreadable}, not ${ZIG_REQUIRED}, and the classic ghostty manifest is absent; installing zig ${ZIG_REQUIRED} job-locally"
+    ZIG_FORCE_LOCAL_INSTALL=1
+  fi
+fi
+
 if [ "${ZIG_FORCE_LOCAL_INSTALL:-0}" != "1" ] && sudo_can_install_system_zig; then
-  install_zig_with_sudo
-  exit 0
+  if install_zig_with_sudo; then
+    exit 0
+  fi
+  # The check already named what is missing; a job-local install from a fresh tree still lets the job run.
+  echo "zig ${ZIG_REQUIRED}: the system install failed; installing it job-locally instead" >&2
+  if ! zig_tree_is_complete "$ZIG_DIR"; then
+    refetch_zig_tree
+  fi
+  ZIG_FORCE_LOCAL_INSTALL=1
 fi
 install_zig_without_sudo

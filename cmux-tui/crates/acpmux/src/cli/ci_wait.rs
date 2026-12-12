@@ -484,6 +484,7 @@ fn daemon_backoff(text: &str) -> Option<Duration> {
         return None;
     }
     let secs = text
+        // retry-prompt-ok: parses the daemon's own refusal text for its back-off; nothing here is shown to a person
         .split("retry after ")
         .nth(1)
         .and_then(|rest| rest.split('s').next())
