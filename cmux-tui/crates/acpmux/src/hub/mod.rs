@@ -275,6 +275,7 @@ mod model_lists;
 mod model_options;
 mod model_probe;
 mod models_view;
+mod muse_effort;
 mod outside_hooks;
 mod turn_terminal;
 use message_key::message_key;
@@ -313,6 +314,7 @@ pub(crate) mod peer_cache_disk;
 #[cfg(test)]
 mod peer_cache_disk_tests;
 mod peer_closed_bound;
+mod peer_cold;
 #[cfg(all(test, target_os = "linux"))]
 mod peer_flap_soak;
 mod peer_grace;
@@ -368,6 +370,7 @@ mod prompt_accept_tests;
 // The account's rate limit holds every turn of a chat until its reset.
 pub(crate) mod prompt_admission;
 mod prompt_attribution;
+mod prompt_dedupe_index;
 pub(crate) mod prompt_images;
 mod prompt_ledger;
 mod prompt_line;
@@ -1195,6 +1198,9 @@ pub struct Hub {
     /// a save writes only what changed. Entries are removed with the peer.
     pub(super) peer_cache_writers:
         StdMutex<HashMap<String, Arc<StdMutex<peer_cache_disk::OnDisk>>>>,
+    /// Peers whose rows are on disk only (`peer_cold.rs`): `None` while cold, `Some(at)` once a
+    /// list that named the peer read them back at `at`. A cold peer's cache is never saved over.
+    pub(super) cold_peers: StdMutex<HashMap<String, Option<std::time::Instant>>>,
     /// Bounds concurrent cache serialization/fsync work; notice application never waits on it.
     pub(super) cache_write_gate: Arc<StdMutex<()>>,
     #[cfg(test)]
