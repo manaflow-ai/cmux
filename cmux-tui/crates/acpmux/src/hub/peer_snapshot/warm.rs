@@ -373,6 +373,7 @@ impl Hub {
 
     /// One round of peer `peer`: reads what `plan` asks, one at a time, until the link refuses one.
     async fn warm_round(self: Arc<Self>, peer: String) {
+        crate::perf_slots::slot::WARM_ROUNDS.add(1);
         let warm = &self.peer_snapshots.warm;
         let later = match self.peer(&peer) {
             Some(link) => self.warm_reads(&link).await,

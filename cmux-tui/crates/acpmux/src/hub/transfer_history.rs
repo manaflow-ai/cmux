@@ -507,6 +507,25 @@ impl Hub {
         store: &pack::Store,
         work: &Path,
     ) -> anyhow::Result<(pack::Manifest, pack::PackStats, String)> {
+        use crate::perf_slots::slot;
+        let started = std::time::Instant::now();
+        let packed = self.pack_through_timed(session, through, store, work);
+        slot::PACKS.add(1);
+        slot::PACK_MS.add_ms_since(started);
+        if let Ok((_, stats, _)) = &packed {
+            slot::PACK_BYTES.add(stats.encoded_bytes);
+        }
+        packed
+    }
+
+    /// [`Self::pack_through`] itself; the caller counts it in `perf_slots`.
+    fn pack_through_timed(
+        &self,
+        session: &Session,
+        through: u64,
+        store: &pack::Store,
+        work: &Path,
+    ) -> anyhow::Result<(pack::Manifest, pack::PackStats, String)> {
         crate::home_fs::create_dirs(work)?;
         if let Some(kept) = self.pack_kept_through(session, through, store, work)? {
             return Ok(kept);

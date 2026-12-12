@@ -75,7 +75,7 @@ final class AppControl {
         // diagnostics mode also records tasks past their class budget, with a stack (debug.hangs
         // over_budget). It perturbs what it measures, so it is off unless asked for.
         watchdog.attach(board: mainWork.budget.board, recordTaskBudgets: recordsTaskBudgets)
-        watchdog.busy.setHelperSource { AppProcesses.chromiumHelpers() }
+        watchdog.busy.setHelperSource { AppProcesses.chromiumHelpers() }; watchdog.perf.setProcessSource { AppProcesses.counted() }
         // Input explains CPU use to the busy watchdog (one atomic add per event).
         inputMonitor = ExpectedActivity.shared.monitorInput()
     }
@@ -154,7 +154,7 @@ final class AppControl {
         ])
         // Frames, hangs, layout counters and switch times in Release too, off by default (PerfProbes):
         // `perf.probes.enable {"on": true}` opens them for `cmux perf profile --frames`.
-        service.router.register(perfProbes.methods())
+        service.router.register(perfProbes.methods() + watchdog.perf.methods())
         keyDriver.focusComposer = { [weak services] in services?.windows.active?.focusedPane?.shownChat.map { $0.focusComposer(); return true } ?? false }
         // A browser tab's and its popups' pending prompts in Release too (BrowserPromptsControl), for login-flow checks on a NIGHTLY.
         service.router.register(BrowserPromptsControl.methods(services)); DebugTimings.markLaunch("control.release_methods")

@@ -468,6 +468,8 @@ pub(crate) mod state_read_cache;
 // How good a peer's link is (`quality` in `_acpmux/peers`), and RTT-scaled liveness waits.
 pub mod peer_link_quality;
 pub mod perf_trace;
+// Named perf slots and per-thread CPU (`gauges.perfSlots` in `daemon status`, cmux doctor).
+pub mod perf_slots;
 // One host-wide gate for peer links' dials, so many dropped links do not redial in one instant.
 pub mod peer_dial_gate;
 pub(crate) mod peer_notice_outbox;

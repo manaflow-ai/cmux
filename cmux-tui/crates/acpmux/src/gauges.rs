@@ -1144,6 +1144,7 @@ pub fn daemon_status() -> Value {
     let mut status = global().status();
     if let Some(fields) = status.as_object_mut() {
         fields.insert("queues".into(), crate::server::queue_gauge::status());
+        fields.insert("perfSlots".into(), crate::perf_slots::status());
         fields.insert("log".into(), crate::log_repeats::status());
     }
     status

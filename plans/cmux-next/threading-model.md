@@ -184,6 +184,9 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
 - Daemon: `cmux-tui reader <path>`, `com.cmuxterm.next.daemon.write`, `com.cmuxterm.next.daemon.slow-log`, `com.cmuxterm.next.daemon.path.<machine>`,
   `com.cmuxterm.next.daemon.exit.<pid>`, `com.cmuxterm.next.retry-wake`, `com.cmuxterm.next.process-progress`
 - Control: `com.cmuxterm.next.control.accept`, `com.cmuxterm.next.control.<id>`
+- Perf counters: `com.cmuxterm.next.perf-counters` (PerfCounters, utility, serial: one read per 10 s window of
+  awake time, opened by a main run-loop wake through two atomics; it blocks on nothing but proc_pid_rusage and
+  task_info reads; the ring holds at most 360 windows, the oldest dropped)
 - Cloud credentials: `cmux.cloud.link-credential`, `cmux.cloud.hands.stdin` (the hands engine's JSON lines into
   the bundled `cmux cloud hands` child's stdin, user-initiated, serial: its pipe writes block only it and keep
   their order; a few small lines per answer, level change or token ask, so no back-pressure; a write to an
