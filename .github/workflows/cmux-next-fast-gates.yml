@@ -376,6 +376,7 @@ jobs:
       # A dispatch's router (Route the pull request) and a lane dispatch's verifier (Verify the local test receipt) come
       # out of git at the base: only their files, never the pull request's.
       - name: Checkout the base for the router and the receipt verifier (dispatch)
+        id: dispatch-checkout
         if: ${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && !startsWith(runner.name, 'cmux-runner-pool-') }}
         continue-on-error: true
         timeout-minutes: 2
@@ -410,6 +411,7 @@ jobs:
             scripts/ci/ci_process_tree.py
 
       - name: "Pool mirror: checkout the base for the router and the receipt verifier (dispatch)"
+        id: dispatch-mirror
         if: ${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && startsWith(runner.name, 'cmux-runner-pool-') }}
         continue-on-error: true
         timeout-minutes: 2
@@ -419,10 +421,21 @@ jobs:
           SPARSE: *verifier-sparse
         run: *pool-checkout
 
+      # One Lay per event, each after the checkout that cleaned scripts/ci for it: a pull request's merge-ref pair, or
+      # whichever of a dispatch's two tolerant base checkouts succeeded (both failed: nothing is laid into a
+      # directory neither cleaned).
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 2
-        if: "(github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && steps.resolve.outputs.gone != 'true'"
+        if: "github.event_name == 'pull_request' && steps.resolve.outputs.gone != 'true'"
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284, dispatch)
+        timeout-minutes: 2
+        if: "github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && (steps.dispatch-checkout.outcome == 'success' || steps.dispatch-mirror.outcome == 'success')"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*

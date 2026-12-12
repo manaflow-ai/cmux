@@ -373,6 +373,8 @@ jobs:
           PY
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        # Both tries failed: the step above failed the job, so this never lays into an uncleaned directory.
+        if: steps.checkout.outcome == 'success' || steps.checkout-retry.outcome == 'success'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*

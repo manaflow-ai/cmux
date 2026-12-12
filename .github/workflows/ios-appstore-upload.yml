@@ -159,6 +159,7 @@ jobs:
       # upload against a known prior upload; manual dispatch is never batched.
       # Count only inputs accepted by the conservative public path filter.
       - name: Check out the upload batching policy
+        id: checkout-first
         # Batching only delays uploads; a failure here must fall back to the
         # decide job's answer instead of stopping scheduled uploads.
         continue-on-error: true
@@ -179,8 +180,26 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
+      # Both tries tolerate a failure, as the first always did; the Lay runs only into a directory one of them cleaned.
+      - name: Retry the checkout, so the Lay below never writes into a stale directory
+        id: checkout-retry
+        if: steps.checkout-first.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          # Commits and trees only: the batch counts first-parent commits,
+          # which never needs file contents.
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            ios/scripts/fetch-testflight-notes-history.sh
+            scripts/ci/ios_upload_batch_decision.py
+            .gitmodules
+          sparse-checkout-cone-mode: false
+
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.decide.outputs.upload == 'true' && github.event_name == 'schedule' && steps.decide.outputs.last_upload_sha != ''"
+        if: "(steps.decide.outputs.upload == 'true' && github.event_name == 'schedule' && steps.decide.outputs.last_upload_sha != '') && (steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*

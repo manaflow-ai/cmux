@@ -403,7 +403,8 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: base-green-*
-          path: green
+          # The runner's temp directory: a persistent worker's workspace could still hold an earlier run's markers.
+          path: ${{ runner.temp }}/green
           # One layout for one leg or two: every marker lands as green/green-tip-JOB.
           merge-multiple: true
       - name: Write each green leg's tip under refs/cmux-ci/base-JOB-tip
@@ -413,13 +414,13 @@ jobs:
           # Before, the legs were read from the REST jobs list, which answered HTTP 403 (the installation's
           # shared quota) in 2 of 3 runs on 11-28 (46147369726, 46154621189) and on all 4 tries in 46206931100.
           green=""
-          for marker in green/green-tip-*; do
+          for marker in "$RUNNER_TEMP"/green/green-tip-*; do
             [[ -f "$marker" ]] || continue
             [[ "$(head -c 40 "$marker")" == "$GITHUB_SHA" ]] || { echo "::warning::$marker names another tip; skipped"; continue; }
-            green+="${marker#green/green-tip-} "
+            green+="${marker#"$RUNNER_TEMP"/green/green-tip-} "
           done
-          if [[ -z "$green" && -d green ]] && find green -type f | grep -q .; then
-            echo "::warning::Markers downloaded but none matched green/green-tip-JOB: $(find green -type f | tr '\n' ' ')"
+          if [[ -z "$green" && -d "$RUNNER_TEMP/green" ]] && find "$RUNNER_TEMP/green" -type f | grep -q .; then
+            echo "::warning::Markers downloaded but none matched green/green-tip-JOB: $(find "$RUNNER_TEMP/green" -type f | tr '\n' ' ')"
           fi
           [[ -n "$green" ]] || { echo "::notice::No leg passed on this tip; nothing to record."; exit 0; }
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"

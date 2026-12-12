@@ -4090,6 +4090,10 @@ jobs:
       - *select-xcode
       - *select-xcode-sdk
 
+      # A persistent Mac keeps the workspace between jobs: start both download directories empty, so a file an
+      # earlier job left there is never verified or published as this run's.
+      - name: Empty the signed app and daemon asset download directories
+        run: rm -rf signed-app-handoff remote-daemon-assets
       - name: Download signed app (parallel ranges)
         id: fetch-signed-app
         continue-on-error: true
@@ -4223,6 +4227,10 @@ jobs:
       - *select-xcode
       - *select-xcode-sdk
       # Why: 2026-11-26-verify-final-dmg-nightly-download-final-dmg-parallel-ranges.md
+      # A persistent Mac keeps the workspace between jobs: start the DMG download directory empty, so a DMG an
+      # earlier job left there is never verified or handed on as this run's.
+      - name: Empty the final DMG download directory
+        run: rm -rf final-dmg
       - name: Download final DMG (parallel ranges)
         id: fetch-final-dmg
         if: &shared-if-12 needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true'

@@ -229,6 +229,7 @@ jobs:
     steps:
       # The reader comes from the base, never the pull request's tree (as cmux-next.yml's app compile reads it).
       - name: Checkout the trusted compile result reader
+        id: checkout-first
         if: ${{ needs.plan.outputs.needed == 'true' }}
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -236,7 +237,19 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           sparse-checkout: scripts/ci
           persist-credentials: false
+      # Both tries tolerate a failure, as the first always did; the Lay runs only into a directory one of them cleaned.
+      - name: Retry the checkout, so the Lay below never writes into a stale directory
+        id: checkout-retry
+        if: steps.checkout-first.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      # Only the read of a needed compile uses scripts/ci, and only then did the checkout above clean it.
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "(needs.plan.outputs.needed == 'true') && (steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
