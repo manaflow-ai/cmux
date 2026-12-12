@@ -172,6 +172,19 @@ where
     Some(Bounds { lower, upper: swift_max(lower, upper) })
 }
 
+/// How far the gap between two trading columns may go past an end of the part of the strip the window shows, in
+/// points. `cover` is how much of the strip a floating dock hides at that end.
+///
+/// The strip rests a column's edge one end gap inside the window's edge (`ColumnStripGeometry.snapOffsets`), and the
+/// widest column fills the strip between its two end gaps. With the columns' gap at the ends too, the gap beside
+/// such a column lies exactly on the end gap and this is 0, to the bit. Under the Shell style the ends have none
+/// (`LayoutStyle.stripOuterGap`), so that gap is out of view by its whole width; a trade that stopped it at the
+/// window's edge left the column one gap short of the strip's width. Under a cover there is no end gap to lie on:
+/// the next column's leading edge stops at the cover's edge, in every style.
+fn past_an_open_end(cover: f64, gap: f64, outer_gap: f64) -> f64 {
+    if cover > 0.0 { 0.0 } else { gap - outer_gap }
+}
+
 /// What a keyboard trade between two neighbor strip columns reads: the strip, the two columns' shown frames, their
 /// minimum widths and stored shares, and where the strip's camera rests.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -218,6 +231,10 @@ pub struct TradeCandidates {
 /// The width trade of a key press between two neighbor strip columns: whole device pixels from the widths the columns
 /// show, stopped where a column reaches its minimum (rounded up to a pixel) or the widest share, and where the divider
 /// would leave the part of the strip the window shows. None when the press would move nothing.
+///
+/// The divider is the gap between the two columns. It stays in the shown part of the strip, but at an end of the
+/// strip that nothing covers it may leave by what the strip's end gap is short of it (`past_an_open_end`): the whole
+/// gap under the Shell style, so a column there reaches the strip's width, and nothing with the same gap at the ends.
 #[must_use]
 pub fn trade(input: &TradeInput) -> Option<TradeCandidates> {
     let (strip, gap, scale, delta) = (input.strip_width, input.gap, input.scale, input.delta);
@@ -246,8 +263,9 @@ pub fn trade(input: &TradeInput) -> Option<TradeCandidates> {
     if let Some(offset) = input.strip_offset {
         let leading = swift_max(0.0, input.uncovered_min_x - input.strip_min_x);
         let trailing = swift_max(0.0, input.strip_min_x + strip - input.uncovered_max_x);
-        most = swift_min(most, offset + strip - trailing - input.right_min_x);
-        least = swift_max(least, offset + leading - input.left_max_x);
+        let past = |cover: f64| past_an_open_end(cover, gap, input.outer_gap);
+        most = swift_min(most, offset + strip - trailing - input.right_min_x + past(trailing));
+        least = swift_max(least, offset + leading - input.left_max_x - past(leading));
     }
     let room = swift_max(0.0, if delta > 0.0 { most } else { -least });
     let pixels =
