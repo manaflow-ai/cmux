@@ -794,9 +794,14 @@ impl Daemon {
             }
         }
         let flush_ms = ms(flush);
+        let log_from = std::fs::metadata(&self.log).map_or(0, |m| m.len());
         let started = Instant::now();
         self.stop();
         let shutdown_ms = ms(started);
+        // A stop over its 1 s names where it went: the daemon's own lines from the SIGTERM on.
+        if shutdown_ms > 1_000 {
+            print_log_from(&self.log, log_from, shutdown_ms);
+        }
         if std::env::var_os("ACPMUX_GOD_DAEMON_LOG").is_some() {
             let text = std::fs::read_to_string(&self.log).unwrap_or_default();
             let marks = ["shutdown took", "handoff timing", "persistence ran"];
@@ -868,6 +873,18 @@ fn print_daemon_log(path: &Path) {
         tail.len(),
         String::from_utf8_lossy(&tail)
     );
+}
+
+/// The daemon's lines from byte `from` on (at most 32 KiB), one `GOD-STOP-LOG` line each.
+fn print_log_from(path: &Path, from: u64, shutdown_ms: u64) {
+    let Ok(mut file) = std::fs::File::open(path) else { return };
+    let _ = file.seek(SeekFrom::Start(from));
+    let mut text = Vec::new();
+    let _ = file.take(32 * 1024).read_to_end(&mut text);
+    println!("GOD-STOP-LOG shutdown {shutdown_ms} ms, {} bytes from the SIGTERM:", text.len());
+    for line in String::from_utf8_lossy(&text).lines() {
+        println!("GOD-STOP-LOG {line}");
+    }
 }
 
 /// How long the client waits for the marker's notice after the attaches.

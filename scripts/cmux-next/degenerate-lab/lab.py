@@ -424,6 +424,7 @@ def part_daemon(args, scale: float, load: str, out: Path) -> dict:
     perf = start_perf_watch(args, out) if args.profile else None
     # The phase the run is under (idle, cpu, mem, recovered), for the test's prints.
     env["ACPMUX_GOD_LOAD"] = load
+    env.setdefault("ACPMUX_GOD_DAEMON_LOG", "info,handoff_timing=debug")
     # The whole ignored suite under a held stressor ran past 3600 s (exit 124, run
     # 46249700897): a loaded phase gets 90 minutes, which the 150-minute job still holds.
     timeout = args.timeout if load in ("idle", "recovered") else max(args.timeout, 5400)
