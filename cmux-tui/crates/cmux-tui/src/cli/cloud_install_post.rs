@@ -20,7 +20,6 @@
 
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::io::{Read as _, Write as _};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -32,36 +31,7 @@ const STAGGER: Duration = Duration::from_secs(1);
 const MAX_TIMEOUT_SECS: u64 = 60;
 const MAX_ATTEMPTS: usize = 3;
 
-/// `Some(exit code)` when `args` is `cloud install-post`.
-pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (_global, command_args) = super::parse_globals(args).ok()?;
-    let [cloud, noun, rest @ ..] = command_args.as_slice() else { return None };
-    if cloud != "cloud" || noun != "install-post" {
-        return None;
-    }
-    let answer = if rest.is_empty() {
-        let mut input = Vec::new();
-        match std::io::stdin().read_to_end(&mut input) {
-            Ok(_) => post_blocking(&input),
-            Err(_) => failure("invalid", "the request could not be read"),
-        }
-    } else {
-        failure("invalid", "cmux cloud install-post takes its request as JSON on stdin")
-    };
-    let mut stdout = std::io::stdout().lock();
-    let written = writeln!(stdout, "{answer}").and_then(|()| stdout.flush());
-    Some(if written.is_ok() && answer.get("ok") == Some(&Value::Bool(true)) { 0 } else { 1 })
-}
-
-fn post_blocking(input: &[u8]) -> Value {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-        Ok(runtime) => runtime.block_on(post(input)),
-        Err(error) => failure("transport", &error.to_string()),
-    }
-}
-
-fn failure(kind: &str, message: &str) -> Value {
+pub(super) fn failure(kind: &str, message: &str) -> Value {
     json!({"ok": false, "error": {"kind": kind, "message": message}})
 }
 

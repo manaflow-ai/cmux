@@ -139,6 +139,8 @@ mod cloud_secret;
 #[cfg(unix)]
 mod cloud_start_chat;
 #[cfg(unix)]
+mod cloud_stdin;
+#[cfg(unix)]
 mod cloud_team_keys;
 #[cfg(unix)]
 mod cloud_watch;
@@ -1178,12 +1180,8 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| cloud_machine_io::run_if_requested(args))
         .or_else(|| cloud_api::run_if_requested(args))
         .or_else(|| cloud_hands::run_if_requested(args))
-        .or_else(|| cloud_apps_relay::run_if_requested(args))
-        .or_else(|| cloud_automation_relay::run_if_requested(args))
+        .or_else(|| cloud_stdin::run_if_requested(args))
         .or_else(|| cloud_watch::run_if_requested(args))
-        .or_else(|| cloud_auth_handoff_relay::run_if_requested(args))
-        .or_else(|| cloud_install_post::run_if_requested(args))
-        .or_else(|| cloud_web_session::run_if_requested(args))
         .or_else(|| machine_request::run_if_requested(args))
         .or_else(|| machine_keep_warm::run_if_requested(args))
         .or_else(|| machine_resize::run_if_requested(args))
