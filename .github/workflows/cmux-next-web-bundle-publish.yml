@@ -138,8 +138,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-web-bundle-publish
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # The build runs third-party npm code (bun install, Vite), so it holds no
   # secret: it packs the archive and the manifest as a workflow artifact. The

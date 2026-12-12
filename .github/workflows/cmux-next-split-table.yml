@@ -51,8 +51,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-split-table
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # The id ends in -fleet: the gateway runner's hook admits thin cmux-ci client jobs by that suffix.
   measure-fleet:

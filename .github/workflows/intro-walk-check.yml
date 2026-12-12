@@ -39,8 +39,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: intro-walk-check
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   walk:
     needs: [ci-infra-overlay]

@@ -63,8 +63,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cloud-vm-image-promote
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # production only, before any job names the production environment (a job that names a missing
   # environment creates it, unprotected): it must exist and allow feat-cmux-next only.

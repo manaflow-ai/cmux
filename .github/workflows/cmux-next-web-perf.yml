@@ -59,8 +59,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-web-perf
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   measure:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.suite != 'stress' }}

@@ -62,8 +62,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-web-pieces
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   switch:
     if: ${{ github.ref == 'refs/heads/feat-cmux-next' }}

@@ -108,8 +108,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cloud-capture-provision
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   provision:
     # The staging server key is handed only to feat-cmux-next's own code.

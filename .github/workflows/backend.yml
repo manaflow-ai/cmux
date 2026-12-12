@@ -155,8 +155,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: backend
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # The API Worker suite on workerd, split over 12 jobs by file (vitest --shard). Whole it needs about 5 CPU hours
   # (backend job 137197421652: 15 workers, 1231 s); the pool packs up to 4 runners on one 16 vCPU VM, so one job may

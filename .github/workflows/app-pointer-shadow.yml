@@ -30,8 +30,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: app-pointer-shadow
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   pointer:
     name: point the shadow NIGHTLY at the newest notarized landed commit

@@ -101,6 +101,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-tui-artifacts
+      public: true
       # Every job of this run waits on this one. On the nightly path (dispatches, nightly-next, feat-cmux-next,
       # release-next and rc/* pushes) it takes cmux-need-xl like tree-preflight: on 2026-12-10 it queued 34 min on a
       # full cmux-linux (119 of 119 busy) while cmux-need-xl picked up at once, and nightly-next run 48470228259 waited
@@ -115,8 +116,6 @@ jobs:
         startsWith(github.ref, 'refs/heads/feat-cmux-next-') || github.run_attempt != 1 ||
         format('{0}', vars.CMUX_TUI_BRANCH_ON_REQUEST) == '0' || format('{0}', vars.CMUX_TUI_UNASKED_PUSH_NO_RUNNER) == '0' ||
         contains(github.event.head_commit.message, 'Cmux-Daemon-Tests:')) }}
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   reject-untrusted-pin-ref:
     name: refuse cmux-tui pin ref

@@ -60,8 +60,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-cmux-testflight
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # Marketing version and build number, decided where the App Store Connect key may be (read only: the
   # record's App Store versions and newest builds), before the archive, which holds no secret.

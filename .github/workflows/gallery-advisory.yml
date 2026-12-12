@@ -106,8 +106,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: gallery-advisory
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # Drafts skip until they are marked ready, and CI_QUOTA_HOLD=1 pauses the
   # receipt while the GITHUB_TOKEN budget is reserved for the nightly

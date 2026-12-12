@@ -6,7 +6,7 @@ cloud-journey's --model stub setup, for a chat that moves: no real model and no 
   - model_stub.py on 127.0.0.1, a free port, scripted by cloud-move-matrix-stub.json (the matrix's prompts);
   - a made-up ChatGPT sign-in (auth.json), as stubCodexAuth: unsigned JWTs with an expiry far ahead and a fresh
     last_refresh, so Codex never refreshes it against OpenAI;
-  - config.toml pointed at the stub by codex_stub_config.py, the program cloud-journey runs (CODEX_STUB_CONFIG).
+  - config.toml pointed at the stub by codex_stub_config.py, the program cloud-journey runs (codexStubConfig()).
 
   codex-stub-home.py pick-home HOME WORK  print the folder the stub's Codex goes in: HOME/.codex, unless that holds a
                                          real login or config (then WORK/codex-home)

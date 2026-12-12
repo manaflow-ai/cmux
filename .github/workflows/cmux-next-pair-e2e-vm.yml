@@ -70,8 +70,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-pair-e2e-vm
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   pair-e2e:
     if: github.repository == 'manaflow-ai/cmux'

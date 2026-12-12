@@ -42,8 +42,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: vault-e2e
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   proof:
     if: github.repository == 'manaflow-ai/cmux' && (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' || github.event.pull_request.head.repo.full_name == github.repository)

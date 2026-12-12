@@ -87,8 +87,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cloud-vm-image-roll
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   platform-readiness:
     if: github.event_name == 'workflow_dispatch' && inputs.platform_readiness

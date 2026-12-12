@@ -195,7 +195,7 @@ def script(browser_url: str, marker: str, folder_file: str | None,
 
 
 def codex_config_program() -> str:
-    """cloud-journey.ts CODEX_STUB_CONFIG: the program it reads (tests/fixtures/model-stub/codex_stub_config.py), so the
+    """cloud-journey.ts codexStubConfig(): the program it reads (tests/fixtures/model-stub/codex_stub_config.py), so the
     journey, the move matrix and the proof point Codex the same way."""
     return CODEX_CONFIG.read_text(encoding="utf-8").rstrip()
 

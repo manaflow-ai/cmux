@@ -52,8 +52,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: app-platform
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   check:
     name: app platform (runtime, SDK, samples, first-party forks)

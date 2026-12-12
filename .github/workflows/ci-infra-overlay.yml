@@ -18,6 +18,13 @@ on:
         description: Kept for callers that pass it; a pull request's fetch takes the hosted gate switch, every other event the gate label on attempt 1.
         type: boolean
         default: false
+      public:
+        description: >-
+          Fetch cmux's public ci-infra/stable copy on every event, with no key. A workflow anyone with write access can
+          dispatch passes this and no CI_INFRA_DEPLOY_KEY: a dispatchable job that receives a secret must name an
+          environment (tests/test_supplychain_security.py), and the public copy needs none.
+        type: boolean
+        default: false
       runner:
         description: >-
           An owned label for fetch-public instead of the shared cmux-linux pool: the label the caller's own jobs take, so
@@ -53,15 +60,16 @@ jobs:
   # queued jobs as this one on 2026-12-12 01:47Z (cmux#79859). Any other gate value keeps the gate/overflow route.
   fetch-public:
     name: cmux-infra scripts/ci at ci-infra/stable (public)
+    # A dispatchable caller (inputs.public) takes it on every event: it passes no key.
     # vars.CI_INFRA_PUBLIC_FETCH == '1' (2026-12-11): every event fetches the public mirror (ci-infra/stable carries the
     # same cmux-infra sha as ci-stable) on the Linux pool, so no push, dispatch or schedule run waits on cmux-need-secret
     # for a one-minute fetch. The pr-router pull-request path is hosted below and avoids the shared cmux-linux queue.
     # An outsider-started event (pull_request_target, issues, issue_comment) never lands here on an owned host: it takes
-    # fetch-secret's one-job JIT label (tests/test_ci_fork_runner_routing.py INSIDER_EVENTS_CONDITION).
+    # fetch-secret's one-job JIT label, or a hosted runner for a public caller, which passes no key (tests/test_ci_fork_runner_routing.py INSIDER_EVENTS_CONDITION).
     # Both jobs here hold the same-repository gate (tests/test_ci_fork_runner_routing.py), so a fork's
     # pull_request_target run starts neither; its jobs fall back to cmux's own scripts/ci.
-    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && inputs.enabled && (github.event_name == 'pull_request' || vars.CI_INFRA_PUBLIC_FETCH == '1' && contains(fromJSON('["push","schedule","workflow_dispatch","workflow_run","merge_group","check_run"]'), github.event_name)) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.name == 'pr-router' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.runner || startsWith(vars.CI_GATE_LINUX, 'blacksmith-') && fromJSON(vars.RUNNER_POOLS || '{}').linux_owned_small || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && inputs.enabled && (github.event_name == 'pull_request' || inputs.public || vars.CI_INFRA_PUBLIC_FETCH == '1' && contains(fromJSON('["push","schedule","workflow_dispatch","workflow_run","merge_group","check_run"]'), github.event_name)) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.name == 'pr-router' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.public && !contains(fromJSON('["push","schedule","workflow_dispatch","workflow_run","merge_group","check_run"]'), github.event_name) && 'ubuntu-24.04' || inputs.runner || startsWith(vars.CI_GATE_LINUX, 'blacksmith-') && fromJSON(vars.RUNNER_POOLS || '{}').linux_owned_small || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions: {}
     steps:
@@ -143,16 +151,18 @@ jobs:
 
   fetch:
     name: cmux-infra scripts/ci at ci-stable
-    # Pushes, schedules and dispatches pass CI_INFRA_READ_TOKEN here (pull requests take fetch-public), so this job
-    # names an environment (tests/test_supplychain_security.py). ci-routing-agent has no branch policy or secrets;
-    # deployment: false records no deployment per run.
+    # Pushes, schedules and dispatches of a caller that is not public pass CI_INFRA_DEPLOY_KEY here (pull
+    # requests and inputs.public callers take fetch-public), so this job names an environment
+    # (tests/test_supplychain_security.py). ci-routing-agent has no branch policy or secrets; deployment: false records
+    # no deployment per run.
     environment:
       name: ci-routing-agent
       deployment: false
-    # Every other event (push, schedule, dispatch, NIGHTLY's callers) reads the deploy key on the one-job secret label,
-    # as main's twin does: never a shared cmux-need-gate or cmux-linux host. A pull request takes fetch-public above,
-    # so this job is off every PR's critical path (the reason cmux#79265 moved it to the gate label).
-    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && inputs.enabled && github.event_name != 'pull_request' && (vars.CI_INFRA_PUBLIC_FETCH != '1' || !contains(fromJSON('["push","schedule","workflow_dispatch","workflow_run","merge_group","check_run"]'), github.event_name)) }}
+    # Every other event of a caller that is not public (push, schedule, dispatch, NIGHTLY's callers) reads the deploy key
+    # on the one-job secret label, as main's twin does: never a shared cmux-need-gate or cmux-linux host. A pull request or
+    # a public caller takes fetch-public above, so this job is off every PR's critical path (the reason cmux#79265 moved it
+    # to the gate label). Exactly one of fetch and fetch-public runs for any enabled event.
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && inputs.enabled && github.event_name != 'pull_request' && !inputs.public && (vars.CI_INFRA_PUBLIC_FETCH != '1' || !contains(fromJSON('["push","schedule","workflow_dispatch","workflow_run","merge_group","check_run"]'), github.event_name)) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: holds the cmux-infra deploy key
     timeout-minutes: 5
     permissions: {}

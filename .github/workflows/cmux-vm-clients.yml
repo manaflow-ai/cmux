@@ -76,8 +76,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-vm-clients
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   rust:
     # A feat-cmux-next pull request runs this job's commands as the ci/steps.toml step `cmux-vm-clients-rust`
