@@ -1652,6 +1652,12 @@ rest_merge_method() {
   printf '%s\n' "$method"
 }
 
+# True when the PR is merged and its head is the pinned head: a merge whose answer was lost.
+merged_at_pinned_head() {
+  local state
+  state=$(gh pr view "$num" --repo "$repo" --json state,headRefOid 2>/dev/null | jq -r '.state + " " + .headRefOid') || return 1
+  [ "$state" = "MERGED $sha" ]
+}
 merge_error_file=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-graphql.XXXXXX")
 if ! gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge_error_file"; then
   if graphql_quota_error "$merge_error_file"; then
@@ -1676,10 +1682,32 @@ if ! gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge
     rm -f "$merge_error_file"
     # The shim's own progress notes ("gh-quota: waiting up to 80s for the gh hub ...") are not gh's reason.
     merge_reason=$(grep -v '^[[:space:]]*$' <<<"$merge_error" | grep -Ev '^gh-quota: (waiting up to|still waiting on)' | head -n 1 || true)
-    refuse_with_details \
-      "not merged: gh pr merge refused $ref at $sha: ${merge_reason:-no error text}" \
-      "$merge_error" \
-      'repair what gh pr merge names, then retry the exact head'
+    # gh pr merge's answer can be lost while the merge goes on: on a chat-only host the gh-quota shim hands
+    # the merge to the land executor and stops listening after its bound. cmux-infra#6606 merged at
+    # 22:12:35Z while this printed "not merged ... refused" (2026-12-12). Read the PR before refusing:
+    # merged at this head is a merge; a merge the executor still owns ends on that handoff (exit 75, no
+    # verdict), never on "refused".
+    if merged_at_pinned_head; then
+      echo "note: gh pr merge gave no clean answer ($merge_reason), but $ref is merged at $sha" >&2
+    elif grep -Eq 'land executor|land queue' <<<"$merge_error"; then
+      handoff_wait=${GH_MERGE_GREEN_HANDOFF_WAIT_S:-60}
+      handoff_since=$(date +%s)
+      until merged_at_pinned_head; do
+        if [ $(( $(date +%s) - handoff_since )) -ge "$handoff_wait" ]; then
+          waker=$(grep -Eo 'cmux-gh land status [^ )]+' <<<"$merge_error" | head -n 1 || true)
+          outcome="handed off to the land executor at $sha, not merged yet; it owns the merge now (read it: ${waker:-cmux-gh land status $ref}; do not re-run)"
+          printf 'note: %s is with the land executor: %s\n' "$ref" "$merge_reason" >&2
+          exit 75
+        fi
+        sleep 10
+      done
+      echo "note: the land executor merged $ref at $sha" >&2
+    else
+      refuse_with_details \
+        "not merged: gh pr merge refused $ref at $sha: ${merge_reason:-no error text}" \
+        "$merge_error" \
+        'repair what gh pr merge names, then retry the exact head'
+    fi
   fi
 fi
 rm -f "$merge_error_file"
