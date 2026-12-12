@@ -131,6 +131,33 @@ import Testing
         #expect(again.controller.store?.state.ui.scroll.pinnedToBottom == false)
     }
 
+    @Test func closingBeforeFirstLayoutKeepsThePreviousReadingPlace() async throws {
+        let rig = try await HomeChatRig(history: 300)
+        defer { rig.stop() }
+        close(rig.view, in: rig)
+
+        let first = try await open(rig)
+        try scrollUp(first, by: 600)
+        let left = try #require(place(first, "scrolled up"))
+        close(first, in: rig)
+        let anchor = try #require(rig.store.scrollAnchor(for: HomeChatRig.conversation))
+
+        let interrupted = MessagesLabHomeView(store: rig.store, conversation: HomeChatRig.conversation,
+                                              me: rig.me, wake: HomeChatRig.NoWake())
+        interrupted.setBareTop()
+        let pane = try #require(rig.window.contentView)
+        pane.addSubview(interrupted)
+        #expect(interrupted.projection.placesOnOpen)
+        close(interrupted, in: rig)
+        #expect(rig.store.scrollAnchor(for: HomeChatRig.conversation) == anchor)
+
+        let again = try await open(rig)
+        defer { again.stop() }
+        let back = try #require(place(again, "reopened after an interrupted switch"))
+        #expect(back.message == left.message)
+        #expect(abs(back.offset - left.offset) < 1)
+    }
+
     @Test func aChatScrolledUpThenBackToTheBottomOpensAtTheNewest() async throws {
         let rig = try await HomeChatRig(history: 300)
         defer { rig.stop() }
