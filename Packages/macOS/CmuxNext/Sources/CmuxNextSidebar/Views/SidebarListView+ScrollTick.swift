@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextWakeups
+import QuartzCore
 
 /// What the list keeps between the two calls AppKit makes for one clip move, so a scroll tick does its work once.
 struct SidebarScrollTick {
@@ -13,6 +14,9 @@ struct SidebarScrollTick {
     let pointerRest = DemandTimer(owner: "SidebarListView.pointerRest")
     /// The list's one tracking area (`keepHoverArea`).
     var hoverArea: NSTrackingArea?
+    /// How many reads of the held drag run now (`updateDrag`, the edge autoscroll's tick): a move of the clip inside
+    /// one is that read's own doing, and is not read again (`dragFollowsScroll`).
+    var dragReads = 0
 }
 
 // One scroll tick: AppKit's ask for the move's content, then the clip's bounds notification.
@@ -35,10 +39,38 @@ extension SidebarListViewComponents {
     /// hit-test the hover again for the same clip (62 of 185 realize samples while scrolling 1,450 workspaces,
     /// sample-scroll 2026-12-07).
     func clipMoved() {
+        defer { dragFollowsScroll() } // a held drag is read where the pointer is over the rows now
         let prepared = scrollTick.clipRealizedByPrepare
         scrollTick.clipRealizedByPrepare = nil
         if let prepared, prepared == enclosingScrollView?.contentView.bounds { return }
         realizeVisibleRows()
+    }
+
+    // MARK: - A held drag while the list scrolls
+
+    /// The clip moved under a held drag with no move of the pointer (a wheel, a trackpad, a key). The card is a view
+    /// of the scrolled list and the gap is among its rows, so both went with the content, away from the pointer,
+    /// until the pointer's next move: the card trailed the hand and the gap stood rows from it. The drag is read
+    /// again where the pointer is, in the turn of the clip's move, as the edge autoscroll's tick reads it after its
+    /// own scroll. Not before the drag's first read (a lift has no pointer yet), and not while the list is at work on
+    /// its rows (a read of the drag, a pass over the rows, a reload under the drag, its own shift of the viewport):
+    /// each of those moves the clip itself and reads the drag where it needs it.
+    func dragFollowsScroll() {
+        guard let drag, drag.readRevision != nil, scrollTick.dragReads == 0, passRowGeometry == nil, !springsRows,
+              !isShiftingViewport else { return }
+        updateDrag(windowPoint: drag.lastWindowPoint)
+    }
+
+    /// A read of the held drag begins (`updateDrag`): the time it began at, for `dragReadEnded(since:)`.
+    func dragReadBegins() -> CFTimeInterval {
+        scrollTick.dragReads += 1
+        return CACurrentMediaTime()
+    }
+
+    /// The read of the held drag that began at `started` ended: its main-thread time is the last drag move's.
+    func dragReadEnded(since started: CFTimeInterval) {
+        scrollTick.dragReads -= 1
+        lastDragWorkMs = (CACurrentMediaTime() - started) * 1000
     }
 
     // MARK: - A leaving row's view goes straight to an entering row

@@ -52,8 +52,10 @@ final class SidebarDragAutoscroll {
         // At the content edge there is nothing to scroll: stop until the
         // pointer moves again.
         guard y != b.minY else { return false }
+        list.scrollTick.dragReads += 1 // the tick reads the drag itself, below: the clip's move does not read it too
         clip.scroll(to: NSPoint(x: b.minX, y: y))
         scrollView.reflectScrolledClipView(clip)
+        list.scrollTick.dragReads -= 1
         if list.drag != nil {
             list.updateDrag(windowPoint: windowPoint)
         } else if let external = list.external {
