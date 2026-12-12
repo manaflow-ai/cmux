@@ -153,8 +153,9 @@ def jobs_with_the_overlay(root: Path = ROOT) -> set[tuple[str, str]]:
 
 
 def overlay_supplied(run: list[str], root: Path = ROOT) -> frozenset[str]:
-    """The run scripts and siblings under scripts/ci that the ci-stable artifact supplies."""
+    """The run scripts and same-overlay dependencies that ci-stable supplies."""
     supplied: set[str] = set()
+    pending: list[tuple[str, str]] = []
     marker = "/" + OVERLAY_DIR + "/"
     for script in run:
         if not (root / script).is_file():
@@ -167,8 +168,15 @@ def overlay_supplied(run: list[str], root: Path = ROOT) -> frozenset[str]:
                 continue
             overlay_dir = script[:index] + "/" + OVERLAY_DIR
         supplied.add(script)
-        supplied.update(dep for dep in static_refs(script, root)
-                        if dep.startswith(overlay_dir + "/") and (root / dep).is_file())
+        pending.append((script, overlay_dir))
+    while pending:
+        script, overlay_dir = pending.pop()
+        for dep in static_refs(script, root):
+            if (dep in supplied or not dep.startswith(overlay_dir + "/")
+                    or not (root / dep).is_file()):
+                continue
+            supplied.add(dep)
+            pending.append((dep, overlay_dir))
     return frozenset(supplied)
 
 
@@ -664,7 +672,15 @@ class FixTests(unittest.TestCase):
         )
         overlay = root / "scripts/ci/overlay.sh"
         overlay.parent.mkdir(parents=True, exist_ok=True)
-        overlay.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+        overlay.write_text(
+            '#!/usr/bin/env bash\n'
+            'here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)\n'
+            'source "$here/first.sh"\n', encoding="utf-8")
+        (overlay.parent / "first.sh").write_text(
+            '#!/usr/bin/env bash\n'
+            'here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)\n'
+            'source "$here/second.sh"\n', encoding="utf-8")
+        (overlay.parent / "second.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
         self.assertEqual(find_misses(workflow_sets(root), root), [])
 
     def test_fix_adds_a_run_script_from_a_nested_working_directory(self) -> None:
