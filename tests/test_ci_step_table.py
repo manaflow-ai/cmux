@@ -781,7 +781,7 @@ class NightlyGateTest(unittest.TestCase):
         step = ci_steps.load(ci_steps.TABLE).steps["webviews-checks"]
         self.assertIn("--base", step.run)
         self.assertIn("--skip typecheck", step.run)
-        self.assertEqual(step.tier, "push", "a full-tier head's ci-web react-apps-check runs them; no second run")
+        self.assertEqual(step.tier, "pr", "the label-free land gates run it at every landing head (controller_land_gates)")
 
     def test_hook_tests_keep_their_gate_without_spending_the_typecheck_timeout(self) -> None:
         table = ci_steps.load()
@@ -1998,7 +1998,7 @@ class SetupTest(unittest.TestCase):
     def test_the_tables_tool_steps_are_push_tier_and_the_workflow_runs_the_pr_tier(self) -> None:
         # web-tests-affected (cmux#63314) is the one pull request tier step with a tool: it runs only the web tests a
         # change reaches, so it exists for the pull request tier; a push runs every web test in the push-tier shards.
-        pr_tier_tool_steps = {"web-tests-affected", "memory-per-item", "vm-image-pins", "api-compat-surface"}  # #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143); api-compat-surface: the snapshot check on the PR that changes the schema (cmux#66085)
+        pr_tier_tool_steps = {"web-tests-affected", "memory-per-item", "vm-image-pins", "api-compat-surface", "webviews-checks"}  # #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143); api-compat-surface: the snapshot check on the PR that changes the schema (cmux#66085)
         for step in ci_steps.load().steps.values():
             if step.job == "linux" and step.needs:
                 self.assertEqual(step.tier, "pr" if step.name in pr_tier_tool_steps else "push", step.name)

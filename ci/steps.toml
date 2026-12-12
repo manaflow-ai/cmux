@@ -3367,7 +3367,8 @@ run = "python3 tests/test_web_lint_prepush.py"
 # webviews-typecheck ran past its N s"). The bound now fits both passes under load; a real red still fails.
 [step.webviews-checks]
 job = "linux"
-tier = "push"
+# Pull request tier, so the controller's label-free land gates run it (ci_steps.controller_land_gates leaves push-tier
+# steps out): #76215, #77774 and #76935 merged with no ready-to-land label and nine webviews checks went red (Dec 8-10).
 land_gate = true
 timeout = 900
 title = "Webviews checks (check:*, new findings only)"
