@@ -89,6 +89,14 @@ public final class ChiefSession {
     public private(set) var isReconnecting = false
     /// The backend the store runs on.
     public private(set) var backend: any ConversationBackend
+    /// The backend's log of failed turns, asked for once per backend. `refresh()` runs for every
+    /// store event and asked each time with a cast to a protocol most backends do not adopt. The
+    /// Swift runtime answers such a cast from a cache of misses that it drops whenever a library
+    /// loads, and then searches every conformance in the app again: 12 ms inside one frame of a
+    /// fling on the iOS 27.2 simulator (2026-12-12).
+    @ObservationIgnored private var failureSource: (of: ObjectIdentifier, source: (any ChiefFailureSource)?)?
+    /// How many times a backend was asked whether it keeps failed turns (tests).
+    @ObservationIgnored private(set) var failureSourceLookups = 0
     /// Who is in the conversation; the Cloud Chief's ids come with its backend.
     public private(set) var identity: ChiefIdentity
     /// The brain's engine controls, when the backend is the Mac's Chief.
@@ -297,6 +305,7 @@ public final class ChiefSession {
         holdsLiveTyping = false
         liveTypingLingers = false
         self.backend = backend
+        failureSource = nil
         // A recording Chief names on a line of its own plays as a video bubble, read from this Mac (ChiefLocalVideo).
         if let daemon = backend as? ChiefDaemonBackend, let files = fileSource as? LinkFileArtifactSource {
             daemon.useMovies(.over(files))
@@ -937,6 +946,16 @@ public final class ChiefSession {
         loadEngine()
     }
 
+    /// The backend's failed turns, when it keeps them (`failureSource`).
+    private var failures: (any ChiefFailureSource)? {
+        let id = ObjectIdentifier(backend)
+        if let failureSource, failureSource.of == id { return failureSource.source }
+        failureSourceLookups += 1
+        let source = backend as? any ChiefFailureSource
+        failureSource = (id, source)
+        return source
+    }
+
     private func refresh() {
         // The newest message in memory, wherever the store's window is (`newestLoaded`).
         let newest = store.newestLoaded.last { $0.seq != nil && !$0.isScheduled }
@@ -952,7 +971,7 @@ public final class ChiefSession {
         // A failed turn is offered for Try Again only while it is the newest message.
         let failure = newest.flatMap { message in
             message.senderID == identity.chiefID
-                ? (backend as? any ChiefFailureSource)?.failureLog.failure(messageID: message.id) : nil
+                ? failures?.failureLog.failure(messageID: message.id) : nil
         }
         if failure != lastTurnFailure || (failure == nil ? nil : newest?.id) != lastTurnFailureID {
             lastTurnFailure = failure

@@ -9,10 +9,13 @@ import Testing
     /// The callback ran after the whole switch: that frame shows it, and the next ends the response.
     @Test func theFrameAfterTheOneThatShowsItEndsTheResponse() {
         var response = Response()
-        #expect(!response.frame(timestamp: 10.000, requested: 10.010, onScreen: false))
-        #expect(response.frame(timestamp: 10.087, requested: 10.010, onScreen: true), "the open's time is taken here")
+        let before = response.frame(timestamp: 10.000, requested: 10.010, onScreen: false)
+        let shows = response.frame(timestamp: 10.087, requested: 10.010, onScreen: true)
+        #expect(!before)
+        #expect(shows, "the open's time is taken here")
         #expect(response.seen && !response.ended, "the commit can still follow this frame's callback")
-        #expect(!response.frame(timestamp: 10.104, requested: 10.010, onScreen: true))
+        let after = response.frame(timestamp: 10.104, requested: 10.010, onScreen: true)
+        #expect(!after)
         #expect(response.ended)
     }
 
@@ -22,12 +25,15 @@ import Testing
     /// the commit's frame stays in the response.
     @Test func aFrameFromBeforeTheRequestDoesNotShowTheOpen() {
         var response = Response()
-        #expect(!response.frame(timestamp: 10.026, requested: 10.033, onScreen: true))
+        let stale = response.frame(timestamp: 10.026, requested: 10.033, onScreen: true)
+        #expect(!stale)
         #expect(!response.seen && !response.ended)
         // The commit ran: 18.4 ms, in the frame that shows the conversation.
-        #expect(response.frame(timestamp: 10.131, requested: 10.033, onScreen: true))
+        let shows = response.frame(timestamp: 10.131, requested: 10.033, onScreen: true)
+        #expect(shows)
         #expect(!response.ended, "the frame that shows it is a response frame")
-        #expect(!response.frame(timestamp: 10.159, requested: 10.033, onScreen: true))
+        let after = response.frame(timestamp: 10.159, requested: 10.033, onScreen: true)
+        #expect(!after)
         #expect(response.ended)
     }
 
@@ -35,7 +41,8 @@ import Testing
     @Test func framesBeforeTheConversationIsOnScreenAreTheResponse() {
         var response = Response()
         for step in 0..<12 {
-            #expect(!response.frame(timestamp: 5 + Double(step) / 60, requested: 5, onScreen: false))
+            let shows = response.frame(timestamp: 5 + Double(step) / 60, requested: 5, onScreen: false)
+            #expect(!shows)
         }
         #expect(!response.seen && !response.ended)
     }
