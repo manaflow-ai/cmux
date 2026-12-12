@@ -22,9 +22,14 @@ public nonisolated struct PageHostGlassSurface: Equatable, Sendable {
     /// View points per CSS pixel the page measured ``rect`` at (the report's `zoom`, the zoom the page
     /// renders at); nil from a page that sends none, which the view's own zoom then places.
     public var zoom: CGFloat?
+    /// Whether the App's glass draws its theme edge (``OverlaySurfaceView/drawsEdge``): false when the page's
+    /// one edge on that surface is clear (the report's `edge: false`, webviews hostGlass.ts `hostGlassEdge`), so
+    /// a surface draws the same edge on the App's glass as on the page's (issue 74715: New Tab's suggestions
+    /// had a border on the App's glass beside the borderless composer).
+    public var edge: Bool
 
     public init(id: String, level: GlassLevel = .popover, role: SurfaceRole? = nil, rect: CGRect, radius: CGFloat = 0,
-                opacity: CGFloat = 1, zoom: CGFloat? = nil) {
+                opacity: CGFloat = 1, zoom: CGFloat? = nil, edge: Bool = true) {
         self.id = id
         self.level = level
         self.role = role
@@ -32,6 +37,7 @@ public nonisolated struct PageHostGlassSurface: Equatable, Sendable {
         self.radius = radius
         self.opacity = opacity
         self.zoom = zoom
+        self.edge = edge
     }
 
     /// The view points per CSS pixel this box is placed with: the zoom the page measured it at (its
@@ -50,7 +56,7 @@ public nonisolated struct PageHostGlassSurface: Equatable, Sendable {
     /// The longest id (the page's are `g<n>`).
     public static let idMaximum = 32
 
-    /// `[{id, level, role?, left, top, right, bottom, radius?, opacity?}]` measured at the report's
+    /// `[{id, level, role?, left, top, right, bottom, radius?, opacity?, edge?}]` measured at the report's
     /// `zoom` (absent from an older page), or nil for anything else (a bad number or zoom, an unknown
     /// level or role, a repeated id, too many). Docked glass (`chrome`) is the window's own, never a
     /// floating surface, so it is refused too.
@@ -84,10 +90,16 @@ public nonisolated struct PageHostGlassSurface: Equatable, Sendable {
             let radius = box["radius"] == nil ? 0 : number("radius")
             let opacity = box["opacity"] == nil ? 1 : number("opacity")
             guard let radius, radius >= 0, let opacity, (0...1).contains(opacity) else { return nil }
+            var edge = true
+            if let drawn = box["edge"] {
+                // A JSON boolean only (NSNumber bridges 0 and 1 too).
+                guard let flag = drawn as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { return nil }
+                edge = flag.boolValue
+            }
             surfaces.append(PageHostGlassSurface(
                 id: id, level: level, role: role,
                 rect: CGRect(x: left, y: top, width: right - left, height: bottom - top),
-                radius: CGFloat(radius), opacity: CGFloat(opacity), zoom: zoom
+                radius: CGFloat(radius), opacity: CGFloat(opacity), zoom: zoom, edge: edge
             ))
         }
         return surfaces
@@ -141,6 +153,7 @@ final class PageHostGlassLayer: NSView {
             let radius = surface.radius * zoom
             if view.cornerRadius != radius { view.cornerRadius = radius }
             if view.alphaValue != surface.opacity { view.alphaValue = surface.opacity }
+            view.drawsEdge = surface.edge
         }
         for (id, entry) in views where !kept.contains(id) {
             entry.view.removeFromSuperview()
