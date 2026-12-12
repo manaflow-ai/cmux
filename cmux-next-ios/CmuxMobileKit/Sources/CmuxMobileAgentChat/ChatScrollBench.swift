@@ -102,6 +102,8 @@ final class ChatScrollBench: NSObject {
         var setZoomStep: (Int) -> Void
         /// Asks the system to turn the window to landscape, or back to portrait.
         var rotate: (_ landscape: Bool) -> Void
+        /// Jump to top was asked and holds the reader where they are until the chat's first page is on this phone.
+        var topHolding: () -> Bool
     }
 
     /// The system's answer when it refused to turn the window (`Port.rotate`).
@@ -335,6 +337,10 @@ final class ChatScrollBench: NSObject {
         /// The `knob` pass: where the indicator was put, and what showed there.
         var knob: [String: Any]?
         var landedOnFirstTurn: Bool?
+        /// After a Jump to top was asked in this pass: frames the list rested with its first row on screen while
+        /// the chat's first turn was not in it (`short`), times another row became the list's first after the
+        /// landing (`inserts`), frames the jump held the reader in place (`hold`) and frames rows moved in them.
+        var topShort = 0, topInserts = 0, topHold = 0, topHoldMoves = 0
         /// Where the chat's first page was when Jump to top was asked: `disk` (this phone's),
         /// `kept` (read ahead from the Mac), `wait` (still on the Mac), `memory` (in the list).
         var topRoute: String?
@@ -1033,6 +1039,17 @@ final class ChatScrollBench: NSObject {
                 ]
                 continue
             }
+            if name == "jumpholddrag" || name == "jumpholdtwice" {
+                // Jump to top while the chat's first page is still on the Mac (and slow: `CMUX_MOBILE_STRESS_FIRST_PAGE_MS`):
+                // the jump holds the reader in place, and a drag or a second tap ends the hold there. The page
+                // that arrives after must move nothing.
+                steps.append(Step(pass: name, name: "jumpToTop", drive: .jump(toTop: true), seconds: 0.4))
+                steps.append(name == "jumpholddrag"
+                    ? Step(pass: name, name: "dragInHold", drive: .drag(velocity: -300), seconds: 0.5)
+                    : Step(pass: name, name: "secondTap", drive: .jump(toTop: true), seconds: 0.3))
+                steps.append(Step(pass: name, name: "afterHoldEnded", drive: .rest, seconds: 4))
+                continue
+            }
             if name == "jumptop" {
                 // Jump to top from the newest row while older pages are still on the Mac: the jump goes on
                 // through each page to the chat's first turn.
@@ -1206,6 +1223,7 @@ final class ChatScrollBench: NSObject {
         let height = scrollView.contentSize.height
         let contentDelta = height - lastHeight
         let step = steps[stepIndex]
+        noteTop(rows, list, offset: offset, bandTop: bandTop, bandBottom: bandBottom)
 
         // The frame that just ended.
         stats.frames += 1
@@ -1604,6 +1622,8 @@ final class ChatScrollBench: NSObject {
                 jumpAt = now
                 landRun = 0
                 landAt = nil
+                topAsked = toTop
+                topLandedFirst = nil
                 if toTop {
                     stats.topRoute = store.oldestOnDisk ? "disk" : store.firstPageHeld ? "kept" : store.hasEarlierHistory ? "wait" : "memory"
                 }
@@ -2028,14 +2048,59 @@ final class ChatScrollBench: NSObject {
     /// The stress Mac's stream switch (CmuxMobileLive `StressCodexMac.streamNotification`).
     private static let streamNotification = Notification.Name("cmux.stress.stream")
 
+    private static let earlyMs = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_EARLY_MS"].flatMap(Double.init)
+    private var firstLoadedAt: CFTimeInterval?
+    /// A Jump to top was asked in this pass, and the list's first row when it landed (nil: not landed yet).
+    private var topAsked = false
+    private var topLandedFirst: String?
+
+    /// What a Jump to top must never show (`Stats.topShort` and the rest), each frame after one was asked.
+    private func noteTop(_ rows: [VisibleRow], _ list: ChatTranscriptList, offset: CGFloat, bandTop: CGFloat, bandBottom: CGFloat) {
+        guard topAsked else { return }
+        let store = list.store
+        if port.topHolding() {
+            stats.topHold += 1
+            // By the rows as drawn (a page going in above moves the offset and no row).
+            var drawn: [String: CGFloat] = [:]
+            for row in rows { drawn[row.id] = row.frame.minY - offset }
+            if drawn.contains(where: { id, y in topHoldDrawn[id].map { abs($0 - y) > 0.5 } ?? false }) { stats.topHoldMoves += 1 }
+            topHoldDrawn = drawn
+            return
+        }
+        topHoldDrawn = [:]
+        guard !port.topBusy(), firstRowOnScreen(rows, list, offset: offset, bandTop: bandTop, bandBottom: bandBottom) else { return }
+        let first = list.layout.items.first?.id
+        if store.hasEarlierHistory || store.turnsOnDisk > 0 || list.steadyWaitingTurns > 0 {
+            stats.topShort += 1
+        } else if let landed = topLandedFirst {
+            if landed != first, first != "session-start" || landed != list.layout.items.dropFirst().first?.id { stats.topInserts += 1 }
+        }
+        topLandedFirst = first
+    }
+    private var topHoldDrawn: [String: CGFloat] = [:]
+    private var openRowsMs: Double?
+    private var openWorstMs: Double = 0
+    private var openLastFrame: CFTimeInterval = 0
+
     private func waitUntilLoaded(_ scrollView: ChatTranscriptCollectionView, _ list: ChatTranscriptList, _ now: CFTimeInterval) {
         let store = list.store
         let loaded = !store.turns.isEmpty && !store.isLoadingHistory && port.isPositioned()
             && scrollView.contentSize.height > scrollView.bounds.height
         readyFrames = loaded ? readyFrames + 1 : 0
+        // The open's own cost: when its rows first stood, and its longest frame until the steps start.
+        if loaded, openRowsMs == nil { openRowsMs = (now - startedAt) * 1000 }
+        if openLastFrame > 0 { openWorstMs = max(openWorstMs, (now - openLastFrame) * 1000) }
+        openLastFrame = now
         if now - startedAt > 90 { return finish(error: "the transcript did not load in 90 s (turns \(store.turns.count))") }
-        // Loaded and still for a second, and the push has had two seconds to land.
-        guard readyFrames >= 60, now - startedAt > 2 else { return }
+        if let early = Self.earlyMs {
+            // `CMUX_MOBILE_CHAT_BENCH_EARLY_MS=N`: the steps start N ms after the chat first showed its rows (a tap
+            // in the first moments of a chat), not after it has been still for a second.
+            if loaded, firstLoadedAt == nil { firstLoadedAt = now }
+            guard let at = firstLoadedAt, (now - at) * 1000 >= early else { return }
+        } else {
+            // Loaded and still for a second, and the push has had two seconds to land.
+            guard readyFrames >= 60, now - startedAt > 2 else { return }
+        }
         port.animateJumps()
         plan(screen: scrollView.bounds.height)
         lastHeight = scrollView.contentSize.height
@@ -2057,6 +2122,7 @@ final class ChatScrollBench: NSObject {
             "readerClamp": ChatTranscriptController.clampsToLiveHeight ? "live" : "heard",
             "systemReduceMotion": UIAccessibility.isReduceMotionEnabled,
             "truth": ChatShiftRecorder.isWanted,
+            "openRowsMs": num(openRowsMs ?? 0, 0), "openWorstFrameMs": num(openWorstMs, 1),
         ]
         results.append(start)
         emit(Self.line(start))
@@ -2376,6 +2442,10 @@ final class ChatScrollBench: NSObject {
             jump["more"] = ["earlier": store.hasEarlierHistory, "loading": store.isLoadingEarlier, "waiting": list.steadyWaitingTurns] as [String: Any]
             line["jump"] = jump
         }
+        if topAsked {
+            line["top"] = ["shortFrames": stats.topShort, "insertsAbove": stats.topInserts, "holdFrames": stats.topHold,
+                           "holdMoves": stats.topHoldMoves] as [String: Any]
+        }
         if case .zigzag = step.drive { line["reversals"] = stats.reversals }
         if let knob = stats.knob { line["knob"] = knob }
         if case .flick = step.drive {
@@ -2512,6 +2582,17 @@ final class ChatScrollBench: NSObject {
         NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": false])
         var summary: [String: Any] = ["summary": true, "ok": error == nil, "memMaxMB": num(memMaxMB, 0)]
         if runCounts["reloadTail"] != nil || runCounts["reloadChecked"] != nil { summary["reloadCheck"] = runCounts.mapValues { num($0, 0) } }
+        // What a Jump to top showed that it must not, over the whole run, as a label a UI test reads
+        // (`ChatJumpTopLandsUITests`): frames rested short of the chat's first turn, rows put in above after.
+        func top(_ key: String) -> Int { results.reduce(0) { $0 + (($1["top"] as? [String: Any])?[key] as? Int ?? 0) } }
+        if let window = port.scrollView?.window {
+            let mark = UILabel(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+            mark.alpha = 0.01
+            mark.isAccessibilityElement = true
+            mark.accessibilityIdentifier = "chat-bench-top"
+            mark.accessibilityLabel = "short \(top("shortFrames")) inserts \(top("insertsAbove")) holdMoves \(top("holdMoves")) ok \(error == nil ? 1 : 0)"
+            window.addSubview(mark)
+        }
         if let error { summary["error"] = error }
         for name in passes {
             let lines = results.filter { $0["pass"] as? String == name }

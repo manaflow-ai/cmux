@@ -1370,6 +1370,9 @@ public final class AgentChatStore {
             sourceHasEarlier = earlier
             if !earlier { dropFirstPage() }
             refreshEarlierHistory()
+            // The newest page says older turns are on the Mac: the chat's first page is asked for beside it,
+            // at the open, so a jump to the top has it (a chosen jump route only; `pages` asks for nothing).
+            if earlier, Self.readsFirstPageAtOpen { readFirstPageAhead() }
         case .historyLoading(let loading):
             if isLoadingHistory != loading { isLoadingHistory = loading }
         case .earlierPage(let events, let hasEarlier):
@@ -2143,11 +2146,25 @@ public final class AgentChatStore {
     /// The page after the window is read by the Mac.
     public var isLoadingNewerFromMac: Bool { isLoadingNewer && onFirstPage }
 
-    /// Reads the chat's first page ahead (once per open, after the chat has settled), so a jump
-    /// to the top never waits for it.
+    /// Reads the chat's first page ahead (at the open, beside its newest page), so a jump to the
+    /// top never waits for it. Asked again while one is on its way (a jump holding for it), the
+    /// source reads it at the asker's priority.
     public func readFirstPageAhead() {
         guard sourceHasEarlier, !startJoined, !firstPageHeld, gapFiller == nil else { return }
         source.loadFirstPage()
+    }
+
+    /// Whether the first page is asked for when the chat's newest page arrives: a chosen jump route
+    /// (`ChatJumpTop.swaps`), and not the bench's jump before any first page (`CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD=1`).
+    private static var readsFirstPageAtOpen: Bool {
+        #if os(iOS)
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD"] == "1" { return false }
+        #endif
+        return ChatJumpTop.swaps
+        #else
+        return false
+        #endif
     }
 
     private func dropFirstPage() {
@@ -2163,6 +2180,8 @@ public final class AgentChatStore {
             dropFirstPage()
             return
         }
+        let began = ContinuousClock.now
+        defer { Self.perfCount("chat.firstPageBuildMs", Double(began.duration(to: .now).components.attoseconds) / 1e15) }
         let first = AgentChatStore.scratch(summary: summary)
         first.nextFrame = nil
         first.apply(.batch(events))
