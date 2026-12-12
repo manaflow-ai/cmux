@@ -1,4 +1,4 @@
-import CmuxNextActions
+package import CmuxNextActions
 
 package extension BrowserTabIntent {
     /// A row of the DevTools divider or of the Back and Forward menus: the palette's action on this tab
