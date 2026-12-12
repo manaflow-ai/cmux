@@ -170,8 +170,15 @@ pub struct Report {
     pub refused: Vec<String>,
 }
 
+/// Entries a pull fetches ahead and then applies, saving its place after each window.
+const PULL_WINDOW: usize = 256;
+/// File gets in flight at once while a window is fetched.
+const PULL_FETCHES: usize = 8;
+
 pub struct Engine {
     client: Client,
+    /// Bytes [`Engine::prefetch`] got for the window being applied (`None`: deleted since).
+    prefetched: HashMap<String, Option<Vec<u8>>>,
     scope: Scope,
     dir: PathBuf,
     state_dir: PathBuf,
@@ -272,6 +279,7 @@ impl Engine {
         let saved = Some(state.clone());
         Ok(Engine {
             client,
+            prefetched: HashMap::new(),
             scope,
             dir,
             state_dir,
@@ -337,12 +345,77 @@ impl Engine {
     pub async fn pull(&mut self, report: &mut Report) -> Result<()> {
         let mut tree = self.client.tree(self.scope, self.state.last_seq).await?;
         tree.entries.sort_by_key(|e| e.seq);
-        for entry in &tree.entries {
-            self.apply_remote(entry, report).await?;
+        // A new host's first pull is the whole store: fetched a window at a time with gets in
+        // parallel, its place saved after each window. A file the store will
+        // not serve is passed over, not waited behind: the rest still lands, and the next pass
+        // starts just before the first one that failed (what follows it is skipped as held).
+        let windowed = tree.entries.len() > PULL_WINDOW;
+        let mut failed: Option<(u64, anyhow::Error)> = None;
+        for window in tree.entries.chunks(PULL_WINDOW) {
+            self.prefetch(window).await;
+            for entry in window {
+                if let Err(e) = self.apply_remote(entry, report).await {
+                    if failed.is_none() {
+                        failed = Some((entry.seq, e));
+                    }
+                }
+            }
+            self.prefetched.clear();
+            if windowed {
+                let mut done = window.last().map_or(0, |e| e.seq);
+                if let Some((seq, _)) = &failed {
+                    done = done.min(seq.saturating_sub(1));
+                }
+                self.state.last_seq = self.state.last_seq.max(done);
+                self.state.remote_seq = Some(tree.seq);
+                self.save_if_changed()?;
+            }
+        }
+        self.state.remote_seq = Some(tree.seq);
+        if let Some((seq, e)) = failed {
+            self.state.last_seq = self.state.last_seq.max(seq.saturating_sub(1));
+            return Err(e);
         }
         self.state.last_seq = self.state.last_seq.max(tree.seq);
-        self.state.remote_seq = Some(tree.seq);
         Ok(())
+    }
+
+    /// Get the bytes a window's entries need, [`PULL_FETCHES`] at a time; one get after another
+    /// left a newly joined host hours behind. A path that still fails is left out, and
+    /// [`Engine::apply_remote`] gets it itself.
+    async fn prefetch(&mut self, window: &[Entry]) {
+        use futures::StreamExt;
+        let mut paths = Vec::new();
+        for e in window {
+            if e.deleted || !safe_rel(&e.path) || skipped_name(&e.path) {
+                continue;
+            }
+            if self.state.files.get(&e.path).is_some_and(|b| b.version >= e.version) {
+                continue;
+            }
+            let local = self.read_local(&e.path).ok().flatten();
+            if local.as_deref().map(sha256_hex).as_deref() == Some(e.sha256.as_str()) {
+                continue;
+            }
+            paths.push(e.path.clone());
+        }
+        if paths.is_empty() {
+            return;
+        }
+        let (client, scope) = (&self.client, self.scope);
+        let got: Vec<(String, Result<Option<Vec<u8>>>)> = futures::stream::iter(paths)
+            .map(|path| async move {
+                let got = client.get_retrying(scope, &path).await;
+                (path, got)
+            })
+            .buffer_unordered(PULL_FETCHES)
+            .collect()
+            .await;
+        for (path, got) in got {
+            if let Ok(bytes) = got {
+                self.prefetched.insert(path, bytes);
+            }
+        }
     }
 
     /// One remote entry: written here when the local file still matches its base (or is the
@@ -375,7 +448,11 @@ impl Engine {
             self.record(&e.path, e.version, &bytes);
             return Ok(());
         }
-        let Some(theirs) = self.client.get(self.scope, &e.path).await? else {
+        let fetched = match self.prefetched.remove(&e.path) {
+            Some(bytes) => bytes,
+            None => self.client.get_retrying(self.scope, &e.path).await?,
+        };
+        let Some(theirs) = fetched else {
             return Ok(()); // deleted since; the next pull sees the tombstone
         };
         let Some(ours) = local.filter(|_| !unchanged) else {
