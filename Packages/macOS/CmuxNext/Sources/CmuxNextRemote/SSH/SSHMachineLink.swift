@@ -206,7 +206,7 @@ public actor SSHMachineLink {
     }
 
     public func socketPath() async throws -> String {
-        if let socket, child?.isRunning == true, FileManager.default.fileExists(atPath: socket) { return socket }
+        if let socket, child?.isRunning == true, FileManager.default.fileExists(atPath: socket) { if machine.status == .connecting { handle(.linkUp) }; return socket } // a live client read as connecting (an install's end, a Connect on a live link): it is up, and no new client will say so (rs-int-19 run 3, R10)
         if let starting { return try await Self.value(of: starting) }
         startGeneration += 1
         let generation = startGeneration
