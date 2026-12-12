@@ -17,7 +17,19 @@
 //               typing-related speed ones, and especially the correctness of the
 //               layout shifts");
 //   reload      the page reloads onto the same chat: from its first frame nothing drawn moves, and
-//               the composer and the newest row come back where they were.
+//               the composer and the newest row come back where they were;
+//   timestamp   prompts sent two hours, then a day, after the last answer: the centered timestamp
+//               line arrives above each (Leo, 2026-12-12: "centered timestamps that we nede to catch");
+//   status      a turn runs tool calls whose status rows start, finish and fold as the turn ends;
+//   shrink      a draft of several lines at rest, deleted line by line, then cleared: the composer
+//               shrinks and the rows above come down as one;
+//   attachment  an image pasted into the composer (its chip grows the dock), removed, pasted again
+//               and sent with the prompt;
+//   since       the person comes back to a chat that answered while they were away: the New line
+//               draws on the return and dissipates (Leo, 2026-12-12: "esp with the "new" line break
+//               thing").
+// FLOW_BUSY=N keeps each page's main thread busy in N ms slices back to back, as a loaded host does
+// (Leo, 2026-12-12: "the transcript keeps bouncing... esp at high load").
 // The check is the gallery's box tracker (src/gallery/shift.ts) judged by followJudge.ts, the same one
 // agent-chat-stream-no-shift-browser.test.ts reads for a streamed turn with tool calls: a stray move is
 // a transcript row or the composer moving other than by the rows' shared follow or by a row above it
@@ -71,6 +83,19 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
   }
 
   const OUT = process.env.FLOW_SHIFT_OUT ?? process.env.FAST_CHECKS_OUT;
+  const BUSY = Number(process.env.FLOW_BUSY) || 0;
+  /// The page's main thread busy in `ms` slices back to back, yielding between them (a loaded host).
+  const busyLoop = (ms: number) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      const end = performance.now() + ms;
+      while (performance.now() < end);
+      channel.port2.postMessage(0);
+    };
+    channel.port2.postMessage(0);
+  };
+  /// The record the person had read through before they left (the since flow sets it for its return).
+  const seen: { seq?: number } = {};
   const update = (body: Record<string, unknown>) => ({
     method: "session/update",
     params: { sessionId: "agent-1", update: body },
@@ -133,13 +158,17 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
     "and keep the fetch client and the socket reconnect as they are since they already back off well. ";
 
   /// Text each flow must leave in the transcript.
-  const DRAWN: Record<Exclude<FlowName, "reload">, string> = {
+  const DRAWN: Record<Exclude<FlowName, "reload" | "since">, string> = {
     send: "Only the queue needs the cap.",
     thinking: "asks the link for the current one",
     compaction: "/compact",
     "compaction-steer": "The cap now lives in one place.",
     background: "The dev server is up on port 5173.",
     typing: "The queue now backs off like the others.",
+    timestamp: "The retry cap is still five.",
+    status: "Both suites pass.",
+    shrink: "Answer 10:",
+    attachment: "The screenshot shows the stalled upload.",
   };
   /// Text a step must show once it settles: the live row the flow is about, before its turn folds it away.
   const SHOWS: Record<string, RegExp> = {
@@ -155,7 +184,148 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
     description: "bun run dev",
     origin: "bash",
   };
-  const flows = (turn: string): Record<Exclude<FlowName, "reload">, [string, Play][]> => ({
+  const HOUR = 3600_000;
+  /// A tool call's status row: starts running, then finishes with its output.
+  const tool =
+    (id: string, command: string, gap = 250): Play =>
+    async (pane) => {
+      pane.record(
+        "tool_call",
+        update({ sessionUpdate: "tool_call", toolCallId: id, title: command, kind: "execute", status: "in_progress", rawInput: { command } }),
+        "in",
+      );
+      await pause(gap);
+      pane.record(
+        "tool_call_update",
+        update({
+          sessionUpdate: "tool_call_update",
+          toolCallId: id,
+          status: "completed",
+          content: [{ type: "content", content: { type: "text", text: `${command}\n12 pass\n0 fail` } }],
+        }),
+        "in",
+      );
+    };
+  /// Pastes a PNG into the prompt, as a person pastes a screenshot (agent-pane-send-attachment-shift.test.ts).
+  const pasteImage = (page: Page) =>
+    page.evaluate(async (editor) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 640;
+      canvas.height = 400;
+      const context = canvas.getContext("2d")!;
+      context.fillStyle = "#3a7bd5";
+      context.fillRect(0, 0, 640, 400);
+      const blob = await new Promise<Blob>((resolve) => canvas.toBlob((png) => resolve(png!), "image/png"));
+      const data = new DataTransfer();
+      data.items.add(new File([blob], "Screenshot.png", { type: "image/png" }));
+      document
+        .querySelector(editor)!
+        .dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    }, COMPOSER_EDITOR);
+  const flows = (turn: string): Record<Exclude<FlowName, "reload" | "since">, [string, Play][]> => ({
+    timestamp: [
+      [
+        "send two hours on",
+        async (pane, page) => {
+          pane.clock.offset += 2 * HOUR;
+          await send(`Is the retry cap still five? (${turn})`, turn)(pane, page);
+        },
+      ],
+      ["reply", stream(chunk, "agent_message_chunk", words("The retry cap is still five."))],
+      ["turn ends", ends],
+      [
+        "send a day on",
+        async (pane, page) => {
+          pane.clock.offset += 26 * HOUR;
+          await send(`And the backoff? (${turn})`, `${turn}-day`)(pane, page);
+        },
+      ],
+      ["day reply", stream(chunk, "agent_message_chunk", words("It still doubles from half a second."))],
+      ["day turn ends", ends],
+    ],
+    status: [
+      ["send", send(`Run both suites. (${turn})`, turn)],
+      ["first tool", tool(`st-a-${turn}`, "bun test upload")],
+      ["second tool", tool(`st-b-${turn}`, "bun test socket", 600)],
+      ["reply", stream(chunk, "agent_message_chunk", words("Both suites pass."))],
+      ["turn ends", ends],
+    ],
+    shrink: [
+      [
+        "draft of lines",
+        async (_pane, page) => {
+          await page.locator(COMPOSER_EDITOR).first().click();
+          await page.keyboard.type("Cap the upload retries:", { delay: 10 });
+          for (const line of ["- five tries", "- half a second first", "- doubling each", "- then give up"]) {
+            await page.keyboard.press("Shift+Enter");
+            await page.keyboard.type(line, { delay: 10 });
+          }
+        },
+      ],
+      [
+        "delete line by line",
+        async (_pane, page) => {
+          for (let line = 0; line < 4; line++) {
+            await page.keyboard.press("Shift+Home");
+            await page.keyboard.press("Backspace");
+            await page.keyboard.press("Backspace");
+            await pause(120);
+          }
+        },
+      ],
+      [
+        "clear",
+        async (_pane, page) => {
+          await page.keyboard.press("ControlOrMeta+a");
+          await page.keyboard.press("Backspace");
+        },
+      ],
+    ],
+    attachment: [
+      [
+        "paste image",
+        async (_pane, page) => {
+          await page.locator(COMPOSER_EDITOR).first().click();
+          await page.keyboard.type("Why does this stall? ");
+          await pasteImage(page);
+          await page.locator(`${COMPOSER} .acpmux-attachment`).first().waitFor();
+        },
+      ],
+      [
+        "remove image",
+        async (_pane, page) => {
+          const chip = page.locator(`${COMPOSER} .acpmux-attachment`).last();
+          await chip.hover();
+          const remove = page.locator(`${COMPOSER} .acpmux-attachment-remove`).last();
+          if (await remove.count()) await remove.click({ force: true });
+          else await page.keyboard.press("Backspace");
+          await page.locator(`${COMPOSER} .acpmux-attachment`).waitFor({ state: "detached" });
+        },
+      ],
+      [
+        "paste again",
+        async (_pane, page) => {
+          await page.locator(COMPOSER_EDITOR).first().click();
+          await pasteImage(page);
+          await page.locator(`${COMPOSER} .acpmux-attachment`).first().waitFor();
+        },
+      ],
+      [
+        "send with image",
+        async (pane, page) => {
+          const before = pane.prompts.length;
+          const asked = pane.sent("session/prompt", pane.methods.filter((method) => method === "session/prompt").length);
+          await page.keyboard.press("Enter");
+          await asked;
+          const promptId = pane.prompts[before]?._meta?.acpmux?.promptId as string;
+          pane.record("user_message", { text: "Why does this stall? ", promptId, turnId: `t-${turn}` });
+          pane.record("turn_started", {});
+        },
+      ],
+      ["reply", stream(chunk, "agent_message_chunk", words("The screenshot shows the stalled upload."))],
+      ["turn ends", ends],
+    ],
+
     send: [
       ["send", send(`Which retry loops sleep a fixed time? (${turn})`, turn)],
       [
@@ -521,6 +691,7 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
       running: false,
       ready: TRANSCRIPT_ROW,
       readyNewest: true,
+      seen,
     });
   });
   afterAll(async () => {
@@ -562,7 +733,8 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
     const turn = `${engine}-${flow}-${++serial}`;
     const page = await pane!.open({ width: 900, height: 760 }, async (page) => {
       await installClsRecorder(page);
-      if (flow === "reload") {
+      if (BUSY > 0) await page.addInitScript(busyLoop, BUSY);
+      if (flow === "reload" || flow === "since") {
         await installBoxTrackerOnLoad(page);
         if (seeded)
           await page.addInitScript(SEED, {
@@ -574,7 +746,41 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
     });
     try {
       const report: StepReport[] = [];
-      if (flow === "reload") {
+      if (flow === "since") {
+        await settle(page);
+        const composerBefore = await composerBottom(page);
+        // A turn lands while the person is away; they come back to the chat (a new document, as a
+        // return to a closed pane is) and its attach names what they had read.
+        seen.seq = pane!.lastSeq();
+        if (seeded) await page.evaluate(() => sessionStorage.setItem("cmuxSeedShift", "1"));
+        pane!.recordAway(1, "user_message", { text: `Run the upload suite again. (${turn})`, turnId: `t-${turn}` });
+        pane!.recordAway(1, "turn_started", {});
+        pane!.recordAway(
+          1,
+          "agent_message_chunk",
+          chunk("The upload suite passed again, twelve of twelve, and the retry cap held at five."),
+          "in",
+        );
+        pane!.recordAway(1, "turn_result", { status: "completed" });
+        await page.reload();
+        await page.getByText("twelve of twelve").first().waitFor({ state: "attached", timeout: 120_000 });
+        const line = page.locator(".cv-since, [data-since-divider], .acpmux-since-divider");
+        const drew = await line.count();
+        await settle(page);
+        // The line dissipates once on screen to a reader for SINCE_DWELL_MS (3 s): past it, and settled.
+        await pause(3600);
+        await settle(page);
+        const shift: BoxShift = await page.evaluate(() => window.cmuxBoxTracker!.stop());
+        seen.seq = undefined;
+        const follow = shift.follow!;
+        report.push({
+          step: `return${drew ? "" : " (no New line found)"}`,
+          stray: follow.worst,
+          strays: follow.stray.slice(0, 4).map(({ label, dy, dx, follow, frame }) => ({ label, dy, dx, follow, frame })),
+          composer: Math.round(Math.abs((await composerBottom(page)) - composerBefore) * 10) / 10,
+          cls: await takeCls(page),
+        });
+      } else if (flow === "reload") {
         await settle(page);
         const composerBefore = await composerBottom(page);
         const rowBefore = await newestRowTop(page);
@@ -636,8 +842,9 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
           seen.set(text, (seen.get(text) ?? 0) + 1);
           return seen.get(text)! > (rowsBefore.get(text) ?? 0);
         });
-        expect(added.length).toBeGreaterThan(0);
-        expect(drawn.join("\n")).toContain(DRAWN[flow]);
+        // The shrink flow sends nothing: its draft only grows and shrinks the composer.
+        if (flow !== "shrink") expect(added.length).toBeGreaterThan(0);
+        if (flow !== "shrink") expect(drawn.join("\n")).toContain(DRAWN[flow]);
       }
       for (const entry of report)
         console.log(
