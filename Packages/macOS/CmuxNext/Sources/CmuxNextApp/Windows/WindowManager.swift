@@ -11,6 +11,7 @@ import CmuxNextDaemon
 import CmuxNextHomeEngine
 import CmuxNextHomeModel
 import CmuxNextLayout
+import CmuxNextUpdater
 import CmuxNextWakeups
 import CmuxNextWindowRules
 import Observation
