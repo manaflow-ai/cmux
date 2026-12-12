@@ -34,6 +34,8 @@ on:
       - scripts/cmux-next/ensure-cef.sh
       - scripts/cmux-next/cef-manifest.json
       - scripts/cmux-next/cef-shim-compile-step.sh
+      - scripts/cmux-next/cef-cache-root.sh
+      - scripts/cmux-next/cef_build_flags.py
       - .github/workflows/cmux-next-cef-shim-compile.yml
 
 permissions:
@@ -63,7 +65,11 @@ jobs:
           (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
            (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) }}
     # The fork branch is never taken (the job's if needs manaflow-ai); it gives a fork run a hosted path (tests/test_ci_fork_runner_routing.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone gateway)
+    permissions:
+      contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # The submit ends in about a minute; a client that cannot detach waits for the step's own bounds (20 + 30 min).
     timeout-minutes: 60
     env:
