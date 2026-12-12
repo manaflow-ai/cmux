@@ -340,8 +340,15 @@ jobs:
             /.github/actions/setup-cmux-tui-rust/
             /Native/DiffSidecar/
             /Native/OptChat/
+            /Resources/sidebar-looks/
+            /Resources/theme-files/
             /cmux-next-ios/rust/
             /cmux-tui/
+            /plans/cmux-next/spec-proposals/visuals/design-tokens.json
+            /schemas/chief-profile/
+            /schemas/settings/
+            /schemas/theme/
+            /schemas/transcript-look/
             /scripts/
           submodules: false
       - name: Use the merge ref's Nightly driver for the source checkout
