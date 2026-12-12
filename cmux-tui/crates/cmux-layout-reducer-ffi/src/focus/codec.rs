@@ -283,11 +283,22 @@ pub(crate) unsafe fn decode_topology(
         return Err(());
     }
     let mut screens: Vec<Vec<Column>> = (0..topology.screen_count).map(|_| Vec::new()).collect();
+    // Per screen, the panes a zoom hides there.
+    let mut hidden: Vec<Vec<String>> = (0..topology.screen_count).map(|_| Vec::new()).collect();
     for column in columns {
         let start = column.pane_start as usize;
         let end = start.checked_add(column.pane_count as usize).ok_or(())?;
         let ids = column_panes.get(start..end).ok_or(())?;
         let panes = ids.iter().map(|r| s.required(*r)).collect::<Result<Vec<_>, _>>()?;
+        // `reserved` 1: not a column of the layout, the screen's hidden panes (a zoom).
+        match column.reserved {
+            0 => {}
+            1 => {
+                hidden.get_mut(column.screen as usize).ok_or(())?.extend(panes);
+                continue;
+            }
+            _ => return Err(()),
+        }
         let mut siblings = std::collections::BTreeMap::new();
         if let Some(refs) = column_siblings.get(start..end) {
             for (pane, sibling) in panes.iter().zip(refs) {
@@ -302,5 +313,15 @@ pub(crate) unsafe fn decode_topology(
             siblings,
         });
     }
-    Ok(Topology::new(s.get(topology.workspace)?, out_panes, screens))
+    let topology = Topology::new(s.get(topology.workspace)?, out_panes, screens);
+    // A hidden pane is listed once, and neither in `panes` nor in a column.
+    let mut seen = std::collections::HashSet::new();
+    let shown = |id: &String| {
+        topology.contains_pane(id)
+            || topology.screens.iter().flatten().any(|c| c.panes.contains(id))
+    };
+    if hidden.iter().flatten().any(|id| !seen.insert(id) || shown(id)) {
+        return Err(());
+    }
+    Ok(topology.hiding(hidden))
 }

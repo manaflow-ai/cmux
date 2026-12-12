@@ -428,7 +428,8 @@ typedef struct CmuxFocusColumn {
     uint32_t screen;     /* < screen_count; columns of a screen in visual order */
     uint32_t pane_start; /* index into column_panes */
     uint32_t pane_count;
-    uint32_t reserved;
+    uint32_t reserved;   /* 0: a column. 1: not a column, the ids of the screen's panes that exist and are not shown
+                            (a zoom hides them); they are in no other column and not in panes. Others are refused. */
 } CmuxFocusColumn;
 
 typedef struct CmuxFocusTopology {
@@ -445,6 +446,15 @@ typedef struct CmuxFocusTopology {
     uint32_t reserved;
     const CmuxFocusStr *column_siblings; /* NULL, or column_pane_count ids parallel to column_panes: each pane's close sibling (issue 38194); empty is none */
 } CmuxFocusTopology;
+
+/* The focus-topology features this library decodes: a bit set, the one place a CmuxFocusTopology feature is
+   announced. Bit 0 (CMUX_FOCUS_TOPOLOGY_HIDDEN_COLUMNS): a column with reserved = 1 lists the panes a zoom hides
+   on its screen. The app sends a feature only when its bit is set and ignores bits it does not know. The next
+   additive focus-topology change adds a bit here. */
+enum {
+    CMUX_FOCUS_TOPOLOGY_HIDDEN_COLUMNS = 1u,
+};
+uint32_t cmux_focus_topology_features(void);
 
 typedef struct CmuxFocusResolved {
     uint8_t kind;
