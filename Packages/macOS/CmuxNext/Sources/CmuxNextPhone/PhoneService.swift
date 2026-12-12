@@ -74,8 +74,7 @@ public final class PhoneService {
             guard let self else { return }
             defer { statusRead = nil }
             _ = try? await reload()
-            let real = devices.filter { $0.mode == .device }
-            let phone = real.first { $0.state == .ready } ?? real.first
+            let phone = Self.statusPhone(devices)
             var facts = IPhoneBluetoothStatus.Facts(phone: phone, macName: await reader.macName())
             if let phone {
                 let cable = await IPhoneBluetoothStatus.cable(phone.id.raw, on: reader.work)
@@ -87,6 +86,14 @@ public final class PhoneService {
             let status = IPhoneBluetoothStatus.make(facts)
             if status != bluetoothStatus { bluetoothStatus = status }
         }
+    }
+
+    /// The real iPhone the Bluetooth status is about: one on the cable first (Bluetooth needs the cable to see the
+    /// screen), else a paired one in reach, else any. devicectl calls every paired phone ready, even one far away.
+    nonisolated static func statusPhone(_ devices: [PhoneDevice]) -> PhoneDevice? {
+        let real = devices.filter { $0.mode == .device }
+        return real.first { $0.transport == "usb" && $0.state == .ready } ?? real.first { $0.transport == "usb" }
+            ?? real.first { $0.state == .ready && $0.transport != nil } ?? real.first { $0.state == .ready } ?? real.first
     }
 
     @discardableResult

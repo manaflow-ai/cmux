@@ -71,6 +71,19 @@ import Testing
         #expect(Self.status(.needsSetup(BluetoothStrings.pair), developerMode: false).next == .pair)
     }
 
+    @Test func theStatusIsAboutTheIPhoneOnTheCable() {
+        // devicectl lists a paired phone that is far away as ready too: the wired one is the one to show.
+        func phone(_ raw: String, _ name: String, transport: String?) -> PhoneDevice {
+            PhoneDevice(id: PhoneDeviceID(mode: .device, raw: raw), name: name, model: "iPhone", osVersion: "27.2",
+                        state: .ready, transport: transport)
+        }
+        let away = phone("AWAY", "Aziz", transport: nil)
+        let wired = phone("WIRED", "iPhone", transport: "usb")
+        #expect(PhoneService.statusPhone([Self.simulator, away, wired])?.id == wired.id)
+        #expect(PhoneService.statusPhone([Self.simulator, away])?.id == away.id)
+        #expect(PhoneService.statusPhone([Self.simulator]) == nil)
+    }
+
     @Test func thePairLineNamesThisMac() {
         #expect(Self.status(.needsSetup(BluetoothStrings.pair)).line.contains("Aziz’s MacBook Pro"))
     }
