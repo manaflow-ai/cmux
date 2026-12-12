@@ -922,8 +922,8 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
             out["notes"].append(f"the daemon is the change's own commits ({fork[:12]}..{head[:12]}) applied onto "
                                 f"the app's commit {base[:12]} ({onto[:12]}), not the head's tree: {skew[0]}")
             if not h.published(out["tree_key"]):
-                out["notes"].append("no CI build of that daemon is published: a look needs it built "
-                                    "(look --rust-binary)")
+                out["notes"].append("no CI build of that daemon is published: a look has CI publish it from a "
+                                    "scratch/ branch first (about 25 min), or takes one built (look --rust-binary)")
         elif skew:
             out["build"][skew[0]] = skew[1]
             out["notes"].append(why)
@@ -2716,6 +2716,60 @@ def cargo_build_daemon(src_tree: Path, run=None) -> tuple[Path, float | None]:
 RESTART_ACPMUX = ("--restart-acpmux",)
 
 
+# The change applied onto the app's commit (plan daemon_from) is a commit made here, which CI never saw, so no
+# daemon was ever published for its tree: every `cmux app try .` of a PR whose fork is behind the NIGHTLY ended at
+# "is not published: build that commit's cmux-tui and pass it as --rust-binary", and an agent host, which may not
+# build, had no way on (#81136 on an agent Mac, 2026-12-12). The tree goes to CI's own publisher instead: the same
+# tree under a commit with the caller's git identity (the plan's commit carries a placeholder one that push guards
+# refuse), pushed to a scratch/ branch (no push build runs there), the cmux-tui artifacts workflow dispatched on it,
+# and the run waits for the tree's completion.json, after which the published path below takes it as for any tree.
+# The tree key is of the tree, not the commit, so the key the plan named is the key that gets published.
+ONTO_PUBLISH_WORKFLOW = "cmux-tui-artifacts.yml"
+ONTO_PUBLISH_REPO = "manaflow-ai/cmux"
+ONTO_PUBLISH_WAIT_S = int(os.environ.get("CMUX_APP_TRY_ONTO_PUBLISH_S") or 3600)
+ONTO_PUBLISH_POLL_S = 30
+
+
+def publish_onto_tree(rules: Path, onto: str, key: str, run=None, published=None, sleep=time.sleep,
+                      clock=time.monotonic) -> str:
+    """Have CI publish the daemon of tree KEY (ONTO's tree) and wait until it is published. Returns the scratch
+    branch it pushed. Raises LookError, naming what failed, when a step fails or the wait passes its bound."""
+    run = run or subprocess.run
+    published = published or (lambda k: hot().published(k))
+    def step(argv: list[str], what: str, env: dict | None = None) -> str:
+        try:
+            done = run(argv, cwd=str(rules), capture_output=True, text=True, timeout=300, env=env)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise LookError(f"the daemon of the change applied onto the app's commit ({onto[:12]}) is not "
+                            f"published, and {what} failed: {error}")
+        if done.returncode != 0:
+            raise LookError(f"the daemon of the change applied onto the app's commit ({onto[:12]}) is not "
+                            f"published, and {what} failed: {why_failed(done.stderr or done.stdout, 300)}")
+        return (done.stdout or "").strip()
+
+    # The plan's own dates: the same caller's rerun makes the same commit, so its branch is already there.
+    when = step(["git", "log", "-1", "--format=%cI", onto], "reading its date")
+    env = {**os.environ, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
+    commit = step(["git", "commit-tree", f"{onto}^{{tree}}", "-p", f"{onto}^", "-m",
+                   f"hot-verify: daemon tree {key[:12]} for app try (scratch, not for merge)"],
+                  "making its commit with your git identity", env=env)
+    branch = f"scratch/hot-verify-{commit[:12]}"
+    log(f"no published daemon for the change applied onto the app's commit: CI publishes tree {key[:12]} from "
+        f"{branch} ({ONTO_PUBLISH_WORKFLOW}), about 25 min; the copy opens when it is there")
+    step(["git", "push", f"https://github.com/{ONTO_PUBLISH_REPO}.git",
+          f"{commit}:refs/heads/{branch}"], f"pushing it to {branch}")
+    if not published(key):
+        step(["gh", "workflow", "run", ONTO_PUBLISH_WORKFLOW, "-R", ONTO_PUBLISH_REPO, "--ref", branch],
+             f"dispatching {ONTO_PUBLISH_WORKFLOW} on {branch}")
+    end = clock() + ONTO_PUBLISH_WAIT_S
+    while not published(key):
+        if clock() >= end:
+            raise LookError(f"tree {key[:12]} was not published within {ONTO_PUBLISH_WAIT_S} s of dispatching "
+                            f"{ONTO_PUBLISH_WORKFLOW} on {branch}: see that workflow's run for the branch")
+        sleep(ONTO_PUBLISH_POLL_S)
+    return branch
+
+
 def apply_rust(rules: Path, planned: dict, src_tree: Path | None, side: Side, scratch: Path,
                given: Path | None = None, head_binary: Path | None = None,
                restart_acpmux: bool = True) -> dict:
@@ -2731,8 +2785,7 @@ def apply_rust(rules: Path, planned: dict, src_tree: Path | None, side: Side, sc
         argv = [sys.executable, str(rules / "scripts/cmux-next/hot-apply.py"), "apply", onto, "--branch",
                 "--parts", "rust", "--app", str(side.app()), "--repo", str(rules), *restart]
         if given is None and not hot().published(planned["tree_key"]):
-            raise LookError(f"the daemon of the change applied onto the app's commit ({onto[:12]}) is not "
-                            "published: build that commit's cmux-tui and pass it as --rust-binary")
+            publish_onto_tree(rules, onto, planned["tree_key"])
         if given is not None:
             argv += ["--binary", str(given)]
         how = ("given binary of the change applied onto the app's commit" if given is not None
