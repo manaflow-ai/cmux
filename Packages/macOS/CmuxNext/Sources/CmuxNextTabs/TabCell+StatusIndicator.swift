@@ -23,7 +23,7 @@ extension TabCell: StatusIndicatorConfigClient {
 
     /// Creates, updates or removes the indicator for the current item and
     /// config.
-    func updateSpinner() {
+    func updateSpinner(wasLeadingLoad: Bool = false, animated: Bool = true) {
         // Registered while busy even when the style draws nothing (`none`),
         // so switching the style back shows the indicator.
         if item.isBusy { StatusIndicatorAppearance.shared.register(self) }
@@ -34,31 +34,68 @@ extension TabCell: StatusIndicatorConfigClient {
             let wasHidden = spinner.layer.isHidden || spinner.plan.glyph == .none || wasExiting
             isSpinnerExiting = false
             spinnerExitsInSlot = false
+            spinnerExitsInIconSlot = false
             spinner.apply(plan, config: StatusIndicatorAppearance.shared.config)
             if wasHidden {
-                showSpinner(spinner, animated: item.indicator.isLoading, resuming: wasExiting)
+                showSpinner(spinner, animated: animated && item.indicator.isLoading, resuming: wasExiting,
+                            leadingSlot: item.showsLoadingInIconSlot)
             } else {
                 spinner.layer.isHidden = false
             }
         } else {
             if let spinnerLayer {
-                // The unread dot takes the spinner's place in one mark (`TabBusyUnreadMark`): the two cross-fade there.
-                let handsToDot = combinedBusyUnread != nil
-                let variant = handsToDot && TabTunables.loadingAnimation.value == .instant ? .fade : TabTunables.loadingAnimation.value
-                if !isSpinnerExiting || variant == .instant { hideSpinner(spinnerLayer, variant: variant) }
-                dotFadesIn = handsToDot && spinnerLayer === self.spinnerLayer
-                spinnerExitsInSlot = dotFadesIn
+                if wasLeadingLoad {
+                    let configured = TabTunables.loadingAnimation.value
+                    let variant: TabLoadingAnimation = configured == .instant ? .fadeScale : configured
+                    spinnerExitsInIconSlot = true
+                    dotFadesIn = false
+                    spinnerExitsInSlot = false
+                    if !isSpinnerExiting || variant == .instant { hideSpinner(spinnerLayer, variant: variant) }
+                    if self.spinnerLayer == nil { spinnerExitsInIconSlot = false }
+                } else {
+                    // The unread dot takes the spinner's place in one mark (`TabBusyUnreadMark`): the two cross-fade there.
+                    let handsToDot = combinedBusyUnread != nil
+                    let variant = handsToDot && TabTunables.loadingAnimation.value == .instant ? .fade : TabTunables.loadingAnimation.value
+                    if !isSpinnerExiting || variant == .instant { hideSpinner(spinnerLayer, variant: variant) }
+                    dotFadesIn = handsToDot && spinnerLayer === self.spinnerLayer
+                    spinnerExitsInSlot = dotFadesIn
+                }
             }
         }
         layoutLayers()
     }
 
+    /// Grows the browser favicon cleanly into the leading icon slot (Edge-style; Leo 2026-12-12) when page
+    /// loading completes or a page's real favicon arrives. Respects Reduce Motion and animation speed.
+    func animateFaviconGrowIn(fromScale: CGFloat = 0.45) {
+        guard visibility.showsIcon, !item.isDormant, !isClosing, innerPath == nil, !spinnerInLeadingSlot || spinnerExitsInIconSlot else { return }
+        let fadeSeconds = Motion.indicators.duration(.fadeIn)
+        guard fadeSeconds > 0 else {
+            iconLayer.removeAnimation(forKey: "transform")
+            iconLayer.transform = CATransform3DIdentity
+            iconLayer.opacity = 1
+            return
+        }
+        iconLayer.opacity = 1
+        Motion.indicators.set(iconLayer, "opacity", to: Float(1), fade: .fadeIn, from: Float(0))
+        if Motion.indicators.animatesMovement(in: Motion.window(showing: iconLayer)) {
+            let start = CATransform3DMakeScale(fromScale, fromScale, 1)
+            iconLayer.transform = CATransform3DIdentity
+            Motion.indicators.set(iconLayer, "transform", to: NSValue(caTransform3D: CATransform3DIdentity),
+                                  movementFade: .fadeIn, from: NSValue(caTransform3D: start))
+        } else {
+            iconLayer.removeAnimation(forKey: "transform")
+            iconLayer.transform = CATransform3DIdentity
+        }
+    }
+
     /// Shows a newly busy indicator without changing the tab's measured
     /// geometry. The variants are Debug Settings prototypes; `instant` is the
     /// default and preserves the old one-frame behavior.
-    private func showSpinner(_ spinner: StatusIndicatorLayer, animated: Bool, resuming: Bool) {
+    private func showSpinner(_ spinner: StatusIndicatorLayer, animated: Bool, resuming: Bool, leadingSlot: Bool = false) {
         spinnerFadeGeneration += 1
-        let variant = animated ? TabTunables.loadingAnimation.value : .instant
+        let configured = TabTunables.loadingAnimation.value
+        let variant: TabLoadingAnimation = !animated ? .instant : (leadingSlot && configured == .instant ? .fadeScale : configured)
         let layer = spinner.layer
         layer.isHidden = false
         guard variant != .instant, Motion.indicators.duration(.fadeIn) > 0 else {
@@ -141,6 +178,7 @@ extension TabCell: StatusIndicatorConfigClient {
         spinnerLayer = nil
         isSpinnerExiting = false
         spinnerExitsInSlot = false
+        spinnerExitsInIconSlot = false
     }
 
     /// Checks the indicator again (the app came back, a window became main, the Mac woke): now
@@ -161,5 +199,43 @@ extension TabCell: StatusIndicatorConfigClient {
         guard item.isBusy else { return }
         updateSpinner()
         updateColors(animated: false)
+    }
+
+    /// Whether the tab's spinner currently lives in the leading favicon/icon slot (a loading browser page,
+    /// including while fading out as its favicon grows in), rather than in the trailing cluster.
+    var spinnerInLeadingSlot: Bool {
+        guard spinnerLayer != nil else { return false }
+        return item.showsLoadingInIconSlot || spinnerExitsInIconSlot
+    }
+
+    /// Updates the spinner when `item`'s indicator, style, or leading-slot placement changed.
+    func syncSpinnerForItemChange(previous: TabItem?) {
+        guard previous?.indicator != item.indicator || previous?.busyStyle != item.busyStyle
+            || previous?.showsLoadingInIconSlot != item.showsLoadingInIconSlot else { return }
+        let wasLeadingLoad = previous.map { $0.isBusy && $0.showsLoadingInIconSlot } ?? false
+        updateSpinner(wasLeadingLoad: wasLeadingLoad, animated: previous != nil)
+    }
+
+    /// Positions a titled browser tab's leading loading spinner in `iconFrame`.
+    func layoutLeadingSlotSpinner(in iconFrame: CGRect) {
+        guard spinnerInLeadingSlot, let spinnerLayer else { return }
+        if !isSpinnerExiting { spinnerLayer.layer.opacity = visibility.showsIcon ? 1 : 0 }
+        spinnerLayer.frame = iconFrame.insetBy(dx: Metrics.space1, dy: Metrics.space1)
+    }
+
+    /// Triggers the Edge-style favicon grow-in when a browser page finishes loading or its real favicon arrives.
+    func animateFaviconIfNeeded(previous: TabItem?) {
+        guard let previous else { return }
+        let wasLeadingLoad = previous.isBusy && previous.showsLoadingInIconSlot
+        let isLeadingLoad = item.isBusy && item.showsLoadingInIconSlot
+        if wasLeadingLoad && !isLeadingLoad {
+            animateFaviconGrowIn(fromScale: 0.45)
+            return
+        }
+        guard !wasLeadingLoad, !isLeadingLoad, !item.isDormant, previous.icon != item.icon else { return }
+        if case .image = item.icon {
+            if case .image = previous.icon { return }
+            animateFaviconGrowIn(fromScale: 0.6)
+        }
     }
 }

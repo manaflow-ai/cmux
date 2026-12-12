@@ -13,6 +13,8 @@ struct PointStore {
     points: Arc<StdMutex<HashMap<String, Vec<u8>>>>,
     /// The seq each read of the inbox kinds began past.
     from: Arc<StdMutex<Vec<u64>>>,
+    /// How many inbox points were written.
+    saves: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 const ID: &str = "inbox-point-chat";
@@ -33,6 +35,7 @@ impl PointStore {
             keeps,
             points: Default::default(),
             from: Default::default(),
+            saves: Default::default(),
         }
     }
 
@@ -104,6 +107,7 @@ impl Store for PointStore {
         self.points.lock().unwrap().get(id).cloned()
     }
     fn save_inbox_point(&self, id: &str, bytes: &[u8]) -> anyhow::Result<()> {
+        self.saves.fetch_add(1, Ordering::SeqCst);
         if self.keeps {
             self.points.lock().unwrap().insert(id.to_owned(), bytes.to_vec());
         }
@@ -226,6 +230,41 @@ fn an_inbox_from_its_point_holds_what_the_whole_log_gives_and_reads_past_it_only
         second[0]["items"].as_array().unwrap().iter().filter_map(|i| i["id"].as_str()).collect();
     assert!(ids.contains(&"m619") && !ids.contains(&"m500") && !ids.contains(&"m401"));
     assert!(!ids.contains(&"m5"), "a resend of a trimmed message stays out");
+}
+
+/// A restart with nothing past the point replays it and writes nothing: every chat's point was
+/// written again unchanged on each daemon start, up to 24 MB a chat (2026-12-12).
+#[test]
+fn a_restart_with_nothing_past_the_point_does_not_write_it_again() {
+    let store = PointStore::new(true);
+    let (hub, s) = store.start();
+    history(&hub, &s);
+    hub.save_meta(&s);
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    let first = restored(&s);
+    let saved = store.saves.load(Ordering::SeqCst);
+    assert!(saved >= 1, "the first restore saves a point");
+    let point = hub.read_inbox_point(&s).unwrap().seq;
+    drop(hub);
+    store.inbox_scans();
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    assert_eq!(restored(&s), first, "the point replays the same inbox");
+    assert_eq!(store.inbox_scans(), vec![point], "the point is read");
+    assert_eq!(
+        store.saves.load(Ordering::SeqCst),
+        saved,
+        "an unchanged point is not written again"
+    );
+    // A message past the point: the next restart moves the point on.
+    message(&hub, &s, "late");
+    hub.save_meta(&s);
+    drop(hub);
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    assert!(store.saves.load(Ordering::SeqCst) > saved, "a point behind the log is saved again");
+    assert!(hub.read_inbox_point(&s).unwrap().seq > point);
 }
 
 /// A point whose record is not the log's (an import replaced the log) is not read.
