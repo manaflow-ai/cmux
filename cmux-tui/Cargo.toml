@@ -126,6 +126,7 @@ members = [
     "crates/cmux-scope",
     "crates/cmux-file-lock",
     "crates/cmux-tcp-listeners",
+    "crates/cmux-resume-prefetch",
     "crates/cmux-tag-cache",
     "crates/cmux-install-check",
     "crates/cmux-files-host",
@@ -504,6 +505,7 @@ cmux-transport-rewrite = { path = "crates/cmux-transport-rewrite" }
 cmux-supervise-core = { path = "crates/cmux-supervise-core" }
 cmux-file-lock = { path = "crates/cmux-file-lock" }
 cmux-tcp-listeners = { path = "crates/cmux-tcp-listeners" }
+cmux-resume-prefetch = { path = "crates/cmux-resume-prefetch" }
 cmux-tag-cache = { path = "crates/cmux-tag-cache" }
 cmux-install-check = { path = "crates/cmux-install-check" }
 cmux-signed-envelope = { path = "crates/cmux-signed-envelope" }

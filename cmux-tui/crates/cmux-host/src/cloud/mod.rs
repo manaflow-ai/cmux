@@ -109,6 +109,7 @@ pub mod pressure;
 #[cfg(test)]
 mod pressure_tests;
 pub mod preview;
+pub mod resume_prefetch;
 #[cfg(target_os = "linux")]
 pub mod role;
 pub mod sender;

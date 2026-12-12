@@ -2457,6 +2457,7 @@ dependencies = [
  "cmux-json",
  "cmux-link",
  "cmux-process",
+ "cmux-resume-prefetch",
  "cmux-rollout",
  "cmux-server",
  "cmux-server-core",
@@ -3223,6 +3224,14 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "cmux-resume-prefetch"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde_json",
 ]
 
 [[package]]
