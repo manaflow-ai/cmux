@@ -331,6 +331,11 @@ pub(super) async fn create(
         require_asking: crate::hub::require_asking::asked(meta),
         credential,
         create_key,
+        start_mode_ask: if remote_start || adopting {
+            None
+        } else {
+            hub.start_mode_ask(conn.is_person(), conn.caller(), &params).await
+        },
         placed_by: pick("placedBy").filter(|p| p == crate::autocloud_enroll::PLACED_BY_AUTOCLOUD),
         priority: crate::subrouter_priority::asked_tag(meta), // fleet-only-ok: Cloud
     };

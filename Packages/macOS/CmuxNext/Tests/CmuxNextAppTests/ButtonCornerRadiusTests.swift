@@ -7,6 +7,7 @@ import CmuxNextSettings
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-12: "roundness of all buttons should match roundness of tabs/workspaces".
@@ -15,7 +16,7 @@ import Testing
 /// workspace rows share), at every density and corner setting. The test draws the real buttons (a dialog
 /// button, a keyed dialog button, a browser toolbar and text button, a sidebar card button) and reads the
 /// corner they drew. A button nested in a rounded shape stays concentric with it.
-@MainActor @Suite(.serialized, .closesItsWindows) struct ButtonCornerRadiusTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct ButtonCornerRadiusTests {
     private func load(radius: Double?, padding: Double?, density: Density) {
         var layout: [String: JSONValue] = [:]
         if let radius { layout["paneCornerRadius"] = .number(radius) }

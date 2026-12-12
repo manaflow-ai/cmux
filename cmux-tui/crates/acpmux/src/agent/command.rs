@@ -496,6 +496,10 @@ fn build_harness_command(
         // one, which proves no caller (`cli_caller.rs`, bench round 4 A5).
         if let Some(bin) = crate::cli_caller::own_bin() {
             cmd.env(crate::cli_caller::BIN_ENV, bin);
+            #[cfg(target_os = "macos")]
+            if !remote_environment {
+                cmd.env(crate::warm_shell::ENABLE_ENV, "1");
+            }
         }
         // Opt-in (off unless ACPMUX_HOOK_TOKEN_FILE names a file): a local Claude Code session
         // gets that file's token as HOOK_DAEMON_TOKEN, so an http hook can send

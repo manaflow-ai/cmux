@@ -1,7 +1,6 @@
 import { useSearch } from "@tanstack/react-router";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Skeleton } from "../../../ui/Skeleton";
-import { Switch } from "../editors/ToggleEditor";
 import { useSettingsState, useStore } from "../context";
 import { agentBrandSpec } from "../../../agent-session/shared/agentBrands.generated";
 import { CLOUD_CHATGPT_SIGN_IN_READY } from "../../../agent-session/shared/cloudModelConnections";
@@ -23,7 +22,6 @@ import { ModelConnectionDialog } from "./ModelConnectionDialog";
 import { ModelConnectionRow, ModelRow, type RowAction } from "./ModelConnectionRow";
 import { ModelProviderPicker } from "./ModelProviderPicker";
 import { ModelProviderStack } from "./ModelProviderStack";
-import { MembersSection } from "./ModelsTeamSections";
 import { SettingsErrorRow } from "./SettingsErrorRow";
 import { useReleaseFlag } from "../../../experiments/releaseFlags";
 import {
@@ -77,7 +75,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const [setupVisit, setSetupVisit] = useState<SetupVisit | null>(null);
   const [checkedNamedVisit, setCheckedNamedVisit] = useState<string | null>(null);
   const [formError, setFormError] = useState(false);
-  const spreadId = useId();
   const section = useRef<HTMLElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -454,7 +451,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const localConnectionFocus = focus?.startsWith("models.connection.")
     ? focus.slice("models.connection.".length)
     : focus;
-  const stacks = !cloud ? buildProviderStacks(displayed, harnesses?.accounts) : [];
+  const stacks = !cloud ? buildProviderStacks(displayed, harnesses?.accounts, harnesses?.nativeUsage) : [];
   const [addingStack, setAddingStack] = useState<{ id: string; method?: StackLoginMethodId } | null>(null);
   const addingStackId = addingStack?.id ?? null;
   const hasAddingStack = addingStack ? stacks.some((stack) => stack.id === addingStack.id) : false;
@@ -643,36 +640,8 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
         onDismiss={dismiss}
         onPickProvider={(id) => pick({ id }, selection?.returnTo)}
       />
-      {!cloud && (
-        <>
-          {/* Included models sit directly under Your connections on Models, not under Cloud. */}
-          {particleOn && <IncludedModelsSection />}
-          <section className="group" data-models-section="policy">
-            <GroupHeader title={t("settingsWindow.models.catalog.policy")} />
-            <div className="rows models-rows">
-              <div className="row" data-models-row="spread">
-                <div className="row-main">
-                  <div className="row-label" id={spreadId}>
-                    <div className="row-title">{t("settingsWindow.models.spread.title")}</div>
-                    <div className="row-help">{t("settingsWindow.models.spread.help")}</div>
-                  </div>
-                  <div className="row-control">
-                    <Switch
-                      checked={models?.personal.spread ?? false}
-                      disabled={locked || !available}
-                      labelId={spreadId}
-                      onToggle={(on) => void rowRun({ action: "spread", on })}
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-          {models?.organization.team && models.members?.canEdit && (
-            <MembersSection members={models.members} busy={locked} run={rowRun} />
-          )}
-        </>
-      )}
+      {/* Included models sit directly under Your connections on Models, not under Cloud. */}
+      {!cloud && particleOn && <IncludedModelsSection />}
     </div>
   );
 }

@@ -935,7 +935,7 @@ impl UltraUnderlay {
     }
 
     /// Take the peer's latest report of its loss on the way in, and return
-    /// whether to tell the peer this side loses more than 1 % on the way in
+    /// whether to tell the peer this side loses media on the way in (media's line)
     /// ([`InboundLoss::report`]).
     pub(crate) fn trade_loss(&mut self, peer_lossy: bool) -> bool {
         self.fold_loss();

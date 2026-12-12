@@ -1,0 +1,32 @@
+# check-themed-controls.py: files that still draw a system control or a system press, each with its reason.
+# Leo 2026-12-10: "the ellipsis is not themed. this seems like a common occurnece, so let's see where other oddieis occur".
+Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/NativeNewTab/NativeNewTabView.swift system  # NSSegmentedControl: no themed segmented control yet
+Packages/macOS/CmuxNext/Sources/CmuxNextApp/FileExplorer/FindSectionView.swift system  # NSSearchField (text-focus-allow); move to ThemedFieldBox
+Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/Automations/AutomationFormView.swift system  # SwiftUI segmented Picker and DatePicker in the automation form
+Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/EnvSecretsPlayground/EnvInspectorDirection.swift system  # playground only
+Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Dialog/Playground/CmuxKeycapPlaygroundView.swift system  # playground only
+Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupContent+Rows.swift system  # NSSegmentedControl rows in popups: no themed segmented control yet
+Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupContent.swift system  # NSSearchField in the native popup: move to ThemedFieldBox
+Packages/macOS/CmuxNext/Sources/CmuxNextFilesUI/FilesPaneView.swift system  # Files toolbar's NSSegmentedControl, NSSearchField and NSSlider: no themed segmented or slider yet
+Packages/macOS/CmuxNext/Sources/CmuxNextHome/Conversations/HomeGroupInfoView.swift system  # SwiftUI menu Picker: move to ThemedPicker
+Packages/macOS/CmuxNext/Sources/CmuxNextHome/McpConnect/McpConnectCardParts.swift system  # SwiftUI Menu .menuStyle(.borderlessButton): move to ThemedMenu
+Packages/macOS/CmuxNext/Sources/CmuxNextHome/McpConnect/McpConnectPlaygroundView.swift system  # playground only
+Packages/macOS/CmuxNext/Sources/CmuxNextHome/NativeTranscript/HomeAgentMessagePlayground.swift system  # playground only
+Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/ChiefTeleport/ChiefTeleportPlayground.swift system  # playground only
+Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefPictureCropPanel.swift system  # NSSlider: no themed slider yet
+Packages/macOS/CmuxNext/Sources/CmuxNextPhone/PhoneTabView.swift system  # NSPopUpButton; CmuxNextPhone does not depend on CmuxNextDesign (ThemedPopUpButton)
+Packages/macOS/CmuxNext/Sources/CmuxNextScreenshots/ScreenshotsView.swift system  # NSSearchField: move to ThemedFieldBox
+Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/DebugSettings/DebugTunableControls.swift system  # Debug Settings controls
+Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/DebugSettings/DebugTunableRowView.swift system  # Debug Settings controls
+Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/DensityOverlay/DensityOverlayView.swift system  # density overlay's NSSegmentedControl and NSSlider: no themed segmented or slider yet
+Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/DensityPlayground/DensityPlaygroundView.swift system  # playground only
+Packages/macOS/CmuxNext/Sources/CmuxNextTabs/Playground/TabBarPlaygroundView.swift system  # playground only
+Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/EnvSecretsPlayground/EnvButton.swift prominent  # playground only
+Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/EnvSecretsPlayground/EnvInspectorDirection.swift prominent  # playground only
+Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/EnvSecretsPlayground/EnvSecretsParts.swift prominent  # playground only
+Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/EnvSecretsPlayground/EnvSecretsPlaygroundView.swift prominent  # playground only
+Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/EnvSecretsPlayground/EnvSentencesDirection.swift prominent  # playground only
+Packages/macOS/CmuxNext/Sources/CmuxNextHome/ChatColors/HomeChatColorsParts.swift prominent  # intentional iMessage blue (Leo): "be careful with chief. it's intentionally imessage there"
+Packages/macOS/CmuxNext/Sources/CmuxNextHome/Sidebar/HomeChatListButton.swift prominent  # intentional iMessage blue (Leo): "be careful with chief. it's intentionally imessage there"
+Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefQuietPopUpButton.swift prominent  # intentional iMessage blue (Leo): "be careful with chief. it's intentionally imessage there"
+Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Views/ChiefPanelView.swift prominent  # intentional iMessage blue (Leo): "be careful with chief. it's intentionally imessage there"

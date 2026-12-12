@@ -1,5 +1,5 @@
 name: Cloud VM image qcow2
-run-name: Cloud VM image qcow2 ${{ github.event.workflow_run.id }}
+run-name: Cloud VM image qcow2 ${{ inputs.run_id || 'registration' }}
 
 # The optional qcow2 export of a promoted Cloud VM image, split from cloud-vm-image-roll.yml (2026-12-10). In the
 # roll it shared the roll's single concurrency group (cancel-in-progress: false), so a queued grant job (23 min on
@@ -7,22 +7,50 @@ run-name: Cloud VM image qcow2 ${{ github.event.workflow_run.id }}
 # Here it starts when a roll completes, reads the candidate and revision the roll's bake uploaded, and runs only when
 # the roll's promote job succeeded. Its own group holds only the next export, never a roll.
 
+# Started by the roll (cloud-vm-image-roll.yml qcow2-dispatch) once its promote succeeds, on feat-cmux-next. It was a
+# workflow_run trigger, which GitHub reads only from the default branch's (main's) copy of a workflow; this file is
+# not on main, so no export ever ran (2026-12-11, ask c-09f927c88f).
 on:
-  workflow_run:
-    workflows: ["Cloud VM image roll"]
-    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The Cloud VM image roll run whose promoted candidate to export
+        required: true
+      run_attempt:
+        description: That run's attempt
+        required: true
+        default: "1"
+  # Only so GitHub registers this dispatch-only workflow off the default branch; no job runs on a push.
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/cloud-vm-image-qcow2.yml]
 
 permissions: {}
 
 concurrency:
-  group: cloud-vm-image-qcow2
+  group: cloud-vm-image-qcow2-${{ github.event_name }}
   cancel-in-progress: false
 
+# Loads the gh-call log in every job (tests/test_ci_api_call_log_bootstrap.py; the value is ci.yml's).
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
+  # RFD 0284: this workflow also starts on an event of its own, where no caller uploads cmux-infra's scripts/ci at
+  # ci-stable, so its "Lay ci-stable" steps found 0 artifacts and ran cmux's own stale copy. In a call, the
+  # caller's upload is first and this one's gets 409 and stays green. Guard: tests/test_ci_infra_overlay_steps.py.
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cloud-vm-image-qcow2
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # The roll's promote succeeded (so the roll ran, baked and kept a candidate): read its candidate from the bake's
   # uploaded record; the revision is the bake tag (ci-<run id>-<attempt>), the same one the roll used.
   gate:
-    if: github.event.workflow_run.head_branch == 'feat-cmux-next' && github.repository_owner == 'manaflow-ai'
+    needs: ci-infra-overlay
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && github.repository_owner == 'manaflow-ai'
     runs-on: cmux-need-secret-deploy
     timeout-minutes: 10
     permissions:
@@ -36,11 +64,12 @@ jobs:
         id: read
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN: ${{ github.event.workflow_run.id }}
-          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN: ${{ inputs.run_id }}
+          ATTEMPT: ${{ inputs.run_attempt }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          [[ "$RUN" =~ ^[0-9]+$ && "$ATTEMPT" =~ ^[0-9]+$ ]] || { echo "::error title=qcow2 gate::bad run '$RUN' attempt '$ATTEMPT'"; exit 1; }
           promoted="$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" --paginate --jq ".jobs[]|select(.name==\"promote\" and .conclusion==\"success\")|.name" | wc -l)"
           [ "${promoted:-0}" -ge 1 ] || { echo "roll $RUN did not promote; nothing to export"; exit 0; }
           mkdir -p "$RUNNER_TEMP/bake"
@@ -62,20 +91,25 @@ jobs:
   # the export needs that environment's VM key. So this job, in billing-e2e (the environment that mints R2
   # tokens for repo-archive-store.yml), mints a token with Object Read and Write on that bucket only that expires
   # after 4 h, and hands the qcow2 job presigned URLs for exactly the five objects it writes or reads, never a key.
+  # The URLs never pass as a job output: GitHub drops an output that holds a masked value ("Skip output 'urls' since
+  # it may contain secret", job 149722007224), and every presigned URL holds the masked temporary key id, so the
+  # qcow2 job was skipped on every roll. The qcow2 job (started beside this one) makes a one-time RSA key pair and
+  # uploads only its public key; this job encrypts the URLs to it and uploads the ciphertext; the private key never
+  # leaves the qcow2 job's runner. No new secret, no scope beyond the one bucket.
   # qcow2-revoke deletes the token when the export ends.
   # Grant and revoke take the deploy label like gate: a wait for the shared cmux-linux pool held this workflow's
   # serial group while the deploy pool was idle (48576301446: 24 min; 48584356841: 13+ min).
   qcow2-grant:
-    needs: [gate]
+    needs: [gate, ci-infra-overlay]
     if: needs.gate.outputs.revision != ''
     continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 10
     environment: billing-e2e
     permissions:
+      actions: read
       contents: read
     outputs:
-      urls: ${{ steps.presign.outputs.urls }}
       token_id: ${{ steps.mint.outputs.token_id }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -86,6 +120,7 @@ jobs:
             scripts/ci/r2-ephemeral-token.py
             scripts/ci/r2-presign.py
             scripts/ci/deadline_http.py
+            scripts/ci/pool-token-pick.sh
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -110,16 +145,54 @@ jobs:
           TAG: ${{ needs.gate.outputs.revision }}
         run: |
           set -euo pipefail
+          umask 077
           prefix="cmux-vm-image/$TAG" name="cmux-vm-$TAG.qcow2" urls='{}'
           for pair in "probe PUT" "rootfs.tar.zst PUT" "rootfs.tar.zst GET" "$name PUT" "$name.sha256 PUT"; do
             url="$(python3 scripts/ci/r2-presign.py --endpoint-url "$R2_ENDPOINT" --bucket cmux-fleet-artifacts \
               --key "$prefix/${pair% *}" --method "${pair##* }" --expires 14400)"
             urls="$(jq -c --arg k "$pair" --arg v "$url" '.[$k] = $v' <<<"$urls")"
           done
-          echo "urls=$urls" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$urls" > "$RUNNER_TEMP/qcow2-urls.json"
+      # Waits up to 20 min, a read every 10 s: on a CI pool App's own hour (CI_POOL_TOKEN_1/2, pool-token-pick.sh),
+      # not the repository's shared job-token hour; github.token only when no pool token has headroom.
+      - name: Pick a CI pool token for the artifact wait
+        id: pubkey-wait-token
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_FLOOR: "500"
+        run: bash scripts/ci/pool-token-pick.sh
+      - name: Encrypt the URLs to the qcow2 job's one-time public key
+        env:
+          GH_TOKEN: ${{ steps.pubkey-wait-token.outputs.token || github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          pub="qcow2-url-pubkey-$GITHUB_RUN_ATTEMPT"
+          for _ in $(seq 1 120); do
+            [ "$(gh api "repos/$REPO/actions/runs/$GITHUB_RUN_ID/artifacts?name=$pub" --jq .total_count)" -ge 1 ] && break
+            sleep 10
+          done
+          gh run download "$GITHUB_RUN_ID" --repo "$REPO" --name "$pub" --dir qcow2-pub
+          mkdir -p qcow2-urls-out
+          openssl rand -hex 32 > qcow2-aes.key
+          openssl enc -aes-256-cbc -pbkdf2 -salt -pass file:qcow2-aes.key -in qcow2-urls.json -out qcow2-urls-out/urls.enc
+          openssl pkeyutl -encrypt -pubin -inkey qcow2-pub/qcow2-url-pub.pem -pkeyopt rsa_padding_mode:oaep \
+            -pkeyopt rsa_oaep_md:sha256 -in qcow2-aes.key -out qcow2-urls-out/key.enc
+          rm -f qcow2-aes.key qcow2-urls.json
+      - name: Upload the encrypted URLs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: qcow2-urls-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qcow2-urls-out/
+          if-no-files-found: error
+          retention-days: 1  # retention-class: handoff
 
   qcow2-revoke:
-    needs: [qcow2-grant, qcow2]
+    needs: [ci-infra-overlay, qcow2-grant, qcow2]
     if: ${{ always() && needs.qcow2-grant.outputs.token_id != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 5
@@ -149,16 +222,19 @@ jobs:
         run: python3 scripts/ci/r2-ephemeral-token.py revoke --id "$TOKEN_ID"
 
   qcow2:
-    needs: [gate, qcow2-grant]
-    if: needs.gate.outputs.revision != '' && needs.qcow2-grant.outputs.urls != ''
+    needs: [gate, ci-infra-overlay]
+    if: needs.gate.outputs.revision != ''
     continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
-    timeout-minutes: 75
+    # The ext4 + qcow2 build of a 2.6 GB rootfs runs past an hour on a pool runner (run 48813537043: export 5 min,
+    # build cancelled at 75 min). 180 stays inside the 240-minute life of qcow2-grant's token and presigned URLs.
+    timeout-minutes: 180
     # The dev account, as the bake: the candidate snapshot lives there. feat-cmux-next only.
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
     permissions:
+      actions: read
       contents: read
     defaults:
       run:
@@ -167,6 +243,23 @@ jobs:
       OUT_DIR: ${{ github.workspace }}/cmux-vm-image-out
       TAG: ${{ needs.gate.outputs.revision }}
     steps:
+      # The one-time key pair qcow2-grant encrypts the presigned URLs to (see qcow2-grant): only the public half leaves.
+      - name: Make a one-time key pair for the presigned URLs
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          umask 077
+          rm -rf qcow2-pub qcow2-urls-in && mkdir -p qcow2-pub
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out qcow2-url-key.pem 2>/dev/null
+          openssl pkey -in qcow2-url-key.pem -pubout -out qcow2-pub/qcow2-url-pub.pem
+      - name: Upload the public key
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: qcow2-url-pubkey-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qcow2-pub/qcow2-url-pub.pem
+          if-no-files-found: error
+          retention-days: 1  # retention-class: handoff
+
       # A persistent pool VM keeps the last job's checkout as a git cache. One left sparse (patterns, skip-worktree
       # bits) or with a ref to a missing object makes actions/checkout leave files out or fail (runs 44739498261 and
       # 44733869883, 2026-11-20); remove it so checkout clones fresh. Its manual test: test_ci_reused_sparse_checkout.py.
@@ -212,15 +305,49 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      # Waits up to 20 min, a read every 10 s: on a CI pool App's own hour (CI_POOL_TOKEN_1/2, pool-token-pick.sh),
+      # not the repository's shared job-token hour; github.token only when no pool token has headroom.
+      - name: Pick a CI pool token for the artifact wait
+        id: urls-wait-token
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_FLOOR: "500"
+        run: bash scripts/ci/pool-token-pick.sh
+      - name: Receive the presigned URLs from qcow2-grant
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ steps.urls-wait-token.outputs.token || github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          umask 077
+          name="qcow2-urls-$GITHUB_RUN_ATTEMPT"
+          for _ in $(seq 1 120); do
+            [ "$(gh api "repos/$REPO/actions/runs/$GITHUB_RUN_ID/artifacts?name=$name" --jq .total_count)" -ge 1 ] && break
+            sleep 10
+          done
+          gh run download "$GITHUB_RUN_ID" --repo "$REPO" --name "$name" --dir qcow2-urls-in
+          openssl pkeyutl -decrypt -inkey qcow2-url-key.pem -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 \
+            -in qcow2-urls-in/key.enc -out qcow2-aes.key
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass file:qcow2-aes.key -in qcow2-urls-in/urls.enc -out qcow2-urls.json
+          rm -f qcow2-aes.key qcow2-url-key.pem
+          jq -r '.[]' qcow2-urls.json | while IFS= read -r u; do echo "::add-mask::$u"; done
+          jq -e 'length == 5' qcow2-urls.json > /dev/null
+
       - name: Export the qcow2 image
         env:
           CANDIDATE: ${{ needs.gate.outputs.candidate }}
           FREESTYLE_API_KEY: ${{ secrets.FREESTYLE_API_KEY }}
-          # Presigned by qcow2-grant: this environment's own R2 key gets 403 on cmux-fleet-artifacts.
-          R2_PRESIGNED_URLS: ${{ needs.qcow2-grant.outputs.urls }}
+          # Presigned by qcow2-grant and received encrypted: this environment's own R2 key gets 403 on
+          # cmux-fleet-artifacts.
           R2_BUCKET: cmux-fleet-artifacts
         run: |
           set -euo pipefail
+          R2_PRESIGNED_URLS="$(cat "$RUNNER_TEMP/qcow2-urls.json")"
+          rm -f "$RUNNER_TEMP/qcow2-urls.json"
+          export R2_PRESIGNED_URLS
           SNAPSHOT="$(jq -r '.snapshot_id' <<<"$CANDIDATE")"
           [[ "$SNAPSHOT" =~ ^sh-[0-9a-f]+$ ]] || { echo "::error title=qcow2 export::candidate has no snapshot_id"; exit 1; }
           [[ "$TAG" =~ ^ci-[0-9]+-[0-9]+$ ]] || { echo "::error title=qcow2 export::bad revision '$TAG'"; exit 1; }

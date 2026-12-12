@@ -6,14 +6,19 @@ import Testing
 /// plans/cmux-next/sidebar-ordering-DESIGN.md). The rows people use most sit at the top level,
 /// like Finder's and Safari's tab group menus, and every row of the menu is also a palette command.
 @MainActor @Suite struct WorkspaceGroupFlatMenuTests {
-    /// The rows that must be one click away from a right-click on the header.
+    /// The rows that must be one click away from a right-click on the header. Move to Top left the menu for the
+    /// drag in the menu redesign (a6787f360cb, #76346); SidebarOrderingSurfacesTests asserts its `dragGesture` row.
     nonisolated static let topLevel: [ActionID] = [
         "workspaceGroup.newWorkspace", "workspaceGroup.rename", "workspaceGroup.setColor", "workspaceGroup.togglePin",
-        "toggleFocusedWorkspaceGroupCollapsed", "workspaceGroup.moveToTop", "workspaceGroup.ungroup",
+        "toggleFocusedWorkspaceGroupCollapsed", "workspaceGroup.ungroup",
         "workspaceGroup.closeWorkspaces",
     ]
 
     static func entries() -> [ContextMenuEntry] { ContextMenuCatalog.shared.entries(for: .workspaceGroup) }
+
+    @Test func moveToTopIsNotAMenuRow() {
+        #expect(!ContextMenuCatalog.shared.referencedIDs(Self.entries()).contains("workspaceGroup.moveToTop"))
+    }
 
     @Test(arguments: topLevel)
     func commonRowIsAtTheTopLevel(_ id: ActionID) {
