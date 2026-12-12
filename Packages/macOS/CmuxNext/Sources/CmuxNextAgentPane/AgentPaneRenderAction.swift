@@ -321,9 +321,8 @@ extension AgentPaneModel {
         let requestedSessionId: String? = switch action {
         case .runCommand(_, _, let sessionId), .openUrl(_, let sessionId): sessionId
         }
-        // Spend the pane click before checking provenance. A click attached to a refused request
-        // must not remain available to authorize a later render action after the hooks or chat
-        // context change.
+        // Spend the pane click before checking provenance, so a refused request cannot leave it
+        // available to authorize a later render action after hooks or chat context change.
         let hasAnswerClick = transport.gestures.consumeAnswerClick()
         guard renderActionsAllowed(for: requestedSessionId) else {
             return AgentPaneReply.failure(code: "render_action.refused", message: "Generated UI actions are only available in local chats.")
