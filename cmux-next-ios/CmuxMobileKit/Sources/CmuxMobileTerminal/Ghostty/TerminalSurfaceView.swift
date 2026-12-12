@@ -59,6 +59,8 @@ final class TerminalSurfaceView: UIView {
     }
     weak var inputDelegate: (any UITextInputDelegate)?
     var handledPresses: [ObjectIdentifier: [TerminalInputAction]] = [:]
+    /// A timer for keys the router holds behind the text system is running (`sendHeldKeysWhenDue`).
+    var heldKeysTimerArmed = false
     var keyboardKind: UIKeyboardType = .asciiCapable
 
     private var app: CmuxMobileGhosttyApp?
@@ -940,7 +942,9 @@ final class TerminalSurfaceView: UIView {
         guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
         // A paste is not a key: an armed modifier would linger unseen (classic disarms).
         input.sticky.reset()
-        perform([.paste(text)])
+        // ⌘V on a hardware keyboard: behind the keys typed before it.
+        perform(input.inOrder([.paste(text)]))
+        sendHeldKeysWhenDue()
     }
 
     // MARK: Paste configuration

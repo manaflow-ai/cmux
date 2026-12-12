@@ -1,4 +1,4 @@
-import { CLOUD_GITHUB_AUTH_MODE_KEY, CLOUD_USE_MY_GITHUB_LOGIN_KEY } from "../components/CloudGitHubRows";
+import { CLOUD_GITHUB_AUTH_MODE_KEY, CLOUD_USE_MY_GITHUB_LOGIN_KEY } from "../components/cloudGitHubSync";
 import { DEFAULT_MACHINE_SIZE_KEY } from "./defaultMachineSize";
 import type { EditorProps } from "./types";
 

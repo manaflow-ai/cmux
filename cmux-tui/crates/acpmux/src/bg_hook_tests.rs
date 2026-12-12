@@ -516,7 +516,9 @@ fn in_auto_mode_the_hook_changes_no_bash_call() {
         }
         answer(home.path(), "chat-1", call)
     };
-    let wait = json!({"tool_input": {"command": "until grep -q done log; do sleep 5; done",
+    // A background command that is not a polling loop: since #80327 a loop like
+    // `until grep -q done log; do sleep 5; done` is refused before any rewrite.
+    let wait = json!({"tool_input": {"command": "npm run dev 2>&1 | tee log",
         "run_in_background": true}});
     let moved = pre("bypassPermissions", wait.clone()).expect("moved into a daemon task");
     let command = moved["hookSpecificOutput"]["updatedInput"]["command"].as_str().unwrap();

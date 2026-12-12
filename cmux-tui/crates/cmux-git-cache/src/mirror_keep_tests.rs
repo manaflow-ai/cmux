@@ -122,7 +122,7 @@ async fn full_consolidation_downgrades_to_geometric_when_persistent_keep_is_pres
     assert_eq!(pack_sizes(mirror.path()).len(), 3);
 
     // Request Full consolidation with bitmaps enabled: must downgrade to Geometric.
-    Mirrors::consolidate(mirror.path(), Consolidate::Full, true).await;
+    Mirrors::consolidate(mirror.path(), Consolidate::Full, &crate::quiet::Host::SERVER).await;
 
     // (a) The persistent `.keep` pack is preserved untouched.
     assert!(base_pack_path.exists(), "kept base pack must stay");
