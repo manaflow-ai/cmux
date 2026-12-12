@@ -255,8 +255,9 @@ fi
 
 if [ "$SKIP_NOTARIZATION" = true ]; then
   # Fast dogfood DMGs retain Developer ID signing but never enter Apple's
-  # ticketing or distribution policy paths.
-  cp "$DMG_RELEASE" "$DMG_IMMUTABLE"
+  # ticketing or distribution policy paths. Clone the already signed bytes on APFS;
+  # the ordinary copy is the fallback on other volumes (never hard-link the DMGs).
+  cp -c "$DMG_RELEASE" "$DMG_IMMUTABLE" 2>/dev/null || cp "$DMG_RELEASE" "$DMG_IMMUTABLE"
   exit 0
 fi
 
@@ -695,10 +696,13 @@ elif [ "$STAPLE_APP_IN_DMG" = true ]; then
       exit 1
     fi
     /bin/mv -f "$FINAL_DMG" "$DMG_RELEASE.stapled-app.dmg"
+    # Hash in a streaming pass; a failed read must fail before writing the handoff.
+    handoff_sha256="$(shasum -a 256 "$DMG_RELEASE.stapled-app.dmg" | awk '{print $1}')"
+    [[ "$handoff_sha256" =~ ^[0-9a-f]{64}$ ]] || { echo "Invalid DMG handoff digest" >&2; exit 1; }
     {
       printf 'submission_id=%s\n' "$restaple_id"
       printf 'stapled_dmg=%s\n' "$DMG_RELEASE.stapled-app.dmg"
-      printf 'dmg_sha256=%s\n' "$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$DMG_RELEASE.stapled-app.dmg")"
+      printf 'dmg_sha256=%s\n' "$handoff_sha256"
       printf 'release_dmg=%s\n' "$DMG_RELEASE"
       printf 'immutable_dmg=%s\n' "$DMG_IMMUTABLE"
       printf 'channel=%s\n' "$CHANNEL"
@@ -719,7 +723,7 @@ elif [ "$STAPLE_APP_IN_DMG" = true ]; then
         STATE_FIRST_SUBMISSION_ID="$DMG_SUBMIT_ID"
         STATE_FIRST_DMG_SHA256="$(shasum -a 256 "$DMG_RELEASE" | awk '{print $1}')"
         STATE_STAPLED_SUBMITTED_AT="$restaple_submitted_at"
-        /bin/cp "$DMG_RELEASE" "$FIRST_DMG"
+        /bin/cp -c "$DMG_RELEASE" "$FIRST_DMG" 2>/dev/null || /bin/cp "$DMG_RELEASE" "$FIRST_DMG"
         /bin/mv -f "$FINAL_DMG" "$DMG_RELEASE"
         DMG_SUBMIT_ID="$restaple_id"
         DMG_STATUS="In Progress"
@@ -815,7 +819,7 @@ if [ "$WROTE_ACCEPTED_STATE" = true ]; then
   rm -f "$NOTARY_SUBMISSION_FILE" "$NOTARY_OUTPUT_FILE"
 fi
 rm -f "$FIRST_DMG"
-cp "$DMG_RELEASE" "$DMG_IMMUTABLE"
+cp -c "$DMG_RELEASE" "$DMG_IMMUTABLE" 2>/dev/null || cp "$DMG_RELEASE" "$DMG_IMMUTABLE"
 if [ "$STAPLED_APP_FALLBACK" = true ]; then
   echo "::warning title=App shipped without its own ticket::Apple did not accept the stapled-app DMG (submission $STAPLED_APP_FALLBACK_ID) within ${STAPLED_APP_FALLBACK_SECONDS}s of its first submission; the first DMG (notarized and stapled) ships, and the app inside it needs Apple's online ticket lookup."
   if [ -n "${GITHUB_OUTPUT:-}" ]; then
