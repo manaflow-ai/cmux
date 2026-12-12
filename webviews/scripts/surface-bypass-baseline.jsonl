@@ -106,8 +106,8 @@
 {"file":"agent-session/acpmux/conversation/InboxNoticeCard.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/conversation/IncomingMessageCard.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/conversation/IncomingMessageCard.tsx","kind":"title-attribute","count":2}
-{"file":"agent-session/acpmux/conversation/inlineMarkdown.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/conversation/InlineImage.tsx","kind":"title-attribute","count":1}
+{"file":"agent-session/acpmux/conversation/inlineMarkdown.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/conversation/InlinePreview.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/conversation/InlinePreview.tsx","kind":"title-attribute","count":2}
 {"file":"agent-session/acpmux/conversation/InlinePromptContent.tsx","kind":"raw-button","count":1}
@@ -660,7 +660,7 @@
 {"file":"pages/settings/editors/ToggleEditor.tsx","kind":"raw-button","count":1}
 {"file":"pages/settings/glassControls.css","kind":"own-shell","count":2}
 {"file":"pages/settings/refined.css","kind":"own-shell","count":1}
-{"file":"pages/settings/styles.css","kind":"own-shell","count":2}
+{"file":"pages/settings/styles.css","kind":"own-shell","count":3}
 {"file":"pages/setup-card/SetupCard.tsx","kind":"raw-button","count":1}
 {"file":"pages/shared/connect/ConnectPill.tsx","kind":"title-attribute","count":1}
 {"file":"pages/shared/desktop.css","kind":"own-shell","count":2}

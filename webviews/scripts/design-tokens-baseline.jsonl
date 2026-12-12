@@ -897,8 +897,6 @@
 {"file":"ui/Select.gallery.css","kind":"height","property":"min-height","values":{"200px":1}}
 {"file":"ui/Select.gallery.css","kind":"radius","property":"border-radius","values":{"7px":1}}
 {"file":"ui/Select.gallery.css","kind":"spacing","property":"padding","values":{"36px 24px":1,"7px 10px":1}}
-{"file":"ui/srOnly.css","kind":"height","property":"height","values":{"1px":1}}
-{"file":"ui/srOnly.css","kind":"spacing","property":"margin","values":{"-1px":1}}
 {"file":"ui/StatusGlyph.gallery.css","kind":"spacing","property":"gap","values":{"6px":1}}
 {"file":"ui/StatusGlyph.gallery.css","kind":"spacing","property":"padding","values":{"6px 10px":1}}
 {"file":"ui/ThemeBall.gallery.tsx","kind":"spacing","property":"gap","values":{"10px":2}}
@@ -926,3 +924,5 @@
 {"file":"viewer-empty/styles.css","kind":"height","property":"height","values":{"13px":1,"30px":1}}
 {"file":"viewer-empty/styles.css","kind":"height","property":"min-height","values":{"132px":1}}
 {"file":"viewer-empty/styles.css","kind":"spacing","property":"padding","values":{"0 1px":1,"1px 3px":1}}
+{"file":"ui/srOnly.css","kind":"height","property":"height","values":{"1px":1}}
+{"file":"ui/srOnly.css","kind":"spacing","property":"margin","values":{"-1px":1}}
