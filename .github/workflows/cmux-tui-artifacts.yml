@@ -1768,6 +1768,7 @@ jobs:
       id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     outputs:
       red: ${{ steps.check.outputs.red }}
+      verdict: ${{ steps.check.outputs.verdict }}
     steps:
       - name: Checkout the commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -1790,7 +1791,10 @@ jobs:
 
   stop-linux-legs-on-compile-red:
     name: "stop the Linux legs: the commit does not compile"
-    if: ${{ !cancelled() && needs.compile-check-fleet.outputs.red == 'true' }}
+    # Runs on every warm-check verdict and passes when the commit compiles, so its newest base verdict is a real one:
+    # run only on a red, it was `skipped` in every later run and base-red readers kept the 2026-12-02 20:01Z red
+    # (run 46958724245) on NOW for a day after the tree compiled again. No verdict (a busy fleet): skipped, as before.
+    if: ${{ !cancelled() && (needs.compile-check-fleet.outputs.red == 'true' || needs.compile-check-fleet.outputs.verdict == 'compiles') }}
     needs: [tree-preflight, compile-check-fleet]
     # build-linux's group on these branches (key and run id), so entering it cancels this run's Linux legs only.
     # The group is that one only when the check is red: a skipped job must never sit in the legs' group.
@@ -1803,9 +1807,15 @@ jobs:
       GH_HTTP_DEADLINE_S: "60"
     permissions: {}
     steps:
-      - name: Say why the Linux legs stopped
+      - name: Say why the Linux legs stopped, or that they go on
         shell: bash
+        env:
+          RED: ${{ needs.compile-check-fleet.outputs.red }}
         run: |
+          if [[ "$RED" != "true" ]]; then
+            echo "the warm compile check says this commit compiles: no Linux build leg is stopped"
+            exit 0
+          fi
           echo "::error title=cmux-tui does not compile::the warm compile check found a compile error (its annotation names it); this run's Linux build legs were cancelled, and no re-run of this commit publishes a tree"
           exit 1
 
