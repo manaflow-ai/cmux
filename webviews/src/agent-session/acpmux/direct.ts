@@ -2118,6 +2118,10 @@ export class AcpmuxDirectClient {
   private tailMidTurn?: { sessionId: string; generation: number };
   /// Running turn's items at first draw and attach (`noteReadWork`).
   private readWork: { session: string; generation: number; attached: boolean; items: Map<string, number> } | undefined;
+  /// The current turn's rows this page drew attached (`noteLiveWork`): row id -> items it held as read when it first
+  /// drew the row (-1: none). A later sweep holds no more of a row than that, so work drawn in sight never folds away
+  /// mid-turn. `turn` is the last turn summary's id ("" before any): a new one starts a new map.
+  private liveWork: { session: string; turn: string; items: Map<string, number> } | undefined;
   private historyExhausted = false;
   /// Following latest (`setFollowing`): only then `shedOlderHeld` drops, never what's in view.
   private following = true;
@@ -12511,27 +12515,58 @@ export class AcpmuxDirectClient {
       this.rows.readAtOpen = undefined;
       this.rows.restampRead(read.items.keys());
     }
-    if (!working || fromStore || !session || this.replayThrough !== undefined) return;
+    if (this.liveWork && this.liveWork.session !== session) this.liveWork = undefined;
+    if (fromStore || !session || this.replayThrough !== undefined) return;
     const attached = this.attachedGeneration === this.selectionGeneration;
-    const current = this.readWork;
-    if (current ? current.attached || !attached : !this.chatRead()) return;
+    if (!working && !attached) return;
     // The running turn starts after the last ended one.
     const rows = this.rows.sorted();
     let start = rows.length;
     // ends: `start` falls by one each pass, stopping at the last turn summary or 0.
     while (start > 0 && rows[start - 1]!.kind !== "turnSummary") start -= 1;
-    const items = current?.items ?? new Map<string, number>();
-    const changed: string[] = [];
-    for (let at = start; at < rows.length; at += 1) {
-      const row = rows[at]!;
-      const count = row.kind === "activity" ? (row.items?.length ?? 0) : 0;
-      if ((items.get(row.id) ?? -1) >= count) continue;
-      items.set(row.id, count);
-      changed.push(row.id);
+    const current = this.readWork;
+    if (working && !(current ? current.attached || !attached : !this.chatRead())) {
+      const items = current?.items ?? new Map<string, number>();
+      const changed: string[] = [];
+      // A sweep again in the same turn (acpmux listed the chat idle for a moment, a reattach after a drop, a
+      // reselect): work this page already drew in sight stays in sight. Leo, 2026-12-07: "thinking processes/the
+      // calls in teh gui chat disappear quite often as an agent e.g. clude is working".
+      const live = this.liveWork?.turn === liveTurnKey(rows, start) ? this.liveWork.items : undefined;
+      for (let at = start; at < rows.length; at += 1) {
+        const row = rows[at]!;
+        const count = row.kind === "activity" ? (row.items?.length ?? 0) : 0;
+        const drawn = live?.get(row.id);
+        const hold = drawn === undefined ? count : Math.min(drawn, count);
+        if ((items.get(row.id) ?? -1) >= hold) continue;
+        items.set(row.id, hold);
+        changed.push(row.id);
+      }
+      this.readWork = { session, generation: this.selectionGeneration, attached, items };
+      this.rows.readAtOpen = items;
+      this.rows.restampRead(changed);
     }
-    this.readWork = { session, generation: this.selectionGeneration, attached, items };
-    this.rows.readAtOpen = items;
-    this.rows.restampRead(changed);
+    // Attached, working or not: acpmux may list a running turn idle for a moment, and the pane draws all of it then.
+    // Not working only goes on with a turn this page watched run, so a chat opened before its summary says running
+    // still folds its open barrage.
+    if (attached) this.noteLiveWork(session, rows, start, working);
+  }
+
+  /// Records the current turn's rows as this attached page first draws them, each with the items it held as read then
+  /// (-1: none). Walks back from the newest row to the first one already recorded, so an emit costs O(new rows).
+  private noteLiveWork(session: string, rows: readonly AcpmuxRow[], start: number, working: boolean): void {
+    const turn = liveTurnKey(rows, start);
+    let live = this.liveWork;
+    if (!live || live.session !== session || live.turn !== turn) {
+      if (!working) return;
+      live = { session, turn, items: new Map() };
+      this.liveWork = live;
+    }
+    const held = this.readWork?.session === session ? this.readWork.items : undefined;
+    for (let at = rows.length - 1; at >= start; at -= 1) {
+      const row = rows[at]!;
+      if (live.items.has(row.id)) break;
+      live.items.set(row.id, held?.get(row.id) ?? -1);
+    }
   }
 
   private emitNow(connection: string): void {
@@ -19539,4 +19574,9 @@ function renumberedSegment(previous: string, next: string): boolean {
 /// prompt (Leo, 2026-11-25: "this is extremely strange").
 function opensTurn(row: AcpmuxRow): boolean {
   return (row.kind === "user" && !continuesTurn(row)) || row.kind === "backgroundTurn";
+}
+
+/// The id of the turn summary the current turn follows ("" before any): `liveWork`'s turn.
+function liveTurnKey(rows: readonly AcpmuxRow[], start: number): string {
+  return start > 0 ? rows[start - 1]!.id : "";
 }
