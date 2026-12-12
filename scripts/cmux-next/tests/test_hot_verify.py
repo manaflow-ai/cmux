@@ -652,7 +652,10 @@ class PlanTest(unittest.TestCase):
             self.assertTrue(planned["needs_build"])
             self.assertIn("Rust the app links (FFI)", planned["build"])
             self.assertEqual(hv.plan(bare, "pr:9", None, tip)["layers"], ["rust"])
-            self.assertTrue((Path(os.environ["CMUX_HOT_VERIFY_CACHE"]) / "rules" / tip / hv.ROUTE).is_file())
+            cached = list((hv.cache_dir() / "rules").glob(f"{tip}-*"))
+            self.assertEqual(len(cached), 1)
+            self.assertTrue((cached[0] / hv.ROUTE).is_file())
+            self.assertTrue(hv.same_store(cached[0], bare))
         finally:
             h.ROOT = root
 
@@ -1687,7 +1690,7 @@ class RecycledCheckoutTest(unittest.TestCase):
         def run(*a):
             return subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True,
                                   env=env).stdout.strip()
-        run("init", "-q")
+        git_fixture_env.init_repo(repo)
         (repo / ".gitignore").write_text("node_modules/\n")
         heads = []
         for n in range(3):
@@ -1734,12 +1737,45 @@ class RecycledCheckoutTest(unittest.TestCase):
         self.addCleanup(held.close)
         hv.fcntl.flock(held, how | hv.fcntl.LOCK_NB)
 
+    def test_rules_trees_for_the_same_tip_use_their_own_git_objects(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(Path(tmp) / "cache")}):
+            root = Path(tmp)
+            repo, heads = self.make_repo(root)
+            clone = root / "clone"
+            git_fixture_env.clone_repo(str(repo), str(clone), "--no-local", cwd=root)
+            (clone / "other.txt").write_text("only in the clone\n")
+            hv.git(clone, "add", "other.txt")
+            hv.git(clone, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "clone head")
+            clone_head = hv.git(clone, "rev-parse", "HEAD")
+            with unittest.mock.patch.object(hv, "base_tip", return_value=heads[-1]):
+                first = hv.rules_root(repo)
+                second = hv.rules_root(clone)
+            self.assertTrue(hv.same_store(first, repo))
+            self.assertTrue(hv.same_store(second, clone))
+            self.assertTrue(hv.has_commit(second, clone_head))
+            self.assertFalse(hv.has_commit(first, clone_head))
+
+    def test_rules_tree_is_recreated_when_its_git_directory_is_replaced(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(Path(tmp) / "cache")}):
+            root = Path(tmp)
+            repo, heads = self.make_repo(root)
+            tree = self.rules_trees(repo, heads[-1:])[0]
+            repo.rename(root / "original")
+            git_fixture_env.clone_repo(str(root / "original"), str(repo), "--no-local", cwd=root)
+            new_tree = self.rules_trees(repo, heads[-1:])[0]
+            self.assertEqual(new_tree, tree)
+            self.assertTrue(hv.same_store(new_tree, repo))
+            self.assertEqual((new_tree / hv.ROUTE).read_text(), "# 2\n")
+            self.assertEqual(hv.git(new_tree, "rev-parse", "HEAD"), heads[-1])
+
     def test_rules_root_reuses_the_oldest_tree_for_a_third_tip(self):
         with tempfile.TemporaryDirectory() as tmp, \
                 unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(Path(tmp) / "cache")}):
             repo, heads = self.make_repo(Path(tmp))
             trees = self.rules_trees(repo, heads)
-            self.assertEqual(trees[2].name, heads[2])
+            self.assertTrue(trees[2].name.startswith(f"{heads[2]}-"))
             self.assertEqual((trees[2] / hv.ROUTE).read_text(), "# 2\n")
             self.assertFalse(trees[0].exists())
             self.assertTrue(trees[1].exists())
@@ -1761,7 +1797,7 @@ class RecycledCheckoutTest(unittest.TestCase):
                 unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(Path(tmp) / "cache")}):
             repo, heads = self.make_repo(Path(tmp))
             trees = self.rules_trees(repo, heads[:2])
-            self.other_fd_lock(hv.rules_use(trees[0].parent, heads[0]), hv.fcntl.LOCK_SH)
+            self.other_fd_lock(hv.rules_use(trees[0].parent, trees[0].name), hv.fcntl.LOCK_SH)
             trees += self.rules_trees(repo, heads[2:])
             self.assertEqual((trees[0] / hv.ROUTE).read_text(), "# 0\n")
             self.assertFalse(trees[1].exists())  # the oldest tree no one reads went to the new tip
@@ -3172,7 +3208,8 @@ class IsolatedHarnessTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             state = root / "steps.json"
-            state.write_text(json.dumps({"fakeHarness": {"id": "claude"}, "steps": []}))
+            state.write_text(json.dumps({"fakeHarness": {"id": "claude"}, "steps": [],
+                                         "tunables": {"sidebar.bottomControls": "accountRow"}}))
             side = SimpleNamespace(dir=lambda: root, app=lambda: root / "copy.app",
                                    env=lambda: {"CMUX_NEXT_CONFIG_FILE": str(root / "config.json")})
             spec = {"id": "claude"}
@@ -3185,6 +3222,9 @@ class IsolatedHarnessTest(unittest.TestCase):
                 self.assertNotIn("ACPMUX_SOCKET", env)
                 self.assertNotIn("XDG_CONFIG_HOME", env)
                 self.assertTrue(Path(env["HOME"]).is_relative_to(capture))
+                # The steps file's tunables reach the kit (cmux#79251's accountRow look shot the default without).
+                self.assertEqual(kw["tunables"], {"sidebar.bottomControls": "accountRow"})
+                env["CMUX_NEXT_DEBUG_TUNABLES_FILE"] = str(capture / "debug-tunables.json")
                 files = kw["fake_dir"]
                 self.assertEqual((files / "fake_agent.py").read_text(), "agent at head\n")
                 self.assertEqual((files / "data.json").read_text(), "data at head\n")
@@ -3209,6 +3249,9 @@ class IsolatedHarnessTest(unittest.TestCase):
             self.assertIn("HOME=" + env["HOME"], args)
             self.assertIn("CFFIXED_USER_HOME=" + env["HOME"], args)
             self.assertIn("ACPMUX_SOCKET=" + env["ACPMUX_SOCKET"], args)
+            self.assertIn("CMUX_NEXT_DEBUG_TUNABLES_FILE=" + env["CMUX_NEXT_DEBUG_TUNABLES_FILE"], args)
+            self.assertNotIn("CMUX_NEXT_DEBUG_TUNABLES_FILE", " ".join(hv.kit_launch_args(
+                {k: v for k, v in env.items() if k != "CMUX_NEXT_DEBUG_TUNABLES_FILE"})))
             prepared.finish.assert_not_called()
             with unittest.mock.patch.object(hv, "git", side_effect=git), \
                     unittest.mock.patch.object(hv.shutil, "copyfile", side_effect=OSError("config unavailable")):
