@@ -26,13 +26,13 @@ BASE_ROUTED = {pair: SPILL for pair in (
     ("cmux-next-base-autofix.yml", "push-preflight"), ("cmux-next-base-autofix.yml", "target-graph"),
     ("cmux-next-base-autofix.yml", "ghosttykit-checksum"), ("cmux-next-dev-kick.yml", "kick"),
     ("cmux-next-generated-catch-up.yml", "catch-up"), ("cmux-next-package-deps-heal.yml", "heal"),
-    ("stale-agent-prs.yml", "stale-agent-prs"), ("ui-proof-stale-sweep.yml", "sweep"),
     ("web-bundle-matrix.yml", "report"),
 )}
 BASE_ROUTED[("cmux-next-pr-autofix.yml", "generated-exports")] = "reads the Linux overflow switch on feat-cmux-next"
 BASE_ROUTED[("cmux-next.yml", "generated-files-base-red")] = "pull_request-only overflow read after its CI_LINUX_SPLIT (cmux#79936)"
 BASE_ROUTED[("pr-router.yml", "route")] = "gate switch tail (tests/test_ci_namespace_overflow_read.py NS_GATE_JOBS)"
 FIXED = {
+    "stale-agent-prs.yml": ["stale-agent-prs"], "ui-proof-stale-sweep.yml": ["sweep"],
     "cloud-ops-served-by-platform.yml": ["compare"], "cmux-next-base-linux.yml": ["linux"],
     "cmux-next-base-tier-kick.yml": ["kick"], "cmux-next-fast-gates.yml": ["post"],
     "cmux-next-head-compile.yml": ["report"], "cmux-next-post-merge.yml": ["plan"],
