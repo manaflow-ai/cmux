@@ -52,6 +52,7 @@ class CiScriptsFetchFallback(unittest.TestCase):
         real_git = subprocess.run(["bash", "-c", "command -v git"], capture_output=True, text=True).stdout.strip()
         (bin_dir / "git").write_text(
             "#!/bin/bash\n"
+            'for a; do [ "$a" = ls-remote ] && exit 128; done\n'
             'for a; do if [ "$a" = fetch ]; then\n'
             f'  echo "git fetch ${{@: -1}}" >> "{log}"\n'
             # With only_ref_missing, that ref is missing and any other ref's fetch stalls (to codeload's tarball).
@@ -70,7 +71,7 @@ class CiScriptsFetchFallback(unittest.TestCase):
         for f in bin_dir.iterdir():
             f.chmod(0o755)
         env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GITHUB_WORKSPACE": str(ws),
-               "RUNNER_TEMP": str(tmp / "rt"), "GITHUB_ENV": str(tmp / "env"), "GITHUB_STEP_SUMMARY": str(tmp / "sum"),
+               "RUNNER_TEMP": str(tmp / "rt"), "RUNNER_TOOL_CACHE": str(tmp / "tool-cache"), "GITHUB_ENV": str(tmp / "env"), "GITHUB_STEP_SUMMARY": str(tmp / "sum"),
                "CI_INFRA_PIN": pin}
         done = subprocess.run(["bash", "-c", step_script()], env=env, capture_output=True, text=True, timeout=120)
         self._log = log.read_text() if log.exists() else ""

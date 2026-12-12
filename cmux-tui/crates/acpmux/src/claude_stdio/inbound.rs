@@ -664,6 +664,15 @@ impl Translator {
                     {
                         self.dir_rules_hook(&rid, req).await;
                     }
+                    // One of the person's hook providers (hook_providers.rs): answered off
+                    // the reader, by its deadline.
+                    Some("hook_callback")
+                        if req.get("callback_id").and_then(Value::as_str).is_some_and(|id| {
+                            id.starts_with(crate::hook_providers::CALLBACK_PREFIX)
+                        }) =>
+                    {
+                        self.provider_hook(&rid, req);
+                    }
                     // A registered hook fired: answered with no decision (hook_callback.rs).
                     Some("hook_callback") => self.answer_hook_callback(&rid, req).await,
                     // Anything else (mcp_message) is declined with an error
@@ -997,7 +1006,7 @@ impl Translator {
                 let continue_counts =
                     Some(self.stop_continue.lock().await.turn_ended()).filter(|_| {
                         self.stop_condition.load(Ordering::Relaxed)
-                            && crate::hub::stop_condition::continue_enabled()
+                            && crate::stop_continue::continue_enabled()
                     });
                 // And its path rules' counts, while that feature is on (path_rules.rs).
                 let path_rule_counts =
@@ -1061,10 +1070,7 @@ impl Translator {
                         hm.insert("cacheAlarm".into(), misses);
                     }
                     if let Some(counts) = continue_counts {
-                        hm.insert(
-                            crate::hub::stop_condition::CONTINUE_FEATURE.into(),
-                            counts.to_json(),
-                        );
+                        hm.insert(crate::stop_continue::CONTINUE_FEATURE.into(), counts.to_json());
                     }
                     if !hm.is_empty() {
                         meta.set("harnessMagic", Value::Object(hm));

@@ -200,13 +200,28 @@ impl Daemon {
     ) -> Value {
         use notify::Watcher;
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let mut watcher =
-            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        let on = |tx: mpsc::UnboundedSender<()>| {
+            move |event: notify::Result<notify::Event>| {
                 if event.is_ok_and(|e| e.kind.is_modify() || e.kind.is_create()) {
                     let _ = tx.send(());
                 }
-            })
-            .unwrap();
+            }
+        };
+        // Every inotify instance counts against the uid's fs.inotify.max_user_instances (the kernel's 128), which
+        // the whole suite's daemons and every other job of that uid on the host share: in parallel the suite ran
+        // past it and recommended_watcher failed "Too many open files" (a different test each run). Past it, the
+        // state dir is polled instead, still woken by its changes.
+        let mut watcher: Box<dyn Watcher + Send> = match notify::recommended_watcher(on(tx.clone()))
+        {
+            Ok(w) => Box::new(w),
+            Err(_) => Box::new(
+                notify::PollWatcher::new(
+                    on(tx),
+                    notify::Config::default().with_poll_interval(Duration::from_millis(50)),
+                )
+                .unwrap(),
+            ),
+        };
         watcher.watch(self.dir.path(), notify::RecursiveMode::Recursive).unwrap();
         tokio::time::timeout(Duration::from_secs(30), async {
             loop {
@@ -295,10 +310,9 @@ impl Wakes {
 }
 
 pub async fn quiet(notes: &mut mpsc::Receiver<Message>) {
-    assert!(
-        tokio::time::timeout(Duration::from_millis(500), next_wake(notes)).await.is_err(),
-        "duplicate wake"
-    );
+    if let Ok(extra) = tokio::time::timeout(Duration::from_millis(500), next_wake(notes)).await {
+        panic!("duplicate wake: {extra}");
+    }
 }
 
 impl Drop for Daemon {
