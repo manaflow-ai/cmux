@@ -50,6 +50,22 @@ pub const CHIEF_TOOLS: [&str; 23] = [
     "mcp__optchat__mcp",
 ];
 
+/// Coordinator-session tools are Chief-owned message and read operations. Keep them in the
+/// session's harness allowlist so a Codex MCP permission prompt cannot cancel the whole turn.
+/// `Brain::internal_allowed_input` still applies the ask-turn floor before any call runs.
+pub const COORDINATOR_TOOLS: [&str; 10] = [
+    "mcp__cmux__acpmux_send",
+    "mcp__cmux__acpmux_send_status",
+    "mcp__cmux__acpmux_ls",
+    "mcp__cmux__acpmux_last",
+    "mcp__cmux__acpmux_info",
+    "mcp__cmux__acpmux_inbox_read",
+    "mcp__cmux__acpmux_inbox_reply",
+    "mcp__cmux__acpmux_watch_add",
+    "mcp__cmux__acpmux_watch_ls",
+    "mcp__cmux__acpmux_watch_rm",
+];
+
 /// The tools a turn session runs without a permission request (its
 /// project settings' `permissions.allow`): acpmux takes an allow only from
 /// the person's app, so a request the host answered itself would wait
@@ -59,6 +75,7 @@ pub fn turn_allowed_tools() -> Vec<&'static str> {
     MEMORY_TOOLS
         .iter()
         .chain(CHIEF_TOOLS.iter())
+        .chain(COORDINATOR_TOOLS.iter())
         .copied()
         .collect()
 }

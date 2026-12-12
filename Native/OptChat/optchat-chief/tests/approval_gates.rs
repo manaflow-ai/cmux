@@ -341,7 +341,7 @@ fn coordinator_tools_stay_behind_the_owner_turn_policy() {
         let folded = format!("acpmux_{name}");
         let tool = format!("mcp__cmux__{folded}");
         assert!(CHIEF_CMUX_TOOLS.contains(&folded.as_str()));
-        assert!(!allowed.contains(&tool.as_str()));
+        assert!(allowed.contains(&tool.as_str()));
         h.brain.step(permission(
             name,
             &tool,

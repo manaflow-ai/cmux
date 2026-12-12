@@ -273,8 +273,9 @@ pub const TURN_DENIED_TOOLS: [&str; 24] = [
 /// started in the app (#25571): a send is the Chief's agent message, under
 /// the daemon's agent message policy, and starts a turn in that chat, a
 /// restored chat no tab has shown yet included.
-/// Folded `acpmux_*` tools reach coordinator sessions. They are not in
-/// `approval::turn_allowed_tools`: an ask turn still refuses them.
+/// Folded `acpmux_*` tools reach coordinator sessions. They are in the harness
+/// allowlist to avoid a provider permission prompt cancelling an owner's turn.
+/// An ask turn still refuses them through `Brain::internal_allowed_input`.
 /// Background tasks stay out because a turn session is temporary.
 /// The `cloud_*` tools reach the user's Cloud machines through the app: list
 /// them, start and follow agent chats there, and use the attached computer's

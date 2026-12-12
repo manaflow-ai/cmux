@@ -203,7 +203,9 @@ impl Brain {
         input: Option<&Value>,
         ask: bool,
     ) -> bool {
-        if !crate::approval::CHIEF_TOOLS.contains(&tool) {
+        if !crate::approval::CHIEF_TOOLS.contains(&tool)
+            && !crate::approval::COORDINATOR_TOOLS.contains(&tool)
+        {
             return false;
         }
         if !ask {
