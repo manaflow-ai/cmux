@@ -2561,6 +2561,7 @@ class HookTests(Fixture):
                          "scripts/ci/test_execution_registry.py", "scripts/ci/workload_entrypoints.py",
                          "scripts/ci/workflow_job_bounds.py", "scripts/ci/check_reusable_workflow_permissions.py",
                          "scripts/ci/swift_build_break_lint.py",
+                         "scripts/merge-workflow-overlay-if.py",
                          "scripts/normalize-pbxproj.py", "scripts/webviews_bun_version.py", *checks):
             source, target = SOURCE / relative, self.repo / relative
             if not source.exists() or target.exists():
