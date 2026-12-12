@@ -79,7 +79,7 @@ struct GhosttyConfigurationContentIdentityTests {
     }
 
     private static func makeConfiguration() -> ghostty_config_t? {
-        ghostty_config_new()
+        GhosttyRuntimeCInterop.makeConfiguration()
     }
 
     private static func load(
