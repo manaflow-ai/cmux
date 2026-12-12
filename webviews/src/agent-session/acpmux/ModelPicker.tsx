@@ -1628,6 +1628,7 @@ export function ModelPicker(given: ModelPickerProps) {
           ? { logIn: () => void catalogRefresh.refresh(), logInLabel: t("picker.refreshCatalog") }
           : {}),
         ...(missing ? { notInstalled: true } : {}),
+        ...(missing && entry.id === "vercel-ai-gateway" ? { setUpLabel: t("permission.external.openSettings") } : {}),
         // Install runs the CLI's installer in place when the composer can (harnessSetup.ts: install,
         // look again, sign in), with no model picked yet: the tab then lists its models
         // (cmux#68911: a started chat had no Install at all, only "Not installed").
@@ -2698,7 +2699,7 @@ export function ModelPicker(given: ModelPickerProps) {
                           install();
                         }}
                       >
-                        <span className="acpmux-menu-label flex-1 truncate">{t("harnesses.install")}</span>
+                        <span className="acpmux-menu-label flex-1 truncate">{selected.id === "vercel-ai-gateway" ? t("permission.external.openSettings") : t("harnesses.install")}</span>
                       </Button>
                     )}
                   </>

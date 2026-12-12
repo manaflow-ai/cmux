@@ -341,6 +341,28 @@ test("saved endpoints retain their own models beside the base harness", async ()
   ]);
 });
 
+test("an older feed keeps every bundled CLI installable without inventing models", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG, readModelCatalog } = await import("./modelCatalogData");
+  const { harnessRows } = await import("./harnesses/harnessRows");
+  const older = structuredClone(BUNDLED_MODEL_CATALOG);
+  older.harnesses = older.harnesses.filter(({ id }) => !["kiro", "pi", "openclaw", "deepseek"].includes(id));
+  const picker = buildPickerCatalog({ catalog: readModelCatalog(older)!, acpmux: [] });
+  const rows = harnessRows(picker, [], {});
+  for (const harness of BUNDLED_MODEL_CATALOG.harnesses) {
+    const row = rows.find((candidate) => candidate.harness === harness.id)!;
+    expect(row.status).toBe("notInstalled");
+    if (harness.id === "vercel-ai-gateway") {
+      expect(row.install).toBeUndefined();
+      expect(row.docsUrl).toBeTruthy();
+    } else {
+      expect({ id: harness.id, install: !!row.install }).toEqual({ id: harness.id, install: true });
+    }
+  }
+  for (const id of ["kiro", "pi", "openclaw", "deepseek"]) {
+    expect(picker.harnesses.find((entry) => entry.id === id)?.models).toEqual([]);
+  }
+});
+
 test("Grok, Copilot and OpenRouter have picker models without a local installation", async () => {
   const { buildPickerCatalog, BUNDLED_MODEL_CATALOG, readModelCatalog } = await import("./modelCatalogData");
   const older = structuredClone(BUNDLED_MODEL_CATALOG);

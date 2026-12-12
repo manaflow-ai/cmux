@@ -147,6 +147,8 @@ const terminalLogins = new Map([
   ["hermes", "hermes model"],
   ["omp", "omp login"],
   ["muse", "muse login"],
+  ["deepseek", "dsh web"],
+  ["prime", "prime-agent"],
 ]);
 
 /// Spend the click on tab.open immediately. Only the host accepting the tab

@@ -56,13 +56,20 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
     vendorScript("https://chatgpt.com/codex/install.sh", "CODEX_NON_INTERACTIVE=1 sh"),
     "https://chatgpt.com",
   ),
+  muse: withNetworkRetry("curl -fsSL https://dev.meta.ai/install.sh | bash", { probeUrl: "https://dev.meta.ai" }),
   opencode: npmOrNative(
     "opencode",
     "opencode-ai",
     vendorScript("https://opencode.ai/install", "bash"),
     "https://opencode.ai",
   ),
+  "github-copilot": npmOrNative("opencode", "opencode-ai", vendorScript("https://opencode.ai/install", "bash"), "https://opencode.ai"),
+  openrouter: npmOrNative("opencode", "opencode-ai", vendorScript("https://opencode.ai/install", "bash"), "https://opencode.ai"),
   gemini: npmOrNative("gemini", "@google/gemini-cli", "brew install gemini-cli", "https://registry.npmjs.org"),
+  deepseek: withNetworkRetry("if command -v npm >/dev/null 2>&1; then npm install -g --engine-strict @deepseek-ai/dsh; else brew install node && npm install -g --engine-strict @deepseek-ai/dsh; fi", { probeUrl: "https://registry.npmjs.org" }),
+  prime: withNetworkRetry("curl -fsSL https://app.primeintellect.ai/prime-agent/install.sh | sh", { probeUrl: "https://app.primeintellect.ai" }),
+  omp: withNetworkRetry("curl -fsSL https://omp.sh/install | sh", { probeUrl: "https://omp.sh" }),
+  hermes: withNetworkRetry("curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash -s -- --non-interactive", { probeUrl: "https://raw.githubusercontent.com" }),
   // The adapter speaks ACP over stdin. Probe its CLI and check the adapter separately.
   pi: withNetworkRetry(
     `${npmInstall("@earendil-works/pi-coding-agent pi-acp", "pi")} && test -x "$prefix/bin/pi-acp"`,
@@ -91,6 +98,13 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
     vendorScript("https://cli.kiro.dev/install", "bash -s -- --force"),
     { probeUrl: "https://cli.kiro.dev" },
   ),
+};
+
+export const SETUP_COMMANDS: Readonly<Record<string, string>> = {
+  muse: "muse login", "muse-code": "muse login", grok: "grok login", prime: "prime-agent",
+  pi: "pi", deepseek: "dsh web", kiro: "kiro-cli login", openclaw: "openclaw onboard",
+  cursor: "cursor-agent login", hermes: "hermes model", omp: "omp login",
+  "github-copilot": "opencode auth login", openrouter: "opencode auth login",
 };
 
 export type HarnessRow = {
@@ -170,7 +184,7 @@ export function harnessRows(
       const checked = health[harness];
       // Health carries the account-home-qualified command; catalog auth.login
       // is the unqualified fallback while health has not answered.
-      const login = checked?.login?.trim() || loginFor([], acpmux, harness);
+      const login = checked?.login?.trim() || loginFor([], acpmux, harness) || (!entry.endpoint ? SETUP_COMMANDS[harness] : undefined);
       const verdict = checked?.verdict;
       const status: HarnessStatus = verdict
         ? verdictStatus(verdict, entry.unavailable)

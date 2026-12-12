@@ -221,6 +221,42 @@ describe("harnesses this machine does not have", () => {
     expect(added).toBe(1);
   });
 
+  test("the full picker installs the selected empty harness without an Add Agent callback", async () => {
+    const { createRoot } = await import("react-dom/client");
+    const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+    const requests: unknown[] = [];
+    root = createRoot(host);
+    await act(async () =>
+      root!.render(
+        <ModelPicker
+          catalog={[claude, pi]}
+          harness="claude"
+          model="opus"
+          label="Opus 5.5"
+          efforts={[]}
+          recents={[]}
+          onLand={() => {}}
+          onCombo={() => {}}
+          onHarness={() => {}}
+          onEffort={() => {}}
+          onSetUpPick={(request) => requests.push(request)}
+        />,
+      ),
+    );
+    await act(async () => host.querySelector<HTMLButtonElement>(".acpmux-picker-button")!.click());
+    await settle();
+    const doc = dom.window.document;
+    const tab = [...doc.querySelectorAll<HTMLButtonElement>(".acpmux-mp-harness")].find(
+      (item) => item.textContent?.trim() === "Pi",
+    )!;
+    await act(async () => tab.click());
+    await settle();
+    const install = doc.querySelector<HTMLButtonElement>(".acpmux-mp-models .acpmux-mp-login")!;
+    expect(install.textContent).toContain("Install");
+    await act(async () => install.click());
+    expect(requests).toEqual([{ harness: "pi", name: "Pi", model: "", notInstalled: true }]);
+  });
+
   test("the compact menu lists no model of theirs, only the named note and an Install… row", async () => {
     const { createRoot } = await import("react-dom/client");
     const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");

@@ -170,7 +170,7 @@ async function setUp(run: number, setup: SetupDeps, id: string, gesture: boolean
     phase(run, { kind: "ready" });
     return;
   }
-  login = checked?.login?.trim() || setup.login;
+  login = checked?.login?.trim() || setup.login || SETUP_COMMANDS[id];
   if (!login) {
     phase(run, { kind: "failed", reasonKey: "harnesses.stillCannotRun" });
     return;

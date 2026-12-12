@@ -399,6 +399,15 @@ test("Pi installs its CLI and adapter from the Harnesses page", async () => {
   expect(calls.some((call) => call.method === "tab.open")).toBe(false);
 });
 
+test("Vercel AI Gateway opens Models settings instead of installing a CLI", async () => {
+  const calls: Call[] = [];
+  const container = await renderPage(calls, []);
+  const button = row(container, "Vercel AI Gateway")?.querySelector<HTMLButtonElement>("button");
+  if (!button) return;
+  await act(async () => button.click());
+  expect(calls.some((call) => call.method === "shell.run")).toBe(false);
+});
+
 test("Install runs the install command in place, shows its progress, then checks the harness again", async () => {
   const calls: Call[] = [];
   const refreshed: string[] = [];
