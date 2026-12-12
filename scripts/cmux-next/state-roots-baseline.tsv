@@ -30,6 +30,7 @@ cmux-tui/crates/cmux-host/src/cloud/role.rs	1	keep	the Cloud VM's acpmux home (t
 cmux-tui/crates/cmux-server-core/src/layout.rs	1	move	unreviewed at S7 (cx-is1kf.8)
 cmux-tui/crates/cmux-tui-core/src/state/projects_store.rs	1	move	unreviewed at S7 (cx-is1kf.8)
 cmux-tui/crates/cmux-tui/src/acp.rs	1	keep	resolver: acpmux home of the CLI (S2)
+cmux-tui/crates/cmux-tui/src/cli/chat_send_v2.rs	1	keep	the Cloud v2 bridge's own move registry (cloud-ts config.ts stateDir, moves.ts movePaths), read where the bridge writes it; CMUX_CLOUD_V2_STATE first
 cmux-tui/crates/cmux-tui/src/cli/chief/home.rs	1	keep	resolver: Chief home (CLI)
 cmux-tui/crates/cmux-tui/src/cli/chief/link.rs	1	move	unreviewed at S7 (cx-is1kf.8)
 cmux-tui/crates/cmux-tui/src/cli/fs_stranded.rs	1	keep	~/.acpmux of each user on a guest VM, counted as session history no other tier holds (RFD 0218 cmux fs stranded); not this build's state
