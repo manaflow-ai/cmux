@@ -175,6 +175,8 @@ import type { SendBlock } from "./useFolderTrustAsk";
 import { folder, promptSuggestion, type LivePullRequest, type PromptSuggestion } from "./promptSuggestion";
 import { useHeaderState } from "./header/headerState";
 import { queuePauseReason } from "./queuePause";
+import { HostFoot } from "./HostFoot";
+import { SessionPulse } from "./SessionPulse";
 import { MachineLinkStatus } from "./MachineLinkStatus";
 import { stopTurnFromAction } from "./stopTurnAction";
 import {
@@ -3878,6 +3880,10 @@ function ComposerFrame({
             {/* No status dot (Leo, 2026-11-30: "why have you not removed this yellow dot green red dot
                 thing yet"): a remote chat's link says only a link a person must know about, in words. */}
             <MachineLinkStatus link={machineLink} look="bare" onReconnect={onReconnectMachine} />
+            {/* This Mac's agent service, in words beside it, never over the transcript (HostFoot.tsx). */}
+            <HostFoot />
+            {/* Subagents running and messages queued, as acpmux marks them live; nothing at zero (SessionPulse.tsx). */}
+            <SessionPulse status={snapshot.summary?.composerStatus} />
           </PromptFocusProvider>
         }
         // Context ring sits left of the model chip (composerLocation.css; Lucas 2026-11-11).

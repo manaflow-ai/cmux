@@ -10,6 +10,22 @@ import {
   HostLineSlot,
   HostRecoveringLine,
 } from "./HostError";
+import { HostFoot, HostFootStatus } from "./HostFoot";
+import { SessionPulse } from "./SessionPulse";
+import type { ComposerStatus } from "./composerStatusModel";
+
+/// A chat with 3 subagents running and 2 messages queued, and the rundown acpmux sends with them.
+const PULSE: ComposerStatus = {
+  items: [],
+  facts: [
+    { kind: "machine", text: "studio", live: false },
+    { kind: "folder", text: "cmux/webviews", live: false },
+    { kind: "branch", text: "lane/composer-footer-host-status", live: false },
+    { kind: "harness", text: "Claude Code", live: false },
+    { kind: "subagents", count: 3, live: true },
+    { kind: "queued", count: 2, live: true },
+  ],
+};
 
 type Props = {
   message: string;
@@ -36,11 +52,27 @@ type Props = {
   /// over a mock transcript and composer: `chip` is shipped, `dot` and `corner` are the alternates;
   /// `restoring` is the host's "Restoring sessions" as a chip.
   chip?: ConnectionChipVariant | "restoring";
+  /// Shipped: the host status in the composer's quiet row (HostFoot.tsx), not over the transcript
+  /// (Leo, 2026-11-22: "it overlays and overlaps with text"). `restoring` is the restore's chip words,
+  /// `failed` the failure line with its action and Details.
+  foot?: "restoring" | "failed" | "idle";
+  /// The session's live counters beside it (SessionPulse.tsx).
+  pulse?: boolean;
 };
 
 /// The pane's dock around the host line: three transcript rows above, the composer under. The slot sits
 /// between them, so a chip over it shows where the line is drawn and that the rows never move.
-function MockDock({ children, slotted }: { children: ReactNode; slotted: boolean }) {
+function MockDock({
+  children,
+  slotted,
+  foot,
+  pulse,
+}: {
+  children: ReactNode;
+  slotted: boolean;
+  foot?: boolean;
+  pulse?: boolean;
+}) {
   return (
     <div className="acpmux-dock" style={{ width: "100%" }}>
       {[0.9, 0.7, 0.5].map((width) => (
@@ -48,7 +80,7 @@ function MockDock({ children, slotted }: { children: ReactNode; slotted: boolean
           A line of the chat above the composer
         </p>
       ))}
-      {slotted ? <HostLineSlot>{children}</HostLineSlot> : children}
+      {foot ? null : slotted ? <HostLineSlot>{children}</HostLineSlot> : children}
       <div
         style={{
           height: 44,
@@ -57,6 +89,20 @@ function MockDock({ children, slotted }: { children: ReactNode; slotted: boolean
           borderRadius: 12,
         }}
       />
+      {foot && (
+        <div
+          className="acpmux-composer-bar acpmux-composer-foot"
+          data-footer-look="plain"
+          style={{ display: "flex", alignItems: "center", gap: 8, margin: "6px 16px 8px", opacity: 1 }}
+        >
+          <span style={{ opacity: 0.7, order: -2 }}>Bypass permissions</span>
+          <HostFootStatus.Provider value={children}>
+            <HostFoot />
+          </HostFootStatus.Provider>
+          {pulse && <SessionPulse status={PULSE} />}
+          <span style={{ opacity: 0.7 }}>Opus 5.5 Medium</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -96,6 +142,8 @@ function GalleryHostError({
   selfRetrying,
   outage,
   chip,
+  foot,
+  pulse,
 }: Props) {
   const [retrying, setRetrying] = useState(initialRetrying);
   const [restarting, setRestarting] = useState(false);
@@ -103,8 +151,17 @@ function GalleryHostError({
   const slotted = !outage && !connecting && !harness;
   return (
     <div className="acpmux-shell" data-host-error-fixture>
-      <MockDock slotted={slotted}>
-        {chip ? (
+      <MockDock slotted={slotted} foot={foot !== undefined} pulse={pulse}>
+        {foot === "failed" ? (
+          <HostUnavailableLine
+            message={message}
+            detail={detail}
+            restarting={restarting}
+            onRestart={() => setRestarting(true)}
+          />
+        ) : foot === "idle" ? null : foot ? (
+          <HostRecoveringLine linkDown restoring={{ waitedMs: 12_000, at: 0 }} now={12_000} />
+        ) : chip ? (
           <HostRecoveringLine
             linkDown
             restoring={chip === "restoring" ? { waitedMs: 12_000, at: 0 } : undefined}
@@ -195,6 +252,39 @@ export default componentEntry<Props>({
     // Leo, 2026-11-21: "these messages should not be pushing up the text... a small unobtrusive thing
     // somewhere without needing to block any content ... as a symbol or short thing, not a sentence.
     // stop layout shifting". Picked: "chip".
+    "foot-pulse": {
+      props: { message: "", initialRetrying: false, withRetry: false, foot: "idle", pulse: true },
+      note: "Shipped: 3 subagents running and 2 messages queued as two muted counters in the quiet row (RFD 0130's pulse); hover names the count and the machine, folder, branch and harness. Nothing shows at zero.",
+    },
+    "foot-pulse-restoring": {
+      props: { message: "", initialRetrying: false, withRetry: false, foot: "restoring", pulse: true },
+      note: "Shipped: the counters beside the host's restore words, both in the same row; neither moves the other.",
+    },
+    "foot-restoring": {
+      props: { message: "", initialRetrying: false, withRetry: false, foot: "restoring" },
+      note: 'Shipped: "Restoring sessions… m:ss" fades in in the composer\'s quiet row between the mode and the model, never over the chat\'s text (Leo, 2026-11-22: "it overlays and overlaps with text"). No dot (Leo, 2026-11-30).',
+    },
+    "foot-failed": {
+      props: {
+        message: "Another cmux build's agent service is running.",
+        detail: PEER_WORDS,
+        initialRetrying: false,
+        withRetry: false,
+        foot: "failed",
+      },
+      note: "Shipped: a failure asking again cannot clear keeps its one action (Restart) and Details in the quiet row; hover shows the whole sentence.",
+    },
+    "foot-details": {
+      props: {
+        message: "Another cmux build's agent service is running.",
+        detail: PEER_WORDS,
+        initialRetrying: false,
+        withRetry: false,
+        foot: "failed",
+      },
+      play: details,
+      note: "Shipped: Details (a click) opens acpmux's own words in a small card above the row, over the composer, not the chat; a second click closes it.",
+    },
     chip: {
       props: { message: "", initialRetrying: false, withRetry: false, chip: "chip" },
       note: "Picked. A link down past 10 s: a dot and one word over the composer's top edge, out of flow, so the rows above never move (noLayoutShift.test.tsx). Nothing before 10 s.",

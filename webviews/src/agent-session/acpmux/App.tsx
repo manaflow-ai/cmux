@@ -732,7 +732,8 @@ import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "./chat
 import { ModelSwitchCatalog } from "./modelSwitch";
 import { localAccountSignIn, loginFor } from "./localAccountSignIn";
 import { ForkPendingLine } from "./ForkPendingLine";
-import { HostError, HostLineSlot, HostRecoveringLine, HostUnavailableLine } from "./HostError";
+import { HostError, HostRecoveringLine, HostUnavailableLine } from "./HostError";
+import { HostFootStatus } from "./HostFoot";
 import { hostLineText, peerLinkFailure } from "./hostLine";
 import {
   AcpmuxRestartGate,
@@ -12477,7 +12478,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       </>
     );
   }, [placeSession, cloudV2Placed, notices.transient]);
-  const composer = drawPaneComposer({
+  const paneComposer = drawPaneComposer({
     held,
     cloudLast,
     modeFor,
@@ -12786,21 +12787,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     </Notice>
   );
   // While the pane restores its chat itself, one quiet line says "Restoring sessions…" (host says acpmux restores) or "Reconnecting…" (link really down, `linkDown`). A Restart acpmux in flight keeps its own line.
-  // Drawn out of flow in an always-present slot (HostLineSlot), so no state moves a row.
-  const hostLine = (
-    <HostLineSlot>
-      {restartingAcpmux ? (
-        hostErrorCard
-      ) : (
-        <HostRecoveringLine
-          linkDown={linkDown && !cloudAsleep}
-          restoring={hostRestoring}
-          failureShown={hostErrorSaid}
-          otherwise={hostErrorCard}
-        />
-      )}
-    </HostLineSlot>
+  // Drawn in the composer's quiet row (HostFoot.tsx), never over the transcript's text (Leo, 2026-11-22: "it overlays and overlaps with text"); the row is always drawn, so no state moves a row.
+  const hostStatus = restartingAcpmux ? (
+    hostErrorCard
+  ) : (
+    <HostRecoveringLine
+      linkDown={linkDown && !cloudAsleep}
+      restoring={hostRestoring}
+      failureShown={hostErrorSaid}
+      otherwise={hostErrorCard}
+    />
   );
+  const composer = <HostFootStatus.Provider value={hostStatus}>{paneComposer}</HostFootStatus.Provider>;
   // Pending Fork Conversation and its Cancel, in the dock and Quick Chat alike: Quick Chat's menu forks too (review of #36979).
   // A model switch names the model it switches to: the held pick's, as the model menu labels it.
   const switchingModel = heldForkPick
@@ -12894,7 +12892,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             asks={
               <>
                 {asks}
-                {hostLine}
                 {forkPendingLine}
               </>
             }
@@ -13263,7 +13260,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     chatListEvacuate,
     toastTop,
     asks,
-    hostLine,
     forkPendingLine,
     composer,
     artifact,
