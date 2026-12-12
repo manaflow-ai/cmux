@@ -43,7 +43,7 @@ extension WorkspaceRowView {
             // the join, as its fill gives way to the card's.
             wash.isHidden = runsIntoCard
             GroupColor.paintGlass(wash, color: rowColor.color.glassColor, alpha: glassAlpha(emphasized: emphasized, hovered: hovered),
-                                  top: wash.contentsAreFlipped() ? 0 : 1)
+                                  top: isFlipped ? 0 : 1) // the wash is this view's sublayer: this view's flip, never the layer tree's
             return nil // the gray steps stay under the wash, so selection reads as it does on every row
         }
         guard rowColor.style == .fill else {

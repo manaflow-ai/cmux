@@ -28,7 +28,7 @@ import Testing
                 #expect(rail.minY == header.frame.maxY)
                 #expect(rail.width == 3.5)
                 #expect(rail.maxY == last.frame.maxY)
-                let bottomLeft: CACornerMask = header.pill.contentsAreFlipped() ? .layerMinXMaxYCorner : .layerMinXMinYCorner
+                let bottomLeft: CACornerMask = header.isFlipped ? .layerMinXMaxYCorner : .layerMinXMinYCorner
                 #expect(!header.pill.maskedCorners.contains(bottomLeft), "the chip continues into the rail")
                 for id in SidebarGroupLineLayoutTests.members {
                     let row = try #require(list.rowViews[.workspace(id)])
@@ -51,7 +51,7 @@ import Testing
             rail.layoutSubtreeIfNeeded()
             let layer = try #require(rail.layer)
             #expect(layer.cornerRadius == 2)
-            #expect(layer.maskedCorners == SidebarGroupLineShape.capCorners(flipped: layer.contentsAreFlipped(), joined: GroupLineView.joinsBar),
+            #expect(layer.maskedCorners == SidebarGroupLineShape.capCorners(flipped: rail.isFlipped, joined: GroupLineView.joinsBar),
                     "the bottom cap rounds; a rail joined to its bar keeps its top square, any other rounds it too")
             #expect(layer.masksToBounds)
             #expect(layer.bounds.height == 80)
