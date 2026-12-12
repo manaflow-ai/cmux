@@ -11,7 +11,7 @@
 
 import { HELD_ROOM_QUIET_MS, ROWS_MOVED_PX } from "../conversation/roomUnder";
 import { type LayoutGeometry } from "../conversationGeometry";
-import { type AcpmuxRow } from "../model";
+import { type AcpmuxRow, SINCE_DIVIDER } from "../model";
 import { newestPromptIndex } from "../transcript/arrivals";
 import { indexOfId } from "./listPlacement";
 
@@ -33,6 +33,49 @@ function firstUnder(geometry: LayoutGeometry, count: number, top: number): numbe
   let index = Math.max(0, Math.min(count - 1, geometry.upperBoundTop(top) - 1));
   while (index < count - 1 && geometry.topAt(index) + geometry.heightAt(index) <= top) index += 1;
   return index;
+}
+
+/// Rows read back from the end for boxes that went (`boxesGave`): a running turn's newest rows. Bounds
+/// the pass at any turn length.
+const BOX_REACH = 256;
+
+/// A box: a card that goes for good and never grows back in its place. A failed turn's error card
+/// (and the account wait card it swaps with) on its footer, a "While you were away" recap, or the recap
+/// on "New since you looked". What one of these gives back is no room to hold: held, it drew as a gap
+/// under the last row that came down only once the view was still, a second move for one change (Leo,
+/// 2026-12-12: "this thing sometimes has a gap for no reason and then it goes back down ... i think our
+/// boxes are maybe where the oddieis lie").
+export function isBox(row: AcpmuxRow): boolean {
+  if (row.kind === "recap" || row.id === SINCE_DIVIDER) return true;
+  return row.kind === "turnSummary" && (row.status === "failed" || row.status === "error");
+}
+
+/// The px boxes among the rows from `beforeFrom` (in `before`) to the end gave since `before`: each box
+/// that drew shorter, and each one that left, with the gap it kept. Read from the end, at most
+/// `BOX_REACH` rows.
+function boxesGave(before: TailRows, beforeFrom: number, now: TailRows, nowFrom: number): number {
+  const beforeCount = Math.min(before.rows.length, before.geometry.count);
+  const nowCount = Math.min(now.rows.length, now.geometry.count);
+  const start = Math.max(beforeFrom, beforeCount - BOX_REACH);
+  let boxes = false;
+  for (let index = start; index < beforeCount && !boxes; index += 1) boxes = isBox(before.rows[index]!);
+  if (!boxes) return 0;
+  const placed = new Map<string, number>();
+  for (let index = Math.max(nowFrom, nowCount - BOX_REACH - REACH); index < nowCount; index += 1)
+    placed.set(now.rows[index]!.id, index);
+  // The room a row takes: its height and the gap before the next row.
+  const span = (rows: TailRows, index: number, count: number) =>
+    index + 1 < count ? rows.geometry.topAt(index + 1) - rows.geometry.topAt(index) : rows.geometry.heightAt(index);
+  let gave = 0;
+  for (let index = start; index < beforeCount; index += 1) {
+    const row = before.rows[index]!;
+    if (!isBox(row)) continue;
+    const was = span(before, index, beforeCount);
+    const at = placed.get(row.id);
+    const is = at === undefined ? 0 : span(now, at, nowCount);
+    if (is < was) gave += was - is;
+  }
+  return gave;
 }
 
 /// The index of row `id` within `REACH` rows of `hint`, or -1.
@@ -77,8 +120,11 @@ export function tailRoomFor(
     break;
   }
   const change = now.end - now.geometry.topAt(to) - (before.end - before.geometry.topAt(from));
-  const gave = change < -ROWS_MOVED_PX && now.running && now.follows ? -change : 0;
-  const grew = change > ROWS_MOVED_PX ? change : 0;
+  // What a box gave goes at once: the rows come down in this pass, so its place closes in one move. The
+  // rest is read as before: rows that gave hold room, rows that grew fill it.
+  const net = Math.abs(change) > ROWS_MOVED_PX ? change + boxesGave(before, from, now, to) : change;
+  const gave = net < -ROWS_MOVED_PX && now.running && now.follows ? -net : 0;
+  const grew = net > ROWS_MOVED_PX ? net : 0;
   const hold = Math.max(0, base.hold + gave - grew);
   return hold === base.hold ? base : { prompt, hold };
 }
