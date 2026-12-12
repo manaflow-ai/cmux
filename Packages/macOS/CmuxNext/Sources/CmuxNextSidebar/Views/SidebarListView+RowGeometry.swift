@@ -21,6 +21,9 @@ extension SidebarListViewComponents {
         var geometry: RowGeometry?
         /// Reads of ``inset``: a pass over the realized rows reads it once, not per row.
         var insetReads = 0
+        /// Block regions laid out for their heights (`blockHeights(includeGap:)`): a full layout's work, none of a
+        /// row patch's.
+        var blockMeasures = 0
     }
     /// The list's row inset (``SidebarStyle/horizontalInset``). Each read derives it from the density, the text size and
     /// the glyph size, so a pass over many rows reads it once (``withRowGeometry(_:)``).
@@ -30,6 +33,8 @@ extension SidebarListViewComponents {
     }
     /// Reads of ``inset`` (`SidebarRowGeometryTests`).
     var insetReads: Int { geometryPass.insetReads }
+    /// Block regions laid out for their heights so far (`SidebarRowPatchBlockHeightsTests`).
+    var blockMeasures: Int { geometryPass.blockMeasures }
     /// The row geometry of the pass over many rows running now; nil between passes.
     var passRowGeometry: RowGeometry? { geometryPass.geometry }
     /// The row geometry now: the pass's (``withRowGeometry(_:)``) while one runs at this width, else read fresh.

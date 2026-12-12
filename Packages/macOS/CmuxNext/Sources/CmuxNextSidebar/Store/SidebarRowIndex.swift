@@ -198,7 +198,8 @@ extension SidebarListView {
                 }
                 continue
             }
-            let o = options ?? self.options(includeGap: true)
+            // One row's content and height: nothing here reads a block's height, so none is measured.
+            let o = options ?? self.options(includeGap: true, measuresBlocks: false)
             options = o
             var content = o.rowContent(ws, machine: SidebarLayout.machineLabel(section, options: o))
             content.treeDepth = row.content?.treeDepth ?? 0 // a patch moves no row: it stays where the tree put it
