@@ -2550,6 +2550,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         attachTask = nil
         failures = 0
         attached = true
+        keepPagesAhead(pages.result, reset: read.firstAttach)
         // Its history is here: a later load of it reads "Loading chat…", not "Starting…".
         hub?.forgetStartedHere(sessionID)
         keptRestored = false
@@ -2748,7 +2749,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         if !stateApplied { applyState(result, page: page) }
         endHistory()
-        keepPagesAhead(result, reset: read.firstAttach)
         return true
     }
 
