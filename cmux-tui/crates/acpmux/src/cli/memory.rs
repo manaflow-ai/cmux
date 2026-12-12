@@ -113,6 +113,9 @@ pub async fn run(cmd: MemoryCmd, json_out: bool) -> Result<()> {
             let mut reports = serde_json::Map::new();
             for scope in scopes {
                 let mut engine = Engine::new(client.clone(), scope, &root, host.clone())?;
+                engine.progress = Some(Box::new(|p| {
+                    eprintln!("memory sync: {}: {} of {} files", p.scope.as_str(), p.done, p.total);
+                }));
                 let report = engine.pass().await?;
                 if !json_out {
                     println!(
