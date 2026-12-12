@@ -304,6 +304,20 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertEqual(parity["permissions"]["id-token"], "write")
         self.assertIn("./.github/actions/fleet-client", [step.get("uses") for step in parity["steps"]])
 
+    def test_harness_parity_overlays_the_oidc_capable_client_before_bootstrap(self) -> None:
+        filename, job = HARNESS_PARITY.split("#")
+        steps = yaml.safe_load((WORKFLOWS / filename).read_text(encoding="utf-8"))["jobs"][job]["steps"]
+        uses = [step.get("uses", "") for step in steps]
+        lay_action = "./.github/actions/ci-infra-lay"
+        self.assertIn(lay_action, uses, "parity needs the published fleet client for OIDC fallback")
+
+        checkout_index = next(index for index, use in enumerate(uses) if use.startswith("actions/checkout@"))
+        lay_index = uses.index(lay_action)
+        self.assertIn("/.github/actions/ci-infra-lay/", steps[checkout_index]["with"]["sparse-checkout"].splitlines())
+        self.assertEqual(steps[lay_index]["with"]["path"], "scripts/ci")
+        self.assertLess(checkout_index, lay_index)
+        self.assertLess(lay_index, uses.index("./.github/actions/fleet-client"))
+
     def test_no_new_job_holds_a_gateway_mac_and_the_list_only_shrinks(self) -> None:
         gateway = {key for key, job in jobs() if on_gateway(job)}
         clients = gateway - GATEWAY_CONTROL_JOBS
