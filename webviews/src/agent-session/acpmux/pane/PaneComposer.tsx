@@ -1692,6 +1692,10 @@ export function drawPaneComposer({
                 ? Promise.resolve(startingSends.remove(promptId))
                 : removeQueued(promptId);
             }}
+            readLocalQueueDraft={(promptId) =>
+              trustHeld.get(promptId) ?? startingSends.rows.find((row) => row.id === promptId)
+            }
+            onQueueRestoreUnavailable={(message) => directClient.current?.notice(message)}
             onQueueCancelEdit={async (promptId, text, attachments) => {
               const own = trustHeld.get(promptId);
               if (own) {

@@ -24,13 +24,17 @@ const text = (html: string) =>
     .replace(/\s+/g, " ");
 
 describe("agents", () => {
+  // The list look draws a row's name only, no line under it (#78786, Leo: "this is weird"): each sign-in
+  // state is the row's data-auth and its Sign In slot; the compact look's pill still says it in words.
   test("title, line, each agent with its sign-in, and Skip / Continue", () => {
     const html = render(agentsState("mixed"));
     const words = text(html);
     expect(words).toContain("Sign In to Your Agents");
     expect(words).toContain("Sign in to the agent CLIs you use. You can also do this later in Settings.");
+    for (const auth of ["signedIn", "signedOut", "expired", "unknown"]) expect(html).toContain(`data-auth="${auth}"`);
+    const pills = text(render(agentsState("mixed"), "compact"));
     for (const line of ["Signed in", "Not signed in", "Sign-in expired", "Sign-in not checked"])
-      expect(words).toContain(line);
+      expect(pills).toContain(line);
     expect(html).toContain('aria-label="Sign In to Codex"');
     expect(words).toContain("Skip");
     expect(words).toContain("Continue");
@@ -53,9 +57,15 @@ describe("agents", () => {
   });
   test("install offers: Install, the step, the failure and the vendor page", () => {
     const html = render(agentsState("install"));
-    const words = text(html);
+    // The list look: the step is the row's spinner, the failure its Try Again and the vendor page.
+    expect(html).toContain('data-install="installing"');
+    expect(html).toContain('data-install="failed"');
+    // The compact look's pill names the step and the failure in words, the reason also its title.
+    const compact = render(agentsState("install"), "compact");
+    const words = text(compact);
     expect(words).toContain("Installing… download");
     expect(words).toContain("Failed: npm exited with status 1");
+    expect(compact).toContain('title="npm exited with status 1"');
     expect(html).toContain('href="https://example.com/install"');
     expect(html).toContain('data-trailing="install"');
     expect(html).toContain('data-trailing="installing"');

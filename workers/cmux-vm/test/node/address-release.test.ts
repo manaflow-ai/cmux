@@ -134,3 +134,17 @@ it("lists and reports only on a dry run", async () => {
   expect(report.released).toEqual([]);
   expect(p.puts).toEqual([]);
 });
+
+it("clears the member's held mark before each release, and releases nothing when the clear fails", async () => {
+  const order: string[] = [];
+  const p = provider([ours(1), ours(2)]);
+  const report = await Effect.runPromise(releasePausedAddresses(p.config, {
+    nowMs: NOW, mode: parseAddressRelease("60"), members: () => Effect.succeed(new Map([member(1), member(2)])), dryRun: false,
+    beforeRelease: (vm) => vm.cmuxId === id(2)
+      ? Effect.fail("down")
+      : Effect.sync(() => { order.push(`clear ${vm.cmuxId} ${p.puts.length}`); }),
+  }));
+  expect(order).toEqual([`clear ${id(1)} 0`]);
+  expect(report).toMatchObject({ released: ["up-1"], failed: ["up-2"] });
+  expect(p.puts).toEqual([{ id: "up-1", body: { networks: [] } }]);
+});

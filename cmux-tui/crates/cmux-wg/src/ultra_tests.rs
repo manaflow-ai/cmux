@@ -836,8 +836,8 @@ fn class_media_reads_the_peers_loss_report() {
     assert!(!ultra.class_loss(Priority::Media));
 }
 
-/// The lossy report turns on above 1 % over enough datagrams and off at or
-/// below 0.5 %, not on every crossing of the line.
+/// The lossy report turns on above media's line (0.25 %) over enough
+/// datagrams and off at or below 0.05 %, not on every crossing of the line.
 #[test]
 fn the_lossy_report_has_hysteresis() {
     let script = Script { inbox: VecDeque::new(), sent: Arc::default() };
@@ -847,11 +847,11 @@ fn the_lossy_report_has_hysteresis() {
         ultra.trade_loss(false)
     };
     assert!(!add(&mut ultra, 1, 9), "one of ten is too few to report");
-    assert!(add(&mut ultra, 2, 188), "3 of 200 is above 1 %");
-    assert!(add(&mut ultra, 0, 100), "1 % stays on");
-    assert!(add(&mut ultra, 0, 200), "0.6 % stays on");
-    assert!(!add(&mut ultra, 0, 200), "0.43 % turns it off");
-    assert!(!add(&mut ultra, 3, 197), "0.6 % does not turn it back on");
+    assert!(add(&mut ultra, 2, 988), "3 of 1000 is above 0.25 %");
+    assert!(add(&mut ultra, 0, 1000), "0.15 % stays on");
+    assert!(add(&mut ultra, 0, 1000), "1 of 1500 (halved) stays on");
+    assert!(!add(&mut ultra, 0, 1000), "a clean window turns it off");
+    assert!(!add(&mut ultra, 2, 998), "1 of 1125 does not turn it back on");
 }
 
 #[test]

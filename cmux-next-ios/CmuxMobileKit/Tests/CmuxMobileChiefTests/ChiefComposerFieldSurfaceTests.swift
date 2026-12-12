@@ -85,6 +85,63 @@ struct ChiefComposerFieldSurfaceTests {
         composer.text = ""
     }
 
+    /// The transcript runs under the composer, and Messages' field is glass: a message behind it
+    /// shows through. The drawn look is the glass over the plain background and shows nothing
+    /// through, so a reader up in history saw an opaque box over the messages under it (a phone on
+    /// iOS 26, 2026-12-09: "the composer bar here doesn't seem glassy anymore"). With messages
+    /// behind the field it is the system's glass, on every system; back on the newest message, with
+    /// the plain background behind it, iOS 26 draws the one-line look again.
+    @Test(.timeLimit(.minutes(1))) func theFieldIsGlassWhileMessagesAreBehindIt() async throws {
+        let messages = (1...60).map {
+            ConversationMessage(id: "m\($0)", seq: $0, clientMessageID: nil, senderID: "chief", sentAt: Date(timeIntervalSince1970: Double($0)),
+                                text: "Message \($0), long enough to fill a bubble and scroll the transcript.")
+        }
+        let store = ConversationStore(backend: SurfaceQuietBackend(messages: messages))
+        let controller = ConversationViewController(store: store)
+        defer { store.stop() }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.overrideUserInterfaceStyle = .dark
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { window.isHidden = true }
+        controller.beginAppearanceTransition(true, animated: false)
+        controller.endAppearanceTransition()
+        // Not in front for the theme once this test is over (other suites read the theme's size).
+        defer { ConversationThemeOwners.disappeared(controller) }
+        store.apply(.connected(info: .init(id: "chief", title: "Chief", kind: .group, participants: []), meID: "me", lagged: false))
+        try await waitUntil("the messages to show") {
+            controller.view.layoutIfNeeded()
+            return store.hasLoadedNewest && controller.collectionView.contentSize.height > 874
+        }
+        let composer = controller.composer, transcript = controller.collectionView
+        let textView = composer.textView
+        composer.text = "a draft"
+        controller.view.layoutIfNeeded()
+
+        // On the newest message: the content ends above the field.
+        transcript.setContentOffset(controller.bottomOffset, animated: false)
+        controller.view.layoutIfNeeded()
+        #expect(!composer.messagesAreBehindField)
+        Self.expectLook(composer, dark: true)
+
+        // Up in history: messages pass behind the field, and it is glass.
+        transcript.setContentOffset(CGPoint(x: 0, y: controller.bottomOffset.y - 300), animated: false)
+        #expect(composer.messagesAreBehindField)
+        #expect(composer.fieldSurface.look == nil && composer.fieldSurface.isHidden, "nothing drawn over the messages")
+        if #available(iOS 26.0, *) {
+            #expect(composer.fieldGlass.effect is UIGlassEffect, "the system's glass")
+        }
+        // The same field, with its draft.
+        #expect(composer.textView === textView && textView.isDescendant(of: composer.fieldGlass.contentView))
+        #expect(composer.text == "a draft")
+
+        // Back on the newest message: the plain background again.
+        transcript.setContentOffset(controller.bottomOffset, animated: false)
+        #expect(!composer.messagesAreBehindField)
+        Self.expectLook(composer, dark: true)
+        composer.text = ""
+    }
+
     /// Increase Contrast turns the one-line glass opaque (fill 20, rims 48, 41, 33): the drawn field
     /// does the same.
     @Test func increaseContrastDrawsTheOpaqueLook() {
@@ -492,9 +549,11 @@ struct ChiefComposerFieldSurfaceTests {
 }
 
 private final class SurfaceQuietBackend: ConversationBackend, Sendable {
+    let messages: [ConversationMessage]
+    init(messages: [ConversationMessage] = []) { self.messages = messages }
     func events() -> AsyncStream<ConversationBackendEvent> { AsyncStream { $0.finish() } }
     func history(beforeSeq: Int?, limit: Int) async throws -> ConversationHistoryPage {
-        .init(messages: [], hasMore: false)
+        .init(messages: messages, hasMore: false)
     }
     private var unsupported: ConversationBackendError { .init(code: -1, message: "No writes in surface tests") }
     func send(_ draft: ConversationOutgoingDraft) async throws -> ConversationMessage { throw unsupported }

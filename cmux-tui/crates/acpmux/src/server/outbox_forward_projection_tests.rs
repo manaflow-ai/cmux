@@ -3,7 +3,7 @@ use crate::config::{Config, StoreMode};
 use crate::hub::{EventFilter, NewRequest};
 
 fn config(mode: StoreMode) -> Config {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake", "permissionPolicy": "approve-all"

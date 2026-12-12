@@ -151,7 +151,8 @@ class WarmCheckoutTest(unittest.TestCase):
 
     def after_the_signer(self) -> None:
         options = step("build-sign-notarize-nightly", "Checkout build ref")["with"]
-        self.assertEqual(options["sparse-checkout"].split(), LEAN_PATTERNS)
+        # The lean patterns, then the /scripts/ci/ every non-cone nightly checkout carries for the steps it runs (#79972).
+        self.assertEqual(options["sparse-checkout"].split(), [*LEAN_PATTERNS, "/scripts/ci/"])
         self.actions_checkout(options, self.old)
 
     def after_the_deltas_job(self) -> None:

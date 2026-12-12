@@ -6,7 +6,7 @@ Why one helper: each bench copied its own launch, and the copies drifted. The be
 ``launch_app`` launch through it (`git grep -l bench_launch scripts/cmux-next`); bench-startup and home-perf take
 its socket paths, session check and launch limits, and pane-perf-terminal, typing-frame-bench, sidebar-churn-typing,
 bench_idle, perf-gate and the perf-budgets sub-benches still launch on their own: moving them is open. A tagged build keeps its socket in
-the account's state folder (`~/.local/state/cmux/cmux-debug-<tag>.sock`, with a `/tmp/cmux-debug-<tag>.sock`
+the account's state folder (`~/.local/state/cmux-next/cmux-debug-<tag>.sock`, with a `/tmp/cmux-debug-<tag>.sock`
 link; `/tmp` only when the path is too long for `sun_path`), and `~` there is the account's home from the
 password database, not `$HOME` (a fleet step's HOME is a scratch folder). A launch also needs the bench
 environment below, and a GUI login session of this account on the console: from SSH or a fleet worker
@@ -407,19 +407,79 @@ def bundle_id(app):
         return None
 
 
+# The folders a NEXT control socket lives in, newest first: NEXT's own state folder (ControlSocketPath.stateDirectory,
+# `~/.local/state/cmux-next` since cmux#53567, 2026-11-24), then classic's, where builds from before the move put it.
+# Before this list the scripts looked only in classic's folder, so they found a running app only through its /tmp
+# link, and a run whose link was missing read as "no automation socket" (or, in scripts that did not check, as FAIL).
+SOCKET_STATE_FOLDERS = (".local/state/cmux-next", ".local/state/cmux")
+
+
 def _control_socket_locations(state_name, temp_name):
-    """Control socket names under the app account's state, the temp link, and the caller's state."""
-    paths = [os.path.join(account_home(), ".local/state/cmux", state_name), os.path.join("/tmp", temp_name)]
+    """Control socket names under the app account's state folders, the temp link, and the caller's state folders."""
+    paths = [os.path.join(account_home(), folder, state_name) for folder in SOCKET_STATE_FOLDERS]
+    paths.append(os.path.join("/tmp", temp_name))
     home = os.environ.get("HOME")
-    if home and os.path.join(home, ".local/state/cmux", state_name) not in paths:
-        paths.append(os.path.join(home, ".local/state/cmux", state_name))
+    for folder in SOCKET_STATE_FOLDERS if home else ():
+        if os.path.join(home, folder, state_name) not in paths:
+            paths.append(os.path.join(home, folder, state_name))
     return paths
 
 
-def socket_candidates(tag):
-    """Where a tagged DEV build's control socket can be, most likely first (ControlSocketPath.swift)."""
+def app_socket_names(app):
+    """The socket names the app at APP gives itself (build_names.of_app: its bundle id and shipped tag), or [].
+
+    A bundle whose id does not end in its tag (a capture slot's `.capslotN` clone, a downloaded app-try bundle that
+    ships another CMUX_TAG) listens on `cmux-debug--<key hash>.sock`, not on `cmux-debug-<tag>.sock`, so a script
+    that builds the name from NX_APP_TAG waits on a path the app never makes."""
+    if not app:
+        return []
+    try:
+        import build_names  # noqa: PLC0415  (beside this file)
+        name = os.path.basename(build_names.of_app(os.path.realpath(app), user_home=account_home())["socket"])
+    except (ImportError, ValueError, OSError, KeyError):
+        return []
+    return [name]
+
+
+def socket_candidates(tag, app=None):
+    """Where a tagged DEV build's control socket can be, most likely first (ControlSocketPath.swift). With APP
+    (default: $NX_APP, the app a proof harness hands the script), the names that app derives for itself come first."""
+    names = app_socket_names(app if app is not None else os.environ.get("NX_APP"))
     name = f"cmux-debug-{tag}.sock"
-    return _control_socket_locations(name, name)
+    if name not in names:
+        names.append(name)
+    paths = []
+    for each in names:
+        paths += [p for p in _control_socket_locations(each, each) if p not in paths]
+    return paths
+
+
+def wait_for_socket(candidates, timeout=240.0, interval=0.25, clock=time.monotonic, sleep=time.sleep):
+    """The first of CANDIDATES that exists within TIMEOUT seconds, else None."""
+    deadline = clock() + timeout
+    while True:
+        for path in candidates:
+            if os.path.exists(path):
+                return path
+        if clock() >= deadline:
+            return None
+        sleep(interval)  # test harness wait for the app's socket file, not app code
+
+
+def require_socket(candidates, timeout=240.0, log_path=None, **waits):
+    """The app's control socket, or exit 2 with `no automation socket` before any product assertion runs: a proof
+    whose app never made its socket proved nothing, and must never print product FAIL lines."""
+    path = wait_for_socket(candidates, timeout, **waits)
+    if path:
+        return path
+    tail = ""
+    if log_path:
+        with contextlib.suppress(OSError):
+            with open(log_path, encoding="utf-8", errors="replace") as f:
+                tail = " | ".join(f.read().splitlines()[-3:])
+    print(f"no automation socket: none of {', '.join(candidates)} appeared in {timeout:g} s; nothing was asserted"
+          + (f" (app log: {tail})" if tail else ""), flush=True)
+    raise SystemExit(2)
 
 
 def rpc_at(path, method, params=None, timeout=60):

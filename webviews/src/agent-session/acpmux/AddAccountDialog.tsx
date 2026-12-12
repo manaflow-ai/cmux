@@ -12,6 +12,7 @@ import { CopyButton } from "./conversation/CopyButton";
 import { useT, type StringKey } from "./i18n";
 import "./addAccount.css";
 import { accountIdFor } from "./addAccountDialogModel";
+import { agentDisplayName } from "./agents";
 import { signsInInPlace } from "./localAccountSignIn";
 
 type Kind = "direct-subscription" | "direct-api-key";
@@ -133,6 +134,14 @@ function CloseIcon() {
 export const CLAUDE_TOKEN_KIND = "claude-token";
 
 const TOKEN_PLACEHOLDER = "sk-ant-oat01-…";
+/** What a family's API key starts with, as the key field's placeholder. */
+const KEY_PLACEHOLDERS: Record<string, string> = {
+  claude: "sk-ant-api03-…",
+  codex: "sk-proj-…",
+  antigravity: "AIza…",
+  gemini: "AIza…",
+  grok: "xai-…",
+};
 
 /** The families whose CLI keeps its login in a folder a second account can have its own copy of. */
 const BRANDS: Record<string, { brand: StringKey; cli: StringKey }> = {
@@ -204,10 +213,11 @@ export function AddAccountPanel({
   const [pending, setPendingState] = useState(false);
   const sending = useRef(false);
   const [error, setError] = useState<string>();
-  const brand = known ? t(known.brand) : (harnessName ?? family);
+  const copilot = family === "copilot" || family === "github-copilot-cli";
+  const brand = known ? t(known.brand) : copilot ? agentDisplayName("copilot") : (harnessName ?? family);
   // The family's own name for a CLI cmux has no product name for ("gemini login"), never the
   // generic "CLI login", which the sentences around it would double ("the CLI login login").
-  const cli = known ? t(known.cli) : (harnessName ?? family);
+  const cli = known ? t(known.cli) : brand;
   // A new Claude or ChatGPT login signs in right here, in the daemon's own sign-in.
   const inPlace = !!signIn && signsInInPlace(family);
   // Antigravity's own login signs in here too: Google's page in the default browser, its code pasted
@@ -389,10 +399,10 @@ export function AddAccountPanel({
       });
   };
   const title = known ? t("picker.addTitle", { brand }) : t("picker.addAccount");
-  const inlineTitle = known
-    ? `Add ${brand} account`
-    : harnessName
-      ? `Add ${harnessName} account`
+  const inlineTitle = copilot
+    ? `${t("composer.add")} ${brand}`
+    : known || harnessName
+      ? `Add ${brand} account`
       : t("picker.addAccount");
   const brandMark = family === "codex" ? "openai" : family;
   // The daemon's sign-in in progress (or refused, expired): the card in place of the form; its
@@ -589,22 +599,25 @@ export function AddAccountPanel({
             {way === "key" && (
               <label className="acpmux-add-account-field">
                 <span className="acpmux-add-account-field-head">
-                  <span>{t("picker.accountSecret")}</span>
+                  <span>{t("turn.signIn.keyLabel")}</span>
                   {inline && <span className="acpmux-add-account-field-opt">Keychain</span>}
                 </span>
+                {/* The key itself: the app puts it in the Keychain and acpmux gets only its reference. */}
                 <input
                   name="secret"
-                  aria-label={t("picker.accountSecret")}
+                  type="password"
+                  aria-label={t("turn.signIn.keyLabel")}
                   value={secret}
-                  placeholder="keychain:NAME"
+                  placeholder={KEY_PLACEHOLDERS[family] ?? "API key"}
                   required
                   maxLength={4096}
                   disabled={pending}
                   autoComplete="off"
                   spellCheck={false}
+                  data-1p-ignore=""
+                  data-lpignore="true"
                   onChange={(event) => setSecret(event.target.value)}
                 />
-                <small>{t("picker.accountSecretHint")}</small>
               </label>
             )}
             {way === "token" && (

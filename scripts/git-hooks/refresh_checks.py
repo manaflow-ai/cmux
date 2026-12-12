@@ -41,6 +41,7 @@ refresh and post-merge (--sources) all go through before they write anything, re
 from __future__ import annotations
 
 import argparse
+import ctypes
 import fcntl
 import hashlib
 import os
@@ -257,6 +258,39 @@ def pairs_text(pairs: list[tuple[str, str]]) -> str:
     return "".join(f"{source}\t{destination}\n" for source, destination in pairs)
 
 
+_CLONEFILE = None  # libc clonefile(2) on macOS, looked up once (False: none)
+FICLONE = 0x40049409  # Linux ioctl: share the source's extents (btrfs, xfs)
+
+
+def clone_file(source: Path, destination: Path) -> None:
+    """Copy SOURCE to DESTINATION as shutil.copy2 does, sharing SOURCE's disk blocks where the file system can: an
+    APFS clone (clonefile) on macOS, a reflink (FICLONE) on Linux, a plain copy elsewhere. Every install wrote a full
+    copy of the checks (1,274 files, 23 MB) into each clone's hook folder, and every prepush-gate test fixture installs
+    one, so a test run wrote hundreds of them and filled a Mac's disk (2026-12-11). A clone is
+    copy-on-write, never a hardlink: a later edit of the checkout's file never reaches the trusted copy."""
+    global _CLONEFILE
+    if sys.platform == "darwin":
+        if _CLONEFILE is None:
+            try:
+                _CLONEFILE = ctypes.CDLL(None, use_errno=True).clonefile
+                _CLONEFILE.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32]
+            except (AttributeError, OSError):
+                _CLONEFILE = False
+        if _CLONEFILE and _CLONEFILE(os.fsencode(source), os.fsencode(destination), 0) == 0:  # follows links, as copy2
+            return  # a clone keeps the mode and times, as copy2 does
+    elif sys.platform.startswith("linux"):
+        with open(source, "rb") as src, open(destination, "xb") as dst:
+            try:
+                fcntl.ioctl(dst.fileno(), FICLONE, src.fileno())
+                cloned = True
+            except OSError:
+                cloned = False  # no reflinks here: copy2 below writes into the file this made
+        if cloned:
+            shutil.copystat(source, destination)
+            return
+    shutil.copy2(source, destination)
+
+
 def install_copy(repo: Path, stage: Path) -> list[tuple[str, str]]:
     """install-git-hooks.sh's copy: every pair of the working tree's INPUTS into STAGE, then its .pairs and its
     .source stamp from exactly those pairs ("worktree" unless every copied file and the list match HEAD and the
@@ -286,7 +320,7 @@ def install_copy(repo: Path, stage: Path) -> list[tuple[str, str]]:
                     os.mkdir("/".join(parts[:depth]), dir_fd=stage_fd)
                 except FileExistsError:
                     pass
-            shutil.copy2(source_path, destination_path)
+            clone_file(source_path, destination_path)  # shares the checkout's blocks: no 23 MB per install
     finally:
         os.close(stage_fd)
     (stage / PAIRS).write_text(pairs_text(pairs))

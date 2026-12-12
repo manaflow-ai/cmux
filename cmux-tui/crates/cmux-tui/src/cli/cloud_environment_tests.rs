@@ -115,15 +115,7 @@ fn live_apply_checks_bundle_before_sending_mutation() {
         line.clear();
         assert_eq!(stream.read_line(&mut line).unwrap(), 0, "must not mutate another bundle");
     });
-    let global = GlobalArgs {
-        socket: None,
-        session: None,
-        machine: None,
-        app_socket: Some(socket),
-        idempotency_key: None,
-        all_sessions: false,
-        output: OutputMode::Human,
-    };
+    let global = GlobalArgs { app_socket: Some(socket), ..GlobalArgs::default() };
     let selection = Resolver::new("com.cmuxterm.app.debug.env-test", home.path())
         .unwrap()
         .resolve(None)

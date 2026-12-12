@@ -405,7 +405,7 @@ fn the_reply_is_the_words_after_the_last_tool_call_steers_or_not() {
 }
 
 fn test_hub() -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -613,7 +613,7 @@ async fn a_lane_turn_quit_everything_cancels_reports_nothing() {
 
 #[tokio::test]
 async fn a_report_taken_for_a_lane_that_closes_before_it_goes_never_reaches_the_parent() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -659,7 +659,7 @@ async fn a_report_taken_for_a_lane_that_closes_before_it_goes_never_reaches_the_
 
 #[tokio::test]
 async fn a_parent_that_closed_while_its_lane_started_is_never_linked() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",

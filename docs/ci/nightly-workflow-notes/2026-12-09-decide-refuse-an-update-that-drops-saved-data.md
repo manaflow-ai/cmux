@@ -18,5 +18,9 @@ Storage values. That is how #75865 (CEF 159) and #76493 each signed everyone out
   Chromium that uses it.
 - Fails closed: an unreadable feed and no published commit, a failed fetch, or an unreadable file fails the job.
 - A refusal also turns decide's `should_build` output false, so jobs gated on `always()` (the push retry) skip too.
+- The decide job drops a mirror-borrowing `.git` store only after this step. The check fetches both commits through that
+  store, so cleanup before it leaves `git -C . fetch` with no repository and fails every source-pinned Nightly. Keep
+  this step first: safe_storage_keys.py fetches HEAD_SHA and PUBLISHED_SHA into `$GITHUB_WORKSPACE/.git` (run
+  48810249363 failed "not a git repository" with the drop first).
 - Tests: `tests/test_cmux_next_safe_storage_keys.py` (each refusal on real commits, and the step end to end) and
   `tests/test_ci_nightly_push_throttle.py` (the wiring and the sparse checkout).

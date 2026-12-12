@@ -9,7 +9,7 @@ use std::path::Path;
 
 /// A hub with one open chat whose stand-in agent is running.
 async fn chat() -> (Arc<Hub>, Arc<Session>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",

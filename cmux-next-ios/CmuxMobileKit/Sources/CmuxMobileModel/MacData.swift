@@ -1,3 +1,4 @@
+import CmuxTelemetryUplink
 import Foundation
 
 /// What the phone knows about one Mac's workspaces, and where it came from.
@@ -133,8 +134,12 @@ extension AppStore {
 
     public func handleMacData(_ event: MacDataMachine.Event, macID: String) {
         var machine = macData[macID] ?? MacDataMachine()
+        let before = machine.phase
         machine.handle(event)
         if macData[macID] != machine { macData[macID] = machine }
+        if SessionTimeline.shared.isOn, machine.phase != before {
+            MacDataTimeline.changed(from: before, to: machine.phase, by: event, macID: macID)
+        }
     }
 }
 

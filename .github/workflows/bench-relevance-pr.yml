@@ -35,7 +35,7 @@ jobs:
     name: Benches against nightly baselines (not required)
     # Same class as bench-baselines-nightly.yml for our branches. A fork runs its changed bench code only on
     # a throwaway pool; a missing comparable baseline warns and passes as described above.
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -85,6 +85,8 @@ jobs:
         continue-on-error: true
         with:
           bun-version: "1.4.4"
+          # A Bun cache saved on the Blacksmith layout restores outside ~/.bun on an owned runner (tests/test_ci_setup_bun_cache_layout.py).
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') }}
 
       - name: Install the webviews packages the benches import
         if: steps.plan.outputs.bun == 'true'

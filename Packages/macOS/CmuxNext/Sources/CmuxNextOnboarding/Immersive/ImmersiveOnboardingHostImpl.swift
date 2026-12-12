@@ -58,15 +58,10 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         self.tourSettingsStore = ImmersiveTourSettingsStore(defaults: defaults)
     }
 
-    public func realAppWindow() -> NSWindow? {
-        adapter.realAppWindow()
-    }
-
-    public var ownsDedicatedOnboardingWindow: Bool {
-        adapter.ownsDedicatedOnboardingWindow
-    }
-
+    public func realAppWindow() -> NSWindow? { adapter.realAppWindow() }
+    public var ownsDedicatedOnboardingWindow: Bool { adapter.ownsDedicatedOnboardingWindow }
     public var onDedicatedWindowReady: (@MainActor () -> Void)?
+    public var onNewMessageSpotlight: (@MainActor (NewMessageSpotlightCircle?) -> Void)?
     private var didNotifyDedicatedWindowReady = false
 
     public func restoreUserWindowAfterDedicatedExit() {

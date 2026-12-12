@@ -112,6 +112,10 @@ public final class SettingsHarnesses {
             "problem": problem.map(JSONValue.string) ?? .null,
             "jobs": updateState(),
             "accounts": accountsState,
+            // Usage read for sign-ins that are no listed account (Antigravity's own login), by id.
+            "nativeUsage": .object(Dictionary(uniqueKeysWithValues: Self.nativeUsageIds.compactMap { id in
+                accountUsage[id].map { (id, $0) }
+            })),
             // The Cloud bridge is no harness a person set up (``AcpmuxHarnessRow/isCloudBridge``).
             "harnesses": .array(rows.filter { !$0.isCloudBridge }.map { row -> JSONValue in
                 let health = health[row.id]

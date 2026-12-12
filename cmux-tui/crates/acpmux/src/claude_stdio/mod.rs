@@ -674,7 +674,7 @@ pub struct Translator {
     /// Harness magic `dedupe` (dedupe.rs).
     dedupe: Arc<dedupe::Dedupe>,
     /// Harness magic `continue` (`hub/stop_condition.rs`): this turn's stops.
-    stop_continue: Mutex<crate::hub::stop_condition::Continuation>,
+    stop_continue: Mutex<crate::stop_continue::Continuation>,
     /// Harness magic `pathRules` (path_rules.rs).
     path_rules: Arc<path_rules::PathRules>,
     /// Harness magic `dirRules` (dir_rules.rs).
@@ -690,6 +690,11 @@ pub struct Translator {
     pub(crate) stop_condition: AtomicBool,
     /// Present only when this launch included cmux's local session plugin.
     pub(crate) plugin_hook_home: std::sync::OnceLock<std::path::PathBuf>,
+    /// The person's hook providers this chat registered at `initialize` (`hook_providers.rs`).
+    pub(crate) hook_providers: std::sync::OnceLock<Arc<Vec<crate::hook_providers::Provider>>>,
+    /// The env the harness was started with, over the daemon's: what Claude Code would expand a
+    /// provider's `${VAR}` header from.
+    pub(crate) hook_env: std::sync::OnceLock<Vec<(String, String)>>,
     mode: Mutex<String>,
     model: Mutex<String>,
     effort: Mutex<String>,
@@ -927,6 +932,8 @@ impl Translator {
             session_id: Mutex::new(None),
             acp_session_id,
             plugin_hook_home: Default::default(),
+            hook_providers: Default::default(),
+            hook_env: Default::default(),
             stop_condition: AtomicBool::new(false),
             mode: Mutex::new(mode.to_owned()),
             model: Mutex::new(model_id(model)),

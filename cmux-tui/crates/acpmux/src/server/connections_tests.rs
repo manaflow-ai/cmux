@@ -1362,7 +1362,10 @@ async fn connections_remove_handles_optional_subscription_instance_and_api_key_c
         "accountHome": sub_home.display().to_string(),
     }))
     .unwrap();
-    routes::add(dir, "claude-sub", &sub_file, false).unwrap();
+    // A file an older build wrote: `routes::add` gives every new DirectSubscription an instance
+    // (`write_route` -> `assign_credential_instance`), so the legacy shape is written as-is.
+    std::fs::write(d.routes.join("claude-sub.toml"), toml::to_string_pretty(&sub_file).unwrap())
+        .unwrap();
     assert!(routes::find(dir, "claude-sub").unwrap().file.credential_instance.is_none());
 
     let reply =

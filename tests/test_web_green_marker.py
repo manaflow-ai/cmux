@@ -16,10 +16,8 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("web_subareas", ROOT / "scripts/ci/web_subareas.py")
-web_subareas = importlib.util.module_from_spec(spec)
-sys.modules["web_subareas"] = web_subareas
-spec.loader.exec_module(web_subareas)
+sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/web_subareas.py")))
+import web_subareas  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
 
 
 def git(cwd, *args):

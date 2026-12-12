@@ -31,6 +31,11 @@ use super::{
 /// Most threads a walk lists on.
 const MOST_THREADS: usize = 8;
 
+/// Files the walk finds before it reads its time bound: the cap reads its clock once every
+/// 1,024 files ([`super::super::size_cap::Cap::charge`]), so a listing that stops at its time
+/// bound still holds a first pass of that many files, as a walk on one thread did.
+const FILES_BEFORE_THE_CLOCK: u64 = 1024;
+
 /// One entry of a listed folder, as it goes into the listing.
 enum Item {
     File(String, LocalFile, u64),
@@ -206,7 +211,9 @@ impl Walk<'_> {
     fn next(&self) -> Option<Job> {
         let mut queue = lock(&self.queue);
         loop {
-            if self.until.is_some_and(|until| Instant::now() >= until) {
+            if self.found.load(Ordering::Relaxed) >= FILES_BEFORE_THE_CLOCK
+                && self.until.is_some_and(|until| Instant::now() >= until)
+            {
                 self.timed_out.store(true, Ordering::Relaxed);
                 self.stop.store(true, Ordering::Relaxed);
             }
@@ -226,7 +233,9 @@ impl Walk<'_> {
 
     fn done(&self, jobs: Vec<Job>) {
         let mut queue = lock(&self.queue);
-        queue.jobs.extend(jobs);
+        // Last in, first out, so the folders in it are listed in the order the listing adds them
+        // ([`add_listed`]): a walk stopped at its bounds then keeps the longest run of the listing.
+        queue.jobs.extend(jobs.into_iter().rev());
         queue.busy = queue.busy.saturating_sub(1);
         drop(queue);
         self.ready.notify_all();

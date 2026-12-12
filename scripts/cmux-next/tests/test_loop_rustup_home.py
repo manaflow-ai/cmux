@@ -4,7 +4,7 @@
     python3 -m unittest scripts/cmux-next/tests/test_loop_rustup_home.py
 
 A slot Mac (2026-12-10): ~/.rustup/toolchains/1.95.0-aarch64-apple-darwin links into the fleet's read-only toolchain
-volume, which has no wasm32-unknown-unknown. webviews/scripts/gen-github-refs-wasm.mjs's `rustup target add` failed
+volume, which has no wasm32-unknown-unknown. webviews/scripts/gen-github-refs-wasm.mjs's adding of that target failed
 with "Read-only file system", so every keep-warm and lease build at the tip failed there.
 """
 import importlib.util

@@ -77,7 +77,8 @@ public final class AppLaunchRecord {
 /// most 2 s after the first): Swift notes changes, arms one DemandTimer at its next due time (no
 /// polling), gathers the windows' values on the main actor, and encodes, compares and writes the
 /// JSON on BackgroundWork's files lane (the main thread neither encodes nor parses it).
-/// The quit and the update's relaunch flush it (`flush`, `flushNow`).
+/// The quit and the update's relaunch flush it (`flush`, `flushNow`); only `writeBeforeExit`, the last
+/// chance in `applicationWillTerminate`, writes on the main thread.
 @MainActor
 public final class LayoutCacheWriter {
     private let path: String?
@@ -101,16 +102,27 @@ public final class LayoutCacheWriter {
     private var generation: UInt64 = 0
     private var requested = false
     private var drain: Task<Void, Never>?
+    /// The windows' values `flushNow` gathered, for the drain's next write in place of a fresh gather
+    /// (the windows may leave the screen before it runs), and the `generation` they were gathered at.
+    private var pinned: (@Sendable () -> String?)?
+    private var pinnedGeneration: UInt64?
 
-    public init(bundleID: String?, work: BackgroundWork,
-                restored: @escaping @MainActor () -> Bool,
-                snapshot: @escaping Snapshot) {
-        path = bundleID.flatMap { bundleID in
+    public convenience init(bundleID: String?, work: BackgroundWork,
+                            restored: @escaping @MainActor () -> Bool,
+                            snapshot: @escaping Snapshot) {
+        self.init(path: bundleID.flatMap { bundleID in
             let support = LaunchTimesFile.supportDirectory(bundleID: bundleID).path
             guard let raw = cmux_layout_cache_path(support) else { return nil }
             defer { cmux_layout_cache_string_free(raw) }
             return String(cString: raw)
-        }
+        }, work: work, restored: restored, snapshot: snapshot)
+    }
+
+    /// The cache at `path` (nil writes nothing); tests give a temporary one.
+    init(path: String?, work: BackgroundWork,
+         restored: @escaping @MainActor () -> Bool,
+         snapshot: @escaping Snapshot) {
+        self.path = path
         self.work = work
         self.restored = restored
         self.snapshot = snapshot
@@ -152,29 +164,47 @@ public final class LayoutCacheWriter {
     public func flush() async {
         timer.cancel()
         guard restored(), let coalescer else { return }
-        if cmux_layout_cache_coalescer_flush_now(coalescer) || lastWritten == nil { request() }
+        // What `flushNow` gathered, with no change noted since, is what this would write: await it
+        // rather than gather again (the update relaunch's windows have left the screen by now).
+        let covered = drain != nil && pinnedGeneration == generation
+        if !covered, cmux_layout_cache_coalescer_flush_now(coalescer) || lastWritten == nil { request() }
         await drain?.value
     }
 
-    /// Where the caller cannot await (quit requested, update relaunch decided, `applicationWillTerminate`):
-    /// a pending change is written now on the main thread (one ≤512 KiB file). With a write in
-    /// flight it only asks the drain for one more, which the quit's awaited `flush` waits for (a
-    /// write here could land before the older one in flight). When `force` is true (an update
-    /// relaunch about to hide windows), writes the current snapshot even if the coalescer was not
-    /// marked dirty (skipping only when the encoded JSON matches `lastWritten`).
+    /// Where the caller cannot await (quit requested, update relaunch decided): the windows' values
+    /// are gathered now, on the main actor, and the drain encodes, compares and writes them on
+    /// BackgroundWork's files lane, after any write in flight (so an older one cannot land after
+    /// it); the quit's awaited `flush` waits for that write. The main thread never touches the disk
+    /// here: the write's rename held it 2.4 s at an update relaunch (hang b47f440629). When `force`
+    /// is true (an update relaunch about to hide windows), the values are gathered even if the
+    /// coalescer was not marked dirty (the drain still skips a JSON equal to `lastWritten`).
     public func flushNow(force: Bool = false) {
         timer.cancel()
+        guard restored(), let coalescer, path != nil,
+              force || cmux_layout_cache_coalescer_flush_now(coalescer) || lastWritten == nil,
+              let encode = snapshot() else { return }
+        pinned = encode
+        pinnedGeneration = generation
+        request()
+    }
+
+    /// The last chance, in `applicationWillTerminate` (nothing after it can await, and the process
+    /// ends after it returns): what the quit's awaited `flush` missed is written on this thread. After
+    /// that flush nothing is pending and this writes nothing. With a write in flight it only asks the
+    /// drain for one more (a write here could land before the older one in flight).
+    public func writeBeforeExit() {
+        timer.cancel()
         guard restored(), let coalescer, let path,
-              force || cmux_layout_cache_coalescer_flush_now(coalescer) || lastWritten == nil else { return }
+              cmux_layout_cache_coalescer_flush_now(coalescer) || lastWritten == nil else { return }
         guard drain == nil else { requested = true; return }
         guard let json = snapshot()?() else { return }
-        if force, let last = lastWritten, json == last.json { return }
+        if let last = lastWritten, json == last.json { return }
         var key: UInt64 = 0
         if cmux_layout_cache_write_keyed(path, json, &key) == 0 {
             lastWritten = (json, key)
             _ = cmux_layout_cache_coalescer_wrote_key(coalescer, key)
         } else {
-            logger.error("layout cache write failed at quit")
+            logger.error("layout cache write failed at exit")
         }
     }
 
@@ -193,7 +223,9 @@ public final class LayoutCacheWriter {
         drain = Task { [self] in
             while requested {
                 requested = false
-                guard let path, let coalescer, let encode = snapshot() else { continue }
+                let gathered = pinned
+                pinned = nil
+                guard let path, let coalescer, let encode = gathered ?? snapshot() else { continue }
                 let last = lastWritten, noted = generation
                 do {
                     let outcome = try await work.run(.bestEffort, mayBlock: .files, shutdown: .blockShutdown) { () -> Write in

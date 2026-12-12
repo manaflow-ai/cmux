@@ -11,7 +11,7 @@ public actor DaemonClient {
     /// `size_release::REATTACH_CLOSE`): not a leave, so the Mac keeps the grid.
     public static let reattachCloseCode = "reattach"
 
-    private let channel: any LinkChannel
+    let channel: any LinkChannel
     /// Why the Mac closed this client's channel, once it did (``LinkChannel/closedBy``): the Mac's host refusing
     /// the channel after it opened (`unpaired`, `unavailable`) says so here.
     public nonisolated var closedBy: LinkError? { channel.closedBy }
@@ -60,6 +60,8 @@ public actor DaemonClient {
     /// request is registered at the one place it starts (`expected.insert`) and ended where its
     /// reply, failure or deadline lands (`route`, `fail`), so no call site is instrumented.
     private var rpcLedger = RPCLedger<String>()
+    /// Requests waiting, for the session timeline (empty while it is off): ``DaemonClient+Timeline``.
+    var timelineRequests: [String: TimelineRequest] = [:]
     private let latency: SurfaceLatencyReporter
 
     /// Asked when a ``requestReceiving`` reply brought no bytes for its stall window: whether the
@@ -156,7 +158,7 @@ public actor DaemonClient {
         start()
         let id = nextRequestID()
         let line = try line(id: id, cmd: cmd, params: params)
-        return try await perform(id: id, op: Self.op(cmd), line: line, deadline: deadline ?? Self.defaultDeadline, clock: clock)
+        return try await perform(id: id, op: Self.op(cmd), cmd: cmd, line: line, deadline: deadline ?? Self.defaultDeadline, clock: clock)
     }
 
     private static func op(_ method: String) -> String? { RPCCatalog.op(channel: .daemon, method: method) }
@@ -177,11 +179,16 @@ public actor DaemonClient {
         if let ended { throw ended }
         expected.insert(id)
         rpcLedger.begin(id, op: Self.op(cmd), reporter: latency)
-        let armedAt = ContinuousClock.now
-        deadlines[id] = Task { await self.expireWithoutReceiving(id, armedAt: armedAt, stall: stall, ceiling: ceiling) }
+        timelineBegin(id, op: Self.op(cmd), cmd: cmd)
+        armReceiving(id: id, stall: stall, ceiling: ceiling)
         let write = Task { await self.send(line, ids: [id]) }
         defer { write.cancel() }
         return try await reply(id)
+    }
+
+    private func armReceiving(id: String, stall: Duration, ceiling: Duration) {
+        let armedAt = ContinuousClock.now
+        deadlines[id] = Task { await self.expireWithoutReceiving(id, armedAt: armedAt, stall: stall, ceiling: ceiling) }
     }
 
     private func expireWithoutReceiving(_ id: String, armedAt: ContinuousClock.Instant, stall: Duration,
@@ -253,14 +260,15 @@ public actor DaemonClient {
         if let idempotencyKey { object["idempotency_key"] = idempotencyKey }
         var line = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
         line.append(0x0A)
-        return try await perform(id: id, op: Self.op(operation), line: line, deadline: deadline ?? Self.defaultDeadline, clock: clock).data
+        return try await perform(id: id, op: Self.op(operation), cmd: operation, line: line, deadline: deadline ?? Self.defaultDeadline, clock: clock).data
     }
 
-    private func perform(id: String, op: String?, line: Data, deadline: Duration, clock: any Clock<Duration>) async throws -> ReceivedLine {
+    private func perform(id: String, op: String?, cmd: String, line: Data, deadline: Duration, clock: any Clock<Duration>) async throws -> ReceivedLine {
         try Task.checkCancellation()
         if let ended { throw ended }
         expected.insert(id)
         rpcLedger.begin(id, op: op, reporter: latency)
+        timelineBegin(id, op: op, cmd: cmd)
         arm(id: id, deadline: deadline, clock: clock)
         let write = Task { await self.send(line, ids: [id]) }
         defer { write.cancel() }
@@ -290,7 +298,7 @@ public actor DaemonClient {
                                 deadline: Duration = DaemonClient.defaultDeadline) async -> [Result<ReceivedLine, any Error>] {
         start()
         var ids: [String] = []
-        var ops: [String?] = []
+        var ops: [(op: String?, cmd: String)] = []
         var bytes = Data()
         for item in batch {
             let id = nextRequestID()
@@ -298,12 +306,15 @@ public actor DaemonClient {
                 return batch.map { _ in .failure(error) }
             }
             ids.append(id)
-            ops.append(Self.op(item.cmd))
+            ops.append((Self.op(item.cmd), item.cmd))
         }
         guard !Task.isCancelled else { return ids.map { _ in .failure(CancellationError()) } }
         if let ended { return ids.map { _ in .failure(ended) } }
         expected.formUnion(ids)
-        for (id, op) in zip(ids, ops) { rpcLedger.begin(id, op: op, reporter: latency) }
+        for (id, op) in zip(ids, ops) {
+            rpcLedger.begin(id, op: op.op, reporter: latency)
+            timelineBegin(id, op: op.op, cmd: op.cmd)
+        }
         for id in ids { arm(id: id, deadline: deadline) }
         let write = Task { await self.send(bytes, ids: ids) }
         defer { write.cancel() }
@@ -320,10 +331,12 @@ public actor DaemonClient {
     /// while several are unanswered (the daemon handles a connection's lines
     /// in order). `closeChannelOnCancel` is false only for best-effort probes:
     /// cancelling a probe must not tear down a channel that made ordinary
-    /// progress while the probe's write was still pending.
+    /// progress while the probe's write was still pending. `receiving`: the reply's deadline
+    /// counts from the last bytes the channel received (``requestReceiving``), for a reply that
+    /// may be large or wait behind one; `deadline` still bounds the write.
     public func submit(_ cmd: String, params: [String: Any] = [:],
                        deadline: Duration = DaemonClient.defaultDeadline,
-                       closeChannelOnCancel: Bool = true) async throws -> String {
+                       closeChannelOnCancel: Bool = true, receiving: Bool = false) async throws -> String {
         start()
         let id = nextRequestID()
         let line = try line(id: id, cmd: cmd, params: params)
@@ -331,7 +344,12 @@ public actor DaemonClient {
         if let ended { throw ended }
         expected.insert(id)
         rpcLedger.begin(id, op: Self.op(cmd), reporter: latency)
-        arm(id: id, deadline: deadline)
+        timelineBegin(id, op: Self.op(cmd), cmd: cmd)
+        if receiving {
+            armReceiving(id: id, stall: deadline, ceiling: Self.receiveCeiling)
+        } else {
+            arm(id: id, deadline: deadline)
+        }
         do {
             let channel = self.channel
             try await LinkDeadline.run(timeout: deadline,
@@ -394,6 +412,7 @@ public actor DaemonClient {
         do {
             try Task.checkCancellation()
             try await channel.send(data)
+            timelineSent(ids, bytes: data.count)
         } catch {
             for id in ids { fail(id: id, error: error) }
         }
@@ -401,12 +420,14 @@ public actor DaemonClient {
 
     private func discard(_ id: String) {
         rpcLedger.drop(id)
+        timelineRequests[id] = nil
         deadlines.removeValue(forKey: id)?.cancel()
         expected.remove(id)
         early[id] = nil
     }
 
     private func fail(id: String, error: any Error) {
+        timelineEnd(id, error: error)
         if let outcome = LatencyOutcome.of(error) {
             rpcLedger.end(id, outcome: outcome, reporter: latency)
         } else {
@@ -597,6 +618,7 @@ public actor DaemonClient {
         guard bytes > 0 else { return }
         replyBytes &+= UInt64(bytes)
         lastReceivedAt = .now
+        timelineFirstByte()
     }
 
     /// `counted`: bytes of this line already counted as reply progress while it arrived. `wire`: the
@@ -618,6 +640,7 @@ public actor DaemonClient {
         deadlines.removeValue(forKey: id)?.cancel()
         // An error answer is a failed request; its round trip is still the Mac's.
         rpcLedger.end(id, outcome: object["error"] != nil || (object["ok"] as? Bool) == false ? .fail : .ok, reporter: latency)
+        timelineEnd(id, ok: !(object["error"] != nil || (object["ok"] as? Bool) == false), bytes: wire ?? line.count + 1)
         if let continuation = pending.removeValue(forKey: id) {
             continuation.resume(returning: received)
         } else if expected.remove(id) != nil {
@@ -635,6 +658,7 @@ public actor DaemonClient {
     private func finish(_ error: any Error) async {
         // The channel ended under requests still waiting (a link that dropped): each is a failure.
         rpcLedger.endAll(outcome: LatencyOutcome.of(error) ?? .fail, reporter: latency)
+        timelineEndAll(error)
         ended = error
         for (_, continuation) in pending { continuation.resume(throwing: error) }
         pending.removeAll()

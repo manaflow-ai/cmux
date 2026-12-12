@@ -21,6 +21,7 @@ manifest for the same sources.
 
 Usage: web-bundle-key.py ROOT [--stamp | --verify-stamp | --source | --outputs | --inputs | --routed | --checked]
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -163,6 +164,78 @@ def read_source(root, rel):
 
 
 _BATCH = {}
+_PREFETCHED = {}
+_STAGED = {}
+# Which named objects this clone lacks, never fetching (scripts/ci/git_tree.py's MISSING_ARGS).
+MISSING_ARGS = ("rev-list", "--objects", "--no-walk", "--filter=tree:1", "--ignore-missing", "--missing=print",
+                "--stdin")
+PREFETCH_SECONDS = 300
+
+
+def prefetch_blobs(root, rels):
+    """Fetch, in one request, the blobs of RELS (paths ROOT's index tracks) that a sparse blob-less checkout left off
+    disk and never fetched. Without it each `cat-file --batch` read of such a file was its own lazy fetch where git
+    ignores GIT_NO_LAZY_FETCH (before 2.44: the lane-host runners' 2.43), one round trip, one promisor pack and one
+    auto-gc each, and hot-verify's plan of cmux#80169 read webviews/ that way past its 600 s bound (2026-12-11).
+
+    Only the files imported_inputs reads, one wave of its walk at a time: the first version fetched every scanned
+    source of the whole index (16,104 blobs, web/, backend/, workers/ and webviews' tests included, where the walk
+    reads 4,438), 129 s of fetch and index-pack on a Mac, and cmux#77485's plan still ran past 600 s on the lane-host
+    runners twice (jobs 150315309803, 150388552444). Best effort: a failure leaves the lazy reads as they were."""
+    done = _PREFETCHED.setdefault(root, set())
+    rels = {rel for rel in rels if rel not in done}
+    done.update(rels)
+    if not rels:
+        return
+    env = {**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"}
+    try:
+        # The promisor remote: extensions.partialClone (a `clone --filter`), else a remote.NAME.promisor (an
+        # `init` and `fetch --filter`, as the workflows' checkouts are made, sets only that).
+        remote = subprocess.run(["git", "-C", root, "config", "--get", "extensions.partialClone"],
+                                capture_output=True, text=True, timeout=30).stdout.strip()
+        if not remote:
+            listed = subprocess.run(["git", "-C", root, "config", "--bool", "--get-regexp", r"^remote\..*\.promisor$"],
+                                    capture_output=True, text=True, timeout=30).stdout.splitlines()
+            remote = next((key[len("remote."):-len(".promisor")] for key, _, value in
+                           (line.partition(" ") for line in listed) if value == "true"), "")
+        if not remote:
+            return
+        oids = set()
+        for rel, (mode, oid) in staged_blobs(root).items():
+            if rel in rels and mode in ("100644", "100755") and not os.path.isfile(os.path.join(root, rel)):
+                oids.add(oid)
+        if not oids:
+            return
+        probe = subprocess.run(["git", "-C", root, *MISSING_ARGS], input="".join(f"{o}\n" for o in sorted(oids)),
+                               capture_output=True, text=True, env=env, timeout=60)
+        if probe.returncode:
+            return
+        present = {line.split()[0] for line in probe.stdout.splitlines() if line and not line.startswith("?")}
+        missing = sorted(oids - present)
+        if not missing:
+            return
+        subprocess.run(["git", "-C", root, "-c", "fetch.negotiationAlgorithm=noop", "-c", "maintenance.auto=false",
+                        "-c", "gc.auto=0", "fetch", remote, "--no-tags", "--no-write-fetch-head",
+                        "--recurse-submodules=no", "--filter=blob:none", "--stdin"],
+                       input="".join(f"{o}\n" for o in missing), capture_output=True, text=True, env=env,
+                       timeout=PREFETCH_SECONDS)
+    except (OSError, subprocess.SubprocessError):
+        return
+
+
+def staged_blobs(root):
+    """{path: (mode, blob id)} of ROOT's index, read once per ROOT."""
+    if root not in _STAGED:
+        out = {}
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            listed = subprocess.run(["git", "-C", root, "ls-files", "-s", "-z"], capture_output=True, timeout=60)
+            for entry in listed.stdout.split(b"\0"):
+                meta, _, path = entry.partition(b"\t")
+                fields = meta.split()
+                if len(fields) == 3:
+                    out[os.fsdecode(path)] = (fields[0].decode(), fields[1].decode())
+        _STAGED[root] = out
+    return _STAGED[root]
 
 
 def index_blob(root, rel):
@@ -290,6 +363,8 @@ def imported_inputs(root):
              if rel.endswith(SCANNED_SUFFIXES) and not UNSCANNED.search(rel)]
     seen = set(queue)
     while queue:
+        if queue[-1] not in _PREFETCHED.get(root, ()) and not os.path.isfile(os.path.join(root, queue[-1])):
+            prefetch_blobs(root, queue)  # this wave's skipped files in one fetch, before any is read
         rel = queue.pop()
         text = read_source(root, rel)
         if text is None:

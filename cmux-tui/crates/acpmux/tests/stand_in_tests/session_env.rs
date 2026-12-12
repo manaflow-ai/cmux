@@ -5,7 +5,6 @@
 //! the session (and its summary), and a fork does not inherit it unless the
 //! fork request sets it again.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, StoreMode};

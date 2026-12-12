@@ -55,6 +55,13 @@ impl Hub {
     /// `mac-ci-3` for `claude-sr2/mac-ci-3` when `key` names no session here in any way
     /// (`Hub::local_match_counts`), or `PEER/mac-ci-3` on that peer only.
     pub fn resolve_remote(&self, key: &str) -> Option<(Arc<crate::peer::Peer>, String, Value)> {
+        // `PEER/...` of a cold peer: its rows are read back from disk first (`peer_cold.rs`).
+        if let Some((peer, rest)) = key.split_once('/')
+            && !rest.is_empty()
+            && self.is_cold_peer(peer)
+        {
+            self.read_cold_peer(peer);
+        }
         let map = self.remote_sessions.read();
         let (row, name) = remote_match(&map, key)?;
         let row = Arc::clone(row);

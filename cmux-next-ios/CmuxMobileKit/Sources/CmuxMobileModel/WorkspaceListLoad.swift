@@ -130,8 +130,19 @@ public struct WorkspaceListLoad: Sendable, Codable, Equatable, Identifiable {
     public var pageCount: Int { listRequests.count }
     public var wireBytes: Int { requests.reduce(0) { $0 + $1.wireBytes } }
     public var bytes: Int { requests.reduce(0) { $0 + $1.bytes } }
-    /// The WireGuard (or other) handshake as the dial measured it.
-    public var handshakeMs: Double? { dialSteps.first { $0.name.contains("handshake") }?.ms }
+    /// The WireGuard handshake as the dial measured it.
+    public var handshakeMs: Double? { Self.handshakeMs(dialSteps.map { ($0.name, $0.ms) }) }
+
+    /// The WireGuard handshake's duration from a dial's marks, which are cumulative from the dial's
+    /// start (Rust `timing.rs`): `wg_resp_received` less `wg_init_sent`, or a step already named for
+    /// the handshake. Nil when neither is there (a WebRTC or Tailscale dial) or they are out of order.
+    public static func handshakeMs(_ steps: [(String, Double)]) -> Double? {
+        if let named = steps.first(where: { $0.0.contains("handshake") }) { return named.1 }
+        guard let sent = steps.first(where: { $0.0 == "wg_init_sent" })?.1,
+              let received = steps.first(where: { $0.0 == "wg_resp_received" })?.1,
+              received >= sent else { return nil }
+        return received - sent
+    }
     /// Time list pages spent waiting for their first byte, summed over the pages. Pages of one
     /// window are read at once (`WorkspaceSync.listWindow`), so the sum can be longer than the
     /// "pages" phase: that phase is the wall time.

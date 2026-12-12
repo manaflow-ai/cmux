@@ -144,6 +144,16 @@ struct Store {
     seq: u64,
     files: BTreeMap<(String, String), Vec<Version>>,
     puts: u64,
+    /// 503s a file get answers before it serves the path (the store under load).
+    unavailable: BTreeMap<String, u32>,
+    /// Files served, one per path, by a get or inside a batch.
+    gets: u64,
+    /// Requests that read files: each get and each batch call.
+    reads: u64,
+    /// Answer batch with 404, as a store from before the batch route does.
+    no_batch: bool,
+    /// A batch's byte budget (the store's is 8 MiB); past it the rest comes back as `more`.
+    batch_bytes: Option<usize>,
 }
 
 type Shared = Arc<Mutex<Store>>;
@@ -185,13 +195,76 @@ async fn file_get(
     AxState(store): AxState<Shared>,
     UrlPath((scope, path)): UrlPath<(String, String)>,
 ) -> Response {
-    let store = store.lock().unwrap();
+    let mut store = store.lock().unwrap();
+    store.gets += 1;
+    store.reads += 1;
+    if let Some(left) = store.unavailable.get_mut(&path).filter(|left| **left > 0) {
+        *left -= 1;
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(json!({"code": "memory.unavailable"})),
+        )
+            .into_response();
+    }
     match store.files.get(&(scope, path)).and_then(|v| v.last()) {
         Some(v) if !v.deleted => v.bytes.clone().into_response(),
         _ => {
             (StatusCode::NOT_FOUND, axum::Json(json!({"code": "memory.not_found"}))).into_response()
         }
     }
+}
+
+/// `POST .../batch {"paths": [...]}`: the files' rows with base64 bytes, the paths it has no
+/// file for, and the paths past the byte budget as `more`. A path the store will not serve
+/// fails the whole call with 503, as the store's own object does.
+async fn batch(
+    AxState(store): AxState<Shared>,
+    UrlPath(scope): UrlPath<String>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> Response {
+    use base64::Engine as _;
+    let mut store = store.lock().unwrap();
+    if store.no_batch {
+        return (StatusCode::NOT_FOUND, axum::Json(json!({"code": "memory.not_found"})))
+            .into_response();
+    }
+    store.reads += 1;
+    let paths: Vec<String> = body["paths"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|p| p.as_str().map(str::to_owned)).collect())
+        .unwrap_or_default();
+    for path in &paths {
+        if let Some(left) = store.unavailable.get_mut(path).filter(|left| **left > 0) {
+            *left -= 1;
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                axum::Json(json!({"code": "memory.unavailable"})),
+            )
+                .into_response();
+        }
+    }
+    let budget = store.batch_bytes.unwrap_or(8 << 20);
+    let (mut files, mut missing, mut more, mut taken) = (Vec::new(), Vec::new(), Vec::new(), 0);
+    for (i, path) in paths.iter().enumerate() {
+        let Some(v) = store.files.get(&(scope.clone(), path.clone())).and_then(|v| v.last()) else {
+            missing.push(path.clone());
+            continue;
+        };
+        if v.deleted {
+            missing.push(path.clone());
+            continue;
+        }
+        if !files.is_empty() && taken + v.bytes.len() > budget {
+            more = paths[i..].to_vec();
+            break;
+        }
+        taken += v.bytes.len();
+        let mut row = serde_json::to_value(entry(path, v)).unwrap();
+        row["bytes"] = json!(base64::engine::general_purpose::STANDARD.encode(&v.bytes));
+        files.push(row);
+    }
+    store.gets += files.len() as u64;
+    axum::Json(json!({"files": files, "missing": missing, "more": more})).into_response()
 }
 
 fn write(
@@ -289,6 +362,7 @@ async fn fake() -> (Client, Shared) {
         .route("/v1/memory/{scope}/watch", get(tree))
         .route("/v1/memory/{scope}/file/{*path}", get(file_get).put(file_put).delete(file_delete))
         .route("/v1/memory/{scope}/history/{*path}", get(history))
+        .route("/v1/memory/{scope}/batch", axum::routing::post(batch))
         .with_state(store.clone());
     tokio::spawn(async move {
         let _ = axum::serve(listener, router).await;
@@ -401,6 +475,62 @@ async fn overlapping_edits_keep_both_sides_and_publish_both() {
     a.pass().await.unwrap();
     assert_eq!(read(a_root.path(), side).as_deref(), Some("one\nFROM B\nthree\n"));
     assert!(store.lock().unwrap().files.contains_key(&("team".to_owned(), side.clone())));
+}
+
+#[tokio::test]
+async fn a_conflict_on_a_generated_index_makes_no_side_copy() {
+    let (client, _store) = fake().await;
+    let (a_root, b_root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut a, mut b) =
+        (machine(&client, a_root.path(), "a"), machine(&client, b_root.path(), "b"));
+    for rel in ["MEMORY.md", "INDEX-all.md"] {
+        put_file(
+            a_root.path(),
+            rel,
+            "one
+two
+three
+",
+        );
+    }
+    a.pass().await.unwrap();
+    b.pass().await.unwrap();
+    for rel in ["MEMORY.md", "INDEX-all.md"] {
+        put_file(
+            a_root.path(),
+            rel,
+            "one
+FROM A
+three
+",
+        );
+        put_file(
+            b_root.path(),
+            rel,
+            "one
+FROM B
+three
+",
+        );
+    }
+    a.pass().await.unwrap();
+    let report = b.pass().await.unwrap();
+    assert!(report.conflicts.is_empty(), "{:?}", report.conflicts);
+    assert_eq!(
+        read(b_root.path(), "MEMORY.md").as_deref(),
+        Some(
+            "one
+FROM A
+three
+"
+        )
+    );
+    let names: Vec<_> = std::fs::read_dir(b_root.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains("conflict"))
+        .collect();
+    assert!(names.is_empty(), "{names:?}");
 }
 
 #[tokio::test]
@@ -776,4 +906,115 @@ fn watcher_events_name_folder_relative_paths_or_ask_for_a_full_pass() {
         ),
         Some(Change::Rescan)
     );
+}
+
+// ---- a new host's first pull ----
+
+#[tokio::test]
+async fn a_first_pull_of_many_files_rides_out_503s_and_resumes_where_it_stopped() {
+    let (client, store) = fake().await;
+    let (a_root, b_root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut a = machine(&client, a_root.path(), "a");
+    for i in 0..600 {
+        put_file(a_root.path(), &format!("notes/n{i:03}.md"), &format!("note {i}\n"));
+    }
+    a.pass().await.unwrap();
+
+    // A store that answers 503 twice on one file: retried, the pull completes.
+    store.lock().unwrap().unavailable.insert("notes/n010.md".into(), 2);
+    let mut b = machine(&client, b_root.path(), "b");
+    b.pass().await.unwrap();
+    assert_eq!(read(b_root.path(), "notes/n599.md").as_deref(), Some("note 599\n"));
+    assert!(b.pending().is_empty());
+    drop(b);
+
+    // A file the store will not serve: passed over, everything after it still lands, the place
+    // is kept just before it, and the next pass fetches only that file.
+    let c_root = tempfile::tempdir().unwrap();
+    let stuck = "notes/n400.md";
+    let stuck_seq = {
+        let mut s = store.lock().unwrap();
+        s.unavailable.insert(stuck.into(), u32::MAX);
+        s.files.get(&("team".to_owned(), stuck.to_owned())).unwrap().last().unwrap().seq
+    };
+    let mut c = machine(&client, c_root.path(), "c");
+    assert!(c.pass().await.is_err());
+    assert_eq!(c.state.last_seq, stuck_seq - 1);
+    assert_eq!(read(c_root.path(), "notes/n000.md").as_deref(), Some("note 0\n"));
+    assert_eq!(read(c_root.path(), "notes/n599.md").as_deref(), Some("note 599\n"));
+    assert_eq!(read(c_root.path(), stuck), None);
+    {
+        let mut s = store.lock().unwrap();
+        s.unavailable.clear();
+        s.gets = 0;
+    }
+    c.pass().await.unwrap();
+    assert_eq!(read(c_root.path(), stuck).as_deref(), Some("note 400\n"));
+    assert_eq!(store.lock().unwrap().gets, 1, "the second pass fetched more than the one left");
+}
+
+#[tokio::test]
+async fn a_first_pull_reads_files_in_batches_not_one_get_each() {
+    let (client, store) = fake().await;
+    let (a_root, b_root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut a = machine(&client, a_root.path(), "a");
+    for i in 0..600 {
+        put_file(a_root.path(), &format!("notes/n{i:03}.md"), &format!("note {i}\n"));
+    }
+    a.pass().await.unwrap();
+
+    // 600 files, a window of 256 at a time, and a byte budget that splits each window once more.
+    {
+        let mut s = store.lock().unwrap();
+        s.reads = 0;
+        s.batch_bytes = Some(1500);
+    }
+    let mut b = machine(&client, b_root.path(), "b");
+    b.pass().await.unwrap();
+    assert_eq!(read(b_root.path(), "notes/n000.md").as_deref(), Some("note 0\n"));
+    assert_eq!(read(b_root.path(), "notes/n599.md").as_deref(), Some("note 599\n"));
+    assert!(b.pending().is_empty());
+    let reads = store.lock().unwrap().reads;
+    assert!(reads <= 10, "a first pull of 600 files took {reads} reads");
+
+    // A store from before the batch route: the same pull, one get per file.
+    let c_root = tempfile::tempdir().unwrap();
+    {
+        let mut s = store.lock().unwrap();
+        s.no_batch = true;
+        s.reads = 0;
+    }
+    let mut c = machine(&client, c_root.path(), "c");
+    c.pass().await.unwrap();
+    assert_eq!(read(c_root.path(), "notes/n599.md").as_deref(), Some("note 599\n"));
+    assert_eq!(store.lock().unwrap().reads, 600);
+}
+
+#[tokio::test]
+async fn a_first_pull_reports_its_progress_after_each_window() {
+    let (client, _store) = fake().await;
+    let (a_root, b_root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut a = machine(&client, a_root.path(), "a");
+    for i in 0..600 {
+        put_file(a_root.path(), &format!("notes/n{i:03}.md"), &format!("note {i}\n"));
+    }
+    a.pass().await.unwrap();
+
+    // A first pull of thousands of files ran for many minutes and printed nothing until it ended.
+    let seen: Arc<Mutex<Vec<(usize, usize)>>> = Arc::default();
+    let mut b = machine(&client, b_root.path(), "b");
+    let log = seen.clone();
+    b.progress = Some(Box::new(move |p: super::engine::Progress| {
+        log.lock().unwrap().push((p.done, p.total));
+    }));
+    b.pass().await.unwrap();
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen, vec![(0, 600), (256, 600), (512, 600), (600, 600)]);
+
+    // A pull with nothing to do reports nothing.
+    let quiet: Arc<Mutex<u32>> = Arc::default();
+    let log = quiet.clone();
+    b.progress = Some(Box::new(move |_| *log.lock().unwrap() += 1));
+    b.pass().await.unwrap();
+    assert_eq!(*quiet.lock().unwrap(), 0);
 }

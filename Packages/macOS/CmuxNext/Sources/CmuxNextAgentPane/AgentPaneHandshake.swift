@@ -25,7 +25,7 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// The coded fields: everything but ``connection``, which never reaches the page.
     private enum CodingKeys: String, CodingKey {
         case protocolVersion, transport, sessionId, newSession, newTab, cwd, draft, prompt, promptAttachments, promptTicket, harness, model, effort, peer, adopt, surface,
-             linkScheme, sessionMustExist, revealTurn, subagentPane, chooseFolder, startKind, folderNeeded, pastTurns, machineName, localMachineName, githubRepository, harnesses, pickCloud, wake, place,
+             linkScheme, sessionMustExist, revealTurn, subagentPane, subagentTone, chooseFolder, startKind, folderNeeded, pastTurns, machineName, localMachineName, githubRepository, harnesses, pickCloud, wake, place,
              workspaceContext, sandboxState, tab, cloudMachineID, cloudAccount, cloudRepositoryAvailable, cloudStartHandoff, autoCloudStartKey
     }
 
@@ -95,6 +95,9 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// The subagent this tab's page showed last (``AgentPaneShownSubagent``): a fresh page of a
     /// subagent's pane (a crash, a reload) opens on it, never as its chat. Only `ready` carries it.
     public var subagentPane: String?
+    /// The parent chat's identity tone for the opened subagent (`agentTones.ts`), pinned before first
+    /// render so the subagent pane matches the parent's row and tab color.
+    public var subagentTone: Int?
     /// True for a new chat in a workspace without a folder: it starts in the workspace's
     /// agent-home folder, and the page offers "Choose Folder…" (`workspace.chooseFolder`,
     /// AGENT-CWD-FOR-FOLDERLESS-WORKSPACE). Pages that predate it ignore it.

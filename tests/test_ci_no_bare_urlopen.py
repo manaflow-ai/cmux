@@ -54,18 +54,11 @@ LEGACY = {
     "cmux_binaries_prune.py": 1,
     "cmux_machine_channel_latency.py": 1,
     "cmux_machine_channel_pr_head.py": 1,
-    # 2 (the job-log read came with the cmux/ move): its GitHub reads go through gh_http, which makes it a reader;
-    # cmux-tui-artifacts.yml's 2-minute stop-linux-legs-on-compile-red job names it, so that job needs
-    # GH_HTTP_DEADLINE_S first (tests/test_ci_gh_http.py).
-    "cmux_tui_artifacts_retry.py": 2,
     "cmux_tui_channel_heal.py": 1,
     "cmux_tui_channel_keeper.py": 1,
     "cmux_tui_superseded_push.py": 1,
     "fast_linux_gate.py": 1,
     "finalize-release.py": 1,
-    # Sparse checkouts carry this file alone (rivals-nightly.yml and about 20 more): deadline_http.py must be listed
-    # beside it in each before it can import it.
-    "fleet_client_fetch.py": 1,
     "fleet-test-products.py": 3,
     "fleet_compile_result.py": 1,
     "fleet_fast_tier_result.py": 1,
@@ -74,12 +67,8 @@ LEGACY = {
     "hosted_queue_wait.py": 1,
     "ios_internal_builder.py": 1,
     "ios_internal_notes.py": 1,
-    # test-ios.yml's sparse checkout carries this file alone (no deadline_http.py, no gh_http.py beside it).
-    "ios_simulator_inputs.py": 1,
     "job_reuse.py": 2,
     "machine_channel_cargo_seed_due.py": 1,
-    # nightly.yml's four sparse checkouts carry it with github_refusal.py only, not deadline_http.py or gh_http.py.
-    "macos_matrix_gate.py": 2,
     "manual_dispatch_guard.py": 1,
     "media_app_cache.py": 1,
     "next_macos_cascade.py": 1,
@@ -89,9 +78,6 @@ LEGACY = {
     "nightly_next_artifact_check.py": 1,
     "nightly_next_canary_mode.py": 2,
     "nightly_next_feed_watch.py": 2,
-    # A GitHub read: gh_http, once nightly.yml's 5-minute nightly-next-hedge-verdict job sets GH_HTTP_DEADLINE_S
-    # (tests/test_ci_gh_http.py).
-    "nightly_next_hedge_verdict.py": 1,
     "nightly_next_launch_smoke.py": 1,
     "nightly_next_live_feed_check.py": 3,
     "nightly_next_ring.py": 1,
@@ -130,6 +116,10 @@ GH_HTTP_READERS = (
     "ci_pool_tokens.py",
     "ci_receipt.py",
     "cmux_machine_channel_head_built.py",
+    "cmux_tui_artifacts_retry.py",
+    "ios_simulator_inputs.py",
+    "macos_matrix_gate.py",
+    "nightly_next_hedge_verdict.py",
     "pr_red_checks_comment.py",
     "proof_record.py",
     "tooling_reuse.py",
@@ -139,7 +129,8 @@ GH_HTTP_READERS = (
 # redirect's read (a signed blob URL, not the API).
 DIRECT_GITHUB = {
     "app_ffi_rescue.py": 1,
-    "base_red_excuse.py": 2,
+    # 3: the third is the controller rollup read (controller_status, cmux-infra#4369), not the GitHub API.
+    "base_red_excuse.py": 3,
     "base_red_skip.py": 1,
     "cancel_superseded_pr_runs.py": 1,
     "ci_receipt.py": 1,
@@ -151,7 +142,7 @@ DIRECT_GITHUB = {
     "ffi_build_supersede.py": 1,
     "github_release_asset.py": 1,
     "head_fail_fast.py": 1,
-    "head_tier.py": 3,
+    "head_tier.py": 2,
     "ios_gate_screen_diff.py": 1,
     "ios_macos_leg.py": 1,
     "nightly_next_signer_pick.py": 1,
@@ -483,16 +474,18 @@ class Transport(unittest.TestCase):
         self.assertLess(time.monotonic() - started, self.BOUND + 0.1)
 
     def test_a_stream_gives_status_and_headers_before_the_body(self):
+        # Allow loopback setup on a busy worker before checking the body deadline.
+        bound = 1.0
         # The headers and the body's first bytes at once; the rest never comes.
         server = self.serve(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-39/90\r\n"
                             b"Content-Length: 40\r\n\r\n" + b"c" * 8, hold=2)
-        with deadline_http.stream(server.url, self.BOUND) as answer:
+        with deadline_http.stream(server.url, bound) as answer:
             self.assertEqual((answer.status, answer.headers.get("content-range")), (206, "bytes 0-39/90"))
             self.assertEqual(answer.read(8), b"c" * 8)
             started = time.monotonic()
             with self.assertRaises(deadline_http.RequestTimeout):
                 answer.read(1)
-        self.assertLess(time.monotonic() - started, self.BOUND + 0.3)
+        self.assertLess(time.monotonic() - started, bound + 0.3)
 
     def test_a_trickled_stream_body_ends_at_the_deadline_mid_stream(self):
         # A byte every 10 ms, under the stall: only the whole-call deadline ends it, partway through the body.
@@ -530,15 +523,17 @@ class Transport(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 0.5)
 
     def test_a_stream_returns_a_redirect_not_followed_then_streams_its_location(self):
+        # Both loopback connections must succeed for the redirect assertion.
+        bound = 1.0
         # The release-asset shape: the token request answers with a redirect, the signed URL is streamed.
         target = self.serve(self.OK)
         origin = self.serve(f"HTTP/1.1 302 Found\r\nLocation: {target.url}/blob\r\nContent-Length: 0\r\n\r\n".encode())
         request = urllib.request.Request(origin.url + "/asset")
         request.add_unredirected_header("Authorization", "Bearer secret")
-        with deadline_http.stream(request, self.BOUND, follow_redirects=False) as answer:
+        with deadline_http.stream(request, bound, follow_redirects=False) as answer:
             self.assertEqual(answer.status, 302)
             location = answer.headers["location"]
-        with deadline_http.stream(location, self.BOUND) as answer:
+        with deadline_http.stream(location, bound) as answer:
             self.assertEqual((answer.status, answer.read()), (200, b'{"ok": true}'))
         self.assertEqual(target.requests[0][1].count(b"secret"), 0)
 

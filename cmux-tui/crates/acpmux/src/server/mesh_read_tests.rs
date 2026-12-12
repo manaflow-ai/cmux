@@ -10,7 +10,9 @@ use crate::mesh_http::MeshControlFrom;
 use futures::future::BoxFuture;
 use std::sync::Mutex;
 
-const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+fn fake() -> &'static str {
+    crate::manifest_path("/tests/fake_agent.py")
+}
 
 fn machine_b() -> Arc<Hub> {
     machine_b_with_env(json!({}))
@@ -18,7 +20,7 @@ fn machine_b() -> Arc<Hub> {
 
 fn machine_b_with_env(env: Value) -> Arc<Hub> {
     let mut config: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", FAKE], "env": env}},
+        "harnesses": {"fake": {"argv": ["python3", fake()], "env": env}},
         "defaultHarness": "fake",
         "permissionPolicy": "approve-all"
     }))
@@ -1204,7 +1206,7 @@ pub(super) const DEVICE: &str = "cmm_web_device_credential_for_tests";
 /// address book its own heartbeat read.
 pub(super) fn daemon_a(url: &str, own: Arc<DaemonIdentity>) -> Arc<Hub> {
     let mut config: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", FAKE]}},
+        "harnesses": {"fake": {"argv": ["python3", fake()]}},
         "defaultHarness": "fake",
         "permissionPolicy": "approve-all",
         "meshRelay": {"url": url, "tokenCommand": ["/nonexistent/must-not-run"]}

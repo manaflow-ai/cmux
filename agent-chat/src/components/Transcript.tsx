@@ -215,6 +215,35 @@ export function ActivityIndicatorBlock({ label, startedAt }: { label: "Thinking"
   );
 }
 
+function useDelayedVisible(show: boolean, delayMs = 300): boolean {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!show) {
+      setVisible(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setVisible(true), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [delayMs, show]);
+  return visible;
+}
+
+export function TranscriptLoadingBlock({ loading }: { loading: boolean }) {
+  const visible = useDelayedVisible(loading);
+  if (!loading) return null;
+  return (
+    <div
+      className="transcript-loading"
+      data-visible={visible ? "true" : "false"}
+      role="status"
+      aria-label="Loading conversation"
+      aria-hidden={visible ? undefined : true}
+    >
+      <span className="transcript-loading-slot">{visible ? <Spinner size={12} /> : null}</span>
+    </div>
+  );
+}
+
 function durationText(stats: string): string {
   return stats.split(" · ").find((part) => /^\d+(\.\d+)?s$/.test(part.trim())) ?? "";
 }
@@ -985,6 +1014,7 @@ function PreviousMessagesDisclosure({ count, expanded, onToggle }: { count: numb
 export const Blocks = memo(function Blocks({
   blocks,
   status,
+  historyLoading = false,
   actions,
   onFork,
   forkPending,
@@ -999,6 +1029,7 @@ export const Blocks = memo(function Blocks({
 }: {
   blocks: Block[];
   status?: string;
+  historyLoading?: boolean;
   actions: SessionActions;
   onFork: () => void;
   forkPending: boolean;
@@ -1069,6 +1100,7 @@ export const Blocks = memo(function Blocks({
       })}
       {virtualized ? <div style={{ height: virtual.range.bottom }} /> : null}
       {canFoldHistory && historyExpanded ? <button type="button" className="turn-history-collapse" onClick={() => setHistoryExpanded(false)}>{agentChatText("hideOlderMessages")}</button> : null}
+      {historyLoading ? <TranscriptLoadingBlock loading={historyLoading} /> : null}
       {activity.show ? <ActivityIndicatorBlock key={activityKey} label={activity.label} startedAt={activityStartedAt} /> : null}
     </div>
   );

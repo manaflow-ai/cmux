@@ -24,6 +24,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
+from nightly_workflow_text import nightly_text  # noqa: E402  (moved nightly-steps bodies back inline)
+import yaml  # noqa: E402  (the reusable callee and the expanded sign step are read as YAML)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "gh_budget_wait.sh"
@@ -589,9 +591,24 @@ class WrapperTests(unittest.TestCase):
             with self.subTest(answer=answer):
                 h = self.probing([answer])
                 result = self.backoff_probe(h, "2")
-                self.assertEqual(self.slept(h), ["120"])
+                self.assertEqual(self.slept(h), ["360"])
                 self.assertEqual(h.calls(), [f"probe {self.PROBE}", "rate_limit"])
-                self.assertIn("the attestation failed (try 2), likely the API rate limit", result.stderr)
+                self.assertIn("the attestation failed (try 2) and GitHub answers", result.stderr)
+                self.assertIn("likely an outage", result.stderr)
+
+    def test_backoff_probe_outage_schedule_outlasts_a_tlog_outage(self) -> None:
+        # Run 48736278181 (2026-12-11): Sigstore's transparency log answered 500 to tries 2-4 while GitHub answered
+        # the probe; 60/120/240 s gave up after 7 min. Now 180, 360, 720 s (21 min), capped at 900 s a try.
+        answered = '404||{"message": "Not Found"}'
+        h = self.probing([answered] * 4, total="3000")
+        for try_number in ("1", "2", "3", "4"):
+            self.backoff_probe(h, try_number)
+        self.assertEqual(self.slept(h), ["180", "360", "720", "900"])
+        # GH_BUDGET_OUTAGE_BACKOFF_SECONDS sets the first wait.
+        h = self.probing([answered], total="3000")
+        h.env["GH_BUDGET_OUTAGE_BACKOFF_SECONDS"] = "30"
+        self.backoff_probe(h, "1")
+        self.assertEqual(self.slept(h), ["30"])
 
     def test_backoff_probe_is_bounded_by_the_job_total_and_never_fails(self) -> None:
         held = f"403|X-RateLimit-Remaining: 0;X-RateLimit-Reset: {self.NOW + 3000}|{self.PRIMARY}"
@@ -803,7 +820,11 @@ class WorkflowTests(unittest.TestCase):
     def test_the_failure_close_waits_through_a_rate_limit(self) -> None:
         # Run 45823496118's close-nightly-failure-issue died on "API rate limit exceeded" (2026-11-26). It has no
         # checkout, so its github-script carries the same wrap inline.
-        scripts = [s for s in self.jobs["close-nightly-failure-issue"]["steps"] if "github-script" in str(s.get("uses", ""))]
+        # #80787 moved the job to a same-run reusable workflow: read the callee's job when the caller only `uses:` it
+        job = self.jobs["close-nightly-failure-issue"]
+        if str(job.get("uses", "")).startswith("./.github/workflows/"):
+            job = yaml.safe_load((ROOT / job["uses"]).read_text(encoding="utf-8"))["jobs"]["close-nightly-failure-issue"]
+        scripts = [s for s in job["steps"] if "github-script" in str(s.get("uses", ""))]
         self.assertTrue(scripts)
         for step in scripts:
             script = step["with"]["script"]
@@ -915,7 +936,10 @@ class WorkflowTests(unittest.TestCase):
         for step in steps:
             self.assertNotIn("gh_budget_wait", str(step.get("run", "")), step.get("name"))
             self.assertNotIn("attest-build-provenance", str(step.get("uses", "")), step.get("name"))
-        sign = steps[names.index("Sign the SSH daemon provenance offline")]
+        # nightly.yml runs the sign step as scripts/ci/nightly-steps/inline-11-*.sh to stay under GitHub's size
+        # limit: read its commands in place.
+        expanded = yaml.safe_load(nightly_text())["jobs"]["attest-nightly-remote-daemon"]["steps"]
+        sign = expanded[[s.get("name") for s in expanded].index("Sign the SSH daemon provenance offline")]
         self.assertIn("scripts/ci/attest-offline/sign.mjs", sign["run"])
         self.assertIn("remote-daemon-assets/cmuxd-remote-*", sign["run"])
         self.assertNotIn("GH_TOKEN", sign.get("env", {}))

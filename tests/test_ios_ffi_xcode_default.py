@@ -79,6 +79,17 @@ class XcodeDefaultTests(unittest.TestCase):
         self.select(selected)
         self.assertEqual(self.chosen(), selected)
 
+    def test_failed_version_probe_uses_the_selected_xcode(self):
+        self.tool("sw_vers", "exit 127")
+        selected = self.app("Xcode_26.6.app")
+        self.select(selected)
+        self.assertEqual(self.chosen(), selected)
+
+    def test_both_probes_failing_use_the_default_xcode(self):
+        self.tool("sw_vers", "exit 127")
+        self.select("")
+        self.assertEqual(self.chosen(), str(self.apps / "Xcode.app" / "Contents" / "Developer"))
+
     def test_a_developer_dir_the_caller_set_is_kept(self):
         self.app("Xcode_27.2.app")
         self.assertEqual(self.chosen("/somewhere/Developer"), "/somewhere/Developer")

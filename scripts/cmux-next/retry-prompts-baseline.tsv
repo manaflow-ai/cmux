@@ -105,7 +105,6 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/RemoteBrowserPageEve
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserModel.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefCloudBackend.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefConversationScreen.swift	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefQuestionViews.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefQuestions.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefReplicaBackend.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefSettingsView.swift	5

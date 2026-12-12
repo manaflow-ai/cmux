@@ -2,7 +2,6 @@
 //! link for strict ACP harnesses and an Anthropic document block for Claude Code;
 //! a file link reaches Claude Code with the path it names.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, StoreMode};

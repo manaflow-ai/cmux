@@ -82,6 +82,22 @@ class WorkflowsPinNoFleetPool(unittest.TestCase):
         self.assertIn('--ref "$REF_SHA"', commands[0])
         self.assertIn("--no-supersede", commands[0])
 
+    def test_acpmux_parity_queue_timeout_is_a_nonblocking_no_verdict(self) -> None:
+        """A queued measurement has no performance result and must not create a base red."""
+        path = WORKFLOWS / "acpmux-harness-parity-nightly.yml"
+        text = path.read_text(encoding="utf-8")
+        queue_timeout = text.split("            75)", 1)[1].split("            *)", 1)[0]
+        self.assertIn(
+            'echo "::warning::still queued for a quiet Mac after 3 h '
+            '(exit 75); nothing ran, so this parity pass has no result"',
+            queue_timeout,
+        )
+        self.assertIn(
+            "# A queue timeout leaves the measurement step queued or cancelled without running any harness.",
+            queue_timeout,
+        )
+        self.assertRegex(queue_timeout, r"\bstatus=0\s*\n\s+;;")
+
     def test_detects_a_continued_client_call_with_a_pool(self) -> None:
         text = ('          "$client" run --class exclusive --measurement --pool perf-lead --label bench \\\n'
                 '            --script scripts/measure/perf-bench.sh --ref "$sha"\n')

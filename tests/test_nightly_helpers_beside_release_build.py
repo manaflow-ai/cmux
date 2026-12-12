@@ -226,10 +226,18 @@ class WorkflowStructureTests(unittest.TestCase):
             with self.subTest(name=name):
                 step = self.step(name)
                 self.assertIn("inputs.nightly_next_unsigned_run == ''", step["if"])
-                run = step["run"]
+                # Documentation can name a helper without executing it.
+                run = "\n".join(line for line in step["run"].splitlines()
+                                if not line.lstrip().startswith("#"))
                 self.assertIn("background_build.py start", run)
-                command = run[run.index("background_build.py start"):]
-                self.assertIn(script, command.split("\n", 2)[1], "the build script runs only inside the start command")
+                before, command = run.split("background_build.py start", 1)
+                start_line = command.split("\n", 2)[1]
+                if '"${build[@]}"' in start_line:
+                    self.assertTrue(any(line.lstrip().startswith("build=(") and script in line
+                                        for line in before.splitlines()),
+                                    "the build array carries the build script")
+                else:
+                    self.assertIn(script, start_line, "the build script runs only inside the start command")
                 self.assertEqual(run.count(script), 1)
                 # Set for xcodebuild, these would make its phase require a binary still building.
                 self.assertNotIn(f"CMUX_NEXT_{env}_BIN=", run.replace(f"CMUX_NEXT_{env}_PENDING_BIN=", ""))
@@ -259,12 +267,17 @@ class WorkflowStructureTests(unittest.TestCase):
         script = (ROOT / "scripts/ci/nightly-steps/app-build-fast-cmux-tui.sh").read_text()
         self.assertIn('background_build.py start --state "$state" fast-cmux-tui', script)
         self.assertIn('background_build.py join --state "$state" fast-cmux-tui', script)
+        self.assertIn('target_dir="$state/fast-cmux-tui-target"', script)
+        self.assertIn('export CARGO_TARGET_DIR="$target_dir" CMUX_TUI_FAST_TARGET_DIR="$target_dir"', script)
+        self.assertIn('binary="$target_dir/aarch64-apple-darwin/release/cmux-tui"', script)
 
     def test_fast_tui_bundle_records_the_local_build_commit(self):
         bundle = self.step(FAST_TUI_BUNDLE)
         self.assertEqual(bundle["env"]["CMUX_TUI_BUILD_COMMIT"],
                          "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}")
         run = (ROOT / "scripts/ci/nightly-steps/app-bundle-fast-cmux-tui-client.sh").read_text()
+        self.assertIn('target_dir="${CMUX_TUI_FAST_TARGET_DIR:-$GITHUB_WORKSPACE/cmux-tui/target}"', run)
+        self.assertIn('local_client="$target_dir/aarch64-apple-darwin/release/cmux-tui"', run)
         self.assertIn("write-cmux-tui-version.sh", run)
 
     def test_helpers_are_joined_and_bundled_right_after_the_release_build(self):

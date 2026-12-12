@@ -11,6 +11,7 @@
 //! | `browser_rules_link_gesture` | `{command, shift, option, button}` | the [`Gesture`] |
 //! | `browser_rules_link_action` | `{mapping, gesture}` | the [`LinkAction`](crate::links::LinkAction) |
 //! | `browser_rules_webkit_link_click` | `{command, shift, option, button, mapping}` | [`WebKitLinkClick`] |
+//! | `browser_rules_history_entry_open` | `{command, shift, option, button, mapping}` | the [`NewTabDisposition`](crate::links::NewTabDisposition) or null |
 //! | `browser_rules_cef_link_placement` | `{disposition, userGesture, click, now, mapping}` | [`LinkPlacement`] |
 //! | `browser_rules_window_placement` | `{request, links}` | [`LinkPlacement`] |
 //! | `browser_rules_window_decide` | `{request, candidates, links}` | [`WindowDecision`] |
@@ -277,6 +278,10 @@ pub fn call(op: &str, request: Value) -> Result<Value, OpError> {
             let WebKitClickRequest { modifiers, button, mapping } = parse(request)?;
             let click: WebKitLinkClick = links::webkit_link_click(modifiers, button, &mapping);
             Ok(encode(&click))
+        }
+        "browser_rules_history_entry_open" => {
+            let WebKitClickRequest { modifiers, button, mapping } = parse(request)?;
+            Ok(encode(&links::history_entry_open(modifiers, button, &mapping)))
         }
         "browser_rules_cef_link_placement" => {
             let CefPlacementRequest { disposition, user_gesture, click, now, mapping } =

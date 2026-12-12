@@ -803,7 +803,8 @@ pub(crate) fn file_from_edit(
         auth,
         secret: text("secret"),
         claude_token_expires_at: None,
-        cloud_enabled: None,
+        // Unset keeps the provider's old default; the picker's API keys send false.
+        cloud_enabled: params.get("servesCloud").and_then(Value::as_bool),
         headers,
         health_url: text("healthUrl"),
         fallback: strings("fallback"),
@@ -1635,12 +1636,18 @@ pub fn set_binding(home: &Path, scope: &str, route: Option<&str>) -> Result<Bind
 /// The read and write happen under the same bindings lock so a concurrent account
 /// switch cannot be lost between the parent lookup and child insertion.
 pub(crate) fn copy_chat_binding(home: &Path, parent: &str, child: &str) -> Result<(), RouteError> {
-    update_bindings(home, |b| {
-        if let Some(route) = b.chats.get(parent).cloned() {
-            b.chats.insert(child.to_owned(), route);
-        }
-    })
-    .map(|_| ())
+    let _guard = BINDINGS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut b = bindings(home);
+    // A fork is published before all of its history has been copied. A person's
+    // explicit choice for that child takes precedence over inherited defaults.
+    if b.chats.contains_key(child) {
+        return Ok(());
+    }
+    let Some(route) = b.chats.get(parent).cloned() else {
+        return Ok(());
+    };
+    b.chats.insert(child.to_owned(), route);
+    write_bindings(home, &b)
 }
 
 /// Remove a chat route binding after a child chat is refused before it can start.

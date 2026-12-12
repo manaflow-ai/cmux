@@ -46,7 +46,7 @@ app="$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)"
 info="$app/Contents/Info.plist"
 [[ -f "$info" ]] || { echo "MLV FAIL rig: no Info.plist in the DMG's app"; exit 3; }
 echo "MLV app build $(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$info" 2>/dev/null) commit $(/usr/libexec/PlistBuddy -c 'Print :CMUXCommit' "$info" 2>/dev/null)"
-# The app's own path for it (as scripts/ci/chat-probe.sh reads it). It is a symlink to the multicall cmux binary,
+# The app's own path for it (as chat-probe.sh reads it). It is a symlink to the multicall cmux binary,
 # which `find -type f` skipped (step 0ddca165, 11-29: "no acpmux in the app"); cp -L copies the binary under the name
 # acpmux, the name it dispatches on.
 bin="$app/Contents/Resources/bin/acpmux"

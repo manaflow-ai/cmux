@@ -496,13 +496,10 @@ extension ImmersiveOnboardingHostImpl {
     }
 
     private func focusCheckoutApiNewMessage() async {
-        let script = "return Boolean(window.__cmuxOnbFocusNewMessage && window.__cmuxOnbFocusNewMessage());"
-        for delayMs in [60, 220, 480] {
-            guard !Task.isCancelled, !isClosingForExit else { return }
-            await OnboardingClock.pause(milliseconds: delayMs)
-            guard !Task.isCancelled, !isClosingForExit, isTrackedDemoWorkspace(adapter.mountedWorkspaceID()) else { return }
-            _ = await adapter.callAgentChatScript(script, arguments: [:], inPaneID: nil, timeoutMs: 400)
-        }
+        await NewMessageSpotlightCircle.focusAndMeasure(adapter: adapter, isAlive: { [weak self] in
+            guard let self, !self.isClosingForExit else { return false }
+            return self.isTrackedDemoWorkspace(self.adapter.mountedWorkspaceID())
+        }, onMeasured: { [weak self] circle in self?.onNewMessageSpotlight?(circle) })
     }
 
     private func setupCheckoutApiLayout(apiID: String) async {

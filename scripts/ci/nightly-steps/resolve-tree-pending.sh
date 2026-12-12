@@ -18,6 +18,9 @@ set -euo pipefail
 [[ "$(git rev-parse HEAD)" == "$TIP_SHA" ]] || { echo "error: the checkout is not the tip $TIP_SHA" >&2; exit 1; }
 key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 HEAD)"
 [[ "$key" =~ ^[0-9a-f]{40}$ ]] || { echo "error: no tree key for $TIP_SHA" >&2; exit 1; }
+if [[ "${TRACK:-}" == rc || " ${NIGHTLY_COMPILE_ARCHS:-} " == *" x86_64 "* ]]; then
+  export CMUX_TUI_TREE_REQUIRE_X86_64=1
+fi
 rc=0
 bash scripts/cmux-next/pin-cmux-tui.sh verify-key "$key" >/dev/null || rc=$?
 if (( rc == 0 )); then

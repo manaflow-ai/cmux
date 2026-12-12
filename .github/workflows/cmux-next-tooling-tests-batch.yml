@@ -320,6 +320,7 @@ jobs:
         if: ${{ success() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-fast-gates ')) }}
         run: |
           python3 tests/test_cmux_next_fast_gates.py
+          python3 tests/test_cmux_next_pr_swift_suites.py
           python3 tests/test_ci_entry_logs.py
           python3 tests/test_ci_check_huge_files.py
           python3 tests/test_ci_check_test_struct_literals.py

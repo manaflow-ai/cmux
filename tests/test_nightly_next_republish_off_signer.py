@@ -29,14 +29,14 @@ class RepublishOffSigner(unittest.TestCase):
         self.assertIn("'cmux-need-xl'", runs_on)
         self.assertNotIn("glaeda-trusted-next-signing", runs_on)
 
-    def test_generate_takes_the_nightly_pool_not_the_signer(self) -> None:
-        # #78425 moved delta generation off the signer Macs to the shared Mac nightly pool.
+    def test_generate_stays_on_the_signer(self) -> None:
+        # generate-nightly-deltas holds the Sparkle key: it stays on the trusted signer (#79999 undid #78425's move).
         runs_on = re.search(r"^    runs-on: (.*)$", job_block("generate-nightly-deltas"), re.M).group(1)
         alias = re.fullmatch(r"\*([\w-]+)", runs_on.strip())
         if alias:  # nightly.yml shares repeated runs-on values as YAML anchors (#73944's size cut)
             runs_on = re.search(rf"runs-on: &{re.escape(alias.group(1))} (.*)$", WORKFLOW.read_text(), re.M).group(1)
-        self.assertIn("CI_NIGHTLY_ONLY_RUNNER", runs_on)
-        self.assertNotIn("glaeda-trusted-next-signing", runs_on)
+        self.assertNotIn("CI_NIGHTLY_ONLY_RUNNER", runs_on)
+        self.assertIn("glaeda-trusted-next-signing", runs_on)
         self.assertNotIn("NIGHTLY_NEXT_REPUBLISH_ON_SIGNER", runs_on)
 
     def test_note_exists_and_is_linked(self) -> None:

@@ -111,7 +111,7 @@
             "text": "Feed notices show among the Chief's messages. The Chief does not read them."
           },
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "keywords": [
             "chief",
             "feed",

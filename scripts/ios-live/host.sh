@@ -211,8 +211,15 @@ floor_refuse() { echo "ios-live: $(hostname -s): Data $data_free GiB free, under
 # no warm build, whatever host list names it. IOS_LIVE_MEMBER_DIR names the directory (tests); only the directory's
 # existence is checked, which a non-root user can see.
 member_dir="${IOS_LIVE_MEMBER_DIR:-/Library/Application Support/cmux-controller-member}"
-member_host() { [[ -n "$member_dir" && -d "$member_dir" ]]; }
-member_refuse() { echo "ios-live: $(hostname -s): signing_only: a build controller member holds its secrets here; $1"; exit 3; }
+# IOS_LIVE_ROOT/no-slots: a host its operator took out of ios-live (it runs other work that needs its memory) is refused
+# the same way, with no root access needed to mark it, whatever host list still names it; a pool take moves on.
+no_slots_marker="$base_root/no-slots"
+member_host() { [[ -n "$member_dir" && -d "$member_dir" ]] || [[ -e "$no_slots_marker" ]]; }
+member_why() {
+  if [[ -e "$no_slots_marker" ]]; then echo "this host takes no ios-live work ($no_slots_marker)"
+  else echo "a build controller member holds its secrets here"; fi
+}
+member_refuse() { echo "ios-live: $(hostname -s): signing_only: $(member_why); $1"; exit 3; }
 
 # A test run's end (test-start, _test-run, test-status). aws-m4pro-1, 2026-12-04: its Data volume reached 0 bytes free,
 # the run's test-src fetch failed ("Unable to create temporary file .../tmp_pack_XXXXXX: No space left on device"), the
@@ -289,13 +296,34 @@ own_home() {
 tui_client_env() {
   [[ -x scripts/cmux-next/pin-cmux-tui.sh && -x scripts/cmux-next/build-cmux-tui-client.sh ]] || return 0
   scripts/cmux-next/pin-cmux-tui.sh probe 2>/dev/null | grep -q ': ready (' && return 0
-  git submodule update --init --depth 1 ghostty-next >/dev/null 2>&1 || true  # at its gitlink, as _pair-mac-build
+  submodule_at_gitlink ghostty-next >&2 || return 0  # at its gitlink, as _pair-mac-build
   local z=/Users/Shared/cmux-build-fleet/tools/bin/zig client
   # Cargo runs only on a build host: a fleet Mac (its build-fleet tools) says so with the fleet build tag.
   [[ -d /Users/Shared/cmux-build-fleet/tools ]] || return 0
   client="$( { [[ -x "$z" ]] && export ZIG="$z"; CMUX_FLEET_BUILD_TAG="${CMUX_FLEET_BUILD_TAG:-ios-live}" \
     nice -n 5 scripts/cmux-next/build-cmux-tui-client.sh --print-path; } | tail -n 1)" || return 0
   [[ -x "$client" ]] && export CMUX_TUI_CLIENT_LOCAL="$client"
+}
+# submodule_at_gitlink SUB: in a superproject (cwd), SUB checked out at the gitlink the index records, or a loud failure.
+# `git submodule update` can exit 0 and leave a submodule where it was: a pair (2026-12-12) kept ghostty-next at
+# eec9bac4 for three days while the tip's gitlink was 75b1fa09 (#78587); its FETCH_HEAD was from 12-04, the update
+# printed nothing, cmux-tui failed on GHOSTTY_TERMINAL_OPT_RESIZE_ANCHORS_FRAME_BOTTOM and reload.sh refused the dirty
+# "M ghostty-next" at every tip. So HEAD is compared with the gitlink, and a mismatch fetches the sha by name.
+submodule_at_gitlink() {
+  local sub="${1:?submodule_at_gitlink SUB}" want have
+  want="$(git ls-files -s -- "$sub" | awk '$1 == "160000" { print $2; exit }')"
+  [[ -n "$want" ]] || { echo "ios-live: $(pwd) records no gitlink for $sub" >&2; return 1; }
+  git submodule update --init --depth 1 "$sub" || echo "ios-live: git submodule update $sub failed; fetching ${want:0:12} by name" >&2
+  [[ -e "$sub/.git" ]] || { echo "ios-live: $sub is not checked out (no $sub/.git)" >&2; return 1; }
+  have="$(git -C "$sub" rev-parse -q --verify HEAD 2>/dev/null)" || have=""
+  [[ "$have" == "$want" ]] && return 0
+  echo "ios-live: $sub is at ${have:0:12} after git submodule update, its gitlink is ${want:0:12}; fetching it by name" >&2
+  git -C "$sub" cat-file -e "$want^{commit}" 2>/dev/null \
+    || GIT_TERMINAL_PROMPT=0 git -C "$sub" fetch --no-recurse-submodules -q --depth 1 origin "$want" \
+    || { echo "ios-live: could not fetch ${want:0:12} into $sub" >&2; return 1; }
+  git -C "$sub" checkout -q --detach "$want" || { echo "ios-live: could not check out ${want:0:12} in $sub" >&2; return 1; }
+  have="$(git -C "$sub" rev-parse -q --verify HEAD 2>/dev/null)" || have=""
+  [[ "$have" == "$want" ]] || { echo "ios-live: $sub is at ${have:0:12}, not its gitlink ${want:0:12}" >&2; return 1; }
 }
 now_ms() { python3 -c 'import time; print(int(time.time()*1000))'; }
 simctl() { pick_xcode; xcrun simctl --set "$sims" "$@"; }
@@ -461,7 +489,7 @@ pick_xcode() {
 }
 
 # sim_boot_and_wait SET UDID [BOOT_TIMEOUT_S] [WAIT_TIMEOUT_S]: serialize iOS simulator boots across
-# all callers on this host (ios-live and cmux-build-fleet CI steps share /tmp/cmux-ios-sim-boot.d).
+# all callers on this host (ios-live and cmux-build-fleet CI steps share CMUX_IOS_SIM_BOOT_LOCK_DIR, default "/tmp/cmux-ios-sim-boot.d").
 # A fresh iOS simulator boot spawns ~245 processes (~200 runnable simultaneously); 4-5 concurrent
 # boots on a 14-core Mac Mini drove load past 900 and stretched 15 s boots past 12 min
 # (14-core macOS simulator hosts, 2026-12-05). Releases once bootstatus -b returns.
@@ -910,7 +938,35 @@ except OSError: pass
 os.set_inheritable(held[0], True)
 os.environ["IOS_LIVE_BUILD_SLOT"] = held[1]
 redirect()
-os.execvp(argv[0], argv)
+# SILENCE WATCHDOG: the build is a supervised child, not an exec. A build whose log goes quiet for
+# IOS_LIVE_SILENCE_S (default 1200 s) is killed and this leg fails with a named stop (exit 124); a bigger
+# timeout is not the fix (an xcodebuild sat 18.7 h, 2026-12-12). A leg with no watched log runs unwatched.
+import subprocess
+watch = log if log != "-" else os.environ.get("IOS_LIVE_SILENCE_FILE", "")
+silence = float(os.environ.get("IOS_LIVE_SILENCE_S") or 1200)
+if not watch or silence <= 0:
+    os.execvp(argv[0], argv)
+start = time.time()
+child = subprocess.Popen(argv, preexec_fn=os.setpgrp, pass_fds=(held[0],))
+def stop_group(sig):
+    try: os.killpg(child.pid, sig)
+    except OSError: pass
+for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    signal.signal(s, lambda n, f: stop_group(n))
+while child.poll() is None:
+    time.sleep(min(10, max(0.05, silence / 4)))
+    try: last = max(os.stat(watch).st_mtime, start)
+    except OSError: last = start
+    if child.poll() is None and time.time() - last > silence:
+        sys.stderr.write("ios-live: STOPPED %s: %s quiet for %d s (silence watchdog, IOS_LIVE_SILENCE_S=%d)\n" % (label or "build", watch, time.time() - last, silence))
+        stop_group(signal.SIGTERM)
+        for _ in range(100):
+            if child.poll() is not None: break
+            time.sleep(0.1)
+        stop_group(signal.SIGKILL)
+        child.wait()
+        sys.exit(124)
+sys.exit(child.returncode if child.returncode >= 0 else 128 - child.returncode)
 '
 # build_slot_run LABEL LOG CMD...: CMD under a build slot (build_slot_py run); its wait goes to build_wait_file.
 build_wait_file="$root/logs/build-wait.ms"
@@ -937,8 +993,8 @@ build_shims() {
   mkdir -p "$bin"
   printf '%s\n' "$build_slot_py" >"$bin/build-slot.py"
   for t in xcodebuild cargo; do
-    printf '#!/bin/bash\nexec %q -I %q shim %q %q %q --say=%q %q %q "$@"\n' \
-      "$py" "$bin/build-slot.py" "$base_root/logs" "$n" "$1/build-wait.ms" "$1/run.log" "$bin" "$t" >"$bin/$t"
+    printf '#!/bin/bash\nIOS_LIVE_SILENCE_FILE=${IOS_LIVE_SILENCE_FILE:-%q} exec %q -I %q shim %q %q %q --say=%q %q %q "$@"\n' \
+      "$1/run.log" "$py" "$bin/build-slot.py" "$base_root/logs" "$n" "$1/build-wait.ms" "$1/run.log" "$bin" "$t" >"$bin/$t"
     chmod +x "$bin/$t"
   done
 }
@@ -2659,7 +2715,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
     # A tip that does not compile (2026-12-01: three base compile reds in four hours, each fixed forward within the
     # hour) is built once more at the newer tip when there is one, phone app included; the base that failed is kept
     # (failed_base) so the hold's keeper builds again only once the tip moves past it.
-    if ! build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag"; then
+    if ! IOS_LIVE_SILENCE_FILE="$root/logs/mac-build.log" build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag"; then
       mv "$root/logs/mac-build.log" "$root/logs/mac-build.first.log"
       if [[ "$ref" == "origin/$branch" && -z "$patch" && -z "${IOS_LIVE_PAIR_UP_AGAIN:-}" ]]; then
         git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
@@ -2672,7 +2728,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
       # the second build (cmux10s-mac-mini pair 1, 2026-12-05).
       (cd "$src" && bash scripts/cmux-next/clear-stale-scheme-build-state.sh "$root/mac-dd") \
         >>"$root/logs/mac-build.first.log" 2>&1 || echo "ios-live: clearing $root/mac-dd failed (logs/mac-build.first.log)" >&2
-      build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag" || { state_set failed_base="$base" failed_at="$(date +%s)" >/dev/null
+      IOS_LIVE_SILENCE_FILE="$root/logs/mac-build.log" build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag" || { state_set failed_base="$base" failed_at="$(date +%s)" >/dev/null
         die "the Mac app did not build twice (logs $root/logs/mac-build{.first,}.log)"; }
     fi
     state_set mac_app="$root/mac-dd/Build/Products/Debug/cmux DEV $tag.app" tag="$tag" failed_base= heal_base= \
@@ -2692,7 +2748,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
       # and reload.sh refused the dirty "M ghostty-next", so the pair stayed at 665b4149 and missed #73957.
       # At the gitlink already, this fetches nothing.
       for sub in ghostty ghostty-next; do
-        git submodule update --init --depth 1 "$sub" || exit 1
+        submodule_at_gitlink "$sub" || exit 1
       done
       [[ -f GhosttyKit.xcframework/Info.plist ]] || ./scripts/download-prebuilt-ghosttykit.sh || exit 1
       ./scripts/ensure-metal-toolchain.sh || exit 1

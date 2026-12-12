@@ -15,6 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "cmux-tui/crates/acpmux/scripts/acpmux_layers.py"
+CUT = ROOT / "scripts/acpmux_cut.py"
 CRATE = "cmux-tui/crates/acpmux"
 LAYERS = 'hub = ["hub_mod"]\ncli = ["cli_mod"]\n'
 
@@ -25,6 +26,8 @@ class CheckAgainstBase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root)
         (self.root / CRATE / "scripts").mkdir(parents=True)
         shutil.copy(SCRIPT, self.root / CRATE / "scripts" / SCRIPT.name)
+        (self.root / "scripts").mkdir()
+        shutil.copy(CUT, self.root / "scripts" / CUT.name)
         self.write("src/lib.rs", "mod base_mod;\nmod hub_mod;\nmod cli_mod;\n")
         self.write("src/hub_mod.rs", "pub struct Hub;\n")
         self.write("src/cli_mod.rs", "pub struct Cli;\n")
@@ -84,6 +87,53 @@ class CheckAgainstBase(unittest.TestCase):
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("0 upward references (HEAD has 1)", result.stdout)
+
+
+    def cut(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-I", "-B", str(self.root / "scripts" / CUT.name),
+             "base", "acpmux-base", *args],
+            capture_output=True,
+            text=True,
+        )
+
+    def test_cut_dry_run_accepts_disjoint_modules(self) -> None:
+        result = self.cut("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("1 modules, 1 files", result.stdout)
+        self.assertFalse((self.root / "cmux-tui/crates/acpmux-base").exists())
+
+    def assert_cut_rejected(self, reason: str) -> None:
+        # The failure must happen before any source or manifest mutation.
+        before = subprocess.check_output(["git", "-C", str(self.root), "status", "--porcelain=v1"])
+        for args in (("--dry-run",), ()):
+            result = self.cut(*args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(reason, result.stderr)
+            self.assertEqual(subprocess.check_output(
+                ["git", "-C", str(self.root), "status", "--porcelain=v1"]), before)
+            self.assertTrue((self.root / CRATE / "src/base_mod.rs").exists())
+
+    def test_cut_rejects_one_source_with_two_destinations(self) -> None:
+        self.write("src/lib.rs", 'mod base_mod;\n#[path = "base_mod.rs"]\nmod other;\nmod hub_mod;\n')
+        self.assert_cut_rejected("conflicting destinations")
+
+    def test_cut_rejects_two_sources_with_one_destination(self) -> None:
+        self.write("src/lib.rs", '#[cfg(unix)]\nmod base_mod;\n'
+                   '#[cfg(windows)]\n#[path = "alternate.rs"]\nmod base_mod;\n')
+        self.write("src/alternate.rs", "pub struct Alternate;\n")
+        self.assert_cut_rejected("conflicting sources")
+
+    def test_cut_rejects_a_source_shared_with_a_retained_layer(self) -> None:
+        self.write("src/lib.rs", 'mod base_mod;\n#[path = "base_mod.rs"]\nmod hub_mod;\n')
+        self.assert_cut_rejected("also owned by retained module hub_mod")
+
+    def test_cut_rejects_an_existing_destination(self) -> None:
+        target = self.root / "cmux-tui/crates/acpmux-base"
+        target.mkdir()
+        (target / "Cargo.toml").write_text("existing manifest\n")
+        self.assert_cut_rejected("destination crate already exists")
+        self.assertEqual((target / "Cargo.toml").read_text(), "existing manifest\n")
 
 
 if __name__ == "__main__":

@@ -151,6 +151,32 @@ def rewrite(text: str, old: Path, new: Path, moved: dict[Path, Path]) -> str:
     return PUB_CRATE_RE.sub("pub", text)
 
 
+def plan_moves(decls: list[dict], mine: list[dict], crate_src: Path) -> dict[Path, Path]:
+    """Validate the complete ownership and destination map before the first git mv."""
+    moves: dict[Path, Path] = {}
+    destinations: dict[Path, Path] = {}
+    retained: dict[Path, str] = {}
+    for d in decls:
+        if d["inline"]:
+            continue
+        for f in acpmux_layers.module_files(d["name"], d["path"]):
+            old = f.resolve()
+            if d not in mine:
+                retained.setdefault(old, d["name"])
+                continue
+            new = new_place(f, crate_src, d["path"], d["name"]).resolve()
+            if old in moves and moves[old] != new:
+                raise ValueError(f"source {old} has conflicting destinations: {moves[old]} and {new}")
+            if new in destinations and destinations[new] != old:
+                raise ValueError(f"destination {new} has conflicting sources: {destinations[new]} and {old}")
+            moves[old] = new
+            destinations[new] = old
+    for old in moves:
+        if old in retained:
+            raise ValueError(f"source {old} is also owned by retained module {retained[old]}")
+    return moves
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("layer", choices=ORDER[:-1])
@@ -160,7 +186,7 @@ def main() -> int:
     args = ap.parse_args()
     dry = args.dry_run
 
-    layer_of, _ = acpmux_layers.load()
+    layer_of = acpmux_layers.load()
     lib_path = SRC / "lib.rs"
     lib = lib_path.read_text()
     decls = lib_decls(lib)
@@ -169,13 +195,17 @@ def main() -> int:
     crate_src = crate_dir / "src"
     crate_ident = args.crate.replace("-", "_")
 
-    # 1. Plan the moves.
-    moves: dict[Path, Path] = {}
-    for d in mine:
-        if d["inline"]:
-            continue
-        for f in acpmux_layers.module_files(d["name"], d["path"]):
-            moves[f.resolve()] = new_place(f, crate_src, d["path"], d["name"]).resolve()
+    # 1. Plan the moves. Reject ambiguity and an existing destination before
+    # even a dry run reports a viable cut; never leave a partially moved tree
+    # on these predictable errors.
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", args.crate):
+        ap.error("crate must be a package name, not a path")
+    if crate_dir.exists() or crate_dir.is_symlink():
+        ap.error(f"destination crate already exists: {crate_dir}")
+    try:
+        moves = plan_moves(decls, mine, crate_src)
+    except ValueError as error:
+        ap.error(str(error))
     print(f"{len(mine)} modules, {len(moves)} files -> {crate_src.relative_to(ROOT)}")
     if dry:
         for d in mine[:20]:

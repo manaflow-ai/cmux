@@ -35,6 +35,7 @@ for t in \
   tests/test_ci_cmux_tui_latest_acpmux.py \
   tests/test_ci_cmux_tui_mac_warm_target.py \
   tests/test_ci_cmux_tui_tree_targets.py \
+  tests/test_ci_compile_ts_runner_fits.py \
   tests/test_ci_compile_test_plan.py \
   tests/test_ci_copy_guard_runs_on_every_pr.py \
   tests/test_ci_daemon_pr_crate_steps.py \

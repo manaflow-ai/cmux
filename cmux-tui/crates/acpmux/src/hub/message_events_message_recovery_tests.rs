@@ -18,7 +18,7 @@ fn message_count(hub: &Hub, id: &str) -> usize {
 /// later log load reconstructs both projections and remains idempotent.
 #[tokio::test]
 async fn queued_message_recovery_rebuilds_both_journals_once() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -71,7 +71,7 @@ async fn queued_message_recovery_rebuilds_both_journals_once() {
 
 #[tokio::test]
 async fn digest_message_recovery_rebuilds_nested_projection_once() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -125,7 +125,7 @@ async fn digest_message_recovery_rebuilds_nested_projection_once() {
 
 #[tokio::test]
 async fn sender_copies_with_same_prompt_id_keep_distinct_targets_and_peers() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake", "permissionPolicy": "approve-all"
@@ -195,7 +195,7 @@ async fn sender_copies_with_same_prompt_id_keep_distinct_targets_and_peers() {
 
 #[tokio::test]
 async fn sender_projection_repairs_without_resending_after_a_transient_failure() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -250,7 +250,7 @@ async fn sender_projection_repairs_without_resending_after_a_transient_failure()
 
 #[tokio::test]
 async fn forked_historical_user_messages_do_not_recreate_sender_copies() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -349,7 +349,7 @@ impl crate::store::Store for RefusingStore {
 /// one the journal holds, under its own seq, after the append is retried.
 #[tokio::test]
 async fn a_message_copy_the_store_refuses_is_never_published() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -407,7 +407,7 @@ async fn a_message_copy_the_store_refuses_is_never_published() {
 async fn recovery_before_the_sender_loads_still_records_its_copy() {
     let dir = std::env::temp_dir().join(format!("message-late-sender-{}", uuid::Uuid::now_v7()));
     std::fs::create_dir_all(&dir).unwrap();
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -465,7 +465,7 @@ async fn recovery_before_the_sender_loads_still_records_its_copy() {
 }
 
 fn memory_hub() -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -545,4 +545,41 @@ async fn only_a_session_sender_makes_a_session_message() {
     assert!(context("term_1234").is_none());
     let from_agent = context(&format!("acp:{}", agent.id)).expect("an agent's message");
     assert_eq!(from_agent.sender_session, agent.id);
+}
+
+#[tokio::test]
+async fn workspace_roster_delivery_carries_the_proven_senders_links_into_the_inbox() {
+    use crate::prompt_provenance::{BoundSender, sender_record, session_message, stamp_sender};
+
+    let hub = memory_hub();
+    let receiver = session(&hub, "receiver").await;
+    let sender = session(&hub, "agent").await;
+    sender.edit_meta_for_test(|m| {
+        m.family = Some("claude".into());
+        m.agent_session_id = Some("native-session".into());
+        m.session_env.insert("CMUX_TAB_ID".into(), "tab_0123456789abcdef0123456789abcdef".into());
+    });
+    let bound = BoundSender::of_session(&sender.id, &sender.meta());
+    let mut opts = PromptOptions {
+        provenance: Some(stamp_sender(
+            session_message(&sender.id, "agent", &receiver.id),
+            Some(&bound),
+        )),
+        ..PromptOptions::default()
+    };
+    let message = message_context(&hub, &receiver, &[], &opts, "p").expect("delivery");
+    assert_eq!(message.sender["agent_link"], "cmux://agent/claude/native-session");
+    assert_eq!(message.sender["tab_link"], "cmux://tab/tab_0123456789abcdef0123456789abcdef");
+    embed_message_context(&mut opts, Some(&message), &receiver.id);
+    let inbox = sender_record(opts.provenance.as_ref(), None, None);
+    assert_eq!(inbox["agent_link"], message.sender["agent_link"]);
+    assert_eq!(inbox["tab_link"], message.sender["tab_link"]);
+
+    // A display label or a different forwarder cannot claim the author's address.
+    for other in [Some("forwarder"), None] {
+        let other = json!({"fromSessionId": other, "_acpmuxMessage": {"sender": message.sender}});
+        let record = sender_record(Some(&other), Some(&sender.id), None);
+        assert!(record.get("agent_link").is_none());
+        assert!(record.get("tab_link").is_none());
+    }
 }

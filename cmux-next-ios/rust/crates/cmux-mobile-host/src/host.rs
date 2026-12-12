@@ -287,6 +287,8 @@ async fn run_with_changes(
     });
     // Per-service byte rates for `cmux device traffic` (traffic.rs).
     let _traffic = AbortTask(tokio::spawn(crate::traffic::run_sampler()));
+    // The Mac's half of the verbose session timeline: on only when the service grants it to this account.
+    let _timeline = AbortTask(tokio::spawn(crate::timeline::run(config.clone(), Arc::clone(&tokens))));
     // Phones keep their WireGuard sessions when the Mac changes networks.
     let _network_watch = AbortTask(tokio::spawn(crate::netwatch::run()));
     // Live tunnels can roam even while signaling is unreachable. Rehome resends
@@ -321,6 +323,10 @@ async fn run_with_changes(
             }
             Ok(reason) => {
                 tracing::warn!(reason, "signaling ended; reconnecting");
+                crate::timeline::Event::new("signal", "down")
+                    .reason(&reason)
+                    .num("ms", u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX))
+                    .emit();
                 // A socket that was up for a while and then reset (every Worker
                 // deploy resets all sockets) comes back at once, so a phone
                 // dialing now finds the Mac; quick repeated failures back off.
@@ -405,6 +411,7 @@ async fn connect_once(
         published: signaling_now.clone(),
     };
     tracing::info!(device_id = config.device_id, "signaling connected");
+    crate::timeline::Event::new("signal", "up").emit();
     // Sessions of the previous socket (WireGuard tunnels outlive it) send
     // their `bye` on this one now.
     let moved = dial::wireguard::rehome(&signaling);
@@ -716,6 +723,11 @@ async fn answer_session(
         Ok(connected) => connected,
         Err(error) => {
             tracing::warn!(session_id, ?kind, %error, timings = %timeline.summary(), "answer failed");
+            crate::timeline::Event::new("dial", "answer_failed")
+                .code("outcome", "failure")
+                .hashed("link_id", &session_id)
+                .reason(&error.to_string())
+                .emit();
             return;
         }
     };
@@ -737,6 +749,14 @@ async fn answer_session(
         timings = %timeline.summary(),
         "link up"
     );
+    let link_started = std::time::Instant::now();
+    crate::timeline::Event::new("link", "up")
+        .phone(&peer.device_id)
+        .hashed("link_id", &session_id)
+        .code("path", crate::timeline::path_word(report.path.as_str()))
+        .id("transport", control::transport_name(kind))
+        .id("route", report.path.as_str())
+        .emit();
     // `cmux-mobile-host links` reads this phone's line until the link ends.
     let _board = crate::link_board::register(
         &crate::config::default_state_dir(),
@@ -753,6 +773,7 @@ async fn answer_session(
     let mut paths = connected.path.clone();
     let path_peer = connected.peer.clone();
     let path_session = session_id.clone();
+    let path_phone = peer.device_id.clone();
     let path_watch = tokio::spawn(async move {
         while paths.changed().await.is_ok() {
             let path = *paths.borrow_and_update();
@@ -760,6 +781,13 @@ async fn answer_session(
             // TLS after link up (roams, a direct path found again); this says when.
             let label = cmux_mobile_link::link_report::path_label(path, *path_peer.borrow());
             tracing::info!(session_id = path_session, ?path, label = label.as_str(), "link path changed");
+            crate::timeline::Event::new("link", "path")
+                .phone(&path_phone)
+                .hashed("link_id", &path_session)
+                .code("path", crate::timeline::path_word(label.as_str()))
+                .code("to", crate::timeline::path_word(label.as_str()))
+                .id("route", label.as_str())
+                .emit();
             control::emit(&Event::PhonePath {
                 session_id: path_session.clone(),
                 path: control::path_name(path).into(),
@@ -782,6 +810,34 @@ async fn answer_session(
     // The owner removed this phone (Settings > Mobile > Remove): end its link now.
     let removable = connected.link.clone();
     let drop_watch = close_on_removal(&peer.device_id, move || removable.close("removed"));
+    // A replacement approved-device list can revoke or re-key this phone
+    // without a separate `drop_phone` message (for example, a new pairing).
+    // Check the newest list after auth too, so an update during pairing is not missed.
+    let trust_watch = context.services.pairing.as_ref().map(|pairing| {
+        let trust = pairing.trust.clone();
+        let auth = Arc::clone(&auth);
+        let removable = connected.link.clone();
+        let phone = peer.device_id.clone();
+        let activity = Arc::clone(&pairing.activity);
+        tokio::spawn(async move {
+            if crate::pairing::trust_watch_requires_reauthentication(&auth, &phone, trust).await {
+                // A machine's activity records the revocation that ends its link, before the
+                // link closes: no later open reaches the per-open `revoked` refusal.
+                if let Some((kind, _)) = auth.peer().filter(|(kind, _)| kind.is_machine()) {
+                    activity.record(crate::activity::Entry {
+                        at_ms: crate::activity::now_ms(),
+                        peer: phone.clone(),
+                        kind: kind.as_str(),
+                        direction: "in",
+                        service: "link".to_owned(),
+                        decision: "revoked".to_owned(),
+                        target: None,
+                    });
+                }
+                removable.close("removed");
+            }
+        })
+    });
     let mut first = true;
     while let Some(incoming) = connected.link.accept().await {
         if first {
@@ -808,7 +864,16 @@ async fn answer_session(
     let reason = connected.link.closed().await;
     path_watch.abort();
     drop_watch.abort();
+    if let Some(trust_watch) = trust_watch {
+        trust_watch.abort();
+    }
     tracing::info!(session_id, reason, "link down");
+    crate::timeline::Event::new("link", "down")
+        .phone(&peer.device_id)
+        .hashed("link_id", &session_id)
+        .reason(&reason)
+        .num("ms", u64::try_from(link_started.elapsed().as_millis()).unwrap_or(u64::MAX))
+        .emit();
     control::emit(&Event::PhoneDown { session_id, reason });
 }
 

@@ -272,6 +272,8 @@ jobs:
     timeout-minutes: 10
     outputs:
       asset_sha256: ${{ steps.asset.outputs.asset_sha256 }}
+      # The kept zip's artifact id: a proof job resuming its download needs no REST read of this run's artifacts.
+      app_artifact_id: ${{ steps.app-artifact-upload.outputs.artifact-id }}
     steps:
       # The zip comes from the public release download URL, not the REST API: the 11-29 02:10Z
       # published proofs (runs 46214572389, 46214575449) found the installation budget spent, and
@@ -304,6 +306,7 @@ jobs:
           echo "Pinned cmux-NEXT-DEV.zip sha256:$sha" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the pinned NEXT DEV zip for the proof jobs
+        id: app-artifact-upload
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cloud-chat-proof-published-app
@@ -735,14 +738,16 @@ jobs:
       - name: Read the pinned zip's artifact again, resumably
         if: env.CMUX_PROOF_BUILD == 'published' && steps.app-fetch.outputs.from == '' && steps.app-artifact.outcome != 'success'
         env:
+          APP_ARTIFACT_ID: ${{ needs.resolve.outputs.app_artifact_id }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/published"
           mkdir -p "$dir"
           part="$dir/artifact.zip"
-          id="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=cloud-chat-proof-published-app" \
-            -q '.artifacts[0].id')"
+          # The resolve job's upload names the artifact id (needs output), so this reads none of this run's state.
+          id="$APP_ARTIFACT_ID"
+          if [ -z "$id" ]; then echo "::error::the resolve job named no artifact id for the pinned zip"; exit 1; fi
           for attempt in 1 2 3 4 5 6 7 8; do
             if [ -s "$part" ] && python3 -I -m zipfile -t "$part" > /dev/null 2>&1; then break; fi
             if [ "$attempt" -eq 8 ]; then
@@ -1160,6 +1165,42 @@ jobs:
           spctl -a -vv --type execute "$app"
           echo "Production half: cmux NIGHTLY build $BUILD" >> "$GITHUB_STEP_SUMMARY"
           echo "CMUX_PROOF_APP=$app" >> "$GITHUB_ENV"
+
+      # The production probe account's leftovers end here, before this proof makes a machine. 2026-12-11 20:05Z
+      # (run 48863176272, proof-prod) was refused cloud_machine_limit: the account held 79 of its 80 machines,
+      # paused and idle `lease-lease_*` rows nothing had ended, because the probe account sweep
+      # (cloud-prod-test-sweep.yml) runs only on a push or a dispatch and had last run 34 h before. The same sweep,
+      # with its own floor (6 h, paused or idle only, the account's own machines), runs as the first thing the proof
+      # does there, as the start matrix runs its sweep before its first row (cmuxterm-hq probe-leaks-what-it-creates).
+      # A delete it could not do is a warning here and a red in the sweep's own workflow, never the proof's verdict.
+      - name: Restore pinned Bun 1.4.4 for the probe account sweep
+        if: inputs.cleanup_machine == ''
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+      - name: Set up Bun for the probe account sweep
+        if: inputs.cleanup_machine == ''
+        continue-on-error: true
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+      - name: Clear the production probe account's stale machines
+        if: inputs.cleanup_machine == ''
+        timeout-minutes: 10
+        continue-on-error: true
+        env:
+          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          CMUX_SWEEP_ENVIRONMENT: cmux-next-cloud-journey
+        run: |
+          set -o pipefail
+          out="$RUNNER_TEMP/cloud-chat-proof/prod-sweep"
+          if ! bun scripts/cmux-next/cloud-test-sweep.ts --backend prod --production-probe-account --min-age-hours 6 --out "$out"; then
+            echo "::warning title=Probe account sweep::the sweep before the prod proof did not finish; its summary: $out/summary.md"
+            exit 1
+          fi
+          cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
 
       - name: Prod Cloud chat and reply
         id: prod_chat

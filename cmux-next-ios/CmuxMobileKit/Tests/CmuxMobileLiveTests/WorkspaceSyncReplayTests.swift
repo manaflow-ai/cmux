@@ -370,6 +370,43 @@ import Testing
         await sync.unbind()
     }
 
+    /// A bind that is replaced while it is still claiming its line (it waits a hop to its client
+    /// there) leaves the line to the bind that replaced it.
+    ///
+    /// Before, that bind had made its client the sync's and only then, after the hop, moved the
+    /// connection's serial. A bind that started in between read the serial, waited for the old
+    /// client to close, found the serial moved, took itself for the superseded one and closed its
+    /// own channel; the first bind then found its client gone. No line was bound, and nothing asked
+    /// for another: the Workspaces list stayed unbound. `replacingPendingSetupClosesOnlyTheOldReader`
+    /// hit it once on a loaded host (2026-12-12: `current` closed, `macID` "old", no tree).
+    @Test(.timeLimit(.minutes(1)))
+    func aBindReplacedWhileItClaimsItsLineLeavesTheLineToTheNewBind() async throws {
+        let old = ReplayDaemonChannel(holdSnapshotRequests: [1])
+        defer { old.finish() }
+        let current = ReplayDaemonChannel()
+        defer { current.finish() }
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        let prepared = await WorkspaceSync.prepare(old, deviceID: "test", deviceName: "iPhone")
+        var replacing: Task<Void, Never>?
+        sync.onResumed = { point in
+            guard point == .livenessSet, replacing == nil else { return }
+            // The redial's bind, queued on the main actor: it runs up to its first wait (the old
+            // client's close) before the bind it replaces goes on.
+            replacing = Task { await sync.bind(current, macID: "current", owner: MockMacLink()) }
+            await Task.yield()
+        }
+        await sync.bind(prepared, macID: "old", owner: MockMacLink())
+        await replacing?.value
+        #expect(replacing != nil)
+        #expect(old.isClosed)
+        #expect(!current.isClosed, "the new bind took itself for the superseded one")
+        #expect(sync.macID == "current")
+        #expect(sync.isBound)
+        #expect(sync.tree?.workspaces.first?.id == "one")
+        #expect(sync.lastError == nil)
+        await sync.unbind()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func replacingPendingSetupClosesOnlyTheOldReader() async throws {
         let (held, continuation) = AsyncStream<Void>.makeStream()

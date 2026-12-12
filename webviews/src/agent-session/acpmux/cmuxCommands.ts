@@ -301,14 +301,25 @@ export function continueTargets<T extends HarnessTarget>(
 /// every one but the chat's own that can run here, another account or launch profile of its own
 /// family too, since a switch forks the chat in place rather than handing it off (Leo 2026-11-11:
 /// "across any and all conditions of workspaces/folders/models/provides/harnesses").
+/// A harness whose last model probe went stale or failed but that still lists models is a target too: the
+/// picker shows those models, so a pick of one starts the harness and acpmux reports a start that fails
+/// (Leo 2026-12-11: "i cant switch to gemini right now": a Gemini 4 Neon pick under Antigravity drew
+/// its check, and the chat stayed on GPT-6.2 Sol because the stale Antigravity entry was no target).
 export function switchTargets<T extends HarnessTarget>(
-  catalog: readonly (T & { pickable?: boolean; unavailable?: string; probeFailed?: boolean })[],
+  catalog: readonly (T & {
+    pickable?: boolean;
+    unavailable?: string;
+    probeFailed?: boolean;
+    models?: readonly unknown[];
+  })[],
   currentHarness: string | undefined,
 ): T[] {
   if (!currentHarness) return [];
   return catalog.filter(
     (target) =>
-      target.id !== currentHarness && target.pickable !== false && (!target.unavailable || target.probeFailed === true),
+      target.id !== currentHarness &&
+      target.pickable !== false &&
+      (!target.unavailable || target.probeFailed === true || (target.models?.length ?? 0) > 0),
   );
 }
 

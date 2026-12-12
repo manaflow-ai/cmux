@@ -248,7 +248,8 @@ expect(0 <= prune_at < write_at < check_at, "prune before the feed write, the de
 expect("scripts/ci/nightly_next_delta_check.py" in WORKFLOW.read_text(encoding="utf-8"),
        "republish-nightly-deltas must check out nightly_next_delta_check.py")
 
-if failures:
-    print("\n".join(f"FAIL: {f}" for f in failures))
-    sys.exit(1)
-print("PASS")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("\n".join(f"FAIL: {f}" for f in failures))
+        sys.exit(1)
+    print("PASS")

@@ -227,7 +227,10 @@ where
         }
         self.stop.cancel();
         // The hub's work from here, as the turn is: the connection that asked for it is done.
-        self.stop.hub.scope.spawn_named("cancelled-prompt-settle", async move {
+        // Until the hub closes, not past it: the answer goes to nobody, and a stop or take-over
+        // that waited for a turn still running here held the home until its close deadline (the
+        // first take-over's whole gap, about 900 ms; the turn itself is the host's to keep).
+        self.stop.hub.scope.spawn_until_cancelled("cancelled-prompt-settle", async move {
             let _answer = run.await;
             tracing::debug!(
                 target: crate::request_cancel::LOG_TARGET,

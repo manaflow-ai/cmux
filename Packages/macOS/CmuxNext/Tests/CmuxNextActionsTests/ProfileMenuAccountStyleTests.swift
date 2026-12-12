@@ -3,10 +3,10 @@ import AppKit
 import Testing
 
 /// `sidebar.profileMenu.style: "account"` (ask-aad661801e: the Claude Code and Codex apps' account menus): the person
-/// and their teams first, then Settings, Help and Sign Out; none of the app menu's rows.
+/// and their teams first, then Settings, Usage, Help and Sign Out; none of the app menu's rows.
 @MainActor
 struct ProfileMenuAccountStyleTests {
-    @Test func signedInLeadsWithThePersonThenTheTeamsThenSettingsHelpSignOut() throws {
+    @Test func signedInLeadsWithThePersonThenTheTeamsThenSettingsUsageHelpSignOut() throws {
         let picture = NSImage(size: NSSize(width: 14, height: 14))
         let menu = Self.builder().makeAccount(who: ["Sample User", "user@example.com"], avatar: picture)
         let person = try #require(menu.items.first)
@@ -19,9 +19,11 @@ struct ProfileMenuAccountStyleTests {
 
         let rows = menu.items.map { $0.isSeparatorItem ? "-" : ($0.identifier?.rawValue ?? $0.title) }
         #expect(rows == ["profileMenu.person", "-", "profileMenu.team", "profileMenu.team", "-",
-                         "cmux.action.openSettings", "-",
+                         "cmux.action.openSettings", "cmux.action.usage.open", "-",
                          "cmux.action.sendFeedback", "profileMenu.help", "-",
                          "cmux.action.palette.auth.signOut"])
+        let usage = try #require(menu.items.first { $0.identifier?.rawValue == "cmux.action.usage.open" })
+        #expect(usage.title == "Usage")
     }
 
     /// Switching: the teams are Switch Active Team's own values, the active one checked, a click running it with the
@@ -63,9 +65,12 @@ struct ProfileMenuAccountStyleTests {
         #expect(menu.items.first?.identifier?.rawValue == "profileMenu.person")
     }
 
-    /// Usage is not an account menu row, also in a build that can open it: the palette and the Chief's menu do.
-    @Test func usageIsNotARow() {
-        let ids = Self.builder().makeAccount(who: ["Sample User"]).items.compactMap { $0.identifier?.rawValue }
+    /// A build with no local Chief still shows Usage: it opens Usage & Billing, whose plan and Cloud every build has.
+    @Test func usageStaysWhereTheBuildHasNoLocalChief() {
+        let registry = Self.registry()
+        registry.bindUnavailable("chief.openUsage", reason: "No local Chief")
+        let ids = ProfileMenuBuilder(registry: registry).makeAccount(who: ["Sample User"]).items.compactMap { $0.identifier?.rawValue }
+        #expect(ids.contains("cmux.action.usage.open"))
         #expect(!ids.contains("cmux.action.chief.openUsage"))
         #expect(ids.contains("cmux.action.openSettings"))
     }
@@ -78,6 +83,7 @@ struct ProfileMenuAccountStyleTests {
                                "palette.auth.signIn", "help.documentation", "palette.searchShortcuts", "updates.whatsNew",
                                "sendFeedback", "newTab", "newWindow", "palette.openCloudPane", "palette.checkForUpdates"]
         for id in ids { registry.bind(id) {} }
+        ProfileMenuBuilderTests.registerUsage(registry)
         registry.argumentSuggestions = { source in
             guard source == ActionSuggestions.cloudTeams else { return [] }
             return [ActionEnumCase(value: "cmux", title: "cmux", subtitle: "Team", symbol: "person.2"),

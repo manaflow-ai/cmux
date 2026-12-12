@@ -181,6 +181,10 @@ enum AgentChatFixture {
     static let small = generate(Spec(records: 40, seed: 0x4348_4154_0040, images: 1, subagentDepth: 1, subagentEvery: 6))
     /// A short chat a little over one open page (400 records), so a scroll up has a page to read.
     static let smallPaged = generate(Spec(records: 450, seed: 0x4348_4154_0450, images: 2))
+    /// Two full pages (the open page, then a whole older page of 400 records), so the older page a
+    /// scroll up reads is as big as god's: `smallPaged`'s is the ~50 records left over, and god / small
+    /// then measured the page's size (1.4x on a Mac, every run since 2026-12-10), not the chat's.
+    static let smallTwoPages = generate(Spec(records: 900, seed: 0x4348_4154_0900, images: 2))
     /// 50,000 records over six months: tool outputs up to 2 MB, subagents 5 deep, 200 images.
     static let god = generate(Spec(
         records: 50_000, seed: 0x4348_4154_C350,

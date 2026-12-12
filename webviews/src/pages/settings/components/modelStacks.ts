@@ -1,5 +1,6 @@
 // l10n-allow-file: stack labels and method captions align with the Models collapsible-stacks UI.
 import { dedupeAccountsByEmail } from "../../shared/dedupeAccountsByEmail";
+import type { AcpmuxUsageLimits } from "../../../agent-session/acpmux/model";
 import type { ModelConnection, ModelDeviceProvider, ProviderAccount } from "../ops";
 import { ENDPOINT_MARK, endpointPresetId, providerById, providerName, type CatalogProvider } from "../providerCatalog";
 import { markOf } from "./modelConnections";
@@ -34,8 +35,8 @@ export type StackConnectionItem = {
   mergedEnabled?: boolean;
   /** True if any member in the merged group is signed in. */
   mergedSignedIn?: boolean;
-  /** True if any member in the merged group is default/active. */
-  mergedDefault?: boolean;
+  /** Plan usage of the row's account (its own, else a merged member's); absent when none was read. */
+  usage?: AcpmuxUsageLimits | null;
 };
 
 export type StackHarnessAccountItem = {
@@ -49,8 +50,8 @@ export type StackHarnessAccountItem = {
   mergedEnabled?: boolean;
   /** True if any member in the merged group is signed in. */
   mergedSignedIn?: boolean;
-  /** True if any member in the merged group is default/active. */
-  mergedDefault?: boolean;
+  /** Plan usage of the row's account (its own, else a merged member's); absent when none was read. */
+  usage?: AcpmuxUsageLimits | null;
 };
 
 export type StackItem = StackConnectionItem | StackHarnessAccountItem;
@@ -377,6 +378,7 @@ function matchHarnessAccounts(
 export function buildProviderStacks(
   connections: readonly ModelConnection[],
   harnessAccounts: readonly ProviderAccount[] | null | undefined,
+  nativeUsage?: Readonly<Record<string, AcpmuxUsageLimits | null>> | null,
 ): ProviderStack[] {
   const accounts = harnessAccounts ?? [];
   const { matched: matchedAccounts, used: usedAccounts } = matchHarnessAccounts(connections, accounts);
@@ -451,13 +453,22 @@ export function buildProviderStacks(
       }),
     );
 
+    // A member's usage only while it is signed in: usage read before a sign-out belongs to no one.
+    const usageOf = (item: StackItem): AcpmuxUsageLimits | null | undefined =>
+      item.kind === "connection"
+        ? item.connection.signedIn
+          ? (item.harnessAccount?.usage ?? nativeUsage?.[item.connection.id])
+          : undefined
+        : item.account.signedIn
+          ? item.account.usage
+          : undefined;
     stack.items = groups.map((group) => ({
       ...group.primary,
       members: group.members,
       mergedPlan: group.bestPlan,
       mergedEnabled: group.anyEnabled,
       mergedSignedIn: group.anySignedIn,
-      mergedDefault: group.anyActive,
+      usage: group.members.map(usageOf).find((usage) => usage?.windows?.length) ?? null,
     }));
   }
 
@@ -518,7 +529,8 @@ export function stackById(id: string): ProviderStack | undefined {
 }
 
 /** Short plan or credential-type caption for a connection inside a provider stack. */
-export function connectionMethodLabel(connection: ModelConnection, plan?: string | null): string {
+/** A stack row's plan line: the plan, else what the sign-in is; nothing for a subscription whose plan is unknown. */
+export function connectionMethodLabel(connection: ModelConnection, plan?: string | null): string | undefined {
   switch (connection.kind) {
     case "api-key":
       return "API key";
@@ -532,12 +544,12 @@ export function connectionMethodLabel(connection: ModelConnection, plan?: string
     case "copilot-plan":
     case "kimi-plan":
     case "subscription":
-      return plan || "Subscription";
+      return plan || undefined;
     // A CLI's own sign-in: Antigravity and Gemini CLI name no plan, only the Google account.
     case "native-login":
       return (
         plan ||
-        (connection.provider === "antigravity" || connection.provider === "gemini" ? "Google account" : "Subscription")
+        (connection.provider === "antigravity" || connection.provider === "gemini" ? "Google account" : undefined)
       );
   }
 }

@@ -108,13 +108,19 @@ struct AccountPage: View {
                     // cannot start a second check.
                     checkingDeletion = true
                 } label: {
-                    HStack {
-                        Text("Delete Account").foregroundStyle(theme.colors.danger).cmuxMobileTextColumn()
-                        if deleting || checkingDeletion {
-                            Spacer()
-                            CmuxSpinner()
+                    // The same icon column, size and tint as Sign out above it, so the two labels align.
+                    CmuxMobileGutterRow {
+                        SettingsIcon("trash").accessibilityHidden(true)
+                    } content: {
+                        HStack {
+                            Text("Delete Account").font(theme.type.rowTitle)
+                            if deleting || checkingDeletion {
+                                Spacer()
+                                CmuxSpinner()
+                            }
                         }
                     }
+                    .foregroundStyle(theme.colors.danger)
                 }
                 .disabled(deleting || checkingDeletion)
                 .accessibilityIdentifier("settings.deleteAccount")

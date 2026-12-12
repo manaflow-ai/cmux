@@ -91,7 +91,7 @@ struct RowSharedSourcesWakeTests {
         let store = TabFaviconStore(loader: loader)
         let addresses = (0..<rows).map { "https://site\($0).example/favicon.ico" } + [held]
         for address in addresses { _ = store.image(for: address, profile: .default) }
-        try #require(await Self.until { loader.calls == 1 && store.isFetching(held, profile: .default) },
+        try #require(await Self.until { loader.calls == 1 && store.pendingFetch(held, profile: .default) != nil },
                      "fixture: \(loader.calls) fetches, not the held one alone")
         try #require(addresses.dropLast().allSatisfy { store.image(for: $0, profile: .default) != nil }, "fixture: a row has no icon")
 
@@ -113,7 +113,7 @@ struct RowSharedSourcesWakeTests {
         let store = TabFaviconStore(loader: loader, clock: clock)
         let addresses = (0..<rows).map { "https://site\($0).example/favicon.ico" } + [failing]
         for address in addresses { _ = store.image(for: address, profile: .default) }
-        try #require(await Self.until { loader.calls == 1 && !store.isFetching(failing, profile: .default) },
+        try #require(await Self.until { loader.calls == 1 && store.pendingFetch(failing, profile: .default) == nil },
                      "fixture: \(loader.calls) fetches, not the failing one alone")
         let images = Woken(), counts = Woken()
         Self.arm(addresses.count, images) { _ = store.image(for: addresses[$0], profile: .default) }

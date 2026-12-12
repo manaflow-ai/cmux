@@ -23,11 +23,13 @@ public struct ConnectionBannerState: Sendable, Hashable {
     /// A reconnect the link keeps trying on its own: shown only once the link has been down for
     /// ``LinkNoticeGrace/delay``. A hard failure (offline, signed out, a refusal) never waits.
     public var waitsOutGrace = false
+    /// Which banner this is, as one fixed word (the session timeline's `state`): never the text, which names a Mac.
+    public var kindCode = "page"
 
     public static func reconnecting(to mac: String, identity: String? = nil) -> Self {
-        Self(symbol: nil, showsSpinner: true, text: "Reconnecting…", identity: identity ?? mac, waitsOutGrace: true)
+        Self(symbol: nil, showsSpinner: true, text: "Reconnecting…", identity: identity ?? mac, waitsOutGrace: true, kindCode: "reconnecting")
     }
-    public static let offline = Self(symbol: "wifi.slash", showsSpinner: false, text: "Offline", offersRetry: true)
+    public static let offline = Self(symbol: "wifi.slash", showsSpinner: false, text: "Offline", offersRetry: true, kindCode: "offline")
     /// A list or page whose rows stay on screen while it reads again: "Updating…" in the same top
     /// toast as "Reconnecting…", with nothing to tap (Aziz, 2026-12-05: "the updating chip below is
     /// redundant ui. we already have a toast in the app that's also used in chief and says
@@ -37,29 +39,29 @@ public struct ConnectionBannerState: Sendable, Hashable {
     /// connection state applies: "Reconnecting…", "Offline" and the rest win (one toast at a time).
     /// `id` is the toast's accessibility identifier (`home.updating`, `workspaces.updating`).
     public static func updating(id: String, identity: String? = nil) -> Self {
-        Self(symbol: nil, showsSpinner: true, text: String(localized: "Updating…"), identity: identity ?? id, elementID: id)
+        Self(symbol: nil, showsSpinner: true, text: String(localized: "Updating…"), identity: identity ?? id, elementID: id, kindCode: "updating")
     }
     /// The focused Mac is offline. `why`: the Mac's own reason, when it said one (`MacOfflineReason`'s
     /// short words and symbol: "Asleep" under the moon, "cmux isn't open"); else "Offline" under the moon.
     public static func macOffline(_ mac: String, identity: String? = nil, why: (text: String, symbol: String)? = nil) -> Self {
-        Self(symbol: why?.symbol ?? "moon.zzz", showsSpinner: false, text: why?.text ?? "Offline", offersRetry: true, identity: identity ?? mac)
+        Self(symbol: why?.symbol ?? "moon.zzz", showsSpinner: false, text: why?.text ?? "Offline", offersRetry: true, identity: identity ?? mac, kindCode: "mac_offline")
     }
-    public static let connected = Self(symbol: "checkmark", showsSpinner: false, text: "Connected")
+    public static let connected = Self(symbol: "checkmark", showsSpinner: false, text: "Connected", kindCode: "connected")
     /// The first dial since launch: it never connected, so not "Reconnecting".
     public static func connecting(to mac: String, identity: String? = nil) -> Self {
-        Self(symbol: nil, showsSpinner: true, text: "Connecting…", identity: identity ?? mac, waitsOutGrace: true)
+        Self(symbol: nil, showsSpinner: true, text: "Connecting…", identity: identity ?? mac, waitsOutGrace: true, kindCode: "connecting")
     }
     /// The account's session was revoked: nothing reconnects until the person
     /// signs in again, which the banner's one button starts.
     public static let signedOut = Self(symbol: "person.crop.circle.badge.exclamationmark", showsSpinner: false,
                                        text: String(localized: "This device was signed out. Sign in again"),
-                                       offersRetry: true, actionTitle: String(localized: "Sign in"))
+                                       offersRetry: true, actionTitle: String(localized: "Sign in"), kindCode: "signed_out")
     /// The Mac is connected but a list did not load (Home's last read failed): Retry reads again.
     public static func refreshFailed(identity: String? = nil) -> Self {
         Self(symbol: ToastSymbol.warning, showsSpinner: false, text: String(localized: "Couldn't refresh"),
-             offersRetry: true, identity: identity)
+             offersRetry: true, identity: identity, kindCode: "refresh_failed")
     }
-    public static let connectionFailed = Self(symbol: ToastSymbol.warning, showsSpinner: false, text: "Offline", offersRetry: true)
+    public static let connectionFailed = Self(symbol: ToastSymbol.warning, showsSpinner: false, text: "Offline", offersRetry: true, kindCode: "connection_failed")
     /// An application failure distinct from connection state.
     public static func failed(_ text: String, identity: String? = nil) -> Self {
         Self(symbol: ToastSymbol.warning, showsSpinner: false, text: text, identity: identity)

@@ -469,16 +469,10 @@ pub fn discover_harnesses_from(
             },
         );
     }
-    // Muse Code (Meta's `muse`) has no ACP mode of its own: it speaks its own
-    // session protocol (`muse serve`). The cmux-muse-acp adapter
-    // (manaflow-ai/cmux-muse-acp, a fork of BrokkAi/muse-acp) bridges it to
-    // ACP, so with `muse-acp` on PATH `muse` is an ACP harness: chats, the
-    // Chief engine, the model picker (its `configOptions`) and modes. The
-    // adapter gets the `muse` it found as `MUSE_CLI`, so a daemon PATH that
-    // lacks it still starts Muse. Without the adapter `muse` stays a terminal
-    // harness (`cmux harness run muse`); with it the terminal one is
-    // `muse-terminal`. Its chats come from the chat index (`muse resume <id>`)
-    // either way, and its status from its hooks.
+    // Muse Code 1.4+ speaks ACP natively (`muse acp`). Prefer that command so
+    // an ordinary Muse install works in agent chats without a separately
+    // installed adapter. Keep the older cmux-muse-acp bridge as a fallback for
+    // older Muse releases, and retain a terminal profile for every install.
     if let Some(muse) = which("muse") {
         let terminal = HarnessProfile {
             kind: HarnessKind::Terminal,
@@ -492,24 +486,21 @@ pub fn discover_harnesses_from(
             effort: None,
             policy: None,
         };
-        match which(MUSE_ACP) {
-            Some(adapter) if !agents.contains_key("muse") => {
-                agents.insert(
-                    "muse".to_owned(),
-                    HarnessProfile {
-                        kind: HarnessKind::Acp,
-                        argv: vec![adapter],
-                        env: BTreeMap::from([("MUSE_CLI".to_owned(), muse)]),
-                        description: Some("Muse Code through the muse-acp adapter".into()),
-                        ..terminal.clone()
-                    },
-                );
-                agents.entry(MUSE_TERMINAL.to_owned()).or_insert(terminal);
-            }
-            Some(_) => {}
-            None => {
-                agents.entry("muse".to_owned()).or_insert(terminal);
-            }
+        if !agents.contains_key("muse") {
+            agents.insert(
+                "muse".to_owned(),
+                HarnessProfile {
+                    kind: HarnessKind::Acp,
+                    argv: vec![muse.clone(), "acp".into()],
+                    env: BTreeMap::from([("MUSE_EXPERIMENTAL_ACP".to_owned(), "1".to_owned())]),
+                    description: Some("Muse Code through its native ACP server".into()),
+                    ..terminal.clone()
+                },
+            );
+        }
+        // Native ACP and the legacy adapter both leave a terminal fallback.
+        if agents.get("muse").is_some_and(|p| p.kind == HarnessKind::Acp) {
+            agents.entry(MUSE_TERMINAL.to_owned()).or_insert(terminal);
         }
     }
     // Codex through `codex app-server`, bridged in process (cmux-codex-acp,
@@ -605,3 +596,7 @@ mod kiro_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_discoverable_tests.rs"]
 mod discoverable_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "discover_pi_tests.rs"]
+mod pi_tests;

@@ -60,23 +60,13 @@ nonisolated extension AcpmuxEnvironment {
             ?? executableCandidates(bundledBinDirectory: bundledBinDirectory, environment: environment, userHome: userHome)
             .first(where: { isExecutable($0.path) }) else { return nil }
         if let teamIdentifier, !isTrustedExecutable(executable, teamIdentifier) { return nil }
-        let root = AcpmuxEnvironment.testRoot(environment) ?? AcpmuxEnvironment.sharedRoot(userHome: userHome)
-        let ownHome = build?.acpmuxHome(root: root) ?? root
-        let home: URL
-        let customHome = environment["ACPMUX_HOME"].flatMap { $0.isEmpty ? nil : $0 }
-            .flatMap { AcpmuxEnvironment.inheritsAnotherBuildsHome($0, ownHome: ownHome, root: root) ? nil : $0 }
-        if let customHome {
-            home = URL(fileURLWithPath: customHome, isDirectory: true)
-        } else {
-            home = ownHome
-        }
+        let route = AcpmuxEnvironment.resolveRoute(build: build, environment: environment, userHome: userHome, uid: uid)
+        let (home, socket) = (route.home, route.socket)
         // A test process never reaches the person's own daemons (AcpmuxEnvironment+TestGuard.swift).
         if let personsHome, Self.isPersonsAcpmuxHome(home, personsHome: personsHome) {
             Self.refuseInTest()
             return nil
         }
-        let configured = customHome == nil ? nil : environment["ACPMUX_SOCKET"].flatMap { $0.isEmpty ? nil : $0 }
-        let socket = AcpmuxEnvironment.socketPath(configured: configured, home: home, uid: uid)
         var childEnvironment = ["ACPMUX_HOME": home.path, "ACPMUX_SOCKET": socket,
                                 "ACPMUX_SECRET_TOOLS": "1"]
         childEnvironment.merge(launchEnvironment) { _, new in new }
@@ -91,9 +81,40 @@ nonisolated extension AcpmuxEnvironment {
         }
         return AcpmuxEnvironment(
             executable: executable, home: home, socketPath: socket,
-            daemonArguments: ownHome == root ? [] : ["--listen", "127.0.0.1:0"], childEnvironment: childEnvironment,
+            daemonArguments: route.isolatedBuild ? ["--listen", "127.0.0.1:0"] : [], childEnvironment: childEnvironment,
             passesPersonKeyAtSpawn: teamIdentifier == nil
         )
+    }
+
+    /// Gives the terminal daemon the app's custom ACP route so its message pump reaches the chats the app starts.
+    /// With the usual build home, the daemon launcher already has the build identity and fixed-home fallback.
+    public static func daemonRouteEnvironment(
+        build: BuildIdentity,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        userHome: URL = FileManager.default.homeDirectoryForCurrentUser,
+        uid: UInt32 = getuid()
+    ) -> [String: String] {
+        let route = resolveRoute(build: build, environment: environment, userHome: userHome, uid: uid)
+        guard route.overridesDefault else { return [:] }
+        if let personsHome = AcpmuxEnvironment.testProcessPersonsHome, Self.isPersonsAcpmuxHome(route.home, personsHome: personsHome) {
+            Self.refuseInTest()
+            return [:]
+        }
+        return ["ACPMUX_HOME": route.home.path, "ACPMUX_SOCKET": route.socket]
+    }
+
+    private static func resolveRoute(
+        build: BuildIdentity?, environment: [String: String], userHome: URL, uid: UInt32
+    ) -> (home: URL, socket: String, isolatedBuild: Bool, overridesDefault: Bool) {
+        let testRoot = AcpmuxEnvironment.testRoot(environment)
+        let root = testRoot ?? AcpmuxEnvironment.sharedRoot(userHome: userHome)
+        let ownHome = build?.acpmuxHome(root: root) ?? root
+        let customHome = environment["ACPMUX_HOME"].flatMap { $0.isEmpty ? nil : $0 }
+            .flatMap { AcpmuxEnvironment.inheritsAnotherBuildsHome($0, ownHome: ownHome, root: root) ? nil : $0 }
+        let home = customHome.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? ownHome
+        let configured = customHome == nil ? nil : environment["ACPMUX_SOCKET"].flatMap { $0.isEmpty ? nil : $0 }
+        let socket = AcpmuxEnvironment.socketPath(configured: configured, home: home, uid: uid)
+        return (home, socket, ownHome != root, customHome != nil || testRoot != nil)
     }
 
     /// The usual install directories, searched after `PATH`. The pane names

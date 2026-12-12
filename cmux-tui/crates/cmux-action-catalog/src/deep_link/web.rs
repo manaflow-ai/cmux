@@ -20,10 +20,20 @@ pub const START_AGENT_FROM_ANY_APP_PATH: &str = "/start-agent-from-any-app";
 /// The link `url` opens in this app, in the `cmux` scheme or `link_scheme`, or a cloud group's
 /// https form. A Chief subagent's chat opens only on this machine and when the app has a Chief
 /// (`has_chief`); legacy UUID links never.
+///
+/// A link another build minted (`cmux-nightly://tab/…` in a release or DEV app, `cmux-rc://agent/…`
+/// in Nightly) names the same tab, workspace or agent session, so it opens here too: the ids are
+/// the same in every build. Leo, 2026-12-12: links must work "not just nightly obviously, but the
+/// releases as well and dev build and yada yada". The webview's chips already read every build's
+/// scheme (`guest/appLink.ts` `CMUX_SCHEME`); this is the same rule (`is_build_scheme`).
 pub fn app_link(url: &str, link_scheme: &str, has_chief: bool) -> Option<DeepLink> {
     let components = Components::parse(url);
     let link = read_components(&components, CHIEF_SCHEME)
         .or_else(|| read_components(&components, link_scheme))
+        .or_else(|| {
+            let other = components.lower_scheme().filter(|s| is_build_scheme(s))?;
+            read_components(&components, &other)
+        })
         .map(|parsed| parsed.link)
         .or_else(|| group_web(url))?;
     match link.target {
@@ -33,6 +43,19 @@ pub fn app_link(url: &str, link_scheme: &str, has_chief: bool) -> Option<DeepLin
         | Target::LegacySurface { .. } => None,
         _ => Some(link),
     }
+}
+
+/// Whether `scheme` is a cmux build's own URL scheme: `cmux`, then any `-` or `.` separated
+/// lowercase segments (`cmux-nightly`, `cmux-rc`, `cmux-dev`, `cmux-dev-<tag>`, `cmux.<name>`), the
+/// webview's `CMUX_SCHEME` (`guest/appLink.ts`).
+pub fn is_build_scheme(scheme: &str) -> bool {
+    let Some(rest) = scheme.strip_prefix(CHIEF_SCHEME) else { return false };
+    let Some(tail) = rest.strip_prefix('-').or_else(|| rest.strip_prefix('.')) else {
+        return rest.is_empty();
+    };
+    tail.split(['-', '.']).all(|segment| {
+        !segment.is_empty() && segment.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    })
 }
 
 /// The cloud group link an https URL names (`https://cloud-api.cmux.dev/g/grp_…[/w/ws_…]`).
@@ -192,7 +215,7 @@ pub fn agent_reference(url: &str, link_scheme: &str) -> Option<String> {
         None => {
             let scheme = c.lower_scheme()?;
             let path = c.path();
-            if !(scheme == CHIEF_SCHEME || scheme == link_scheme.to_lowercase())
+            if !(scheme == link_scheme.to_lowercase() || is_build_scheme(&scheme))
                 || c.lower_host().as_deref() != Some("agent")
                 || !(path.is_empty() || path == "/")
                 || c.user.is_some()
@@ -213,10 +236,14 @@ pub fn agent_reference(url: &str, link_scheme: &str) -> Option<String> {
     is_agent_reference(&id).then_some(id)
 }
 
-/// Whether `url` opens an agent's chat: an agent link in `link_scheme` or an opaque reference.
+/// Whether `url` opens an agent's chat: an agent link in `link_scheme` or any build's scheme
+/// (`is_build_scheme`), or an opaque reference.
 pub fn opens_agent_chat(url: &str, link_scheme: &str) -> bool {
     agent_reference(url, link_scheme).is_some()
         || super::read(url, link_scheme).is_some_and(|parsed| parsed.link.target.is_agent())
+        || Components::parse(url).lower_scheme().filter(|s| is_build_scheme(s)).is_some_and(|s| {
+            super::read(url, &s).is_some_and(|parsed| parsed.link.target.is_agent())
+        })
 }
 
 /// `aid-` and 20 lowercase hex digits.

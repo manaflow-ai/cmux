@@ -6,7 +6,6 @@
 //! peer that cannot read them are checked. An upload past the old 1 GiB cap begins.
 #![cfg(unix)]
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, StoreMode};

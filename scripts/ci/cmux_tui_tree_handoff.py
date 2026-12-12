@@ -286,8 +286,61 @@ FLAKY_TEXT = re.compile(
     r"runner has received a shutdown signal|The hosted runner .* lost|runner .* did not connect", re.IGNORECASE)
 
 
+RATE_LIMIT_TEXT = re.compile(r"rate limit exceeded|secondary rate limit|too many requests", re.IGNORECASE)
+OTHER_FLAKY_TEXT = re.compile(
+    r"\bHTTP 5\d\d\b|\b50[234] (?:Bad Gateway|Service Unavailable|Gateway Time-?out)|GitHub server error|"
+    r"server error \(5\d\d\)|lost communication with the server|runner has received a shutdown signal|"
+    r"The hosted runner .* lost|runner .* did not connect", re.IGNORECASE)
+RATE_LIMIT_RESET_S = 3600
+
+
+def _epoch(stamp: Any) -> float | None:
+    try:
+        return datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+ERROR_LINE = re.compile(r"##\[error\](.*)")
+VOLATILE = re.compile(r"\b[0-9a-f]{7,40}\b|\b\d+(?:\.\d+)?\b|\d{4}-\d\d-\d\dT[\d:.]+Z?")
+
+
+def failure_signature(job: Mapping[str, Any], log_of: Callable[[Mapping[str, Any]], str | None]) -> str:
+    """A failed job's name and its error lines with ids, numbers and times blanked: equal signatures in two attempts
+    are the same failure."""
+    text = log_of(job) or ""
+    lines = sorted({VOLATILE.sub("#", m.group(1).strip()) for m in ERROR_LINE.finditer(text)})
+    return f"{job.get('name')}|" + "|".join(lines[:20])
+
+
+def repeated_failure(run: Mapping[str, Any], failed: list[Mapping[str, Any]],
+                     prior_jobs: Callable[[int, int], list[Mapping[str, Any]]] | None,
+                     log_of: Callable[[Mapping[str, Any]], str | None]) -> str | None:
+    """SAME_SIGNATURE_TWICE: when attempt N failed with the same signatures (job names and error lines) as attempt
+    N-1, nothing automatic re-runs it again, whatever the class: rate limit, 5xx, write-once conflict or a
+    re-runner's own failure (runs 48752020963, 48756431360, 48757528473, 2026-12-11)."""
+    attempt = int(run.get("run_attempt") or 1)
+    if attempt < 2 or prior_jobs is None or not failed:
+        return None
+    try:
+        before = [job for job in prior_jobs(int(run["id"]), attempt - 1) if job.get("conclusion") in ("failure", "timed_out")]
+    except (RuntimeError, OSError, ValueError):
+        return None
+    if not before:
+        return None
+    now_sigs = {failure_signature(job, log_of) for job in failed}
+    then_sigs = {failure_signature(job, log_of) for job in before}
+    if now_sigs != then_sigs:
+        return None
+    names = ", ".join(sorted({str(job.get("name")) for job in failed}))
+    return (f"attempts {attempt - 1} and {attempt} failed in {names} with the same errors: no automatic re-run "
+            "(SAME_SIGNATURE_TWICE)")
+
+
 def same_failure(run: Mapping[str, Any], jobs_of: Callable[[int], list[Mapping[str, Any]]],
-                 log_of: Callable[[Mapping[str, Any]], str | None]) -> str | None:
+                 log_of: Callable[[Mapping[str, Any]], str | None],
+                 now: Callable[[], float] = time.time,
+                 prior_jobs: Callable[[int, int], list[Mapping[str, Any]]] | None = None) -> str | None:
     """Why a re-run of RUN would fail the same way (None: re-run it). A run that did not fail, or whose failed jobs'
     logs name a 5xx, a rate limit or a lost runner, may be re-run. Any other failure is the commit's own (a preflight
     refusal, a compile error, a test): the same commit fails the same way. A failed job whose log cannot be read
@@ -297,13 +350,28 @@ def same_failure(run: Mapping[str, Any], jobs_of: Callable[[int], list[Mapping[s
     if run.get("conclusion") == "startup_failure":
         return None  # nothing ran: a runner or a workflow-file read, not the commit's steps
     failed = [job for job in jobs_of(int(run["id"])) if job.get("conclusion") in ("failure", "timed_out")]
+    repeat = repeated_failure(run, failed, prior_jobs, log_of)
+    if repeat:
+        return repeat
     if not failed:
         return None
+    rate_limited = []
     for job in failed:
         text = log_of(job)
         if text and FLAKY_TEXT.search(text):
-            return None
+            if not (RATE_LIMIT_TEXT.search(text) and not OTHER_FLAKY_TEXT.search(text)):
+                return None
+            rate_limited.append(job)
     names = ", ".join(sorted({str(job.get("name")) for job in failed}))
+    if rate_limited:
+        # RATE_LIMIT_NOT_RESET: nightly-next run 48726927703's adopt job failed persisting its attestation on the
+        # installation's spent hour; the re-run 13 min later hit the same limit in the same two jobs. A rate-limit
+        # failure is re-run only once its hour can have reset.
+        ended = [_epoch(job.get("completed_at")) for job in rate_limited]
+        if all(t is not None and now() - t < RATE_LIMIT_RESET_S for t in ended):
+            return (f"its attempt {run.get('run_attempt') or 1} failed in {names} on a GitHub rate limit under "
+                    f"{RATE_LIMIT_RESET_S // 60} min ago: a re-run now hits the same spent hour (RATE_LIMIT_NOT_RESET)")
+        return None
     return (f"its attempt {run.get('run_attempt') or 1} failed in {names} with no 5xx, rate limit or lost runner in "
             "the log: the same commit fails the same way (SAME_FAILURE_SKIP)")
 
@@ -357,6 +425,15 @@ def _list(path: str, key: str, *, run_id: int | None = None) -> list[dict]:
         raise RuntimeError(str(error)) from None
 
 
+def _job_log(repo: str, job_id: Any) -> subprocess.CompletedProcess[str]:
+    """A job's log. gh 2.82+ refuses a log's color escapes without --allow-escape-sequences; an older gh (a pool VM's
+    apt gh) refuses that flag ("unknown flag", run 48736278181), so the read is repeated without it."""
+    result = _gh("api", "--allow-escape-sequences", f"repos/{repo}/actions/jobs/{job_id}/logs")
+    if result.returncode != 0 and "unknown flag" in (result.stderr or ""):
+        result = _gh("api", f"repos/{repo}/actions/jobs/{job_id}/logs")
+    return result
+
+
 def _job_reader(repo: str) -> tuple[Callable[[int], list[Mapping[str, Any]]], Callable[[Mapping[str, Any]], str | None]]:
     """(jobs of a run, a job's log or None): the reads same_failure makes, one each, only for a failed run."""
     def jobs_of(run_id: int) -> list[Mapping[str, Any]]:
@@ -366,9 +443,16 @@ def _job_reader(repo: str) -> tuple[Callable[[int], list[Mapping[str, Any]]], Ca
             return []
 
     def log_of(job: Mapping[str, Any]) -> str | None:
-        result = _gh("api", "--allow-escape-sequences", f"repos/{repo}/actions/jobs/{job['id']}/logs")
+        result = _job_log(repo, job["id"])
         return result.stdout if result.returncode == 0 else None
     return jobs_of, log_of
+
+
+def prior_attempt_jobs(repo: str) -> Callable[[int, int], list[Mapping[str, Any]]]:
+    """The jobs of one earlier attempt of a run (same_failure's SAME_SIGNATURE_TWICE read)."""
+    def read(run_id: int, attempt: int) -> list[Mapping[str, Any]]:
+        return _list(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", "jobs", run_id=run_id)
+    return read
 
 
 def rerun_manifest(repo: str, run_id: int) -> tuple[subprocess.CompletedProcess[str], str]:
@@ -439,7 +523,7 @@ def rerun_published(repo: str, run_id: int, key: str) -> None:
         if not allowed:
             print(f"Not re-running run {deferred} ({branch}): {why}.")
             continue
-        same = same_failure(run, *_job_reader(repo))
+        same = same_failure(run, *_job_reader(repo), prior_jobs=prior_attempt_jobs(repo))
         if same:
             print(f"::notice title=re-run skipped::not re-running run {deferred} ({branch}): {same}.")
             continue
@@ -469,7 +553,7 @@ def handoff(repo: str, run_id: int, key: str) -> None:
         if job["id"] in logs:
             return logs[job["id"]]
         # gh refuses a log's color escapes without --allow-escape-sequences (as nightly_next_retry_exhausted.py).
-        result = _gh("api", "--allow-escape-sequences", f"repos/{repo}/actions/jobs/{job['id']}/logs")
+        result = _job_log(repo, job["id"])
         if result.returncode != 0:
             print(f"::warning::could not read the log of job {job['id']} ({job.get('name')}): {result.stderr.strip()}")
         logs[job["id"]] = result.stdout if result.returncode == 0 else None
@@ -510,7 +594,7 @@ def handoff(repo: str, run_id: int, key: str) -> None:
         if not allowed:
             print(f"Not re-running run {deferred} ({branch}): {why}.")
             continue
-        same = same_failure(record, *_job_reader(repo))
+        same = same_failure(record, *_job_reader(repo), prior_jobs=prior_attempt_jobs(repo))
         if same:
             print(f"::notice title=re-run skipped::not re-running run {deferred} ({branch}): {same}.")
             continue

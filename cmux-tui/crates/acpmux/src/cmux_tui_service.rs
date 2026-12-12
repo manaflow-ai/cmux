@@ -66,7 +66,7 @@ impl CmuxTuiGate for ConfiguredGate {
             (config.remote_daemon.clone(), config.remote_pipe.ssh)
         };
         let consent =
-            tokio::task::spawn_blocking(|| crate::cli::cloud_join::consent_status_for(&json!({})))
+            tokio::task::spawn_blocking(|| crate::cloud_join::consent_status_for(&json!({})))
                 .await
                 .unwrap_or_else(|_| json!({"consentRequired": true}));
         let admitted = admit_with(configured.as_deref(), ssh, &consent, port);

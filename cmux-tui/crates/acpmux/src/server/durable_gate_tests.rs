@@ -481,12 +481,14 @@ async fn a_full_disk_refuses_changes_at_once_answers_reads_and_never_stops_the_d
 /// full daemon, and nothing else ended the wait.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn prompts_as_the_disk_fills_are_answered_within_a_second() {
-    const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    fn fake() -> &'static str {
+        crate::manifest_path("/tests/fake_agent.py")
+    }
     let home = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
     let work = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
     let journal = SimStorage::new(66);
     let mut config: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", FAKE]}},
+        "harnesses": {"fake": {"argv": ["python3", fake()]}},
         "defaultHarness": "fake",
         "permissionPolicy": "approve-all",
     }))

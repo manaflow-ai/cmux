@@ -214,6 +214,23 @@ fn a_switch_never_swallows_the_global_output_flag() {
     assert_eq!(command, strings(&["move", "a", "--cwd", "/srv/w", "--to", "here"]));
 }
 
+/// `--force` is kept for the Cloud v2 bridge (bring back over a changed folder) and is
+/// acpmux's `--interrupt`, once, on a move to another machine.
+#[test]
+fn force_is_kept_and_reaches_acpmux_as_interrupt() {
+    let forced = request(&["move", "chat", "--force", "--to", "gcp-3"]).unwrap();
+    assert_eq!(forced.options, strings(&["--force"]));
+    assert_eq!(
+        acpmux_words(forced),
+        strings(&["session", "move", "chat", "--machine", "gcp-3", "--interrupt", "--json"])
+    );
+    let both = request(&["move", "chat", "--force", "--interrupt", "--to", "gcp-3"]).unwrap();
+    assert_eq!(
+        acpmux_words(both),
+        strings(&["session", "move", "chat", "--machine", "gcp-3", "--interrupt", "--json"])
+    );
+}
+
 #[test]
 fn via_is_read_and_never_reaches_acpmux() {
     let request =

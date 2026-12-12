@@ -3,7 +3,6 @@
 //! ticket's role. B enforces the role: a read-only machine reads and is
 //! refused everything else, and a revoked machine is cut off at once.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, HarnessProfile, PermissionPolicy, StoreMode};

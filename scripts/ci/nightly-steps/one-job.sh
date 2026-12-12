@@ -189,6 +189,37 @@ case "${1:-}" in
       done
       find "$tmp" -mindepth 1 -maxdepth 1 ! -name '_*' -exec rm -rf {} +
     fi
+    # The products stay on the builder for a grace period; only credentials go at once (RUNNER_TEMP, wiped above,
+    # holds the keychain and the key files). Leo, 2026-12-11: "throwing away asap is not good. it needs grace
+    # periods/etc. i mean, if it built successfully, we often ought to just keep that." The signed app, the final
+    # DMG, nightly-out and the tested digests move (same volume: no copy) to CMUX_NIGHTLY_KEEP_DIR/RUN-ATTEMPT-JOB;
+    # the newest CMUX_NIGHTLY_KEEP_RUNS (3) and any younger than 24 h stay; nothing is kept when the volume has under
+    # CMUX_NIGHTLY_KEEP_MIN_FREE_GB (30) free. CMUX_NIGHTLY_KEEP=off: wiped as before.
+    keep_root="${CMUX_NIGHTLY_KEEP_DIR:-${HOME:-/nonexistent}/.cmux-nightly-kept}"
+    if [ "${CMUX_NIGHTLY_KEEP:-on}" != off ] && [ -n "${GITHUB_RUN_ID:-}" ] &&
+       { [ -d signed ] || [ -d final-dmg ] || [ -d nightly-out ]; }; then
+      keep="$keep_root/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}-${GITHUB_JOB:-job}"
+      free_kb="$(df -Pk . 2>/dev/null | awk 'NR == 2 {print $4}')"
+      [[ "$free_kb" =~ ^[0-9]+$ ]] || free_kb=0
+      if [ "$(( free_kb / 1048576 ))" -ge "${CMUX_NIGHTLY_KEEP_MIN_FREE_GB:-30}" ] && mkdir -p "$keep"; then
+        for d in signed final-dmg nightly-out tested; do
+          if [ -e "$d" ]; then mv "$d" "$keep/" || true; fi
+        done
+        printf 'run=%s attempt=%s job=%s build_sha=%s build=%s kept=%s\n' "$GITHUB_RUN_ID" "${GITHUB_RUN_ATTEMPT:-1}" \
+          "${GITHUB_JOB:-}" "${BUILD_SHA:-}" "${NIGHTLY_BUILD:-}" "$(date -u +%FT%TZ)" > "$keep/kept.txt"
+        echo "kept this job's products in $keep"
+      else
+        echo "not keeping this job's products: $(( free_kb / 1048576 )) GB free, under CMUX_NIGHTLY_KEEP_MIN_FREE_GB ${CMUX_NIGHTLY_KEEP_MIN_FREE_GB:-30}"
+      fi
+      n=0
+      while IFS= read -r old; do
+        n=$((n + 1))
+        [ "$n" -gt "${CMUX_NIGHTLY_KEEP_RUNS:-3}" ] || continue
+        [ -n "$(find "$old" -maxdepth 0 -mmin +1440 2>/dev/null)" ] || continue
+        chmod -R u+w "$old" 2>/dev/null || true
+        rm -rf "$old"
+      done < <(ls -1dt "$keep_root"/*/ 2>/dev/null)
+    fi
     rm -rf signed signed-app-handoff final-dmg nightly-out nightly-deltas tested cef-runtime language-packs
     rm -f "${CHANNEL_DMG_PREFIX:-cmux-nightly-next-macos}"-*.delta
     python3 "$(dirname "$0")/../nightly_build_state.py" release || true

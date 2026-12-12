@@ -5,6 +5,7 @@ import CmuxMobileModel
 import CmuxMobileSupport
 import CmuxSpinner
 import Observation
+import CmuxTelemetryUplink
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -491,6 +492,12 @@ struct AgentChatsList: View {
         return updatingGate.isShown ? .updating(id: "agentChats.updating") : nil
     }
 
+    /// ``statusToast`` as the session timeline's word (its text names nothing, but a word is what is recorded).
+    private var statusToastWord: TimelineWord? {
+        guard statusToast != nil else { return nil }
+        return model.stale ? "stale_rows" : model.reconnecting ? "reconnecting" : "updating"
+    }
+
     var body: some View {
         let rows = model.visible
         List {
@@ -529,6 +536,9 @@ struct AgentChatsList: View {
         .cmuxRefreshable { await model.load(pulled: true) }
         .accessibilityIdentifier("agentChats.list")
         .cmuxMobileBanner(statusToast)
+        // The session timeline: which toast this screen showed, why (the link's phase) and for how long.
+        .onChange(of: statusToastWord?.value, initial: true) { _, _ in SessionTimeline.shared.setShown("chat_banner", state: statusToastWord) }
+        .onDisappear { SessionTimeline.shared.setShown("chat_banner", state: nil) }
         .onChange(of: model.refreshing, initial: true) { _, on in updatingGate.update(down: on) }
         // CHATS-LIVE: the rows take what the Mac tells this phone while the list is open.
         .background { AgentChatsLiveFollower(model: model) }

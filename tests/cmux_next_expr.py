@@ -21,7 +21,10 @@ class _UnsetIsEmpty(dict):
 
 
 class _RunnerPools(dict):
-    """Small GitHub-expression stand-in for `fromJSON(vars.RUNNER_POOLS).pool`."""
+    """Small GitHub-expression stand-in for `fromJSON(vars.RUNNER_POOLS).pool` and `fromJSON(vars.CI_LINUX_SPLIT || '{}')[key]`."""
+
+    def __missing__(self, key):
+        return ""
 
     def __getattr__(self, name):
         return self[name]

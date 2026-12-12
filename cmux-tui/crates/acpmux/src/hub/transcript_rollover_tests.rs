@@ -224,3 +224,29 @@ fn a_start_past_the_bound_with_a_call_open_resumes_the_original() {
     assert!(!d.join(format!("{NEW}.jsonl")).exists());
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn a_rollover_lookup_cannot_be_reused_for_another_transcript_source() {
+    let before: crate::store::SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": "s", "name": "s",
+        "harness": "claude", "cwd": "/tmp", "status": "idle",
+        "createdAt": 1, "updatedAt": 1,
+        "agentSessionId": SID, "agentSessionFamily": "claude"
+    }))
+    .unwrap();
+    let mut now = before.clone();
+    assert!(same_rollover_source(&before, &now));
+    now.name = "renamed".into();
+    assert!(same_rollover_source(&before, &now));
+    now.agent_session_id = Some(NEW.into());
+    assert!(!same_rollover_source(&before, &now));
+    now = before.clone();
+    now.harness = "claude-other-account".into();
+    assert!(!same_rollover_source(&before, &now));
+    now = before.clone();
+    now.chat_store = Some(PathBuf::from("/tmp/other-store"));
+    assert!(!same_rollover_source(&before, &now));
+    now = before.clone();
+    now.credential_connection = Some("other-account".into());
+    assert!(!same_rollover_source(&before, &now));
+}

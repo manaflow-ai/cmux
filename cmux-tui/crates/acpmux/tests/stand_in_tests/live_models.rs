@@ -3,7 +3,6 @@
 //! tests/fake_live_claude.py (stream-json control requests) and
 //! tests/fake_codex_app_server.py (`codex app-server` JSON-RPC lines).
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::live_models::{Cache, CacheKey, Cli, LiveModel, probe};

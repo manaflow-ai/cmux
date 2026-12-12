@@ -32,6 +32,9 @@ CARRIED: dict[frozenset[str], str] = {
     frozenset({"cmux-fleet-linux-x64", "cmux-has-netem"}):
         "owned-elastic-runners netem VM (cmux-ci owned_elastic_runners.py netem_request_allowed, NETEM_POOL_LABELS)",
     frozenset({"cmux-mac", "xcode-27.2"}): "owned Mac runners register both (cmux-gh runners --label xcode-27.2)",
+    frozenset({"cmux-mac", "cmux-gui-ready"}):
+        "the CI controller's GUI-session grant registers both (tests/test_ci_session_label_routing.py GUI_GRANT; "
+        "GitHub runners API 2026-12-11: a granted runner online with cmux-mac,cmux-gui-ready)",
 }
 # cmux-linux plus one size word of .github/runner-vocabulary.json's sizes: cmux-ci owned_elastic_runners.py serves every
 # size word (TIER_LABELS in its REQUIRED_LABELS, cmux-ci #532) as one JIT runner per queued job, registered with

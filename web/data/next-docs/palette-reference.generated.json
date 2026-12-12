@@ -8164,12 +8164,6 @@
           "command": null
         },
         {
-          "id": "machine.switch",
-          "title": "Switch Host…",
-          "shortcut": null,
-          "command": "cmux machine switch"
-        },
-        {
           "id": "macScreen.stopSharingThisMac",
           "title": "Turn Off Sharing This Mac",
           "shortcut": null,

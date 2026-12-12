@@ -30,7 +30,7 @@ async fn automatic_restart_capacity_switch_and_restore_preserve_background_work(
 
     const OPUS: &str = "claude-opus-5-5";
     const SONNET: &str = "claude-sonnet-5-5";
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake], "env": {"MODEL": "${model}"}}},
         "defaultHarness": "fake",
@@ -79,7 +79,7 @@ async fn a_codex_chat_stays_on_its_model_when_the_provider_asks_for_another() {
     use crate::hub::NewRequest;
 
     const SELECTED: &str = "gpt-6.2-sol";
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake], "env": {"MODEL": "${model}"}}},
         "defaultHarness": "fake",

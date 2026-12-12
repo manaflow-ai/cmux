@@ -12,7 +12,7 @@ set -euo pipefail
 version="${1:?usage: cut-rc.sh VERSION [SOURCE]}"
 source_ref="${2:-origin/feat-cmux-next}"
 [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || { echo "error: VERSION looks like v2.0.1, not $version" >&2; exit 2; }
-git fetch --quiet origin feat-cmux-next
+git fetch --no-recurse-submodules --quiet origin feat-cmux-next
 base="$(git rev-parse --verify "$source_ref^{commit}")"
 tree="$(git rev-parse "$base^{tree}")"
 commit="$(git commit-tree "$tree" -p "$base" -m "rc: cut $version" -m "Its own commit, never a feat-cmux-next tip (scripts/release/cut-rc.sh).")"

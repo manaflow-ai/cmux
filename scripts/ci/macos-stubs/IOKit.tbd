@@ -6,7 +6,29 @@ current-version: 275.0.0
 compatibility-version: 1.0.0
 exports:
   - targets:         [ x86_64-macos, arm64-macos ]
-    symbols:         [ '_IOObjectRelease', '_IOPMAssertionCreateWithName', '_IOPMAssertionRelease',
-                       '_IORegistryEntryCreateCFProperty', '_IOServiceGetMatchingService', '_IOServiceMatching',
-                       '_kIOMainPortDefault', '_kIOMasterPortDefault' ]
+    symbols:         [
+                       '_IOObjectRelease',
+                       '_IOPMAssertionCreateWithName',
+                       '_IOPMAssertionRelease',
+                       '_IORegistryEntryCreateCFProperty',
+                       '_IOServiceGetMatchingService',
+                       '_IOServiceMatching',
+                       '_SCDynamicStoreCopyMultiple',
+                       '_SCDynamicStoreCopyValue',
+                       '_SCDynamicStoreCreate',
+                       '_SCDynamicStoreCreateRunLoopSource',
+                       '_SCDynamicStoreNotifyValue',
+                       '_SCDynamicStoreSetNotificationKeys',
+                       '_SCDynamicStoreSetValue',
+                       '_SCPreferencesApplyChanges',
+                       '_SCPreferencesCommitChanges',
+                       '_SCPreferencesCreate',
+                       '_SCPreferencesCreateWithAuthorization',
+                       '_SCPreferencesGetValue',
+                       '_SCPreferencesLock',
+                       '_SCPreferencesRemoveValue',
+                       '_SCPreferencesSetValue',
+                       '_SCPreferencesUnlock',
+                       '_kIOMainPortDefault',
+                       '_kIOMasterPortDefault' ]
 ...

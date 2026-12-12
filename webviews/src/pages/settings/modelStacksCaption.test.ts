@@ -21,6 +21,6 @@ const native = (provider: string): ModelConnection =>
 test("a Google CLI sign-in is captioned Google account, other native sign-ins Subscription", () => {
   expect(connectionMethodLabel(native("antigravity"))).toBe("Google account");
   expect(connectionMethodLabel(native("gemini"))).toBe("Google account");
-  expect(connectionMethodLabel(native("cursor"))).toBe("Subscription");
+  expect(connectionMethodLabel(native("cursor"))).toBeUndefined();
   expect(connectionMethodLabel(native("antigravity"), "Google AI Pro")).toBe("Google AI Pro");
 });

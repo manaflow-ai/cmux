@@ -55,7 +55,7 @@ jobs:
   linux-build:
     name: build on Linux and compare (no Apple SDK)
     needs: [mac-build]
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-l' }} # host pin: the darwin cross build lane (was vars.LINUX_RUNNER_DARWIN_CROSS)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-build-l' }} # the build VM label: cmux-need-l started no job in 24 h on 2026-12-12 (tests/test_macos_cross_parity_route.py)
     # Cold, this job builds both macOS targets one after the other: on cmux-need-l (LINUX_RUNNER_DARWIN_CROSS)
     # run 44985475776 took 1934 s for aarch64-apple-darwin alone and was cancelled at 60 min mid x86_64. 90 fits two cold targets.
     timeout-minutes: 90
@@ -83,8 +83,22 @@ jobs:
       - name: Init ghostty submodule
         run: git submodule update --init --depth 1 ghostty-next
 
+      # The apt LLVM 19 stays for what the system packages bring (lld's libxml2); the build uses LLVM 21 below.
       - name: Install LLVM 19 (clang, ld64.lld, llvm tools)
         run: bash scripts/ci/apt-ensure.sh clang-19 lld-19 llvm-19
+
+      # Ubuntu 24.04's clang 19.1.1 left 10 _aws_lc_0_47_0_* functions (SHA1_Init, MD5_Init, ...) exported in
+      # cmux-tui-acpmux that Apple clang 21 inlines at -Oz and dead-strips, so exported_symbols failed (run
+      # 48705444087, job 149741647929). LLVM 21 inlines them as Apple's does. The runners have no sudo, so the
+      # pinned LLVM 21.1.8 slim tree comes from the CI cache bucket into the job's temp dir, checked against
+      # scripts/ci/llvm-toolchain.pin (scripts/ci/llvm-r2.sh; cmux-next-fast-tier-seed.yml seeds it). A miss fails:
+      # nothing is downloaded from a third-party host here.
+      - name: Fetch the pinned LLVM 21 (CI cache bucket, checksum-verified)
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          bin="$(bash scripts/ci/llvm-r2.sh fetch "$RUNNER_TEMP/llvm" | tail -1)"
+          { echo "LLVM_BIN=$bin"; echo "LLVM_VERSION=21"; } >> "$GITHUB_ENV"
 
       - name: Resolve Ghostty Zig version
         id: ghostty-zig-version

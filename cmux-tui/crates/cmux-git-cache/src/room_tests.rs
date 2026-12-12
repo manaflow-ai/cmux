@@ -14,8 +14,12 @@ fn floor_is_capped_on_big_disks() {
     let gib = 1u64 << 30;
     // A lane VM: 52 GiB free of 257 GiB was refused by the old 64 GiB floor.
     assert!(above_floor(52 * gib, 257 * gib));
-    assert!(above_floor(17 * gib, 257 * gib));
-    assert!(!above_floor(16 * gib, 257 * gib));
+    assert!(above_floor(33 * gib, 257 * gib));
+    assert!(
+        !above_floor(32 * gib, 257 * gib),
+        "a 30 GiB critical-low line sits under the cache floor"
+    );
+    assert!(!above_floor(29 * gib, 228 * gib), "29 GiB of a 228 GiB disk is no room");
     assert_eq!(floor_bytes(20 * gib), 5 * gib, "Cloud's 20 GiB disk keeps its 5 GiB floor");
 }
 

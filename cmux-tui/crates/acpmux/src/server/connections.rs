@@ -1216,6 +1216,23 @@ fn superseded_gemini(mut rows: Vec<Connection>) -> Vec<Connection> {
     rows
 }
 
+/// The CLIs' own sign-ins Models lists (Antigravity, Gemini CLI, Grok Build, Cursor), for the route
+/// list's `builtins`, so the model picker names each as Settings does: its family, then its email.
+pub(super) fn native_builtins(config: &config::Config) -> Vec<(String, Option<String>)> {
+    superseded_gemini(
+        NATIVE_SIGN_INS
+            .into_iter()
+            .filter_map(|(agent, id, label)| {
+                let cli = super::agent_login::cli_for(config, agent, None)?;
+                native_sign_in(agent, id, label, &cli)
+            })
+            .collect(),
+    )
+    .into_iter()
+    .filter_map(|row| Some((row.families.into_iter().next()?, row.email)))
+    .collect()
+}
+
 async fn include_native_sign_ins(hub: &Hub, mut state: Value) -> Value {
     let Some(connections) = state.get_mut("connections").and_then(Value::as_array_mut) else {
         return state;
