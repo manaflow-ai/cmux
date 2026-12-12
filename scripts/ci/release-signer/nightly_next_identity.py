@@ -46,6 +46,10 @@ def stamp(plist: dict) -> None:
     plist["CFBundleName"] = name
     plist["CFBundleDisplayName"] = name
     plist["CFBundleIdentifier"] = bundle_id
+    # Match CEFProfileStorage's <Application Support>/<bundle id>/Chromium so Chromium 159+
+    # GetDefaultUserDataDirectory() treats canonical launches as default (v10) and isolates
+    # foreign --user-data-dir paths (KeychainKeyProviderUserDataDirProtection).
+    plist["CrProductDirName"] = f"{bundle_id}/Chromium"
     try:
         url_type = plist["CFBundleURLTypes"][1]
         url_type_name = url_type["CFBundleURLName"]

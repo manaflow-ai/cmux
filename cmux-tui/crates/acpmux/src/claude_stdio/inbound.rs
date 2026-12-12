@@ -77,6 +77,15 @@ impl Translator {
             Message::notification(method::SESSION_UPDATE, json!({"sessionId": sid, "update": u}))
         };
         let mut out = Vec::new();
+        // A subagent line of a resume this harness never started: it runs again (`place_resume`).
+        if parent.is_some()
+            && let Some(running) = self.place_resume(line).await
+        {
+            out.push(Message::notification(
+                method::SESSION_UPDATE,
+                json!({"sessionId": self.acp_session_id, "update": running}),
+            ));
+        }
         // A local slash command answers with a synthetic assistant line, or
         // `/clear` with its reset, before its result (Claude Code 2.1.299);
         // `/compact` with its boundary, and nothing else (2.1.303).
@@ -655,6 +664,15 @@ impl Translator {
                     {
                         self.dir_rules_hook(&rid, req).await;
                     }
+                    // One of the person's hook providers (hook_providers.rs): answered off
+                    // the reader, by its deadline.
+                    Some("hook_callback")
+                        if req.get("callback_id").and_then(Value::as_str).is_some_and(|id| {
+                            id.starts_with(crate::hook_providers::CALLBACK_PREFIX)
+                        }) =>
+                    {
+                        self.provider_hook(&rid, req);
+                    }
                     // A registered hook fired: answered with no decision (hook_callback.rs).
                     Some("hook_callback") => self.answer_hook_callback(&rid, req).await,
                     // Anything else (mcp_message) is declined with an error
@@ -806,13 +824,9 @@ impl Translator {
                 if cancelled_compaction {
                     self.cancelled_compaction.store(false, Ordering::SeqCst);
                 }
-                // `is_error` with a success subtype is how Claude reports a
-                // usage limit or an API refusal: a failed turn, not a reply.
-                // So is a "success" right after Claude Code's own API error line (`api_error.rs`).
-                let api_failure =
-                    super::api_error::failure(line, self.api_error.lock().await.take());
-                let is_error = line.get("is_error").and_then(Value::as_bool).unwrap_or(false)
-                    || api_failure.is_some();
+                // Whether the result fails its turn, and with what (`api_error::verdict`).
+                let (api_failure, is_error, soft_errors) =
+                    super::api_error::verdict(line, self.api_error.lock().await.take());
                 // A resumed process emits one empty result (num_turns 0, no
                 // API time) right after its system/init, before the real
                 // turn. That is startup noise, not the end of our prompt; a
@@ -992,7 +1006,7 @@ impl Translator {
                 let continue_counts =
                     Some(self.stop_continue.lock().await.turn_ended()).filter(|_| {
                         self.stop_condition.load(Ordering::Relaxed)
-                            && crate::hub::stop_condition::continue_enabled()
+                            && crate::stop_continue::continue_enabled()
                     });
                 // And its path rules' counts, while that feature is on (path_rules.rs).
                 let path_rule_counts =
@@ -1038,6 +1052,9 @@ impl Translator {
                     if let Some(bytes) = &hook_bytes {
                         claude.set("hookBytes", bytes.clone());
                     }
+                    if let Some(errors) = &soft_errors {
+                        claude.set("errors", json!(errors));
+                    }
                     let mut meta = json!({"claude": claude});
                     let mut hm = serde_json::Map::new();
                     if let Some(dedupe) = dedupe_counts {
@@ -1053,10 +1070,7 @@ impl Translator {
                         hm.insert("cacheAlarm".into(), misses);
                     }
                     if let Some(counts) = continue_counts {
-                        hm.insert(
-                            crate::hub::stop_condition::CONTINUE_FEATURE.into(),
-                            counts.to_json(),
-                        );
+                        hm.insert(crate::stop_continue::CONTINUE_FEATURE.into(), counts.to_json());
                     }
                     if !hm.is_empty() {
                         meta.set("harnessMagic", Value::Object(hm));
@@ -1185,22 +1199,34 @@ impl Translator {
     /// `subagent_state_update` with its tool id when it ended.
     async fn subagent_task(&self, sub: &str, line: &Value) -> Option<(Value, Option<String>)> {
         let task = line.get("task_id").and_then(Value::as_str).unwrap_or("");
-        // SendMessage resumed an agent that failed: its task starts again under the SendMessage
-        // call, and it is that subagent running again (its lines still name its Agent call).
+        // SendMessage resumed an agent that ended (failed, or done and given more work): its task
+        // starts again under the SendMessage call, and it is that subagent running again (its
+        // lines still name its Agent call).
         let resumed = {
-            let mut failed = self.failed_agents.lock().await;
-            let at = failed.iter().position(|(agent, _, _)| !task.is_empty() && agent == task);
-            at.filter(|_| sub == "task_started").and_then(|at| failed.remove(at))
+            let mut ended = self.ended_agents.lock().await;
+            let at = ended.iter().position(|(agent, _, _)| !task.is_empty() && agent == task);
+            at.filter(|_| sub == "task_started").and_then(|at| ended.remove(at))
         };
         if let Some((_, tool, child)) = resumed {
-            self.subagents.lock().await.insert(tool.clone(), child.clone());
-            self.background_subagents.lock().await.insert(tool.clone());
-            self.subagent_tasks.lock().await.insert(task.to_owned(), tool);
-            let update = json!({"sessionUpdate": "subagent_state_update",
-                "subagentSessionId": child, "state": "running", "agentId": task});
-            return Some((update, None));
+            return Some((self.running_again(task, &tool, &child).await, None));
         }
-        let tool = self.task_tool(line).await?;
+        let Some(tool) = self.task_tool(line).await else {
+            // A resume of an agent this harness never started (a harness before it ran it): its
+            // first line names its Agent call (`place_resume`).
+            if sub == "task_started"
+                && !task.is_empty()
+                && line.get("task_type").and_then(Value::as_str) == Some("local_agent")
+            {
+                let mut unplaced = self.unplaced_resumes.lock().await;
+                if !unplaced.iter().any(|agent| agent == task) {
+                    if unplaced.len() >= MAX_ENDED_AGENTS {
+                        unplaced.pop_front();
+                    }
+                    unplaced.push_back(task.to_owned());
+                }
+            }
+            return None;
+        };
         if !self.subagents.lock().await.contains_key(&tool) {
             return None;
         }
@@ -1266,10 +1292,39 @@ impl Translator {
             self.failed_with(&mut update, &tool, &child, agent, error).await;
         } else if let Some(agent) = agent {
             // Any end says which agent it was, so a page holding only the end names it
-            // (cmux#33292); only a failed one is kept to resume.
+            // (cmux#33292), and is kept: a SendMessage that continues it reports it running.
             update.set("agentId", json!(agent));
+            self.remember_ended(agent, &tool, &child).await;
         }
         Some((update, Some(tool)))
+    }
+
+    /// A resumed agent tracked again under its Agent call `tool` and session `child`, and its
+    /// `subagent_state_update` saying it runs in the background: the hub counts it as work
+    /// below the chat (`subagentsRunning`), so the idle pass leaves its harness up.
+    async fn running_again(&self, task: &str, tool: &str, child: &str) -> Value {
+        self.subagents.lock().await.insert(tool.to_owned(), child.to_owned());
+        self.background_subagents.lock().await.insert(tool.to_owned());
+        self.subagent_tasks.lock().await.insert(task.to_owned(), tool.to_owned());
+        json!({"sessionUpdate": "subagent_state_update", "subagentSessionId": child,
+            "state": "running", "agentId": task, "background": true})
+    }
+
+    /// A subagent line of a resume this harness never started (`unplaced_resumes`): its
+    /// `agent_id` and its Agent call (`parent_tool_use_id`) place it, and it runs again.
+    pub(super) async fn place_resume(&self, line: &Value) -> Option<Value> {
+        let agent = line.get("agent_id").and_then(Value::as_str).filter(|v| !v.is_empty())?;
+        let tool = line.get("parent_tool_use_id").and_then(Value::as_str)?;
+        {
+            let mut unplaced = self.unplaced_resumes.lock().await;
+            let at = unplaced.iter().position(|a| a == agent)?;
+            unplaced.remove(at);
+        }
+        if self.subagents.lock().await.contains_key(tool) {
+            return None;
+        }
+        let child = self.line_session(Some(tool));
+        Some(self.running_again(agent, tool, &child).await)
     }
 
     /// The Agent call a task line is about: its `tool_use_id` when that is a subagent's, else
@@ -1300,13 +1355,18 @@ impl Translator {
         }
         if let Some(agent) = agent {
             update.set("agentId", json!(agent));
-            let mut failed = self.failed_agents.lock().await;
-            failed.retain(|(a, _, _)| *a != agent);
-            if failed.len() >= MAX_FAILED_AGENTS {
-                failed.pop_front();
-            }
-            failed.push_back((agent, tool.to_owned(), child.to_owned()));
+            self.remember_ended(agent, tool, child).await;
         }
+    }
+
+    /// Keeps an ended plain agent for a SendMessage resume (`ended_agents`).
+    async fn remember_ended(&self, agent: String, tool: &str, child: &str) {
+        let mut ended = self.ended_agents.lock().await;
+        ended.retain(|(a, _, _)| *a != agent);
+        if ended.len() >= MAX_ENDED_AGENTS {
+            ended.pop_front();
+        }
+        ended.push_back((agent, tool.to_owned(), child.to_owned()));
     }
 
     /// Records a new Agent or Workflow tool call as a subagent session and

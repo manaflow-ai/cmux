@@ -17,6 +17,9 @@
          location = "group:CmuxAgentCursor">
       </FileRef>
       <FileRef
+         location = "group:CmuxAgentCursorKit">
+      </FileRef>
+      <FileRef
          location = "group:CmuxAgentQuestion">
       </FileRef>
       <FileRef
@@ -84,6 +87,12 @@
       </FileRef>
       <FileRef
          location = "group:CmuxSpinner">
+      </FileRef>
+      <FileRef
+         location = "group:CmuxSurfaceLatency">
+      </FileRef>
+      <FileRef
+         location = "group:CmuxTelemetryUplink">
       </FileRef>
       <FileRef
          location = "group:CmuxTerminalSizing">

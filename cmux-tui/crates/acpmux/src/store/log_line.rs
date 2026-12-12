@@ -2,6 +2,30 @@
 //! offset of a seq in a segment, and a segment's lines newest first.
 
 use super::*;
+use std::sync::LazyLock;
+
+/// A byte string to look for in log lines, its searcher built once. `memchr::memmem::find`
+/// builds a searcher on every call; once per line of a long log that cost more than the search
+/// (a subagent's newest page of a 41,731-line chat: a fifth of its time in searcher builds).
+pub(crate) struct Needle(memchr::memmem::Finder<'static>);
+
+impl Needle {
+    pub(crate) fn new(bytes: &[u8]) -> Self {
+        Self(memchr::memmem::Finder::new(bytes).into_owned())
+    }
+
+    /// Whether `line` holds it.
+    pub(crate) fn in_line(&self, line: &[u8]) -> bool {
+        self.0.find(line).is_some()
+    }
+}
+
+/// The needles every scan looks for, each built once.
+pub(crate) static MSG_KEY: LazyLock<Needle> = LazyLock::new(|| Needle::new(b"\"msg\":"));
+pub(crate) static HOST_SEQ_KEY: LazyLock<Needle> = LazyLock::new(|| Needle::new(b"\"hostSeq\""));
+pub(crate) static SPAWN_AGENT: LazyLock<Needle> = LazyLock::new(|| Needle::new(b"\"spawnAgent\""));
+pub(crate) static SUBAGENT_OBJECT: LazyLock<Needle> =
+    LazyLock::new(|| Needle::new(b"\"subagent\":{"));
 
 /// One record as [`Store::scan_heads`] passes it: the fields a log line holds before its `msg`,
 /// and the whole record on demand.
@@ -46,8 +70,8 @@ impl<'a> RecordHead<'a> {
         let host_seq = record_host_seq(body);
         // A `hostSeq` anywhere but last is not the daemon's field order.
         let head = body.get(..160).unwrap_or(body);
-        let head = head.get(..memchr::memmem::find(head, b"\"msg\":")?).unwrap_or_default();
-        if host_seq.is_none() && memchr::memmem::find(head, b"\"hostSeq\"").is_some() {
+        let head = head.get(..MSG_KEY.0.find(head)?).unwrap_or_default();
+        if host_seq.is_none() && HOST_SEQ_KEY.in_line(head) {
             return None;
         }
         Some(Self {
@@ -70,9 +94,9 @@ impl<'a> RecordHead<'a> {
 
     /// Whether the record's line may hold `needle`: true for a record held parsed, so a reader
     /// uses it only to pass a record it surely does not need.
-    pub fn may_contain(&self, needle: &[u8]) -> bool {
+    pub(crate) fn may_contain(&self, needle: &Needle) -> bool {
         match self.body {
-            HeadBody::Line(line) => memchr::memmem::find(line, needle).is_some(),
+            HeadBody::Line(line) => needle.in_line(line),
             HeadBody::Parsed(_) => true,
         }
     }
@@ -80,8 +104,10 @@ impl<'a> RecordHead<'a> {
 
 #[cfg(test)]
 thread_local! {
-    /// Log lines parsed on this thread by `scan` and `scan_heads` (tests count them).
+    /// Log lines parsed on this thread by `scan`, `scan_heads` and `scan_back` (tests count them).
     pub(crate) static PARSED_LINES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Those lines' bytes.
+    pub(crate) static PARSED_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Log lines whose head [`line_head`] read on this thread (tests count them).
     pub(crate) static HEADS_READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -89,7 +115,10 @@ thread_local! {
 /// Parses one log line into its record.
 pub(super) fn parse_record(line: &[u8]) -> serde_json::Result<EventRecord> {
     #[cfg(test)]
-    PARSED_LINES.with(|n| n.set(n.get() + 1));
+    {
+        PARSED_LINES.with(|n| n.set(n.get() + 1));
+        PARSED_BYTES.with(|n| n.set(n.get() + line.len() as u64));
+    }
     serde_json::from_slice(line)
 }
 

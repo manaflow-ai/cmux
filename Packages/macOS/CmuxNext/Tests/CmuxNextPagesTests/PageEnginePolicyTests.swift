@@ -1,4 +1,6 @@
+import Foundation
 @testable import CmuxNextPages
+import CmuxNextPagesTestSupport
 import CmuxNextSettings
 import Testing
 
@@ -89,6 +91,16 @@ struct PageEnginePolicyTests {
     @Test func aPooledSpareIsWebKitWhateverThePolicySays() {
         #expect(PageEngineDecision.chromium.webKitOnly == PageEngineDecision(engine: .webKit))
         #expect(PageEngineDecision.webKit(.nativeHooks).webKitOnly == .webKit(.nativeHooks))
+    }
+
+    /// A tagged DEV build launched with `CMUX_NEXT_PAGES_DEV_URL` (`reload.sh --launch`) shows its
+    /// pages on WebKit, whose scheme handler serves the dev server: on Chromium they kept the
+    /// bundled files, so a save never reached them.
+    @Test func aLaunchDevServerPutsAChromiumPageOnWebKit() {
+        let server = PageDevServer(root: URL(string: "http://127.0.0.1:4300/")!)
+        let hosting = FakeChromiumHosting()
+        #expect(PageWebView.engineDecision(for: Self.plain, options: .standard, hosting: hosting, devServer: server)
+            == .webKit(.liveWebOverride))
     }
 
     @Test func withoutAChromiumHostAPageIsOnWebKitForThatReason() {

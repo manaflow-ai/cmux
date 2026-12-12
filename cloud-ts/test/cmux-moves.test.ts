@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ChatEvent, CreateThreadRequest } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
+import type { CreateTokenResponse, SessionResponse } from "@cloud-ts/protocol/ext/accounts";
 import type { LocalChat, LocalChats } from "../apps/cmux-bridge/src/acpmux.ts";
 import { Bridge } from "../apps/cmux-bridge/src/bridge.ts";
 import { CLOUD } from "../apps/cmux-bridge/src/extras.ts";
@@ -46,7 +47,18 @@ beforeAll(async () => {
     process.env[k] = v;
   }
   // A fake `gh` whose login is the fake GitHub's person.
-  writeFileSync(join(tmp, "gh"), `#!/bin/sh\n[ "$1 $2" = "auth token" ] && cat "${tmp}/gh-token" 2>/dev/null && exit 0\nexit 1\n`);
+  writeFileSync(
+    join(tmp, "gh"),
+    `#!/bin/sh
+if [ "$1 $2 $3" = "auth status --json" ]; then
+  [ -f "${tmp}/gh-token" ] || exit 1
+  echo '{"hosts":{"github.com":[{"active":true,"host":"github.com","login":"octocat"}]}}'
+  exit 0
+fi
+[ "$1 $2" = "auth token" ] && cat "${tmp}/gh-token" 2>/dev/null && exit 0
+exit 1
+`,
+  );
   chmodSync(join(tmp, "gh"), 0o755);
   writeFileSync(join(tmp, "gh-token"), "ghp_person\n");
   app = await start({
@@ -57,7 +69,14 @@ beforeAll(async () => {
     idlePauseMs: 0,
     development: false,
     features: [...FEATURES.filter((f) => f.name !== "github" && f.name !== "move"), githubFeature({ fetch: gh.fetch }), moveFeature({ leaseMs: 60_000, sweepMs: 0 })],
-    env: { ...process.env, ...GITHUB_ENV, CLOUD_TS_REPO_URL_TEMPLATE: `file://${tmp}/src/{owner}/{name}` },
+    env: {
+      ...process.env,
+      ...GITHUB_ENV,
+      CLOUD_TS_REPO_URL_TEMPLATE: `file://${tmp}/src/{owner}/{name}`,
+      CLOUD_TS_PAUSED_POOL: "sm:1",
+      CLOUD_TS_WARM: "",
+      CLOUD_TS_SIGNUP: "open",
+    },
   });
   client = new CloudClient({ baseUrl: app.url });
 }, 60_000);
@@ -154,7 +173,7 @@ type Meta = { threadId: string | null; move?: { state: string; to: string; at?: 
 const bridges: { close(): void }[] = [];
 
 /** A bridge in this process and the cmux side of its ACP. */
-function bridge(local: Local, name: string, env: Record<string, string> = {}) {
+function bridge(local: Local, name: string, env: Record<string, string> = {}, token?: string) {
   const updates: (Json & { sessionUpdate: string; content?: { text?: string } })[] = [];
   let cmux!: RpcPeer;
   const peer = new RpcPeer((line) => queueMicrotask(() => cmux.feed(line)));
@@ -169,6 +188,7 @@ function bridge(local: Local, name: string, env: Record<string, string> = {}) {
   const statePath = join(tmp, name, "sessions.json");
   const b = new Bridge(peer, {
     baseUrl: app.url,
+    token,
     agent: "claude",
     size: "sm",
     statePath,
@@ -212,9 +232,19 @@ async function onMachine(threadId: string, ...cmd: string[]): Promise<string> {
   return (await app.control.exec(t.machineId!, cmd, t.cwd!)).stdout.trim();
 }
 
-test("Move to Cloud, Bring Back with its conflict and force, and a second move, asked the way the composer page asks", async () => {
+test("the composer's Move to Cloud uses a spare as the signed-in person, and a second move reuses the machine", async () => {
+  const signup = await fetch(`${app.url}/v1/auth/signup`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "composer-move@example.test", password: "test composer move" }),
+  });
+  expect(signup.status).toBe(200);
+  const { user, team } = (await signup.json()) as SessionResponse;
+  const cookie = signup.headers.get("set-cookie")!.split(";", 1)[0]!;
+  const { token } = await client.call<CreateTokenResponse>("POST", "/v1/tokens", { name: "composer move" }, { cookie });
+  const spare = await until(() => app.sql.get<{ machine_id: string }>("SELECT machine_id FROM lifecycle_spares WHERE size = 'sm' AND state = 'paused'"));
   const local = new Local();
-  const b = bridge(local, "page");
+  const b = bridge(local, "page", {}, token);
   const repo = makeRepo("proj");
   const chat = await local.start(repo);
   expect(await local.say(chat, "the word is heron")).toBe("turn 1: the word is heron");
@@ -228,6 +258,8 @@ test("Move to Cloud, Bring Back with its conflict and force, and a second move, 
   expect(up.move).toMatchObject({ state: "done", to: "cloud" });
   expect(up.moved).toMatchObject({ local: chat, place: "cloud", policy: "cloud" });
   const threadId = up.threadId!;
+  expect(app.control.getThread(threadId)).toMatchObject({ machineId: spare.machine_id, createdBy: user.id, teamId: team.id });
+  expect(app.control.getMachine(spare.machine_id)).toMatchObject({ state: "ready", teamId: team.id });
   expect(local.chats.get(chat)!.session).toBeNull(); // the local harness stopped
   // The chat shows the conversation so far, and the folder is on the machine with its uncommitted work.
   expect(b.text(cloud, "user_message_chunk")).toBe("the word is heron");
@@ -302,6 +334,7 @@ test("AutoCloud: a chat set to auto moves at sleep through presence, shows as a 
   const repo = makeRepo("auto-proj");
   const chat = await local.start(repo);
   expect(await local.say(chat, "before sleep")).toBe("turn 1: before sleep");
+  local.chats.get(chat)!.working = true;
   const auto = new AutoCloud(b.deps);
 
   const set = await place(b.deps, chat, "auto");
@@ -315,14 +348,14 @@ test("AutoCloud: a chat set to auto moves at sleep through presence, shows as a 
   expect(local.chats.get(chat)!.session).toBeNull();
   expect(local.opened).toHaveLength(1);
   const cloud = local.opened[0]!;
-  await until(() => b.text(cloud) === "turn 1: before sleep");
-  expect(await b.prompt(cloud, "while away")).toBe("turn 2: while away");
+  await until(() => b.text(cloud) === "turn 1: before sleep|turn 2: Continue.");
+  expect(await b.prompt(cloud, "while away")).toBe("turn 3: while away");
   expect(b.deps.registry.find(chat)).toMatchObject({ place: "cloud", policy: "auto", session: cloud });
 
   // Wake: the idle chat comes home and the local harness resumes with the Cloud turn.
   expect(await auto.tick("awake")).toEqual([{ action: "bring_back", chatId: set.chatId }]);
   expect(b.deps.registry.find(chat)).toMatchObject({ place: "local", policy: "auto" });
-  expect(await local.say(chat, "awake again")).toBe("turn 3: awake again");
+  expect(await local.say(chat, "awake again")).toBe("turn 4: awake again");
 
   // The next sleep reuses the Cloud chat: no second one opens.
   await auto.tick("sleeping");
@@ -347,7 +380,9 @@ test("use my GitHub login rides at the start and later, follows the setting, and
     return { chat, threadId: app.control.listThreads().find((t) => t.clientRef === chat)!.id };
   };
 
-  // The setting, as cmux reads it: on unless the person's file turns it off; a broken file carries nothing.
+  // The setting, as cmux reads it: strictly opt-in (false when unset); a broken file carries nothing.
+  expect(useMyGitHubLogin(env)).toBe(false);
+  writeFileSync(settings, '{ // comment\n "cloud": { "useMyGitHubLogin": true, },\n}');
   expect(useMyGitHubLogin(env)).toBe(true);
   writeFileSync(settings, '{ // comment\n "cloud": { "useMyGitHubLogin": false, },\n}');
   expect(useMyGitHubLogin(env)).toBe(false);
@@ -355,12 +390,12 @@ test("use my GitHub login rides at the start and later, follows the setting, and
   expect(useMyGitHubLogin(env)).toBe(false);
   expect(useMyGitHubLogin({ ...env, CMUX_CLOUD_V2_GITHUB_LOGIN: "on" })).toBe(true);
 
-  // On: the token of this computer's gh rides in the thread's start; git on the machine uses it.
+  // On: Mac reverse proxy metadata rides in the thread's start (ZERO tokens leave the Mac).
   writeFileSync(settings, '{ "cloud.useMyGitHubLogin": true }');
   const on = await startIn("app");
-  expect(await status(on.threadId)).toMatchObject({ githubLogin: "carried", githubUser: "octocat", source: "login", needs: null });
+  expect(await status(on.threadId)).toMatchObject({ githubLogin: "carried", githubUser: "octocat", source: "login", proxy: true, needs: null });
   expect(b.text(on.chat)).toBe("GIT_TOKEN_SOURCE=login");
-  // The token is nowhere on this computer's side but gh: not in the chat map, the registry or the thread.
+  // The token is nowhere on this computer's side or control plane: not in the chat map, registry, or thread.
   expect(readFileSync(b.statePath, "utf8")).not.toContain("ghp_person");
   expect(JSON.stringify(app.control.getThread(on.threadId))).not.toContain("ghp_person");
 
@@ -372,24 +407,21 @@ test("use my GitHub login rides at the start and later, follows the setting, and
   await expect(b.option(off.chat, CLOUD.github, "carry")).rejects.toThrow(/cloud.useMyGitHubLogin is off/);
   const card = (await b.option(off.chat, CLOUD.github, "connect")).github as { connectUrl: string; needs: string };
   expect(card.connectUrl).toStartWith(`${WEB}/apps/cmux-cloud-test/installations/new?state=`);
-  // The person installs the App in the browser; GitHub returns to the control plane.
+  // The person installs the App in the browser; GitHub returns to the control plane with OAuth code.
   const state = new URL(card.connectUrl).searchParams.get("state");
-  expect((await fetch(`${app.url}/v1/github/callback?installation_id=101&setup_action=install&state=${state}`, { headers: { accept: "application/json" } })).status).toBe(200);
+  expect((await fetch(`${app.url}/v1/github/callback?installation_id=101&setup_action=install&state=${state}&code=good-code`, { headers: { accept: "application/json" } })).status).toBe(200);
   expect((await b.option(off.chat, CLOUD.github, "status")).github).toMatchObject({ needs: null, source: "app", login: "not_carried" });
 
-  // Turned on later: the next prompt carries the login to the running thread (PUT .../login).
-  writeFileSync(settings, "{}");
+  // Turned on later: the next prompt enables Mac proxy metadata on the running thread (no raw token sent).
+  writeFileSync(settings, '{ "cloud.useMyGitHubLogin": true }');
   await b.prompt(off.chat, "env HOME");
-  expect(await status(off.threadId)).toMatchObject({ githubLogin: "carried", githubUser: "octocat" });
-  const puts = gh.count("GET /user");
-  await b.prompt(off.chat, "env HOME"); // unchanged: not sent again
-  expect(gh.count("GET /user")).toBe(puts);
+  expect(await status(off.threadId)).toMatchObject({ githubLogin: "carried", githubUser: "octocat", source: "app" });
   // Turned off again: the next prompt takes it back.
   writeFileSync(settings, '{ "cloud.useMyGitHubLogin": false }');
   await b.prompt(off.chat, "env HOME");
   expect((await status(off.threadId)).githubLogin).not.toBe("carried");
-  // No GitHub login on this computer: the thread is told so.
-  writeFileSync(settings, "{}");
+  // No GitHub login on this computer (with setting opted in): the thread is told so.
+  writeFileSync(settings, '{ "cloud.useMyGitHubLogin": true }');
   rmSync(join(tmp, "gh-token"));
   const none = await startIn("app");
   expect((await status(none.threadId)).githubLogin).toBe("none");

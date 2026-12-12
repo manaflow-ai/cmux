@@ -20,6 +20,15 @@
 // GitHub and then reads the status again each time the page becomes the key one (pageKey.ts), until
 // it says ready. No timers, no polls.
 import { useSyncExternalStore } from "react";
+import {
+  gitHubCloudSetupPatch,
+  persistGitHubCloudSetupChoice,
+  readCloudGitHubAuthMode,
+  readLocalGitHubAccount,
+  type CloudGitHubAuthMode,
+  type GitHubCloudSetupChoice,
+  type LocalGitHubAccount,
+} from "./githubCloudSetup";
 import { githubRepository } from "./githubRepository";
 import { postNative } from "./native";
 import { pageIsKey, watchPageKey } from "./pageKey";
@@ -47,6 +56,12 @@ export type GitHubStatus = {
   /// The connection is this Mac's own GitHub login (Cloud v2, cloudV2GitHub.ts): no app of cmux's on GitHub holds
   /// it, so nothing of GitHub's opens to choose repositories or add an organization.
   ownLogin?: boolean;
+  /// Persisted `cloud.githubAuthMode` setting (`"unset"` triggers first-time Cloud GitHub setup onboarding).
+  githubAuthMode?: CloudGitHubAuthMode;
+  /// Persisted `cloud.useMyGitHubLogin` opt-in setting.
+  useMyGitHubLogin?: boolean;
+  /// Detected local `gh` account on this Mac, if any (shown in the first-time Cloud GitHub setup card).
+  localAccount?: LocalGitHubAccount;
 };
 export type GitHubProgress = "on_github" | "finishing" | "connected" | "requested";
 export type GitHubRepo = { fullName: string; private: boolean; defaultBranch: string | null };
@@ -91,6 +106,8 @@ export type GitHubPicker = {
   onConnect(want?: string): void;
   /// Add organization: GitHub's account chooser for one more organization, even with one connected already.
   onAddAccount?(): void;
+  /// First-time Cloud GitHub setup choice (`"app"` installs the App, `"local"` opts into Mac `gh` proxy, `"none"` skips).
+  onSetAuthMode?(choice: GitHubCloudSetupChoice, want?: string): void;
   /// The folder menu picked `returned`: forget it.
   onTakeReturned?(): void;
   /// Read the repositories again for `query` (Enter on a search the loaded page has no match for).
@@ -144,6 +161,9 @@ export function githubStatusFromReply(reply: unknown): GitHubStatus {
     progress?: unknown;
     account?: unknown;
     own_login?: unknown;
+    github_auth_mode?: unknown;
+    use_my_github_login?: unknown;
+    local_account?: unknown;
   };
   const state: GitHubConnection = raw.state === "ready" || raw.state === "not_connected" ? raw.state : "unavailable";
   const reposScope = raw.repos_scope === "all" || raw.repos_scope === "selected" ? raw.repos_scope : null;
@@ -155,10 +175,16 @@ export function githubStatusFromReply(reply: unknown): GitHubStatus {
       ? raw.progress
       : undefined;
   const account = typeof raw.account === "string" && raw.account.trim() ? raw.account.trim() : undefined;
+  const githubAuthMode = readCloudGitHubAuthMode(raw.github_auth_mode);
+  const useMyGitHubLogin = typeof raw.use_my_github_login === "boolean" ? raw.use_my_github_login : undefined;
+  const localAccount = readLocalGitHubAccount(raw.local_account);
   const where = {
     ...(progress ? { progress } : {}),
     ...(account ? { account } : {}),
     ...(raw.own_login === true ? { ownLogin: true } : {}),
+    ...(githubAuthMode ? { githubAuthMode } : {}),
+    ...(useMyGitHubLogin !== undefined ? { useMyGitHubLogin } : {}),
+    ...(localAccount ? { localAccount } : {}),
   };
   if (state === "not_connected") {
     const message = typeof raw.message === "string" ? raw.message.trim() : undefined;
@@ -356,7 +382,7 @@ export function createGitHubPicker(
           statusKey(status) === waitingFrom &&
           (status.state === "not_connected" || status.reason === "signed_out");
         if (!stays) stopWaiting();
-        set({ status, ...(stays ? {} : { waiting: false }) });
+        set({ status, ...(stays ? {} : { waiting: false }), ...(!ready ? { loading: false } : {}) });
         // A list still out for the same words (an earlier open's, Add project opened again under it) answers this
         // read too: a second would drop the first and keep the Loading row up longer (cmux#53226).
         const listing = state.loading && !relist;
@@ -368,7 +394,11 @@ export function createGitHubPicker(
         if (turn !== statusTurn) return;
         statusOut = false;
         stopWaiting();
-        set({ status: { state: "unavailable", reposScope: null, reason: "unreachable" }, waiting: false });
+        set({
+          status: { state: "unavailable", reposScope: null, reason: "unreachable" },
+          waiting: false,
+          loading: false,
+        });
       },
     );
   };
@@ -436,6 +466,30 @@ export function createGitHubPicker(
     /// Add organization: GitHub's account chooser, the same wait as Connect.
     addAccount() {
       picker.connect(undefined, true);
+    },
+    /// Records the first-time Cloud GitHub setup choice (`"app"`, `"local"`, or `"none"`), persists
+    /// it to the host, and triggers the corresponding follow-up (App connect or status refresh).
+    setAuthMode(choice: GitHubCloudSetupChoice, want?: string, options?: { triggerConnect?: boolean }): Promise<void> {
+      const patch = gitHubCloudSetupPatch(choice);
+      const nextStatus: GitHubStatus = {
+        ...(state.status ?? { state: "not_connected", reposScope: null }),
+        githubAuthMode: patch.githubAuthMode,
+        ...(patch.useMyGitHubLogin !== undefined ? { useMyGitHubLogin: patch.useMyGitHubLogin } : {}),
+      };
+      set({ connectError: undefined, status: nextStatus, ...(choice === "local" ? { loading: true } : {}) });
+      const persisted = persistGitHubCloudSetupChoice(call, choice).then(
+        () => {
+          if (choice === "local") readStatus(true);
+        },
+        (error: unknown) => {
+          set({
+            ...(choice === "local" ? { loading: false } : {}),
+            connectError: errorMessage(error).trim() || translate("composer.githubConnectFailed"),
+          });
+        },
+      );
+      if (patch.triggerAppConnect && options?.triggerConnect !== false) picker.connect(want);
+      return persisted;
     },
     /// A Cloud start card's Connect GitHub for `repo` (`owner/name`, #55104): the host asks the API for that
     /// repository, which reuses a connection that covers it (`connected`) or opens GitHub's page (`opened`), whose
@@ -507,6 +561,7 @@ export function useGitHubPicker(store?: GitHubPickerStore): GitHubPicker {
     onOpen: picker.open,
     onConnect: (want?: string) => picker.connect(want),
     onAddAccount: picker.addAccount,
+    onSetAuthMode: (choice: GitHubCloudSetupChoice, want?: string) => void picker.setAuthMode(choice, want),
     onSearch: picker.search,
     onRetry: picker.retry,
     onTakeReturned: picker.takeReturned,

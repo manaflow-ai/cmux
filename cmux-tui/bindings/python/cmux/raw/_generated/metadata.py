@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = 'c5f279ee3bf1e432c74e58694943730ecc2b9f608fcf8175500a1b22b1835129'
+IR_SHA256 = '7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b'
 
 
 @dataclass(frozen=True)
@@ -2027,6 +2027,7 @@ COMMANDS = {
             'known': CommandFieldMetadata(12, 'list-workspaces-known-v1'),
             'limit': CommandFieldMetadata(12, 'list-workspaces-limit-v1'),
             'since': CommandFieldMetadata(None, 'workspace-list-delta-v1'),
+            'snapshot': CommandFieldMetadata(None, 'list-workspaces-snapshot-v1'),
         },
     ),
     'live-auto': CommandMetadata(
@@ -2307,6 +2308,7 @@ COMMANDS = {
             'edge': CommandFieldMetadata(None, None),
             'keep_focus': CommandFieldMetadata(12, 'tab-split-keep-focus-v1'),
             'pane': CommandFieldMetadata(None, None),
+            'pane_id': CommandFieldMetadata(12, 'tab-split-client-pane-v1'),
             'ratio': CommandFieldMetadata(None, None),
             'respawn': CommandFieldMetadata(12, 'tab-split-respawn-v1'),
             'sizing': CommandFieldMetadata(None, 'split-sizing-policy-v1'),
@@ -3770,6 +3772,7 @@ COMMANDS = {
             'end_terminals': CommandFieldMetadata(12, 'terminal-reap-v1'),
             'force': CommandFieldMetadata(10, 'daemon-handoff-force-v1'),
             'generation': CommandFieldMetadata(None, None),
+            'hand_listener_to': CommandFieldMetadata(12, 'daemon-takeover-v1'),
             'if_idle': CommandFieldMetadata(12, 'daemon-stop-if-idle-v1'),
             'keep_layout': CommandFieldMetadata(12, 'end-terminals-keep-layout-v1'),
             'pid': CommandFieldMetadata(None, None),

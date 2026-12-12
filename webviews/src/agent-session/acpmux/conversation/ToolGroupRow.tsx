@@ -1,4 +1,3 @@
-import { WrittenArtifactButtons } from "./writtenArtifacts";
 // Consecutive calls of one kind under one line ("Ran 3 commands", "Read 4 files", "Edited
 // App.tsx +12 -3"). Opened, commands, reads and searches list as Claude Code desktop lists a run's
 // steps: one bordered, rounded group, the thought that led into the run first as its full text,
@@ -422,7 +421,6 @@ export const ToolGroupRow = memo(function ToolGroupRow({
         )}
         <DisclosureChevron open={open} />
       </button>
-      <WrittenArtifactButtons tools={tools} />
       <ToolFailureCause failure={failure} />
       {fold.present && (
         <FoldPin.Provider value={pin}>

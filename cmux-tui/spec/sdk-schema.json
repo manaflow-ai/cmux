@@ -2712,6 +2712,66 @@
      "nullable": false,
      "since": 12,
      "description": "How many lines the connection had written when the tree was read: a later line may carry a change the tree lacks."
+    },
+    "snapshot": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "capability": "list-workspaces-snapshot-v1",
+     "constraints": [
+      "With snapshot on a limit page: the id of the snapshot the page was cut from; send it with after on the next page."
+     ]
+    },
+    "page_tree_revision": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "capability": "list-workspaces-snapshot-v1",
+     "constraints": [
+      "With snapshot: the tree_revision the daemon had when it copied the tree for the snapshot; every page of one snapshot carries the same one."
+     ]
+    },
+    "snapshot_expired": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "capability": "list-workspaces-snapshot-v1",
+     "constraints": [
+      "True when a page named a snapshot the connection does not hold (expired, replaced or done): workspaces is empty; read again from the first page."
+     ]
+    },
+    "since_stale": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "capability": "list-workspaces-snapshot-v1",
+     "constraints": [
+      "True when since came with limit and the daemon cannot answer its cursor: workspaces is empty; keep what you hold with no tree_revision."
+     ]
+    },
+    "too_large": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "capability": "list-workspaces-snapshot-v1",
+     "constraints": [
+      "True when a request without limit, from a connection that declared list-workspaces-snapshot-v1, would answer a whole tree past the frame cap: workspaces is empty; read the list as snapshot pages."
+     ]
     }
    },
    "additional_properties": false
@@ -2806,6 +2866,10 @@
     }
    },
    "additional_properties": false
+  },
+  "ListWorkspacesSnapshot": {
+   "kind": "opaque_json",
+   "reason": "true to take a snapshot on the first page, false for none, or the snapshot id string the first page named."
   },
   "SelectionPane": {
    "kind": "object",
@@ -13732,6 +13796,19 @@
       "constraints": [
        "The cursor of the last reply the client applied. When the daemon still holds every change past it, the result is delta: true with only the changed workspace entries (changed, keyed by id) and the ids that went away (removed); otherwise the whole tree. Both carry the epoch and seq to send next. Takes precedence over known, limit and after."
       ]
+     },
+     "snapshot": {
+      "type": {
+       "kind": "ref",
+       "name": "ListWorkspacesSnapshot"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "list-workspaces-snapshot-v1",
+      "constraints": [
+       "With limit: true takes a snapshot for this page and the later ones; on every later page, the snapshot id the first page named. Each page of one snapshot is cut from one copy of the tree, so pages join with no gap and no repeat. A page naming a snapshot the connection does not hold answers snapshot_expired."
+      ]
      }
     },
     "additional_properties": false
@@ -20864,6 +20941,19 @@
       "constraints": [
        "Stop only while no other client is connected and no terminal is launching, adopting or running; otherwise refuse with error_code daemon_busy, error_details {clients:[{client,name,kind}],terminals}, and keep serving. Checked under the handoff reservation, which refuses new clients, so none can start work between the check and the stop."
       ]
+     },
+     "hand_listener_to": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "since": 12,
+      "capability": "daemon-takeover-v1",
+      "constraints": [
+       "A replacement owner's private side socket path, next to the session socket: once the handoff commits, the daemon hands its listening socket there instead of closing it, so the socket file never goes missing (RFD 0082 path 4). An older daemon ignores the field. Clients must require daemon-takeover-v1 before sending it."
+      ]
      }
     },
     "additional_properties": false
@@ -23648,6 +23738,17 @@
       "default": false,
       "since": 12,
       "capability": "tab-split-keep-focus-v1"
+     },
+     "pane_id": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "since": 12,
+      "capability": "tab-split-client-pane-v1"
      },
      "transaction": {
       "type": {

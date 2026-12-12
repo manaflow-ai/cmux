@@ -55,7 +55,7 @@
 
   // Layout: one large rounded card inset into the sidebar's color, no hairlines anywhere (the card
   // separates by tone and shadow), title, tab strip and sidebar shaded apart from the card.
-  "appearance.chromeStyle": "card",
+  "appearance.chromeStyle": "shell",
   "appearance.borders": "none",
   "appearance.titleAreaTone": "subtleTone",
   "appearance.focusIndicator": "tabs",

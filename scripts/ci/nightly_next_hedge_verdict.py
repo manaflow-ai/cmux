@@ -22,6 +22,10 @@ import os
 import sys
 import urllib.request
 from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_http  # noqa: E402
 
 PASS, FAIL, NOT_BUILT = "pass", "fail", "not built"
 JOBS = {"primary": "nightly-next-one", "hedge": "nightly-next-hedge"}
@@ -74,8 +78,8 @@ def job_minutes(env: dict) -> dict[str, float | None]:
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}",
                                                "Accept": "application/vnd.github+json"})
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            jobs = json.load(resp).get("jobs", [])
+        _, body, _ = gh_http.request(req, 20, raise_errors=True)
+        jobs = json.loads(body).get("jobs", [])
     except Exception as err:  # noqa: BLE001 - advisory read
         print(f"no job minutes: {_refused(err)}", file=sys.stderr)
         return out

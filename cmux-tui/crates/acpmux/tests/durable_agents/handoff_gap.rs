@@ -213,6 +213,8 @@ async fn handoff_gap_across_take_overs_under_load() {
 /// The turn the initialized client watches: a word every 100 ms for 10 minutes, far longer than
 /// the run, cancelled at its end.
 const TICKING: &str = "ticking:6000:100";
+/// How long the held prompt may take to be answered after the last take-over.
+const PROMPT_WITHIN: Duration = Duration::from_secs(60);
 /// How long a take-over waits for the client to reach the new daemon before the next one starts.
 const REACH_WITHIN: Duration = Duration::from_secs(10);
 
@@ -426,6 +428,13 @@ async fn handoff_gap_initialized_across_take_overs_under_load() {
     let lost = logged.iter().filter(|s| !got.contains_key(s)).count();
     let duplicated: usize = got.values().map(|n| n - 1).sum();
 
+    // The prompt holder's answer: its turn's own, across every take-over (RFD 0082 path 3), not
+    // `daemon.restarting`. `prompt_cut`: it was answered before the take-overs ended.
+    let prompt_cut = prompter.is_finished();
+    // The held turn ticks for minutes: cancel it, so it ends and its prompt is answered.
+    daemon.rpc().await.send("session/cancel", json!({"sessionId": watched})).await;
+    let prompt_answer =
+        tokio::time::timeout(PROMPT_WITHIN, prompter).await.ok().and_then(Result::ok).flatten();
     // Turns a take-over settled with no outcome, over every chat of the run.
     let sessions = running.iter().map(|(s, _)| s).chain(&idle).chain(std::iter::once(&watched));
     let unknown_turns = sessions
@@ -433,9 +442,6 @@ async fn handoff_gap_initialized_across_take_overs_under_load() {
             daemon.events(s).iter().filter(|e| e["msg"]["detail"] == "outcome_unknown").count()
         })
         .sum::<usize>();
-    // The prompt holder's answer, if the turn's connection ended before the turn did.
-    let prompt_cut = prompter.is_finished();
-    let prompt_answer = if prompt_cut { prompter.await.ok().flatten() } else { None };
 
     println!(
         "handoff-gap-initialized: p50_ms={p50} p95_ms={p95} max_ms={max} failed={} lost_events={lost} \
@@ -464,6 +470,12 @@ async fn handoff_gap_initialized_across_take_overs_under_load() {
 
     daemon.rpc().await.send("session/cancel", json!({"sessionId": watched})).await;
     release_load(&daemon, &running);
+    assert_eq!(unknown_turns, 0, "a take-over left turns with no outcome");
+    let answer = prompt_answer.expect("the held prompt's connection ended with no answer");
+    assert!(
+        answer.get("error").is_none() && answer.get("result").is_some(),
+        "the held prompt was not answered with its turn's result: {answer}"
+    );
 }
 
 // ---- RFD 0082 path 1: the app update's version handoff ----

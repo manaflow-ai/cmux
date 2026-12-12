@@ -1,0 +1,46 @@
+{
+  "kind": "usage_window",
+  "version": 1,
+  "description": "Foreground seconds and session counts per feature. Counters only, never content.",
+  "fields": {
+    "foreground_s": {
+      "type": "number"
+    },
+    "terminal_s": {
+      "type": "number"
+    },
+    "chat_s": {
+      "type": "number"
+    },
+    "browser_s": {
+      "type": "number"
+    },
+    "gui_s": {
+      "type": "number"
+    },
+    "files_s": {
+      "type": "number"
+    },
+    "voice_s": {
+      "type": "number"
+    },
+    "terminal_sessions": {
+      "type": "number"
+    },
+    "chat_sessions": {
+      "type": "number"
+    },
+    "browser_sessions": {
+      "type": "number"
+    },
+    "gui_sessions": {
+      "type": "number"
+    },
+    "files_sessions": {
+      "type": "number"
+    },
+    "voice_sessions": {
+      "type": "number"
+    }
+  }
+}

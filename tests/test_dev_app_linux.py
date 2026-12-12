@@ -24,7 +24,7 @@ warnings.filterwarnings("ignore", "Duplicate name")  # the "shadow" archive repe
 
 def run(*args, env=None):
     return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], capture_output=True, text=True,
-                          env={**os.environ, **(env or {})})
+                          env={**os.environ, **(env or {})}, stdin=subprocess.DEVNULL)
 
 
 def tree(root: Path):
@@ -130,7 +130,8 @@ for key in (base64.b64encode(seed).decode().rstrip("="), base64.b64encode(bytes(
     if out.stdout.strip() != public:
         failures.append(f"sparkle-public-key derived {out.stdout.strip()!r}: {out.stderr}")
 
-if failures:
-    print("FAIL: dev_app_linux.py\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: dev_app_linux.py keeps app archives, plist edits and the Sparkle key exact")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: dev_app_linux.py\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: dev_app_linux.py keeps app archives, plist edits and the Sparkle key exact")

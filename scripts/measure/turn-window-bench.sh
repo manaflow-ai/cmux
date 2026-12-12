@@ -16,11 +16,12 @@ for arg in "$@"; do
 done
 work="$(mktemp -d "${TMPDIR:-/tmp}/turn-window-bench.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-cargo build --release -q --manifest-path cmux-tui/crates/coord-sim/Cargo.toml --target-dir "$here/.build/coord-sim-target"
+(cd "$here/cmux-tui/crates/coord-sim" && cargo build --release -q --target-dir "$here/.build/coord-sim-target")
 started=$SECONDS
 "$here/.build/coord-sim-target/release/coord-sim" gen --out "$work/gen" --coordinators 1 --events "$events" \
   --format acpmux --harness claude --seed 1 | tail -n 5
 echo "WINDOW gen events $events seconds $(( SECONDS - started ))"
-ACPMUX_TEST_SHARD=hub ACPMUX_WINDOW_BENCH_SESSIONS="$work/gen/acpmux-home/sessions" \
-  cargo test --release --manifest-path cmux-tui/Cargo.toml -p acpmux --lib turn_window_bench -- \
-  --ignored --nocapture --test-threads=1 2>&1 | grep -E '^WINDOW|panicked|error|test result'
+(cd "$here/cmux-tui" && \
+  ACPMUX_TEST_SHARD=hub ACPMUX_WINDOW_BENCH_SESSIONS="$work/gen/acpmux-home/sessions" \
+    cargo test --release -p acpmux --lib turn_window_bench -- \
+    --ignored --nocapture --test-threads=1) 2>&1 | grep -E '^WINDOW|panicked|error|test result'

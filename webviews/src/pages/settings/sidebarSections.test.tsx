@@ -52,7 +52,7 @@ test("the sidebar draws each section's header above its categories", async () =>
     { header: "Look and Feel", links: ["appearance", "sidebar", "tabs", "chat"] },
     { header: "Tools", links: ["terminal", "editor", "browser"] },
     { header: "AI & Cloud", links: ["agents", "chief", "models", "cloud", "projects", "computerUse"] },
-    { header: "System", links: ["notifications", "keyboard", "import", "developer", "development", "updates"] },
+    { header: "System", links: ["notifications", "keyboard", "import", "developer", "updates"] },
   ]);
   expect(page.container.querySelector('[data-sidebar-section="more"]')).toBeNull();
   // A header labels its group for VoiceOver and is never a link a click or Tab lands on.
@@ -71,6 +71,8 @@ test("outside DEV builds Development is absent from the sidebar", async () => {
   const links = sidebar(page.container).flatMap((section) => section.links);
   expect(links).not.toContain("development");
   expect(links).not.toContain("mcpServers");
+  expect(links).toContain("projects");
+  expect(page.container.querySelector('[data-section-link="projects"]')?.textContent).toBe("Environments");
   expect(links).toHaveLength(23);
   expect(page.container.querySelector('[data-sidebar-section="more"]')).toBeNull();
 });

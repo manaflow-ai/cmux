@@ -123,12 +123,11 @@ textarea {
       .nt-player-play,
       .acpmux-task-action[data-primary],
       .acpmux-git-primary,
-      .acpmux-ask-action.is-primary,
       .acpmux-harness-action.is-primary,
       .acpmux-replay-continue,
       .acpmux-pr-merge-confirm,
       .acpmux-permission-feedback-send,
-      .acpmux-permission-surface .acpmux-permission-buttons button:not(.acpmux-permission-deny)
+      .ui-btn[data-variant="solid"]
     ) {
     --acpmux-focus-pill: color-mix(in srgb, var(--acpmux-base, Canvas) 12%, transparent);
   }

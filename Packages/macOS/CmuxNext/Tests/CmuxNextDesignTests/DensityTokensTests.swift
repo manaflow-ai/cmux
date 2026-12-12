@@ -15,8 +15,8 @@ import Testing
             #expect(Metrics.sidebarRowHeight == 28)
             #expect(Typography.tabTitle.pointSize == 14)
             #expect(Metrics.tabIconSize == 16.5)
-            // Its 30 pt tabs with its 5 pt strip padding above and below (`defaultStripPadding`).
-            #expect(Metrics.tabStripHeight == 40)
+            // Its 30 pt tabs with its 3.5 pt strip padding above and below (`defaultStripPadding`, #76543).
+            #expect(Metrics.tabStripHeight == 37)
             #expect(Metrics.space1 == 2)
         }
     }
@@ -75,7 +75,7 @@ import Testing
         let row = try #require(rows[preset])
         #expect(tokens.tokens["browserRowHeight"] == row)
         #expect(try #require(tokens.tokens["sidebarRowHeight"]) + half(2 * t) == row)
-        // The strip padding is 3 pt times t below Default; Default's 5 (`defaultStripPadding`, Lucas 2026-11-20) times t from it up,
+        // The strip padding is 3 pt times t below Default; Default's 3.5 (`defaultStripPadding`, #76543) times t from it up,
         // and Spacious's half point more (`spaciousGapNudge`) for its half-point bar.
         let nudge = preset == .spacious ? DensityPreset.spaciousGapNudge : 0
         let gap = t >= 1 ? half(DensityPreset.defaultStripPadding * t) + nudge : half(3 * t)

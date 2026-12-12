@@ -68,7 +68,6 @@ jobs:
             cmux-tui/crates/acpmux/tests/*.json
             .gitmodules
           sparse-checkout-cone-mode: false
-
       - name: Update the published Nightly, end to end
         timeout-minutes: 40
         env:
