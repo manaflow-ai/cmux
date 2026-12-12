@@ -88,6 +88,8 @@ const EARLY_CALL_ID_BASE = 1_500_000_000;
 const DEFAULT_PLACEHOLDER = "Ask anything, search, or enter a URL";
 const LAST_PICK_STORAGE_KEY = "cmux.acpmux.lastPick";
 const HARNESS_CATALOG_STORAGE_KEY = "cmux.acpmux.harnessCatalog.v1";
+const LAST_CHIPS_STORAGE_KEY = "cmux.acpmux.lastChips";
+const START_MODES_STORAGE_KEY = "cmux.acpmux.startModes.v1";
 const SVG_NS = "http://www.w3.org/2000/svg";
 let nextEarlyCallId = EARLY_CALL_ID_BASE;
 
@@ -193,12 +195,44 @@ function readStoredLastPick(win: Window): { global?: BootLastPick; folders?: Rec
   }
 }
 
-function resolveKnownAgentLabel(
+function readStoredStartModeLabel(
+  win: Window,
+  harness: string | undefined,
+  folder: string | undefined,
+): string | undefined {
+  if (!harness) return undefined;
+  try {
+    const raw = win.localStorage.getItem(START_MODES_STORAGE_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as Record<string, { modeId?: string; name?: string } | null> | null;
+    if (!parsed || typeof parsed !== "object") return undefined;
+    const exact = parsed[`${harness}\u0000${folder ?? ""}`];
+    if (exact && typeof exact.name === "string" && exact.name.length > 0) return exact.name;
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function readStoredEffortLabel(win: Window, harness: string | undefined): string | undefined {
+  if (!harness) return undefined;
+  try {
+    const raw = win.localStorage.getItem(LAST_CHIPS_STORAGE_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as Record<string, { effort?: string } | undefined> | null;
+    const effort = parsed && typeof parsed === "object" ? parsed[harness]?.effort : undefined;
+    return typeof effort === "string" && effort.length > 0 ? effort : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveKnownAgent(
   ctx: BootNewTabContext,
   folder: string | undefined,
   win: Window,
   cache: NewTabBootChromeCache,
-): string | undefined {
+): { harness?: string; label?: string } {
   const stored = readStoredLastPick(win);
   let harness: string | undefined;
   let model: string | undefined;
@@ -224,19 +258,19 @@ function resolveKnownAgentLabel(
   if (!harness && ctx.lastAgent) {
     harness = ctx.lastAgent;
   }
-  if (!harness && !model) return undefined;
+  if (!harness && !model) return {};
 
   const catalog = readStoredCatalog(win);
   const entry = harness ? catalog.find((item) => item.id === harness) : undefined;
   if (model && model !== "default") {
     const modelEntry = entry?.models?.find((item) => item.id === model);
-    if (modelEntry?.shortName) return modelEntry.shortName;
-    if (modelEntry?.name) return modelEntry.name;
-    if (cache.modelLabels?.[model]) return cache.modelLabels[model];
+    if (modelEntry?.shortName) return { harness, label: modelEntry.shortName };
+    if (modelEntry?.name) return { harness, label: modelEntry.name };
+    if (cache.modelLabels?.[model]) return { harness, label: cache.modelLabels[model] };
   }
-  if (entry?.name) return entry.name;
-  if (harness && cache.harnessLabels?.[harness]) return cache.harnessLabels[harness];
-  return harness;
+  if (entry?.name) return { harness, label: entry.name };
+  if (harness && cache.harnessLabels?.[harness]) return { harness, label: cache.harnessLabels[harness] };
+  return { harness, label: harness };
 }
 
 function svgIcon(doc: Document, paths: string[], size = 14): SVGSVGElement {
@@ -344,20 +378,45 @@ function populateBootChrome(
       inputRow.insertBefore(plusWrap, foot);
     }
 
-    const agentLabel = resolveKnownAgentLabel(ctx, folder, win, cache);
-    if (agentLabel && foot.childElementCount === 0) {
+    const knownAgent = resolveKnownAgent(ctx, folder, win, cache);
+    const accessLabel = readStoredStartModeLabel(win, knownAgent.harness, folder);
+    const effortLabel = readStoredEffortLabel(win, knownAgent.harness);
+    if ((accessLabel || knownAgent.label) && foot.childElementCount === 0) {
       const footInner = doc.createElement("div");
       footInner.className = "acpmux-composer-foot";
-      const modelWrap = doc.createElement("div");
-      modelWrap.className = "acpmux-model";
-      const chip = doc.createElement("span");
-      chip.className = "acpmux-picker-button nt-boot-chip";
-      const name = doc.createElement("span");
-      name.className = "acpmux-model-name";
-      name.textContent = agentLabel;
-      chip.appendChild(name);
-      modelWrap.appendChild(chip);
-      footInner.appendChild(modelWrap);
+      if (accessLabel) {
+        const accessWrap = doc.createElement("span");
+        accessWrap.className = "acpmux-mode acpmux-access";
+        const trigger = doc.createElement("span");
+        trigger.className = "acpmux-picker-button acpmux-access-trigger nt-boot-chip";
+        trigger.appendChild(
+          svgIcon(doc, ["M8 2.2 3.2 4.1v3.7c0 3 2 5.4 4.8 6.1 2.8-.7 4.8-3.1 4.8-6.1V4.1L8 2.2Z"], 14),
+        );
+        const modeText = doc.createElement("span");
+        modeText.className = "acpmux-mode-text";
+        modeText.textContent = accessLabel;
+        trigger.appendChild(modeText);
+        accessWrap.appendChild(trigger);
+        footInner.appendChild(accessWrap);
+      }
+      if (knownAgent.label) {
+        const modelWrap = doc.createElement("div");
+        modelWrap.className = "acpmux-model";
+        const chip = doc.createElement("span");
+        chip.className = "acpmux-picker-button nt-boot-chip";
+        const name = doc.createElement("span");
+        name.className = "acpmux-model-name";
+        name.textContent = knownAgent.label;
+        chip.appendChild(name);
+        if (effortLabel) {
+          const detail = doc.createElement("span");
+          detail.className = "acpmux-model-detail";
+          detail.textContent = effortLabel;
+          chip.appendChild(detail);
+        }
+        modelWrap.appendChild(chip);
+        footInner.appendChild(modelWrap);
+      }
       foot.appendChild(footInner);
     }
 
