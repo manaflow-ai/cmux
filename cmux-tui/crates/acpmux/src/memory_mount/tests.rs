@@ -989,3 +989,37 @@ async fn a_first_pull_reads_files_in_batches_not_one_get_each() {
     assert_eq!(read(c_root.path(), "notes/n599.md").as_deref(), Some("note 599\n"));
     assert_eq!(store.lock().unwrap().reads, 600);
 }
+
+#[tokio::test]
+async fn a_first_pull_reports_its_progress_after_each_window() {
+    let (client, _store) = fake().await;
+    let (a_root, b_root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut a = machine(&client, a_root.path(), "a");
+    for i in 0..600 {
+        put_file(a_root.path(), &format!("notes/n{i:03}.md"), &format!("note {i}\n"));
+    }
+    a.pass().await.unwrap();
+
+    // A first pull of thousands of files ran for many minutes and printed nothing until it ended.
+    let seen: Arc<Mutex<Vec<(usize, usize)>>> = Arc::default();
+    let mut b = machine(&client, b_root.path(), "b");
+    let log = seen.clone();
+    b.progress = Some(Box::new(move |p: super::engine::Progress| {
+        log.lock().unwrap().push((p.done, p.total));
+    }));
+    b.pass().await.unwrap();
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen, vec![(0, 600), (256, 600), (512, 600), (600, 600)]);
+
+    // A pull with nothing to do reports nothing.
+    seen_nothing(&client, b_root.path()).await;
+}
+
+async fn seen_nothing(client: &Client, root: &Path) {
+    let seen: Arc<Mutex<u32>> = Arc::default();
+    let mut b = machine(client, root, "b");
+    let log = seen.clone();
+    b.progress = Some(Box::new(move |_| *log.lock().unwrap() += 1));
+    b.pass().await.unwrap();
+    assert_eq!(*seen.lock().unwrap(), 0);
+}
