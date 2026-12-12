@@ -31,11 +31,12 @@ import type { CloudMachine } from "../cloudMachines";
 import { cloudStartEnvironment } from "../cloudEnvironmentChoice";
 import { CloudChatHint } from "../CloudChatHint";
 import { isActive, type Dictation, type DictationField } from "../dictation";
-import { FOCUS_LOCATION_EVENT, type NewTabHost } from "../newTabModel";
+import { FOCUS_LOCATION_EVENT } from "../newTabModel";
 import { acpmuxPerf } from "../perf";
 import type { AcpmuxSnapshot } from "../model";
 import { EMPTY_OMNIBAR, stepSelection, type OmnibarContext } from "../omnibar";
 import { ComposerContext } from "../ComposerContext";
+import { openComposerControl } from "../composerControls";
 import { OnNewTab } from "../newTabComposer";
 import type { Project } from "../ProjectChooser";
 import {
@@ -1092,6 +1093,11 @@ export function NewTabScreen(props: Props) {
     // Retry asks the same agent again with the current draft, as a failure here does.
     return harness ? { ...failure, retry: () => continueAfterSetup.current(harness) } : failure;
   });
+  const refusedFolder = startError?.refusedFolder;
+  const visibleStartError =
+    refusedFolder && (environment || machine?.peer !== refusedFolder.peer || machine.folder !== refusedFolder.cwd)
+      ? undefined
+      : startError;
   /// The request in flight (its number), or 0: Return waits for it. Only that request's own end
   /// reopens the page, never an older late reply.
   const asking = useRef(0);
@@ -1106,6 +1112,18 @@ export function NewTabScreen(props: Props) {
     asking.current = request;
     setStartError(undefined);
     setStarting(args[0]);
+    const cwd = args[2];
+    const peer = args[6]?.peer;
+    const selectedSshFolder =
+      peer &&
+      cwd &&
+      !environment &&
+      !cloudMode &&
+      snapshot.peerKinds?.[peer] === "ssh" &&
+      machine?.peer === peer &&
+      machine.folder === cwd
+        ? { peer, cwd }
+        : undefined;
     const failed = (error: unknown) => {
       created.current = false;
       // A New project folder whose chat did not start opens no page for a later chat there.
@@ -1115,6 +1133,8 @@ export function NewTabScreen(props: Props) {
       if (isStartCancelled(error)) return;
       const code = startFailureCode(error);
       const cause = startFailureCause(error);
+      const data = (error as { data?: { field?: unknown; reason?: unknown } } | undefined)?.data;
+      const reason = data?.field === "cwd" ? data.reason : undefined;
       // A start HarnessSwitch failed is already logged (its prompts return `startCause`).
       if (!(error as { startCause?: unknown } | undefined)?.startCause) logStartFailure(args[0], undefined, cause);
       setStartError({
@@ -1122,6 +1142,10 @@ export function NewTabScreen(props: Props) {
         error: startErrorMessage(error) || t("switch.unknownError"),
         ...(code ? { code } : {}),
         ...(cause ? { cause } : {}),
+        // This picker replaces the selected working folder; extra folders have their own control.
+        ...(selectedSshFolder && (reason === "remote.cwd_missing" || reason === "remote.cwd_outside_roots")
+          ? { refusedFolder: { ...selectedSshFolder, outsideRoots: reason === "remote.cwd_outside_roots" } }
+          : {}),
         // A chat on another machine installs nothing here: its agent is set up there.
         local: !args[6]?.peer,
         // Retry asks the same agent again with the current draft (`continueAfterSetup`).
@@ -3088,10 +3112,15 @@ export function NewTabScreen(props: Props) {
         )}
         {props.startNotice}
 
-        {startError && (
+        {visibleStartError && (
           <StartFailure
-            failure={startError}
-            name={snapshot.catalog.find((entry) => entry.id === startError.harness)?.name ?? startError.harness ?? ""}
+            failure={visibleStartError}
+            name={
+              snapshot.catalog.find((entry) => entry.id === visibleStartError.harness)?.name ??
+              visibleStartError.harness ??
+              ""
+            }
+            onChooseFolder={() => openComposerControl("chooseFolder", t)}
             onInstall={() => {
               setStartError(undefined);
               openSetup();
