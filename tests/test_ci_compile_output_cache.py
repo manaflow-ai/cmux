@@ -135,7 +135,7 @@ p=pathlib.Path(os.environ['COUNT']); p.write_text(json.dumps({'environment':dict
         value = json.loads(self.count.read_text())
         self.assertNotIn('AMBIENT_ONLY', value['environment'])
         self.assertEqual(value['environment']['ADMITTED'], 'literal spaced value')
-        self.assertEqual(value['cwd'], str(self.root/'source'))
+        self.assertEqual(os.path.realpath(value["cwd"]), os.path.realpath(self.root/"source"))
         self.assertEqual(value['argv'], [str(self.output), 'literal $(never run); spaced argument'])
         self.assertEqual([r[0] for r in self.records()], ['capabilities', 'run'])
         args = self.records()[1][1]

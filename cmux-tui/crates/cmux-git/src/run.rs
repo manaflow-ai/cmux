@@ -329,6 +329,8 @@ fn run(
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
+    #[cfg(unix)]
+    bound_cpu(&mut command, deadline);
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
@@ -535,6 +537,47 @@ fn explained(stderr: &str) -> String {
         )
     } else {
         stderr.to_string()
+    }
+}
+
+/// Threads' worth of the deadline a git may spend on CPU before the kernel
+/// stops it: `git status` preloads the index on several threads.
+const CPU_THREADS: u64 = 4;
+
+/// The CPU seconds a git run with `deadline` may use: the deadline (rounded
+/// up) on [`CPU_THREADS`] threads, plus one.
+pub fn cpu_seconds(deadline: Duration) -> u64 {
+    deadline.as_secs().saturating_add(1).saturating_mul(CPU_THREADS).saturating_add(1)
+}
+
+/// Caps the CPU time of the program `command` starts ([`cpu_seconds`]):
+/// SIGXCPU at the soft limit, SIGKILL five seconds later. The caller's
+/// deadline stops the child only while the caller lives; this bound is the
+/// kernel's, so a git whose app or daemon exited mid-run (an update swap, a
+/// crash) still stops instead of reparenting to launchd and running on. An
+/// orphaned `rev-list --count HEAD --not --remotes` from the worktree
+/// inventory was seen running 34 min past its 20 s deadline at 2.3 GB RSS.
+#[cfg(unix)]
+pub fn bound_cpu(command: &mut Command, deadline: Duration) {
+    use std::os::unix::process::CommandExt;
+    let soft = cpu_seconds(deadline) as libc::rlim_t;
+    // SAFETY: the closure only lowers a resource limit in the child, between
+    // fork and exec; getrlimit and setrlimit are async-signal-safe and it
+    // touches no shared state.
+    unsafe {
+        command.pre_exec(move || {
+            let mut resource = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+            if libc::getrlimit(libc::RLIMIT_CPU as _, &mut resource) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            resource.rlim_cur = resource.rlim_cur.min(soft);
+            resource.rlim_max = resource.rlim_max.min(soft.saturating_add(5));
+            if libc::setrlimit(libc::RLIMIT_CPU as _, &resource) == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        });
     }
 }
 
