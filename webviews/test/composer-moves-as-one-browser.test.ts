@@ -304,6 +304,45 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
       document.querySelector(".acpmux-composer-box .ProseMirror")!.dispatchEvent(paste);
     });
 
+  /// Opens the chat on `list` and sends a short question that gets a short reply, so the transcript keeps
+  /// empty room under the latest turn (his recording), and leaves the field focused.
+  const openUnderShortReply = async (page: Page, hash: string | undefined) => {
+    const { port } = vite!.httpServer!.address() as { port: number };
+    const endpoint = `ws://127.0.0.1:${daemon!.port}/`;
+    await page.goto(
+      `http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${SESSION}${hash ? `&${hash}` : ""}`,
+    );
+    await page.getByText("History paragraph 13.").waitFor();
+    // fixed-wait: the opened chat settles.
+    await page.waitForTimeout(600);
+    const field = page.locator(".acpmux-composer-box .ProseMirror").first();
+    await field.click();
+    await page.keyboard.type("Short question", { delay: 5 });
+    await page.keyboard.press("Enter");
+    await page.locator(".cv-user__bubble", { hasText: "Short question" }).first().waitFor({ timeout: 30_000 });
+    for (const [kind, msg] of [
+      ["turn_started", {}],
+      [
+        "agent_message_chunk",
+        {
+          method: "session/update",
+          params: {
+            sessionId: "agent-1",
+            update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Short answer." } },
+          },
+        },
+      ],
+      ["turn_result", { status: "completed" }],
+    ] as [string, Record<string, unknown>][]) {
+      const event = record(kind === "agent_message_chunk" ? "in" : "mux", kind, msg);
+      socket?.send(JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/event", params: event }));
+    }
+    await page.getByText("Short answer.").waitFor();
+    // fixed-wait: the send's motion and the turn's end come to rest.
+    await page.waitForTimeout(1500);
+    await page.locator(".acpmux-composer-box .ProseMirror").first().click();
+  };
+
   const LISTS = { tanstack: undefined, anchored: "tanstackVirtual=0", shipped: "anchoredList=0" } as const;
   for (const [name] of engines)
     for (const [list, hash] of Object.entries(LISTS))
@@ -314,40 +353,7 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
         // dbg: MOVES_AS_ONE_WATCH=0 runs the page without the dev layout watch (conversation/layoutWatch.ts).
         if (process.env.MOVES_AS_ONE_WATCH === "0")
           await page.addInitScript(() => localStorage.setItem("cmux.layoutWatch", "0"));
-        const { port } = vite!.httpServer!.address() as { port: number };
-        const endpoint = `ws://127.0.0.1:${daemon!.port}/`;
-        await page.goto(
-          `http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${SESSION}${hash ? `&${hash}` : ""}`,
-        );
-        await page.getByText("History paragraph 13.").waitFor();
-        // fixed-wait: the opened chat settles.
-        await page.waitForTimeout(600);
-        const field = page.locator(".acpmux-composer-box .ProseMirror").first();
-        await field.click();
-        await page.keyboard.type("Short question", { delay: 5 });
-        await page.keyboard.press("Enter");
-        await page.locator(".cv-user__bubble", { hasText: "Short question" }).first().waitFor({ timeout: 30_000 });
-        for (const [kind, msg] of [
-          ["turn_started", {}],
-          [
-            "agent_message_chunk",
-            {
-              method: "session/update",
-              params: {
-                sessionId: "agent-1",
-                update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Short answer." } },
-              },
-            },
-          ],
-          ["turn_result", { status: "completed" }],
-        ] as [string, Record<string, unknown>][]) {
-          const event = record(kind === "agent_message_chunk" ? "in" : "mux", kind, msg);
-          socket?.send(JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/event", params: event }));
-        }
-        await page.getByText("Short answer.").waitFor();
-        // fixed-wait: the send's motion and the turn's end come to rest.
-        await page.waitForTimeout(1500);
-        await field.click();
+        await openUnderShortReply(page, hash);
         const results: Awaited<ReturnType<typeof judge>>[] = [];
         // Lines typed, then taken back, at a person's pace: each line its own change.
         await probe(page);
@@ -394,4 +400,42 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
           if (list === "shipped") expect(result.chase).toBeLessThan(0.5);
         }
       });
+  // A cold worker's busy main thread: the pasted image's header answers after the paste's frame
+  // (attachmentIntakeModel.ts SHAPE_WAIT_MS), so its tile first shows before its shape is known and
+  // takes the shape later. The first run on a fresh pool worker did this: the composer rose 71.5 px,
+  // stopped, and rose 29.7 px more. Here the header read is held 120 ms, so it always answers late.
+  for (const [name] of engines)
+    test(`${name}: an image whose header answers after the paste's frame still moves the layout as one`, async () => {
+      history();
+      const page = await browsers.get(name)!.newPage({ viewport: { width: 900, height: 640 } });
+      await installPaintedFrames(page);
+      await page.addInitScript(() => {
+        const read = Blob.prototype.arrayBuffer;
+        Blob.prototype.arrayBuffer = function (this: Blob) {
+          const bytes = read.call(this);
+          // imageWork.ts imageSize reads a header's first 64 bytes.
+          return (window as unknown as { __lateHeader?: boolean }).__lateHeader && this.size <= 64
+            ? new Promise<ArrayBuffer>((resolve) => setTimeout(() => resolve(bytes), 120))
+            : bytes;
+        };
+      });
+      await openUnderShortReply(page, undefined);
+      await probe(page);
+      await page.evaluate(() => ((window as unknown as { __lateHeader?: boolean }).__lateHeader = true));
+      await pasteImage(page);
+      await page.waitForFunction(
+        () => {
+          const image = document.querySelector<HTMLImageElement>(".acpmux-composer-box [data-inline-attachment] img");
+          return !!image && image.complete && image.naturalWidth > 0;
+        },
+        undefined,
+        { timeout: 30_000 },
+      );
+      // fixed-wait: the placement's motion comes to rest.
+      await page.waitForTimeout(700);
+      const result = await judge(page, `${name}/tanstack/late-header`);
+      await page.close();
+      expect(result.frames).toBeGreaterThan(20);
+      expect(result.splits).toEqual([]);
+    });
 });
