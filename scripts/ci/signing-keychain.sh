@@ -7,6 +7,9 @@
 # scripts/ci/lib/signing-runtime-guard.sh and fail while it exists.
 #
 # Usage:
+#   signing-keychain.sh name
+#       Print this job's signing keychain name (cmux-signing-<runner>.keychain
+#       on a runner, else build.keychain; CMUX_SIGNING_KEYCHAIN overrides).
 #   signing-keychain.sh create [--keychain NAME]
 #       Needs APPLE_CERTIFICATE_BASE64 and APPLE_CERTIFICATE_PASSWORD. Decodes
 #       the certificate into a private temporary file, imports it with the
@@ -19,8 +22,9 @@
 #   signing-keychain.sh lock
 #       Lock every keychain this job created.
 #   signing-keychain.sh delete [--keychain NAME]
-#       Lock and delete every keychain this job created, and the name given
-#       with --keychain (for always() cleanup). No-op when none exists.
+#       Lock and delete every keychain this job created, this runner's own
+#       name, and the name given with --keychain (for always() cleanup).
+#       No-op when none exists.
 #   signing-keychain.sh is-present
 #       Exit 0 when this job still holds a signing keychain, 1 otherwise.
 #   signing-keychain.sh assert-deleted
@@ -30,6 +34,7 @@
 # CMUX_SIGNING_KEYCHAIN_STATE_DIR). Outside CI there is no state, so unlock,
 # lock, delete and is-present do nothing and local signing is unchanged.
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -99,11 +104,27 @@ save_search_list() {
   fi
 }
 
+# restore_search_list NAME...: drop this job's deleted keychains from the user search list. The list as it is now is
+# kept, less NAME... and entries whose file is gone: a packed sibling signing job's keychain, added after this job's
+# create, stays searchable (putting back the list create saw dropped it mid-sign). With no current list to read, the
+# list create saw is put back.
 restore_search_list() {
-  local file entry list=()
+  local file entry list=() current=() deleted
   file="$(search_list_file)"
   [ -n "$state_dir" ] || return 0
-  if [ -s "$file" ]; then
+  if [ -e "$file" ] || [ -e "$file.failed" ]; then
+    while IFS= read -r entry; do
+      entry="${entry#"${entry%%[![:space:]]*}"}"; entry="${entry%\"}"; entry="${entry#\"}"
+      [ -n "$entry" ] && current+=("$entry")
+    done < <("$SECURITY_TOOL" list-keychains -d user 2>/dev/null || true)
+  fi
+  for entry in ${current[@]+"${current[@]}"}; do
+    for deleted in "$@"; do
+      case "$entry" in "$deleted"|*/"$deleted"|*/"$deleted"-db) continue 2 ;; esac
+    done
+    [ -e "$entry" ] && list+=("$entry")
+  done
+  if [ "${#list[@]}" -eq 0 ] && [ -s "$file" ]; then
     while IFS= read -r entry; do
       [ -n "$entry" ] && [ -e "$entry" ] && list+=("$entry")
     done < "$file"
@@ -124,7 +145,7 @@ restore_search_list() {
 }
 
 create_keychain() {
-  local name="${keychain:-build.keychain}" password
+  local name="${keychain:-$(cmux_signing_keychain_name)}" password
   if [ -z "$state_dir" ]; then
     echo "error: signing-keychain.sh create runs only in CI (RUNNER_TEMP is not set)" >&2
     exit 2
@@ -153,6 +174,7 @@ create_keychain() {
   printf '%s\n' "$APPLE_CERTIFICATE_BASE64" | base64 --decode > "$certificate"
   "$SECURITY_TOOL" delete-keychain "$name" >/dev/null 2>&1 || true
   "$SECURITY_TOOL" create-keychain -p "$password" "$name"
+  cmux_signing_lease_write "$name"
   # Written before the import, so a failed import is still found and deleted.
   printf '%s' "$password" > "$(password_file "$name")"
   "$SECURITY_TOOL" set-keychain-settings -lut "$TIMEOUT_SECONDS" "$name"
@@ -161,7 +183,15 @@ create_keychain() {
   rm -rf "$certificate_dir"
   "$ROOT_DIR/scripts/import-apple-developer-id-intermediates.sh" "$name"
   "$SECURITY_TOOL" set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$name" >/dev/null
-  "$SECURITY_TOOL" list-keychains -d user -s "$name"
+  # First in the search list, the rest kept: a sibling signing job's keychain on
+  # this Mac stays searchable (replacing the list dropped it mid-sign).
+  local search=() entry
+  while IFS= read -r entry; do
+    entry="${entry#"${entry%%[![:space:]]*}"}"; entry="${entry%\"}"; entry="${entry#\"}"
+    case "$entry" in ''|*/"$name"|*/"$name"-db) continue ;; esac
+    search+=("$entry")
+  done < <("$SECURITY_TOOL" list-keychains -d user 2>/dev/null || true)
+  "$SECURITY_TOOL" list-keychains -d user -s "$name" ${search[@]+"${search[@]}"}
   refresh_trust_agent
   echo "Signing keychain $name is ready; it locks after ${TIMEOUT_SECONDS}s idle."
 }
@@ -218,12 +248,16 @@ lock_keychains() {
 }
 
 delete_keychains() {
-  local name names=() failed=0
+  local name names=() failed=0 own
   while IFS= read -r name; do
     [ -n "$name" ] && names+=("$name")
   done < <(cmux_signing_keychains_present)
   if [ -n "$keychain" ]; then
     names+=("$keychain")
+  fi
+  own="$(cmux_signing_keychain_name)"
+  if [ -e "$KEYCHAIN_DIR/$own-db" ] || [ -e "$KEYCHAIN_DIR/$own" ]; then
+    case " ${names[*]-} " in *" $own "*) ;; *) names+=("$own") ;; esac
   fi
   for name in ${names[@]+"${names[@]}"}; do
     "$SECURITY_TOOL" lock-keychain "$name" >/dev/null 2>&1 || true
@@ -235,10 +269,11 @@ delete_keychains() {
     if [ -n "$state_dir" ]; then
       rm -f "$(password_file "$name")"
     fi
+    cmux_signing_lease_drop "$name"
   done
   if [ -n "$state_dir" ]; then
     rm -rf "$state_dir"/certificate.* 2>/dev/null || true
-    restore_search_list
+    restore_search_list ${names[@]+"${names[@]}"}
   fi
   if [ "${#names[@]}" -gt 0 ]; then
     echo "Deleted signing keychain(s): ${names[*]}"
@@ -247,6 +282,7 @@ delete_keychains() {
 }
 
 case "$command" in
+  name) cmux_signing_keychain_name ;;
   create) create_keychain ;;
   unlock) unlock_keychains ;;
   lock) lock_keychains ;;

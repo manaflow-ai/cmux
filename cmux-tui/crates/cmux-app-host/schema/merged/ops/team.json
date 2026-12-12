@@ -50,62 +50,6 @@
       "risk": "read",
       "digest": "4f926d4f8e051e6e"
     },
-    "team.cloud.session.archive": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "mutation",
-      "risk": "mutate-shared",
-      "digest": "ec638adca7d4c2b0"
-    },
-    "team.cloud.session.follow": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "mutation",
-      "risk": "mutate-own",
-      "digest": "c417e904f609f964"
-    },
-    "team.cloud.session.get": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "read",
-      "risk": "read",
-      "digest": "5b8c3bf52f333d65"
-    },
-    "team.cloud.session.list": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "read",
-      "risk": "read",
-      "digest": "bac2e00ce69ac762"
-    },
-    "team.cloud.session.publish": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "mutation",
-      "risk": "mutate-own",
-      "digest": "27b7a201f8386569"
-    },
-    "team.cloud.session.reassign": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "mutation",
-      "risk": "mutate-shared",
-      "digest": "4546b61ff03b1537"
-    },
-    "team.cloud.session.remove": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "mutation",
-      "risk": "mutate-shared",
-      "digest": "7695c84d180b0387"
-    },
-    "team.cloud.session.viewing": {
-      "source": "cloud",
-      "owner": "cloud:TeamDO",
-      "class": "mutation",
-      "risk": "mutate-own",
-      "digest": "d0f6ac189621d15d"
-    },
     "team.device.compliance": {
       "source": "cloud",
       "owner": "cloud:TeamDO",

@@ -131,7 +131,7 @@ public final class MacScreenPane {
     private var visible = false
     private let hideTimer = DemandTimer(owner: "mac-screen.hidden-grace")
     /// The decoder of the current transport (one per session).
-    private var decodeTask: Task<Void, Never>?
+    private var decodeTask: Task<Void, Never>?, phaseTracking: CancellableTracking.Held? // the armed tracking of the session's phase
     private var retryWatch: Task<Void, Never>?
     /// The current transport's remote cursor (cap `cursor`) into the pane's one cursor.
     private var cursorTask: Task<Void, Never>?
@@ -339,7 +339,7 @@ public final class MacScreenPane {
 
     /// Follows the session's phase: the picture and the hub hear about a stall or a failure.
     private func observePhase(_ session: MacScreenSession) {
-        withObservationTracking {
+        phaseTracking = CancellableTracking.track {
             _ = session.phase
             _ = session.isStalled
         } onChange: { [weak self, weak session] in
@@ -363,7 +363,7 @@ public final class MacScreenPane {
                 handlers.keyboardChanged()
                 observePhase(session)
             }
-        }
+        }.registration.held
     }
 
     public var session: MacScreenSession? { model.session }

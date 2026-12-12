@@ -11,24 +11,84 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use cmux_process::{Command, Stdio};
 
 const SHORT_TIMEOUT: Duration = Duration::from_secs(60);
 const REFSPECS: [&str; 2] = ["+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"];
 
+/// Aggregate mirror cache byte cap; least-recently-used mirrors are evicted once exceeded (`0` disables).
+pub const DEFAULT_CAP: u64 = 24 << 30;
+/// Grace window after a mirror is served, filled, or kept during which LRU eviction will not remove it.
+pub const DEFAULT_EVICT_GRACE: Duration = Duration::from_secs(10 * 60);
+/// Environment variable overriding the default aggregate mirror byte cap (`0` disables).
+pub const MAX_BYTES_ENV: &str = "CMUX_GIT_CACHE_MAX_BYTES";
+
+/// Marker file touched on serve, fill, and keep so LRU eviction order survives restarts.
+const LAST_USED: &str = "cmux-last-used";
+/// Temporary sibling suffix used while atomically detaching an evicted mirror before recursive removal.
+const EVICTING_SUFFIX: &str = ".evicting-";
+
+static EVICT_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// RAII guard marking a mirror as actively serving `git upload-pack` so LRU eviction skips it.
+pub struct ServeGuard {
+    dir: PathBuf,
+    serving: Arc<Mutex<HashMap<PathBuf, usize>>>,
+}
+
+impl Drop for ServeGuard {
+    fn drop(&mut self) {
+        let mut map = self.serving.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(count) = map.get_mut(&self.dir) {
+            if *count <= 1 {
+                map.remove(&self.dir);
+            } else {
+                *count -= 1;
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Evictor {
+    root: PathBuf,
+    locks: Arc<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>>,
+    keeps: Arc<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>>,
+    fills: Arc<Mutex<HashMap<PathBuf, Fill>>>,
+    serving: Arc<Mutex<HashMap<PathBuf, usize>>>,
+    evict_lock: Arc<Mutex<()>>,
+    max_bytes: u64,
+    evict_grace: Duration,
+    evicted_mirrors: Arc<AtomicU64>,
+    evicted_bytes: Arc<AtomicU64>,
+}
+
 pub struct Mirrors {
     root: PathBuf,
-    locks: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+    locks: Arc<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>>,
     /// Held while one clone's pack is written into the mirror (`keep`).
-    keeps: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+    keeps: Arc<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>>,
     fills: Arc<Mutex<HashMap<PathBuf, Fill>>>,
+    /// Active local `git upload-pack` serves per mirror (`ServeGuard`).
+    serving: Arc<Mutex<HashMap<PathBuf, usize>>>,
+    /// Serializes mirror LRU eviction sweeps.
+    evict_lock: Arc<Mutex<()>>,
+    /// Aggregate byte cap across all mirrors under `root` (`0` disables eviction).
+    max_bytes: u64,
+    /// Minimum idle duration before a mirror may be evicted.
+    evict_grace: Duration,
+    evicted_mirrors: Arc<AtomicU64>,
+    evicted_bytes: Arc<AtomicU64>,
     /// Owns the background fills and repacks.
     scope: Arc<cmux_scope::Scope>,
     /// Asks GitHub how big a repository is before its first fill (`expected_fill_bytes`).
     http: Option<reqwest::Client>,
+    /// Whether a first fill and a full repack wait for a quiet host (`quiet`, `Config::quiet_gate`).
+    quiet_gate: bool,
 }
 
 fn safe_component(s: &str) -> String {
@@ -235,7 +295,7 @@ pub const STALE_PARTIAL: Duration = Duration::from_secs(60 * 60);
 /// earlier, a crash or a restart left. Returns (entries, bytes) removed.
 fn clear_partial_writes_older(dir: &Path, older_than: Duration) -> (u64, u64) {
     let mut removed = (0u64, 0u64);
-    let now = std::time::SystemTime::now();
+    let now = SystemTime::now();
     let objects = dir.join("objects");
     for (at, prefixes) in
         [(objects.join("pack"), &["tmp_", ".tmp-"][..]), (objects.clone(), &["incoming-"][..])]
@@ -283,42 +343,11 @@ fn clear_partial_writes_older(dir: &Path, older_than: Duration) -> (u64, u64) {
     removed
 }
 
-/// The `objects/pack/pack-*.keep` locks of fetches that ended without writing their refs.
-/// `git fetch` indexes the pack it downloaded under a `fetch-pack PID on HOST` lock and drops the
-/// lock once the refs are written; a fetch killed in between (the fill's 30-minute bound came
-/// during its connectivity walk) leaves the whole, indexed pack locked and no ref reaching it.
-/// fs-agent-lane-34, 2026-11-27: two such 16 GB packs of manaflow-ai/cmux, a mirror with no refs,
-/// 31 GiB of a 252 GB disk, and each fill downloaded the whole repository again. A lock is stale
-/// when its process is gone from this host or it names another host (a VM made from an image);
-/// any other `.keep` (an operator's, git's own) stays.
-fn stale_fetch_keeps(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir.join("objects").join("pack")) else { return vec![] };
-    let here = this_host();
-    entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "keep"))
-        .filter(|p| {
-            std::fs::read_to_string(p).is_ok_and(|text| keep_is_stale(&text, here.as_deref()))
-        })
-        .collect()
-}
-
-/// Whether a `.keep`'s text is a fetch's lock whose fetch is gone (`stale_fetch_keeps`).
-fn keep_is_stale(text: &str, here: Option<&str>) -> bool {
-    let mut words = text.split_whitespace();
-    let (Some("fetch-pack"), Some(pid), Some("on"), Some(host), None) =
-        (words.next(), words.next(), words.next(), words.next(), words.next())
-    else {
-        return false;
-    };
-    let Ok(pid) = pid.parse::<u32>() else { return false };
-    match here {
-        Some(here) if here == host => !process_alive(pid),
-        Some(_) => true,
-        None => false,
-    }
-}
+#[path = "mirror_keep.rs"]
+mod keep;
+#[cfg(test)]
+use keep::keep_is_stale;
+use keep::{cut_fetch_keeps, has_persistent_keep, stale_fetch_keeps};
 
 fn this_host() -> Option<String> {
     #[cfg(unix)]
@@ -387,6 +416,14 @@ pub fn sweep_stale_partial_writes(root: &Path) -> (u64, u64) {
     for tenant in level(root) {
         for owner in level(&tenant.join("github.com")) {
             for repo in level(&owner) {
+                if evicting_dir_is_abandoned(&repo) {
+                    let bytes = tree_bytes(&repo);
+                    if std::fs::remove_dir_all(&repo).is_ok() {
+                        total.0 += 1;
+                        total.1 += bytes;
+                    }
+                    continue;
+                }
                 let (n, b) = clear_partial_writes_older(&repo, STALE_PARTIAL);
                 total.0 += n;
                 total.1 += b;
@@ -396,18 +433,140 @@ pub fn sweep_stale_partial_writes(root: &Path) -> (u64, u64) {
     total
 }
 
-/// What `git fetch` writes in the `.keep` beside a pack until its refs are written.
-const FETCH_KEEP: &[u8] = b"fetch-pack ";
+fn evicting_dir_is_abandoned(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
+    let Some((_, rest)) = name.split_once(EVICTING_SUFFIX) else { return false };
+    let pid = rest.split('-').next().and_then(|p| p.parse::<u32>().ok());
+    pid.is_some_and(|p| !process_alive(p))
+}
 
-/// The `.keep` files a `git fetch` left on the packs in `dir` (`Mirrors::adopt_cut_fetch_packs`).
-fn cut_fetch_keeps(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir.join("objects/pack")) else { return Vec::new() };
-    entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "keep"))
-        .filter(|p| std::fs::read(p).is_ok_and(|b| b.starts_with(FETCH_KEEP)))
-        .collect()
+fn mirror_dirs(root: &Path) -> Vec<PathBuf> {
+    let level = |p: &Path| -> Vec<PathBuf> {
+        std::fs::read_dir(p)
+            .map(|rd| {
+                rd.flatten()
+                    .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                    .map(|e| e.path())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut out = Vec::new();
+    for tenant in level(root) {
+        for owner in level(&tenant.join("github.com")) {
+            for repo in level(&owner) {
+                let is_mirror = repo
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.ends_with(".git") && !n.contains(EVICTING_SUFFIX));
+                if is_mirror {
+                    out.push(repo);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn lock_in(
+    map: &Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+    dir: &Path,
+) -> Arc<tokio::sync::Mutex<()>> {
+    let mut guard = map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.entry(dir.to_owned()).or_default().clone()
+}
+
+impl Evictor {
+    fn is_busy(&self, dir: &Path) -> bool {
+        let serving = self.serving.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if serving.get(dir).copied().unwrap_or(0) > 0 {
+            return true;
+        }
+        drop(serving);
+        let fills = self.fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        fills.get(dir).is_some_and(|f| f.running)
+    }
+
+    fn evict_over_cap(&self, keep: Option<&Path>) -> (u64, u64) {
+        if self.max_bytes == 0 {
+            return (0, 0);
+        }
+        let Ok(_sweep) = self.evict_lock.try_lock() else {
+            return (0, 0);
+        };
+        let mut entries: Vec<(SystemTime, u64, PathBuf)> = mirror_dirs(&self.root)
+            .into_iter()
+            .map(|path| (Mirrors::last_used(&path), tree_bytes(&path), path))
+            .collect();
+        let mut total: u64 = entries.iter().map(|e| e.1).sum();
+        if total <= self.max_bytes {
+            return (0, 0);
+        }
+        entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
+        let now = SystemTime::now();
+        let mut evicted_count = 0u64;
+        let mut evicted_bytes = 0u64;
+        for (used, bytes, path) in entries {
+            if total <= self.max_bytes {
+                break;
+            }
+            if keep.is_some_and(|k| k == path.as_path()) {
+                continue;
+            }
+            let idle = now.duration_since(used).unwrap_or(Duration::ZERO);
+            if idle < self.evict_grace {
+                continue;
+            }
+            if self.is_busy(&path) {
+                continue;
+            }
+            let lock = lock_in(&self.locks, &path);
+            let Ok(held_lock) = lock.try_lock() else {
+                continue;
+            };
+            let keep_lock = lock_in(&self.keeps, &path);
+            let Ok(held_keep) = keep_lock.try_lock() else {
+                continue;
+            };
+            // Re-check liveness and recency while holding both locks to close any race.
+            if self.is_busy(&path) {
+                continue;
+            }
+            let fresh_used = Mirrors::last_used(&path);
+            let fresh_idle = SystemTime::now().duration_since(fresh_used).unwrap_or(Duration::ZERO);
+            if fresh_idle < self.evict_grace {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let seq = EVICT_SEQ.fetch_add(1, Ordering::Relaxed);
+            let staging =
+                path.with_file_name(format!("{name}{EVICTING_SUFFIX}{}-{seq}", std::process::id()));
+            if std::fs::rename(&path, &staging).is_err() {
+                continue;
+            }
+            drop(held_keep);
+            drop(held_lock);
+            let _ = std::fs::remove_dir_all(&staging);
+            total = total.saturating_sub(bytes);
+            evicted_count += 1;
+            evicted_bytes = evicted_bytes.saturating_add(bytes);
+            eprintln!(
+                "git-cache: evicted mirror {} ({} MiB, idle {} s; cache {} MiB / {} MiB cap)",
+                path.display(),
+                bytes >> 20,
+                fresh_idle.as_secs(),
+                total >> 20,
+                self.max_bytes >> 20,
+            );
+        }
+        if evicted_count > 0 {
+            self.evicted_mirrors.fetch_add(evicted_count, Ordering::Relaxed);
+            self.evicted_bytes.fetch_add(evicted_bytes, Ordering::Relaxed);
+        }
+        (evicted_count, evicted_bytes)
+    }
 }
 
 /// How a watched fetch ended.
@@ -445,9 +604,16 @@ const FILLED: &str = "cmux-filled";
 /// it already has, and from peers; everything else goes to upstream.
 const PARTIAL_ONLY: &str = "cmux-partial-only";
 /// One background full fill's bound; a fill cut here leaves what it already kept, and the next
-/// miss after `FILL_RETRY` starts another from there.
+/// miss after `fill_retry` starts another from there.
 const FILL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const FILL_RETRY: Duration = Duration::from_secs(10 * 60);
+/// The longest wait after fills that keep ending unfinished (`fill_retry`).
+const CUT_RETRY_MAX: Duration = Duration::from_secs(24 * 60 * 60);
+/// The longest bound a fill gets after fills that keep ending unfinished (`fill_timeout`).
+const FILL_TIMEOUT_MAX: Duration = Duration::from_secs(8 * 60 * 60);
+/// The marker that counts a mirror's fills in a row that ended unfinished (timed out or failed
+/// with room to spare). It outlives a restart of the cache, so a relaunch does not reset the wait.
+const FILL_CUTS: &str = "cmux-fill-cuts";
 /// How long a filled mirror's incremental fetch may hold a clone before it goes upstream.
 const SYNC_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// How long a clone's own sync fetch (from a peer, or a filled mirror's upstream increment) may run before
@@ -471,6 +637,61 @@ struct Fill {
     running: bool,
     /// The last fill was refused or stopped by the disk floor.
     no_room: bool,
+}
+
+/// How long after a fill starts the next one may start. A fill that ends unfinished for any other
+/// reason than the floor leaves nothing: its partial pack is cleared, so the next start downloads
+/// the whole repository again. On a heavily loaded Mac a first fill of manaflow-ai/cmux (about 4.3M
+/// objects, at the lowest priority) ran past its 30-minute bound every time, and each miss 10 min
+/// later started the same whole download again, for good: a near-full clone always running,
+/// unpacking into the cache and keeping the file-event daemon busy. Each fill cut in a row doubles
+/// the wait, up to `CUT_RETRY_MAX`; a finished fill resets it.
+fn fill_retry(no_room: bool, cuts: u32) -> Duration {
+    if no_room {
+        return NO_ROOM_RETRY;
+    }
+    FILL_RETRY.saturating_mul(1u32.checked_shl(cuts.min(16)).unwrap_or(u32::MAX)).min(CUT_RETRY_MAX)
+}
+
+/// How long a fill may run after `cuts` fills in a row ended unfinished. A fill cut mid-transfer
+/// keeps nothing: `git fetch` writes no part of a pack it has not finished, and `after_stop` clears
+/// the partial one. So a fill that needs longer than `FILL_TIMEOUT` on a loaded Mac never finished
+/// at a fixed bound, however long it waited between tries. Each cut doubles the bound, up to
+/// `FILL_TIMEOUT_MAX`, so a fill that makes any headway at the lowest priority finishes on a later
+/// try and its download is not paid again; a finished fill resets it.
+fn fill_timeout(cuts: u32) -> Duration {
+    FILL_TIMEOUT
+        .saturating_mul(1u32.checked_shl(cuts.min(16)).unwrap_or(u32::MAX))
+        .min(FILL_TIMEOUT_MAX)
+}
+
+/// The fills of `dir` in a row that ended unfinished (`FILL_CUTS`), 0 when none.
+fn fill_cuts(dir: &Path) -> u32 {
+    std::fs::read_to_string(dir.join(FILL_CUTS))
+        .ok()
+        .and_then(|t| t.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// When the last fill of `dir` that ended unfinished ended (`FILL_CUTS`' time).
+fn last_cut(dir: &Path) -> Option<SystemTime> {
+    std::fs::metadata(dir.join(FILL_CUTS)).ok()?.modified().ok()
+}
+
+/// Records how a fill of `dir` ended: a finished one clears the count, an unfinished one (not the
+/// floor's) adds one; the floor's own stop keeps its 6 h wait and leaves the count as it is.
+fn record_fill_end(dir: &Path, ok: bool, no_room: bool) -> u32 {
+    if ok {
+        let _ = std::fs::remove_file(dir.join(FILL_CUTS));
+        return 0;
+    }
+    let cuts = fill_cuts(dir);
+    if no_room || !dir.is_dir() {
+        return cuts;
+    }
+    let cuts = cuts.saturating_add(1);
+    let _ = std::fs::write(dir.join(FILL_CUTS), format!("{cuts}\n"));
+    cuts
 }
 
 /// Bytes the mirror's packs (and loose objects) hold now.
@@ -537,12 +758,129 @@ impl Mirrors {
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
-            locks: Mutex::new(HashMap::new()),
-            keeps: Mutex::new(HashMap::new()),
+            locks: Arc::new(Mutex::new(HashMap::new())),
+            keeps: Arc::new(Mutex::new(HashMap::new())),
             fills: Arc::new(Mutex::new(HashMap::new())),
+            serving: Arc::new(Mutex::new(HashMap::new())),
+            evict_lock: Arc::new(Mutex::new(())),
+            max_bytes: DEFAULT_CAP,
+            evict_grace: DEFAULT_EVICT_GRACE,
+            evicted_mirrors: Arc::new(AtomicU64::new(0)),
+            evicted_bytes: Arc::new(AtomicU64::new(0)),
             scope: Arc::new(cmux_scope::Scope::new("git-cache mirrors")),
             http: None,
+            quiet_gate: true,
         }
+    }
+
+    /// Sets the aggregate mirror byte cap (`0` disables LRU eviction).
+    pub fn with_max_bytes(mut self, max_bytes: u64) -> Self {
+        self.max_bytes = max_bytes;
+        self
+    }
+
+    /// Sets the minimum idle grace window before a mirror may be evicted.
+    pub fn with_evict_grace(mut self, grace: Duration) -> Self {
+        self.evict_grace = grace;
+        self
+    }
+
+    /// Whether heavy work waits for a quiet host (`Config::quiet_gate`).
+    pub fn with_quiet_gate(mut self, on: bool) -> Self {
+        self.quiet_gate = on;
+        self
+    }
+
+    fn evictor(&self) -> Evictor {
+        Evictor {
+            root: self.root.clone(),
+            locks: self.locks.clone(),
+            keeps: self.keeps.clone(),
+            fills: self.fills.clone(),
+            serving: self.serving.clone(),
+            evict_lock: self.evict_lock.clone(),
+            max_bytes: self.max_bytes,
+            evict_grace: self.evict_grace,
+            evicted_mirrors: self.evicted_mirrors.clone(),
+            evicted_bytes: self.evicted_bytes.clone(),
+        }
+    }
+
+    /// Records a serve, fill, or keep against `dir` so LRU eviction keeps recently used mirrors.
+    pub fn touch(dir: &Path) {
+        if !dir.is_dir() {
+            return;
+        }
+        let marker = dir.join(LAST_USED);
+        if let Ok(file) = std::fs::File::options().append(true).open(&marker) {
+            let _ = file.set_modified(SystemTime::now());
+        } else {
+            let _ = std::fs::write(&marker, b"");
+        }
+    }
+
+    /// Most recent observed activity timestamp for `dir` (`LAST_USED` when present, else newest
+    /// metadata file in the bare mirror).
+    pub fn last_used(dir: &Path) -> SystemTime {
+        let marker = dir.join(LAST_USED);
+        if let Ok(m) = std::fs::metadata(&marker)
+            && let Ok(t) = m.modified()
+        {
+            return t;
+        }
+        let candidates = [
+            dir.join(FILLED),
+            dir.join("FETCH_HEAD"),
+            dir.join("packed-refs"),
+            dir.join("HEAD"),
+            dir.join("objects/pack"),
+            dir.to_path_buf(),
+        ];
+        candidates
+            .iter()
+            .filter_map(|p| std::fs::metadata(p).ok()?.modified().ok())
+            .max()
+            .unwrap_or_else(SystemTime::now)
+    }
+
+    /// Marks `dir` as actively serving a local `git upload-pack` and refreshes its LRU timestamp.
+    pub fn begin_serve(&self, dir: &Path) -> ServeGuard {
+        let key = dir.to_owned();
+        {
+            let mut map = self.serving.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            *map.entry(key.clone()).or_insert(0) += 1;
+        }
+        Self::touch(dir);
+        ServeGuard { dir: key, serving: self.serving.clone() }
+    }
+
+    /// Evicts least-recently-used idle mirrors until aggregate mirror bytes fit under `max_bytes`.
+    /// Never evicts `keep`, mirrors with active fill/keep/upload-pack locks, or mirrors used within
+    /// `evict_grace`. Returns `(evicted_mirrors, evicted_bytes)`.
+    pub fn evict_over_cap(&self, keep: Option<&Path>) -> (u64, u64) {
+        self.evictor().evict_over_cap(keep)
+    }
+
+    /// Runs `evict_over_cap` asynchronously on a blocking task so callers never stall on disk I/O.
+    pub fn evict_later(&self, keep: Option<PathBuf>) {
+        if self.max_bytes == 0 {
+            return;
+        }
+        let evictor = self.evictor();
+        self.scope.spawn_until_cancelled("evict mirrors", async move {
+            let _ =
+                tokio::task::spawn_blocking(move || evictor.evict_over_cap(keep.as_deref())).await;
+        });
+    }
+
+    /// Cumulative `(evicted_mirrors, evicted_bytes)` reclaimed by LRU eviction since start.
+    pub fn eviction_stats(&self) -> (u64, u64) {
+        (self.evicted_mirrors.load(Ordering::Relaxed), self.evicted_bytes.load(Ordering::Relaxed))
+    }
+
+    /// This host as the heavy-work gate sees it: with the gate off, a host no one works at.
+    async fn host(gate: bool) -> crate::quiet::Host {
+        if gate { crate::quiet::Host::now().await } else { crate::quiet::Host::SERVER }
     }
 
     /// The client a first fill asks GitHub's API for the repository's size with.
@@ -562,13 +900,11 @@ impl Mirrors {
     }
 
     fn lock(&self, dir: &Path) -> Arc<tokio::sync::Mutex<()>> {
-        let mut locks = self.locks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        locks.entry(dir.to_owned()).or_default().clone()
+        lock_in(&self.locks, dir)
     }
 
     fn keep_lock(&self, dir: &Path) -> Arc<tokio::sync::Mutex<()>> {
-        let mut keeps = self.keeps.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        keeps.entry(dir.to_owned()).or_default().clone()
+        lock_in(&self.keeps, dir)
     }
 
     /// Whether the mirror holds every one of `wants`.
@@ -593,6 +929,16 @@ impl Mirrors {
     /// Whether this machine clones the repository partially (`PARTIAL_ONLY`).
     pub fn partial_only(dir: &Path) -> bool {
         dir.join(PARTIAL_ONLY).is_file()
+    }
+
+    /// Drops the partial-only mark (`PARTIAL_ONLY`): the disk holds a full mirror after all.
+    pub fn unmark_partial_only(dir: &Path) {
+        if std::fs::remove_file(dir.join(PARTIAL_ONLY)).is_ok() {
+            eprintln!(
+                "git-cache: {} has room for a full mirror: partial-only mark dropped",
+                dir.display()
+            );
+        }
     }
 
     /// Marks the repository partial-only here (`PARTIAL_ONLY`); a filled mirror is left as it is.
@@ -832,8 +1178,8 @@ impl Mirrors {
     }
 
     /// One background full fill of the mirror from upstream at the lowest CPU and I/O priority
-    /// (`nice -n 19`, `ionice -c 2 -n 7`), bounded by `FILL_TIMEOUT`, at most one per mirror and
-    /// one start per `FILL_RETRY`. Resumable: the fill negotiates from every pack the mirror
+    /// (`nice -n 19`, `ionice -c 2 -n 7`), bounded by `fill_timeout` (longer after each cut fill), at most one per mirror and
+    /// one start per `fill_retry` (longer after each cut fill). Resumable: the fill negotiates from every pack the mirror
     /// already kept or fetched, so a cut fill's next start fetches only what is still missing.
     /// The clone that asked never waits on it.
     pub fn fill_later(&self, dir: PathBuf, upstream_url: String, authorization: Option<Vec<u8>>) {
@@ -843,10 +1189,17 @@ impl Mirrors {
         let now = std::time::Instant::now();
         {
             let mut fills = self.fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let cuts = fill_cuts(&dir);
             if let Some(f) = fills.get(&dir)
-                && (f.running
-                    || now.duration_since(f.started)
-                        < if f.no_room { NO_ROOM_RETRY } else { FILL_RETRY })
+                && (f.running || now.duration_since(f.started) < fill_retry(f.no_room, cuts))
+            {
+                return;
+            }
+            // A restart forgets `fills`; the count on disk keeps the wait after cut fills.
+            if cuts > 0
+                && let Some(at) = last_cut(&dir)
+                && SystemTime::now().duration_since(at).unwrap_or_default()
+                    < fill_retry(false, cuts)
             {
                 return;
             }
@@ -864,9 +1217,23 @@ impl Mirrors {
         let lock = self.lock(&dir);
         let keep_lock = self.keep_lock(&dir);
         let fills = self.fills.clone();
+        let evictor = self.evictor();
         let http = self.http.clone();
+        let gate = self.quiet_gate;
         self.scope.spawn_until_cancelled("fill mirror", async move {
             let mut refused = false;
+            // A first fill downloads and indexes the whole repository: on an interactive Mac it
+            // waits for a quiet host (`quiet`), and the wait is no cut fill.
+            if !Self::filled(&dir)
+                && let Err(why) = Self::host(gate).await.quiet()
+            {
+                eprintln!("git-cache: fill {} waits for a quiet host: {why}", dir.display());
+                let mut fills = fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(f) = fills.get_mut(&dir) {
+                    f.running = false;
+                }
+                return;
+            }
             let (ok, stopped_by_floor) = {
                 let _held = lock.lock().await;
                 let (n, bytes) = clear_partial_writes_older(&dir, STALE_PARTIAL);
@@ -926,7 +1293,7 @@ impl Mirrors {
                         &upstream_url,
                         authorization.as_deref(),
                         "fill",
-                        FILL_TIMEOUT,
+                        fill_timeout(fill_cuts(&dir)),
                     )
                     .await
                 } else {
@@ -935,14 +1302,15 @@ impl Mirrors {
                 let ok = fetched == Fetched::Done;
                 if ok {
                     let _ = std::fs::write(dir.join(FILLED), b"");
+                    Self::touch(&dir);
                     Self::drop_kept_refs(&dir).await;
-                    let plan =
-                        if fresh { Consolidate::Full } else { consolidation(&pack_sizes(&dir)) };
+                    let host = Self::host(gate).await;
+                    let plan = after_fill(fresh, &host, &pack_sizes(&dir));
                     if plan != Consolidate::None {
                         // No keep writes while git rewrites the packs: a failed keep clears every
                         // partial write, the repack's own `.tmp-*` pack among them.
                         let _keeps = keep_lock.lock().await;
-                        Self::consolidate(&dir, plan).await;
+                        Self::consolidate(&dir, plan, host.bitmaps()).await;
                     }
                 }
                 (ok, fetched == Fetched::NoRoom)
@@ -962,10 +1330,27 @@ impl Mirrors {
                 now.elapsed().as_secs_f64()
             );
             let no_room = refused || stopped_by_floor;
-            let mut fills = fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(f) = fills.get_mut(&dir) {
-                f.running = false;
-                f.no_room = no_room;
+            let cuts = record_fill_end(&dir, ok, no_room);
+            if cuts > 0 && !no_room {
+                eprintln!(
+                    "git-cache: fill {} ended unfinished {cuts} times in a row: next try in {} min, \
+                     bounded at {} min",
+                    dir.display(),
+                    fill_retry(false, cuts).as_secs() / 60,
+                    fill_timeout(cuts).as_secs() / 60
+                );
+            }
+            {
+                let mut fills = fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(f) = fills.get_mut(&dir) {
+                    f.running = false;
+                    f.no_room = no_room;
+                }
+            }
+            if ok && evictor.max_bytes > 0 {
+                let keep = dir.clone();
+                let _ = tokio::task::spawn_blocking(move || evictor.evict_over_cap(Some(&keep)))
+                    .await;
             }
         });
     }
@@ -1098,7 +1483,16 @@ impl Mirrors {
     /// clear the repack's `.tmp-*` pack mid-write. gcp-codex-lane-5, 2026-11-28 13:33: the only
     /// repack, spawned beside serving after the first fill, failed "unable to rename temporary
     /// file" and never ran again, and the mirror grew to 73 packs, 20.6 GiB.
-    async fn consolidate(dir: &Path, plan: Consolidate) {
+    async fn consolidate(dir: &Path, plan: Consolidate, bitmaps: bool) {
+        let plan = if plan == Consolidate::Full && has_persistent_keep(dir) {
+            eprintln!(
+                "git-cache: {} downgrading Full repack to Geometric: persistent .keep pack present",
+                dir.display()
+            );
+            Consolidate::Geometric
+        } else {
+            plan
+        };
         let sizes = pack_sizes(dir);
         let largest = sizes.iter().copied().max().unwrap_or(0);
         // A repack writes its new pack beside the old ones before it drops them.
@@ -1115,7 +1509,10 @@ impl Mirrors {
         let mut cmd = low_priority_git();
         cmd.arg("-C").arg(dir);
         match plan {
-            Consolidate::Full => cmd.args(["repack", "-a", "-d", "-q", "--write-bitmap-index"]),
+            Consolidate::Full if bitmaps => {
+                cmd.args(["repack", "-a", "-d", "-q", "--write-bitmap-index"])
+            }
+            Consolidate::Full => cmd.args(["repack", "-a", "-d", "-q", "--no-write-bitmap-index"]),
             _ => cmd.args(["repack", "-d", "-q", "--geometric=2"]),
         };
         if status_ok_watched(cmd, "repack", FILL_TIMEOUT, Some(floor_watch(dir))).await {
@@ -1164,6 +1561,19 @@ fn consolidation(sizes: &[u64]) -> Consolidate {
     }
 }
 
+/// The rewrite after a finished fill. A server rewrites a first fill into one pack with a bitmap
+/// (`Full`). An interactive Mac does not: its first fill is already one pack, and rewriting every
+/// object of a 4.37M-object repository is the cost the person pays (`quiet`). There a needed
+/// `Full` runs only on a quiet host, and otherwise the increments are rolled up (`Geometric`),
+/// which rewrites only the small packs.
+fn after_fill(fresh: bool, host: &crate::quiet::Host, sizes: &[u64]) -> Consolidate {
+    let plan = if fresh && !host.interactive { Consolidate::Full } else { consolidation(sizes) };
+    if plan == Consolidate::Full && host.quiet().is_err() {
+        return if sizes.len() > MAX_PACKS { Consolidate::Geometric } else { Consolidate::None };
+    }
+    plan
+}
+
 /// Sizes of the mirror's `objects/pack/*.pack` files git may rewrite (no `.keep` beside them).
 fn pack_sizes(dir: &Path) -> Vec<u64> {
     let pack = dir.join("objects").join("pack");
@@ -1205,6 +1615,71 @@ mod tests {
         m.fill_later(dir.clone(), "http://127.0.0.1:9/never".to_owned(), None);
         assert!(!m.filling(&dir), "a partial-only repository started a full fill");
         assert!(!dir.join("objects").exists(), "a partial-only repository got a mirror");
+    }
+
+    #[test]
+    fn a_fill_cut_again_and_again_waits_longer_each_time() {
+        assert_eq!(fill_retry(false, 0), FILL_RETRY);
+        assert_eq!(fill_retry(false, 1), FILL_RETRY * 2);
+        assert_eq!(fill_retry(false, 3), FILL_RETRY * 8);
+        assert_eq!(fill_retry(false, 40), CUT_RETRY_MAX);
+        assert_eq!(fill_retry(true, 0), NO_ROOM_RETRY);
+        assert_eq!(fill_retry(true, 5), NO_ROOM_RETRY);
+    }
+
+    #[test]
+    fn a_fill_cut_again_and_again_gets_a_longer_bound_each_time() {
+        assert_eq!(fill_timeout(0), FILL_TIMEOUT);
+        assert_eq!(fill_timeout(1), FILL_TIMEOUT * 2);
+        assert_eq!(fill_timeout(2), FILL_TIMEOUT * 4);
+        assert_eq!(fill_timeout(40), FILL_TIMEOUT_MAX);
+    }
+
+    /// A first fill of a big repository on a loaded Mac took longer than `FILL_TIMEOUT` (cut at
+    /// 1,800-1,806 s again and again, its partial pack cleared each time). At a fixed bound it never
+    /// finished; with the bound read from the cut count on disk it finishes on its third try.
+    #[test]
+    fn a_fill_that_needs_longer_than_its_first_bound_finishes_on_its_third_try() {
+        let dir = tempfile::tempdir().unwrap();
+        let needs = Duration::from_secs(100 * 60);
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let ok = fill_timeout(fill_cuts(dir.path())) >= needs;
+            record_fill_end(dir.path(), ok, false);
+            if ok || tries == 10 {
+                break;
+            }
+        }
+        assert_eq!(tries, 3, "cut twice, finished on the third try");
+        assert_eq!(fill_cuts(dir.path()), 0, "a finished fill clears the count");
+        assert_eq!(fill_timeout(fill_cuts(dir.path())), FILL_TIMEOUT);
+    }
+
+    #[test]
+    fn the_cut_count_grows_per_cut_fill_and_a_finished_fill_clears_it() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(fill_cuts(dir.path()), 0);
+        assert_eq!(record_fill_end(dir.path(), false, false), 1);
+        assert_eq!(record_fill_end(dir.path(), false, false), 2);
+        // The floor's stop has its own 6 h wait and leaves the count alone.
+        assert_eq!(record_fill_end(dir.path(), false, true), 2);
+        assert_eq!(fill_cuts(dir.path()), 2);
+        assert!(last_cut(dir.path()).is_some());
+        assert_eq!(record_fill_end(dir.path(), true, false), 0);
+        assert_eq!(fill_cuts(dir.path()), 0);
+    }
+
+    #[tokio::test]
+    async fn a_mirror_whose_last_fill_was_cut_starts_no_fill_until_its_wait_ends() {
+        let root = tempfile::tempdir().unwrap();
+        let m = Mirrors::new(root.path().to_owned());
+        let dir = m.dir("machine", "manaflow-ai/cmux");
+        std::fs::create_dir_all(&dir).unwrap();
+        // A fill cut just now, as a cache restarted since would find it on disk.
+        record_fill_end(&dir, false, false);
+        m.fill_later(dir.clone(), "http://127.0.0.1:9/never".to_owned(), None);
+        assert!(!m.filling(&dir), "a fill started again right after one was cut");
     }
 
     #[test]
@@ -1260,6 +1735,99 @@ mod tests {
         assert_eq!(consolidation(&[17 * G, 5 * G]), Consolidate::Full);
     }
 
+    /// Leo's Mac, 2026-12-10: a finished first fill of manaflow-ai/cmux was followed by a full
+    /// repack with a bitmap over all 4.37M objects. On an interactive Mac a first fill is left as
+    /// the one pack it wrote; a needed full rewrite waits for a quiet host and rolls up only the
+    /// increments meanwhile. A server keeps its full repack with a bitmap.
+    #[test]
+    fn an_interactive_mac_never_rewrites_the_whole_repository_while_in_use() {
+        use crate::quiet::Host;
+        const G: u64 = 1 << 30;
+        const M: u64 = 1 << 20;
+        let busy = Host {
+            interactive: true,
+            user_idle: Some(Duration::ZERO),
+            load1: Some(38.5),
+            cpus: 15,
+        };
+        let quiet = Host {
+            interactive: true,
+            user_idle: Some(Duration::from_secs(3600)),
+            load1: Some(1.0),
+            cpus: 15,
+        };
+        // Before: every first fill ended in `repack -a -d --write-bitmap-index`.
+        assert_eq!(after_fill(true, &Host::SERVER, &[17 * G]), Consolidate::Full);
+        assert!(Host::SERVER.bitmaps());
+        // After, on a Mac: the first fill's one pack stays as written, busy or quiet.
+        assert_eq!(after_fill(true, &busy, &[17 * G]), Consolidate::None);
+        assert_eq!(after_fill(true, &quiet, &[17 * G]), Consolidate::None);
+        // A second copy of the repository: rewritten only once the Mac is quiet, without a bitmap.
+        assert_eq!(after_fill(false, &busy, &[17 * G, 17 * G]), Consolidate::None);
+        assert_eq!(after_fill(false, &quiet, &[17 * G, 17 * G]), Consolidate::Full);
+        assert!(!quiet.bitmaps());
+        // Many increments and a second copy on a busy Mac: only the small packs are rolled up.
+        let mut many = vec![17 * G, 6 * G];
+        many.extend(std::iter::repeat_n(50 * M, 20));
+        assert_eq!(after_fill(false, &busy, &many), Consolidate::Geometric);
+        // The increments alone roll up as before, busy or not.
+        let mut lane5 = vec![17 * G];
+        lane5.extend(std::iter::repeat_n(50 * M, 72));
+        assert_eq!(after_fill(false, &busy, &lane5), Consolidate::Geometric);
+    }
+
+    #[tokio::test]
+    async fn a_full_rewrite_without_bitmaps_leaves_one_pack_and_no_bitmap() {
+        let up = tempfile::tempdir().unwrap();
+        sh_git(up.path(), &["init", "-q", "-b", "main"]);
+        std::fs::write(up.path().join("a"), "a").unwrap();
+        sh_git(up.path(), &["add", "a"]);
+        sh_git(
+            up.path(),
+            &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "a"],
+        );
+        let mirror = tempfile::tempdir().unwrap();
+        sh_git(mirror.path(), &["init", "-q", "--bare"]);
+        let url = format!("file://{}", up.path().display());
+        sh_git(
+            mirror.path(),
+            &[
+                "-c",
+                "fetch.unpackLimit=1",
+                "fetch",
+                "-q",
+                url.as_str(),
+                "+refs/heads/*:refs/heads/*",
+            ],
+        );
+        std::fs::write(up.path().join("b"), "b").unwrap();
+        sh_git(up.path(), &["add", "b"]);
+        sh_git(
+            up.path(),
+            &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "b"],
+        );
+        sh_git(
+            mirror.path(),
+            &[
+                "-c",
+                "fetch.unpackLimit=1",
+                "fetch",
+                "-q",
+                url.as_str(),
+                "+refs/heads/*:refs/heads/*",
+            ],
+        );
+        assert_eq!(packs(mirror.path()).len(), 2);
+        Mirrors::consolidate(mirror.path(), Consolidate::Full, false).await;
+        assert_eq!(packs(mirror.path()).len(), 1);
+        let bitmaps = std::fs::read_dir(mirror.path().join("objects/pack"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "bitmap"))
+            .count();
+        assert_eq!(bitmaps, 0);
+    }
+
     #[tokio::test]
     async fn a_consolidation_leaves_one_pack_and_counts_no_kept_one() {
         let up = tempfile::tempdir().unwrap();
@@ -1291,7 +1859,7 @@ mod tests {
         let n = packs(mirror.path()).len();
         assert!(n >= 3, "{n} packs");
         assert_eq!(pack_sizes(mirror.path()).len(), n);
-        Mirrors::consolidate(mirror.path(), Consolidate::Full).await;
+        Mirrors::consolidate(mirror.path(), Consolidate::Full, true).await;
         assert_eq!(packs(mirror.path()).len(), 1);
         assert_eq!(sh_git(mirror.path(), &["rev-list", "--count", "main"]), "4");
         // A pack with a `.keep` beside it is not counted as one git may rewrite.
@@ -1337,7 +1905,7 @@ mod tests {
     }
 
     fn age(path: &Path, secs: u64) {
-        let t = std::time::SystemTime::now() - Duration::from_secs(secs);
+        let t = SystemTime::now() - Duration::from_secs(secs);
         std::fs::File::options().write(true).open(path).unwrap().set_modified(t).unwrap();
     }
 
@@ -1584,4 +2152,128 @@ mod tests {
         assert_eq!(got.err().as_deref(), Some("under the floor"));
         assert!(started.elapsed() < Duration::from_secs(10));
     }
+
+    fn make_fake_mirror(m: &Mirrors, repo: &str, size: usize, age_secs: u64) -> PathBuf {
+        let dir = m.dir("local", repo);
+        std::fs::create_dir_all(dir.join("objects/pack")).unwrap();
+        std::fs::write(
+            dir.join("HEAD"),
+            b"ref: refs/heads/main
+",
+        )
+        .unwrap();
+        std::fs::write(dir.join("objects/pack/pack-a.pack"), vec![b'x'; size]).unwrap();
+        Mirrors::touch(&dir);
+        age(&dir.join(LAST_USED), age_secs);
+        dir
+    }
+
+    #[test]
+    fn mirror_lru_eviction_removes_oldest_until_under_cap() {
+        let root = tempfile::tempdir().unwrap();
+        let m = Mirrors::new(root.path().to_owned())
+            .with_max_bytes(50_000)
+            .with_evict_grace(Duration::from_secs(60));
+        let a = make_fake_mirror(&m, "org/oldest", 20_000, 600);
+        let b = make_fake_mirror(&m, "org/middle", 20_000, 300);
+        let c = make_fake_mirror(&m, "org/newest", 20_000, 120);
+
+        let (count, bytes) = m.evict_over_cap(None);
+        assert_eq!(count, 1);
+        assert!(bytes >= 20_000);
+        assert!(!a.exists(), "oldest mirror should be evicted");
+        assert!(b.exists(), "middle mirror should remain");
+        assert!(c.exists(), "newest mirror should remain");
+        assert_eq!(m.eviction_stats(), (count, bytes));
+    }
+
+    #[test]
+    fn mirror_lru_eviction_respects_touch_and_keep_target() {
+        let root = tempfile::tempdir().unwrap();
+        let m = Mirrors::new(root.path().to_owned())
+            .with_max_bytes(45_000)
+            .with_evict_grace(Duration::from_secs(60));
+        let a = make_fake_mirror(&m, "org/a", 20_000, 900);
+        let b = make_fake_mirror(&m, "org/b", 20_000, 600);
+        let c = make_fake_mirror(&m, "org/c", 20_000, 300);
+
+        // Keep A explicitly even though it is oldest -> B goes instead.
+        let (count, _) = m.evict_over_cap(Some(&a));
+        assert_eq!(count, 1);
+        assert!(a.exists(), "explicit keep target must not be evicted");
+        assert!(!b.exists(), "next oldest mirror should be evicted");
+        assert!(c.exists());
+
+        // Touch A so C becomes oldest, then tighten cap -> C goes instead of A.
+        let m2 = Mirrors::new(root.path().to_owned())
+            .with_max_bytes(25_000)
+            .with_evict_grace(Duration::from_secs(60));
+        Mirrors::touch(&a);
+        age(&a.join(LAST_USED), 120);
+        let (count, _) = m2.evict_over_cap(None);
+        assert_eq!(count, 1);
+        assert!(a.exists(), "recently touched mirror must survive");
+        assert!(!c.exists(), "older mirror C should be evicted");
+    }
+
+    #[test]
+    fn mirror_lru_eviction_skips_active_serve_locks_and_grace_window() {
+        let root = tempfile::tempdir().unwrap();
+        let m = Mirrors::new(root.path().to_owned())
+            .with_max_bytes(10_000)
+            .with_evict_grace(Duration::from_secs(600));
+        let serving_dir = make_fake_mirror(&m, "org/serving", 20_000, 3600);
+        let locked_dir = make_fake_mirror(&m, "org/filling", 20_000, 3500);
+        let keeping_dir = make_fake_mirror(&m, "org/keeping", 20_000, 3400);
+        let recent_dir = make_fake_mirror(&m, "org/recent", 20_000, 30);
+        let idle_dir = make_fake_mirror(&m, "org/idle", 20_000, 1200);
+
+        let guard = m.begin_serve(&serving_dir);
+        age(&serving_dir.join(LAST_USED), 3600);
+        let fill_lock = m.lock(&locked_dir);
+        let _held_fill = fill_lock.try_lock().unwrap();
+        let keep_lock = m.keep_lock(&keeping_dir);
+        let _held_keep = keep_lock.try_lock().unwrap();
+
+        let (count, _) = m.evict_over_cap(None);
+        assert_eq!(count, 1, "only the idle unlocked mirror outside grace should be evicted");
+        assert!(!idle_dir.exists());
+        assert!(serving_dir.exists(), "mirror with active upload-pack guard must stay");
+        assert!(locked_dir.exists(), "mirror with active fill lock must stay");
+        assert!(keeping_dir.exists(), "mirror with active keep lock must stay");
+        assert!(recent_dir.exists(), "mirror within grace window must stay");
+
+        drop(guard);
+        let (count, _) = m.evict_over_cap(None);
+        assert_eq!(count, 1, "once serve guard drops, idle serving_dir can be evicted");
+        assert!(!serving_dir.exists());
+    }
+
+    #[test]
+    fn mirror_lru_eviction_disabled_when_cap_is_zero() {
+        let root = tempfile::tempdir().unwrap();
+        let m =
+            Mirrors::new(root.path().to_owned()).with_max_bytes(0).with_evict_grace(Duration::ZERO);
+        let a = make_fake_mirror(&m, "org/a", 20_000, 3600);
+        assert_eq!(m.evict_over_cap(None), (0, 0));
+        assert!(a.exists());
+    }
+
+    #[test]
+    fn sweep_cleans_abandoned_evicting_dirs_with_dead_pid() {
+        let root = tempfile::tempdir().unwrap();
+        let m = Mirrors::new(root.path().to_owned());
+        let abandoned = m.dir("local", "org/dead").with_file_name("dead.git.evicting-99999999-1");
+        std::fs::create_dir_all(&abandoned).unwrap();
+        std::fs::write(abandoned.join("blob"), vec![0u8; 4096]).unwrap();
+
+        let (n, bytes) = sweep_stale_partial_writes(root.path());
+        assert_eq!(n, 1);
+        assert_eq!(bytes, 4096);
+        assert!(!abandoned.exists());
+    }
 }
+
+#[cfg(test)]
+#[path = "mirror_keep_tests.rs"]
+mod keep_tests;

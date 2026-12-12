@@ -1,7 +1,10 @@
-import { SignInContext, useSignIn } from "../signIn";
+import { SignInContext, isHarnessUnsigned, shortUnsignedBrand, useSignIn } from "../signIn";
+import { openAccountsSwitcher, openAddAccount } from "../pickerOpeners";
+import { openModelSettings } from "../links";
+import { UnsignedTopStrip } from "../UnsignedTopStrip";
 import { runResumed, submitResumed } from "../composer/resumedSend";
 import type { ExtraFolderControl } from "../extraFolders";
-import { authBlocksSend, authText, useSessionAuth, authLoginText, authParty } from "../sessionAuth";
+import { authBlocksSend, authText, canSessionLogin, useSessionAuth, authLoginText, authParty } from "../sessionAuth";
 import { useWebSwapHold } from "../../../pages/shared/useWebSwapHold";
 import { WEB_SWAP_KEPT_TEXT } from "../../../pages/shared/webSwap";
 import { agentKey } from "../../shared/agentKey";
@@ -177,19 +180,23 @@ import {
   usesCommand,
 } from "../slashCommands";
 import { useNewTabCommand, type NewTabCommandActions } from "./useNewTabCommand";
+import { useNewTabBarWrap } from "./barWrap";
 import { useHarnessesListed } from "../catalog";
 import { agentName } from "../agents";
 import { type NewTabStartFailure, StartFailure } from "./StartFailure";
 import { openHarnessesPage } from "../harnesses/harnessesPage";
+import { openAppLink, settingsLink } from "../links";
 import type { SuggestionOrder } from "./suggestionOrder";
 import { newTabComposerTrailingGapArm } from "./composerGap.experiment";
 import { newTabIconColumnArm } from "./iconColumn.experiment";
 import { elementBox, reportToastAvoidance } from "../toastAvoidance";
 import { reportInputReadyWhenFocused } from "./inputReady";
+import { useSteadyRows } from "./useSteadyRows";
 import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { KeyHint } from "../../../ui/KeyHint";
 import type { EvacuateState } from "../place/placeModel";
 import type { ComputerUsePlace } from "../computerUse/computerUseState";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
 /// A prompt stays in the page (the tab becomes the chat).
 /// Browser picks navigate the page's own tab by default; `beside` opens a new tab where links go
@@ -822,7 +829,7 @@ export function NewTabScreen(props: Props) {
   const openSetup = useCallback((empty = false) => {
     if (onSetup.current)
       onSetup.current((agent) => resumeSend(() => continueAfterSetup.current(agent, undefined, empty === true)));
-    else openHarnessesPage();
+    else if (!openHarnessesPage()) openAppLink(settingsLink("models"));
   }, []);
   const wholeSelection = useRef(false);
   const composing = useRef(false);
@@ -841,7 +848,9 @@ export function NewTabScreen(props: Props) {
     [snapshot.catalog],
   );
   // A saved environment picked names where the chat starts (askInEnvironment).
-  const saved = useSavedEnvironments(props.environments ? props.savedEnvironments : undefined);
+  // Saved Environments are cmux Cloud's: none while it is off by release flag.
+  const cloudOn = useReleaseFlag("cloudRelease");
+  const saved = useSavedEnvironments(props.environments && cloudOn ? props.savedEnvironments : undefined);
   const environment = saved.picked;
   // `/customize` changes this machine's cmux: refused when the chat starts elsewhere. Read when a
   // command runs, so the ref is written in an effect, never in render.
@@ -1169,8 +1178,9 @@ export function NewTabScreen(props: Props) {
     // 2026-10-30: "I should be always able to satrt new
     // CHATS"): it has no deadline and can take many seconds on a busy daemon; the turn reports a
     // missing sign-in itself.
-    if (authBlocksSend(targetAuth)) {
+    if (authBlocksSend(targetAuth) || healthUnsignedForSend) {
       setSignInAsked(true);
+      openAddAccount();
       return false;
     }
     if (command.intercept(prompt, agent, attachments.length)) return false;
@@ -1318,6 +1328,7 @@ export function NewTabScreen(props: Props) {
   const {
     auth: targetAuth,
     drawn: drawnAuth,
+    pending: targetAuthPending,
     recheck: recheckTarget,
   } = useSessionAuth(
     authQuery,
@@ -1326,6 +1337,34 @@ export function NewTabScreen(props: Props) {
     parentSignIn?.authRefresh,
     parentSignIn?.authObservation,
   );
+  const localHarnessFamily =
+    snapshot.catalog.find((entry) => entry.id === localHarness)?.family ??
+    chipPick.family ??
+    (localHarness ? agentKey(localHarness) : undefined);
+  const hasActiveFamilyRoute = Boolean(
+    (localHarnessFamily && parentSignIn?.activeFamilyRoutes?.has(localHarnessFamily)) ||
+    (localHarness && parentSignIn?.activeFamilyRoutes?.has(localHarness)),
+  );
+  const healthUnsignedForSend =
+    !offMachine &&
+    !remoteTarget &&
+    Boolean(localHarness) &&
+    isHarnessUnsigned(localHarness, targetAuth, parentSignIn?.harnessAuth, {
+      ...(localHarnessFamily ? { accountFamily: localHarnessFamily } : {}),
+      pending: targetAuthPending,
+      hasActiveRoute: hasActiveFamilyRoute,
+      local: true,
+    });
+  const healthUnsignedDrawn =
+    !offMachine &&
+    !remoteTarget &&
+    Boolean(localHarness) &&
+    isHarnessUnsigned(localHarness, drawnAuth, parentSignIn?.harnessAuth, {
+      ...(localHarnessFamily ? { accountFamily: localHarnessFamily } : {}),
+      pending: targetAuthPending,
+      hasActiveRoute: hasActiveFamilyRoute,
+      local: true,
+    });
 
   // The Ask row names the agent Return asks and, once the catalog lists it, the chip's model —
   // following Cloud's own picker when Cloud or Auto is active so it always matches the model chip.
@@ -1558,7 +1597,7 @@ export function NewTabScreen(props: Props) {
   // An address (a path, a URL) is never a prompt: its rows stay whatever the text names.
   // Staged or still-reading files go to an agent: only Ask rows stay (screenModel attachedRows).
   // So does a blue skill or command (`/emil-color`, `use /emil-color now`): screenModel commandRows.
-  const offered = profilePick
+  const offeredNow = profilePick
     ? suggested
     : attachments.length > 0 || reading.length > 0
       ? attachedRows(suggested)
@@ -1567,6 +1606,26 @@ export function NewTabScreen(props: Props) {
         : toolMentionsIn(text).length > 0 && !isAddress(typed.trim(), home, commandNames.leading)
           ? suggested.filter((row) => row.type === "ask" || row === exactRow)
           : suggested;
+  // The rows hold still while the text is the same (steadyRows.ts; Leo 2026-12-08: "the composer
+  // search area seems to sometimes have these errant suggestions flicker in and out of suggestion"):
+  // a row whose source drops it stays a second, and a new one comes in under the highlighted row.
+  const steadyQuery = [
+    typed,
+    profilePick?.url ?? "",
+    touched,
+    shell,
+    commandTyping,
+    usingCommand,
+    attachments.length,
+    reading.length,
+  ].join("\u0000");
+  // The row the person highlighted, else the row Return takes among the rows shown.
+  const offered = useSteadyRows(
+    offeredNow,
+    steadyQuery,
+    rowKey,
+    selected !== undefined && selected !== NO_ROW ? selected : steadyHighlight,
+  );
   const rows = text !== dismissed ? offered : NO_ROWS;
   // New host tabs or pages can shorten the rows under a highlight.
   // A highlighted row that went away (tab closed) hands Return back to the top row.
@@ -1596,7 +1655,31 @@ export function NewTabScreen(props: Props) {
   // What the page draws: while the start folder's check runs, the last verdict for this harness (sessionAuth.ts
   // `drawn`), so an adopted spare's first frame has its sign-in line. Only `targetAuth` holds a send.
   const targetAuthText = authText(drawnAuth, t);
-  const signedOut = authBlocksSend(drawnAuth);
+  const signedOut = authBlocksSend(drawnAuth) || healthUnsignedDrawn;
+  useEffect(() => {
+    setSignInAsked(false);
+  }, [localHarness, signedOut]);
+  useEffect(() => {
+    if (!signedOut) return;
+    let last = 0;
+    const onReturn = () => {
+      if (document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (now - last < 1000) return;
+      last = now;
+      if (parentSignIn?.recheckAuth) parentSignIn.recheckAuth();
+      else {
+        recheckTarget();
+        parentSignIn?.recheckHealth?.();
+      }
+    };
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onReturn);
+    return () => {
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onReturn);
+    };
+  }, [signedOut, parentSignIn, recheckTarget]);
   /// Signed-out fix: the agent's own login in a terminal tab on this Mac (same as the model chip's Sign In),
   /// else the host's account sign-in; none for a chat elsewhere.
   const signedOutAgent = drawnAuth?.harness ?? localHarness;
@@ -1632,6 +1715,8 @@ export function NewTabScreen(props: Props) {
   const iconColumn = newTabIconColumnArm();
   // Footer look and template can change while mounted.
   useRowFit(foot, `${split}:${plainFooter}`);
+  // Narrower still, the quiet row takes a line of its own under the bar, never past the card's edge (barWrap.ts).
+  useNewTabBarWrap(foot, `${split}:${plainFooter}`);
   // An outside press only closes an open chip menu (menuPressGuard.ts).
   useMenuPressGuard();
   // Until the daemon lists chats, device chats wait (at most RESERVE_MS), so a cold page fills its list once.
@@ -2069,7 +2154,7 @@ export function NewTabScreen(props: Props) {
     if (created.current) return;
     created.current = true;
     // An empty chat in that folder, never via askChat, whose staged files and picked place belong to the prompt. Files stay in the field.
-    if (authBlocksSend(targetAuth)) {
+    if (authBlocksSend(targetAuth) || healthUnsignedForSend) {
       created.current = false;
       setSignInAsked(true);
       return;
@@ -2879,32 +2964,49 @@ export function NewTabScreen(props: Props) {
           {/* Send: a click does what Return does (a prompt, a row, or a shell command). Cards draws
               none, as Aside's New Tab: Return sends. Its glyph is Return's: the arrow for a prompt,
               the row's own glyph for a command, an address or a switch. */}
-          {!pill && (
-            <button
-              type="button"
-              className={
-                text.trim() || attachments.length || reading.length
-                  ? "acpmux-send acpmux-send-ready nt-send"
-                  : "acpmux-send nt-send"
-              }
-              aria-label={returnAction ? returnLabel(nt, returnAction) : t("composer.send")}
-              title={returnAction ? `${returnLabel(nt, returnAction)} (↩)` : t("composer.sendTooltip")}
-              data-returns={returnAction?.type}
-              // While dictating, Send ends the session and sends what it heard.
-              disabled={!listening && !text.trim() && attachments.length === 0 && reading.length === 0}
-              data-starting={starting !== undefined ? "" : undefined}
-              onClick={send}
-            >
-              {/* While the chat starts (`starting`), in Send's own box: nothing else moves. */}
-              {starting !== undefined ? (
-                <Spinner size={14} loading />
-              ) : returnAction ? (
-                <Icon name={rowGlyphName(returnAction)} size={14} />
-              ) : (
-                <ArrowUpIcon />
-              )}
-            </button>
-          )}
+          {!pill &&
+            (() => {
+              const sendAuthBlocked = signedOut && !returnAction && !shell;
+              const hasContent = Boolean(text.trim() || attachments.length || reading.length);
+              return (
+                <button
+                  type="button"
+                  className={
+                    !sendAuthBlocked && hasContent ? "acpmux-send acpmux-send-ready nt-send" : "acpmux-send nt-send"
+                  }
+                  aria-label={returnAction ? returnLabel(nt, returnAction) : t("composer.send")}
+                  title={
+                    sendAuthBlocked
+                      ? (targetAuthText ?? t("composer.sendTooltip"))
+                      : returnAction
+                        ? `${returnLabel(nt, returnAction)} (↩)`
+                        : t("composer.sendTooltip")
+                  }
+                  data-returns={returnAction?.type}
+                  aria-disabled={sendAuthBlocked || undefined}
+                  // While dictating, Send ends the session and sends what it heard.
+                  disabled={!sendAuthBlocked && !listening && !hasContent}
+                  data-starting={starting !== undefined ? "" : undefined}
+                  onClick={() => {
+                    if (sendAuthBlocked) {
+                      setSignInAsked(true);
+                      if (!openAddAccount()) signInNow?.();
+                      return;
+                    }
+                    send();
+                  }}
+                >
+                  {/* While the chat starts (`starting`), in Send's own box: nothing else moves. */}
+                  {starting !== undefined ? (
+                    <Spinner size={14} loading />
+                  ) : returnAction ? (
+                    <Icon name={rowGlyphName(returnAction)} size={14} />
+                  ) : (
+                    <ArrowUpIcon />
+                  )}
+                </button>
+              );
+            })()}
         </span>
       </div>
     </ChromeArea>
@@ -2969,41 +3071,20 @@ export function NewTabScreen(props: Props) {
         ref={setComposer}
         className="nt-composer"
         data-focused={boxFocused ? "" : undefined}
+        data-unsigned-strip={signedOut ? "" : undefined}
         data-cloud-starting={props.cloudStarting === true ? "true" : undefined}
         data-trailing-gap={trailingGap}
         data-icon-column={iconColumn}
         data-attachment-view={attachmentView}
       >
-        {signedOut ? (
-          // Signed out: say so before sending, say what to do first after a try, and offer the two fixes
-          // in place (first-run findings row 5).
-          <div className="acpmux-composer-remote-note nt-signed-out" role="alert">
-            <span className="nt-signed-out-text">
-              {signInAsked && signInFirst ? <strong>{signInFirst}</strong> : null}
-              {signInAsked && signInFirst ? " " : null}
-              {targetAuthText}
-            </span>
-            <span className="nt-signed-out-actions">
-              {signInNow && (
-                <button type="button" className="acpmux-trust-ask-action" onClick={signInNow}>
-                  {authLoginText(drawnAuth, t)}
-                </button>
-              )}
-              <button type="button" className="acpmux-trust-ask-action" onClick={() => openSetup()}>
-                {t("auth.useAnotherAgent")}
-              </button>
-            </span>
-          </div>
-        ) : (
-          starting !== undefined && (
-            // Read out, not drawn: a visible line pushed the card while the chat started (Leo, 2026-11-01:
-            // "then the stupid bad layout shift"). Send's spinner shows the start.
-            <output className="acpmux-hidden-label">
-              {t("switch.starting", {
-                agent: snapshot.catalog.find((entry) => entry.id === starting)?.name ?? starting,
-              })}
-            </output>
-          )
+        {!signedOut && starting !== undefined && (
+          // Read out, not drawn: a visible line pushed the card while the chat started (Leo, 2026-11-01:
+          // "then the stupid bad layout shift"). Send's spinner shows the start.
+          <output className="acpmux-hidden-label">
+            {t("switch.starting", {
+              agent: snapshot.catalog.find((entry) => entry.id === starting)?.name ?? starting,
+            })}
+          </output>
         )}
         {props.startNotice}
 
@@ -3066,8 +3147,51 @@ export function NewTabScreen(props: Props) {
           // so nothing scrolls under it to blur.
           data-host-glass="popover"
           data-focused={boxFocused ? "" : undefined}
+          data-unsigned-strip={signedOut ? "" : undefined}
           inert={props.cloudStarting === true}
         >
+          {signedOut &&
+            (() => {
+              const party = authBlocksSend(drawnAuth) && drawnAuth ? authParty(drawnAuth, t) : undefined;
+              const isPlainLocalLogin =
+                !authBlocksSend(drawnAuth) || (drawnAuth?.state === "signedOut" && party?.kind === "login");
+              const isRouteAuthNeeded = drawnAuth?.state === "routeAuthNeeded" || party?.kind === "route";
+              const routeCanTerminalLogin = isRouteAuthNeeded && canSessionLogin(drawnAuth);
+              const brand = shortUnsignedBrand(signedOutAgent, party?.kind === "login" ? party.agent : undefined);
+              const preferFallback = party?.kind === "cmux" || party?.kind === "apiKey" || isRouteAuthNeeded;
+              const actionLabel =
+                isRouteAuthNeeded && !routeCanTerminalLogin
+                  ? "Switch account"
+                  : preferFallback
+                    ? authLoginText(drawnAuth, t)
+                    : t("picker.addAccount");
+              const onFallbackAction =
+                isRouteAuthNeeded && !routeCanTerminalLogin
+                  ? () => {
+                      if (!openAccountsSwitcher() && !openAddAccount()) openModelSettings();
+                    }
+                  : signInNow;
+              const lead =
+                signInAsked && signInFirst
+                  ? signInFirst
+                  : isPlainLocalLogin && brand
+                    ? `No ${brand} account connected.`
+                    : undefined;
+              const detail =
+                isPlainLocalLogin && brand
+                  ? "Add an account to send messages."
+                  : (targetAuthText ?? "Add an account to send messages.");
+              return (
+                <UnsignedTopStrip
+                  className="nt-signed-out"
+                  {...(lead ? { lead } : {})}
+                  detail={detail}
+                  actionLabel={actionLabel}
+                  preferFallback={preferFallback}
+                  {...(onFallbackAction ? { onFallbackAction } : {})}
+                />
+              );
+            })()}
           {/* Drawn out of the card's glass, above it, as the chat composer's (backdropLayer.tsx). */}
           {(commandsOpen || emoji.menu) && (
             <ComposerListAnchor box={box} inert={props.cloudStarting === true}>
@@ -3450,6 +3574,7 @@ export function NewTabScreen(props: Props) {
           ...parentSignIn,
           signedOut: offMachine || remoteTarget ? {} : parentSignIn.signedOut,
           sessionAuth: drawnAuth,
+          authPending: targetAuthPending,
           recheckSession: recheckTarget,
           loginSession: () => parentSignIn.loginSession?.(drawnAuth),
         }
@@ -3497,6 +3622,13 @@ function ownsKeys(element: Element): boolean {
 
 /// The rows of closed suggestions: one list, so what reads `rows` sees no change.
 const NO_ROWS: ScreenRow[] = [];
+
+/// The row Return takes among the rows shown (`defaultSelection`), as a key: what the steady rows
+/// keep still when no row is highlighted by hand.
+function steadyHighlight(shown: readonly ScreenRow[]): string | undefined {
+  const row = shown[defaultSelection(shown as ScreenRow[])];
+  return row ? rowKey(row) : undefined;
+}
 
 /// A selection that matches no row's key.
 const NO_ROW = "";

@@ -7,7 +7,7 @@ import CmuxNextRemote
 import Foundation
 import Testing
 
-/// `cmux cloud deliver-secrets --target machine:<id> [--repo OWNER/NAME]` (CloudHandlers+Machine,
+/// `cmux cloud deliver-secrets --target machine:<id> [--repo OWNER/NAME]` (CloudHandlers+OwnMachineSecrets,
 /// CloudMachineSecrets): a CLI verb on a machine that answers with its result, and the daemon's
 /// `wait-for` the delivery waits on, which carries a pattern, never a value.
 @MainActor @Suite(.serialized)
@@ -24,12 +24,12 @@ struct CloudDeliverSecretsTests {
 
     @Test func aRepoFlagWithNoValueOrNotOwnerSlashNameIsRefusedNeverTakenForGlobal() throws {
         let services = MachineIconTests.services()
-        let context = AppActionContext(services: services)
         let ssh = try TabMachineColorTests.sshMachine(services.machines)
         let target = ActionTargetRef(kind: .machine, id: ssh.machineID)
         for (value, shown) in [(ActionValue.bool(true), "--repo"), (.string("acme"), "acme"), (.string(""), "")] {
+            // The bound action reads the scope before it looks at the machine (CloudHandlers+OwnMachineSecrets).
             #expect(throws: ActionFailure(message: CloudStrings.secretRepoInvalid(shown))) {
-                try CloudHandlers.deliverSecrets(ActionInvocation(target: target, arguments: ["repo": value], origin: .cli), context)
+                try KeychainSecrets().repo(ActionInvocation(target: target, arguments: ["repo": value], origin: .cli))
             }
         }
     }
@@ -52,7 +52,7 @@ struct CloudDeliverSecretsTests {
         #expect(CloudHandlers.sshMachine("lab", context) === ssh, "its sidebar name")
         #expect(CloudHandlers.sshMachine(ssh.host.destination.sshArgument, context) === ssh, "its destination")
         #expect(throws: ActionFailure(message: CloudStrings.secretNamesRequired)) {
-            try CloudHandlers.deliverSecrets(ActionInvocation(target: ActionTargetRef(kind: .machine, id: "lab"), origin: .cli), context)
+            try CloudHandlers.deliverSecretsToOwnMachine("lab", names: nil, repo: nil, context)
         }
     }
 

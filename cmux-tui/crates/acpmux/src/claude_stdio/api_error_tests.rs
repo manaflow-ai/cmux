@@ -42,7 +42,14 @@ fn a_success_result_after_an_error_line_fails_with_the_errors_text() {
     assert_eq!(failure(&ok, Some(REPEATED_529.into())).as_deref(), Some(REPEATED_529));
     let empty = json!({"type": "result", "subtype": "success", "is_error": false, "result": ""});
     assert_eq!(failure(&empty, Some("API Error: 529".into())).as_deref(), Some("API Error: 529"));
-    assert_eq!(failure(&ok, None), None, "no error line, no failure");
+    assert_eq!(failure(&ok, None).as_deref(), Some(REPEATED_529), "the result carries the error");
+    let clean =
+        json!({"type": "result", "subtype": "success", "is_error": false, "result": "done"});
+    assert_eq!(
+        failure(&clean, None),
+        None,
+        "a clean result without an error line is not a failure"
+    );
 }
 
 /// The whole turn as Claude Code prints it: the prompt's echo, its own error line, then a result

@@ -44,6 +44,7 @@ import Testing
         let browser = BrowserChromeView(tab: MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.com"))))
         let tabs = [TabItem(id: TabID("page"), title: "Example"), TabItem(id: TabID("new"), title: "New Tab")]
         let pane = PaneContentView(stripModel: TabStripModel(tabs: tabs), reveal: LaunchReveal(deadline: .zero))
+        pane.browserPageStays = { _ in true } // its controller's answer while the tab's page is still on screen (its hide is owed)
         pane.frame = NSRect(x: 0, y: 0, width: 1200, height: 500)
 
         pane.show(browser)
@@ -94,6 +95,7 @@ import Testing
         let browser = BrowserChromeView(tab: MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.com"))))
         let tabs = [TabItem(id: TabID("page"), title: "Example"), TabItem(id: TabID("new"), title: "New Tab")]
         let pane = PaneContentView(stripModel: TabStripModel(tabs: tabs), reveal: LaunchReveal(deadline: .zero))
+        pane.browserPageStays = { _ in true } // its controller's answer while the tab's page is still on screen (its hide is owed)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.orderOut(nil); window.close() }
@@ -129,6 +131,10 @@ import Testing
         defer { chat.close() }
         let newTab = try page(file)
         defer { newTab.close() }
+        // A chat page's row starts with its tools' room kept (`AgentPaneTabRow`, the kept or first-launch need), so a
+        // page that has not reported shares the tab row. A New Tab page's tools are never in it (its omnibar row sits
+        // between the tabs and the page): this stand-in says so.
+        newTab.model.tabRow.report(width: 0)
         let nextChat = try page(file)
         defer { nextChat.close() }
         let tabs = [TabItem(id: TabID("chat"), title: "Chat"), TabItem(id: TabID("new"), title: "New Tab"),

@@ -50,7 +50,8 @@ extension SidebarListViewComponents {
     /// The one pill edge rule (``pillEdges(level:in:)``): a group header, its members and ungrouped rows at the same
     /// level draw their fills from one left edge to one right edge, so a selected or hovered member's pill lines up
     /// with its header's bar on both sides (Lawrence 2026-12-06: "76203 is not left aligned with priority"). The
-    /// members' rail sits inside that edge (`SidebarStyle.groupRailOffset`), never in a lane the header alone reaches.
+    /// members' rail runs in a lane of its own left of that edge (`SidebarStyle.groupRailOffset`), which no row's fill
+    /// enters, the header's included.
     func frame(for row: SidebarRow) -> NSRect {
         // A block's region draws its own insets, as the band did.
         if case .block = row.key { return NSRect(x: 0, y: row.y, width: bounds.width, height: row.height) }

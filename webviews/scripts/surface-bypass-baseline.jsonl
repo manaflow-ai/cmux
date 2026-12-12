@@ -21,7 +21,7 @@
 {"file":"agent-session/acpmux/chatMinimap/chatMinimap.css","kind":"own-shell","count":1}
 {"file":"agent-session/acpmux/ChatUnavailableState.tsx","kind":"raw-button","count":3}
 {"file":"agent-session/acpmux/checkpoints/Review.tsx","kind":"raw-button","count":7}
-{"file":"agent-session/acpmux/ChiefDock.tsx","kind":"raw-button","count":7}
+{"file":"agent-session/acpmux/ChiefDock.tsx","kind":"raw-button","count":6}
 {"file":"agent-session/acpmux/chips/chips.css","kind":"own-shell","count":2}
 {"file":"agent-session/acpmux/chips/LinkChips.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/chips/LinkChips.tsx","kind":"title-attribute","count":2}
@@ -276,9 +276,8 @@
 {"file":"agent-session/acpmux/PaneNotices.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/PeerCopyBanner.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/PerfPanel.tsx","kind":"title-attribute","count":1}
-{"file":"agent-session/acpmux/PermissionCard.tsx","kind":"raw-button","count":2}
-{"file":"agent-session/acpmux/permissions/Panel.tsx","kind":"raw-button","count":3}
-{"file":"agent-session/acpmux/permissions/Panel.tsx","kind":"title-attribute","count":1}
+{"file":"agent-session/acpmux/PermissionCard.tsx","kind":"raw-button","count":1}
+{"file":"agent-session/acpmux/permissions/Panel.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/place/EvacuateControl.tsx","kind":"raw-button","count":4}
 {"file":"agent-session/acpmux/place/EvacuateControl.tsx","kind":"title-attribute","count":2}
 {"file":"agent-session/acpmux/place/MoveProgress.tsx","kind":"raw-button","count":2}
@@ -420,8 +419,6 @@
 {"file":"agent-session/acpmux/TerminalPickersNote.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/transcript/JumpButtons.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/transcript/JumpButtons.tsx","kind":"title-attribute","count":2}
-{"file":"agent-session/acpmux/TrustAsk.tsx","kind":"raw-button","count":11}
-{"file":"agent-session/acpmux/TrustAsk.tsx","kind":"title-attribute","count":3}
 {"file":"agent-session/acpmux/turnChanges/TurnShotsPair.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/turnChanges/TurnShotsPair.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/uiPointer/uiPointer.css","kind":"own-shell","count":1}
@@ -621,7 +618,8 @@
 {"file":"pages/markdown/OutlineRail.tsx","kind":"raw-button","count":2}
 {"file":"pages/markdown/styles.css","kind":"own-shell","count":2}
 {"file":"pages/markdown/WidthField.tsx","kind":"title-attribute","count":1}
-{"file":"pages/onboarding/AgentsStep.tsx","kind":"title-attribute","count":2}
+{"file":"pages/onboarding/AgentsStep.tsx","kind":"title-attribute","count":1}
+{"file":"pages/onboarding/immersive/immersive.css","kind":"own-shell","count":15}
 {"file":"pages/onboarding/ImportStep.tsx","kind":"title-attribute","count":1}
 {"file":"pages/onboarding/MakeItYoursStep.tsx","kind":"title-attribute","count":1}
 {"file":"pages/onboarding/styles.css","kind":"own-shell","count":2}
@@ -638,7 +636,6 @@
 {"file":"pages/settings/components/ChannelsCard.tsx","kind":"raw-button","count":1}
 {"file":"pages/settings/components/ChiefContactGallery.tsx","kind":"raw-button","count":1}
 {"file":"pages/settings/components/ChiefContactSheet.tsx","kind":"raw-button","count":2}
-{"file":"pages/settings/components/ChiefPetCard.tsx","kind":"raw-button","count":2}
 {"file":"pages/settings/components/ChiefsCard.tsx","kind":"raw-button","count":2}
 {"file":"pages/settings/components/ContextMenusCard.tsx","kind":"raw-button","count":3}
 {"file":"pages/settings/components/ContextMenusCard.tsx","kind":"title-attribute","count":1}
@@ -649,7 +646,6 @@
 {"file":"pages/settings/components/HostCards.tsx","kind":"raw-button","count":5}
 {"file":"pages/settings/components/HostCards.tsx","kind":"title-attribute","count":1}
 {"file":"pages/settings/components/HostSections.tsx","kind":"raw-button","count":3}
-{"file":"pages/settings/components/MoreOptions.tsx","kind":"raw-button","count":1}
 {"file":"pages/settings/components/ProviderAccounts.tsx","kind":"title-attribute","count":1}
 {"file":"pages/settings/components/RecentBackgrounds.tsx","kind":"raw-button","count":1}
 {"file":"pages/settings/components/SectionList.tsx","kind":"raw-button","count":1}

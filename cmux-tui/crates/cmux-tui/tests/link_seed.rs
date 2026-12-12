@@ -134,6 +134,10 @@ impl World {
     fn seed_with_stdin(&self, args: &[&str], stdin: &str) -> (bool, Value, Vec<Value>) {
         let mut child = Command::new(env!("CARGO_BIN_EXE_cmux-tui"))
             .env("CMUX_TUI_STATE_DIR", self.root.join("state"))
+            // These tests pin the seed and the copy. A full push projects first when moves are
+            // on (the default) and says `projection.unserved` for this machine, which serves no
+            // `projection-v1`: the link_project tests own that path.
+            .env("CMUX_PROJECTED_MOVES", "0")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .args(["link", "seed"])
@@ -1101,6 +1105,18 @@ fn a_held_copy_whose_source_is_deleted_mid_fill_keeps_what_landed_and_resumes() 
     let status = w.machine("git.seed.status", json!({"job": job}));
     assert!(status.to_string().contains("seed.partial"), "{status}");
 
+    // RFD 0206 option 3: the folder comes back into a new folder with what landed, marked
+    // partial so it never reads as whole; the mark stays on this Mac.
+    let back = w.root.join("plain (from Cloud)");
+    let (socket, into, machine) =
+        (w.socket.to_str().unwrap(), back.to_str().unwrap(), remote.to_str().unwrap());
+    let (ok, fetched, _) = w.seed(&["fetch", "--socket", socket, into, machine]);
+    assert!(ok, "{fetched}");
+    assert_eq!(fetched["partial"], json!("source_missing"), "{fetched}");
+    assert_eq!(std::fs::read_to_string(back.join(".cmux-partial")).unwrap(), "source_missing\n");
+    assert_eq!(std::fs::read_to_string(back.join("app/notes.md")).unwrap(), "notes\n");
+    assert!(!remote.join(".cmux-partial").exists(), "the mark never reaches the machine");
+
     // The source is back: the next start's copy holds the folder again and fills what it lacks.
     let plain = plain_project(&w.root);
     // Bring Back Local refuses the partial folder (RFD 0206, settled 2026-11-29): its missing
@@ -1222,4 +1238,168 @@ fn a_held_copy_that_fails_with_its_source_still_there_is_never_partial() {
         w.machine("git.seed.hold.end", json!({"job": job, "ok": false, "partial": "bored"}));
     assert_eq!(refused["error_code"], json!("seed.bad_request"), "{refused}");
     let _ = plain;
+}
+
+/// `cmux link sync push --socket S LOCAL REMOTE`: exit status and its answer line.
+fn sync_push(w: &World, local: &Path, remote: &Path) -> (bool, Value) {
+    let output = Command::new(env!("CARGO_BIN_EXE_cmux-tui"))
+        .env("CMUX_TUI_STATE_DIR", w.root.join("state"))
+        .args(["link", "sync", "push", "--socket"])
+        .arg(&w.socket)
+        .arg(local)
+        .arg(remote)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let answer = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {
+        panic!(
+            "one JSON answer on stdout: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    (output.status.success(), answer)
+}
+
+/// RFD 0206 option 3 end to end, on the folder #55287's tests leave partial: its source is
+/// deleted mid-fill, the person keeps the Cloud copy (`seed promote`), and it comes back into a
+/// new folder, marked partial, named `<name> (from Cloud)` once the old path is taken. A source
+/// restored at the old path never writes over the promoted copy (`seed.promoted`, from both
+/// pushes). `promote --undo` hands the folder back to this Mac, and the next `--since-last`
+/// resumes the copy without removing anything the machine has, the chat's own work included.
+#[test]
+fn a_promoted_partial_copy_comes_back_to_a_new_folder_and_resumes_only_after_undo() {
+    let w = World::new(Serves::Hold);
+    let plain = plain_project(&w.root);
+    let remote = w.remote("plain");
+    let held = w.machine(
+        "git.seed.hold",
+        json!({"folder": remote, "subpath": "app", "key": "promoted", "lease_ms": 60_000}),
+    );
+    let job = held["data"]["job"].as_str().unwrap_or_else(|| panic!("{held}")).to_owned();
+    for head in ["README.md", "CLAUDE.md", ".claude/skills/s/SKILL.md", "app/notes.md"] {
+        write(&remote.join(head), &std::fs::read_to_string(plain.join(head)).unwrap());
+    }
+    let marked = w.machine("git.seed.hold.head", json!({"job": job}));
+    assert_eq!(marked["data"]["head_ready"], json!(true), "{marked}");
+    // This Mac's record, as the start's answer left it: the held copy is still filling.
+    let mut key = sha2::Sha256::new();
+    key.update(plain.as_os_str().as_encoded_bytes());
+    key.update([0]);
+    key.update(remote.to_str().unwrap().as_bytes());
+    let name: String = key.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+    let record = w.root.join("state/link-seed").join(format!("{name}.json"));
+    write(&record, &json!({"mode": "copy", "filling": job}).to_string());
+
+    // The source goes mid-fill: the copy ends partial with what landed.
+    std::fs::remove_dir_all(&plain).unwrap();
+    let rest = Command::new(env!("CARGO_BIN_EXE_cmux-tui"))
+        .env("CMUX_TUI_STATE_DIR", w.root.join("state"))
+        .args(["link", "seed", "copy-rest", "--socket"])
+        .arg(&w.socket)
+        .args(["--job", &job])
+        .arg(&plain)
+        .arg(&remote)
+        .output()
+        .unwrap();
+    assert!(!rest.status.success(), "the copy is not whole");
+    cmux_git::sync_barrier::wait_ready(&remote, std::time::Duration::from_secs(10)).unwrap();
+    assert_eq!(cmux_git::sync_barrier::partial(&remote).as_deref(), Some("source_missing"));
+    let (socket, local, machine) =
+        (w.socket.to_str().unwrap(), plain.to_str().unwrap(), remote.to_str().unwrap());
+
+    // A candidate: Bring Back Local names the fetch into a new folder, the old path while free.
+    let (ok, refused, _) = w.seed(&["pull", "--socket", socket, local, machine, "--or-copy"]);
+    assert!(!ok, "{refused}");
+    assert_eq!(refused["error_code"], json!("seed.partial_folder"), "{refused}");
+    let words = refused["error"].as_str().unwrap();
+    assert!(words.contains(&format!("seed fetch --adopt '{local}' '{machine}'")), "{refused}");
+
+    // Keep Cloud Copy. No store on this Mac's command line, so no root to keep; twice is once.
+    let (ok, promoted, _) = w.seed(&["promote", "--socket", socket, local, machine]);
+    assert!(ok, "{promoted}");
+    assert_eq!(promoted["promoted"], json!(true), "{promoted}");
+    assert_eq!(promoted["unchanged"], json!(false), "{promoted}");
+    assert_eq!(promoted["root"], json!("no_store"), "{promoted}");
+    let (ok, again, _) = w.seed(&["promote", "--socket", socket, local, machine]);
+    assert!(ok, "{again}");
+    assert_eq!((&again["promoted"], &again["unchanged"]), (&json!(true), &json!(true)), "{again}");
+    // Nothing was deleted on the machine.
+    assert_eq!(cmux_git::sync_barrier::partial(&remote).as_deref(), Some("source_missing"));
+    assert_eq!(std::fs::read_to_string(remote.join("app/notes.md")).unwrap(), "notes\n");
+
+    // The chat keeps working in its folder; the Cloud copy is the source now.
+    write(&remote.join("app/chat.md"), "the chat wrote this\n");
+
+    // The source is restored at the old path. Neither push writes over the promoted copy, and
+    // both name the way forward.
+    let plain = plain_project(&w.root);
+    let source = files(&plain);
+    let on_machine = files(&remote);
+    let (ok, refused, _) = w.push(&plain, &remote, true);
+    assert!(!ok, "{refused}");
+    assert_eq!(refused["error_code"], json!("seed.promoted"), "{refused}");
+    assert!(refused["error"].as_str().unwrap().contains("Bring it back to a new folder"));
+    let (ok, refused) = sync_push(&w, &plain, &remote);
+    assert!(!ok, "{refused}");
+    assert_eq!(refused["error_code"], json!("seed.promoted"), "{refused}");
+    assert_eq!(files(&remote), on_machine, "a refused push changed the machine");
+    assert_eq!(files(&plain), source, "a refused push changed the source");
+
+    // Bring Back to New Folder: the old path is taken, so `<name> (from Cloud)` beside it, with
+    // what landed, the chat's work and the partial mark; the restored source is untouched.
+    let back = cmux_cloud_start_core::moves::promote::target(&plain, Path::exists);
+    assert_eq!(back, w.root.join("plain (from Cloud)"));
+    let (ok, fetched, _) =
+        w.seed(&["fetch", "--socket", socket, back.to_str().unwrap(), machine, "--adopt"]);
+    assert!(ok, "{fetched}");
+    assert_eq!(fetched["partial"], json!("source_missing"), "{fetched}");
+    assert_eq!(std::fs::read_to_string(back.join(".cmux-partial")).unwrap(), "source_missing\n");
+    assert_eq!(std::fs::read_to_string(back.join("app/notes.md")).unwrap(), "notes\n");
+    assert_eq!(std::fs::read_to_string(back.join("app/chat.md")).unwrap(), "the chat wrote this\n");
+    assert!(!back.join("src/a.rs").exists(), "only what landed comes back");
+    assert!(!remote.join(".cmux-partial").exists(), "the mark never reaches the machine");
+    assert_eq!(files(&plain), source, "the fetch never lands on the restored source");
+    // A second Bring Back takes the next free name.
+    assert_eq!(
+        cmux_cloud_start_core::moves::promote::target(&plain, Path::exists),
+        w.root.join("plain (from Cloud) 2")
+    );
+
+    // Resume From This Mac: --undo (no socket), twice is once, and keeps no root.
+    let (ok, undone, _) = w.seed(&["promote", "--undo", local, machine]);
+    assert!(ok, "{undone}");
+    assert_eq!((&undone["promoted"], &undone["unchanged"]), (&json!(false), &json!(false)));
+    assert!(undone.get("root").is_none(), "{undone}");
+    let (ok, undone, _) = w.seed(&["promote", "--undo", local, machine]);
+    assert!(ok, "{undone}");
+    assert_eq!(undone["unchanged"], json!(true), "{undone}");
+
+    // The next push resumes the copy and fills what it lacks; every file the machine had stays.
+    let before = files(&remote);
+    let (ok, resumed, _) = w.push(&plain, &remote, true);
+    assert!(ok, "{resumed}");
+    cmux_git::sync_barrier::wait_ready(&remote, std::time::Duration::from_secs(60)).unwrap();
+    let whole = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while cmux_git::sync_barrier::partial(&remote).is_some() && std::time::Instant::now() < whole {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(cmux_git::sync_barrier::partial(&remote), None);
+    let after = files(&remote);
+    // The sync's own manifest is rewritten by the fill (it gains what landed); the folder's files
+    // are what must stay.
+    for (path, text) in before.iter().filter(|(path, _)| *path != ".cmux-sync.json") {
+        assert_eq!(after.get(path), Some(text), "{path} was removed or changed on the machine");
+    }
+    assert_eq!(
+        std::fs::read_to_string(remote.join("app/chat.md")).unwrap(),
+        "the chat wrote this\n"
+    );
+    assert_eq!(std::fs::read_to_string(remote.join("app/src/c.rs")).unwrap(), "fn c() {}\n");
+    // The source's files, the chat's own file and the sync's manifest: nothing more, nothing less.
+    let mut expected: Vec<&str> = source.keys().map(String::as_str).collect();
+    expected.extend(["app/chat.md", ".cmux-sync.json"]);
+    expected.sort_unstable();
+    assert_eq!(after.keys().map(String::as_str).collect::<Vec<_>>(), expected);
+    assert_eq!(files(&plain), source, "the resume changed the source");
 }

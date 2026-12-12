@@ -6,10 +6,12 @@ nonisolated extension OmnibarStep {
         // A focus from a click whose press never came: keys end it.
         if state.mouse?.pressed == false { state.mouse = nil }
         switch key {
-        case .up: move(-1, wraps: true)
-        case .down: move(1, wraps: true)
-        case .tab: if !startKeywordOnTab() { move(1, wraps: false) }
-        case .backTab: move(-1, wraps: false)
+        case .up: move(-1, reopenIfClosed: true)
+        case .down: move(1, reopenIfClosed: true)
+        case .pageUp: jump(toFirst: true)
+        case .pageDown: jump(toFirst: false)
+        case .tab: if !startKeywordOnTab() { move(1, reopenIfClosed: false) }
+        case .backTab: move(-1, reopenIfClosed: false)
         case .enter(let disposition): enter(disposition)
         case .enterAddingTLD(let disposition): enterAddingTLD(disposition)
         case .escape: escape()
@@ -24,35 +26,41 @@ nonisolated extension OmnibarStep {
         }
     }
 
-    /// Up/Down cycle through the rows, past the last back to the first and the other way, as Chrome's omnibox does
-    /// (Lucas 2026-11-14), from the row the pointer last highlighted. Tab/Shift-Tab past either end are not handled,
-    /// so focus leaves the field.
-    private mutating func move(_ delta: Int, wraps: Bool) {
-        guard state.isPopupOpen, !state.isComposing else {
+    /// Up/Down and Tab/Shift-Tab cycle through open rows, wrapping at both ends
+    /// as Chromium's omnibox does (`OmniboxPopupSelection::GetNextSelection`).
+    /// Pressing Up/Down while editing with a closed popup re-queries to reopen it
+    /// (`OmniboxEditModel::MaybeStartQueryForPopup`).
+    private mutating func move(_ delta: Int, reopenIfClosed: Bool) {
+        guard state.hasFocus, !state.isComposing else {
+            handled = false
+            return
+        }
+        guard state.isPopupOpen else {
+            if reopenIfClosed, state.phase == .editing, state.keyword == nil,
+               !state.edit.userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                query()
+                return
+            }
             handled = false
             return
         }
         let count = state.popup.rows.count
         guard let current = state.popup.highlighted else {
-            if delta > 0 {
-                select(0)
-            } else if wraps {
-                select(count - 1)
-            } else {
-                handled = false
-            }
+            select(delta > 0 ? 0 : count - 1)
             return
         }
         let next = current + delta
-        if wraps {
-            select(((next % count) + count) % count)
-            return
-        }
-        guard state.popup.rows.indices.contains(next) else {
+        select(((next % count) + count) % count)
+    }
+
+    /// PageUp/PageDown jump to the first or last suggestion row
+    /// (Chromium `OmniboxEditModel::OnUpOrDownPressed` with `page = true`).
+    private mutating func jump(toFirst: Bool) {
+        guard state.isPopupOpen, !state.isComposing else {
             handled = false
             return
         }
-        select(next)
+        select(toFirst ? 0 : state.popup.rows.count - 1)
     }
 
     /// The keyboard highlight moves to `row`; the field shows its text.
@@ -104,17 +112,21 @@ nonisolated extension OmnibarStep {
     }
 
     /// Control-Enter (Chromium `OmniboxEditModel::OnControlKeyChanged`,
-    /// `AutocompleteInput` desired TLD "com"): the typed host without a dot
-    /// gets `www.` and `.com`, keeping its path. Anything else, an arrowed
-    /// row or a keyword session commits as Enter does.
+    /// `AutocompleteInput` desired TLD "com"): a bare host without a dot (typed
+    /// text or an arrowed search row) gets `www.` and `.com`, keeping its path.
+    /// Keyword sessions, calculator answers, and anything else commit as Enter.
     private mutating func enterAddingTLD(_ disposition: OmnibarInput.Disposition) {
         guard state.hasFocus, !state.isComposing else {
             handled = false
             return
         }
-        let arrowed = (state.popup.selected ?? 0) > 0
-        guard state.keyword == nil, state.phase == .editing, !arrowed,
-              let url = OmnibarRules.desiredTLDURL(for: state.edit.userText, resolver: resolver.urlResolver) else {
+        if let row = chosenRow, row.kind == .answer || row.kind == .switchToTab {
+            return enter(disposition)
+        }
+        let arrowed = state.popup.selected.map { $0 > 0 || state.isZeroPrefix } ?? false
+        let source = arrowed ? state.fieldText : state.edit.userText
+        guard state.keyword == nil, state.phase == .editing || arrowed,
+              let url = OmnibarRules.desiredTLDURL(for: source, resolver: resolver.urlResolver) else {
             return enter(disposition)
         }
         effects.append(.typedNavigation(url))

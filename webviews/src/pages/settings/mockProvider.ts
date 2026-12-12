@@ -323,13 +323,14 @@ export type MockExtensionApp = {
   stored: Record<string, unknown>;
 };
 
-/** A project of the mock session host: its repository's recipe files and the saved override. */
+/** A project of the mock session host: its repository's recipe files, optional git repo metadata, and saved override. */
 export type MockWorktreeProject = {
   path: string;
   name: string;
   repository: WorktreeRecipe;
   saved?: WorktreeRecipe;
   files: string[];
+  repo?: { root: string; top: string; name: string; branch?: string; github?: string };
 };
 
 /** One change in the mock's durable settings history (cmux-config `HistoryEntry`). */
@@ -367,6 +368,8 @@ export class MockSettingsProvider {
   private readonly chatFolders: ListRow["folders"];
   private actionRan: boolean;
   private readonly failing: Partial<Record<string, string>>;
+  /** Ops a test answers itself (`override`), in place of the mock's own handler. */
+  private readonly overrides = new Map<string, (params: Params) => unknown>();
   private readonly refusals: NonNullable<MockOptions["refusals"]>;
   private readonly values = new Map<string, unknown>();
   private readonly managed: Map<string, { value: unknown } & ManagedInfo>;
@@ -382,6 +385,8 @@ export class MockSettingsProvider {
   accountDeleted = false;
   /** Holds `cmux.settings.host.lists` until it settles: a test's host that answers after the values. */
   holdHost: Promise<void> | null = null;
+  /** Holds every `cmux.settings.tokens.run` until it settles (a host that never answers the list). */
+  holdTokens: Promise<void> | null = null;
 
   /** Every catalog action the page ran, with its arguments, in order (tests). */
   readonly actionsRun: Array<{ action: string; args: Params }> = [];
@@ -616,10 +621,6 @@ export class MockSettingsProvider {
         const menus = this.host.context_menus;
         if (menus)
           this.setHost({ ...this.host, context_menus: { ...menus, show_customize_item: params.show === true } });
-        return {};
-      },
-      "cmux.settings.voice_input.set": (params) => {
-        if (this.host.voice_input) this.setHost({ ...this.host, voice_input: { on: params.on === true } });
         return {};
       },
       // Agents > Chiefs (ChiefsCard): the host's page relay to the Chief owner and harness center.
@@ -939,16 +940,54 @@ export class MockSettingsProvider {
       },
       "cmux.settings.extensions.set": (params) =>
         this.setExtensionSettings(params as { app: string; values: Record<string, unknown> }),
-      // Settings > Agents > Worktree Setup: the session host's ops through the page relay.
-      "cmux.settings.worktree.list": () => ({
-        projects: this.worktreeProjects.map((project) => ({
-          path: project.path,
-          name: project.name,
-          state: "present",
-          overlay: project.saved ? { worktree: project.saved } : {},
-        })),
-        sources: [],
-      }),
+      // Settings > Agents > Worktree Setup & Environments: the session host's ops through the page relay.
+      "cmux.settings.worktree.list": () => {
+        const repos: Record<string, { root: string; top: string; name: string; branch?: string; github?: string }> = {};
+        for (const project of this.worktreeProjects) {
+          if (project.repo) repos[project.path] = project.repo;
+        }
+        return {
+          projects: this.worktreeProjects.map((project) => ({
+            path: project.path,
+            name: project.name,
+            state: "present",
+            overlay: project.saved ? { worktree: project.saved } : {},
+          })),
+          ...(Object.keys(repos).length > 0 ? { repos } : {}),
+          sources: [],
+        };
+      },
+      "cmux.settings.worktree.icon": (params) => {
+        const { path, repo } = (params ?? {}) as { path?: string; repo?: string };
+        if (path && this.worktreeIcons.has(path)) return this.worktreeIcons.get(path)!;
+        if (repo && this.worktreeIcons.has(repo)) return this.worktreeIcons.get(repo)!;
+        const owner = repo?.split("/")[0]?.toLowerCase();
+        if (owner && this.worktreeIcons.has(`owner:${owner}`)) return this.worktreeIcons.get(`owner:${owner}`)!;
+        return {};
+      },
+      "cmux.settings.worktree.pick_folder": () => {
+        if (!this.pickedWorktreeFolder) return {};
+        const picked = this.pickedWorktreeFolder;
+        return {
+          path: picked.path,
+          name: picked.name,
+          ...(picked.repo ? { repo: picked.repo } : {}),
+        };
+      },
+      "cmux.settings.worktree.github_repos": (params) => {
+        const query =
+          typeof (params as { query?: unknown })?.query === "string"
+            ? (params as { query: string }).query.trim().toLowerCase()
+            : "";
+        const filtered = query
+          ? this.worktreeGitHubRepos.filter((repo) => repo.full_name.toLowerCase().includes(query))
+          : this.worktreeGitHubRepos;
+        return {
+          repos: filtered,
+          truncated: false,
+          connected: this.worktreeGitHubConnected,
+        };
+      },
       "cmux.settings.worktree.save": (params) => {
         const { path, worktree } = params as { path: string; worktree: WorktreeRecipe | null };
         this.worktreeProjects = this.worktreeProjects.map((project) => {
@@ -1262,7 +1301,8 @@ export class MockSettingsProvider {
         return {};
       },
       "cmux.settings.tokens.state": () => this.tokens,
-      "cmux.settings.tokens.run": (params) => {
+      "cmux.settings.tokens.run": async (params) => {
+        if (this.holdTokens) await this.holdTokens;
         const run = params as DeveloperTokensRun;
         if (run.action !== "refresh") this.tokensRuns.push(run);
         const { state, created } = runMockTokens(this.tokens, run);
@@ -1468,7 +1508,7 @@ export class MockSettingsProvider {
         }
         const failure = this.failing[op];
         if (failure) throw new ProtocolError(failure, `${op} failed`);
-        return handler((params ?? {}) as Params);
+        return (this.overrides.get(op) ?? handler)((params ?? {}) as Params);
       });
     }
     provide("cmux.settings.changed", (ctx) => this.track(this.changed, ctx));
@@ -1515,6 +1555,11 @@ export class MockSettingsProvider {
   private readonly modelsChanged = new Set<EventSourceContext>();
 
   /** Replaces Settings > Models and tells the page, like the app's acpmux change push. */
+  /** Answers `op` with `handler` from now on, in place of the mock's own (a host that answers differently). */
+  override(op: string, handler: (params: Params) => unknown): void {
+    this.overrides.set(op, handler);
+  }
+
   setModels(models: ModelsState): void {
     this.models = models;
     for (const ctx of this.modelsChanged) ctx.emit(models);
@@ -1798,6 +1843,17 @@ export class MockSettingsProvider {
 
   /** While set, `cmux.settings.worktree.read` answers only once it resolves (a slow host). */
   worktreeReadHold: Promise<void> | null = null;
+  /** Optional icons keyed by folder path, `owner/repo`, or `owner:<login>` for `cmux.settings.worktree.icon`. */
+  worktreeIcons = new Map<string, { src?: string; glyph?: string }>();
+  /** Optional folder returned by `cmux.settings.worktree.pick_folder` in tests. */
+  pickedWorktreeFolder: {
+    path: string;
+    name: string;
+    repo?: { root: string; top: string; name: string; branch?: string; github?: string };
+  } | null = null;
+  /** Connected GitHub repos returned by `cmux.settings.worktree.github_repos` in tests. */
+  worktreeGitHubRepos: Array<{ full_name: string; private: boolean; default_branch?: string }> = [];
+  worktreeGitHubConnected = false;
   /** Settings > Agents > Worktree Setup: the session host's projects and each one's recipe files. */
   worktreeProjects: MockWorktreeProject[] = [
     {
@@ -2716,8 +2772,6 @@ export class MockSettingsProvider {
       ],
       activity: [{ time: "2026-10-22T07:12:00Z", what: "Added", subject: "mini-7" }],
     },
-    // A DEV build: the home.voiceInput tunable exists, on as Leo set it.
-    voice_input: { on: true },
     context_menus: mockContextMenus(),
     browser_profiles: [
       { id: "p-default", name: "Default", color: null, icon: null, is_default: true, source: null },

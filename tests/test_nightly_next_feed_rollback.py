@@ -120,7 +120,7 @@ class CommandTests(unittest.TestCase):
         (work / "live.xml").write_text(LIVE, encoding="utf-8")
         out = work / "appcast-arm64.xml"
         result = subprocess.run([sys.executable, "-I", str(SCRIPT), "plan", "--feed", str(work / "live.xml"),
-                                 "--out", str(out), *args], capture_output=True, text=True)
+                                 "--out", str(out), *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         summary = json.loads(result.stdout) if result.returncode == 0 else None
         return result.returncode, summary, result.stderr, out
 
@@ -131,7 +131,7 @@ class CommandTests(unittest.TestCase):
         env = {**os.environ, "NIGHTLY_NEXT_FEED_BASE": "https://files-next.cmux.com/nightly-next/next",
                "NIGHTLY_NEXT_R2_BUCKET": "cmux-nightly-next", "NIGHTLY_NEXT_R2_PREFIX": "nightly-next/next/"}
         guard = subprocess.run([sys.executable, "-I", str(GUARD), "appcast", str(out)],
-                               capture_output=True, text=True, env=env)
+                               capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         self.assertEqual(guard.returncode, 0, guard.stdout + guard.stderr)
 
     def test_no_change_writes_no_file(self):

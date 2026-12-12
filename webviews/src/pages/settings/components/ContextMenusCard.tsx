@@ -57,7 +57,6 @@ import { SETTINGS_SENTENCES, type ContextMenuState, type MenuLayout, type MenuNo
 import { userMessage } from "../../shared/userMessage";
 import { sectionHref } from "../router";
 import { t } from "../strings";
-import { DragReorderHaptics } from "../../../ui/dragReorderHaptics";
 
 const AREAS = ["workspace", "tabs", "terminal", "browser", "other"] as const;
 
@@ -157,12 +156,6 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
   // The drag as the pointer events see it, ahead of React's render: a release that follows a move
   // before that move rendered drops where the pointer is, not where the last render had it.
   const drag = useRef<Dragging | null>(null);
-  const haptics = useRef(
-    new DragReorderHaptics<DropTarget>(
-      (target) => `${target.depth}|${target.parent.join(".")}|${target.index}|${target.into?.join(".") ?? ""}`,
-      (previous, next) => (previous.split("|")[0] === next.split("|")[0] ? "alignment" : "levelChange"),
-    ),
-  );
   const renameDone = useRef(false);
   // A grip's press, followed to its end wherever the page hears it (pressRelease.ts).
   const stopPress = useRef<() => void>(undefined);
@@ -251,9 +244,6 @@ export function ContextMenusCard({ focus }: { focus: string | null }) {
 
   const setDrag = (next: Dragging | null) => {
     drag.current = next;
-    // The trackpad tick each time the rows slide for a new drop; a move in or out a level is the deeper one.
-    if (next?.active) haptics.current.update(next.target);
-    else if (!next) haptics.current.reset();
     setDragging(next);
   };
   /** The drag after the pointer moved to (`x`, `y`): it starts past `DRAG_THRESHOLD`, measuring the

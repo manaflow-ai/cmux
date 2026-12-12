@@ -25,6 +25,10 @@ def job_block(workflow: str, name: str) -> str:
 def step_block(job: str, name: str) -> str:
     marker = f"      - name: {name}\n"
     start = job.find(marker)
+    if start < 0:
+        # A name that ends in its compile cache state (#76621): "... app (${{ ... }} compile cache)".
+        marker = f"      - name: {name} ("
+        start = job.find(marker)
     assert start >= 0, f"missing step {name!r}"
     end = job.find("\n      - name: ", start + len(marker))
     return job[start : len(job) if end < 0 else end]
@@ -151,8 +155,8 @@ def check_dev_release_compile(workflow: str) -> None:
     Leo, 2026-10-26: "just give them the cache. we have done this before with classic. we have
     so many 32vcpu linux blacksmith machines". The web-bundles job runs on DEV daily runs too
     (it was skipped there), at the commit the compile builds, so a DEV commit whose sources no
-    push stored still gets its bundles from Linux. On the Mac, bun and node are set up only for
-    the fallback build, and a refused install (incomplete tree, stale inspector page) builds.
+    push stored still gets its bundles from Linux. On the Mac, node is set up only for the
+    fallback build (bun always: it compiles the Cloud bridge), and a refused install (incomplete tree, stale inspector page) builds.
     """
     producer = job_block(workflow, "web-bundles")
     producer_if = re.search(r"^    if: (.+)$", producer, re.MULTILINE).group(1)
@@ -195,9 +199,12 @@ def check_dev_release_compile(workflow: str) -> None:
     for step in (r2, restore, install):
         assert "continue-on-error: true" in step, "a restore problem must fall back to the Mac build"
     fallback = "steps.web-bundles-from.outcome != 'success'"
-    for step in (setup_bun, setup_node, build):
-        assert fallback in step_if(step), "bun, node and the build run only when no tree was installed"
+    for step in (setup_node, build):
+        assert fallback in step_if(step), "node and the build run only when no tree was installed"
         assert "steps.dev-product.outputs.hit != 'true'" in step_if(step)
+    # Bun sets up even over an installed tree: build-cloud-v2-bridge.sh compiles the app's Cloud bridge with it (#77649).
+    assert fallback not in step_if(setup_bun), "a restored tree must not skip bun: the DEV app would ship no Cloud"
+    assert "steps.dev-product.outputs.hit != 'true'" in step_if(setup_bun)
     assert "github.event_name != 'pull_request' || needs.web-bundles.result == 'skipped'" in step_if(build)
     assert "--from" not in build and "--out-root" not in build
 

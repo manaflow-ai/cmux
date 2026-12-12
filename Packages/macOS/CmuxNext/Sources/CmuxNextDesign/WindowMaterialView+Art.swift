@@ -20,6 +20,29 @@ extension WindowMaterialView {
         loadedSelection?.resolved(dark: loadedDark).id ?? ""
     }
 
+    /// Where a Liquid Glass tint starts to lose its color (HSB brightness) and where it has none
+    /// left: between them its saturation falls linearly to 0.
+    static let liquidGlassColorFade: ClosedRange<CGFloat> = 0.5...0.75
+
+    /// The tint a window's Liquid Glass gets: `tint` with its saturation faded out across
+    /// ``liquidGlassColorFade``, so a light tint is gray at its own brightness and a dark tint keeps
+    /// its color.
+    ///
+    /// Near white, Liquid Glass makes a small color in its tint very large. Measured on macOS 27 in
+    /// Clear Glass over the desktop: the default light theme `#feffff` showed as cyan (108, 253, 255),
+    /// and the same theme leaned toward a blue desktop (`appearance.wallpaperTint`, `#d6c0ff`) showed
+    /// as strong blue. At brightness 0.9 a saturation of 0.06 showed as 0.27; at 0.5 it showed as
+    /// 0.06. Exact white and gray show as they are.
+    static func liquidGlassTint(_ tint: NSColor) -> NSColor {
+        guard let rgb = tint.usingColorSpace(.sRGB) else { return tint }
+        var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
+        rgb.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
+        let fade = liquidGlassColorFade
+        let kept = min(max((fade.upperBound - brightness) / (fade.upperBound - fade.lowerBound), 0), 1)
+        guard saturation > 0, kept < 1 else { return tint }
+        return NSColor(colorSpace: .sRGB, hue: hue, saturation: saturation * kept, brightness: brightness, alpha: alpha)
+    }
+
     /// The theme tint turned by the appearance tuning's hue and scaled by its saturation.
     func tunedTint(_ tint: NSColor, tuning: AppearanceTuning) -> NSColor {
         guard let rgb = tint.usingColorSpace(.deviceRGB) else { return tint }

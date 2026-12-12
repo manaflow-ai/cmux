@@ -38,7 +38,7 @@ Without it the verdict is the narrowed range and the command that would narrow i
 
 State is a JSON file (--state, default .git/app-build-bisect/<good>-<bad>.json): every probe's result, so a rerun
 resumes and `verdict` re-reads it. The verdict names the culprit (first bad commit), its PR and author, and is sent
-with --tell (a command reading the text on stdin, e.g. `lane-gh send cosmic-gray/base-reds -`) and, with --comment,
+with --tell (a command reading the text on stdin, e.g. `lane-gh send HOST/base-reds -`) and, with --comment,
 as a comment on the culprit PR. The rule it serves: a PR that broke the base, its owner reverts or fixes forward.
 """
 from __future__ import annotations

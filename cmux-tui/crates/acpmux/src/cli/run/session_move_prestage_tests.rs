@@ -31,9 +31,18 @@ fn a_plain_folders_print_changes_only_with_what_a_pack_carries() {
     let added = files_print(root).expect("a print");
     assert_ne!(added, edited, "a new file");
     std::fs::remove_file(root.join("src/b.txt")).unwrap();
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::set_permissions(root.join("src/a.txt"), std::fs::Permissions::from_mode(0o755))
-        .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(root.join("src/a.txt"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+    }
+    #[cfg(not(unix))]
+    {
+        let mut read_only = std::fs::metadata(root.join("src/a.txt")).unwrap().permissions();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(root.join("src/a.txt"), read_only).unwrap();
+    }
     assert_ne!(files_print(root).expect("a print"), edited, "a mode");
     assert_eq!(files_print(&root.join("gone")), None, "a folder that does not read");
 }

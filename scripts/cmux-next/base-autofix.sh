@@ -282,6 +282,45 @@ for id in sorted(n for n in os.listdir(d) if not n.startswith(".")) if os.path.i
     else:
         for p in settled:
             print(f"edit\t{rel}\t{p}")
+# An aliases/<id> marker marks changed palette.aliases[<id>] awaiting the FFI re-pin.
+def palette_aliases(text):
+    try:
+        aliases = json.loads(text)["palette"]["aliases"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return aliases if isinstance(aliases, dict) else None
+try:
+    with open(os.path.join(repo, export)) as f:
+        new_aliases = palette_aliases(f.read())
+    old_aliases = palette_aliases(subprocess.run(["git", "-C", repo, "show", f"HEAD:{export}"], capture_output=True, text=True,
+                                                 check=True).stdout)
+except (OSError, subprocess.CalledProcessError):
+    new_aliases = old_aliases = None
+if new_aliases is not None and old_aliases is not None:
+    ad = os.path.join(repo, markers, "aliases")
+    for id in sorted(n for n in os.listdir(ad) if not n.startswith(".")) if os.path.isdir(ad) else []:
+        if new_aliases.get(id) != old_aliases.get(id):
+            print(f"rm\t{markers}/aliases/{id}\t")
+# A tier/<list>/<id> marker marks an id added to palette.daily or palette.niche awaiting the FFI re-pin.
+def palette_tier(text, list_name):
+    try:
+        items = json.loads(text)["palette"][list_name]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return set(items) if isinstance(items, list) else None
+try:
+    with open(os.path.join(repo, export)) as f:
+        new_export_text = f.read()
+except OSError:
+    new_export_text = None
+if new_export_text is not None:
+    for list_name in ("daily", "niche"):
+        items = palette_tier(new_export_text, list_name)
+        td = os.path.join(repo, markers, "tier", list_name)
+        if items is not None and os.path.isdir(td):
+            for id in sorted(n for n in os.listdir(td) if not n.startswith(".")):
+                if id in items:
+                    print(f"rm\t{markers}/tier/{list_name}/{id}\t")
 FIELDS
   )
 fi
@@ -293,8 +332,17 @@ if [[ -n "$package_dump" ]]; then
     echo "skipped (frozen): $graph"
   else
     before="$(cksum < "$repo/$graph" 2>/dev/null || true)"
-    python3 -I "$repo/scripts/cmux-next/ci-target-graph.py" --dump "$package_dump" >/dev/null
-    [[ "$before" == "$(cksum < "$repo/$graph")" ]] || echo "fixed: regenerated $graph"
+    graph_status=0
+    python3 -I "$repo/scripts/cmux-next/ci-target-graph.py" --dump "$package_dump" >/dev/null || graph_status=$?
+    if ((graph_status == 3)); then
+      # The dump lacks a target the manifest still declares (it read another manifest): keep the
+      # committed graph, never a graph without it (0355502c4020 dropped CmuxNextFeedbackTests).
+      echo "left: $graph (the package dump drops a target Package.swift still declares; see the error above)"
+    elif ((graph_status != 0)); then
+      exit "$graph_status"
+    else
+      [[ "$before" == "$(cksum < "$repo/$graph")" ]] || echo "fixed: regenerated $graph"
+    fi
   fi
 fi
 
@@ -760,11 +808,18 @@ fi
 # phone-api.json stale on feat-cmux-next: every later cmux-next-ios/rust run failed on it until someone regenerated it
 # by hand. The test writes the surface only when every break has a rule in phone-api.compat.json
 # (cmux_api_compat::json_schema::check_files), so an uncovered break is never written: when the test still fails,
-# both files are put back and the break is left to a person.
-if (( phone_api )) && [[ -f "$repo/cmux-next-ios/rust/crates/cmux-mobile-host/Cargo.toml" ]]; then
+# both files are put back and the break is left to a person. #73277 (the 2026-11-22 iPhone revert) removed the test
+# target, so the step is gated on its file, not only the crate: else every run printed "no test target named
+# `phone_api_contract`" as a left (base autofix run 48353199152).
+# The missing-test case is reported below as a left, so the gate here is the flag only.
+if (( phone_api )); then
   phone_api_dir=cmux-next-ios/rust/crates/cmux-mobile-api
   phone_api_files=("$phone_api_dir/phone-api.json" "$phone_api_dir/phone-api.surface.json")
-  if ! command -v cargo >/dev/null 2>&1; then
+  if [[ ! -f "$repo/cmux-next-ios/rust/crates/cmux-mobile-host/tests/phone_api_contract.rs" ]]; then
+    # #73277 put cmux-mobile-host back to 11-22, before this test: asking cargo for it failed the step ("no test
+    # target named phone_api_contract", run 48434772571). The repair comes back with the test.
+    echo "left: $phone_api_dir/phone-api.json not regenerated (cmux-mobile-host has no phone_api_contract test)"
+  elif ! command -v cargo >/dev/null 2>&1; then
     echo "left: $phone_api_dir/phone-api.json not regenerated (no cargo on PATH)"
   else
     phone_log="$(mktemp)"

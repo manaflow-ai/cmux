@@ -1,4 +1,5 @@
 import { isDefaultChoice } from "./defaultChoice";
+import { isEffortOption } from "./heldOptions";
 import { FEED_PROVIDERS } from "./feedHarnesses";
 import { isModelRouterKind } from "./routerKinds";
 import { CLAUDE_STDIO_KIND } from "./modelPickerModel";
@@ -485,7 +486,9 @@ export function buildPickerCatalog({
   const harnesses = layered.harnesses.flatMap((harness) => {
     const members = acpmux.filter((entry) => !entry.endpoint && harness.families.includes(familyOf(entry)));
     for (const member of members) covered.add(member.id);
-    if (hiddenProfiles.has(harness.id) && !members.some(entryPickable)) return [];
+    // The remote feed's `cmux` entry is the model router's list, never a CLI a person installs on this Mac:
+    // drop it unless acpmux actually serves an installed, pickable `cmux` harness (avoids "Cmux not installed").
+    if ((harness.id === "cmux" || hiddenProfiles.has(harness.id)) && !members.some(entryPickable)) return [];
     return [catalogHarness(harness, members, join)];
   });
   // A profile whose family a hidden catalog harness covers stays hidden with it.
@@ -1134,9 +1137,7 @@ function isIconFile(icon: string): boolean {
 
 /** The session's own effort and fast options are the truth for the model it runs. */
 function withLiveOptions(model: PickerModel, options: ConfigOptions): PickerModel {
-  const effort = options.find(
-    (option) => option.category === "thought_level" || option.id === "effort" || option.id === "reasoning_effort",
-  );
+  const effort = options.find(isEffortOption);
   const offered = effort?.options
     ?.map((choice) => choice.value)
     .filter((value): value is EffortValue => EFFORT_ORDER.includes(value as EffortValue));

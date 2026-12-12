@@ -46,3 +46,74 @@
   gap: var(--ds-space-fixed-2);
   margin-block-start: var(--ds-space-fixed-4);
 }
+
+/* A Cloud plan limit's card (CloudLimitActions.tsx), where the app does not draw it: the same sheet, with the
+   usage under its text, the paying buttons at the trailing edge and a close button at its top corner. */
+.acpmux-cloud-limit-sheet__usage {
+  margin-block-start: var(--ds-space-fixed-3);
+}
+.acpmux-cloud-limit-sheet__usage meter {
+  display: block;
+  width: 100%;
+  height: var(--ds-space-fixed-1);
+  appearance: none;
+  -webkit-appearance: none;
+}
+/* The bar's track and fill in the sheet's own inks: the native meter's green says "good" of a limit that is used. */
+.acpmux-cloud-limit-sheet__usage meter::-webkit-meter-bar {
+  height: var(--ds-space-fixed-1);
+  border: 0;
+  border-radius: var(--ds-space-fixed-1);
+  background: color-mix(in srgb, var(--agent-text, var(--ds-color-fg)) 14%, transparent);
+}
+.acpmux-cloud-limit-sheet__usage meter::-webkit-meter-optimum-value {
+  border-radius: var(--ds-space-fixed-1);
+  background: var(--agent-text, var(--ds-color-fg));
+}
+.acpmux-cloud-limit-sheet__usage meter::-webkit-meter-suboptimum-value {
+  border-radius: var(--ds-space-fixed-1);
+  background: var(--agent-text, var(--ds-color-fg));
+}
+.acpmux-cloud-limit-sheet__usage meter::-webkit-meter-even-less-good-value {
+  border-radius: var(--ds-space-fixed-1);
+  background: var(--agent-text, var(--ds-color-fg));
+}
+.acpmux-cloud-limit-sheet__numbers {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ds-space-fixed-3);
+}
+/* The close button at the card's top corner: Later, with no button of its own among the paying ones. */
+.acpmux-cloud-limit-sheet h2 {
+  padding-inline-end: var(--ds-space-fixed-4);
+}
+.acpmux-cloud-limit-sheet__close {
+  position: absolute;
+  inset-block-start: var(--ds-space-fixed-3);
+  inset-inline-end: var(--ds-space-fixed-3);
+  display: grid;
+  place-items: center;
+  width: var(--ds-control-row);
+  height: var(--ds-control-row);
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  color: var(--agent-muted, var(--ds-color-muted));
+  background: transparent;
+}
+.acpmux-cloud-limit-sheet__close:hover {
+  color: var(--agent-text, var(--ds-color-fg));
+  background: color-mix(in srgb, var(--agent-text, var(--ds-color-fg)) 10%, transparent);
+}
+.acpmux-cloud-limit-sheet output {
+  display: block;
+  margin-block-start: var(--ds-space-fixed-2);
+  color: var(--agent-muted, var(--ds-color-muted));
+  font-size: var(--text-detail);
+}
+.acpmux-cloud-limit-sheet output[data-limit-error] {
+  color: var(--agent-status-failure, var(--ds-color-danger));
+}
+/* A narrow pane: the paying buttons go one under another instead of running off the card. */
+.acpmux-cloud-limit-sheet .acpmux-inference-consent-actions {
+  flex-wrap: wrap;
+}

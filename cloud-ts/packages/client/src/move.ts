@@ -61,7 +61,13 @@ export type LocalSession = {
   hostId?: string;
 };
 
+/** Runs `work` as the named step of a move; the caller times it (a move's per-step times). */
+export type MoveStep = <T>(name: string, work: () => Promise<T>) => Promise<T>;
+const direct: MoveStep = (_name, work) => work();
+
 export type MoveToCloudOpts = {
+  /** Names each stage of the move, for whoever times it. */
+  step?: MoveStep;
   /** false: only store a copy Cloud can take over from if this computer goes away (a checkpoint). */
   activate?: boolean;
   size?: MachineSize;
@@ -85,12 +91,16 @@ export type MoveToCloudResult = {
 };
 
 export type BringBackOpts = {
+  /** Names each stage of the move, for whoever times it. */
+  step?: MoveStep;
   cwd?: string;
   home?: string;
   /** Apply even when the folder changed since the chat left (the old state is kept under a backup ref). */
   force?: boolean;
   /** Stop a running turn instead of refusing. */
   interrupt?: boolean;
+  /** The chat as Cloud answered it just now (the policy call the move makes first): no second read. */
+  chat?: MoveChat;
 };
 
 export type BringBackResult = {
@@ -159,18 +169,26 @@ async function resolveLocal(client: CloudClient, target: LocalSession | string, 
  * `target` is a local session, or the id of a chat or thread that has been in Cloud before.
  */
 export async function moveToCloud(client: CloudClient, target: LocalSession | string, o: MoveToCloudOpts = {}): Promise<MoveToCloudResult> {
-  const { chat, s } = await resolveLocal(client, target, o);
+  const step = o.step ?? direct;
+  const { chat, s } = await step("register", () => resolveLocal(client, target, o));
   const home = s.home ?? o.home ?? homedir();
   const io = blobs(client);
   const files = findTranscript(s.agent, home, s.cwd, s.agentSessionId);
   if (!files.length) throw new MoveError("no_transcript", `no ${s.agent} transcript for session ${s.agentSessionId} under ${home}`);
-  const snap = await snapshot(s.cwd);
+  // The harness is stopped, so the transcript is final: it goes up while the folder is snapshotted, bundled
+  // and sent (the two share nothing but the connection).
+  const transcriptUp = step("upload_transcript", () => uploadTranscript(io, files));
+  transcriptUp.catch(() => {});
   const tmp = scratchDir();
   try {
-    const remote = await client.call<{ haves: string[] }>("POST", `/v1/move/chats/${chat.id}/haves`, {});
-    const bundlePath = await makeBundle(snap, remote.haves, join(tmp, "out.bundle"));
-    const bundle = bundlePath ? await uploadFile(io, bundlePath) : null;
-    const transcript = await uploadTranscript(io, files);
+    // Cloud's answer about what it has does not depend on the snapshot, so they run together.
+    const [snap, remote] = await Promise.all([
+      step("snapshot", () => snapshot(s.cwd)),
+      step("haves", () => client.call<{ haves: string[] }>("POST", `/v1/move/chats/${chat.id}/haves`, {})),
+    ]);
+    const bundlePath = await step("bundle", () => makeBundle(snap, remote.haves, join(tmp, "out.bundle")));
+    const bundle = bundlePath ? await step("upload_folder", () => uploadFile(io, bundlePath)) : null;
+    const transcript = await transcriptUp;
     const { root, subdir, ...g } = snap;
     const manifest: MoveManifest = { v: 1, agent: s.agent, agentSessionId: s.agentSessionId, repoName: basename(root), subdir, git: { ...g, bundle }, transcript };
     const body: ToCloudRequest = {
@@ -187,12 +205,14 @@ export async function moveToCloud(client: CloudClient, target: LocalSession | st
     // A chat that was in Cloud before goes on in its thread: the thread gets the login again first, the way a
     // client replaces one (a control plane that restarted holds none). A backend with no model route has no such call.
     if (o.credentials && o.activate !== false && chat.threadId)
-      await client.call("PUT", `/v1/model-route/threads/${chat.threadId}/credentials`, o.credentials).catch(() => undefined);
-    const r = await client.call<ToCloudResponse>("POST", `/v1/move/chats/${chat.id}/to-cloud`, body);
+      await step("login", () => client.call("PUT", `/v1/model-route/threads/${chat.threadId}/credentials`, o.credentials).catch(() => undefined));
+    const r = await step("to_cloud", () => client.call<ToCloudResponse>("POST", `/v1/move/chats/${chat.id}/to-cloud`, body));
     // What went up is now the state both sides share: the base of the next move either way.
     if (r.thread) await markSynced(root, snap);
     return { chat: r.chat, thread: r.thread, skipped: snap.skipped, bundleBytes: bundle?.size ?? 0 };
   } finally {
+    // Never leave the transcript upload running after the move's answer (a failed move resumes the local harness).
+    await transcriptUp.catch(() => {});
     rmSync(tmp, { recursive: true, force: true });
   }
 }
@@ -211,23 +231,24 @@ export function checkpoint(client: CloudClient, s: LocalSession, o: Omit<MoveToC
  * chat left it, unless `force`. The previous local state is kept under a backup ref.
  */
 export async function bringBack(client: CloudClient, id: string, o: BringBackOpts = {}): Promise<BringBackResult> {
-  const { chat } = await getChat(client, id);
+  const step = o.step ?? direct;
+  const chat = o.chat ?? (await step("register", () => getChat(client, id))).chat;
   const cwd = o.cwd ?? chat.localCwd;
   if (!cwd) throw new MoveError("not_a_repo", "Cloud does not know this chat's folder on this computer; pass cwd");
   const home = o.home ?? homedir();
   const { root } = await repoRoot(cwd);
   const io = blobs(client);
   for (let attempt = 0; ; attempt++) {
-    const begin = await client.call<BackBeginResponse>("POST", `/v1/move/chats/${chat.id}/back/begin`, { haves: await haves(root), interrupt: o.interrupt });
+    const begin = await step("begin", async () => client.call<BackBeginResponse>("POST", `/v1/move/chats/${chat.id}/back/begin`, { haves: await haves(root), interrupt: o.interrupt }));
     const m = begin.manifest;
     const tmp = scratchDir();
     let backupRef: string | null = null;
     let transcript: string[] = [];
     try {
       let bundle: string | null = null;
-      if (m.git.bundle) await downloadFile(io, m.git.bundle, (bundle = join(tmp, "in.bundle")));
-      backupRef = (await applySnapshot(root, m.git, bundle, { force: o.force })).backupRef;
-      transcript = await restoreTranscript(io, m.agent, home, cwd, m.transcript);
+      if (m.git.bundle) await step("download_folder", () => downloadFile(io, m.git.bundle!, (bundle = join(tmp, "in.bundle"))));
+      backupRef = (await step("apply_folder", () => applySnapshot(root, m.git, bundle, { force: o.force }))).backupRef;
+      transcript = await step("restore_transcript", () => restoreTranscript(io, m.agent, home, cwd, m.transcript));
     } catch (e) {
       await client.call("POST", `/v1/move/chats/${chat.id}/back/abort`, { transferId: begin.transferId }).catch(() => {});
       throw e;
@@ -235,7 +256,7 @@ export async function bringBack(client: CloudClient, id: string, o: BringBackOpt
       rmSync(tmp, { recursive: true, force: true });
     }
     try {
-      const done = await client.call<{ chat: MoveChat }>("POST", `/v1/move/chats/${chat.id}/back/commit`, { transferId: begin.transferId });
+      const done = await step("commit", () => client.call<{ chat: MoveChat }>("POST", `/v1/move/chats/${chat.id}/back/commit`, { transferId: begin.transferId }));
       return { chat: done.chat, backupRef, transcript, agentSessionId: m.agentSessionId, cwd };
     } catch (e) {
       // The chat went on in Cloud while the copy travelled: fetch the newer state once more.

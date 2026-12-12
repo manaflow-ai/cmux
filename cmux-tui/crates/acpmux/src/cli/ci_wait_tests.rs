@@ -256,6 +256,184 @@ fn a_named_github_api_passes_the_egress_gate_and_nothing_else_does() {
     assert!(cmux_egress::check("unrelated-ci-wait-test.org", "test").is_err());
 }
 
+/// A stand-in for the daemon's `_acpmux/github/read`: answers a path from `bodies` (keyed like the
+/// fake GitHub, with a leading `/`), counting the reads it served; or refuses every read with
+/// `refuse`.
+fn fake_daemon(
+    bodies: Arc<Mutex<std::collections::HashMap<String, Value>>>,
+    refuse: Option<&'static str>,
+) -> (DaemonRead, Arc<Mutex<u64>>) {
+    let served = Arc::new(Mutex::new(0u64));
+    let count = served.clone();
+    let read: DaemonRead = Arc::new(move |params: Value| {
+        let bodies = bodies.clone();
+        let count = count.clone();
+        Box::pin(async move {
+            if let Some(why) = refuse {
+                return Err(anyhow!("{why}"));
+            }
+            assert_eq!(params.get("freshSecs").and_then(Value::as_u64), Some(DAEMON_FRESH_SECS));
+            let path = format!("/{}", params.get("path").and_then(Value::as_str).unwrap_or(""));
+            let body = bodies.lock().unwrap().get(&path).cloned().unwrap_or(Value::Null);
+            *count.lock().unwrap() += 1;
+            Ok(json!({"data": body, "poller": {"source": "fetched", "ageSecs": 0}}))
+        })
+    });
+    (read, served)
+}
+
+/// One pull request whose only check finishes 300 ms into the wait.
+fn pending_then_green() -> Arc<Mutex<std::collections::HashMap<String, Value>>> {
+    let bodies = Arc::new(Mutex::new(std::collections::HashMap::new()));
+    let runs_path = "/repos/o/r/commits/abc123/check-runs?per_page=100&page=1".to_owned();
+    {
+        let mut b = bodies.lock().unwrap();
+        b.insert("/repos/o/r/pulls/7".into(), open_pull());
+        b.insert(
+            runs_path.clone(),
+            json!({"total_count": 1, "check_runs": [run("build", "in_progress", None)]}),
+        );
+        b.insert("/repos/o/r/commits/abc123/status".into(), json!({"statuses": []}));
+    }
+    let finisher = bodies.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        finisher.lock().unwrap().insert(
+            runs_path,
+            json!({"total_count": 1, "check_runs": [run("build", "completed", Some("success"))]}),
+        );
+    });
+    bodies
+}
+
+/// The person's own token is the direct read's: with a daemon running, no read of the wait goes
+/// to GitHub from this process, so a `gh` wrapper on the daemon's side sees and budgets every one.
+/// Before (no daemon path): every read went direct.
+#[tokio::test]
+async fn a_running_daemon_takes_every_read_and_none_goes_direct() {
+    let schedule = Schedule { base: Duration::from_millis(20), cap: Duration::from_millis(40) };
+
+    // Before: no daemon, the direct read only.
+    let bodies = pending_then_green();
+    let (origin, log) = fake_github(bodies.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut before = Reader::new(origin, "t".into(), Cache::new(dir.path().into())).unwrap();
+    let (state, _) =
+        wait(&mut before, "o/r", Kind::Pr, "7", Duration::from_secs(10), schedule).await.unwrap();
+    assert!(matches!(state, State::Green { .. }), "{state:?}");
+    let direct_before = log.lock().unwrap().len() as u64;
+    assert!(direct_before >= 3, "{direct_before}");
+    assert_eq!(before.counts.requests, direct_before);
+    assert_eq!(before.counts.daemon, 0);
+
+    // After: a daemon runs; the direct transport sees nothing.
+    let bodies = pending_then_green();
+    let (origin, log) = fake_github(bodies.clone()).await;
+    let (daemon, served) = fake_daemon(bodies, None);
+    let dir = tempfile::tempdir().unwrap();
+    let mut after = Reader::with_daemon(origin, Cache::new(dir.path().into()), daemon).unwrap();
+    let (state, sha) =
+        wait(&mut after, "o/r", Kind::Pr, "7", Duration::from_secs(10), schedule).await.unwrap();
+    assert!(matches!(state, State::Green { .. }), "{state:?}");
+    assert_eq!(sha.as_deref(), Some("abc123"));
+    let direct_after = log.lock().unwrap().len() as u64;
+    let daemon_after = *served.lock().unwrap();
+    eprintln!(
+        "ci-wait-transport before: direct={direct_before} daemon=0; after: direct={direct_after} daemon={daemon_after}"
+    );
+    assert_eq!(direct_after, 0);
+    assert_eq!(after.counts.requests, 0);
+    assert!(daemon_after >= 3, "{daemon_after}");
+    assert_eq!(after.counts.daemon, daemon_after);
+    assert!(after.token.is_none(), "no token was asked for: every read went through the daemon");
+}
+
+/// A daemon that refuses (its login cannot see the repository, or its `gh` is missing): the wait
+/// reads directly with the caller's token, as before, and stays direct.
+#[tokio::test]
+async fn a_daemon_refusal_falls_back_to_the_direct_read() {
+    let schedule = Schedule { base: Duration::from_millis(20), cap: Duration::from_millis(40) };
+    let bodies = pending_then_green();
+    let (origin, log) = fake_github(bodies.clone()).await;
+    let (daemon, served) =
+        fake_daemon(bodies, Some("GitHub answered HTTP 404 for repos/o/r/pulls/7"));
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = Reader::with_daemon(origin, Cache::new(dir.path().into()), daemon).unwrap();
+    reader.token = Some("t".into());
+    let (state, _) =
+        wait(&mut reader, "o/r", Kind::Pr, "7", Duration::from_secs(10), schedule).await.unwrap();
+    assert!(matches!(state, State::Green { .. }), "{state:?}");
+    assert_eq!(*served.lock().unwrap(), 0);
+    assert!(reader.daemon.is_none(), "one refusal: the rest of the wait reads directly");
+    assert_eq!(reader.counts.requests, log.lock().unwrap().len() as u64);
+    assert!(reader.counts.requests >= 3);
+}
+
+/// A spent machine budget backs off; it never sends the read to the person's token instead.
+#[test]
+fn a_spent_daemon_budget_backs_off_instead_of_reading_directly() {
+    let spent = "this machine's GitHub budget is spent; the next read in 42s (retry after 42s)";
+    assert_eq!(daemon_backoff(spent), Some(Duration::from_secs(42)));
+    assert_eq!(
+        daemon_backoff("this machine's GitHub budget is spent; the next read in 0s"),
+        Some(DAEMON_SPENT_BACKOFF)
+    );
+    assert_eq!(daemon_backoff("GitHub answered HTTP 404 for repos/o/r/pulls/7"), None);
+    assert_eq!(daemon_backoff("connection refused"), None);
+}
+
+/// A daemon that holds the lock and never answers: each read is bounded, and the wait goes on
+/// directly instead of hanging past its own --timeout.
+#[tokio::test]
+async fn a_daemon_that_never_answers_cannot_hold_the_wait() {
+    let schedule = Schedule { base: Duration::from_millis(20), cap: Duration::from_millis(40) };
+    let bodies = pending_then_green();
+    let (origin, log) = fake_github(bodies).await;
+    let hung: DaemonRead =
+        Arc::new(|_params: Value| Box::pin(std::future::pending::<anyhow::Result<Value>>()));
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = Reader::with_daemon(origin, Cache::new(dir.path().into()), hung).unwrap();
+    reader.daemon_timeout = Duration::from_millis(50);
+    reader.token = Some("t".into());
+    let started = std::time::Instant::now();
+    let (state, _) =
+        wait(&mut reader, "o/r", Kind::Pr, "7", Duration::from_secs(10), schedule).await.unwrap();
+    assert!(matches!(state, State::Green { .. }), "{state:?}");
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    assert!(reader.daemon.is_none(), "a daemon that did not answer: the rest reads directly");
+    assert!(!log.lock().unwrap().is_empty());
+}
+
+/// GitHub's limit met by the daemon's login (429, or a 403) backs off; it never sends the read
+/// to the caller's token, which is the same login. A 403 that does not clear ends the wait.
+#[tokio::test]
+async fn a_github_limit_on_the_daemon_backs_off_and_never_reads_directly() {
+    for (refusal, status) in [
+        ("GitHub answered HTTP 429 for repos/o/r/pulls/7", 429u16),
+        ("GitHub answered HTTP 403 for repos/o/r/pulls/7", 403),
+    ] {
+        let bodies = pending_then_green();
+        let (origin, log) = fake_github(bodies.clone()).await;
+        let (daemon, _) = fake_daemon(bodies, Some(refusal));
+        let dir = tempfile::tempdir().unwrap();
+        let mut reader =
+            Reader::with_daemon(origin, Cache::new(dir.path().into()), daemon).unwrap();
+        for look in 1..=DAEMON_FORBIDDEN_LIMIT {
+            let read = reader.get("/repos/o/r/pulls/7").await;
+            if status == 403 && look == DAEMON_FORBIDDEN_LIMIT {
+                let err = read.err().expect("the third 403 in a row ends the wait");
+                assert!(err.to_string().contains("HTTP 403"), "{err}");
+            } else {
+                assert!(matches!(read, Ok(Read::Throttled(_))), "{refusal}: look {look}");
+            }
+        }
+        assert!(reader.daemon.is_some(), "{refusal}: still reading through the daemon");
+        assert!(reader.token.is_none(), "{refusal}: no token was asked for");
+        assert!(log.lock().unwrap().is_empty(), "{refusal}: nothing went direct");
+    }
+    assert_eq!(daemon_limit_status("GitHub answered HTTP 404 for repos/o/r/pulls/7"), None);
+}
+
 #[tokio::test]
 async fn a_red_pull_request_names_the_failing_check_and_its_step() {
     let bodies = Arc::new(Mutex::new(std::collections::HashMap::new()));

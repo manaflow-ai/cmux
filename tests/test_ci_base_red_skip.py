@@ -257,6 +257,26 @@ class BaseRedSkip(unittest.TestCase):
         self.assertTrue(all(s <= brs.READ_S for s in calls), calls)  # one slow read cannot eat the whole budget
         self.assertEqual(pauses, [2.0, 4.0])
 
+    def test_a_bad_token_401_moves_to_the_fallback(self):
+        # cmux#78558 (run 48386417719): BASE_RED_READ_TOKEN answered 401 and github.token was never tried.
+        saved = brs.deadline_http.request
+        brs.deadline_http.request = lambda req, deadline: (401, b'{"message": "Bad credentials"}', {})
+        try:
+            with self.assertRaises(brs.Refused):
+                brs.get_json("/x", "t", brs.deadline_http.Deadline(90.0), sleep=lambda s: None)
+        finally:
+            brs.deadline_http.request = saved
+        used = []
+
+        def get(path, token, deadline):
+            used.append(token)
+            if token == "stale":
+                raise brs.Refused(f"GET {path}: HTTP 401")
+            return {"ok": 1}
+        read = brs.token_reader(["stale", "github"], brs.deadline_http.Deadline(90.0), get=get)
+        self.assertEqual(read("/x"), {"ok": 1})
+        self.assertEqual(used, ["stale", "github"])
+
     def test_get_json_gives_up_after_its_tries_and_on_a_hard_status(self):
         def request(req, deadline):
             raise TimeoutError("slow")

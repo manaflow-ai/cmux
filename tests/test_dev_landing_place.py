@@ -98,40 +98,40 @@ class PickerTests(unittest.TestCase):
         return result, len(reads)
 
     def test_host_and_static_label_match_glaeda(self):
-        self.assertEqual(place.host_of("cmux14-glaeda-2"), "cmux14")
-        self.assertEqual(place.host_of("cmuxs-mac-mini-5-glaeda-3"), "cmuxs-mac-mini-5")
-        self.assertEqual(place.host_of("cmux15-glaeda"), "cmux15")
-        self.assertEqual(place.static_label("CMUX14-glaeda-1"), "glaeda-runner-cmux14-glaeda-1")
+        self.assertEqual(place.host_of("cmux74-glaeda-2"), "cmux74")
+        self.assertEqual(place.host_of("cmux55s-glaeda-3"), "cmux55s")
+        self.assertEqual(place.host_of("cmux75-glaeda"), "cmux75")
+        self.assertEqual(place.static_label("CMUX74-glaeda-1"), "glaeda-runner-cmux74-glaeda-1")
 
     def test_the_nearest_free_host_is_pinned(self):
-        runners = [root_runner("cmux14-glaeda-1"), root_runner("cmux12s-mac-mini-glaeda-1"),
-                   runner("cmux13-glaeda-4", SIDE)]
-        holders = {"cmux14": [holder("cmux14", self.history.commits[2], "2026-10-26T10:00:00Z")],
-                   "cmux12s-mac-mini": [holder("cmux12s-mac-mini", self.history.commits[8], "2026-10-26T09:00:00Z")]}
+        runners = [root_runner("cmux74-glaeda-1"), root_runner("cmux72s-glaeda-1"),
+                   runner("cmux73-glaeda-4", SIDE)]
+        holders = {"cmux74": [holder("cmux74", self.history.commits[2], "2026-10-26T10:00:00Z")],
+                   "cmux72s": [holder("cmux72s", self.history.commits[8], "2026-10-26T09:00:00Z")]}
         result, _ = self.run_place(runners, holders)
-        self.assertEqual(json.loads(result["runs_on"]), [ROOT_LABEL, "glaeda-runner-cmux12s-mac-mini-glaeda-1"])
-        self.assertEqual((result["pool"], result["host"], result["gap"]), ("owned", "cmux12s-mac-mini", "1"))
+        self.assertEqual(json.loads(result["runs_on"]), [ROOT_LABEL, "glaeda-runner-cmux72s-glaeda-1"])
+        self.assertEqual((result["pool"], result["host"], result["gap"]), ("owned", "cmux72s", "1"))
         self.assertEqual(result["runner_label"], ROOT_LABEL)
 
     def test_only_trusted_feat_cmux_next_records_count_and_the_newest_wins(self):
         commits = self.history.commits
-        records = [holder("cmux14", commits[9], "2026-10-26T12:00:00Z", branch="attacker-branch"),
-                   holder("cmux14", commits[9], "2026-10-26T12:00:00Z", repo="999"),
-                   holder("cmux14", commits[9], "2026-10-26T12:00:00Z", expired=True),
-                   holder("cmux14", commits[3], "2026-10-26T11:00:00Z"),
-                   holder("cmux14", commits[1], "2026-10-26T10:00:00Z")]
-        self.assertEqual(place.holder_sha(records, "cmux14", REPO_ID), commits[3])
-        self.assertEqual(place.holder_sha(records, "cmux12", REPO_ID), "")
+        records = [holder("cmux74", commits[9], "2026-10-26T12:00:00Z", branch="attacker-branch"),
+                   holder("cmux74", commits[9], "2026-10-26T12:00:00Z", repo="999"),
+                   holder("cmux74", commits[9], "2026-10-26T12:00:00Z", expired=True),
+                   holder("cmux74", commits[3], "2026-10-26T11:00:00Z"),
+                   holder("cmux74", commits[1], "2026-10-26T10:00:00Z")]
+        self.assertEqual(place.holder_sha(records, "cmux74", REPO_ID), commits[3])
+        self.assertEqual(place.holder_sha(records, "cmux72", REPO_ID), "")
 
     def test_a_newer_holder_counts_its_distance_too(self):
         self.assertEqual(place.git_distance(self.history.path, self.history.commits[9], self.history.commits[7]), 2)
         self.assertEqual(place.git_distance(self.history.path, "f" * 40, self.head), None)
 
     def test_without_a_near_cache_a_free_side_runner_then_a_free_root_runner(self):
-        result, _ = self.run_place([root_runner("cmux14-glaeda-1"), runner("cmux13-glaeda-4", SIDE)])
+        result, _ = self.run_place([root_runner("cmux74-glaeda-1"), runner("cmux73-glaeda-4", SIDE)])
         self.assertEqual((json.loads(result["runs_on"]), result["pool"]), (SIDE, "owned"))
-        result, _ = self.run_place([root_runner("cmux14-glaeda-1"), runner("cmux13-glaeda-4", SIDE, busy=True)])
-        self.assertEqual(json.loads(result["runs_on"]), [ROOT_LABEL, "glaeda-runner-cmux14-glaeda-1"])
+        result, _ = self.run_place([root_runner("cmux74-glaeda-1"), runner("cmux73-glaeda-4", SIDE, busy=True)])
+        self.assertEqual(json.loads(result["runs_on"]), [ROOT_LABEL, "glaeda-runner-cmux74-glaeda-1"])
 
     def test_busy_offline_and_unpinnable_runners_are_not_free(self):
         roots, sides = place.free_runners([
@@ -141,14 +141,14 @@ class PickerTests(unittest.TestCase):
 
     def test_no_free_owned_mac_for_two_minutes_compiles_nothing(self):
         # Never Blacksmith macOS: a landing compile only warms a host tree, which a VM does not keep.
-        result, reads = self.run_place([root_runner("cmux14-glaeda-1", busy=True)])
+        result, reads = self.run_place([root_runner("cmux74-glaeda-1", busy=True)])
         self.assertEqual((result["runs_on"], result["runner_label"], result["pool"]), ("", "", "none"))
         self.assertEqual(reads, 5, "looks at t=0,30,60,90,120 and no later")
         self.assertFalse(hasattr(place, "overflow_label"))
 
     def test_a_mac_freed_during_the_wait_is_taken(self):
         def runners(read):
-            return [runner("cmux13-glaeda-4", SIDE, busy=read < 3)]
+            return [runner("cmux73-glaeda-4", SIDE, busy=read < 3)]
         result, reads = self.run_place(runners)
         self.assertEqual((json.loads(result["runs_on"]), reads), (SIDE, 3))
 
@@ -163,18 +163,18 @@ class PickerTests(unittest.TestCase):
         runs = [{"id": 7, "created_at": "2026-10-26T11:58:00Z"}, {"id": 8, "created_at": "2026-10-26T11:59:00Z"},
                 {"id": 9, "created_at": "2026-10-26T10:00:00Z"}, {"id": 10, "created_at": "2026-10-26T11:59:30Z"}]
         jobs = {7: [{"name": place.COMPILE_JOB, "status": "queued",
-                     "labels": [ROOT_LABEL, place.static_label("cmux14-glaeda-1")]}],
-                8: [{"name": place.COMPILE_JOB, "status": "in_progress", "runner_name": "cmux12-glaeda-3"},
-                    {"name": "cmux-scheme-compile", "status": "in_progress", "runner_name": "cmux15-glaeda-1"}],
+                     "labels": [ROOT_LABEL, place.static_label("cmux74-glaeda-1")]}],
+                8: [{"name": place.COMPILE_JOB, "status": "in_progress", "runner_name": "cmux72-glaeda-3"},
+                    {"name": "cmux-scheme-compile", "status": "in_progress", "runner_name": "cmux75-glaeda-1"}],
                 9: [{"name": place.COMPILE_JOB, "status": "queued", "labels": [place.static_label("old-glaeda-1")]}],
                 10: [{"name": place.COMPILE_JOB, "status": "queued", "labels": [place.static_label("self-glaeda-1")]}]}
         taken, busy = place.in_flight(runs, lambda run_id: jobs[run_id], "10", now)
-        self.assertEqual((taken, busy), ({place.static_label("cmux14-glaeda-1")}, {"cmux12"}))
-        runners = [root_runner("cmux14-glaeda-1"), root_runner("cmux12-glaeda-1"), root_runner("cmux11-glaeda-1")]
-        holders = {host: [holder(host, self.history.commits[8], "2026-10-26T10:00:00Z")] for host in ("cmux14", "cmux12")}
+        self.assertEqual((taken, busy), ({place.static_label("cmux74-glaeda-1")}, {"cmux72"}))
+        runners = [root_runner("cmux74-glaeda-1"), root_runner("cmux72-glaeda-1"), root_runner("cmux71-glaeda-1")]
+        holders = {host: [holder(host, self.history.commits[8], "2026-10-26T10:00:00Z")] for host in ("cmux74", "cmux72")}
         result = place.place(self.env(), lambda: runners, lambda host: holders.get(host, []), lambda: (taken, busy),
                              sleep=lambda seconds: None, clock=lambda: 0.0)
-        self.assertEqual(json.loads(result["runs_on"]), [ROOT_LABEL, place.static_label("cmux11-glaeda-1")])
+        self.assertEqual(json.loads(result["runs_on"]), [ROOT_LABEL, place.static_label("cmux71-glaeda-1")])
 
     def test_a_holder_missing_from_the_history_is_fetched(self):
         temp = tempfile.TemporaryDirectory()
@@ -191,7 +191,7 @@ class PickerTests(unittest.TestCase):
         def gap(*args):
             return subprocess.run([sys.executable, "-I", str(ROOT / "scripts/ci/dev_landing_place.py"), "gap", *args],
                                   capture_output=True, text=True, check=True,
-                                  env=git_fixture_env.fixture_env({"GAP_REMOTE": self.history.path, "PATH": "/usr/bin:/bin"})).stdout.strip()
+                                  env=git_fixture_env.fixture_env({"GAP_REMOTE": self.history.path, "PATH": "/usr/bin:/bin"}), stdin=subprocess.DEVNULL).stdout.strip()
         commits = self.history.commits
         self.assertEqual(gap(commits[6], commits[9]), "3")
         self.assertEqual(gap(commits[9], commits[9]), "0")
@@ -512,14 +512,14 @@ class HolderScriptTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         report, out = Path(temp.name) / "report.txt", Path(temp.name) / "out"
         script = str(ROOT / "scripts/cmux-next/dev-cas-holder.sh")
-        env = git_fixture_env.fixture_env({"RUNNER_NAME": "CMUX14-glaeda-2", "GITHUB_SHA": "a" * 40, "PATH": "/usr/bin:/bin"})
+        env = git_fixture_env.fixture_env({"RUNNER_NAME": "CMUX74-glaeda-2", "GITHUB_SHA": "a" * 40, "PATH": "/usr/bin:/bin"})
         report.write_text("mode=instance\nderived_data=/x\nprevious_sha=\n")
         printed = subprocess.run([script, str(report), str(out)], capture_output=True, text=True, check=True, env=env)
         self.assertEqual((printed.stdout, out.exists()), ("", False))
         report.write_text("mode=host\nderived_data=/x\nprevious_sha=\n")
         printed = subprocess.run([script, str(report), str(out)], capture_output=True, text=True, check=True, env=env)
-        self.assertEqual(printed.stdout, "holder=cmux14\n")
-        self.assertEqual(json.loads((out / "holder.json").read_text())["host"], "cmux14")
+        self.assertEqual(printed.stdout, "holder=cmux74\n")
+        self.assertEqual(json.loads((out / "holder.json").read_text())["host"], "cmux74")
 
 
 if __name__ == "__main__":

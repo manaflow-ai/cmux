@@ -31,9 +31,14 @@ public nonisolated struct ProfileMenuSpec: Sendable {
     public var settings: Row
     /// cmux Cloud, alongside Settings… and Usage (PRIORITIES 1.14).
     public var cloud: Row
-    /// Usage, alongside Settings… and Cloud (and under Settings in `sidebar.profileMenu.style: "account"`):
-    /// the usage page. Left out where the build has no usage to show.
+    /// Usage & Billing, alongside Settings… and Cloud (and under Settings in `sidebar.profileMenu.style:
+    /// "account"`): the one page for the plan, model usage (the Chief's ledger one of its sections) and
+    /// Cloud usage (`usage.open`). Leo, 2026-12-07: "the bottom left menu the usage should be directing to
+    /// the more encompassing model usage/cloud billing maybe."
     public var usage: Row
+    /// The same page through the Chief's own action, for an app whose action catalog (the pinned app FFI)
+    /// does not have `usage.open` yet; left out, as before, where that build has no local Chief.
+    public var usageFallback: Row
     /// Appearance ›: quick Match System / Light / Dark mode switcher right in the footer menu.
     public var appearance: [Row]
     /// Accounts…: what clicking the signed-in person row runs.
@@ -53,7 +58,8 @@ public nonisolated struct ProfileMenuSpec: Sendable {
         ]
         settings = Row(action: "openSettings", title: nil, symbol: "gear")
         cloud = Row(action: "palette.openCloudPane", title: Self.text("menu.profile.cloud", "Cloud"), symbol: "cloud")
-        usage = Row(action: "chief.openUsage", title: Self.text("menu.profile.usage", "Usage"), symbol: "chart.bar")
+        usage = Row(action: "usage.open", title: Self.text("menu.profile.usage", "Usage"), symbol: "chart.bar")
+        usageFallback = Row(action: "chief.openUsage", title: Self.text("menu.profile.usage", "Usage"), symbol: "chart.bar")
         appearance = [
             Row(action: "appearance.mode.system", title: Self.text("menu.profile.appearance.system", "Match System"), symbol: "circle.lefthalf.filled"),
             Row(action: "appearance.mode.light", title: Self.text("menu.profile.appearance.light", "Light"), symbol: "sun.max"),

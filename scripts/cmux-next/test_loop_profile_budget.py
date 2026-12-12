@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""loop.py budget_profile: over its cap on the last LIVE_BUILDS builds' units, it keeps only the newest build's.
+
+A slot Mac, 2026-12-12: slot-a's cargo try/ sat at 17.1 GiB over a 6 GiB lean budget, every keep-warm pass logging
+"over 6 GiB on the last 3 builds' own units; kept", its fastest writer at +17.2 GB/day.
+Run: python3 scripts/cmux-next/test_loop_profile_budget.py
+"""
+import importlib.util
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("cmux_next_loop", HERE / "loop.py")
+loop = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(loop)
+
+MIB = 1 << 20
+
+
+def unit(d: Path, name: str, mib: int, at: float) -> None:
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / name
+    f.write_bytes(os.urandom(64) * (mib * MIB // 64))
+    os.utime(f, (at, at))
+
+
+class OverCapOnLiveUnits(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.p = {"cargo": self.root / "cargo-target"}
+        self.prof = loop.cargo_out(self.p)
+        self.prof.mkdir(parents=True)
+
+    def build(self, at: float, names, mib: int) -> None:
+        for n in names:
+            unit(self.prof / "deps", n, mib, at)
+
+    def test_over_the_cap_only_the_newest_builds_units_stay(self):
+        now = time.time()
+        marks = [now - 300, now - 200, now - 100]
+        for i, at in enumerate(marks):  # three builds, each with its own 4 MiB of units
+            self.build(at, [f"lib{i}a-{i:016x}.rlib", f"lib{i}b-{i + 8:016x}.rlib"], 2)
+        (self.prof / loop.LIVE_STAMP).write_text("".join(f"{m}\n" for m in marks))
+        report = []
+        freed = loop.budget_profile(self.p, report, cap_gb=5 * MIB / loop.GIB)
+        left = sorted(f.name for f in (self.prof / "deps").iterdir())
+        self.assertGreater(freed, 0)
+        self.assertEqual(left, ["lib2a-0000000000000002.rlib", "lib2b-000000000000000a.rlib"], left)
+
+    def test_under_the_cap_the_last_builds_all_stay(self):
+        now = time.time()
+        marks = [now - 300, now - 200, now - 100]
+        for i, at in enumerate(marks):
+            self.build(at, [f"lib{i}-{i:016x}.rlib"], 1)
+        self.build(now - 3600, ["old-00000000000000ff.rlib"], 3)
+        (self.prof / loop.LIVE_STAMP).write_text("".join(f"{m}\n" for m in marks))
+        loop.budget_profile(self.p, [], cap_gb=4 * MIB / loop.GIB)
+        left = sorted(f.name for f in (self.prof / "deps").iterdir())
+        self.assertNotIn("old-00000000000000ff.rlib", left)
+        self.assertEqual(len(left), 3, "the last three builds' units fit the cap and all stay")
+
+
+if __name__ == "__main__":
+    unittest.main()

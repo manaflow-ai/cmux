@@ -10,8 +10,8 @@ public import Foundation
 ///
 /// - the workspace is hibernated, not shown, not pinned and not kept awake;
 /// - the shell sits at its prompt (OSC 133 A) with no command running, and printed nothing since; with
-///   ``Policy/runningCommands`` `relaunch` a running command frees too (showing the tab types it again), and with
-///   `never` one keeps every terminal of its workspace;
+///   ``Policy/runningCommands`` `relaunch` a quiet running command frees too (showing the tab types it again), an
+///   interactive one (vim, ssh, a REPL) never frees, and with `never` one keeps every terminal of its workspace;
 /// - no program reports a status in it (OSC 7501), and no client is attached; an agent TUI frees only when it is
 ///   ``Terminal/Agent/resumable`` and ``Policy/agents`` is on (showing the tab resumes the session);
 /// - it is this Mac's terminal (never an ssh or Cloud machine's);
@@ -96,13 +96,16 @@ public nonisolated struct WorkspaceFreeingPlanner: Sendable {
         public var agent: Agent?
         /// When the command that runs now started; nil: none runs, or the shell sends no OSC 133.
         public var commandSince: Date?
+        /// That command is interactive (vim, htop, ssh, a REPL): `relaunch` never frees it, since starting it again
+        /// loses its state (an unsaved buffer, a remote session).
+        public var interactive: Bool
 
         /// A nil `promptSince` keeps the terminal running; `hibernated` and `local` default to true and `attached` to
         /// false, which the daemon's own attach and keep check backs up.
         public init(surface: String, workspace: String, workspaceLastActive: Date?, hibernated: Bool = true,
                     workspaceKept: Bool = false, promptSince: Date? = nil, lastOutput: Date? = nil,
                     programReported: Bool = false, attached: Bool = false, local: Bool = true, ended: Bool = false,
-                    agent: Agent? = nil, commandSince: Date? = nil) {
+                    agent: Agent? = nil, commandSince: Date? = nil, interactive: Bool = false) {
             self.surface = surface
             self.workspace = workspace
             self.workspaceLastActive = workspaceLastActive
@@ -116,6 +119,7 @@ public nonisolated struct WorkspaceFreeingPlanner: Sendable {
             self.ended = ended
             self.agent = agent
             self.commandSince = commandSince
+            self.interactive = interactive
         }
 
         /// A command of the person's (not an agent TUI) runs in it.
@@ -126,7 +130,7 @@ public nonisolated struct WorkspaceFreeingPlanner: Sendable {
             if !hibernated || workspaceKept || attached || !local || ended { return true }
             if let agent { return !(policy.agents && agent == .resumable) }
             if programReported { return true }
-            if runsCommand { return policy.runningCommands != .relaunch }
+            if runsCommand { return interactive || policy.runningCommands != .relaunch }
             return promptSince == nil
         }
 

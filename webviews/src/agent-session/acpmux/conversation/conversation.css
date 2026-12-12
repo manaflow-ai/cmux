@@ -2578,6 +2578,17 @@ pre.cv-math-source {
 .acpmux-older-loading {
   height: 32px;
 }
+/* The pane's loading mark (PaneMark.tsx): the host's cover's box, over the whole pane below the tab row, its
+   mark in the middle, so the page's mark is where the host's was (Leo, 2026-12-08: "then it shrunk to a
+   smaller loading spinner?"). It takes no click or scroll. */
+.acpmux-pane-mark {
+  position: fixed;
+  display: grid;
+  place-items: center;
+  color: var(--agent-muted);
+  pointer-events: none;
+  z-index: 1;
+}
 /* A page still connecting, shown once the host's loading state gave up on it (PaneLoadingMark.tsx,
    whose timer holds the spinner back for the host's beat). */
 .acpmux-pane-loading {
@@ -2736,181 +2747,6 @@ pre.cv-math-source {
 .acpmux-permission {
   padding-left: var(--cv-inset);
   padding-right: var(--cv-inset-end, var(--cv-inset));
-}
-
-/* A tool permission ask (permissions/Panel.tsx, Leo 2026-10-14): the transcript's tool row (its
-   glyph, a verb and the command once, regular weight, one line) on the card's thin rim, with
-   small answers at its right end while it waits. A click opens the request in plain words. */
-/* A block, not a flex box: WebKit collapsed a flex fieldset in the bottom stack to a 15px strip.
-   Its rows are the flex lines; it never shrinks below them. */
-.acpmux-ask {
-  display: block;
-  flex-shrink: 0;
-  min-inline-size: 0;
-  margin: 0;
-  padding-block: var(--grid-half-step);
-  padding-inline: var(--ds-space-2) var(--ds-space-1);
-  border: var(--cmux-hairline, 0.5px) solid var(--cv-look-card-ring);
-  border-radius: var(--cv-card-radius, var(--ds-radius-popup));
-  background: var(--cv-card-fill);
-  box-shadow: none;
-  color: var(--cv-tool-strong);
-  font-family: var(--cv-font);
-  font-size: var(--text-control);
-  line-height: 20px;
-  letter-spacing: var(--text-control--letter-spacing);
-}
-/* Like the composer card, its rim clears under appearance.borders = none (composer-edges.test.ts). */
-:root[data-borders="none"] .acpmux-ask {
-  border-color: transparent;
-}
-.acpmux-ask-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 8px;
-  min-inline-size: 0;
-  min-height: 28px;
-}
-/* The command keeps at least 10rem on the answers' line; in a narrower pane the answers take a
-   line of their own under it, so none of them is cut off (cx-ncc.111). */
-.acpmux-ask-toggle {
-  all: unset;
-  cursor: default;
-  display: flex;
-  flex: 1 1 10rem;
-  align-items: center;
-  gap: 6px;
-  min-inline-size: 0;
-  border-radius: var(--ds-radius-control);
-}
-.acpmux-ask-chevron {
-  flex: none;
-  color: var(--cv-text-dim);
-  transition: transform var(--cmux-motion-micro, 120ms) var(--agent-ease-out, ease-out);
-}
-.acpmux-ask-chevron.is-open {
-  transform: rotate(90deg);
-}
-.acpmux-ask-chevron:not(.is-open):dir(rtl) {
-  transform: scaleX(-1);
-}
-.acpmux-ask-icon {
-  display: flex;
-  flex: none;
-}
-/* The verb reads in its row's tone, as a tool row's verb does: never brighter than what it asks to
-   run (Leo, 2026-11-07, on the live line's verb: "don't make it white"). */
-.acpmux-ask-verb {
-  flex: none;
-}
-.acpmux-ask-subject {
-  min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 400;
-}
-.acpmux-ask-subject.is-code {
-  font-family: var(--cv-mono);
-  font-size: var(--text-detail);
-}
-.acpmux-ask-state {
-  flex: none;
-  color: var(--cv-text-dim);
-}
-.acpmux-ask-actions {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--ds-space-fixed-1);
-  max-inline-size: 100%;
-  margin-inline-start: auto;
-}
-.acpmux-ask-scope {
-  flex-basis: 100%;
-  margin: 0;
-  padding-inline-start: 18px;
-  color: var(--cv-text-dim);
-  font-size: var(--text-detail);
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-  letter-spacing: var(--text-detail--letter-spacing);
-}
-.acpmux-ask-action {
-  all: unset;
-  cursor: default;
-  box-sizing: border-box;
-  height: var(--ds-control-compact);
-  padding: 0 var(--ds-space-2);
-  border-radius: var(--ds-radius-control);
-  color: var(--cv-text);
-  font-size: var(--text-detail);
-  line-height: var(--ds-control-compact);
-  letter-spacing: var(--text-detail--letter-spacing);
-}
-.acpmux-ask-action:hover {
-  background: var(--ds-surface-hover);
-}
-.acpmux-ask-action.is-primary {
-  background: var(--agent-accent);
-  color: var(--agent-accent-text, #fff);
-}
-/* The wider grant: a hairline rim so it reads as a choice next to the filled Allow, not as a
-   disabled one (cg-design-judge, light theme). */
-.acpmux-ask-action.is-secondary {
-  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--ds-surface-card-line);
-}
-.acpmux-ask-action.is-primary:hover {
-  background: color-mix(in srgb, var(--agent-accent) 88%, var(--cv-fg)); /* chat-surface-allow: the primary button is the accent role */
-}
-.acpmux-ask-action:disabled {
-  opacity: 0.5;
-}
-.acpmux-ask-toggle:focus-visible,
-.acpmux-ask-action:focus-visible {
-  outline: 1.5px solid var(--agent-accent);
-  outline-offset: 1px;
-}
-.acpmux-ask-details {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: 220px;
-  overflow: auto;
-  padding-block: 2px 6px;
-  padding-inline: 18px 4px;
-  color: var(--cv-text-dim);
-  font-size: var(--text-detail);
-  letter-spacing: var(--text-detail--letter-spacing);
-}
-.acpmux-ask-details p,
-.acpmux-ask-details ul {
-  margin: 0;
-}
-.acpmux-ask-details ul {
-  padding-inline-start: var(--ds-space-fixed-4);
-  overflow-wrap: anywhere;
-}
-.acpmux-ask-input {
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-family: var(--cv-mono);
-}
-.acpmux-ask-note {
-  display: block;
-  padding-block: 0 var(--ds-space-fixed-1);
-  padding-inline-start: 18px;
-  color: var(--cv-text-dim);
-  font-size: var(--text-detail);
-  letter-spacing: var(--text-detail--letter-spacing);
-}
-@media (prefers-reduced-motion: reduce) {
-  .acpmux-ask-chevron {
-    transition: none;
-  }
 }
 
 /* ---------- Turn rows (TurnRows.tsx) ---------- */
@@ -4828,6 +4664,53 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
 }
 .cv-shell__body:empty {
   display: none;
+}
+/* A card drawn before its output was read (ShellBlock `reserve`, a background task's note opened
+   early, BackgroundTaskNote.tsx): the box stands at the size a cut output fills from the first frame,
+   empty or not, so the output landing (or not coming) moves nothing under it. */
+.cv-shell__body[data-reserve] {
+  min-height: calc(8lh + var(--cv-lane, 0px));
+}
+.cv-shell__body[data-reserve]:empty {
+  display: flex;
+}
+/* The output not read yet (ShellBlock `pending`): three faint bars at the output's line height, no
+   words, a slow pulse that stops under reduced motion. */
+.cv-shell__pending {
+  display: flex;
+  flex-direction: column;
+  gap: calc(1lh - 0.6em);
+  padding-top: 0.2em;
+}
+.cv-shell__pending > span {
+  display: block;
+  height: 0.6em;
+  border-radius: var(--ds-radius-control);
+  background: color-mix(in srgb, var(--cv-text-dim) 16%, transparent); /* chat-surface-allow: a placeholder's faint ink, not a surface level */
+  animation: cv-shell-pending 1.6s ease-in-out infinite;
+}
+.cv-shell__pending > span:nth-child(1) {
+  width: 62%;
+}
+.cv-shell__pending > span:nth-child(2) {
+  width: 78%;
+}
+.cv-shell__pending > span:nth-child(3) {
+  width: 44%;
+}
+@keyframes cv-shell-pending {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-shell__pending > span {
+    animation: none;
+  }
+}
+/* A held exit line (ShellBlock `holdExit`): one empty line where a failed task's code lands. */
+.cv-shell__exit[data-held] {
+  min-height: 1lh;
 }
 /* Past eight lines the output scrolls inside an eight-line box (the lane under them added, never
    taken out), so a long or streaming output never pushes the transcript down; its bottom edge fades
@@ -8088,23 +7971,27 @@ a.cv-sha:focus-visible {
   white-space: nowrap;
 }
 
-/* A render card (RenderCard.tsx): a quiet head over the live frame, which takes its page's height. */
+/* A render card (RenderCard.tsx): concentric macOS inspector well (outer radius - pad = inner well
+   radius), quiet warm bezel over a recessed live viewport with no heavy divider chrome. */
 .acpmux-render-card {
   position: relative;
   margin-bottom: var(--ds-space-2);
+  padding: var(--ds-space-1);
   border-radius: var(--grid-cards-radius);
   overflow: hidden;
-  background: var(--agent-page-bg);
-  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--agent-border-strong, var(--agent-border));
+  background: color-mix(in srgb, var(--agent-text) 2.8%, var(--agent-page-bg));
+  box-shadow: light-dark(
+    0 0 0 var(--cmux-hairline, 0.5px) var(--agent-border-strong, var(--agent-border)),
+    inset 0 0 0 var(--cmux-hairline, 0.5px) var(--agent-border-strong, var(--agent-border))
+  );
 }
 .acpmux-render-card-head {
   display: flex;
   align-items: center;
   gap: var(--ds-space-2);
-  min-height: calc(var(--grid-row) + var(--grid-half-step) * 2);
+  min-height: calc(var(--grid-row) + var(--grid-half-step));
   box-sizing: border-box;
-  padding: var(--ds-space-1) calc(var(--ds-space-3) - var(--cv-action-overhang)) var(--ds-space-1) var(--ds-space-3);
-  box-shadow: inset 0 -1px 0 var(--agent-border);
+  padding: 0 var(--ds-space-1) 0 calc(var(--ds-space-3) + var(--grid-half-step));
 }
 .acpmux-render-card-head .acpmux-review-changes {
   display: inline-flex;
@@ -8112,8 +7999,26 @@ a.cv-sha:focus-visible {
   gap: var(--ds-space-1);
   height: 24px;
 }
-/* The head wraps by cardFit.css: its actions go under the title in a narrow card. Its end padding
-   (the icon button's overhang) belongs to the actions' line, so it stays. */
+.acpmux-render-card-head .acpmux-render-card-run {
+  padding: 0 9px 0 8px;
+  border-radius: calc(var(--grid-cards-radius) - var(--ds-space-1) - 2px);
+  background: color-mix(in srgb, var(--agent-text) 92%, transparent);
+  color: var(--agent-on-accent, light-dark(#fff, #141413));
+  font-weight: 500;
+  box-shadow: none;
+  transition: background-color 120ms ease-out, transform 80ms ease-out;
+}
+.acpmux-render-card-head .acpmux-render-card-run:hover {
+  background: color-mix(in srgb, var(--agent-text) 80%, transparent);
+  color: var(--agent-on-accent, light-dark(#fff, #141413));
+}
+.acpmux-render-card-head .acpmux-render-card-run:active {
+  transform: scale(0.98);
+}
+.acpmux-render-card-head .acpmux-render-card-run > svg {
+  margin-left: 1px;
+}
+/* The head wraps by cardFit.css: its actions go under the title in a narrow card. */
 .acpmux-render-card-head.cv-fit-row {
   column-gap: var(--ds-space-2);
 }
@@ -8121,16 +8026,37 @@ a.cv-sha:focus-visible {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  color: var(--agent-muted);
+  color: var(--agent-text);
   font-size: calc(var(--cv-font-size) * 12.5 / 14);
+  font-weight: 500;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.acpmux-render-card[data-running="true"] .acpmux-render-card-title,
+.cv-inline-preview .acpmux-render-card-title {
+  color: var(--agent-muted);
+}
+.acpmux-render-card-well {
+  margin-top: var(--grid-half-step);
+  border-radius: calc(var(--grid-cards-radius) - var(--ds-space-1));
+  overflow: hidden;
+  background: light-dark(
+    var(--cmux-tone-light, Canvas),
+    color-mix(in srgb, black 18%, var(--agent-page-bg))
+  );
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--agent-border);
 }
 .acpmux-render-card-frame {
   display: block;
   width: 100%;
   border: 0;
   background: transparent;
+}
+.acpmux-render-card > .acpmux-render-card-frame {
+  margin-top: var(--grid-half-step);
+  border-radius: calc(var(--grid-cards-radius) - var(--ds-space-1));
+  overflow: hidden;
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--agent-border);
 }
 /* A reply's HTML or SVG fence previewed inline (InlinePreview.tsx): the render card's look, and a
    text action (Code, Preview, Run) in the code card's header row. The card is the size container of

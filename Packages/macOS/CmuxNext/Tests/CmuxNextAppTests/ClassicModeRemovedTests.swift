@@ -60,6 +60,16 @@ import Testing
         #expect(SettingsSchema.isRetired(["sidebar", "showWorkspaceTabs"]))
     }
 
+    @Test func hostsSidebarIsRetiredAtEveryBoundary() {
+        let snapshot = Self.snapshot(.object(["labs": .object(["hostsSidebar": .bool(true)])]))
+        #expect(snapshot.diagnostics.isEmpty, "a removed Hosts Sidebar key loads quietly: \(snapshot.diagnostics)")
+        #expect(snapshot.retiredKeys.contains("labs.hostsSidebar"))
+        #expect(SettingsSchema.descriptor(for: ["labs", "hostsSidebar"]) == nil)
+        #expect(SettingsSchema.isRetired(["labs", "hostsSidebar"]))
+        #expect(!ActionCatalog.all.contains { $0.id == "machine.switch" })
+        #expect(SidebarModel.topItems().allSatisfy { !$0.item.id.rawValue.contains("hosts") })
+    }
+
     @Test func settingsPaletteAndStoreOfferNeither() {
         #expect(SettingsSchema.descriptor(for: ["tabs", "terminalFirst"]) == nil)
         #expect(SettingsSchema.descriptor(for: ["sidebar", "showWorkspaceTabs"]) == nil)

@@ -68,11 +68,59 @@ test("a host with no Included models part, or a backend that offers none, draws 
   expect(section(await render({ state: "unavailable" }))).toBeNull();
 });
 
-test("the model is listed under the backend's name, and Zero data retention is on by default", async () => {
-  const rendered = await render(status());
+test("included models collapse to one provider row (Particle) with the cmux logo, and Zero data retention is on by default", async () => {
+  const rendered = await render({
+    ...status(),
+    offer: [
+      {
+        id: "included:particle-ai/particle-1",
+        agent: "claude",
+        model: "particle-ai/particle-1",
+        name: "Particle-1 (Lil Cmux)",
+        provider: "Particle",
+        tier: "zdr",
+        rank: 0,
+        preselect: "no_login",
+      },
+      {
+        id: "included:deepseek-ai/deepseek-v41-flash-1017",
+        agent: "claude",
+        model: "deepseek-ai/deepseek-v41-flash-1017",
+        name: "DeepSeek V4.1 Flash",
+        provider: "Particle",
+        tier: "zdr",
+        rank: 1,
+      },
+      {
+        id: "included:moonshotai/kimi-k3.1-pro",
+        agent: "claude",
+        model: "moonshotai/kimi-k3.1-pro",
+        name: "Kimi K3.1 Pro",
+        provider: "Particle",
+        tier: "zdr",
+        rank: 2,
+      },
+      {
+        id: "included:particle-ai/glm-5.3-flash",
+        agent: "claude",
+        model: "particle-ai/glm-5.3-flash",
+        name: "GLM 5.3 Flash (Particle)",
+        provider: "Particle",
+        tier: "zdr",
+        rank: 3,
+      },
+    ],
+  });
   const element = section(rendered)!;
   expect(element.querySelector("h3")?.textContent).toBe("Included models");
-  expect(element.querySelector("[data-included-model]")?.textContent).toBe("Particle-1Zero data retention");
+  const rows = element.querySelectorAll("[data-included-model]");
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.textContent).toBe("ParticleZero data retention");
+  expect(rows[0]?.textContent).not.toContain("Particle-1");
+  expect(rows[0]?.textContent).not.toContain("Lil Cmux");
+  const mark = element.querySelector("[data-included-model] .models-provider-mark svg");
+  expect(mark).not.toBeNull();
+  expect(mark?.getAttribute("data-agent")).toBe("cmux");
   expect(zdr(rendered).getAttribute("data-included-zdr")).toBe("on");
   expect(toggle(rendered).getAttribute("aria-checked")).toBe("true");
   // What turning it off gives is the backend's number, whatever it is.
@@ -82,6 +130,17 @@ test("the model is listed under the backend's name, and Zero data retention is o
   // No multiple from the backend: none is said.
   const plain = await render(status({ retained_multiplier: null }));
   expect(section(plain)!.querySelector("[data-included-zdr-note]")?.textContent).not.toMatch(/\d/);
+});
+
+test("free for everyone signed in: the help and the switch say shared-data mode is free and zero data retention is paid", async () => {
+  // cmux issue https://github.com/manaflow-ai/cmux/issues/74496: the backend's `free`, with no multiple.
+  const rendered = await render(status({ free: true, retained_multiplier: null }));
+  const element = section(rendered)!;
+  expect(element.textContent).toContain("Free in shared-data mode for everyone signed in.");
+  const note = element.querySelector("[data-included-zdr-note]")?.textContent ?? "";
+  expect(note).toContain("usage comes from your plan or credits");
+  expect(note).toContain("Turn this off to use Particle free.");
+  expect(note).not.toContain("more included usage");
 });
 
 test("turning it off warns first: only 'Turn off and share data' changes it, 'Keep zero data retention' does not", async () => {
@@ -153,16 +212,16 @@ test("a change the backend refuses says so and leaves the switch as it was", asy
   expect(zdr(rendered).getAttribute("data-included-zdr")).toBe("off");
 });
 
-test("the section is on the Models page, above the connections, and not on Cloud's", async () => {
+test("the section is on the Models page, under Your connections, and not on Cloud's", async () => {
   const { renderPage } = await import("./testing");
   const setup = (provider: Rendered["provider"]) => void (provider.inference = status());
   page = await renderPage({ path: "/settings/models", setup });
   await settle();
   const here = section(page);
   expect(here).not.toBeNull();
-  const connections = page.container.querySelector<HTMLElement>('[data-card="models"]');
+  const connections = page.container.querySelector<HTMLElement>('[data-models-section="personal"]');
   expect(connections).not.toBeNull();
-  expect(here!.compareDocumentPosition(connections!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(connections!.compareDocumentPosition(here!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   page.unmount();
   page = await renderPage({ path: "/settings/cloud", setup });
   await settle();

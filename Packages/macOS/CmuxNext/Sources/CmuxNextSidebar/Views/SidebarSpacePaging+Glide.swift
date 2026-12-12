@@ -117,4 +117,31 @@ extension SidebarSpacePaging {
         if distance != 0 { animation.initialVelocity = spring.admitted(velocity: glide.velocity, distance: distance) / distance }
         return animation
     }
+
+    /// Consumes the finger velocity recorded by a pull-to-create release.
+    func takeCreateVelocity() -> CGFloat {
+        defer { createVelocity = 0 }
+        return createVelocity
+    }
+
+    /// Settles a held pull-to-create band back to rest when the create was refused or fell back without a switch.
+    func settleCreate() {
+        suppressNextSwitchSlide = false
+        guard holdingCreate, pager == nil, pendingTarget == nil, slideOut == nil, turnOut == nil, neighbor == nil else { return }
+        holdingCreate = false
+        sentAt = nil
+        createVelocity = 0
+        guard Motion.sidebar.animatesMovement(in: host.window), shift(of: page) != 0 else { return endPaging() }
+        glideID += 1
+        let id = glideID
+        let glide = Glide(response: Self.releaseResponse)
+        gliding = true
+        glideChip(offset: 0, fill: 0, from: shown, glide)
+        place(offset: 0, animated: glide) { [weak self] in
+            guard let self, self.glideID == id else { return }
+            self.gliding = false
+            guard self.slideOut == nil, self.pager == nil, self.neighbor == nil else { return }
+            self.endPaging()
+        }
+    }
 }

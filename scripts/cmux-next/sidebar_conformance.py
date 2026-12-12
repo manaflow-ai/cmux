@@ -40,6 +40,10 @@ fronted, and only processes the harness started are ended (by PID).
 from __future__ import annotations
 
 import json, random, sys, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import control_settings  # noqa: E402  (settings.set with the wait for the settings writer)
 
 # (id, capability, how it is exercised, how it is checked). "0 diffs" is the oracle above; "expect" names a shown value.
 # `auto`: A the app lane (this file), P the package tests (SidebarConformanceTests), - not automated (NOT_AUTOMATED says why).
@@ -142,7 +146,8 @@ class Sidebar:
         return self.arm.act(action, target=target, focus=focus, **args)
 
     def setting(self, path, value):
-        return self.call("settings.set", {"path": path, "value": value})
+        # A new app answers before its settings writer connects ("unavailable"): control_settings retries that.
+        return control_settings.settings_set(lambda method, params: self.call(method, params), path, value)
 
     def id(self, ref):
         """The id a workspace's row has (the daemon's workspace id) for its public id (`ws_…`, what an action answers
@@ -955,7 +960,16 @@ def relaunch(arm) -> dict:
            "rows_before_quit": len(before.get("rows") or {}), "rows_settled": len(settled), "settled_diffs": final.get("diffs"),
            "wrong_values_shown": len(flashes), "flashes": flashes[:30], "rows_that_moved_after_first_sample": len({m["workspace"] for m in moved}),
            "moves": moved[:10], "samples_with_diffs_while_live": sum(1 for s in samples if not s.get("launching") and s.get("diffs")),
-           "lost_rows": sorted(set(before.get("rows") or {}) - set(settled))[:20]}
+           }
+    # Rows that should come back are compared; the bench's own fixture lanes are not among them: their sessions exist
+    # only in the running app (`debug.scale_fixture`: the arm's lane chats and the lanes' `churn-N`), so a relaunch
+    # has no session to show for them. They are counted apart and never reported as lost.
+    fixture = {str(x) for x in getattr(arm, "sessions", None) or []}
+    gone = set(before.get("rows") or {}) - set(settled)
+    not_persisted = sorted(i for i in gone if str(i) in fixture or str(i).startswith("churn-"))
+    lost = sorted(gone - set(not_persisted))
+    out.update({"rows_expected_back": len(before.get("rows") or {}) - len(not_persisted), "fixture_rows_not_persisted": len(not_persisted),
+                "lost_rows": lost[:20], "lost": len(lost)})
     arm.say(f"sidebar: relaunch {json.dumps({k: v for k, v in out.items() if k not in ('flashes', 'moves')})}")
     return out
 

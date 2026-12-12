@@ -1,6 +1,7 @@
 public import AppKit
 public import CmuxNextCloud
 public import CmuxNextDesign
+import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
 public import Observation
@@ -134,7 +135,7 @@ public final class AgentPaneModel {
     @ObservationIgnored public var paneShown: @MainActor () -> Bool = { false }
     /// This pane's Sandboxed send, kept across a page reload (``AgentPaneSandboxRuns``).
     @ObservationIgnored public let sandboxRuns = AgentPaneSandboxRuns()
-    /// Agent session avatars (the app's ``ChiefAvatarUploads``, keyed per session): the avatar as a
+    /// Agent session avatars (the app's ``AvatarUploads``, keyed per session): the avatar as a
     /// small data URL, Set Avatar… (an open panel, then the upload; the new data URL, nil when
     /// cancelled or refused, which the app says itself) and Remove Avatar.
     /// A custom harness's SF Symbol icon for the page (`harness.symbol`); the app may share one
@@ -143,12 +144,6 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onAgentAvatar: ((String) async -> String?)?
     @ObservationIgnored public var onSetAgentAvatar: ((String) async -> String?)?
     @ObservationIgnored public var onRemoveAgentAvatar: ((String) -> Void)?
-    /// The agent session the floating mini stands for (nil: the Chief), and Show in Mini for one
-    /// (nil: the Chief again): the chat menu's Show in Mini row. Unset, or for a chat the mini cannot
-    /// reach (`miniUnreachable`: a Chief home's or another machine's tab), the page hides the row.
-    @ObservationIgnored public var onMiniSubject: (() -> String?)?
-    @ObservationIgnored public var onShowInMini: ((String?) -> Void)?
-    @ObservationIgnored public var miniUnreachable = false
     /// `chief.face`: Chief `chief`'s name and avatar as the sidebar shows them (`name`, `src` or `text`).
     @ObservationIgnored public var onChiefFace: ((String) async -> [String: String])?
     /// Returns bounded project paths for the picker, optionally filtered by query.
@@ -206,6 +201,7 @@ public final class AgentPaneModel {
     public private(set) var tabRowTools: [PaneTabRowTool] = []
     @ObservationIgnored public var onTabRowToolInvoked: ((String, String?) -> Void)?
     @ObservationIgnored public var onTabRowToolMenuRequested: ((String, String?) -> Void)?
+    @ObservationIgnored public let tabRowPopups = AgentPaneTabRowPopups()
     /// Pops the app's Customizations menu at a point of the page (AgentPaneView); false when there is none.
     @ObservationIgnored public var onCustomizationsMenuRequested: ((CGPoint) -> Bool)?
     /// Supplies host data for opening native New Tab omnibar menus (Extensions, Browser Profile, More).
@@ -303,6 +299,8 @@ public final class AgentPaneModel {
     /// The New Tab context came from the spare pool's prepare (the tab a Cmd-T would make), not from a tab: the
     /// handshake (a reconnect too) never takes its folder, which is no tab's yet (SHORTCUT FRAMES F2 review).
     @ObservationIgnored public internal(set) var newTabPrepared = false
+    /// The frame a painted New Tab page owes since it took a context that draws another screen (``AgentPaneView/oweNewTabFrame()``).
+    @ObservationIgnored var newTabOwedFrame = AgentPaneNewTabOwedFrame()
     /// The binary on the socket when the last handshake was refused with a daemon this app may
     /// replace: only then does `acpmux.restart` stop it, and only while that same binary holds
     /// the socket (``AgentPaneHandshakeReply/restartAcpmux(in:)``).
@@ -349,6 +347,8 @@ public final class AgentPaneModel {
     /// agent folder; a refusal carries its localized text (an older background service, a save
     /// that failed).
     @ObservationIgnored public var onChooseFolder: (@MainActor () async -> AgentPaneFolderChoice)?
+    /// Modal re-entrancy guards, visibility hook, and generative UI confirmation callbacks.
+    @ObservationIgnored public let modalHost = AgentPaneModalHost()
     /// Choose Folder… for a chat whose folder is missing: the native folder sheet on this pane,
     /// then acpmux's `chat_open` with the pick (cx-nn3e.1).
     @ObservationIgnored public var onChooseChatFolder: (@MainActor (_ chat: String) async -> AgentPaneChatFolderResult)?
@@ -513,6 +513,9 @@ public final class AgentPaneModel {
     /// Asks the person the shared-data consent in the view's native dialog and answers the page's reply
     /// (``AgentPaneInferenceConsent/reply(agreed:)``); nil: the page draws its own sheet.
     @ObservationIgnored public var onInferenceConsent: (@MainActor (_ ask: AgentPaneInferenceConsent) async -> [String: Any])?
+    /// Asks the person about a Cloud plan limit in the view's native dialog and answers the page's reply
+    /// (``AgentPaneCloudLimitAsk/reply(_:)``); nil: the page draws its own sheet.
+    @ObservationIgnored public var onCloudLimitAsk: (@MainActor (_ ask: AgentPaneCloudLimitAsk) async -> [String: Any])?
     /// Asks the user to enable a folder harness profile (the view's native Enable harness sheet).
     @ObservationIgnored public var onConfirmHarness: (@MainActor (_ prompt: AgentPaneHarnessEnablePrompt, _ answer: @escaping @MainActor (Bool) -> Void) -> Void)?
 
@@ -572,7 +575,7 @@ public final class AgentPaneModel {
         // Boot traffic, and a request the host refused (it changed nothing), leave it untouched.
         case .ready, .reconnect, .uiPointerReport, .framePacing, .renderRate, .checkpointAvailability, .commandAvailability, .composerFilled, .newTabViewShown, .painted, .renderFailed, .launchSettle, .inputEchoed, .clientReady, .newTabInputReady, .newTabContext, .newTabCloudPick, .newTabWarm, .unsupported,
              .transportOpen, .transportSend, .transportClose, .transportAck, .transportGesture, .transportGestureRelease, .chatsPage, .quickFloatingState, .quickContext,
-             .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .projectIcon, .completeFolder, .agentAvatar, .miniSubject, .chiefFace, .harnessSymbol, .attachmentSourceIcon, .environment(.list), .cloudMachine(.list), .cloudMachine(.freshList),
+             .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .tabRowToolsPopupClosed, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .projectIcon, .completeFolder, .agentAvatar, .chiefFace, .harnessSymbol, .attachmentSourceIcon, .environment(.list), .cloudMachine(.list), .cloudMachine(.freshList),
              .sandboxState, .subagentShown, .dictationSources: break
         // The composer reports whether its harness takes audio on every mount (dictation.ts), and the
         // header, project notice, git folder badge and New Tab project list read their state on mount: boot traffic too (HQ#5914).
@@ -597,6 +600,7 @@ public final class AgentPaneModel {
             if touchedBy?.split(separator: ",").contains(Substring(name)) != true, (touchedBy?.count ?? 0) < 200 {
                 touchedBy = touchedBy.map { $0 + "," + name } ?? name
             }
+            if !pageTouched { AgentPaneNewTabFrame.shared.pageReportedTouch(self) } // a picture taken from this page may hold input the host did not see
             pageTouched = true
         }
         switch request {
@@ -677,6 +681,8 @@ public final class AgentPaneModel {
         // A chat on another machine runs its commands there, never on this Mac (cx-k21v).
         case .shellRun, .shellRead, .shellStop:
             return await respondToShell(request)
+        case .renderAction(let action):
+            return await respondToRenderAction(action)
         // Tab completes against this Mac's shell and files: never for a chat on another machine.
         case .shellComplete(let line, let cwd):
             if chatIsElsewhere { return Self.unsupported("shell") }
@@ -757,15 +763,6 @@ public final class AgentPaneModel {
         case .removeAgentAvatar(let session):
             onRemoveAgentAvatar?(session)
             return AgentPaneReply.success()
-        case .miniSubject:
-            guard let onMiniSubject, !miniUnreachable else { return Self.unsupported("agent.mini") }
-            return AgentPaneReply.success(["sessionId": onMiniSubject().map { $0 as Any } ?? NSNull()])
-        case .showInMini(let session):
-            guard let onShowInMini, !miniUnreachable else { return Self.unsupported("agent.mini.show") }
-            // Only the person's click: the mini can open its reply box, which takes the keyboard.
-            guard userGesture || transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
-            onShowInMini(session)
-            return AgentPaneReply.success()
         case .chiefFace(let chief):
             return AgentPaneReply.success(await onChiefFace?(chief) ?? [:])
         case .projectIcon where remoteChat:
@@ -808,6 +805,11 @@ public final class AgentPaneModel {
         case .cloudInferenceConsent(let ask):
             guard let onInferenceConsent else { return Self.unsupported(AgentPaneInferenceConsent.method) }
             return await onInferenceConsent(ask)
+        // A Cloud plan limit in the app's own dialog: the view asks and answers (a paying button only on the
+        // person's own click). No view (a pane not on screen): the page draws its own sheet.
+        case .cloudLimitAsk(let ask):
+            guard let onCloudLimitAsk else { return Self.unsupported(AgentPaneCloudLimitAsk.method) }
+            return await onCloudLimitAsk(ask)
         case .sandboxState(let wait):
             return await sandboxRuns.state(wait: wait)
         case .cloudMachine(let request): return await request.reply(cloudMachines, gestures: transport.gestures)
@@ -858,7 +860,7 @@ public final class AgentPaneModel {
             } catch {
                 return AgentPaneReply.failure(code: "btw_failed", message: "Inline side question failed")
             }
-        case .paneAction, .moveToMachine, .diffTurn, .diffPatch, .preview, .setQuickActions, .tabState, .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .customizationsMenu, .newTabToolbarMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .copyText, .sideChat, .subagentBack, .subagentPane, .subagentShown, .processTerminal, .chatTab, .offerOpen, .asksOpen, .asksAnswer, .newChatHere: return await respondToHeader(request)
+        case .paneAction, .moveToMachine, .diffTurn, .diffPatch, .preview, .setQuickActions, .tabState, .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .tabRowToolsPopupClosed, .customizationsMenu, .newTabToolbarMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .copyText, .sideChat, .subagentBack, .subagentPane, .subagentShown, .processTerminal, .chatTab, .offerOpen, .asksOpen, .asksAnswer, .newChatHere: return await respondToHeader(request)
         case .appAction(let id):
             // A row the page lists, never a person-only action (``AgentPaneOmnibar/Action/pageMayRun(_:)``): checked again here.
             guard AgentPaneOmnibar.Action.pageMayRun(id), let shown = newTab?.omnibar.actions.first(where: { $0.id == id }), let onAppAction else { return Self.unsupported("app.action") }
@@ -889,6 +891,10 @@ public final class AgentPaneModel {
         case .quickDismiss, .quickSetOnTop, .quickSetCollapsed, .quickFloatingState, .quickContext, .quickOpenInWindow, .quickStartInBackground:
             return await quick?.respond(to: request, in: self) ?? Self.unsupported(String(describing: request))
         case .openPreview(let url):
+            guard !chatIsElsewhere, url.isAgentPanePreview else {
+                return AgentPaneReply.failure(code: "open_failed", message: Self.openPreviewFailedMessage)
+            }
+            guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
             guard let onOpenPreview, onOpenPreview(url) else {
                 return AgentPaneReply.failure(code: "open_failed", message: Self.openPreviewFailedMessage)
             }

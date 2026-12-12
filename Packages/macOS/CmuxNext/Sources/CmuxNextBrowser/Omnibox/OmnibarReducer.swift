@@ -45,6 +45,7 @@ nonisolated struct OmnibarStep {
         case .suggestions(let generation, let rows): suggestionsArrived(rows, generation: generation)
         case .moreSuggestions(let generation, let rows, let capacity): moreSuggestionsArrived(rows, generation: generation, capacity: capacity)
         case .pageURLChanged(let url): pageURLChanged(url)
+        case .revert: revert()
         case .showFullURLsChanged(let full): showFullURLsChanged(full)
         case .searchEngineChanged: if state.phase == .editing { refreshSuggestions(keepSelection: true) }
         case .pasteAndGo(let text): pasteAndGo(text)
@@ -108,12 +109,11 @@ nonisolated struct OmnibarStep {
             state.edit = .init()
         }
         if state.phase == .editing {
-            // Chromium `OmniboxViewViews::OnBlur`: typed text that equals the
-            // permanent display text reverts to it.
-            let text = state.visibleUserText
+            // Chromium `OmniboxViewViews::HandleLogicalBlur`: typed text
+            // (including any shown inline completion or arrowed row) stays in
+            // the field unless empty or equal to the permanent display text.
+            let text = state.fieldText
             state.retainedText = text.isEmpty || text == state.displayText ? nil : text
-            // The selection as the user sees it: an inline completion or an arrowed row's text
-            // becomes typed text, so the caret stays where the user left it inside the typed part.
             state.savedSelection = state.retainedText == nil ? nil
                 : OmnibarRules.clamped(state.edit.selection, length: OmnibarRules.length(text))
         }
@@ -171,13 +171,39 @@ nonisolated struct OmnibarStep {
         }
     }
 
+    /// Chromium `LocationBarView::Revert` / `OmniboxViewViews::RevertAll`:
+    /// discards uncommitted edits, closes the popup and shows the page's URL.
+    mutating func revert() {
+        leaveKeyword(restoreText: false)
+        state.retainedText = nil
+        state.savedSelection = nil
+        state.editHasPaste = false
+        closePopup()
+        state.generation &+= 1
+        effects.append(.cancelQuery)
+        state.undo = []
+        state.redo = []
+        state.lastEditKind = nil
+        state.mouse = nil
+        state.doubleClickWord = nil
+        if state.hasFocus {
+            state.phase = .focused
+            state.elided = state.canElide
+            state.edit = .init(selection: Self.all(state.fieldText))
+        } else {
+            state.phase = .idle
+            state.edit = .init()
+            state.elided = false
+        }
+    }
+
     mutating func pasteAndGo(_ text: String) {
         // The view commits marked text first; never commit around the IME.
         guard !state.isComposing else {
             handled = false
             return
         }
-        let trimmed = OmnibarRules.singleLine(text).trimmingCharacters(in: .whitespaces)
+        let trimmed = OmnibarRules.sanitizedForPaste(text).trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty, let url = resolver.destination(for: trimmed)?.url else {
             effects.append(.beep)
             return
@@ -209,9 +235,15 @@ nonisolated struct OmnibarStep {
         query()
     }
 
-    /// Loads `url` and ends editing; the chrome returns focus to the page
-    /// through the focus coordinator.
+    /// Loads `url` and ends editing; background-tab opens leave the omnibar
+    /// session intact (Chromium `OmniboxEditModel::OpenMatch`).
     mutating func commit(_ url: URL, _ disposition: OmnibarInput.Disposition) {
+        if disposition == .newBackgroundTab {
+            state.generation &+= 1
+            effects.append(.cancelQuery)
+            effects.append(.openedInBackground(url))
+            return
+        }
         let here = disposition == .currentTab
         if here { state.pageURL = url }
         state.phase = .committing(display: state.pageURL)

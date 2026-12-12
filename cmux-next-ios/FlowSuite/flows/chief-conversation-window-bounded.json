@@ -1,0 +1,23 @@
+{
+  "id": "chief-conversation-window-bounded",
+  "title": "A Chief conversation holds a bounded window of messages wherever the reader is: far up a long history the newest side leaves memory and pages back from the phone's history on the way down, nothing moves under a reader holding still while messages arrive and replies stream, and a send or the way back down ends on the newest message",
+  "source": ["aziz:imessage-ux"],
+  "kit": [],
+  "ui": ["ChiefConversationBoundUITests"],
+  "swift": [
+    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationWindowBoundTests"},
+    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationHistoryNewerTests"}
+  ],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationStore.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationTranscriptCache.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationHistoryDatabase.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationLiveChangeGate.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Bench.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationRows.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefSession.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/Bench/**",
+    "cmux-next-ios/UITests/ChiefBenchUITests.swift"
+  ]
+}

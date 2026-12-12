@@ -119,9 +119,9 @@ public struct SidebarMapping {
     /// Cloud machine (`homeNamesAccount`).
     public func sections(_ daemonSections: [DaemonSidebarSection], machine: SidebarMachine,
                                 collapsedGroups: Set<String> = [],
-                                hidesHomeWorkspace: Bool = true,
                                 showsUnread: Bool = true,
                                 muted: Set<String> = [],
+                                isMuted: ((String) -> Bool)? = nil,
                                 statusLine: @escaping (String) -> String? = { _ in nil },
                                 selectedTab: @escaping (PaneModel) -> String? = { _ in nil },
                                 focusedPane: @escaping (WorkspaceModel) -> String? = { _ in nil },
@@ -142,19 +142,20 @@ public struct SidebarMapping {
             newTabTitle: newTabTitle, pageFace: pageFace,
             tabTitle: tabTitle, notificationText: notificationText, iconAsset: iconAsset, harnessIcons: harnessIcons,
             homeShellTitle: Self.homeNamesAccount(machine.kind) ? terminalTitle : nil, faces: faces))
-        // The home workspace (`kind` "home") and a window's own Home (cmux#27880) are what
-        // the Home item in the top section shows; neither is also a workspace row (nxdog28)
-        // while that item is in the layout (`hidesHomeWorkspace`).
+        // The home workspace (`kind` "home") and a window's own Home (cmux#27880) are the Chief's: the Chief item in
+        // the top section shows them, and neither is ever a workspace row (nxdog28). With the Chief taken off the
+        // sidebar it used to list as an unremovable "home" row (Leo 2026-12-10: "choosing "remove from sidebar" for
+        // chief makes it turn into an unremovable "home" workspace"); Show Chief brings the item back.
         let listed = daemonSections.map { section in
             section.workspaces.filter { workspace in
-                let lists = { (!hidesHomeWorkspace || !workspace.isAnyHome) && workspaceFilter(workspace) }
+                let lists = { !workspace.isAnyHome && workspaceFilter(workspace) }
                 return listing?(workspace, lists) ?? lists()
             }
         }
         let workspaces = Array(listed.joined())
         let makes = workspaces.map { workspace in
             batch.make {
-                FaceRowRequest(workspace: workspace, status: statusLine(workspace.id), muted: muted.contains(workspace.id),
+                FaceRowRequest(workspace: workspace, status: statusLine(workspace.id), muted: isMuted?(workspace.id) ?? muted.contains(workspace.id),
                                newTabPages: isNewTabPage.map { Self.newTabPages(of: workspace, $0) } ?? newTabPages)
             }
         }

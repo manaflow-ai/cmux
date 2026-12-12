@@ -24,6 +24,8 @@ pinned by `tests/test_release_homebrew_gate.py` and is not repeated here.
 
 from __future__ import annotations
 
+import importlib.util
+import json
 import re
 import sys
 from pathlib import Path
@@ -32,6 +34,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
+CI_SCRIPTS = ROOT / "scripts" / "ci"
 
 # The declaration a `workflow_run` consumer carries: the workflow files whose
 # `name:` its `workflows:` filter spells out, space separated.
@@ -51,23 +54,6 @@ PINNED_JOB_NAMES = (
         "scripts/ci/nightly_sign_admit.py",
         ".github/workflows/nightly.yml",
         "prepare-nightly-variant",
-    ),
-    # The persistent-pool rescue waits for the job that runs the pool picker.
-    (
-        "scripts/ci/owned_pool_rescue.py",
-        ".github/workflows/ci.yml",
-        "changes",
-    ),
-    # ... and, for an iOS dispatch, the job that runs ios_runner_pool.py.
-    (
-        "scripts/ci/owned_pool_rescue.py",
-        ".github/workflows/test-ios.yml",
-        "runner",
-    ),
-    (
-        "scripts/ci/owned_pool_rescue.py",
-        ".github/workflows/ios-screenshots.yml",
-        "runner",
     ),
 )
 
@@ -164,6 +150,15 @@ def check_pinned_job_names(documents: dict[Path, dict], failures: list[str]) -> 
                 f"{consumer}: no longer matches {producer}'s {job_id} job, whose "
                 f"display name is now {name!r}"
             )
+
+
+def _module(name: str):
+    if str(CI_SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(CI_SCRIPTS))
+    import mac_grants
+    # By name, never by path: a path load makes a second module object for a file other tests import
+    # (test_script_module_loads).
+    return {"mac_grants": mac_grants}[name]
 
 
 def check_runs_lookups_by_path(documents: dict[Path, dict], failures: list[str]) -> None:

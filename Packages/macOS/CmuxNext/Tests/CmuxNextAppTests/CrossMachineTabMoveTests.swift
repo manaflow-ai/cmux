@@ -10,7 +10,7 @@ import Testing
 /// session; page: the same page and route) and the original closes, as a terminal moves by
 /// reference. It was refused ("Browser tabs cannot move to a workspace on another machine yet.").
 /// This Mac is a real cmux-tui daemon; the other machine is a second real daemon reached as the app
-/// reaches a machine's link socket (`DaemonService.start(remote:)`), as in ``CloudMoveTests``.
+/// reaches a machine's link socket (`DaemonService.start(remote:)`).
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
 struct CrossMachineTabMoveTests {
     @Test func aBrowserTabReopensOnTheOtherMachineOnTheSamePage() async throws {

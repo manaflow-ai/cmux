@@ -9,7 +9,11 @@ when:
   SWIFT_SCENES) is drawn by no host, or by another host than the table says;
 - a host's scene is in no table (a push to its module would never shoot it);
 - a host product (an executable whose target links UiShellShootKit) is missing from scripts/ci/ui-shell-shoot.sh's
-  HOST_PRODUCTS, the list the "ui shells build" CI job builds.
+  HOST_PRODUCTS, the list the "ui shells build" CI job builds;
+- the gallery (cmux-ui-gallery, every host's scenes in one app) leaves out a host's scenes.
+
+A host's scenes are read from its own folder and from the folders of the local library targets it depends on (each
+host's scenes are a `Ui*Scenes` library, so the gallery links the same ones).
 
 `--product-for SCENE` prints the host product that draws SCENE (ui-shell-shoot.sh picks the one product to build).
 `--json` prints every host's product, target and scenes.
@@ -32,27 +36,60 @@ WORKER = ROOT / "scripts" / "cmux-next" / "ui-preview-worker.py"
 SCENE_RE = re.compile(r'UiShellScene\(\s*name:\s*"([^"]+)"')
 EXECUTABLE_RE = re.compile(r'\.executable\(\s*name:\s*"([^"]+)"\s*,\s*targets:\s*\[\s*"([^"]+)"')
 TARGET_RE = re.compile(r'\.executableTarget\(\s*name:\s*"([^"]+)"(.*?)path:\s*"([^"]+)"', re.S)
+LIBRARY_RE = re.compile(r'\.target\(\s*name:\s*"([^"]+)"(.*?)path:\s*"([^"]+)"', re.S)
+GALLERY_PRODUCT = "cmux-ui-gallery"
 PRODUCTS_RE = re.compile(r"^HOST_PRODUCTS=\(([^)]*)\)", re.M)
 
 
-def hosts(package: Path = PACKAGE) -> dict[str, dict]:
-    """Each host product: its target, its source folder and the scenes it draws, in source order."""
+def scenes_in(folder: Path) -> list[str]:
+    """The `UiShellScene(name: "...")` names in FOLDER's Swift files (comments skipped), in source order."""
+    scenes: list[str] = []
+    for source in sorted(folder.rglob("*.swift")):
+        code = "\n".join(line for line in source.read_text(encoding="utf-8").splitlines()
+                         if not line.lstrip().startswith("//"))
+        for name in SCENE_RE.findall(code):
+            if name not in scenes:
+                scenes.append(name)
+    return scenes
+
+
+def manifest_targets(package: Path = PACKAGE) -> tuple[str, dict[str, tuple[str, str]], dict[str, tuple[str, str]]]:
     manifest = (package / "Package.swift").read_text(encoding="utf-8")
-    targets = {name: (body, path) for name, body, path in TARGET_RE.findall(manifest)}
+    executables = {name: (body, path) for name, body, path in TARGET_RE.findall(manifest)}
+    libraries = {name: (body, path) for name, body, path in LIBRARY_RE.findall(manifest)}
+    return manifest, executables, libraries
+
+
+def target_scenes(body: str, path: str, libraries: dict[str, tuple[str, str]], package: Path) -> list[str]:
+    """A target's scenes: its own folder's, then each local library it depends on (a `Ui*Scenes` target)."""
+    scenes = scenes_in(package / path)
+    for library, (_, library_path) in libraries.items():
+        if f'"{library}"' in body:
+            scenes += [name for name in scenes_in(package / library_path) if name not in scenes]
+    return scenes
+
+
+def hosts(package: Path = PACKAGE) -> dict[str, dict]:
+    """Each host product: its target, its source folder and the scenes it draws, in source order. The gallery is
+    not a host (it draws every host's scenes): see gallery()."""
+    manifest, targets, libraries = manifest_targets(package)
     found: dict[str, dict] = {}
     for product, target in EXECUTABLE_RE.findall(manifest):
         body, path = targets.get(target, ("", ""))
-        if '"UiShellShootKit"' not in body:
+        if '"UiShellShootKit"' not in body or product == GALLERY_PRODUCT:
             continue
-        scenes: list[str] = []
-        for source in sorted((package / path).rglob("*.swift")):
-            code = "\n".join(line for line in source.read_text(encoding="utf-8").splitlines()
-                             if not line.lstrip().startswith("//"))
-            for name in SCENE_RE.findall(code):
-                if name not in scenes:
-                    scenes.append(name)
-        found[product] = {"target": target, "path": path, "scenes": scenes}
+        found[product] = {"target": target, "path": path, "scenes": target_scenes(body, path, libraries, package)}
     return found
+
+
+def gallery(package: Path = PACKAGE) -> dict | None:
+    """The gallery product's target and the scenes it links, or None when the manifest has no gallery."""
+    manifest, targets, libraries = manifest_targets(package)
+    for product, target in EXECUTABLE_RE.findall(manifest):
+        if product == GALLERY_PRODUCT:
+            body, path = targets.get(target, ("", ""))
+            return {"target": target, "path": path, "scenes": target_scenes(body, path, libraries, package)}
+    return None
 
 
 def ci_products(script: Path = SHOOT_SCRIPT) -> list[str]:
@@ -68,8 +105,14 @@ def load_worker():
     return module
 
 
-def problems(found: dict[str, dict], worker, products: list[str]) -> list[str]:
+def problems(found: dict[str, dict], worker, products: list[str], gallery_host: dict | None = None) -> list[str]:
     out: list[str] = []
+    if gallery_host is not None:
+        for product, host in found.items():
+            missing = [scene for scene in host["scenes"] if scene not in gallery_host["scenes"]]
+            if missing:
+                out.append(f"the gallery {GALLERY_PRODUCT} does not link {product}'s scenes {missing}: add its "
+                           f"Ui*Scenes library to the {gallery_host['target']} target and UiGalleryCatalog")
     drawn_by = {scene: product for product, host in found.items() for scene in host["scenes"]}
     shell = worker.SHELL_PRODUCT
     if shell not in found:
@@ -100,7 +143,7 @@ def problems(found: dict[str, dict], worker, products: list[str]) -> list[str]:
         if product not in products:
             out.append(f"host {product} is not in {SHOOT_SCRIPT.relative_to(ROOT)} HOST_PRODUCTS (the CI job builds those)")
     for product in products:
-        if product not in found:
+        if product not in found and product != GALLERY_PRODUCT:
             out.append(f"HOST_PRODUCTS {product} is not a UiShellShootKit host")
     return out
 
@@ -120,9 +163,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"check-ui-shell-scenes: no host draws {args.product_for!r}; scenes: {known}", file=sys.stderr)
         return 2
     if args.json:
-        print(json.dumps(found, indent=2, sort_keys=True))
+        print(json.dumps({**found, **({GALLERY_PRODUCT: gallery()} if gallery() else {})}, indent=2, sort_keys=True))
         return 0
-    bad = problems(found, load_worker(), ci_products())
+    bad = problems(found, load_worker(), ci_products(), gallery())
     for line in bad:
         print(f"check-ui-shell-scenes: {line}", file=sys.stderr)
     if bad:

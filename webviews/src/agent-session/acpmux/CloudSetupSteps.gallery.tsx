@@ -67,7 +67,7 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
       props: { start: signedOut, setupStepsLook: "rail", onRunHere: handlers.onRunHere, onDismiss: handlers.onDismiss },
     },
     "rail-plan": {
-      note: "Signed in, no plan: sign in is checked, the plan is current, and the pricing card reads as a step, not an alert.",
+      note: "Signed in, no plan: the pricing dialog over the chat, its strip with sign in checked and the plan current, so it reads as a step, not an alert.",
       height: 380,
       props: at("rail", noPlan),
     },

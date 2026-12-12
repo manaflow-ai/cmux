@@ -56,6 +56,7 @@ import { useWebSwapHold } from "../shared/useWebSwapHold";
 import { DetailToggle, useDetail } from "./presentation";
 import { sliceWhole } from "../../ui/wholeChars";
 import { KeyHint } from "../../ui/KeyHint";
+import { useReleaseFlag } from "../../experiments/releaseFlags";
 
 const NOTICE_MS = 1600;
 
@@ -230,7 +231,10 @@ export function HomeChannelsPage({
   };
   // New Cloud Machine runs the app's own action, which shows its sheet; only the app host has it.
   const host = store.host;
-  const newCloudMachine = host
+  // No New Cloud Machine, nor word of the Cloud inbox, while cmux Cloud is off by release flag.
+  const cloudOn = useReleaseFlag("cloudRelease");
+  const newCloudMachine =
+    host && cloudOn
     ? () =>
         void host.call<{ ran?: boolean }>(APP_ACTION_RUN, { action: NEW_CLOUD_MACHINE }).then(
           // An action the app did not run (turned off, unavailable) answers `ran: false`; one that
@@ -584,7 +588,7 @@ export function HomeChannelsPage({
                 cloudEntry={cloudEntry}
                 actions={rowActions}
                 chiefs={sheetState.chiefs}
-                cloudError={snap.cloudError}
+                cloudError={cloudOn ? snap.cloudError : undefined}
               />
               <section
                 className={`lg-main${snap.thread && !chiefPage ? " with-sheet" : ""}`}

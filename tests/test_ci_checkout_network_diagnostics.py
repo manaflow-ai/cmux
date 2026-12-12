@@ -39,7 +39,7 @@ class CheckoutDiagnosticsTests(unittest.TestCase):
                 env = dict(os.environ, PATH=str(commands), RUNNER_NAME='warp-test')
                 result = subprocess.run(['/bin/bash', '-e', '-c', step['run']],
                                         cwd=root, env=env, capture_output=True,
-                                        text=True)
+                                        text=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(result.returncode, 1)
                 output = result.stdout + result.stderr
                 for command in ('scutil', 'route', 'ifconfig', 'dscacheutil', 'curl'):

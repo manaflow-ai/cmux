@@ -32,6 +32,6 @@
     "palette = 14=#a4dcff",
     "palette = 15=#e4e4ef"
   ],
-  "appearance.chromeStyle": "card",
+  "appearance.chromeStyle": "shell",
   "appearance.density": "comfortable"
 }

@@ -62,6 +62,7 @@ REQUIRED_CHECKS = (
     "CLA Assistant",
     "CLA policy guard",
     "backend migrations applied",
+    "web / Web status",
 )
 
 # How many recently merged pull request heads to ask about production. Each

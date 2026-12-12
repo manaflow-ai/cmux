@@ -20,6 +20,7 @@
         "scripts/ci/git_tree.py",
         "scripts/ci/affected_jobs_replay.py",
         "scripts/ci/tree_result.py",
+        "scripts/ci/apt-retry.sh",
         ".github/actions/tree-result/**",
         "tests/test_ci_tree_result.py",
         "tests/test_ci_affected_jobs.py",
@@ -211,6 +212,10 @@
         "scripts/cmux-next/lib/**",
         "scripts/cmux-next/fast-tier*",
         "scripts/ci/fleet-test-products.py",
+        "scripts/measure/chat-renderer-placement.py",
+        "scripts/ci/fresh_home_launch_smoke.py",
+        "scripts/measure/chat-disk-growth.py",
+        "scripts/measure/chats-felt-fleet.py",
         "scripts/cmux-next/quarantine.json",
         "scripts/cmux-next/bundle-ghostty-resources.sh",
         "scripts/cmux-next/cef-manifest.json",
@@ -720,7 +725,9 @@
         "schemas/window-registry/vectors.json",
         "scripts/ci/cmux-next-daemon-tests.sh",
         "schemas/window-registry-store/vectors.json",
-        ".github/actions/cargo-build-r2/**", "scripts/ci/cargo_target_strip.py", "scripts/ci/toolchain-r2.sh", "scripts/ci/warnings_policy.py"
+        ".github/actions/cargo-build-r2/**", "scripts/ci/cargo_target_strip.py", "scripts/ci/toolchain-r2.sh", "scripts/ci/warnings_policy.py",
+        "schemas/settings/source/agent-pane-display.json",
+        "scripts/ci/**"
       ],
       "jobs": {"conformance": "seven-language live conformance", "packages": "${{ matrix.language }} package", "consumers": "${{ matrix.language }} consumer", "rust-msrv": "Rust SDK MSRV (1.88)", "code-mode": "code-mode MCP cancellation"}
     },

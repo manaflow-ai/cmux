@@ -57,8 +57,8 @@ final class MacScreenHomeView: MacScreenThemedView {
     private var renderRegistration: CancellableTracking?
     /// The last build's wrapping labels, which `layoutPage` fits.
     let wrappingLabels = MacScreenWrappingLabels()
-    /// `.frame(maxWidth: 620).padding(.horizontal, 32)`: the column's width for the page's.
-    private lazy var columnWidth = column.widthAnchor.constraint(equalToConstant: 620)
+    /// Settings Phase 1 parity column: `maxWidth: 740` with `28` pt horizontal page margins.
+    private lazy var columnWidth = column.widthAnchor.constraint(equalToConstant: 740)
 
     init(host: MacScreenShareHost, actions: MacScreenHomeActions, systemShortcuts: MacScreenSystemShortcuts? = nil,
          devices: MacScreenHomeDevices? = nil) {
@@ -85,7 +85,7 @@ final class MacScreenHomeView: MacScreenThemedView {
         scroll.documentView = document
         document.addSubview(column)
         NSLayoutConstraint.activate([
-            column.topAnchor.constraint(equalTo: document.topAnchor, constant: 36),
+            column.topAnchor.constraint(equalTo: document.topAnchor, constant: 32),
             column.centerXAnchor.constraint(equalTo: document.centerXAnchor),
             columnWidth,
         ])
@@ -108,7 +108,7 @@ final class MacScreenHomeView: MacScreenThemedView {
     }
 
     /// Frames the scroll view to the page, sets the column's width from it and frames the
-    /// document to the column's height (`.frame(maxWidth: 620).padding(32, 36)`, centered).
+    /// document to the column's height (Settings Phase 1 parity: `maxWidth: 740`, `28` pt side margins, `32/44` pt vertical).
     ///
     /// Field hangs hq#40967 (1a578a5de1, ac5de86357, 871c773b84): `column.fittingSize` here ran a whole second
     /// constraint solve of the page (`systemLayoutSizeFitting`) on every `layout()` and `resizeSubviews`, 3.2-3.6 s
@@ -121,7 +121,7 @@ final class MacScreenHomeView: MacScreenThemedView {
         let key = PageLayoutKey(width: width, viewport: scroll.contentSize.height, generation: buildGeneration)
         if key == laidOutFor, !column.needsLayout, !column.needsUpdateConstraints { return }
         pageMeasures += 1
-        let target = max(0, min(620, width - 64))
+        let target = max(0, min(740, width - 56))
         if abs(columnWidth.constant - target) > 0.5 { columnWidth.constant = target }
         // Wrapping labels learn their width from one pass and report their height to the next.
         for _ in 0..<4 {
@@ -133,7 +133,7 @@ final class MacScreenHomeView: MacScreenThemedView {
         column.layoutSubtreeIfNeeded()
         // Before the column is in a laid-out engine (no window, zero width) its frame says nothing yet.
         let columnHeight = column.frame.height > 0 ? column.frame.height : column.fittingSize.height
-        let height = max(scroll.contentSize.height, ceil(columnHeight) + 72)
+        let height = max(scroll.contentSize.height, ceil(columnHeight) + 76)
         let size = NSSize(width: width, height: height)
         if document.frame.size != size { document.setFrameSize(size) }
         laidOutFor = column.frame.height > 0 ? key : nil
@@ -231,7 +231,9 @@ final class MacScreenHomeView: MacScreenThemedView {
         builtWithBorders = colors.borders
         needsLayout = true
         layoutPage()
-        MacScreenStack.addFullWidth(header(), to: column)
+        let headerView = header()
+        MacScreenStack.addFullWidth(headerView, to: column)
+        column.setCustomSpacing(24, after: headerView)
         if snapshot.sharing?.showFirstUse == true {
             MacScreenStack.addFullWidth(firstUseGuide(), to: column)
         }
@@ -247,22 +249,28 @@ final class MacScreenHomeView: MacScreenThemedView {
     }
 
     private func header() -> NSView {
-        let title = MacScreenStack.make(.horizontal, spacing: 8, alignment: .centerY, [
-            MacScreenGlyph("display", font: MacScreenType.title, ink: \.primary),
-            MacScreenText(L.t("macScreen.home.title", "Screen Sharing"), font: MacScreenType.title),
-        ])
-        let column = MacScreenStack.make(.vertical, spacing: 6, alignment: .leading)
-        column.addArrangedSubview(title)
+        let column = MacScreenStack.make(.vertical, spacing: 4, alignment: .leading)
+        MacScreenStack.addFullWidth(MacScreenText(L.t("macScreen.home.title", "Screen Sharing"), font: MacScreenType.pageTitle), to: column)
         MacScreenStack.addFullWidth(MacScreenText(L.t("macScreen.home.subtitle", "See and control your other Macs from a cmux tab."),
-                                                  font: MacScreenType.subtitle, ink: \.secondary, wraps: true), to: column)
+                                                  font: MacScreenType.body, ink: \.secondary, wraps: true), to: column)
         return column
     }
 
-    /// The first-use recipe stays above the device list so a person knows which
-    /// Mac needs the permission and which buttons to press here.
+    /// Numbered `Enable screensharing` guide above Your Devices until this Mac has shared or viewed once.
     private func firstUseGuide() -> NSView {
-        MacScreenHomeParts.note(L.t("macScreen.home.firstUse",
-            "First time? 1. Turn on Allow Mac Screen on the other Mac. 2. Click View Only or Full Control here."))
+        MacScreenHomeParts.enableGuideCard(
+            title: L.t("macScreen.home.enableGuideTitle", "Enable screensharing"),
+            steps: [
+                (
+                    text: L.t("macScreen.home.enableGuideStep1", "Turn on Allow Mac Screen on the other Mac."),
+                    emphasized: [L.t("macScreen.home.allowToggleShort", "Allow Mac Screen")]
+                ),
+                (
+                    text: L.t("macScreen.home.enableGuideStep2", "Click View Only or Full Control here."),
+                    emphasized: [L.t("macScreen.hub.view", "View Only"), L.t("macScreen.hub.control", "Full Control")]
+                ),
+            ]
+        )
     }
 
     /// This Mac's access to each host is that host's permission list: read it for the hosts shown, again when they change.
@@ -281,16 +289,16 @@ final class MacScreenHomeView: MacScreenThemedView {
 
     /// Send System Shortcuts to the Remote Mac, and the Accessibility it needs.
     private func keyboardSection(_ keyboard: MacScreenHomeSnapshot.Keyboard) -> NSView {
-        let content = MacScreenHomeParts.cardColumn()
+        let content = MacScreenStack.make(.vertical, spacing: 0, alignment: .leading)
         let toggle = MacScreenHomeParts.switchRow(
             title: L.t("macScreen.home.systemShortcuts", "Send system shortcuts to the remote Mac"),
             detail: L.t("macScreen.home.systemShortcutsDetail", "While a Mac’s screen has the keyboard, ⌘Tab, ⌘Space, Mission Control, Spaces, screenshots and ⌘Q, ⌘W, ⌘H, ⌘M go to that Mac. ⌃⌥⎋ still releases the keyboard."),
-            isOn: keyboard.enabled, id: "macScreen.home.systemShortcuts"
+            isOn: keyboard.enabled, topAligned: true, id: "macScreen.home.systemShortcuts"
         ) { [weak self] on in
             self?.systemShortcuts?.setEnabled(on)
             self?.syncSwitchesSoon()
         }
-        MacScreenStack.addFullWidth(toggle, to: content)
+        MacScreenStack.addFullWidth(MacScreenHomeParts.row(toggle), to: content)
         if keyboard.needsAccessibility {
             MacScreenStack.addFullWidth(MacScreenFill.divider(), to: content)
             let row = MacScreenHomeParts.permissionRow(
@@ -299,7 +307,7 @@ final class MacScreenHomeView: MacScreenThemedView {
                 granted: false, action: L.t("macScreen.home.allowAccessibility", "Allow Accessibility"),
                 id: "macScreen.home.systemShortcutsAccessibility"
             ) { [weak self] in self?.systemShortcuts?.requestAccessibility() }
-            MacScreenStack.addFullWidth(row, to: content)
+            MacScreenStack.addFullWidth(MacScreenHomeParts.row(row), to: content)
         }
         return MacScreenHomeParts.section(L.t("macScreen.home.keyboardTitle", "Keyboard"), content: content)
     }

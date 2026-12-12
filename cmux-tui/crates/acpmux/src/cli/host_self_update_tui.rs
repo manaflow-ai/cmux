@@ -31,11 +31,16 @@ const TUI_MAX_BYTES: usize = 512 * 1024 * 1024;
 pub(crate) struct TuiSource {
     key: String,
     listed: Option<String>,
+    signed: bool,
 }
 
 impl TuiSource {
-    pub(crate) fn of(feed: &Channel, target: &str) -> TuiSource {
-        TuiSource { key: feed.key.clone(), listed: feed.binaries.get(&name(target)).cloned() }
+    pub(crate) fn of(feed: &Channel, target: &str, signed: bool) -> TuiSource {
+        TuiSource {
+            key: feed.key.clone(),
+            listed: feed.binaries.get(&name(target)).cloned(),
+            signed,
+        }
     }
 }
 
@@ -118,6 +123,9 @@ async fn sha256(fetch: &dyn Fetch, source: &TuiSource, url: &str) -> Result<Stri
             bail!("the channel's sha256 for {url} is not a sha256");
         }
         return Ok(sha.clone());
+    }
+    if source.signed {
+        bail!("the signed channel lists no sha256 for {url}; refusing unsigned .sha256 fallback");
     }
     let sha_url = format!("{url}.sha256");
     let body = fetch

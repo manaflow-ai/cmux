@@ -86,7 +86,7 @@ exit 2
                 path.chmod(path.stat().st_mode | stat.S_IEXEC)
             env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_TEMP": str(tmp),
                    "GITHUB_REPOSITORY": "o/r", "GITHUB_REF_NAME": "nightly-next"}
-            result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             calls = log.read_text().splitlines() if log.exists() else []
             return result.returncode, calls
 

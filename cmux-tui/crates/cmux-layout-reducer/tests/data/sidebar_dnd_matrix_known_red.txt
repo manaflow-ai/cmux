@@ -1,0 +1,180 @@
+# Cells of the drag matrix that are red today: cell id, a tab, the kind of red, a tab, the group.
+# The test fails on a red cell that is not here. A listed cell that is green is printed as FIXED and fails
+# only with SIDEBAR_DND_MATRIX_STRICT=1; its line is removed when the list is cut down.
+#
+# PINNED: A pinned row is not taken where pinned rows rest, or is taken where they do not.
+Wg*@list.ws.before	kind	PINNED
+Wp*@list.ws.before	kind	PINNED
+Wg*@list.ws.after	kind	PINNED
+Wp*@list.ws.after	kind	PINNED
+Wg*@band.ws.before	place	PINNED
+Wp*@band.ws.before	place	PINNED
+Wg*@band.ws.after	place	PINNED
+Wp*@band.ws.after	place	PINNED
+Wg*@list.group.before	kind	PINNED
+Wp*@list.group.before	kind	PINNED
+Wg*@list.group.after	kind	PINNED
+Wp*@list.group.after	kind	PINNED
+Wg*@band.group.before	place	PINNED
+Wp*@band.group.before	place	PINNED
+P@group.header	place	PINNED
+Mb@group.header	place	PINNED
+P@group.first	place	PINNED
+Mb@group.first	place	PINNED
+P@group.pinrun	place	PINNED
+Mb@group.pinrun	place	PINNED
+P@group.pinrun.end	place	PINNED
+Mb@group.pinrun.end	place	PINNED
+Wg*@group.last.under	kind	PINNED
+Wp*@group.last.under	kind	PINNED
+P@pgroup.header	place	PINNED
+Mb@pgroup.header	place	PINNED
+P@pgroup.first	place	PINNED
+Mb@pgroup.first	place	PINNED
+P@pgroup.pinrun	place	PINNED
+Mb@pgroup.pinrun	place	PINNED
+P@pgroup.pinrun.end	place	PINNED
+Mb@pgroup.pinrun.end	place	PINNED
+Wg*@pgroup.last	place	PINNED
+Wp*@pgroup.last	place	PINNED
+Wg*@pgroup.last.under	place	PINNED
+Wp*@pgroup.last.under	place	PINNED
+Wg*@folded.before	kind	PINNED
+Wp*@folded.before	kind	PINNED
+P@folded.into	place	PINNED
+Mb@folded.into	place	PINNED
+Wg*@folded.after	kind	PINNED
+Wp*@folded.after	kind	PINNED
+Wg*@pfolded.before	place	PINNED
+Wp*@pfolded.before	place	PINNED
+P@pfolded.into	place	PINNED
+Mb@pfolded.into	place	PINNED
+Wg*@pfolded.after	place	PINNED
+Wp*@pfolded.after	place	PINNED
+Wg*@empty.bottom	kind	PINNED
+Wp*@empty.bottom	kind	PINNED
+P@empty.bottom	place	PINNED
+Mb@empty.bottom	place	PINNED
+P@empty.header	place	PINNED
+Mb@empty.header	place	PINNED
+P@pempty.header	place	PINNED
+Mb@pempty.header	place	PINNED
+Wg*@band.end.ws	place	PINNED
+Wp*@band.end.ws	place	PINNED
+Wg*@list.top	kind	PINNED
+Wp*@list.top	kind	PINNED
+P@list.top	place	PINNED
+Mb@list.top	place	PINNED
+Wg*@top.of.all	place	PINNED
+Wp*@top.of.all	place	PINNED
+Wg*@list.end.ws	kind	PINNED
+Wp*@list.end.ws	kind	PINNED
+Wg*@list.end.ws.under	kind	PINNED
+Wp*@list.end.ws.under	kind	PINNED
+Wg*@zone	kind	PINNED
+Wp*@zone	kind	PINNED
+Wg*@band.end.open.last	place	PINNED
+Wp*@band.end.open.last	place	PINNED
+Wg*@band.end.open.under	place	PINNED
+Wp*@band.end.open.under	place	PINNED
+Wg*@list.end.open.under	kind	PINNED
+Wp*@list.end.open.under	kind	PINNED
+Wg*@zone.open	kind	PINNED
+Wp*@zone.open	kind	PINNED
+Wg*@band.end.folded	place	PINNED
+Wp*@band.end.folded	place	PINNED
+Wg*@list.end.folded	kind	PINNED
+Wp*@list.end.folded	kind	PINNED
+Wg*@band.end.empty	place	PINNED
+Wp*@band.end.empty	place	PINNED
+Wg*@list.end.empty	kind	PINNED
+Wp*@list.end.empty	kind	PINNED
+#
+# MIXED: A drag of pinned rows and unpinned rows together is taken somewhere.
+Mp@list.ws.before	kind	MIXED
+Mp@list.ws.after	kind	MIXED
+Mp@list.group.before	kind	MIXED
+Mp@list.group.after	kind	MIXED
+Mp@band.group.before	place	MIXED
+Mp@group.header	place	MIXED
+Mp@group.mid	place	MIXED
+Mp@group.last	place	MIXED
+Mp@group.last.under	kind	MIXED
+Mp@pgroup.header	place	MIXED
+Mp@pgroup.first	place	MIXED
+Mp@pgroup.pinrun	place	MIXED
+Mp@pgroup.pinrun.end	place	MIXED
+Mp@pgroup.mid	place	MIXED
+Mp@pgroup.last	place	MIXED
+Mp@pgroup.last.under	place	MIXED
+Mp@folded.before	kind	MIXED
+Mp@folded.into	place	MIXED
+Mp@folded.after	kind	MIXED
+Mp@pfolded.before	place	MIXED
+Mp@pfolded.into	place	MIXED
+Mp@pfolded.after	place	MIXED
+Mp@empty.bottom	kind	MIXED
+Mp@empty.header	place	MIXED
+Mp@pempty.header	place	MIXED
+Mp@list.top	kind	MIXED
+Mp@list.end.ws	kind	MIXED
+Mp@list.end.ws.under	kind	MIXED
+Mp@zone	kind	MIXED
+Mp@band.end.open.last	place	MIXED
+Mp@band.end.open.under	place	MIXED
+Mp@list.end.open.last	place	MIXED
+Mp@list.end.open.under	kind	MIXED
+Mp@zone.open	kind	MIXED
+Mp@band.end.folded	place	MIXED
+Mp@list.end.folded	kind	MIXED
+Mp@band.end.empty	place	MIXED
+Mp@list.end.empty	kind	MIXED
+#
+# GAP: The gap opens among a group's pinned members and the unpinned row rests under them.
+W@group.first	gap	GAP
+Wp@group.first	gap	GAP
+W@group.pinrun	gap	GAP
+Wp@group.pinrun	gap	GAP
+W@pgroup.first	gap	GAP
+Wg@pgroup.first	gap	GAP
+W@pgroup.pinrun	gap	GAP
+Wg@pgroup.pinrun	gap	GAP
+#
+# END: The boundary between an open group's end and the row after it: the aimed side is not the side the row rests on.
+W@band.ws.before	place	END
+Wg@band.ws.before	place	END
+Wp@band.ws.before	place	END
+M2@band.ws.before	place	END
+Mq@band.ws.before	place	END
+#
+# GROUP: A dragged group is offered a place it must not take.
+G@pgroup.header	offered	GROUP
+Gf@pgroup.header	offered	GROUP
+G@pfolded.into	offered	GROUP
+Gf@pfolded.into	offered	GROUP
+G@pempty.header	offered	GROUP
+Gf@pempty.header	offered	GROUP
+#
+# SLOT: The lower half of the band's last row does not mean the top of the list for an unpinned row.
+W@band.end.ws	place	SLOT
+Wg@band.end.ws	place	SLOT
+Wp@band.end.ws	place	SLOT
+M2@band.end.ws	place	SLOT
+Mq@band.end.ws	place	SLOT
+W@band.end.folded	place	SLOT
+Wg@band.end.folded	place	SLOT
+Wp@band.end.folded	place	SLOT
+M2@band.end.folded	place	SLOT
+Mq@band.end.folded	place	SLOT
+W@band.end.empty	place	SLOT
+Wg@band.end.empty	place	SLOT
+Wp@band.end.empty	place	SLOT
+M2@band.end.empty	place	SLOT
+Mq@band.end.empty	place	SLOT
+#
+# EMPTY: The lower quarter of an open empty group's header lands the row after the group, not in it.
+W@empty.bottom	place	EMPTY
+Wg@empty.bottom	place	EMPTY
+Wp@empty.bottom	place	EMPTY
+M2@empty.bottom	place	EMPTY
+Mq@empty.bottom	place	EMPTY

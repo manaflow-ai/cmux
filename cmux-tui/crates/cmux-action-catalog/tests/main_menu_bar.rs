@@ -31,7 +31,7 @@ const PALETTE_ONLY: &[(&str, &str, &[&str])] = &[
             "reloadConfiguration", "palette.openCmuxSettingsFile", "palette.openGhosttySettings",
             "palette.makeDefaultBrowser", "palette.makeDefaultTerminal", "settings.customizeMenus",
             "palette.applyUpdateIfAvailable", "palette.switchAppChannel", "updates.rollback",
-            "palette.pro.upgrade",
+            "palette.pro.upgrade", "customize.open", "home.showSetup",
         ],
     ),
     (
@@ -75,7 +75,7 @@ const PALETTE_ONLY: &[(&str, &str, &[&str])] = &[
             "newColumn", "newColumnLeft", "newRow", "newPaneAutoLayout",
             "equalizeSplits", "resizePaneLeft", "resizePaneRight", "resizePaneUp", "resizePaneDown",
             "toggleCanvasLayout", "canvasOverview", "canvasTidy", "canvasRevealFocusedPane",
-            "palette.newSimulatorPane", "home.switchView", "home.toggleChiefPet",
+            "palette.newSimulatorPane", "home.switchView",
             "home.previousConversation", "home.nextConversation", "toggleBrowserDeveloperTools",
             "showBrowserJavaScriptConsole", "inspectBrowserElement", "toggleBrowserFocusMode",
             "toggleBrowserDesignMode", "splitBrowserRight", "splitBrowserDown",

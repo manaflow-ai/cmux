@@ -6,9 +6,14 @@ import QuartzCore
 extension SidebarListViewComponents {
     typealias Drag = SidebarListDrag
     func beginDrag(_ press: Press) {
+        withRowGeometry { liftDrag(press) } // the card's rows and the lift's look read the row geometry once
+    }
+    /// The lift itself (`beginDrag` makes it one pass over the rows it reads).
+    private func liftDrag(_ press: Press) {
         hoverCards.dismiss(.click)
         abandonSettle()
         endLanding()
+        releaseLines() // lines an ended group drag left (`SidebarListView+LineBlocks`)
         guard let pressed = displayed.row(for: press.key) else { return }
         let payload: DragPayload
         var hidden: Set<SidebarRowKey>
@@ -42,7 +47,7 @@ extension SidebarListViewComponents {
             for ws in groups[group]?.workspaces ?? [] { hidden.insert(.workspace(ws.id)) }
             for member in groups[group]?.items ?? [] { hidden.insert(.item(member.item.id)) }
             // Its subgroups and their rows lift with it (nested groups): every row under the header deeper than it.
-            if let start = displayed.rows.firstIndex(where: { $0.key == press.key }) {
+            if let start = displayed.position(of: press.key) {
                 let depth = displayed.rows[start].depth
                 for row in displayed.rows[(start + 1)...].prefix(while: { $0.depth > depth }) { hidden.insert(row.key) }
             }
@@ -92,6 +97,10 @@ extension SidebarListViewComponents {
         drag.restFrame.origin.x -= stepIn
         drag.restFrame.size.width += stepIn
         drag.morphs = rows.count == 1 && !stacked // a stack keeps its shape, as a group's block does
+        drag.liftBlock = content as? SidebarLiftBlockView
+        // A group has a place between any two rows of a run of item rows: the runs draw in lines while it is dragged
+        // (`SidebarListView+LineBlocks`). In place, before the drag reads the list: the lifted rows keep their frames.
+        if case .group = payload { holdLines() }
         self.drag = drag
         // The document's acceptance table: the drag's one reducer call before its drop.
         if let doc = model.docDrag, let items = doc.items(payload) {
@@ -103,8 +112,13 @@ extension SidebarListViewComponents {
         if case .group = payload { beginGroupDrag(drag, lifted: rows, card: rowFrame) }
         suppressed.formUnion(hidden)
         setHovered(nil)
-        for key in hidden { rowViews[key]?.alphaValue = 0 }
+        for (key, view) in rowViews where hidden.contains(key) { view.alphaValue = 0 } // the rows that have a view, not a look-up a member
         SidebarEmptyZones.keepPinned(self, drag)
+        // A row drag's looks are spliced from its base (`SidebarDragLook`, `displayLayout`): the base is made here,
+        // once, so the lift's own look is the first of them. A drag on the document made no base at all: its lift
+        // laid the whole list out three times (this look, the geometry's base, the first target's look) and every
+        // new target once more (Aziz 2026-12-07: "there are still some lost frames").
+        if case .workspaces = payload { _ = dragBase(drag) }
         // The source slot closes on the drag's spring; the list does not reload while the drag is held.
         showDragLayout()
         SidebarEmptyZones.begin(self, drag)
@@ -115,6 +129,7 @@ extension SidebarListViewComponents {
         defer { lastDragWorkMs = (CACurrentMediaTime() - started) * 1000 }
         if SidebarListPinDrop.holds(self, drag, at: windowPoint) || offerHandoff(drag, windowPoint: windowPoint) || holdsDragOut(drag, windowPoint: windowPoint) { return }
         drag.lastWindowPoint = windowPoint
+        defer { drag.readRevision = model.sectionsRevision } // set after this move's read, which may still weigh the last one's rows
         let point = convert(windowPoint, from: nil)
         // The lifted row follows the pointer vertically; x stays locked. A tile has neighbours beside it: it follows both ways.
         if !drag.restShaped {
@@ -137,35 +152,32 @@ extension SidebarListViewComponents {
         guard target != drag.target else { return }
         drag.target = target
         drag.lift.setRefused(target == nil)
-        if target != nil {
-            drag.hasLeftOrigin = true
-            performReorderHaptic()
-        }
         showDragLayout()
-    }
-
-    /// Plays the trackpad alignment click when a vertical sidebar drag snaps to a new drop slot.
-    func performReorderHaptic() {
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
     }
     /// The drag's base layout (no gap) and its drop rules in the Rust reducer, made again only when the rows or their
     /// look change: a move builds no options, lays out nothing and crosses into Rust with the card's points only, so its
     /// cost does not grow with the rows the list holds (`SidebarDragMoveCostTests`, `SidebarDragFullMoveCostTests`).
     func dragBase(_ drag: Drag) -> (layout: SidebarLayout, rules: DropResolver.DragRules?) {
+        if let held = baseUnderHeldChange(drag) { return held } // a change waits under the drag: its base stands
         let key = dragBaseKey(drag)
         if let base = drag.base, base.key == key { return (base.layout, base.rules) }
         let sections = listSections
         let o = options(includeGap: false)
         let layout = SidebarLayout.make(sections: sections, metrics: metrics, options: o)
-        // One dragged row that is a chat may drop on the machines it can move to.
-        var moveTo: [MachineID] = []
-        if case let .workspaces(ids) = drag.payload, ids.count == 1, let id = ids.first { moveTo = model.chatMoveTargets?(id) ?? [] }
-        let rules = DropResolver.DragRules(payload: drag.payload, base: layout, sections: sections, ungroupedFirst: model.ungroupedFirst, moveTo: moveTo)
+        // A document drag asks the document's geometry (`updateDocDrag`), never these rules: its rows do not cross.
+        var rules: DropResolver.DragRules?
+        if drag.docItems == nil {
+            // One dragged row that is a chat may drop on the machines it can move to.
+            var moveTo: [MachineID] = []
+            if case let .workspaces(ids) = drag.payload, ids.count == 1, let id = ids.first { moveTo = model.chatMoveTargets?(id) ?? [] }
+            rules = DropResolver.DragRules(payload: drag.payload, base: layout, sections: sections, ungroupedFirst: model.ungroupedFirst, moveTo: moveTo)
+        }
         var look: SidebarDragLook?
         if case let .workspaces(ids) = drag.payload {
             look = SidebarDragLook(base: layout, sections: sections, options: SidebarDragLook.shown(o, leaving: leaving), moving: ids)
         }
         drag.base = (key, layout, rules, look)
+        heldDrag.made(key, rows: model.sectionsRevision)
         return (layout, rules)
     }
     /// What the drag's base is made from now: while it equals the base's key, the base and its look hold.
@@ -174,12 +186,13 @@ extension SidebarListViewComponents {
                            ungroupedFirst: model.ungroupedFirst, openZone: drag.openZone)
     }
     func finishDrag(at windowPoint: NSPoint? = nil) {
+        showChangeHeldUnderDrag(anchored: true) // a change that waited under the drag: the drop is read among the model's rows
         guard let drag else { return }
         autoscroll.stop()
         if SidebarListPinDrop.finish(self, drag) { return }
         if let windowPoint, finishDragOut(drag, at: windowPoint) { return } // the release decides; none: a programmatic end
         // A group dropped where it came from, or where nothing takes it, moves nothing: it goes back as for a cancel.
-        if let group = drag.group, group.slot == group.plan.origin || group.drops[group.slot] == nil { return cancelDrag() }
+        if let group = drag.group, group.slot == group.slots.origin || group.slots.drop(at: group.slot) == nil { return cancelDrag() }
         if let move = drag.chatMove, case let .workspaces(ids) = drag.payload {
             // A lone chat dropped on another machine: its Move to… takes the drop (`ChatMoveDrop`), and the row
             // travels there with the move's step (`SidebarChatMove`).
@@ -243,12 +256,15 @@ extension SidebarListViewComponents {
         if drag.docGeometry == nil {
             drag.geometryRevision = model.sectionsRevision
             (drag.blockBases, drag.blockGapShape) = (blockBases(), nil)
-            let base = SidebarLayout.make(sections: listSections, metrics: metrics, options: options(includeGap: false))
+            // The drag's one base (`dragBase`): the layout the row drag's looks are spliced from.
+            let base = dragBase(drag).layout
             drag.docGeometry = doc.geometry(base, width: bounds.width, acceptance: drag.docAcceptance, blocks: drag.blockBases)
             // The outliner rule: at a nested block's bottom edge the pointer's x picks the level (`SidebarIndent`).
-            drag.docGeometry?.0.outline = (indent, inset, indentWidth)
+            drag.docGeometry?.outline = (indent, inset, indentWidth)
+            keepHome(drag) // made again under the held drag (the rows changed): the rows' own place is still the drag's
         }
-        guard let (geometry, rows) = drag.docGeometry else { return }
+        guard let geometry = drag.docGeometry else { return }
+        holdOrigin(drag, geometry: geometry) // before the first move decides: the rows' own place is the drag's
         // The rest shape's centre under the pointer: it does not move when the card morphs (no hit oscillation at a block edge).
         let cardY = drag.morphs || drag.tileSource != nil ? point.y - drag.grabOffsetY * drag.restFrame.height / max(1, drag.lift.frame.height)
             + drag.restFrame.height / 2 : drag.probeCard.midY
@@ -256,7 +272,7 @@ extension SidebarListViewComponents {
         let displayY = dropY(cardY)
         let onStuckHeader = displayY != cardY
         // One rule for the list's rows and a block's item rows (pinned workspaces): `docDragBaseY`. Nil keeps the target.
-        guard var y = docDragBaseY(drag, geometry: geometry, rows: rows, displayY: displayY, x: point.x, edges: !onStuckHeader) else { return }
+        guard var y = docDragBaseY(drag, geometry: geometry, displayY: displayY, x: point.x, edges: !onStuckHeader) else { return }
         // A block item's card back over its own slot drops where it came from. The base has the dragged items out, so
         // that slot's centre is the next item's middle there, and a point either way picked a neighbour's half: a
         // release where the drag started moved the item one place (Lawrence 2026-10-30, the stuck Home drag).
@@ -275,43 +291,35 @@ extension SidebarListViewComponents {
             return
         }
         drag.probe = SidebarDropProbe(hit, displayY: displayY, baseY: y)
-        drag.chatMove = SidebarDocDrag.chatMove(hit, rows: rows, targets: drag.chatMoveTargets)
+        drag.chatMove = SidebarDocDrag.chatMove(hit, row: geometry.row(for: hit.slot), targets: drag.chatMoveTargets)
         if let move = drag.chatMove {
             drag.docTarget = nil
             drag.lift.setRefused(false)
             guard drag.target != .position(move) || drag.blockTarget != nil else { return }
             (drag.target, drag.blockTarget) = (.position(move), nil)
-            drag.hasLeftOrigin = true
-            performReorderHaptic()
             showDragLayout()
             return morphLift(drag, point: point)
         }
         // A refused place keeps the last open gap (the drop goes there): the rows do not spring shut and open
-        // again at every row the drop cannot take, and the card dims only while no gap shows.
-        if hit.target == nil, drag.docTarget != nil, drag.target != nil || drag.blockTarget != nil { return }
+        // again at every row the drop cannot take, and the card dims only while no gap shows. A gap opened among
+        // other rows is not kept (the rows changed since, `rebaseRowDrag`): its drop may name a row that is gone.
+        let readHere = (drag.readRevision ?? model.sectionsRevision) == model.sectionsRevision
+        if hit.target == nil, drag.docTarget != nil, readHere, drag.target != nil || drag.blockTarget != nil { return }
         drag.docTarget = hit.target
         drag.lift.setRefused(hit.target == nil)
         // A list row shows the list's gap or group fill; a block's item opens a gap among the block's items.
         var target: DropTarget?
         var blockTarget: SidebarBlockGap?
         if let docTarget = hit.target {
-            if let row = rows[hit.slot.key] {
+            if let row = geometry.row(for: hit.slot) {
                 target = SidebarDocDrag.display(hit, row: row)
             } else {
-                blockTarget = SidebarBlockGap(section: hit.slot.section,
-                                              index: blockIndex(docTarget, section: hit.slot.section, moving: drag.docItems ?? []))
+                blockTarget = blockGap(docTarget, section: hit.slot.section, moving: drag.docItems ?? [])
             }
         }
         guard target != drag.target || blockTarget != drag.blockTarget else { return }
         drag.target = target
         drag.blockTarget = blockTarget
-        if target != nil || blockTarget != nil {
-            let keepsPlace = drag.docTarget.map { dropKeepsPlace(drag.docItems ?? [], $0) } ?? false
-            if drag.hasLeftOrigin || !keepsPlace {
-                drag.hasLeftOrigin = true
-                performReorderHaptic()
-            }
-        }
         showDragLayout()
         morphLift(drag, point: point)
     }
@@ -370,6 +378,12 @@ extension SidebarListViewComponents {
             SidebarListLift.withLines(self, lifted, rows) { row in self.rowViews[row.key].map { self.convert($0.bounds, from: $0) } ?? self.frame(for: row) }
         }
         let destination = slot ?? tile ?? settled ?? SidebarListLift.blockFrame(self, lifted) ?? drag.lift.frame
+        // A cut group's card grows back to the whole group as it lands: the rows the list's window shows of it, from
+        // where the card is to where it lands.
+        if let block = drag.liftBlock {
+            SidebarListLift.showRows(self, of: block, at: drag.lift.frame.origin)
+            SidebarListLift.showRows(self, of: block, at: destination.origin)
+        }
         landing = drag
         drag.landingThen = then
         drag.flightStart = drag.flightStart.map { $0.union(drag.lift.frame) } ?? drag.lift.frame
@@ -401,7 +415,7 @@ extension SidebarListViewComponents {
         drag.landingThen = nil
         drag.flightStart = nil
         Motion.withoutAnimation {
-            drag.lift.removeFromSuperview()
+            removeCard(drag) // its row views park (`SidebarListView+LiftRows`)
             // The dropped item, held invisible under the flying card (landSettled), shows in the same transaction.
             for view in drag.heldViews where view.isDescendant(of: self) { // a recycled view draws another row now
                 view.layer?.removeAnimation(forKey: "opacity")
@@ -417,16 +431,10 @@ extension SidebarListViewComponents {
             // hidden. It shows with its rows, in this transaction (u2455: it came back only at the next click).
             groupLineViews.showMissing(groupLines(displayed), in: self, above: decorations)
         }
+        // A group's card is gone: the runs it stood between draw in their own blocks again (`SidebarListView+LineBlocks`).
+        releaseLines()
         updateHover()
         if let anchor = drag.renameOnLand { inlineRename.beginGroup(of: anchor) }
-    }
-
-    /// Where a dropped card is drawn while it settles or flies (list coordinates): its whole path, from where its
-    /// flight began to its slot (the frame jumps to the slot at once; the layer flies there); none otherwise.
-    var flyingCardFrames: [NSRect] {
-        [settling?.drag, landing].compactMap { $0 }.filter { $0.lift.superview === self }.map { drag in
-            drag.flightStart.map { $0.union(drag.lift.frame) } ?? drag.lift.frame
-        }
     }
 
     /// Whether `frame` (a row's) sits under one of `cards`. The card draws no material of its own in a
@@ -549,7 +557,18 @@ extension SidebarListViewComponents {
     /// rows keep their views and content; only geometry moves. A retarget
     /// mid-flight continues from what is on screen (`SidebarDragSpring`).
     func showDragLayout() {
-        let layout = displayLayout()
+        // Every frame the look reads: the row geometry once (`SidebarListView+DragLookPass`).
+        guard !withRowGeometry({ showDragLook() }) else { return }
+        // A change waits under the drag and the drag's base does not draw this look: the change shows first.
+        showChangeHeldUnderDrag()
+        _ = withRowGeometry { showDragLook() }
+    }
+    /// The look itself (`showDragLayout` makes it one pass over the rows it reads). False, showing nothing, for a
+    /// look the base of a drag that holds a change does not draw (`heldDragLook`).
+    private func showDragLook() -> Bool {
+        let held = holdsChangeUnderDrag ? drag.flatMap { heldDragLook($0) } : nil
+        if held == nil, holdsChangeUnderDrag { return false }
+        let layout = held ?? displayLayout()
         displayed = layout
         spliceBase = nil // the drag's look is no full layout of the model
         updateDocumentHeight()
@@ -558,23 +577,14 @@ extension SidebarListViewComponents {
         stuckHeader = findStuckHeader(in: layout)
         defer { endStuckPass(from: wasStuck) }
         let realize = realizationRect()
+        var entering: [SidebarRow] = []
         for i in dragLookRows(layout, realize: realize) {
             let row = layout.rows[i]
             let target = drawnFrame(for: row)
             guard let view = rowViews[row.key] else {
-                // A row the look adds (an empty Pinned that takes the drop) fades in at its slot.
-                guard target.intersects(realize) else { continue }
-                let view = dequeue(row.key)
-                view.targetSize = target.size
-                configure(view, row: row, animated: false)
-                view.layer?.removeAllAnimations()
-                Motion.withoutAnimation {
-                    view.frame = target
-                    view.alphaValue = 0
-                }
-                addSubview(view, positioned: .above, relativeTo: decorations)
-                rowViews[row.key] = view
-                if !suppressed.contains(row.key) { SidebarDragSpring.fade(view, to: 1) }
+                // A row the look brings in fades in at its slot (`showLookRows`). A dragged row with no view gets
+                // none: it is hidden under the card until the drop, and the drop's reload draws it where it lands.
+                if target.intersects(realize), !suppressed.contains(row.key) { entering.append(row) }
                 continue
             }
             view.targetSize = target.size
@@ -595,6 +605,7 @@ extension SidebarListViewComponents {
                 break
             }
         }
+        showLookRows(entering)
         // A row the look leaves out (a placeholder a gap replaces) fades where it is; the next apply recycles it.
         for (key, view) in rowViews where layout.row(for: key) == nil && !suppressed.contains(key) {
             SidebarDragSpring.fade(view, to: 0)
@@ -610,21 +621,7 @@ extension SidebarListViewComponents {
         let lines = groupLineViews.update(groupLines(layout), from: groupLines(layout, current: true), in: self, above: decorations, animated: true)
         SidebarDragSpring.move(lines.springs, in: self)
         Motion.sidebar.animate(.move, in: self, { lines.changes() }, completion: { [leaving = lines.leaving] in leaving.forEach { $0.removeFromSuperview() } })
-    }
-
-    /// The rows a drag look moves, in layout order: the rows with a view and the rows the realization rect reaches
-    /// (found from the rows at or above its top: the rows are in y order and do not overlap). The other rows have no
-    /// view and get none, so a retarget costs the rows on screen, not every row the list holds.
-    func dragLookRows(_ layout: SidebarLayout, realize: NSRect) -> [Int] {
-        var rows = Set(rowViews.keys.compactMap { layout.position(of: $0) })
-        if !realize.isNull {
-            var i = layout.lastIndex(startingAtOrBefore: realize.minY) ?? 0
-            while i < layout.rows.count, layout.rows[i].y < realize.maxY {
-                rows.insert(i)
-                i += 1
-            }
-        }
-        return rows.sorted()
+        return true
     }
 
     /// How far in the held drag's gap starts: the x of the rows of the group its drop joins (`SidebarIndent`).

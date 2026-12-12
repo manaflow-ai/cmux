@@ -433,7 +433,8 @@ def base_covers(fetch: Fetch, *, repo: str, job: str, where: str, receipt_base: 
 LANE_JOBS = ("fast-gates",)
 LANE_ENDPOINT = "https://gh-events.cmux.com/github/lane-receipt"
 LANE_AUDIENCE = "cmux-ci-lane-receipt"
-LANE_CONTROLLER = "http://100.89.225.106:18765"  # scripts/ci/expected_wait.py DEFAULT_CONTROLLER
+import fleet_config  # noqa: E402
+LANE_CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 
 
 def lane_oidc_token(env=os.environ) -> str:

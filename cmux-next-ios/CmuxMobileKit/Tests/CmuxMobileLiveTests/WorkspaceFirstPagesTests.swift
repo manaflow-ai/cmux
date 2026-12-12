@@ -29,7 +29,7 @@ import Testing
     @Test func aMacKnownToPageShowsItsFirstListInParts() async {
         let macID = "first-pages-\(UUID().uuidString)"
         WorkspaceSync.notePages(true, macID: macID)
-        defer { WorkspaceSync.notePages(false, macID: macID) }
+        defer { WorkspaceSync.forgetPages(macID: macID) }
         let bound = await bind(daemon(pageRows: 14), macID: macID)
         #expect(bound.parts == [14, 28, 56])
         #expect(bound.whole.first == 100)
@@ -38,16 +38,30 @@ import Testing
         await bound.sync.unbind()
     }
 
-    /// The first connection to a Mac asks for the whole tree (an older Mac refuses a `limit`), and
-    /// remembers that the Mac pages for the next one.
-    @Test func aMacSeenForTheFirstTimeIsReadWholeAndRemembered() async {
+    /// The first connection to a Mac asks for the first page too, never the whole tree as one reply
+    /// (5.6 MB for 1,280 workspaces, which over cellular never came within the setup's bound): a Mac
+    /// that pages shows its list in parts, as on a later connection, and is remembered as paging.
+    @Test func aMacSeenForTheFirstTimeIsReadInPages() async {
         let macID = "first-pages-\(UUID().uuidString)"
-        defer { WorkspaceSync.notePages(false, macID: macID) }
-        #expect(!WorkspaceSync.listsFirstPage(macID))
+        defer { WorkspaceSync.forgetPages(macID: macID) }
+        #expect(WorkspaceSync.listsFirstPage(macID))
         let bound = await bind(daemon(pageRows: 14), macID: macID)
-        #expect(bound.parts.isEmpty)
+        #expect(bound.parts == [14, 28, 56])
         #expect(bound.whole.first == 100)
         #expect(WorkspaceSync.listsFirstPage(macID))
+        await bound.sync.unbind()
+    }
+
+    /// A Mac seen for the first time that does not page is read whole, and the next setup with it
+    /// asks for the whole tree.
+    @Test func aMacSeenForTheFirstTimeThatDoesNotPageIsReadWholeAndRemembered() async {
+        let macID = "first-pages-\(UUID().uuidString)"
+        defer { WorkspaceSync.forgetPages(macID: macID) }
+        let bound = await bind(daemon(pageRows: 0), macID: macID)
+        #expect(bound.parts.isEmpty)
+        #expect(bound.whole.first == 100)
+        #expect(bound.sync.tree?.workspaces.count == 100)
+        #expect(!WorkspaceSync.listsFirstPage(macID))
         await bound.sync.unbind()
     }
 
@@ -56,7 +70,7 @@ import Testing
     @Test func aMacThatNoLongerPagesIsReadWhole() async {
         let macID = "first-pages-\(UUID().uuidString)"
         WorkspaceSync.notePages(true, macID: macID)
-        defer { WorkspaceSync.notePages(false, macID: macID) }
+        defer { WorkspaceSync.forgetPages(macID: macID) }
         let bound = await bind(daemon(pageRows: 0), macID: macID)
         #expect(bound.parts.isEmpty)
         #expect(bound.whole.first == 100)
@@ -69,7 +83,7 @@ import Testing
     @Test func aShortListComesWholeInTheSetup() async {
         let macID = "first-pages-\(UUID().uuidString)"
         WorkspaceSync.notePages(true, macID: macID)
-        defer { WorkspaceSync.notePages(false, macID: macID) }
+        defer { WorkspaceSync.forgetPages(macID: macID) }
         let bound = await bind(daemon(pageRows: 200), macID: macID)
         #expect(bound.parts.isEmpty)
         #expect(bound.whole.first == 100)

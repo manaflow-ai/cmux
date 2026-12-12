@@ -57,6 +57,15 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     /// The line's frame after layout, exposed for geometry tests without exposing its layer.
     var drawnLineFrame: CGRect { line.frame }
 
+    /// The line frame for the current bounds and metrics, valid before `layout()` updates the layer.
+    var resolvedLineFrame: CGRect { resolvedLineFrame(restingWidth: restingLineWidth) }
+
+    func resolvedLineFrame(restingWidth: CGFloat) -> CGRect {
+        let width = restingWidth > 0 ? restingWidth : Metrics.lineWidth(Metrics.dividerThickness)
+        let minY = restingWidth > 0 ? 0 : min(max(0, lineMinY), bounds.height)
+        return CGRect(x: edgeOffset - width / 2, y: minY, width: width, height: bounds.height - minY)
+    }
+
     /// The hairline shows at rest when the sidebar border is on, else only
     /// on hover or while dragging, and never as hover feedback beside the
     /// curved main pane: the card's edge is the seam there, and the glow
@@ -105,11 +114,9 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     private func updateLineFrame() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let width = lineWidth
-        // `sidebar.border` on draws the whole edge under every style, beside the card too. Leo, 2026-11-12:
-        // "you've slightly regressed the border thing, the border divider."
-        let minY = restingLineWidth > 0 ? 0 : min(max(0, lineMinY), bounds.height)
-        line.frame = CGRect(x: edgeOffset - width / 2, y: minY, width: width, height: bounds.height - minY)
+        let frame = resolvedLineFrame
+        let width = frame.width
+        line.frame = frame
         let suppressLine = CornerFlush.isShellActive
         wallpaperRim.isHidden = suppressLine
         CATransaction.commit()

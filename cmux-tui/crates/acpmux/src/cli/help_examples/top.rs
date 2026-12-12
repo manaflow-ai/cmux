@@ -192,6 +192,20 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         )],
     ),
     (
+        "who",
+        &[
+            ("List the agents in this workspace", "acpmux who --workspace current"),
+            (
+                "Read a workspace roster as JSON",
+                "acpmux who --workspace cmux://workspace/ws_0123456789abcdef0123456789abcdef --json",
+            ),
+            (
+                "Find the session in a tab",
+                "acpmux who --tab cmux://tab/tab_0123456789abcdef0123456789abcdef",
+            ),
+        ],
+    ),
+    (
         "who-else",
         &[
             (

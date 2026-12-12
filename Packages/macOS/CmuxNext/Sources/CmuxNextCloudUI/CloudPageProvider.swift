@@ -1,4 +1,5 @@
 package import CmuxNextCloud
+import CmuxNextCompat
 package import CmuxNextDaemon
 package import CmuxNextPages
 package import CmuxNextSettings
@@ -39,6 +40,8 @@ package final class CloudPageProvider: PageProvider {
     private let account: Account?
     private var accountWatchers: [UUID: @MainActor (CmuxNextSettings.JSONValue) -> Void] = [:]
     private var observingAccount = false
+    /// The armed tracking of the account: one at a time, cancelled when the provider is released.
+    private var accountTracking: CancellableTracking.Held?
     private var lastAccount: CmuxNextSettings.JSONValue?
 
     /// - Parameters:
@@ -118,14 +121,16 @@ package final class CloudPageProvider: PageProvider {
     private func observeAccount() {
         guard let account, !accountWatchers.isEmpty else {
             observingAccount = false
+            accountTracking = nil // its end cancels it
             lastAccount = nil
             return
         }
         observingAccount = true
-        let value = withObservationTracking { account() } onChange: { [weak self] in
+        let (value, registration) = CancellableTracking.track { account() } onChange: { [weak self] in
             // task-owner: one hop per observed change, re-arms itself; ends with the last auth watcher
             Task { @MainActor in self?.observeAccount() }
         }
+        accountTracking = registration.held
         let changed = lastAccount.map { $0 != value } ?? false
         lastAccount = value
         if changed { for watcher in accountWatchers.values { watcher(value) } }

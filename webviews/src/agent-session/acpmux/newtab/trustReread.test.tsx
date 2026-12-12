@@ -3,7 +3,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { TrustSource } from "../folderTrust";
-import { useFolderTrustAsk } from "../useFolderTrustAsk";
+import { pageTrustRead, useFolderTrustAsk } from "../useFolderTrustAsk";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 // SHORTCUT FRAMES F2 (review of #31624): a parked New Tab spare drew the tab's folder before Cmd-T, but its trust
@@ -81,4 +81,49 @@ test("a kept New Tab adoption reads the folder's trust again", async () => {
   await act(async () => readDone);
   expect(reads).toBeGreaterThan(before);
   expect((view.ask as { state?: string } | undefined)?.state).toBe("ask");
+});
+
+// The host shows a New Tab page that took another folder only once its trust question is in place (the film of
+// 2026-12-07: the page came, then "the trust question came and the composer jumped down"). A folder with no kept
+// answer is read first: the host's wait (`window.cmuxAcpmuxTrustRead`) ends with that read, not before it.
+test("the host's wait for the trust question ends with the folder's read", async () => {
+  let answer: () => void = () => {};
+  const source: TrustSource = {
+    get: (cwd: string) =>
+      new Promise((resolve) => {
+        answer = () => resolve({ cwd, level: "unknown" });
+      }),
+    set: async () => ({}),
+  };
+  const view: { ask?: unknown } = {};
+  function Probe() {
+    const trust = useFolderTrustAsk(source, {
+      cwd: "/work/read-on-the-way",
+      family: "claude",
+      prompts: 0,
+      authority: "local",
+      visit: "visit-1",
+    });
+    view.ask = trust.ask;
+    return null;
+  }
+  await act(async () => root!.render(<Probe />));
+  let waited = false;
+  void pageTrustRead().then(() => {
+    waited = true;
+  });
+  await act(async () => {});
+  expect(view.ask).toBeUndefined();
+  expect(waited).toBe(false);
+  await act(async () => answer());
+  await act(async () => {});
+  expect((view.ask as { state?: string } | undefined)?.state).toBe("ask");
+  expect(waited).toBe(true);
+  // No read on the way: the wait ends at once.
+  let again = false;
+  void pageTrustRead().then(() => {
+    again = true;
+  });
+  await act(async () => {});
+  expect(again).toBe(true);
 });

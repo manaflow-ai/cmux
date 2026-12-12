@@ -1,4 +1,4 @@
-public import CoreGraphics
+import CoreGraphics
 import Foundation
 
 /// The App's half of a drag on the sidebar document (sidebar-v2 S5): the
@@ -14,7 +14,7 @@ public struct SidebarDocDrag {
     private var sectionOf: (SectionID) -> String?
     /// What a drop of these items may do beside each row (`drag_begin`).
     public var begin: ([String]) -> [String: SidebarDocAcceptance]
-    /// The drop: one move, one undo step.
+    /// The drop: one change, one undo step (`SidebarDocStore.drop`).
     public var drop: ([String], SidebarDocTarget) -> Void
     /// The adopt ref (`session_id`, `workspace_id`, `workspace_key`) of a workspace the document does not place yet.
     public var adoptRef: (WorkspaceID) -> [String: String]?
@@ -64,53 +64,12 @@ public struct SidebarDocDrag {
         return items.count == keys.count ? items : nil
     }
 
-    /// The drag geometry over `layout`'s rows (the list as drawn without
-    /// the dragged rows and the gap): one slot per workspace, group and
-    /// section row; folder rows take no drop.
-    public func geometry(_ layout: SidebarLayout, width: CGFloat, acceptance: [String: SidebarDocAcceptance],
-                         blocks: [String: SidebarRegionLayout] = [:]) -> (SidebarDragGeometry, [String: SidebarRow]) {
-        var slots: [SidebarDragGeometry.Slot] = []
-        var rows: [String: SidebarRow] = [:]
-        // The group header open at each depth, so a subgroup's slot names the group it sits in.
-        var headerAtDepth: [Int: GroupID] = [:]
-        for case var row in layout.rows {
-            guard let section = section(row.section) else { continue }
-            // A group's one row is its group's slot, as its header was: a drop goes before, into or after the group.
-            if let header = row.standingHeader { row = header }
-            let frame = CGRect(x: 0, y: row.y, width: width, height: row.height)
-            switch row.key {
-            case .workspace, .group, .item:
-                guard let id = item(row.key) else { continue }
-                var parent: String?
-                var kind = SidebarDragGeometry.Slot.Kind.row
-                if case let .group(group) = row.key {
-                    kind = .group
-                    headerAtDepth = headerAtDepth.filter { $0.key < row.depth }
-                    headerAtDepth[row.depth] = group
-                    parent = row.depth > 0 ? headerAtDepth[row.depth - 1].flatMap { item(.group($0)) } : nil
-                } else {
-                    parent = row.group.flatMap { item(.group($0)) }
-                }
-                slots.append(.init(key: id, item: id, section: section, parent: parent, frame: frame, kind: kind,
-                                   collapsed: kind == .group && row.isCollapsed))
-                rows[id] = row
-            case .section, .emptySection:
-                slots.append(.init(key: section, item: nil, section: section, frame: frame, kind: .section))
-                rows[section] = row
-            case .emptyGroup(let group):
-                // Its own key, the group as item and parent: a drop goes into the group, by the group's acceptance.
-                guard let id = item(.group(group)) else { continue }
-                let key = "empty:" + id
-                slots.append(.init(key: key, item: id, section: section, parent: id, frame: frame, kind: .emptyGroup))
-                rows[key] = row
-            case .block(let id):
-                // A block's items: tiles and rows of its own arrangement, at their base frames.
-                if let block = blocks[id] { slots += blockSlots(block, at: row.y) }
-            case .folder, .status, .listHeader, .doneFold, .showMore:
-                continue
-            }
-        }
-        return (SidebarDragGeometry(slots: slots, acceptance: acceptance), rows)
+    /// The drag geometry over `layout`'s rows (the list as drawn without the dragged rows and the gap): one slot per
+    /// workspace, group and section row and per block item, made as the drag's questions reach them
+    /// (`SidebarDocDragGeometry`).
+    func geometry(_ layout: SidebarLayout, width: CGFloat, acceptance: [String: SidebarDocAcceptance],
+                  blocks: [String: SidebarRegionLayout] = [:]) -> SidebarDocDragGeometry {
+        SidebarDocDragGeometry(self, layout: layout, width: width, acceptance: acceptance, blocks: blocks)
     }
 
     /// The anchor target of a list position (index counted without the moved items; in a group, among its
@@ -223,10 +182,10 @@ public struct SidebarDocDrag {
     }
 
     /// The chat move a refused `hit` makes (Leo 2026-11-19, a visible move between machines): a top-level slot of
-    /// one of `targets`' machine sections, which the document refuses as another machine's. Nil anywhere else, and
-    /// for a row with no chat to move (`targets` empty).
-    public static func chatMove(_ hit: SidebarDragGeometry.Hit, rows: [String: SidebarRow], targets: [MachineID]) -> DropPosition? {
-        guard hit.target == nil, !targets.isEmpty, let row = rows[hit.slot.key], case .machine(let machine) = row.section,
+    /// one of `targets`' machine sections, which the document refuses as another machine's. `row`: the list row the
+    /// hit's slot draws. Nil anywhere else, and for a row with no chat to move (`targets` empty).
+    public static func chatMove(_ hit: SidebarDragGeometry.Hit, row: SidebarRow?, targets: [MachineID]) -> DropPosition? {
+        guard hit.target == nil, !targets.isEmpty, let row, case .machine(let machine) = row.section,
               targets.contains(machine), case .position(let position) = display(hit, row: row), position.group == nil else { return nil }
         return position
     }

@@ -107,7 +107,7 @@ fn an_unregistered_claude_code_chats_send_starts_its_registration() {
 #[test]
 fn a_send_with_an_address_or_no_inbox_starts_nothing() {
     assert_eq!(auto_register_in(env(&DESKTOP), true), None, "--from");
-    let from = with(&[(crate::cli::sender::FROM_ENV, "reach-lane")]);
+    let from = with(&[(crate::sender::FROM_ENV, "reach-lane")]);
     assert_eq!(auto_register_in(env(&from), false), None, "ACPMUX_FROM");
     let inside = with(&[("ACPMUX_SESSION_ID", "s1"), ("ACPMUX_SESSION_TOKEN", "t")]);
     assert_eq!(auto_register_in(env(&inside), false), None, "an acpmux session");

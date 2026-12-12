@@ -14,7 +14,7 @@ struct SidebarRowGap {
 
     /// Base `y`, kept in the block while the card is in its last gap or short of the middle of the row under the
     /// block: among list rows "before the row below" is the gap's own place, under a block it is another section.
-    func held(_ y: CGFloat, in geometry: SidebarDragGeometry, x: CGFloat) -> CGFloat {
+    func held(_ y: CGFloat, in geometry: SidebarDocDragGeometry, x: CGFloat) -> CGFloat {
         guard let hold, let top = self.y, y >= top else { return y }
         guard y > top, let hit = geometry.hit(CGPoint(x: x, y: y)) else { return hold }
         let below = abs(hit.slot.frame.minY - top) < 0.5 && y < hit.slot.frame.midY && (hit.zone == .before || hit.slot.kind == .section)
@@ -47,7 +47,7 @@ extension SidebarListViewComponents {
 
     /// The base y a document drag's drop is hit-tested at, from the rest shape's centre `displayY`; nil keeps the
     /// drag's target (a turn back short of its hysteresis).
-    func docDragBaseY(_ drag: SidebarListDrag, geometry: SidebarDragGeometry, rows: [String: SidebarRow], displayY: CGFloat, x: CGFloat, edges: Bool = true) -> CGFloat? {
+    func docDragBaseY(_ drag: SidebarListDrag, geometry: SidebarDocDragGeometry, displayY: CGFloat, x: CGFloat, edges: Bool = true) -> CGFloat? {
         guard let gap = rowGap(drag) else { return baseY(displayY: displayY, blockGap: drag.blockTarget, bases: drag.blockBases) } // tiles: the centre
         var y = SidebarDragGeometry.baseY(displayY: displayY, gapY: gap.y, gapHeight: gap.height)
         if !edges { return gap.held(y, in: geometry, x: x) } // on the stuck header the centre alone decides
@@ -61,7 +61,7 @@ extension SidebarListViewComponents {
         guard let edge = geometry.edgeY(top: top, bottom: top + height, x: x, movingUp: drag.movingUp, gapY: gap.y,
                                         gapHeight: gap.height, current: drag.docTarget, reversing: reversing) else { return nil }
         // Into a block from the list the centre decides, as before: half the card over the block's last row.
-        if let hit = geometry.hit(CGPoint(x: x, y: edge)), rows[hit.slot.key] != nil || (drag.blockTarget != nil && hit.slot.kind == .row) { y = edge }
+        if let hit = geometry.hit(CGPoint(x: x, y: edge)), geometry.row(for: hit.slot) != nil || (drag.blockTarget != nil && hit.slot.kind == .row) { y = edge }
         return gap.held(y, in: geometry, x: x)
     }
 }

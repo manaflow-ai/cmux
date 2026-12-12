@@ -12,9 +12,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("test_reds", ROOT / "scripts/ci/test_reds.py")
-reds = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(reds)
+sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/test_reds.py")))
+import test_reds as reds  # by name: one module object per file (tests/test_script_module_loads.py)
 
 FIXTURES = ROOT / "tests/fixtures/test_reds"
 # cmux#26346's head 1caa870b, run 40620080851 (attempt 3, job 122609320390), and the feat-cmux-next run its swift
@@ -1851,7 +1850,10 @@ class BunTestReds(unittest.TestCase):
         found = reds.read(killed)
         self.assertEqual(found.failed, {"test/zz-capture/slow.test.ts > first"})
         self.assertEqual(found.crashes, ["the test process crashed (signal 9)"])
-        self.assertEqual(found.truncated, ["a bun test run printed no ` N pass` / ` N fail` summary before the log ended"])
+        # test_reds names what killed a cut-short run (cmux-infra#3998): the fixture's own Killed line.
+        self.assertEqual(found.truncated, ["a bun test run printed no ` N pass` / ` N fail` summary before the log ended "
+                                           "(bash: line 28: 11554 Killed                  timeout -s KILL 5 bun test "
+                                           "./test/zz-capture/slow.test.ts 2>&1)"])
         self.assertTrue(reds.classify(killed, killed, "fast checks").own)
 
     def test_the_same_bun_failure_on_both_sides_is_a_base_red_and_a_new_one_is_its_own(self):
@@ -2798,6 +2800,29 @@ class CutShortWordsAreWords(unittest.TestCase):
                      "##[error]2 test(s) never finished"):
             with self.subTest(line=line):
                 self.assertEqual(reds.read(log(line, *self.GO)).truncated, [line.removeprefix("##[error]")])
+
+
+class AnAssertionMessageQuotingCrashWordsIsNotACrash(unittest.TestCase):
+    """cmux#76419, run 47811592468: test_ci_pr_runner_pool's assertNotIn printed a whole workflow file whose comment
+    quotes SwiftPM's "Exited with unexpected signal code N"; the log read as "the test process crashed (no signal
+    named)" and land-judge refused a normal exit 1 with named failures."""
+
+    FAILS = ("FAIL: test_b (m.T.test_b)\nTraceback (most recent call last):\n"
+             "AssertionError: 'x' unexpectedly found in 'name: CI\\n# SwiftPM (\"Exited with unexpected signal code N\")'\n"
+             "FAILED (failures=1)\n##[error]Process completed with exit code 1.\n")
+
+    def test_crash_words_inside_an_assertion_message_are_no_crash(self):
+        found = reds.read(self.FAILS)
+        self.assertEqual(found.crashes, [])
+        self.assertIn("test_b (m.T.test_b)", " ".join(found.failed))
+
+    def test_the_same_words_on_their_own_line_still_crash(self):
+        found = reds.read("error: Exited with unexpected signal code 11\n" + self.FAILS)
+        self.assertTrue(found.crashes)
+
+    def test_a_signal_exit_after_an_assertion_still_crashes(self):
+        found = reds.read(self.FAILS.replace("exit code 1", "exit code 139"))
+        self.assertTrue(found.crashes)
 
 
 class UnittestOutputQuotingADiagnosticIsNotACrash(unittest.TestCase):

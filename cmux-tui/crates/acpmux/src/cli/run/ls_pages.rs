@@ -18,7 +18,7 @@ use anyhow::Result;
 use cmux_json::JsonSet as _;
 use serde_json::Value;
 
-use crate::cli::errors::{AppError, Code};
+use crate::errors::{AppError, Code};
 
 /// Initial rows per page. A complete census learns a fuller page size from the first
 /// successful reply; explicit one-page reads keep the requested count.

@@ -1,10 +1,23 @@
+import type { Principal } from "@cmux/ownership"
 import { authenticate } from "../auth.ts"
 import type { Env } from "../env.ts"
 import { readRawBody, timingSafeEqual } from "../ingress/verify.ts"
 import { handleAdminFlags } from "./admin.ts"
 import { evaluateAll } from "./evaluate.ts"
-import { forwardExposuresToPostHog, MAX_EXPOSURE_BODY_BYTES, parseExposureBatch } from "./exposures.ts"
+import {
+  forwardEventsToPostHog,
+  forwardExposuresToPostHog,
+  MAX_EXPOSURE_BODY_BYTES,
+  parseExposureBatch,
+  parseProductEventBatch,
+  safeAppVersion,
+  safeChannel,
+  safeCommit,
+  safeId,
+  safePlatform
+} from "./exposures.ts"
 import { readCompiledSnapshot, storeFromEnv } from "./store.ts"
+import { activeFlagKeysFromMap, logEvaluate } from "./telemetry.ts"
 import { envFromWorker, type EvaluationContext, type JsonValue } from "./types.ts"
 
 /**
@@ -13,7 +26,8 @@ import { envFromWorker, type EvaluationContext, type JsonValue } from "./types.t
  * Public client endpoints (zero DB queries on warm isolates):
  *   POST /v1/flags/evaluate       evaluate flags for client traits (+ verified bearer identity when signed in)
  *   GET  /v1/flags/evaluate       anonymous/query-param evaluation with exact result ETag + 304
- *   POST /v1/flags/exposures      lazy exposure batch forwarded non-blocking to PostHog `/batch/`
+ *   POST /v1/flags/exposures      lazy exposure batch forwarded non-blocking to PostHog `/batch/` + Axiom
+ *   POST /v1/flags/events         closed-schema product funnel events enriched with active flags -> PostHog + Axiom
  *
  * Internal control-plane endpoints (`FEATURE_FLAGS_ADMIN_TOKEN`):
  *   /internal/v1/flags/*          CRUD, targeting rules, rollouts, overrides, segments, history, rollback, simulate, promote
@@ -61,16 +75,20 @@ const sanitizeTraits = (raw: unknown): Record<string, JsonValue> | undefined => 
   return count > 0 ? out : undefined
 }
 
+const resolveVerifiedPrincipal = async (env: Env, request: Request): Promise<Principal | undefined> => {
+  const authHeader = request.headers.get("authorization") ?? ""
+  const token = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : undefined
+  return token ? await authenticate(env, token).catch(() => undefined) : undefined
+}
+
 const buildContextFromRequest = async (
   env: Env,
   request: Request,
   raw: Record<string, unknown>
-): Promise<EvaluationContext> => {
+): Promise<{ readonly evalCtx: EvaluationContext; readonly principal: Principal | undefined }> => {
   // Never trust client-claimed auth identity fields; resolve them only from a verified Bearer token.
   // Emails and email domains are populated only when verified (Principal.email_verified === true).
-  const authHeader = request.headers.get("authorization") ?? ""
-  const token = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : undefined
-  const principal = token ? await authenticate(env, token).catch(() => undefined) : undefined
+  const principal = await resolveVerifiedPrincipal(env, request)
   const verifiedEmail = principal?.email_verified === true && typeof principal.email === "string" && principal.email.trim().length > 0
     ? principal.email.trim()
     : undefined
@@ -83,20 +101,23 @@ const buildContextFromRequest = async (
   const installId = optString(raw.installId, 128)
   const rawDistinct = optString(raw.distinctId, 200)
   return {
-    distinctId: rawDistinct ?? principal?.user ?? installId,
-    installId,
-    deviceId: optString(raw.deviceId, 128),
-    userId: principal?.user,
-    teamId: principal?.team,
-    email: verifiedEmail,
-    emailDomain: verifiedDomain,
-    channel: optString(raw.channel, 32),
-    platform: optString(raw.platform, 32),
-    appVersion: optString(raw.appVersion, 64) ?? optString(request.headers.get("x-cmux-client-version"), 64),
-    osVersion: optString(raw.osVersion, 64),
-    country: cfCountry,
-    cohort: optString(raw.cohort, 64),
-    traits: sanitizeTraits(raw.traits)
+    principal,
+    evalCtx: {
+      distinctId: rawDistinct ?? principal?.user ?? installId,
+      installId,
+      deviceId: optString(raw.deviceId, 128),
+      userId: principal?.user,
+      teamId: principal?.team,
+      email: verifiedEmail,
+      emailDomain: verifiedDomain,
+      channel: optString(raw.channel, 32),
+      platform: optString(raw.platform, 32),
+      appVersion: optString(raw.appVersion, 64) ?? optString(request.headers.get("x-cmux-client-version"), 64),
+      osVersion: optString(raw.osVersion, 64),
+      country: cfCountry,
+      cohort: optString(raw.cohort, 64),
+      traits: sanitizeTraits(raw.traits)
+    }
   }
 }
 
@@ -106,6 +127,7 @@ const matchesEtag = (header: string | null, etag: string): boolean =>
 const handleEvaluate = async (env: Env, request: Request): Promise<Response> => {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS })
   if (request.method !== "GET" && request.method !== "POST") return fail(405, "method.not_allowed", "GET or POST only", CORS)
+  const startedAt = Date.now()
   const flagEnv = envFromWorker(env.ENVIRONMENT)
   let snapshot
   try {
@@ -138,6 +160,8 @@ const handleEvaluate = async (env: Env, request: Request): Promise<Response> => 
     rawBody = {
       distinctId: u.searchParams.get("distinctId") ?? undefined,
       installId: u.searchParams.get("installId") ?? undefined,
+      crashInstallId: u.searchParams.get("crashInstallId") ?? undefined,
+      commit: u.searchParams.get("commit") ?? undefined,
       deviceId: u.searchParams.get("deviceId") ?? undefined,
       channel: u.searchParams.get("channel") ?? undefined,
       platform: u.searchParams.get("platform") ?? undefined,
@@ -149,7 +173,7 @@ const handleEvaluate = async (env: Env, request: Request): Promise<Response> => 
     if (keysParam) keys = keysParam.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 100)
   }
 
-  const evalCtx = await buildContextFromRequest(env, request, rawBody)
+  const { evalCtx, principal } = await buildContextFromRequest(env, request, rawBody)
   const hasBearer = !!(request.headers.get("authorization") ?? "").trim()
   const result = await evaluateAll(snapshot, evalCtx, { keys })
   const headers: Record<string, string> = {
@@ -158,9 +182,24 @@ const handleEvaluate = async (env: Env, request: Request): Promise<Response> => 
     vary: "Authorization, X-Cmux-Client-Version",
     "x-cmux-flags-env": flagEnv,
     "x-content-type-options": "nosniff",
-    "cache-control": hasBearer ? "private, no-store" : "private, max-age=60"
+    "cache-control": request.method === "POST" || hasBearer ? "private, no-store" : "private, max-age=5"
   }
-  if (request.method === "GET" && !hasBearer && matchesEtag(request.headers.get("if-none-match"), result.etag)) {
+  const notModified = request.method === "GET" && !hasBearer && matchesEtag(request.headers.get("if-none-match"), result.etag)
+  logEvaluate({
+    env: flagEnv,
+    ms: Date.now() - startedAt,
+    flagCount: Object.keys(result.flags).length,
+    activeFlags: activeFlagKeysFromMap(result.featureFlags),
+    channel: safeChannel(evalCtx.channel),
+    platform: safePlatform(evalCtx.platform),
+    appVersion: safeAppVersion(evalCtx.appVersion),
+    commit: safeCommit(rawBody.commit),
+    installId: safeId(evalCtx.installId, 128),
+    crashInstallId: safeId(rawBody.crashInstallId, 128),
+    authenticated: Boolean(principal?.user),
+    notModified
+  })
+  if (notModified) {
     return new Response(null, { status: 304, headers })
   }
   return Response.json(result, { status: 200, headers })
@@ -179,8 +218,29 @@ const handleExposures = async (env: Env, request: Request, ctx: ExecutionContext
   }
   const parsed = parseExposureBatch(body)
   if (typeof parsed === "string") return fail(400, "validation.invalid", parsed, CORS)
-  ctx.waitUntil(forwardExposuresToPostHog(env, parsed))
+  const principal = await resolveVerifiedPrincipal(env, request)
+  const verified = principal ? { userId: principal.user, teamId: principal.team } : undefined
+  ctx.waitUntil(forwardExposuresToPostHog(env, parsed, verified))
   return json(202, { accepted: parsed.exposures.length }, CORS)
+}
+
+const handleEvents = async (env: Env, request: Request, ctx: ExecutionContext): Promise<Response> => {
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS })
+  if (request.method !== "POST") return fail(405, "method.not_allowed", "POST only", CORS)
+  const raw = await readRawBody(request, MAX_EXPOSURE_BODY_BYTES)
+  if (!raw.ok) return fail(raw.status, "validation.too_large", raw.message, CORS)
+  let body: unknown
+  try {
+    body = JSON.parse(raw.text)
+  } catch {
+    return fail(400, "validation.invalid", "invalid JSON", CORS)
+  }
+  const parsed = parseProductEventBatch(body)
+  if (typeof parsed === "string") return fail(400, "validation.invalid", parsed, CORS)
+  const principal = await resolveVerifiedPrincipal(env, request)
+  const verified = principal ? { userId: principal.user, teamId: principal.team } : undefined
+  ctx.waitUntil(forwardEventsToPostHog(env, parsed, verified))
+  return json(202, { accepted: parsed.events.length }, CORS)
 }
 
 export const handleFeatureFlags = async (
@@ -191,6 +251,7 @@ export const handleFeatureFlags = async (
 ): Promise<Response> => {
   if (path === "/v1/flags/evaluate") return handleEvaluate(env, request)
   if (path === "/v1/flags/exposures") return handleExposures(env, request, ctx)
+  if (path === "/v1/flags/events") return handleEvents(env, request, ctx)
   if (path === "/internal/v1/flags" || path.startsWith("/internal/v1/flags/")) {
     if (!checkAdmin(env, request)) return fail(401, "auth.invalid", "invalid admin token")
     const store = storeFromEnv(env)

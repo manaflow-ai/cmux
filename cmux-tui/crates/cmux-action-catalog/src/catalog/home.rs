@@ -141,48 +141,6 @@ pub static ACTIONS: &[Action] = &[
         ..Action::DEFAULT
     },
     Action {
-        id: "home.toggleChiefPet",
-        group: GROUP,
-        title: t("HomeActions", "action.home.toggleChiefPet", "Show Chief Pet"),
-        keywords: &["chief", "pet", "mascot", "floating", "companion", "show", "hide", "toggle", "buddy", "notifications"],
-        category: "window",
-        symbol: "pawprint",
-        surfaces: PALETTE | MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        cli_name: "action home-toggle-chief-pet",
-        main_menu: Some("view"),
-        is_person_only: true,
-        ..Action::DEFAULT
-    },
-    Action {
-        id: "home.messageChiefPet",
-        group: GROUP,
-        title: t("HomeActions", "action.home.messageChiefPet", "Message the Chief"),
-        keywords: &["chief", "pet", "message", "reply", "ask", "chat", "mini", "floating", "summon", "quick"],
-        category: "window",
-        symbol: "bubble.left",
-        surfaces: PALETTE | KEYBOARD,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        cli_name: "action home-message-chief-pet",
-        is_person_only: true,
-        ..Action::DEFAULT
-    },
-    Action {
-        id: "home.messageChiefFromAnyApp",
-        group: GROUP,
-        title: t("HomeActions", "action.home.messageChiefFromAnyApp", "Message the Chief from Any App"),
-        keywords: &["chief", "pet", "message", "reply", "ask", "chat", "global", "hotkey", "hot key", "summon"],
-        default_shortcut: Some(Shortcut { key: "c", modifiers: CTRL | OPT | CMD }),
-        category: "window",
-        symbol: "bubble.left",
-        surfaces: KEYBOARD,
-        surface_plan: SurfacePlan { palette: Decision::Exempt("familyMember"), cli: Some(Decision::Exempt("familyMember")), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        cli_name: "action home-message-chief-from-any-app",
-        is_person_only: true,
-        is_global_hot_key: true,
-        ..Action::DEFAULT
-    },
-    Action {
         id: "home.attachFiles",
         group: GROUP,
         title: t("HomeActions", "action.home.attachFiles", "Attach Files…"),

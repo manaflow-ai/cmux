@@ -42,7 +42,7 @@ impl PeerAuth {
     /// Make this launch's token (`local_app::create_secret`).
     pub fn create(home: &Path) -> anyhow::Result<Self> {
         let path = token_path(home);
-        let token = super::local_app::create_secret(&path)?;
+        let token = crate::server::local_app::create_secret(&path)?;
         Ok(Self { token, path })
     }
 

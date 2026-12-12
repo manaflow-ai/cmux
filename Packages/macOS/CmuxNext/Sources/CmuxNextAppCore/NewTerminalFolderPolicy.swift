@@ -1,0 +1,63 @@
+public import CmuxNextAgentPane
+public import CmuxNextDaemon
+public import CmuxNextDaemonService
+
+/// Folder-resolution rules for a new terminal opened beside a tab or New Tab page
+/// (`docs/cmux-next/new-terminal-folder.md`). Kept in `CmuxNextAppCore` so policy logic stays
+/// outside `CmuxNextApp` (SW14).
+public struct NewTerminalFolderPolicy {
+    public init() {}
+    /// Ghostty's `working-directory` for a new tab or split in `pane` on `daemon` when nothing
+    /// named or inherited a folder and the workspace holds no terminal tab for the daemon's
+    /// resolver to inherit from (`docs/cmux-next/new-terminal-folder.md` step 4). Nil when the
+    /// workspace holds a terminal tab (so the daemon's `new_terminal_cwd` wins), on another
+    /// machine, or when Ghostty's `working-directory` is unset or `inherit`.
+    @MainActor public static func fallbackFolder(
+        in pane: PaneModel,
+        on daemon: DaemonService,
+        configuredFolder: () -> String?
+    ) -> String? {
+        guard daemon.isLocal else { return nil }
+        let workspace = daemon.store.workspace(containing: pane.handle)
+        let hasTerminal = workspace?.screens.contains { screen in
+            screen.panes.contains { $0.tabs.contains { $0.kind == .pty } }
+        } ?? pane.tabs.contains { $0.kind == .pty }
+        guard !hasTerminal else { return nil }
+        return configuredFolder()
+    }
+
+    /// The folder a new terminal inherits from a tab or the window/workspace trail: an explicit
+    /// agent-home pick stops inheritance (returns `nil`), otherwise the tab's own folder wins
+    /// before consulting the trail.
+    @MainActor public static func inheritedFolder(
+        pickedAgentHome: Bool,
+        tabFolder: () -> String?,
+        trailFolder: () -> String?
+    ) -> String? {
+        guard !pickedAgentHome else { return nil }
+        return tabFolder() ?? trailFolder()
+    }
+
+    /// Filters a New Tab page's folder for terminal inheritance on this Mac: home (`~`), paths
+    /// above it, and agent-home folders are dropped so they do not shadow window inheritance,
+    /// daemon `new_terminal_cwd`, or Ghostty's `working-directory`.
+    public nonisolated static func localPageFolder(_ cwd: String?, agentHomes: AgentHome? = nil) -> String? {
+        cwd.flatMap { AgentHome.isHomeOrAbove($0) || agentHomes?.contains($0) == true ? nil : $0 }
+    }
+
+    /// The start folder for a terminal opened via a new workspace's first New Tab page handler:
+    /// an explicit request folder wins, an explicit agent-home pick returns `nil`, otherwise
+    /// `pageCwd` -> `uninherited` -> `inherited` -> `tabCwd`.
+    @MainActor public static func resolvedFirstPageCwd(
+        explicit: String?,
+        pageCwd: String?,
+        pickedAgentHome: Bool,
+        uninherited: () -> String?,
+        inherited: () -> String?,
+        tabCwd: String?
+    ) -> String? {
+        if let explicit { return explicit }
+        guard !pickedAgentHome else { return nil }
+        return pageCwd ?? uninherited() ?? inherited() ?? tabCwd
+    }
+}

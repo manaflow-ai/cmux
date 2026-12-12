@@ -1,143 +1,165 @@
 public import AppKit
 
-/// How the browser toolbar's profile menu opens (Leo 2026-11-25, of Helium's toolbar profile menu: "yeah even helium
-/// has a profile..."; "just... improve hte browser omnibar situation, obviously"). Every look holds the same rows; they
-/// differ in how the tab's profile leads and how much shows at once. The variants are shown side by side in the pull
-/// request that added them (cmux#55597). `card` is the one Settings > Experiments > Browser Profile Card opens; with
-/// it off the app opens `list` without the account row or the avatars, cmux#51248's menu.
+/// Retained for caller compatibility; the browser toolbar's profile menu now uses one compact ``GlassMenu`` layout.
 public nonisolated enum BrowserProfileMenuStyle: String, CaseIterable, Sendable {
-    /// Helium's and Chrome's: a card with the profile's large avatar and name; the other profiles; New Browser Profile,
-    /// New Incognito Window and Manage Browser Profiles together; the profile's own actions folded into Customize
-    /// Profile.
     case card
-    /// The card, then every row flat, Manage Browser Profiles last (cmux#51248's order under the card).
     case cardFlat
-    /// No card: the profile as the first row (its small avatar, name and why the tab has it), every row flat.
     case list
 }
 
 extension ActionRegistry {
-    /// The browser toolbar's profile button menu for the tab `tabKey` (https://github.com/manaflow-ai/cmux/issues/42437),
-    /// in the order of cmuxterm-hq RFD 0050, D2, as `style` lays it out (``BrowserProfileMenuStyle``):
+    /// Maximum number of quick-switch profiles shown directly at the top level of the browser profile menu.
+    public nonisolated static let maxQuickBrowserProfiles = 5
+
+    /// Fixed wire ID of cmux's built-in clean agent profile (`BrowserPageService.agentBrowserProfileID`).
+    public nonisolated static let agentBrowserProfileID = "a9e70000-0000-4000-8000-00000000c0de"
+
+    /// Profiles created for internal agent automation, lab sandboxes, or test probes are tucked under
+    /// **Other Profiles** so the top-level switcher stays focused on the user's real profiles.
+    public nonisolated static func isInternalBrowserProfile(id: String, name: String) -> Bool {
+        if id.lowercased() == agentBrowserProfileID { return true }
+        let lowered = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lowered.isEmpty else { return false }
+        let prefixes = ["lab-", "lab_", "e2e-", "e2e_", "test-", "test_", "probe-", "probe_", "smoke-", "smoke_"]
+        if prefixes.contains(where: { lowered.hasPrefix($0) }) { return true }
+        let markers = ["-lab-", "_lab_"]
+        if markers.contains(where: { lowered.contains($0) }) { return true }
+        let suffixes = ["-lab", "_lab", "-probe", "_probe"]
+        return suffixes.contains(where: { lowered.hasSuffix($0) })
+    }
+
+    /// Combines persisted frecency scores with open browser tab profile IDs (+0.5 per open tab).
+    public nonisolated static func combineBrowserProfileScores(frecency: [String: Double], openTabProfiles: [String]) -> [String: Double] {
+        var scores = frecency.filter { $0.value > 0.01 }
+        for id in openTabProfiles { scores[id, default: 0] += 0.5 }
+        return scores
+    }
+
+    /// Splits switchable profiles (excluding `current`) into at most `limit` top-level profiles ranked by descending
+    /// usage score (stable on ties), overflow user profiles, and hidden internal/test profiles.
+    public nonisolated static func partitionBrowserProfiles(
+        current: String,
+        profiles: [(id: String, title: String)],
+        scores: [String: Double] = [:],
+        limit: Int = maxQuickBrowserProfiles
+    ) -> (quick: [(id: String, title: String)], overflow: [(id: String, title: String)], internalProfiles: [(id: String, title: String)]) {
+        var regular: [(offset: Int, profile: (id: String, title: String))] = []
+        var internalProfiles: [(id: String, title: String)] = []
+        for (offset, profile) in profiles.enumerated() where profile.id != current {
+            if isInternalBrowserProfile(id: profile.id, name: profile.title) {
+                internalProfiles.append(profile)
+            } else {
+                regular.append((offset, profile))
+            }
+        }
+        regular.sort { lhs, rhs in
+            let leftScore = scores[lhs.profile.id, default: 0]
+            let rightScore = scores[rhs.profile.id, default: 0]
+            if leftScore != rightScore { return leftScore > rightScore }
+            return lhs.offset < rhs.offset
+        }
+        let capped = max(0, limit)
+        let ordered = regular.map(\.profile)
+        return (
+            quick: Array(ordered.prefix(capped)),
+            overflow: Array(ordered.dropFirst(capped)),
+            internalProfiles: internalProfiles
+        )
+    }
+
+    /// The browser toolbar's profile button menu for the tab `tabKey`, designed for cmux's ``GlassMenu``:
     ///
-    /// 1. the tab's own profile (`current`): with `header`, its card (its avatar `image`, its name `title` and why the
-    ///    tab has it, `subtitle`, `BrowserProfileBadge.menuHeader`), or in `list` one row of the three; without, its
-    ///    checked row among the others. It runs nothing.
-    /// 2. with `account` (who is signed in to cmux, their picture), one quiet row "Signed in as …" opening Accounts.
-    /// 3. one row per other profile in `profiles` (`id`, shown `title`, its avatar from `images`), moving the tab with
-    ///    `browserProfile.moveTab`. With `workspace`, holding Option turns the row into "Use … for This Workspace"
-    ///    (`browserProfile.setWorkspaceDefault`).
-    /// 4. New Browser Profile and New Incognito Window (in `card`, with Manage Browser Profiles).
-    /// 5. the tab's profile's own menu as the catalog places it (New Tab, Window and Workspace with it, Rename,
-    ///    Appearance, Manage Extensions, Clear Browsing Data, Delete), in `card` folded into Customize Profile, unless
-    ///    `profileActions` is false (an incognito tab's data is no profile's).
-    /// 6. Import from Browser and the Web Store, then (but in `card`) Manage Browser Profiles (Settings, on the profiles
-    ///    card).
+    /// 1. Current profile header (avatar, name, and why this tab has it — non-interactive).
+    /// 2. Up to ``maxQuickBrowserProfiles`` recent/most-used profiles, each switching with `profileSwitchAction`.
+    ///    Overflow and internal/test profiles tuck cleanly into **Other Profiles** (omitted when empty).
+    /// 3. Footer actions: **Add Profile…** and **New Incognito Window**.
     ///
-    /// Every row is a palette action (`MenuPaletteParityTests`).
-    public func makeBrowserProfileMenu(tabKey: String, current: String, profiles: [(id: String, title: String)],
-                                       profileActions: Bool = true,
-                                       header: (title: String, subtitle: String?, image: NSImage?)? = nil,
-                                       workspace: String? = nil, style: BrowserProfileMenuStyle = .card,
-                                       account: (name: String, image: NSImage?)? = nil,
-                                       images: [String: NSImage] = [:],
-                                       profileSwitchAction: ActionID = "browserProfile.moveTab") -> NSMenu {
+    /// Every clickable row runs a registered command-palette action (`MenuPaletteParityTests`).
+    public func makeBrowserProfileMenu(
+        tabKey: String,
+        current: String,
+        profiles: [(id: String, title: String)],
+        profileActions: Bool = true,
+        header: (title: String, subtitle: String?, image: NSImage?)? = nil,
+        workspace: String? = nil,
+        style: BrowserProfileMenuStyle = .card,
+        account: (name: String, image: NSImage?)? = nil,
+        images: [String: NSImage] = [:],
+        profileSwitchAction: ActionID = "browserProfile.moveTab",
+        usageScores: [String: Double] = [:]
+    ) -> NSMenu {
+        _ = (profileActions, workspace, style, account)
         let target = ActionTargetRef(kind: .tab, id: tabKey)
         let menu = NSMenu()
+
         if let header {
             let item = NSMenuItem(title: header.title, action: nil, keyEquivalent: "")
             item.image = header.image
             if #available(macOS 14.4, *) { item.subtitle = header.subtitle }
-            // The card draws the three larger; the row's own image and subtitle stay for VoiceOver and the tests.
-            if style != .list { item.view = MenuProfileCardView(title: header.title, subtitle: header.subtitle, image: header.image) }
+            item.isEnabled = false
+            item.identifier = Self.browserProfileHeaderID
+            menu.addItem(item)
+        } else if let active = profiles.first(where: { $0.id == current }) {
+            let item = NSMenuItem(title: active.title, action: nil, keyEquivalent: "")
+            item.state = .on
+            item.image = images[active.id]
             item.isEnabled = false
             item.identifier = Self.browserProfileHeaderID
             menu.addItem(item)
         }
-        if let account, let item = makeContextMenuItem(for: "accounts.show", in: .browserPage,
-                                                       title: Self.browserProfileSignedInAs(account.name)) {
-            item.image = account.image
-            item.identifier = Self.browserProfileAccountID
-            if style != .list, header != nil {
-                // Under the card, as the line under Chrome's: no separator between them.
-                menu.addItem(item)
-            } else {
-                if !menu.items.isEmpty { menu.addItem(.separator()) }
-                menu.addItem(item)
+
+        func profileRow(_ profile: (id: String, title: String)) -> NSMenuItem? {
+            guard let item = makeContextMenuItem(
+                for: profileSwitchAction,
+                in: .browserPage,
+                target: target,
+                arguments: ["browserProfile": .string(profile.id)],
+                title: profile.title
+            ) else { return nil }
+            item.image = images[profile.id]
+            return item
+        }
+
+        let partitioned = Self.partitionBrowserProfiles(current: current, profiles: profiles, scores: usageScores)
+        var switchSection: [NSMenuItem] = partitioned.quick.compactMap(profileRow)
+
+        let overflowRows = partitioned.overflow.compactMap(profileRow)
+        let internalRows = partitioned.internalProfiles.compactMap(profileRow)
+        if !overflowRows.isEmpty || !internalRows.isEmpty {
+            let other = NSMenuItem(title: Self.browserProfileOtherProfiles, action: nil, keyEquivalent: "")
+            other.image = rowIcon("person.2")
+            other.identifier = Self.browserProfileOtherProfilesID
+            let submenu = NSMenu(title: other.title)
+            overflowRows.forEach(submenu.addItem)
+            if !overflowRows.isEmpty && !internalRows.isEmpty { submenu.addItem(.separator()) }
+            internalRows.forEach(submenu.addItem)
+            Self.dropStraySeparators(submenu)
+            if !submenu.items.isEmpty {
+                other.submenu = submenu
+                switchSection.append(other)
             }
         }
-        if !menu.items.isEmpty { menu.addItem(.separator()) }
-        for profile in profiles {
-            guard profile.id != current else {
-                guard header == nil else { continue }
-                let item = NSMenuItem(title: profile.title, action: nil, keyEquivalent: "")
-                item.state = .on
-                item.image = images[profile.id]
-                menu.addItem(item)
-                continue
-            }
-            guard let item = makeContextMenuItem(for: profileSwitchAction, in: .browserPage, target: target,
-                                                 arguments: ["browserProfile": .string(profile.id)], title: profile.title) else { continue }
-            if let image = images[profile.id] { item.image = image }
-            menu.addItem(item)
-            // Option: the workspace's profile, for the tabs made in it from now on (this tab keeps its own).
-            if let workspace,
-               let alternate = makeContextMenuItem(for: "browserProfile.setWorkspaceDefault", in: .browserPage,
-                                                   target: ActionTargetRef(kind: .workspace, id: workspace),
-                                                   arguments: ["browserProfile": .string(profile.id)],
-                                                   title: Self.browserProfileUseForWorkspace(profile.title)) {
-                alternate.isAlternate = true
-                alternate.keyEquivalentModifierMask = .option
-                if let image = images[profile.id] { alternate.image = image }
-                menu.addItem(alternate)
-            }
+
+        if !switchSection.isEmpty {
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            switchSection.forEach(menu.addItem)
         }
-        let manage = makeContextMenuItem(for: "openSettings", in: .browserPage,
-                                         arguments: ["section": .string("rooms"), "setting": .string("card.browserProfiles")],
-                                         title: Self.browserProfileManage)
-        if style == .card { manage?.image = rowIcon("person.2.badge.gearshape") }
-        var parts: [[NSMenuItem]] = []
-        // New Browser Profile is a row of the profile's own menu too; here it leads, beside New Incognito Window.
-        var creation = makeContextMenu(for: .browserPage, target: target, entries: [.action("browserProfile.new"), .action("newIncognitoWindow")])
-            .itemsRemoved()
-        if style == .card, let manage { creation.append(manage) }
-        parts.append(creation)
-        if profileActions {
-            let own = makeContextMenu(for: .browserProfile, target: ActionTargetRef(kind: .browserProfile, id: current),
-                                      arguments: ["tab": .target(target)], customize: false)
-            for item in own.items where Self.menuRun(of: item)?.id == "browserProfile.new" { own.removeItem(item) }
-            if style == .card {
-                // Helium's Customize Profile: the profile's own rows one level down, so the menu stays short.
-                let rows = own.itemsRemoved()
-                if rows.contains(where: { !$0.isSeparatorItem }) {
-                    let customize = NSMenuItem(title: Self.browserProfileCustomize, action: nil, keyEquivalent: "")
-                    customize.image = rowIcon("pencil")
-                    customize.identifier = Self.browserProfileCustomizeID
-                    let submenu = NSMenu(title: customize.title)
-                    rows.forEach(submenu.addItem)
-                    Self.dropStraySeparators(submenu)
-                    customize.submenu = submenu
-                    parts.append([customize])
-                }
-            } else {
-                parts.append(own.itemsRemoved())
-            }
+
+        var footer: [NSMenuItem] = []
+        if let add = makeContextMenuItem(for: "browserProfile.new", in: .browserPage, target: target, title: Self.browserProfileAdd) {
+            add.image = rowIcon("plus")
+            footer.append(add)
         }
-        // In `card` style the profile popover stays compact (no redundant Import from Browser / Web Store footer).
-        // Without the profile's rows (an incognito tab) the tab's extensions stay, as a page row: it touches no
-        // profile's data.
-        if style != .card {
-            let page: [ContextMenuEntry] = [.action("importFromBrowser")]
-                + (profileActions ? [] : [.action("browser.extensions.manage")]) + [.action("browser.extensions.webStore")]
-            parts.append(makeContextMenu(for: .browserPage, target: target, entries: page).itemsRemoved())
-        } else if !profileActions {
-            parts.append(makeContextMenu(for: .browserPage, target: target, entries: [.action("browser.extensions.manage")]).itemsRemoved())
+        if let incognito = makeContextMenuItem(for: "newIncognitoWindow", in: .browserPage, target: target) {
+            incognito.image = rowIcon("eyeglasses")
+            footer.append(incognito)
         }
-        for part in parts where !part.isEmpty {
-            if let last = menu.items.last, !last.isSeparatorItem { menu.addItem(.separator()) }
-            part.forEach(menu.addItem)
+
+        if !footer.isEmpty {
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            footer.forEach(menu.addItem)
         }
-        if style != .card, let manage { menu.addItem(manage) }
+
         Self.dropStraySeparators(menu)
         return menu
     }
@@ -152,37 +174,19 @@ extension ActionRegistry {
 
     /// The header row's identifier (tests, UI automation).
     public static let browserProfileHeaderID = NSUserInterfaceItemIdentifier("browser.profileMenu.header")
-    /// The "Signed in as …" row's identifier.
+    /// The "Other Profiles" submenu row's identifier.
+    public static let browserProfileOtherProfilesID = NSUserInterfaceItemIdentifier("browser.profileMenu.otherProfiles")
+    /// Retained identifier constants.
     public static let browserProfileAccountID = NSUserInterfaceItemIdentifier("browser.profileMenu.account")
-    /// The Customize Profile row's identifier (the `card` look).
     public static let browserProfileCustomizeID = NSUserInterfaceItemIdentifier("browser.profileMenu.customize")
 
-    static func browserProfileUseForWorkspace(_ name: String) -> String {
-        String(format: String(localized: "menu.browserProfile.useForWorkspace", defaultValue: "Use %@ for This Workspace",
-                              table: "BrowserProfileActions", bundle: .localizedModule), name)
-    }
-
-    static func browserProfileSignedInAs(_ who: String) -> String {
-        String(format: String(localized: "menu.browserProfile.signedInAs", defaultValue: "Signed in as %@",
-                              table: "BrowserProfileActions", bundle: .localizedModule), who)
-    }
-
-    static var browserProfileCustomize: String {
-        String(localized: "menu.browserProfile.customize", defaultValue: "Customize Profile",
+    static var browserProfileAdd: String {
+        String(localized: "menu.browserProfile.add", defaultValue: "Add Profile…",
                table: "BrowserProfileActions", bundle: .localizedModule)
     }
 
-    static var browserProfileManage: String {
-        String(localized: "menu.browserProfile.manage", defaultValue: "Manage Browser Profiles…",
+    static var browserProfileOtherProfiles: String {
+        String(localized: "menu.browserProfile.otherProfiles", defaultValue: "Other Profiles",
                table: "BrowserProfileActions", bundle: .localizedModule)
-    }
-}
-
-private extension NSMenu {
-    /// Every row, taken out of this menu (a row sits in one menu at a time).
-    func itemsRemoved() -> [NSMenuItem] {
-        let rows = items
-        removeAllItems()
-        return rows
     }
 }

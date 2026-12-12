@@ -476,6 +476,13 @@ mkdir -p "$out/logs" "$work/src" "$cache"
 if [[ -n "$from_archive" ]]; then
   log "cmux-next-ios $config: sign the archive $from_archive ($sha) -> $out"
   archive=$from_archive
+  # The Sentry DSN reaches the app here, on the signer, before it signs: the archive job builds a dispatched sha's
+  # code on a shared Mac and holds no secret (tests/test_supplychain_security.py), so it builds with CmuxSentryDSN
+  # empty and the signer, which holds the release environment, stamps the DSN into the unsigned bundle.
+  if [[ -n ${CMUX_SENTRY_DSN:-} ]]; then
+    plutil -replace CmuxSentryDSN -string "$CMUX_SENTRY_DSN" "$archive/Products/Applications/CmuxMobileApp.app/Info.plist"
+    log "sentry DSN: stamped into the signed app's Info.plist"
+  fi
 else
 log "cmux-next-ios $config archive $sha -> $out"
 
@@ -800,21 +807,20 @@ fi
 # SENTRY_AUTH_TOKEN (an org auth token with project:releases/org:read; 1Password, never the repository),
 # SENTRY_ORG and SENTRY_PROJECT in the environment and sentry-cli on the PATH; otherwise skipped with a line in the
 # log. A failed upload warns and never fails the build: the build must still reach TestFlight (re-run this command by
-# hand on the archive's dSYMs folder: docs/OBSERVABILITY.md, "Sentry").
-if [[ -z "$from_archive" ]]; then
-  if [[ -z ${SENTRY_AUTH_TOKEN:-} || -z ${SENTRY_ORG:-} || -z ${SENTRY_PROJECT:-} ]]; then
-    echo "sentry dSYMs: skipped (SENTRY_AUTH_TOKEN, SENTRY_ORG or SENTRY_PROJECT not set)"
-  elif ! command -v sentry-cli >/dev/null 2>&1; then
-    echo "sentry dSYMs: skipped (sentry-cli is not installed)"
-  elif [[ ! -d "$archive/dSYMs" ]]; then
-    echo "warning: sentry dSYMs: $archive/dSYMs does not exist"
-  else
-    log "sentry dSYMs: upload ($SENTRY_ORG/$SENTRY_PROJECT)"
-    sentry-cli debug-files upload --org "$SENTRY_ORG" --project "$SENTRY_PROJECT" --include-sources "$archive/dSYMs" \
-      > "$out/logs/sentry-dsyms.log" 2>&1 \
-      && echo "sentry dSYMs: uploaded (logs/sentry-dsyms.log)" \
-      || echo "warning: sentry dSYMs: upload failed (logs/sentry-dsyms.log); crashes of this build will not symbolicate"
-  fi
+# hand on the archive's dSYMs folder: docs/OBSERVABILITY.md, "Sentry"). The CI archive job holds no Sentry token, so it
+# skips; the signer (--from-archive, the release environment) uploads the same archive's dSYMs.
+if [[ -z ${SENTRY_AUTH_TOKEN:-} || -z ${SENTRY_ORG:-} || -z ${SENTRY_PROJECT:-} ]]; then
+  echo "sentry dSYMs: skipped (SENTRY_AUTH_TOKEN, SENTRY_ORG or SENTRY_PROJECT not set)"
+elif ! command -v sentry-cli >/dev/null 2>&1; then
+  echo "sentry dSYMs: skipped (sentry-cli is not installed)"
+elif [[ ! -d "$archive/dSYMs" ]]; then
+  echo "warning: sentry dSYMs: $archive/dSYMs does not exist"
+else
+  log "sentry dSYMs: upload ($SENTRY_ORG/$SENTRY_PROJECT)"
+  sentry-cli debug-files upload --org "$SENTRY_ORG" --project "$SENTRY_PROJECT" --include-sources "$archive/dSYMs" \
+    > "$out/logs/sentry-dsyms.log" 2>&1 \
+    && echo "sentry dSYMs: uploaded (logs/sentry-dsyms.log)" \
+    || echo "warning: sentry dSYMs: upload failed (logs/sentry-dsyms.log); crashes of this build will not symbolicate"
 fi
 if [[ -z "$from_archive" && -n "${CMUX_MOBILE_SIMULATOR_APP:-}" ]]; then
   # A simulator app of the same commit and configuration, for the fleet

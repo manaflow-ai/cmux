@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextLayout
+import UiLayoutScenes
 import Foundation
 import UiShellShootKit
 
@@ -12,11 +12,5 @@ import UiShellShootKit
         exit(64)
     }
 
-    static func scenes() -> [UiShellScene] {
-        #if DEBUG
-        [UiShellScene(name: "layout-columns", module: "CmuxNextLayout", keeping: LayoutUiScene.show)]
-        #else
-        []
-        #endif
-    }
+    static func scenes() -> [UiShellScene] { UiLayoutScenes.all() }
 }

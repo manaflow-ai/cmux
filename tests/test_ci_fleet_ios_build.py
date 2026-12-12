@@ -18,6 +18,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import runs_on_labels  # noqa: E402  (the one Linux label, with or without the overflow switch read)
 SCRIPT = ROOT / "scripts/ci/fleet_ios_build.py"
 WORKFLOW = ROOT / ".github/workflows/cmux-next-ios-kit.yml"
 
@@ -297,7 +299,8 @@ class KitWorkflow(unittest.TestCase):
 
     def test_kit_sim_fleet_builds_on_linux_through_the_route(self):
         job = self.jobs["kit-sim-fleet"]
-        self.assertEqual(job["runs-on"], "cmux-linux")
+        # Owner-only (its `if` names manaflow-ai/cmux): the one Linux label, behind the overflow switch or not.
+        self.assertTrue(runs_on_labels.is_one_linux_label(job["runs-on"], owner_only=True), job["runs-on"])
         self.assertEqual(job["permissions"].get("id-token"), "write")
         self.assertIn("CMUX_IOS_KIT_SIM_FLEET", job["if"])
         build = next(s for s in job["steps"] if s.get("id") == "build")
@@ -331,7 +334,8 @@ class KitWorkflow(unittest.TestCase):
 
     def test_every_pool_submit_selects_its_bundle_mode(self):
         for job_name, job in self.jobs.items():
-            for step in job["steps"]:
+            # A reusable-workflow call (the ci-infra-overlay job, #79189) has no steps.
+            for step in job.get("steps") or []:
                 if step.get("run", "").strip() != "bash scripts/ci/kit_sim_fleet.sh pool":
                     continue
                 with self.subTest(job=job_name):

@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 
-WORKERS = 4
+WORKERS = 16
 UPLOADER = Path(__file__).resolve().parents[1] / "ci" / "upload-r2-object.py"
 
 
@@ -115,10 +115,10 @@ def main() -> int:
         if not bucket:
             raise ValueError("set NIGHTLY_NEXT_R2_BUCKET")
         endpoint = os.environ.get("R2_ENDPOINT", "")
-        publish(packs, bucket, endpoint)
         tools = directory / "tools"
         if (tools / "tool-packs.json").is_file():
-            publish(read_pin(tools, "tool-packs.json", "tools", "tool-packs"), bucket, endpoint)
+            packs.extend(read_pin(tools, "tool-packs.json", "tools", "tool-packs"))
+        publish(packs, bucket, endpoint)
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
         print(f"publish-language-packs: {error}", file=sys.stderr)
         return 1

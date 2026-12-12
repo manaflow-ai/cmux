@@ -143,8 +143,18 @@ async fn world() -> World {
     world_bound(None).await
 }
 
+/// `world` on a disk the partial-only rule counts as large (`Config::partial_only_below`).
+async fn world_large_disk() -> World {
+    world_cfg(None, 0).await
+}
+
 /// `world`, with the proxy's mirror bound set (`Config::mirror_bound`).
 async fn world_bound(bound: Option<std::time::Duration>) -> World {
+    // Every disk counts as small here, whatever the test machine's is.
+    world_cfg(bound, u64::MAX).await
+}
+
+async fn world_cfg(bound: Option<std::time::Duration>, partial_only_below: u64) -> World {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().to_owned();
     let work = root.join("work");
@@ -164,6 +174,9 @@ async fn world_bound(bound: Option<std::time::Duration>) -> World {
     cfg.upstream = format!("http://{upstream}");
     cfg.tenant = "team-a".to_owned();
     cfg.stats_file = Some(root.join("stats.json"));
+    cfg.partial_only_below = partial_only_below;
+    // The test host's own load is not what these tests are about (`quiet` has its own tests).
+    cfg.quiet_gate = false;
     if let Some(bound) = bound {
         cfg.mirror_bound = bound;
     }
@@ -493,6 +506,43 @@ async fn a_partial_clone_keeps_no_full_mirror() {
         "the whole clone did not go upstream"
     );
     assert!(!cmux_git_cache::mirror::Mirrors::filled(&dir));
+}
+
+/// On a disk that holds a full mirror, a blobless clone marks nothing and fills the mirror
+/// behind it; a mark an older cache left is dropped. Then a whole clone and a lazy blob fetch
+/// are both served from the mirror (manaflow-ai/cmux on a 1.8 TiB Mac, 2026-12-08).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_partial_clone_on_a_large_disk_fills_the_mirror() {
+    let w = world_large_disk().await;
+    git_ok(&w.fake.repo, &["config", "uploadpack.allowFilter", "true"]);
+    let dir = w.state.mirrors.dir("team-a", "o/r");
+    // What an older cache left: the mark, and nothing else.
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("cmux-partial-only"), b"").unwrap();
+    let (ok, err) =
+        clone_args(&w, "p", Some(GOOD), "2", None, &["--filter=blob:none", "--no-checkout"]).await;
+    assert!(ok, "{err}");
+    assert!(!cmux_git_cache::mirror::Mirrors::partial_only(&dir), "the mark stayed");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !cmux_git_cache::mirror::Mirrors::filled(&dir) {
+        assert!(std::time::Instant::now() < deadline, "the mirror never filled");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    let (ok, err) = clone_with(&w, "f", Some(GOOD), "2", None).await;
+    assert!(ok && err.contains("served by cache"), "{err}");
+    // The partial clone's checkout lazily fetches its missing blobs: served by the mirror.
+    let (serves, misses) = (stat(&w, "localServes"), stat(&w, "misses"));
+    let p = w.tmp.join("p");
+    let helper =
+        "!f() { test \"$1\" = get || exit 0; echo username=good; echo password=token; }; f";
+    git_ok(&p, &["config", &format!("credential.http://{}.helper", w.proxy), helper]);
+    let checkout = p.clone();
+    tokio::task::spawn_blocking(move || git_ok(&checkout, &["checkout", "-q", "HEAD", "--", "."]))
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(p.join("f2")).unwrap(), "content 2\n".repeat(100));
+    assert!(stat(&w, "localServes") > serves, "the lazy blob fetch was not served here");
+    assert_eq!(stat(&w, "misses"), misses, "a lazy blob fetch went upstream past a filled mirror");
 }
 
 /// A repository cloned partially here is never mirrored, so github.com answers its fetches; the

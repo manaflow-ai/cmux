@@ -47,6 +47,10 @@ pub struct Config {
     pub codeload: String,
     /// The release asset and archive cache's size in bytes (`archive`).
     pub archive_cap: u64,
+    /// Aggregate byte cap across all git mirrors under `cache_root` (`0` disables LRU eviction).
+    pub mirror_cap: u64,
+    /// Minimum idle grace window before a mirror may be evicted by the LRU cap.
+    pub mirror_evict_grace: Duration,
     /// crates.io's sparse index and download bases (`crates`).
     pub crates_index: String,
     pub crates_dl: String,
@@ -58,7 +62,23 @@ pub struct Config {
     pub upstream_deadline: Duration,
     /// How long one upstream failure sends requests straight to github.com (`breaker`).
     pub upstream_cooldown: Duration,
+    /// Only a filesystem smaller than this (bytes) keeps a repository cloned partially here
+    /// partial-only (`Mirrors::mark_partial_only`, `PARTIAL_ONLY_BELOW`).
+    pub partial_only_below: u64,
+    /// Whether a mirror's first fill and full repack wait for a quiet host on an interactive Mac
+    /// (`quiet`). On by default; the proxy's integration tests turn it off so a busy CI Mac's load
+    /// does not hold their small fills (a fleet Mac at load 16.4 on 14 cores, 2026-12-10).
+    pub quiet_gate: bool,
 }
+
+/// The partial-only rule is for a disk a full mirror does not fit beside the machine's own
+/// clones (a 20 GiB Cloud machine; manaflow-ai/cmux's full mirror is about 11 GiB). On a larger
+/// disk a blobless clone still fills the mirror, which then answers that clone's lazy blob
+/// fetches: on a 1.8 TiB Mac every blobless wt mirror's first fetch marked manaflow-ai/cmux,
+/// cmuxterm-hq and fleet-state partial-only for good (80 KiB each, never a serve), and most of
+/// the cache's log was single-blob lazy fetches sent to github.com. The disk floor
+/// (`crate::room`) still bounds every fill.
+pub const PARTIAL_ONLY_BELOW: u64 = 128 << 30;
 
 /// A git-side stall in the mirror (a walk over many promisor packs, a held lock, a very large ref
 /// store on a loaded host) once held fetches through the cache for several times as long as the
@@ -81,11 +101,15 @@ impl Config {
             stats_file: None,
             codeload: "https://codeload.github.com".to_owned(),
             archive_cap: crate::archive::DEFAULT_CAP,
+            mirror_cap: crate::mirror::DEFAULT_CAP,
+            mirror_evict_grace: crate::mirror::DEFAULT_EVICT_GRACE,
             crates_index: crate::crates::INDEX_UPSTREAM.to_owned(),
             crates_dl: crate::crates::DL_UPSTREAM.to_owned(),
             mirror_bound: MIRROR_BOUND,
             upstream_deadline: UPSTREAM_DEADLINE,
             upstream_cooldown: crate::breaker::COOLDOWN,
+            partial_only_below: PARTIAL_ONLY_BELOW,
+            quiet_gate: true,
         }
     }
 }
@@ -141,7 +165,8 @@ impl Stats {
             "keptBytes": n(&self.kept_bytes),
             "shared": n(&self.shared),
         });
-        if let (Some(out), serde_json::Value::Object(lazy)) = (out.as_object_mut(), self.lazy.json())
+        if let (Some(out), serde_json::Value::Object(lazy)) =
+            (out.as_object_mut(), self.lazy.json())
         {
             out.extend(lazy);
         }
@@ -245,7 +270,15 @@ impl State {
             probe,
             archives: crate::archive::Archives::default(),
             auth: AuthCache::new(cfg.auth_ttl),
-            mirrors: Mirrors::new(cfg.cache_root.clone()).with_http(http.clone()),
+            mirrors: {
+                let mirrors = Mirrors::new(cfg.cache_root.clone())
+                    .with_http(http.clone())
+                    .with_quiet_gate(cfg.quiet_gate)
+                    .with_max_bytes(cfg.mirror_cap)
+                    .with_evict_grace(cfg.mirror_evict_grace);
+                mirrors.evict_over_cap(None);
+                mirrors
+            },
             stats: Arc::new(Stats::default()),
             crate_stats: crate::crates::CrateStats::default(),
             cfg,
@@ -325,6 +358,10 @@ async fn health(axum::extract::State(state): axum::extract::State<Arc<State>>) -
         object.insert("tenant".to_owned(), state.cfg.tenant.clone().into());
         object.insert("peers".to_owned(), state.cfg.peers.clone().into());
         object.insert("upstreamFailing".to_owned(), state.breaker.is_open().into());
+        let (evicted_mirrors, evicted_bytes) = state.mirrors.eviction_stats();
+        object.insert("mirrorCapBytes".to_owned(), state.cfg.mirror_cap.into());
+        object.insert("evictedMirrors".to_owned(), evicted_mirrors.into());
+        object.insert("evictedBytes".to_owned(), evicted_bytes.into());
     }
     ([(header::CONTENT_TYPE, "application/json")], body.to_string()).into_response()
 }
@@ -856,7 +893,7 @@ async fn upload_pack_inner(
     }
     let started = std::time::Instant::now();
     let dir = state.mirrors.dir(&state.cfg.tenant, &key);
-    if state.cfg.peers.is_empty() && Mirrors::partial_only(&dir) && !Mirrors::filled(&dir) {
+    if state.cfg.peers.is_empty() && partial_only_here(state, &dir) && !Mirrors::filled(&dir) {
         // A repository cloned partially here is never mirrored, so github.com answers every
         // fetch of it: straight there, without an access check or a mirror lookup whose answer
         // is known (each one an upstream request or two gits, past the 20 s bound on a loaded
@@ -876,7 +913,7 @@ async fn upload_pack_inner(
         return upstream(raw).await;
     }
     let upstream_url = route.url(state.base(route, &caller), "");
-    if pkt::filtered(&decoded) {
+    if pkt::filtered(&decoded) && small_disk(state, &dir) {
         Mirrors::mark_partial_only(&dir);
     }
     let bound = state.cfg.mirror_bound;
@@ -963,6 +1000,7 @@ async fn upload_pack_inner(
                 let started = std::time::Instant::now();
                 match Mirrors::keep(&dir, v2, &wants, rx).await {
                     Ok(bytes) => {
+                        Mirrors::touch(&dir);
                         st.stats.kept_packs.fetch_add(1, Ordering::Relaxed);
                         st.stats.kept_bytes.fetch_add(bytes, Ordering::Relaxed);
                         st.write_stats();
@@ -975,6 +1013,7 @@ async fn upload_pack_inner(
                     Err(e) => eprintln!("git-cache: {key} pack not kept: {e}"),
                 }
                 drop(guard);
+                st.mirrors.evict_later(Some(dir.clone()));
                 st.mirrors.fill_later(dir, upstream_url, auth);
             });
         } else {
@@ -1002,6 +1041,26 @@ async fn reap(mut child: cmux_process::Child) -> Result<std::process::ExitStatus
     tokio::task::spawn_blocking(move || child.wait().map_err(|e| e.to_string()))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Whether `dir`'s filesystem is smaller than `Config::partial_only_below`. An unreadable one
+/// counts as small: the rule that keeps no full mirror stays on where the disk is unknown.
+fn small_disk(state: &State, dir: &std::path::Path) -> bool {
+    crate::room::space(dir).is_none_or(|(_, total)| total < state.cfg.partial_only_below)
+}
+
+/// Whether `dir` is partial-only here (`Mirrors::partial_only`) on a disk that small. A mark on
+/// a larger disk (an older cache set it on every filtered fetch) is dropped, so the mirror fills
+/// behind this fetch and serves the next ones.
+fn partial_only_here(state: &State, dir: &std::path::Path) -> bool {
+    if !Mirrors::partial_only(dir) {
+        return false;
+    }
+    if small_disk(state, dir) {
+        return true;
+    }
+    Mirrors::unmark_partial_only(dir);
+    false
 }
 
 /// `git upload-pack --stateless-rpc` on the mirror. An upload-pack that ends before its first
@@ -1068,6 +1127,7 @@ async fn serve_local(
     served: Served,
     bound: Duration,
 ) -> Result<Response, String> {
+    let serve_guard = state.mirrors.begin_serve(dir);
     let sideband = pkt::sideband_pack(&body, v2);
     let mut cmd = git();
     cmd.args(["upload-pack", "--stateless-rpc", "--strict"]).arg(dir);
@@ -1104,6 +1164,7 @@ async fn serve_local(
     first.truncate(n);
     // Cancelled (the server closing), the child is dropped: cmux_process ends its group.
     state.scope.spawn_until_cancelled("upload-pack reap", async move {
+        let _serve_guard = serve_guard;
         let mut err = String::new();
         let _ = stderr.read_to_string(&mut err).await;
         if let Ok(status) = reap(child).await

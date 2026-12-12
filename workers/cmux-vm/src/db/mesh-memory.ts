@@ -20,7 +20,7 @@ export function makeMemoryMeshStore() {
   /** Published public IPv6 addresses (migration 0009), by device id. */
   const addresses = new Map<string, string>();
   const addressTimes = new Map<string, Date>();
-  const members: Array<MeshMemberRow & { readonly tenantId: string; detachedAt: Date | null }> = [];
+  const members: Array<MeshMemberRow & { readonly tenantId: string; detachedAt: Date | null; networkHeld?: boolean }> = [];
   const acls: Array<MeshAclVersion & { readonly tenantId: string; readonly meshId: string }> = [];
   const rules: Array<MeshRuleRow & { readonly tenantId: string; deletedAt: Date | null }> = [];
   const signed = new Map<string, Date>();
@@ -221,6 +221,16 @@ export function makeMemoryMeshStore() {
       }),
     memberOf: (tenantId, vmId) =>
       Effect.sync(() => Option.fromNullable(members.find((row) => row.tenantId === tenantId && row.vmId === vmId && row.detachedAt === null))),
+    memberForStart: (tenantId, vmId) =>
+      Effect.sync(() => Option.map(
+        Option.fromNullable(members.find((row) => row.tenantId === tenantId && row.vmId === vmId && row.detachedAt === null)),
+        (row) => ({ ...row, networkHeld: row.networkHeld === true }),
+      )),
+    markNetworkHeld: (tenantId, member) => Effect.sync(() => {
+      const index = members.findIndex((row) => row.tenantId === tenantId && row.meshId === member.meshId && row.vmId === member.vmId
+        && row.detachedAt === null && row.attachedAt.getTime() === member.attachedAt.getTime());
+      if (index >= 0) members[index] = { ...members[index]!, networkHeld: true };
+    }),
     listMembers: (tenantId, meshId) =>
       Effect.sync(() => members.filter((row) => row.tenantId === tenantId && row.meshId === meshId && row.detachedAt === null)),
     updateMemberAddress: (tenantId, member, ipv4) => Effect.sync(() => {

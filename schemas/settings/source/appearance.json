@@ -115,7 +115,7 @@
         },
         {
           "key": "appearance.theme",
-          "note": "cmux's terminal theme: a Ghostty theme name or a light/dark pair; unset is the Ghostty config's theme.",
+          "note": "cmux's color scheme: one light and one dark scheme, stored as light:<Light>,dark:<Dark>; the resolved Interface theme (appearance.mode, System following macOS) picks the slot. A single name is placed in the slot its luminance says (cmux-config theme_sides.rs); unset is the Ghostty config's theme.",
           "title": {
             "key": "settings.appearance.theme",
             "text": "Theme"
@@ -137,6 +137,13 @@
           },
           "keywords": [
             "theme",
+            "default",
+            "global",
+            "change",
+            "switch",
+            "choose",
+            "pick",
+            "select",
             "color",
             "colors",
             "color scheme",

@@ -119,6 +119,7 @@ extension CEFTab {
     func documentDidFinishLoad() {
         if documentSettled { samplePageBackdrop() }
         documentDidPaint()
+        PageChromeSamplingState.schedule(for: self)
     }
 
     /// The committed document painted content (`documentDidPaint`), or its
@@ -144,7 +145,7 @@ extension CEFTab {
         if settled { documentSettled = true }
         applyPageBackground()
         applyOcclusion()
-        if settled, !pageChromeSampledWhileVisible { samplePageBackdrop() }
+        if settled, !pageChromeSampling.sampledWhileVisible { samplePageBackdrop() }
     }
 
     /// The tab's view moved or its theme scope changed: a page still on
@@ -165,8 +166,9 @@ extension CEFTab {
         applyHostBackdrop()
         guard let browser = browserID, let shim = runtime.shim else { return }
         let clear = showsPaneGround
-        // Never overwrite an already see-through page's transparent canvas with an opaque fill when
-        // themes or window backgrounds update live (Chromium otherwise paints solid #101216 below topBar).
+        // The color counts only while the page is opaque: the fork lets see-through win over it. So a page
+        // already see-through gets no color on a theme or window background change. (The old color that
+        // showed under a clear document was not this one: `WebTheme.seeThroughPageScript`.)
         if !clear || !seeThroughSent {
             if let pageThemeSurface {
                 _ = shim.browserSetBackgroundColor(browser, PageBackground.themeARGB(in: container, surface: pageThemeSurface))
