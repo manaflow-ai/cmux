@@ -120,6 +120,7 @@ jobs:
             scripts/ci/r2-ephemeral-token.py
             scripts/ci/r2-presign.py
             scripts/ci/deadline_http.py
+            scripts/ci/pool-token-pick.sh
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
