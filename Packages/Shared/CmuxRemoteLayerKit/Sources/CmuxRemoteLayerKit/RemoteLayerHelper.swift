@@ -117,9 +117,12 @@ public final class RemoteLayerHelper {
             input.tracking = tracking
             contentChanged()
         }
-        // After each pass's commit: cmux commits its window then, or the window server would not show this one. The
-        // send is a write on this thread; it never wakes the run loop, so it cannot keep it from sleeping.
-        frameSignal = RemoteLayerFrameSignal { [weak self] in
+        // After each pass's commit, at most once a refresh of the pane's screen: cmux commits its window then, or the
+        // window server would not show this one. The send is a write on this thread; it never wakes the run loop, so it
+        // cannot keep it from sleeping.
+        frameSignal = RemoteLayerFrameSignal(interval: { [weak self] in
+            self?.window.screen?.minimumRefreshInterval ?? 1.0 / 120
+        }) { [weak self] in
             guard let self, self.channel != nil else { return }
             self.send(.frame)
         }

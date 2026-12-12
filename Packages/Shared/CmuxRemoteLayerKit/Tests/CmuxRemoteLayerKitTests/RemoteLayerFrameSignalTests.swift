@@ -18,7 +18,7 @@ struct RemoteLayerFrameSignalTests {
         // AppKit makes event tracking a common mode when its application starts; a test process may have none yet.
         CFRunLoopAddCommonMode(CFRunLoopGetMain(), CFRunLoopMode(RunLoop.Mode.eventTracking.rawValue as CFString))
         var count = 0
-        let signal = RemoteLayerFrameSignal { count += 1 }
+        let signal = RemoteLayerFrameSignal(interval: { 0 }) { count += 1 }
         Self.waitingPass(.default)
         #expect(count >= 1)
         let afterDefault = count
@@ -34,7 +34,7 @@ struct RemoteLayerFrameSignalTests {
         RunLoop.main.add(keepAlive, forMode: .default)
         defer { keepAlive.invalidate() }
         var count = 0
-        let signal = RemoteLayerFrameSignal { count += 1 }
+        let signal = RemoteLayerFrameSignal(interval: { 0 }) { count += 1 }
         for _ in 0..<20 { _ = CFRunLoopRunInMode(.defaultMode, 0, false) }
         #expect(count == 0)
         withExtendedLifetime(signal) {}
@@ -46,17 +46,56 @@ struct RemoteLayerFrameSignalTests {
         RunLoop.main.add(keepAlive, forMode: .default)
         defer { keepAlive.invalidate() }
         var count = 0
-        let signal = RemoteLayerFrameSignal { count += 1 }
+        let signal = RemoteLayerFrameSignal(interval: { 0 }) { count += 1 }
         _ = CFRunLoopRunInMode(.defaultMode, 0.25, false)  // nothing due: one wait of a quarter second (15 frames)
         #expect(count >= 1)
         #expect(count <= 3)  // once per wake: the test runner may wake the main thread once or twice
         withExtendedLifetime(signal) {}
     }
 
+    @Test("at most once per interval, and once at its end for the passes inside it")
+    func cappedWithATrailingSignal() {
+        var clock = 100.0
+        var count = 0
+        let signal = RemoteLayerFrameSignal(interval: { 0.1 }, now: { clock }) { count += 1 }
+        signal.passEnded()
+        #expect(count == 1)
+        #expect(!signal.trailingScheduled)
+        for time in [100.03, 100.06] {  // a drag's passes inside the interval
+            clock = time
+            signal.passEnded()
+        }
+        #expect(count == 1)
+        #expect(signal.trailingScheduled)
+        clock = 100.099  // the trailing timer fires, a hair early by this clock; its pass signals all the same
+        signal.intervalEnded()
+        signal.passEnded()
+        #expect(count == 2)
+        #expect(!signal.trailingScheduled)  // nothing left to wake the run loop: an idle helper stays quiet
+    }
+
+    @Test("the trailing timer really fires on the main run loop, and its pass signals")
+    func trailingWakesTheRunLoop() {
+        let keepAlive = Timer(timeInterval: 3600, repeats: false) { _ in }
+        RunLoop.main.add(keepAlive, forMode: .default)
+        defer { keepAlive.invalidate() }
+        var count = 0
+        let signal = RemoteLayerFrameSignal(interval: { 0.1 }) { count += 1 }
+        signal.passEnded()
+        signal.passEnded()  // inside the interval: no run loop ran between the two
+        #expect(count == 1)
+        #expect(signal.trailingScheduled)
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while signal.trailingScheduled || count < 2, Date() < deadline { _ = CFRunLoopRunInMode(.defaultMode, 0.05, true) }
+        #expect(!signal.trailingScheduled)
+        #expect(count >= 2)
+        withExtendedLifetime(signal) {}
+    }
+
     @Test("stops when released")
     func stopsWhenReleased() {
         var count = 0
-        var signal: RemoteLayerFrameSignal? = RemoteLayerFrameSignal { count += 1 }
+        var signal: RemoteLayerFrameSignal? = RemoteLayerFrameSignal(interval: { 0 }) { count += 1 }
         Self.waitingPass(.default)
         let before = count
         #expect(before >= 1)

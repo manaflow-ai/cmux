@@ -31,30 +31,31 @@ struct RemoteLayerFrameNudgeTests {
         var seen: [Float] = [layer.opacity]
         for _ in 0..<6 {
             nudge.helperCommitted()
-            nudge.turnEnded()
+            seen.append(layer.opacity)
+            #expect(nudge.refreshed())
             seen.append(layer.opacity)
         }
+        #expect(nudge.steps == 12)
         for (before, after) in zip(seen, seen.dropFirst()) { #expect(before != after) }
-        // Two steps in one commit (a frame, then the refresh before the run loop waits) still change the value sent.
+        // Two steps in one commit of cmux's still change the value it sends.
         for index in 2..<seen.count { #expect(seen[index] != seen[index - 2]) }
         #expect(seen.allSatisfy { $0 > 0.999 })  // no display shows the difference
     }
 
-    @Test func theRunLoopEndsTheTurn() {
+    @Test func atMostTwoStepsARefreshHoweverManyFramesCome() {
         let nudge = RemoteLayerFrameNudge(view: NSView())
-        let layer = CALayer()
+        let layer = CALayer()  // the nudge holds it weakly: the pane's layer tree owns it
         nudge.host(layer)
-        nudge.helperCommitted()
-        #expect(nudge.steppedThisTurn)
-        // A timer far off keeps the mode from being empty, so one pass of it runs the performed blocks.
-        let keepAlive = Timer(timeInterval: 3600, repeats: false) { _ in }
-        RunLoop.main.add(keepAlive, forMode: .default)
-        defer { keepAlive.invalidate() }
-        _ = CFRunLoopRunInMode(.defaultMode, 0, false)
-        #expect(!nudge.steppedThisTurn)
-        let before = nudge.steps
-        nudge.helperCommitted()
-        #expect(nudge.steps == before + 1)
+        for refresh in 1...5 {
+            for _ in 0..<4 { nudge.helperCommitted() }  // a helper sending far more frames than the screen shows
+            #expect(nudge.steps == refresh * 2 - 1)  // the first at once
+            #expect(nudge.refreshed())
+            #expect(nudge.steps == refresh * 2)  // and the trailing one
+        }
+        #expect(nudge.framesSeen == 20)
+        #expect(!nudge.refreshed())  // no frame since: the client idles
+        #expect(nudge.steps == 10)
+        withExtendedLifetime(layer) {}
     }
 
     @Test func withoutAPictureFramesAreOnlyCounted() {
