@@ -4208,7 +4208,7 @@ jobs:
           name: cmux-nightly-signed-verified-${{ matrix.variant }}
           path: signed-verified/signed-verified-${{ matrix.variant }}
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
 
 
