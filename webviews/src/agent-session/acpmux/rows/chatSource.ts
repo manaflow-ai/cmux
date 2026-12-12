@@ -237,6 +237,13 @@ export class ChatSource {
     return drawing.kept.view;
   }
 
+  /// Whether `view(chat)` is still drawing the chat's kept window (awaiting the store's first window).
+  drawingKept(chat: string | undefined): boolean {
+    if (chat === undefined) return false;
+    if (this.shown?.chat === chat && this.shown.view) return false;
+    return this.drawing?.chat === chat;
+  }
+
   /// Asks for the page before the rows held: false when there is none to ask or one is out.
   page(chat: string): boolean {
     const shown = this.shown;
