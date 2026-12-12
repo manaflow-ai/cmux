@@ -29,6 +29,7 @@ public final class HoverCardCoordinator {
     private var owners: [HoverTargetID: WeakSource] = [:]
     private let timer: DemandTimer
     var panel: HoverCardPanel?
+    let createdPanels = NSHashTable<HoverCardPanel>.weakObjects()
     /// The source (or ``HoverCardGroup`` in a window) `panel` last showed a card for. A card moves only
     /// within its own source or group (a sidebar row to the next, to the update card, a tab to the next
     /// in one strip): another's card gets a window of its own, so it never flies across the screen from
@@ -419,7 +420,7 @@ public final class HoverCardCoordinator {
             retiring.append(old)
             old.dismiss { [weak self] in self?.retiring.removeAll { !$0.isVisible } }
         }
-        let fresh = HoverCardPanel()
+        let fresh = makePanel()
         panel = fresh
         return fresh
     }
@@ -596,19 +597,6 @@ public final class HoverCardCoordinator {
 
     private static func milliseconds(_ duration: Duration) -> Int {
         Int(duration.components.seconds) * 1_000 + Int(duration.components.attoseconds / 1_000_000_000_000_000)
-    }
-
-    /// The single-card invariant, checked live in debug builds
-    /// (`debug.desync`): at most one card window exists and shows, and it
-    /// shows what the machine says.
-    public func singleCardViolations() -> [String] {
-        var bad: [String] = []
-        if HoverCardPanel.liveInstances > 1 + retiring.count { bad.append("\(HoverCardPanel.liveInstances) hover card windows exist") }
-        let showing = panel?.isShowingCard == true
-        if showing, machine.shownTarget == nil, owned == nil { bad.append("a card shows while the machine has none") }
-        if owned != nil, machine.shownTarget != nil { bad.append("an owner's card and \(machine.shownTarget?.id.rawValue ?? "-") share the window") }
-        if !showing, let shown = machine.shownTarget, panel?.isVisible != true { bad.append("the machine shows \(shown.id) but no card is on screen") }
-        return bad
     }
 
     /// Presses the button named `label` (its accessibility label: "Show details") in the shown card, as a click
