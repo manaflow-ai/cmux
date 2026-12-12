@@ -4,15 +4,12 @@
 Leo, 2026-11-19: "why are there even 20,000? What are the 20,000 [jobs] doing?" At 20:12Z
 28,318 cmux jobs were queued, and 1,822 of the 2,284 jobs queued since 19:40Z targeted labels
 no runner served, because their workflows hardcoded `blacksmith-*-ubuntu-*` / `ubuntu-*` labels.
-A label in a repository variable can be moved in one `gh variable set`; a label in workflow text
-needs a PR on every branch. So same-repository Linux jobs read their label from
-`fromJSON(vars.RUNNER_POOLS).<key>` (linux, linux_2 .. linux_32, linux_arm64, promotion, provenance).
+Same-repository Linux jobs ask for cmux-linux with the size and traits they require.
 
 Allowed: a literal inside an `||` alternative whose `&&` chain is fork-only, at that level or an
 enclosing one: `github.repository_owner != 'manaflow-ai'` (a fork repository, which has no
 variables) or `head.repo.full_name != github.repository` / `head.repo.fork` (a fork pull request,
-which gets no variables either). Everything else is a hit, unless EXCEPTIONS lists the job with
-its reason.
+which gets no variables either). Everything else is a hit, apart from the exact legacy exceptions below.
 
 Reads `runs-on` as a string, a list, or a mapping's labels, with `${{ matrix.KEY }}` expanded to
 each value the matrix gives it (tests/workflow_jobs.py).
@@ -46,18 +43,11 @@ FORK_ONLY = re.compile(
     r"|(?<!!)github\.event\.pull_request\.head\.repo\.fork(?!\s*(?:==\s*false|!=\s*true))"
 )
 
-# (workflow file name, job id) -> why the job keeps a literal Linux label. Keep it small. GitHub-hosted labels
-# are never an exception: they start nothing in manaflow-ai (check_no_hosted_runs_on.py; Leo, 2026-11-21: "the ci
-# must flow"), so the nightly's secret-holding Linux jobs take the one-job cmux-need-secret-nightly label.
-EXCEPTIONS: dict[tuple[str, str], str] = {
-    # .github/language-boundaries.toml: a PR that changes this workflow fails the check unless Leo labels it (the boundaries
-    # are his call), so its fallback label moves only in a PR he approves.
-    ("language-boundaries.yml", "language-boundaries"): "language-boundaries.yml is Leo's to change",
+# Only the exact existing fallback is grandfathered. Editing language-boundaries.yml needs approval.
+EXCEPTIONS = {
+    ("language-boundaries.yml", "language-boundaries", "blacksmith-4vcpu-ubuntu-2404"),
 }
-
-# A runs-on line frozen to the literal it resolved to (scripts/ci/one_linux_label.py freeze_line, 2026-11-24: "no
-# runs-on line that reads a variable") keeps its reason in a comment: a credentialed, signing or write-token job on its
-# ephemeral vendor label, a provenance job on GitHub-hosted Ubuntu. MARK names which comment admits which kind.
+# The size and failover guards still use these marks. They cannot authorize a new vendor label.
 EPHEMERAL_MARK = re.compile(r"#.*\b(?:ephemeral-required|owned-pool-unfit|frozen-label):")
 HOSTED_MARK = re.compile(r"#.*\bgithub-hosted-required:")
 # `# ephemeral-required: why` alone (not owned-pool-unfit / frozen-label) admits a GitHub-hosted one-job label: #68244
@@ -83,19 +73,6 @@ def marked_jobs(text: str, mark: re.Pattern[str]) -> set[str]:
 
 COMPARISON = re.compile(r"(?:==|!=)\s*$")
 COMPARED = re.compile(r"^\s*(?:==|!=)")
-
-
-# The CI_TRUSTED_RUNNER selector's last term: a one-job Blacksmith VM. Its jobs hold write tokens or parse untrusted
-# input (`# ephemeral-required`), so they never read RUNNER_POOLS, whose x64 pools lead with the persistent
-# cmux-fleet-linux-x64 pool (#47803); tests/test_ci_fork_runner_routing.py pins the exact selector.
-TRUSTED_FALLBACK = re.compile(r"vars\.CI_TRUSTED_RUNNER\)\s*&&\s*vars\.CI_TRUSTED_RUNNER\s*\|\|\s*$")
-TRUSTED_FALLBACK_LABELS = ("blacksmith-2vcpu-ubuntu-2404", "blacksmith-4vcpu-ubuntu-2404")
-
-
-def is_trusted_selector_fallback(body: str, start: int, value: str) -> bool:
-    """`... vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404'`: the selector's
-    ephemeral fallback, not a pool choice."""
-    return value in TRUSTED_FALLBACK_LABELS and bool(TRUSTED_FALLBACK.search(_blank_strings(body[:start])))
 
 
 def is_comparison_operand(body: str, start: int, end: int) -> bool:
@@ -169,8 +146,7 @@ def literal_labels(text: str) -> list[str]:
         for m in STRING.finditer(body):
             value = m.group()[1:-1].replace("''", "'")
             if (LINUX_LABEL.match(value) and not is_comparison_operand(body, m.start(), m.end())
-                    and not literal_is_fork_only(body, m.start())
-                    and not is_trusted_selector_fallback(body, m.start(), value)):
+                    and not literal_is_fork_only(body, m.start())):
                 found.append(value)
     outside.append(text[at:])
     for chunk in outside:
@@ -209,13 +185,17 @@ def hits(files: list[Path]) -> list[tuple[str, str, list[str]]]:
         text = path.read_text(encoding="utf-8")
         doc = yaml.load(text, Loader=yaml.BaseLoader) or {}
         jobs = doc.get("jobs") if isinstance(doc, dict) else None
-        marked = marked_jobs(text, EPHEMERAL_MARK) | marked_jobs(text, HOSTED_MARK)
+        hosted = marked_jobs(text, HOSTED_MARK)
         one_job = marked_jobs(text, ONE_JOB_MARK)
         for job_id, job in (jobs or {}).items():
-            if not isinstance(job, dict) or (path.name, job_id) in EXCEPTIONS:
+            if not isinstance(job, dict):
                 continue
             labels = [label for label in job_hits(job)
-                      if not (job_id in marked and (label.startswith("blacksmith-") or job_id in marked_jobs(text, HOSTED_MARK)))
+                      if (path.name, job_id, label) not in EXCEPTIONS
+                      and not (job_id in hosted and label.startswith("ubuntu-"))
+                      # Existing one-job exception pending #80971. A comment alone cannot admit a vendor label.
+                      and not (job_id in one_job and (path.name, job_id, label) ==
+                               ("machine-vault-e2e.yml", "machine_join", "blacksmith-16vcpu-ubuntu-2404"))
                       and not (job_id in one_job and HOSTED_ONE_JOB.match(label))]
             if labels:
                 found.append((path.name, job_id, labels))
@@ -233,9 +213,8 @@ def main(argv: list[str]) -> int:
         print(f"{len(found):4d} jobs in {len(per_file)} files")
         return 0
     for name, job_id, labels in found:
-        print(f"{name} {job_id}: runs-on names {', '.join(labels)} outside a fork-only branch. Fix: read "
-              "fromJSON(vars.RUNNER_POOLS).<linux|linux_2..linux_32|linux_arm64|promotion|provenance> "
-              "(or add the job to EXCEPTIONS in scripts/ci/check_runs_on_pools.py with its reason)")
+        print(f"{name} {job_id}: runs-on names {', '.join(labels)} outside a fork-only branch. "
+              "Use cmux-linux with the required size and traits for ordinary Linux jobs.")
     return 1 if found else 0
 
 

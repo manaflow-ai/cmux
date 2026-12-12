@@ -1,10 +1,5 @@
 self-hosted-runner:
   labels:
-    # Active default lives in the MACOS_RUNNER_15 / MACOS_RUNNER_26 /
-    # MACOS_RUNNER_IOS / LINUX_RUNNER / LINUX_ARM64_RUNNER repo variables;
-    # these are the literal labels referenced as fallbacks or as manual
-    # workflow_dispatch choices.
-    # See docs/ci-runners.md.
     # The one own-branch Mac label (Leo, 2026-11-21): a Mac job that needs only a
     # plain Mac with Xcode 26.6 reads vars.CI_OVERFLOW_MAC || 'cmux-mac'; the 60
     # shared Mac runners carry it.
@@ -24,41 +19,24 @@ self-hosted-runner:
     # macOS 26 needs route to Blacksmith cloud, not warp-macos-26-arm64-6x: our
     # self-hosted minis carry that label, and GitHub prefers a matching
     # self-hosted runner. See check_no_self_hosted_fleet_runners.
-    # Linux: Blacksmith through RUNNER_POOLS and LINUX_RUNNER today; the capability
-    # map (.github/runners.json `owned`) names cmux-linux.
-    - cmux-linux-2vcpu
-    - cmux-linux-4vcpu
-    - cmux-linux-8vcpu
-    - cmux-linux-16vcpu
-    - cmux-linux-32vcpu
-    - cmux-linux-nightly
-    - blacksmith-4vcpu-ubuntu-2404
-    - blacksmith-4vcpu-ubuntu-2404-arm
-    - blacksmith-8vcpu-ubuntu-2404
-    - blacksmith-16vcpu-ubuntu-2404
     - blacksmith-4vcpu-windows-2025
-    - blacksmith-32vcpu-ubuntu-2404
-    - cmux-fleet-linux-x64
-    # Literal runner labels for the PR control and CI repair JIT pools.
-    - cmux-need-gate-control
-    # The one owned Linux label (runners.json `owned`, scripts/ci/one_linux_label.py). Most jobs reach it
-    # inside an expression, which actionlint does not check; base-only jobs name it bare (#55036 and after).
+    # RFD 0185 section 5.12. Linux jobs ask for the platform plus a size and optional traits.
     - cmux-linux
-    # The nightly GCP Linux pool's label, named bare by cmux-machine-channel-thin.yml's profiles job.
-    - cmux-need-xl
-    # One-job JIT VMs that cmuxterm-hq gha-runners makes for CI repair jobs only
-    # (runner_pool.py REPAIR_JIT_LABEL, JIT_POOLS in its README); the other
-    # cmux-need-* labels appear only inside expressions, which
-    # actionlint does not check.
-    - cmux-need-secret-repair
-    # The nightly GCP JIT pool, named bare by nightly.yml's restore-historical-notes (#62726).
+    - cmux-m
+    - cmux-l
+    - cmux-has-docker
+    - cmux-has-netem
+    - cmux-linux-nightly
+    # Control, deployment, nightly and performance jobs name these labels directly.
+    - cmux-ctl-linux-x64
+    - cmux-need-secret-deploy
     - cmux-need-secret-nightly
-    # The perf GCP JIT pool, named bare by cmux-next-degenerate-lab-seed.yml's seed job (#70366): the lab builds on it.
+    - cmux-need-gate-control
+    - cmux-need-xl
     - cmux-need-quiet-m
     # The fleet gateway runners (RFD 0185's unified mac-* labels, #61222): thin cmux-ci client jobs only;
     # cmux-next-split-table.yml's measure-fleet names it bare (frozen-label: CI_EVAL_STEP_GATEWAY).
     - mac-gateway
-    - warp-ubuntu-latest-x64-4x
     # GitHub-hosted, not self-hosted (1.7.12 knows this label; the entry stays
     # for older local actionlint builds). actionlint 1.7.7 shipped a fixed list of
     # hosted labels and macos-15-intel postdates it, so the only way to say

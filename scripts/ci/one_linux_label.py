@@ -292,24 +292,20 @@ def rewrite_mixed(expr: str) -> str:
     return "${{ " + " || ".join(out) + " }}"
 
 
-# What each repository variable a picker reads resolves to today on an own-branch run, read from the labels real
-# jobs ran on (2026-11-24: ci-health-report's runner variable report, and cmux-tui-artifacts, cmux-next,
-# cmux-next-base-autofix, cloud-vm-image-roll, cloud-chief-machine and machine-join-e2e runs). A line this script
-# keeps (an exception) or cannot convert is frozen to that answer: a literal with the same owner guard, fork and
-# event arms, and no variable (cmuxterm-hq goals/linux-pickers-gone.md: no runs-on reads a variable). A variable
-# missing here stays, and the line is reported, so a picker is never guessed away.
+# Freeze legacy pickers to the current owned routes. The trusted selector and ephemeral_only
+# linux_4 must keep one-job isolation. Unknown pickers stay unresolved for review.
 TODAY_VARS = {
-    "LINUX_RUNNER": "cmux-fleet-linux-x64",
-    "CI_TRUSTED_RUNNER": "blacksmith-4vcpu-ubuntu-2404",
+    "LINUX_RUNNER": LABEL,
+    "CI_TRUSTED_RUNNER": "cmux-need-secret",
     "CI_CLOUD_OVERFLOW_SAVED": "",
     "CI_REPAIR_SKIP_FLEET": "1",
     "CI_DEPLOY_SKIP_FLEET": "",
     "CI_PR_CONTROL_SKIP_FLEET": "1",
 }
 TODAY_POOLS = {
-    "linux_2": "cmux-fleet-linux-x64",
-    "linux_4": "blacksmith-4vcpu-ubuntu-2404",
-    "linux_8": "cmux-fleet-linux-x64",
+    "linux_2": LABEL,
+    "linux_4": "cmux-need-secret",
+    "linux_8": LABEL,
     "provenance": "ubuntu-latest",
 }
 # Lines this pass freezes: the ones reading a size pool, the fleet variable or the overflow switch's saved state.
