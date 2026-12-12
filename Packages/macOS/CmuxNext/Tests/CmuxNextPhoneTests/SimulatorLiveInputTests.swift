@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextCompat
 import CoreGraphics
 import Foundation
@@ -90,6 +91,37 @@ final class FakeSimulatorHID: SimulatorHIDSending {
         #expect(hid.sent == [.button(page: page, usage: usage)])
     }
 
+    /// A click in the home indicator's strip goes down on the screen's edge, so a drag up from it is iOS's
+    /// swipe up (unlock, home, the App Switcher when held).
+    /// The whole finger moves with its start (review): a click there stays a tap on the edge, not a flick up
+    /// from it that could send the phone home.
+    @Test func aClickInTheBottomStripStartsOnTheEdge() {
+        var drag = PhoneEdgeSnap()
+        #expect(drag.apply(.began, CGPoint(x: 0.4, y: 0.985)) == CGPoint(x: 0.4, y: 1))
+        #expect(abs(drag.apply(.ended, CGPoint(x: 0.4, y: 0.5)).y - 0.515) < 1e-9)
+        var click = PhoneEdgeSnap()
+        #expect(click.apply(.began, CGPoint(x: 0.4, y: 0.975)) == CGPoint(x: 0.4, y: 1))
+        #expect(click.apply(.ended, CGPoint(x: 0.4, y: 0.975)) == CGPoint(x: 0.4, y: 1))
+        // The home indicator's strip is the band: 32 of 874 pt up still starts on the edge; a tab bar's
+        // buttons (50 pt up and higher) stay where they are tapped.
+        var mouse = PhoneEdgeSnap()
+        #expect(mouse.apply(.began, CGPoint(x: 0.4, y: 1 - 32.0 / 874)) == CGPoint(x: 0.4, y: 1))
+        _ = mouse.apply(.ended, CGPoint(x: 0.4, y: 0.5))
+        let tabBar = CGPoint(x: 0.4, y: 1 - 50.0 / 874)
+        #expect(mouse.apply(.began, tabBar) == tabBar)
+        _ = mouse.apply(.ended, tabBar)
+        // Higher up, and the next finger after an edge one, a touch stays where it lands.
+        #expect(click.apply(.began, CGPoint(x: 0.4, y: 0.5)) == CGPoint(x: 0.4, y: 0.5))
+        #expect(click.apply(.ended, CGPoint(x: 0.4, y: 0.6)) == CGPoint(x: 0.4, y: 0.6))
+    }
+
+    /// The App Switcher (the recent apps' cards) is Home pressed twice, as Simulator's Device > App Switcher.
+    @Test func appSwitchIsHomeTwice() async throws {
+        let hid = FakeSimulatorHID()
+        try await XcodePhoneBackend(runner: FakePhoneRunner(), hid: hid).send(.button(.appSwitch), to: sim)
+        #expect(hid.sent == [.button(page: 0x0C, usage: 0x40), .button(page: 0x0C, usage: 0x40)])
+    }
+
     @Test func androidOnlyButtonsAreRefusedOnIOS() async {
         let backend = XcodePhoneBackend(runner: FakePhoneRunner(), hid: FakeSimulatorHID())
         await #expect(throws: PhoneError.unsupported(mode: .simulator, what: "the back button")) {
@@ -122,5 +154,77 @@ final class FakeSimulatorHID: SimulatorHIDSending {
         #expect(PhoneKeyboard().usage(forMacKeyCode: 123) == 0x50) // Left arrow
         #expect(PhoneKeyboard().usage(forMacKeyCode: 0) == 0x04) // a
         #expect(PhoneKeyboard().usage(forMacKeyCode: 9999) == nil)
+        #expect(PhoneKeyboard().usage(forMacKeyCode: 56) == 0xE1) // left Shift
+        #expect(PhoneKeyboard().usage(forMacKeyCode: 61) == 0xE6) // right Option
+        #expect(PhoneKeyboard().usage(forMacKeyCode: 55) == nil) // Command stays with cmux
+    }
+
+    /// Shift used to never reach the simulator (the screen had no `flagsChanged`), so a capital typed
+    /// in the Mac's phone tab arrived lowercase. Each Shift key goes down and up on the phone, and
+    /// releasing one while the other still holds the flag still sends its release.
+    @MainActor @Test func shiftKeysReachThePhoneAndAreReleased() throws {
+        let view = PhoneScreenView(frame: NSRect(x: 0, y: 0, width: 300, height: 600))
+        var keys: [String] = []
+        view.onKey = { code, down in
+            keys.append("\(code)\(down ? "v" : "^")")
+            return true
+        }
+        func flags(_ code: UInt16, _ modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                                          windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                          isARepeat: false, keyCode: code))
+        }
+        view.flagsChanged(with: try flags(56, .shift)) // left Shift down
+        view.flagsChanged(with: try flags(60, .shift)) // right Shift down
+        view.flagsChanged(with: try flags(60, .shift)) // right Shift up; the left one keeps the flag
+        view.flagsChanged(with: try flags(56, [])) // left Shift up
+        view.flagsChanged(with: try flags(55, .command)) // Command: not the phone's
+        #expect(keys == ["56v", "60v", "60^", "56^"])
+    }
+
+    /// A smooth mouse's 3 pt steps add up to one real swipe; alone, each was a tap that opened a Settings row.
+    @Test func smoothWheelStepsMakeSwipesNotTaps() {
+        var carry = PhoneWheelCarry()
+        let step = CGPoint(x: 0, y: 3.0 / 600) // 3 pt on a 600 pt screen
+        var sent: [CGPoint] = []
+        for _ in 0..<10 { if let swipe = carry.add(step) { sent.append(swipe) } }
+        #expect(sent.count == 1)
+        #expect(sent.allSatisfy { $0.y >= PhoneWheelCarry.shortest })
+        // A mouse-wheel notch (one line, about a list row) is a swipe at once.
+        #expect(carry.add(CGPoint(x: 0, y: 40.0 / 600)) != nil)
+    }
+
+    /// A shut down phone is its empty outline: a click on it boots the phone (the tab's Boot), never a touch.
+    @MainActor @Test func aClickOnTheEmptyOutlineBootsNotTouches() throws {
+        let view = PhoneScreenView(frame: NSRect(x: 0, y: 0, width: 300, height: 600))
+        var idle = 0
+        var touches = 0
+        view.onIdleClick = { idle += 1 }
+        view.onTouch = { _, _ in touches += 1 }
+        func click(_ x: CGFloat, _ y: CGFloat) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: x, y: y), modifierFlags: [],
+                                            timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+                                            clickCount: 1, pressure: 1))
+        }
+        view.mouseDown(with: try click(150, 300))
+        view.mouseDown(with: try click(2, 2)) // beside the outline: nothing
+        #expect(idle == 1)
+        #expect(touches == 0)
+    }
+
+    /// A modifier still held when the screen loses focus is released on the phone, never left stuck.
+    @MainActor @Test func aHeldShiftIsReleasedWhenTheScreenLosesFocus() throws {
+        let view = PhoneScreenView(frame: NSRect(x: 0, y: 0, width: 300, height: 600))
+        var keys: [String] = []
+        view.onKey = { code, down in
+            keys.append("\(code)\(down ? "v" : "^")")
+            return true
+        }
+        let down = try #require(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: .shift, timestamp: 0,
+                                                 windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                                 isARepeat: false, keyCode: 56))
+        view.flagsChanged(with: down)
+        _ = view.resignFirstResponder()
+        #expect(keys == ["56v", "56^"])
     }
 }

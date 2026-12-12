@@ -24,6 +24,9 @@ public struct DaemonTree: Sendable {
     public var surfaces: [String: Int]
     /// Each tab's working directory on the Mac, unabbreviated, when the daemon reports one.
     public var directories: [String: String] = [:]
+    /// Each phone tab's route on the Mac (`sim:<udid>`, the device it shows), by app tab id,
+    /// when the Mac's tab names one: Duplicate Tab opens the same device.
+    public var pageRoutes: [String: String] = [:]
     /// The pane a new tab of each workspace goes to: its active screen's
     /// active pane, else its first pane.
     public var panes: [String: Int] = [:]
@@ -191,6 +194,7 @@ public struct DaemonTree: Sendable {
         var agentTabs: [String: AgentBinding] = [:]
         var surfaces: [String: Int] = [:]
         var directories: [String: String] = [:]
+        var pageRoutes: [String: String] = [:]
         var panes: [String: Int] = [:]
         var places: [String: TabPlace] = [:]
         var terminals: [String: TerminalRef] = [:]
@@ -258,6 +262,8 @@ public struct DaemonTree: Sendable {
                                                                  createdAt: AgentState.date(marker["created_at_ms"]))
                         }
                         if let cwd = tab["cwd"] as? String, cwd.hasPrefix("/") { directories[id] = cwd }
+                        if let page = tab["conversation"] as? [String: Any], page["page"] as? String == "phone",
+                           let route = page["route"] as? String, !route.isEmpty { pageRoutes[id] = route }
                         // An ended shell runs no agent: a stale report must not mark the
                         // workspace working or waiting.
                         let state = tab["dead"] as? Bool == true ? nil : agents[surface]
@@ -355,6 +361,7 @@ public struct DaemonTree: Sendable {
         self.agentTabs = agentTabs
         self.surfaces = surfaces
         self.directories = directories
+        self.pageRoutes = pageRoutes
         self.panes = panes
         self.tabPlaces = places
         self.terminals = terminals

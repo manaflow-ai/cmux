@@ -24,9 +24,9 @@ public final class SimulatorSurfaceServer {
 
         public var description: String {
             switch self {
-            case .notSimulator: "only a booted iOS simulator streams to a phone"
-            case .noLiveScreen: "this Xcode gives no live simulator screen"
-            case .listener(let reason): "the surface source did not start: \(reason)"
+            case .notSimulator: "Only a booted iOS simulator streams to a phone."
+            case .noLiveScreen: "This Mac has no Xcode with live simulator screens. Install Xcode to see the simulator here."
+            case .listener(let reason): "The simulator stream did not start: \(reason)"
             }
         }
     }
@@ -132,6 +132,8 @@ extension SimulatorSurfaceServer {
         private var applying: Task<Void, Never>?
         static let inputBacklog = 256
         private var wire = SurfaceSourceWire()
+        /// The phone's finger, moved onto the bottom edge when it goes down in the bottom strip.
+        private var edgeSnap = PhoneEdgeSnap()
         private var authorized = false
         /// Ends the session when no hello arrives in time; cancelled by the hello and by ``end()``.
         private var helloTimer: Task<Void, Never>?
@@ -144,6 +146,11 @@ extension SimulatorSurfaceServer {
         private var damageSent = false
         private var visible = true
         private var closed = false
+        /// The modifiers each held key went down with (by DOM code), and how many held keys hold
+        /// each modifier: a key's up releases what its down pressed, whatever mask the up carries
+        /// (hostd's release sends none; a person may lift Shift before the letter).
+        private var modifiersOfKey: [String: [UInt32]] = [:]
+        private var modifierHolds: [UInt32: Int] = [:]
 
         init(connection: LoopbackConnection, secret: String, udid: String, device: PhoneDeviceID, live: SimulatorKitHID,
              service: PhoneService, stillShown: @escaping @MainActor () -> Bool, stale: @escaping @MainActor () -> Void,
@@ -190,6 +197,9 @@ extension SimulatorSurfaceServer {
             if let watch { live.stopScreen(watch) }
             watch = nil
             encoder = nil
+            for (modifier, holds) in modifierHolds where holds > 0 { try? live.keyNow(modifier, down: false, udid: udid) }
+            modifierHolds = [:]
+            modifiersOfKey = [:]
             queue.finish()
             applying?.cancel()
             connection.cancel()
@@ -335,27 +345,33 @@ extension SimulatorSurfaceServer {
             case "ended": phase = .ended
             default: return
             }
-            try? live.touchNow(phase, x: min(max(x, 0), 1), y: min(max(y, 0), 1), udid: udid)
+            // A finger that lands on the phone's bottom strip starts on the edge, as the Mac's tab does, so a
+            // swipe up from the paired phone goes home too.
+            let point = edgeSnap.apply(phase, CGPoint(x: min(max(x, 0), 1), y: min(max(y, 0), 1)))
+            try? live.touchNow(phase, x: point.x, y: point.y, udid: udid)
         }
 
         private func key(_ line: [String: SurfaceSourceValue]) {
-            guard let usage = line["key"]?.string.flatMap(Self.keyUsage), let down = line["down"]?.bool else { return }
-            try? live.keyNow(usage, down: down, udid: udid)
-        }
-
-        /// The HID keyboard usages of the keys a phone may press (hostd's list).
-        static func keyUsage(_ code: String) -> UInt32? {
-            switch code {
-            case "Enter": 0x28
-            case "Escape": 0x29
-            case "Backspace": 0x2A
-            case "Tab": 0x2B
-            case "Delete": 0x4C
-            case "ArrowRight": 0x4F
-            case "ArrowLeft": 0x50
-            case "ArrowDown": 0x51
-            case "ArrowUp": 0x52
-            default: nil
+            guard let code = line["key"]?.string, let usage = Self.keyUsage(code), let down = line["down"]?.bool else { return }
+            // A phone's viewer sends its held modifiers with each key (hostd `input.full`): they go
+            // down before the key and up after it, so Shift-A types "A" and Command-A selects all.
+            if down {
+                if modifiersOfKey[code] == nil {
+                    let held = Self.modifierUsages(line["modifiers"]?.number.flatMap { Int(exactly: $0) } ?? 0)
+                    modifiersOfKey[code] = held
+                    for modifier in held {
+                        if modifierHolds[modifier, default: 0] == 0 { try? live.keyNow(modifier, down: true, udid: udid) }
+                        modifierHolds[modifier, default: 0] += 1
+                    }
+                }
+                try? live.keyNow(usage, down: true, udid: udid)
+                return
+            }
+            try? live.keyNow(usage, down: false, udid: udid)
+            for modifier in (modifiersOfKey.removeValue(forKey: code) ?? []).reversed() {
+                let left = modifierHolds[modifier, default: 1] - 1
+                modifierHolds[modifier] = left > 0 ? left : nil
+                if left <= 0 { try? live.keyNow(modifier, down: false, udid: udid) }
             }
         }
 
@@ -366,11 +382,9 @@ extension SimulatorSurfaceServer {
             case "key": key(line)
             case "text": if let text = line["text"]?.string { await act(.text(text)) }
             case "button":
-                switch line["button"]?.string {
-                case "home": await act(.button(.home))
-                case "lock": await act(.button(.lock))
-                default: break
-                }
+                // Every hardware button the phone tab has (home, lock, volume, Siri); the backend
+                // refuses one this phone lacks.
+                if let button = line["button"]?.string.flatMap(PhoneButton.init(rawValue:)) { await act(.button(button)) }
             default: break
             }
         }

@@ -31,6 +31,21 @@ final class SimulatorHIDTransport {
     private let legacyButton: ButtonFunction?
     /// The legacy Indigo client the software keyboard toggle needs on the dtuhid path, opened on first use.
     private var keyboardClient: NSObject?
+    /// The screen edge the touch in progress began on (``Edge``); every event of that touch carries it.
+    private var touchEdge: Edge = .none
+
+    /// SimulatorKit's `IndigoHIDEdge`, the screen edge a touch began on. `IndigoHIDMessageForMouseNSEvent`
+    /// maps it to the digitizer's "from edge" flags (1...4; anything else is no edge). iOS starts its system
+    /// swipes (home and the App Switcher from the bottom) only from a touch that carries one: with none, a
+    /// swipe up from the bottom over an app scrolled the app instead of going home (2026-12-09).
+    enum Edge: UInt32 {
+        case none = 0, top = 1, left = 2, bottom = 3, right = 4
+
+        /// The edge a touch that goes down at `x`, `y` (normalized 0...1) starts on. Only the bottom edge:
+        /// the Mac's tab and a paired phone's viewer move a finger in the bottom strip onto it (``PhoneEdgeSnap``),
+        /// and nothing lands on the other edges' last point by itself.
+        static func at(x: Double, y: Double) -> Edge { y >= 1 ? .bottom : .none }
+    }
 
     init(device: NSObject, runtime: SimulatorKitRuntime) throws {
         self.device = device
@@ -55,6 +70,9 @@ final class SimulatorHIDTransport {
     }
 
     func touch(_ phase: PhoneTouch.Phase, x: Double, y: Double) throws {
+        if phase == .began { touchEdge = Edge.at(x: x, y: y) }
+        let edge = touchEdge
+        if phase == .ended { touchEdge = .none }
         switch path {
         case .dtuhid:
             let payload = xpc_dictionary_create(nil, nil, 0)
@@ -63,14 +81,14 @@ final class SimulatorHIDTransport {
             xpc_dictionary_set_double(point, "y", y)
             xpc_dictionary_set_value(payload, "pointOne", point)
             xpc_dictionary_set_uint64(payload, "eventType", phase == .began ? 0 : phase == .moved ? 1 : 2)
-            xpc_dictionary_set_uint64(payload, "edge", 0)
+            xpc_dictionary_set_uint64(payload, "edge", UInt64(edge.rawValue))
             xpc_dictionary_set_uint64(payload, "target", 0)
             try send("IndigoDigitizerEvent", payload)
         case .indigo(_, let mouse, _, _, _):
             guard let mouse else { throw PhoneError.unsupported(mode: .simulator, what: "touch input with this Xcode") }
             var point = CGPoint(x: x, y: y)
-            // 0x32 is the digitizer target; 1 = down/drag, 2 = up.
-            let message = withUnsafePointer(to: &point) { mouse($0, nil, 0x32, phase == .ended ? 2 : 1, 1, 1, 0) }
+            // 0x32 is the digitizer target; 1 = down/drag, 2 = up; then the size and the edge.
+            let message = withUnsafePointer(to: &point) { mouse($0, nil, 0x32, phase == .ended ? 2 : 1, 1, 1, edge.rawValue) }
             try sendIndigo(message)
         }
     }

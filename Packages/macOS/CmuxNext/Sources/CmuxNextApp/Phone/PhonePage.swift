@@ -30,7 +30,7 @@ final class PhonePageTab: InternalPageProvider {
         return view
     }
 
-    func route(for key: String) -> String? { views[key]?.route ?? routes[key]?.description }
+    func route(for key: String) -> String? { views[key].map { $0.route ?? routes[key]?.description } ?? (routes[key] ?? nextDevice)?.description } // a new tab's is asked before its view (openStoreTab): without `phone.show`'s phone, a relaunch shows another
 
     func restore(_ route: String, for key: String) {
         if let id = PhoneDeviceID(route) { routes[key] = id }

@@ -15,6 +15,18 @@ import Testing
         #expect(phones.filter { $0.mode == .device }.count == 2)
     }
 
+    /// `xcode-select` naming the Command Line Tools made `xcrun simctl` fail, so the phone tab said "No phones"
+    /// beside a booted simulator (2026-12-09): the Xcode the app found reaches every command and the log line.
+    @Test func theChosenXcodeReachesSimctl() async throws {
+        let xcode = "/Applications/Xcode.app/Contents/Developer"
+        let log = try await XcodePhoneBackend(runner: FakePhoneRunner(), developerDirectory: xcode).logCommand(sim)
+        #expect(log.prefix(3) == ["/usr/bin/env", "DEVELOPER_DIR=\(xcode)", "/usr/bin/xcrun"])
+        #expect(try await XcodePhoneBackend(runner: FakePhoneRunner()).logCommand(sim).first == "/usr/bin/xcrun")
+        let echo = PhoneProcessRunner(launcher: nil, developerDirectory: xcode)
+        let seen = try await echo.run(["/bin/sh", "-c", "printf %s \"$DEVELOPER_DIR\""], stdin: nil, deadline: .seconds(20))
+        #expect(String(decoding: seen.stdout, as: UTF8.self) == xcode)
+    }
+
     @Test func aMacWithoutDevicectlStillListsSimulators() async throws {
         let runner = FakePhoneRunner()
         runner.answer(["simctl", "list"], PhoneCommandResult(status: 0, stdout: try fixture("simctl-list")))
@@ -48,6 +60,15 @@ import Testing
         let runner = FakePhoneRunner()
         runner.answer(["simctl", "boot"], PhoneCommandResult(status: 149, stderr: "Unable to boot device in current state: Booted"))
         try await XcodePhoneBackend(runner: runner).boot(sim)
+    }
+
+    /// A boot returns once the phone has finished starting (`bootstatus`), so the live screen watched after it
+    /// is not stuck on the boot logo; a phone another tab is booting waits the same way instead of failing.
+    @Test func aBootWaitsUntilThePhoneHasStarted() async throws {
+        let runner = FakePhoneRunner()
+        runner.answer(["simctl", "boot"], PhoneCommandResult(status: 149, stderr: "Unable to boot device in current state: Booting"))
+        try await XcodePhoneBackend(runner: runner).boot(sim)
+        #expect(runner.runs.contains(["simctl", "bootstatus", sim.raw]))
     }
 
     @Test func aFailedCommandCarriesItsStderr() async throws {
