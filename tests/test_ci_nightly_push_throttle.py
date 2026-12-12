@@ -64,7 +64,7 @@ const context = {
   ref: scenario.ref,
   sha: scenario.headSha,
   eventName: scenario.eventName,
-  payload: { schedule: scenario.schedule },
+  payload: { schedule: scenario.schedule, before: scenario.before },
   repo: { owner: 'manaflow-ai', repo: 'cmux' },
 };
 const notFound = () => Object.assign(new Error('Not Found'), { status: 404 });
@@ -103,6 +103,11 @@ const github = { paginate: async (fn, params, mapFn) => {
   },
   repos: {
     compareCommitsWithBasehead: async ({ basehead }) => {
+      // An rc/** push compares its own range (rcBasehead), not the nightly tag's.
+      if (scenario.rcCompare) {
+        if (basehead !== scenario.rcBasehead) throw new Error(`expected ${scenario.rcBasehead}, got ${basehead}`);
+        return { data: scenario.rcCompare };
+      }
       if (!scenario.compare) throw new Error('comparison unavailable');
       if (basehead !== `${scenario.tagSha}...${scenario.headSha}`) {
         throw new Error(`expected a cumulative comparison, got ${basehead}`);
@@ -187,6 +192,9 @@ def run_decide(
     max_in_flight: str = "3",
     fail_status=None,
     fail_after_first_page_status=None,
+    before=None,
+    rc_compare=None,
+    rc_basehead=None,
 ):
     env = {
         "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
@@ -218,6 +226,9 @@ def run_decide(
                 "jobs": jobs or {},
                 "failStatus": fail_status,
                 "failAfterFirstPageStatus": fail_after_first_page_status,
+                "before": before,
+                "rcCompare": rc_compare,
+                "rcBasehead": rc_basehead,
             }
         ),
     }
@@ -572,6 +583,60 @@ def test_schedule_dispatch_and_rc_are_not_throttled() -> None:
     assert should_build(
         run_decide(event="push", ref="refs/heads/rc/v1.2.3", tag_age_hours=0.1)
     )
+
+
+BEFORE_SHA = "c" * 40
+RC_REF = "refs/heads/rc/cnx-ios-builder"
+
+
+def rc_comparison(paths, status="ahead"):
+    return comparison(paths, status=status, merge_base_commit={"sha": BEFORE_SHA})
+
+
+def test_an_rc_push_that_leaves_the_macos_app_unchanged_builds_nothing() -> None:
+    """rc/cnx-ios-builder: 0 successes in 15 runs (run 48910819128) for pushes that never touch the macOS app."""
+    result = run_decide(
+        event="push", ref=RC_REF, before=BEFORE_SHA,
+        rc_compare=rc_comparison(["web/app/page.tsx", "web/app/layout.tsx"]),
+        rc_basehead=f"{BEFORE_SHA}...{HEAD_SHA}",
+    )
+    assert not should_build(result)
+    assert "Skipping this RC build" in summary_values(result)["reason"]
+    assert not result["warnings"]
+
+
+def test_a_new_rc_branch_compares_from_its_merge_base_with_main() -> None:
+    result = run_decide(
+        event="push", ref=RC_REF, before="0" * 40,
+        rc_compare=rc_comparison(["web/app/page.tsx"], status="diverged"),
+        rc_basehead=f"main...{HEAD_SHA}",
+    )
+    assert not should_build(result)
+
+
+def test_an_rc_push_that_changes_the_macos_app_builds() -> None:
+    result = run_decide(
+        event="push", ref=RC_REF, before=BEFORE_SHA,
+        rc_compare=rc_comparison(["Sources/AppDelegate.swift"]),
+        rc_basehead=f"{BEFORE_SHA}...{HEAD_SHA}",
+    )
+    assert should_build(result)
+
+
+def test_an_unproven_rc_comparison_builds() -> None:
+    too_many = rc_comparison([f"web/{i}.ts" for i in range(300)])
+    assert should_build(run_decide(
+        event="push", ref=RC_REF, before=BEFORE_SHA, rc_compare=too_many, rc_basehead=f"{BEFORE_SHA}...{HEAD_SHA}"))
+    # No comparison at all (the API failed): builds, with a warning.
+    failed = run_decide(event="push", ref=RC_REF, before=BEFORE_SHA, comparison=False)
+    assert should_build(failed)
+    assert any("RC push" in w for w in failed["warnings"])
+
+
+def test_a_forced_rc_run_builds_whatever_changed() -> None:
+    assert should_build(run_decide(
+        event="push", ref=RC_REF, before=BEFORE_SHA, extra_env={"FORCE_BUILD": "true"},
+        rc_compare=rc_comparison(["web/app/page.tsx"]), rc_basehead=f"{BEFORE_SHA}...{HEAD_SHA}"))
 
 
 def test_main_push_builds_nothing_and_the_hourly_tick_publishes() -> None:
