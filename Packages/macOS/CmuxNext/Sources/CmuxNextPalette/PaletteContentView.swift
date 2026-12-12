@@ -303,6 +303,9 @@ final class PaletteContentView: NSView {
         list.tile()
         list.layoutSubtreeIfNeeded()
         list.documentView?.layoutSubtreeIfNeeded()
+        list.prepareForOffscreenCapture()
+        searchBar.needsDisplay = true
+        searchBar.displayIfNeeded()
     }
     #endif
 
