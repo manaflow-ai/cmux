@@ -434,8 +434,8 @@ fn tab(panel: &Map<String, Value>, checkpoint: impl FnOnce() -> Option<String>) 
                 .or_else(|| text(panel, &["directory", "working_directory"]))
                 .map(str::to_string);
             let agent = terminal.and_then(|terminal| {
-                running_agent(terminal.get("agent"), directory.as_deref())
-                    .or_else(|| ended_agent(terminal.get("resumeBinding"), directory.as_deref()))
+                running_agent(terminal, directory.as_deref())
+                    .or_else(|| bound_agent(terminal, directory.as_deref()))
             });
             let own = terminal
                 .and_then(|terminal| terminal.get("scrollback"))
@@ -465,38 +465,73 @@ fn tab(panel: &Map<String, Value>, checkpoint: impl FnOnce() -> Option<String>) 
     }
 }
 
-/// A Claude Code or Codex session classic recorded; other agents have no
-/// acpmux harness to resume them.
-fn running_agent(value: Option<&Value>, directory: Option<&str>) -> Option<Agent> {
-    let value = value?.as_object()?;
-    let kind = value.get("kind")?.as_str().filter(|kind| matches!(*kind, "claude" | "codex"))?;
+/// Only carry the provider's account folder. Never trust a snapshot's command or flags.
+fn account_directory(value: &Map<String, Value>, kind: &str) -> Option<String> {
+    let key = match kind {
+        "codex" => "CODEX_HOME",
+        "claude" => "CLAUDE_CONFIG_DIR",
+        _ => return None,
+    };
+    let path = value.get("environment")?.get(key)?.as_str()?;
+    (path.starts_with('/') && path.len() <= 4096 && !path.chars().any(char::is_control))
+        .then(|| path.to_string())
+}
+
+fn terminal_harness(value: &Map<String, Value>) -> Option<&str> {
+    value.get("kind")?.as_str().filter(|kind| crate::model::terminal_resume(kind).is_some())
+}
+
+fn running_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Option<Agent> {
+    let value = terminal.get("agent")?.as_object()?;
+    let kind = terminal_harness(value)?;
     let session = non_empty(value, &["sessionId", "session_id"])?;
+    let binding = terminal.get("resumeBinding").and_then(Value::as_object);
+    let matching = binding.is_none_or(|binding| {
+        binding.get("source").and_then(Value::as_str) == Some("agent-hook")
+            && binding.get("kind").and_then(Value::as_str) == Some(kind)
+            && binding.get("checkpointId").and_then(Value::as_str) == Some(session)
+            && binding.get("launchFlavor").and_then(|v| v.get("kind")).is_none_or(|v| v == "local")
+    });
+    let auto_resume = matching
+        && terminal.get("wasAgentRunning").is_none_or(|v| v.as_bool() == Some(true))
+        && !flag(terminal, &["isRemoteTerminal", "is_remote_terminal"]);
+    let account_directory = value
+        .get("launchCommand")
+        .and_then(Value::as_object)
+        .and_then(|launch| account_directory(launch, kind))
+        .or_else(|| binding.filter(|_| matching).and_then(|b| account_directory(b, kind)));
     Some(Agent {
+        auto_resume,
+        account_directory,
         harness: kind.to_string(),
         session_id: session.to_string(),
         working_directory: text(value, &["workingDirectory", "working_directory"])
+            .or_else(|| text(value.get("launchCommand")?.as_object()?, &["workingDirectory"]))
             .or(directory)
             .map(str::to_string),
     })
 }
 
-/// The session of an agent that exited: classic then keeps only its
-/// `resumeBinding` (`checkpointId` is the session id). Only a binding the
-/// agent's own hook recorded names a session; a persistent SSH launch's
-/// session is on its host, not this Mac.
-fn ended_agent(binding: Option<&Value>, directory: Option<&str>) -> Option<Agent> {
-    let binding = binding?.as_object()?;
+/// Classic can retain just the hook binding for a running session or after exit.
+/// Only explicit liveness and consent let a binding alone start a local agent.
+fn bound_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Option<Agent> {
+    let binding = terminal.get("resumeBinding")?.as_object()?;
     if binding.get("source").and_then(Value::as_str) != Some("agent-hook") {
         return None;
     }
-    let flavor =
-        binding.get("launchFlavor").and_then(|flavor| flavor.get("kind")).and_then(Value::as_str);
-    if flavor.unwrap_or("local") != "local" {
+    if binding.get("launchFlavor").is_some_and(|flavor| {
+        flavor.get("kind").and_then(Value::as_str) != Some("local")
+    }) {
         return None;
     }
-    let kind = binding.get("kind")?.as_str().filter(|kind| matches!(*kind, "claude" | "codex"))?;
+    let kind = terminal_harness(binding)?;
     let session = binding.get("checkpointId")?.as_str().filter(|id| !id.is_empty())?;
     Some(Agent {
+        auto_resume: terminal.get("agent").is_none_or(Value::is_null)
+            && terminal.get("wasAgentRunning").and_then(Value::as_bool) == Some(true)
+            && binding.get("autoResume").and_then(Value::as_bool) == Some(true)
+            && !flag(terminal, &["isRemoteTerminal", "is_remote_terminal"]),
+        account_directory: account_directory(binding, kind),
         harness: kind.to_string(),
         session_id: session.to_string(),
         working_directory: text(binding, &["cwd"]).or(directory).map(str::to_string),

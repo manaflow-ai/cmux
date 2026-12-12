@@ -60,8 +60,9 @@ extension WorkspaceRowView {
     /// on a pinned one (David Beyer 2026-11-20: pinning by drag is awkward). No row draws a pin at rest (Leo
     /// 2026-10-21: "no empty pin symbol by default"). Returns its minX while it shows.
     func layoutPin(rowWidth: CGFloat, showMore: Bool, moreFrame: NSRect, control: CGFloat, fades: Bool) -> CGFloat? {
-        // The pin state is read only while the controls show: a row at rest asks nothing.
-        let pinned = showMore ? isPinned?() : nil
+        // The pin state is read only while the controls show: a row at rest asks nothing. A row whose leading pin is its
+        // own Unpin shows no second one here (one pin per row, as a loose pinned row, `SidebarItemRowView+HoverActions`).
+        let pinned = showMore && pinToggle?.button.isHidden != false ? isPinned?() : nil
         setHoverShown(pinSlot, pinned != nil, fades: fades)
         guard let pinned else { return nil }
         pinSlot.made.map { applyPin($0, pinned: pinned) }

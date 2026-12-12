@@ -674,7 +674,7 @@ pub struct Translator {
     /// Harness magic `dedupe` (dedupe.rs).
     dedupe: Arc<dedupe::Dedupe>,
     /// Harness magic `continue` (`hub/stop_condition.rs`): this turn's stops.
-    stop_continue: Mutex<crate::hub::stop_condition::Continuation>,
+    stop_continue: Mutex<crate::stop_continue::Continuation>,
     /// Harness magic `pathRules` (path_rules.rs).
     path_rules: Arc<path_rules::PathRules>,
     /// Harness magic `dirRules` (dir_rules.rs).

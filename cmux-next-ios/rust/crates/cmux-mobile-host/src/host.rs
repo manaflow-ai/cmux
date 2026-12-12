@@ -818,8 +818,22 @@ async fn answer_session(
         let auth = Arc::clone(&auth);
         let removable = connected.link.clone();
         let phone = peer.device_id.clone();
+        let activity = Arc::clone(&pairing.activity);
         tokio::spawn(async move {
             if crate::pairing::trust_watch_requires_reauthentication(&auth, &phone, trust).await {
+                // A machine's activity records the revocation that ends its link, before the
+                // link closes: no later open reaches the per-open `revoked` refusal.
+                if let Some((kind, _)) = auth.peer().filter(|(kind, _)| kind.is_machine()) {
+                    activity.record(crate::activity::Entry {
+                        at_ms: crate::activity::now_ms(),
+                        peer: phone.clone(),
+                        kind: kind.as_str(),
+                        direction: "in",
+                        service: "link".to_owned(),
+                        decision: "revoked".to_owned(),
+                        target: None,
+                    });
+                }
                 removable.close("removed");
             }
         })

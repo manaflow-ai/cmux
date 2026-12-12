@@ -319,6 +319,35 @@ pub fn mirrored_packages(lock: &str, tag: &str) -> Vec<MirroredPackage> {
         .collect()
 }
 
+/// The `.zig-cache/o/<hash>` entries (relative, no trailing slash) whose executable zig could not
+/// spawn: `failed to spawn and capture stdio from ./.zig-cache/o/<hash>/translate-c: InvalidExe`.
+/// An entry holding a half-written binary fails every rerun the same way until it is dropped.
+pub fn invalid_exe_cache_entries(stderr: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for line in stderr.lines() {
+        let Some(rest) = line.trim().strip_prefix("error: failed to spawn and capture stdio from ")
+        else {
+            continue;
+        };
+        if !rest.trim_end().ends_with(": InvalidExe") {
+            continue;
+        }
+        let path = rest.trim_start_matches("./");
+        let mut parts = path.split('/');
+        if let (Some(".zig-cache"), Some("o"), Some(hash), Some(_exe)) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+            && !hash.is_empty()
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            let entry = format!(".zig-cache/o/{hash}");
+            if !found.contains(&entry) {
+                found.push(entry);
+            }
+        }
+    }
+    found
+}
+
 /// Whether Zig may fetch only from our mirror: `CMUX_ZIG_MIRROR_ONLY` (1 or 0),
 /// else on in CI (`CI=true`), off elsewhere.
 pub fn mirror_only(setting: Option<&str>, ci: Option<&str>) -> bool {

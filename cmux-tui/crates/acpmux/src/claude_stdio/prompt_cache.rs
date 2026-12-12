@@ -70,7 +70,7 @@ pub(super) struct CacheClock {
     /// Every main-loop call's cache fault class so far (RFD 0182 B6, `cache_faults.rs`).
     faults: StdMutex<super::cache_faults::FaultCounts>,
     /// This turn's calls that wrote again a context they could have read (`hub/cache_rebuild.rs`).
-    turn_rebuilds: StdMutex<crate::hub::cache_rebuild::CallRebuilds>,
+    turn_rebuilds: StdMutex<crate::cache_rebuild::CallRebuilds>,
 }
 
 /// One turn's main-loop calls that missed the cache, by cause (RFD 0158 §1). A miss with no
@@ -251,7 +251,7 @@ impl CacheClock {
     }
 
     /// This turn's per-call cache rebuilds, and the next turn counts its own.
-    pub(super) fn take_turn_rebuilds(&self) -> crate::hub::cache_rebuild::CallRebuilds {
+    pub(super) fn take_turn_rebuilds(&self) -> crate::cache_rebuild::CallRebuilds {
         std::mem::take(&mut *self.turn_rebuilds.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
