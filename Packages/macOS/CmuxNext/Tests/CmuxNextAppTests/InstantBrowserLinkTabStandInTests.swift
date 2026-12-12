@@ -138,8 +138,8 @@ import Testing
         let cache = services.cache
         let child = MockBrowserEngine(kind: .webkit, completesNavigationsImmediately: false)
             .makeMockTab(BrowserTabConfiguration(id: .random(), profile: .default, initialURL: URL(string: "https://example.com/linked")))
-        child.state.title = "Linked Article"
-        child.state.isLoading = true
+        child.simulate(.started(child.makeNavigationID(), url: URL(string: "https://example.com/linked")))
+        child.simulate(.titleChanged("Linked Article"))
 
         let p1 = ProvisionalTab()
         let pending = NewBrowserTabCommand(pane: model.handle, url: "https://example.com/linked", engine: "webkit", profile: nil,
