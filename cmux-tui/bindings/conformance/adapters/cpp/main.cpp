@@ -158,6 +158,10 @@ template <typename Id>
     return cmux::Json(cmux::Json::Object{
         {"workspace_id", cmux::Json(result.value.id.value())},
         {"name", cmux::Json(result.value.name)},
+        {"pinned", cmux::Json(result.value.pinned.value())},
+        {"group_id", cmux::Json(result.value.group_id.value())},
+        {"group_name", cmux::Json(result.value.group_name.value())},
+        {"sidebar_position", cmux::Json(result.value.sidebar_position.value())},
         {"generation", cmux::Json(result.generation)},
         {"revision", cmux::Json(std::to_string(result.revision))},
         {"replayed", cmux::Json(result.replayed)},

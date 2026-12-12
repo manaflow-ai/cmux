@@ -70,11 +70,33 @@ pub(in crate::cli) enum ChatCommand {
     Interrupt {
         target: String,
     },
+    /// Change a chat's active model.
+    SetModel {
+        target: String,
+        model: String,
+    },
+    /// Change a chat's active mode.
+    SetMode {
+        target: String,
+        mode: String,
+    },
+    /// Change a chat's thinking effort.
+    SetEffort {
+        target: String,
+        effort: String,
+    },
+    /// Change an arbitrary ACP session config option.
+    SetConfig {
+        target: String,
+        config: String,
+        value: String,
+    },
 }
 
 /// `chat send <chat> [--] <text>`, `chat read <chat> [--after N]
 /// [--limit N]`, `chat new ...`, `chat state <chat>`, `chat interrupt
-/// <chat>` and `chat continue <chat> [[--] <text>]` (the words after `chat`).
+/// <chat>`, `chat continue <chat> [[--] <text>]` and live setting commands (the words after
+/// `chat`).
 pub(in crate::cli) fn parse(words: &[&str]) -> Result<ChatCommand, UsageError> {
     match words {
         ["new", rest @ ..] => {
@@ -82,6 +104,23 @@ pub(in crate::cli) fn parse(words: &[&str]) -> Result<ChatCommand, UsageError> {
         }
         ["state", target] => Ok(ChatCommand::State { target: chat_word(target)? }),
         ["interrupt", target] => Ok(ChatCommand::Interrupt { target: chat_word(target)? }),
+        ["set-model", target, model] => Ok(ChatCommand::SetModel {
+            target: chat_word(target)?,
+            model: setting_word(model, "model")?,
+        }),
+        ["set-mode", target, mode] => Ok(ChatCommand::SetMode {
+            target: chat_word(target)?,
+            mode: setting_word(mode, "mode")?,
+        }),
+        ["set-effort", target, effort] => Ok(ChatCommand::SetEffort {
+            target: chat_word(target)?,
+            effort: setting_word(effort, "effort")?,
+        }),
+        ["set-config", target, config, value] => Ok(ChatCommand::SetConfig {
+            target: chat_word(target)?,
+            config: setting_word(config, "config id")?,
+            value: setting_word(value, "config value")?,
+        }),
         // A nudge: a send whose text defaults to "Continue.".
         ["continue", target] => Ok(ChatCommand::Send {
             target: chat_word(target)?,
@@ -166,7 +205,9 @@ pub(in crate::cli) fn parse(words: &[&str]) -> Result<ChatCommand, UsageError> {
         _ => Err(UsageError::new(
             "agents chat: use `chat new [flags] [<prompt>]`, `chat send <chat> <text>`, \
              `chat read <chat> [--after N] [--limit N]`, `chat state <chat>`, \
-             `chat interrupt <chat>` or `chat continue <chat> [<text>]`",
+             `chat interrupt <chat>`, `chat continue <chat> [<text>]`, `chat set-model <chat> \
+             <model>`, `chat set-mode <chat> <mode>`, `chat set-effort <chat> <effort>` or \
+             `chat set-config <chat> <config> <value>`",
         )),
     }
 }
@@ -176,6 +217,13 @@ fn chat_word(target: &str) -> Result<String, UsageError> {
         return Err(UsageError::new("agents chat: name the chat (its acpmux session id or name)"));
     }
     Ok(target.strip_prefix("acp:").unwrap_or(target).to_owned())
+}
+
+fn setting_word(value: &str, name: &str) -> Result<String, UsageError> {
+    if value.is_empty() || value.starts_with('-') {
+        return Err(UsageError::new(format!("agents chat: {name} must be a nonempty value")));
+    }
+    Ok(value.to_owned())
 }
 
 /// Runs one chat verb for the CLI and the MCP tools alike. `origin` names
@@ -197,6 +245,18 @@ pub(in crate::cli) fn run(
         ChatCommand::New(chat) => super::chat_control::new(global, chat, origin),
         ChatCommand::State { target } => super::chat_control::state(global, target),
         ChatCommand::Interrupt { target } => super::chat_control::interrupt(global, target, origin),
+        ChatCommand::SetModel { target, model } => {
+            super::chat_control::set_model(global, target, model, origin)
+        }
+        ChatCommand::SetMode { target, mode } => {
+            super::chat_control::set_mode(global, target, mode, origin)
+        }
+        ChatCommand::SetEffort { target, effort } => {
+            super::chat_control::set_effort(global, target, effort, origin)
+        }
+        ChatCommand::SetConfig { target, config, value } => {
+            super::chat_control::set_config(global, target, config, value, origin)
+        }
     }
 }
 
@@ -1263,6 +1323,58 @@ pub(in crate::cli) mod acp {
                 .request(acpmux::rpc::method::SESSION_CANCEL, json!({"sessionId": session}))
                 .await?;
             Ok(())
+        })
+    }
+
+    /// Changes the chat's active model (`session/set_model`).
+    pub(in crate::cli) fn set_model(
+        session: &str,
+        model: &str,
+        socket: Option<&Path>,
+    ) -> Result<Value, String> {
+        block_on(async {
+            client(socket)
+                .await?
+                .request(
+                    acpmux::rpc::method::SESSION_SET_MODEL,
+                    json!({"sessionId": session, "modelId": model}),
+                )
+                .await
+        })
+    }
+
+    /// Changes the chat's active mode (`session/set_mode`).
+    pub(in crate::cli) fn set_mode(
+        session: &str,
+        mode: &str,
+        socket: Option<&Path>,
+    ) -> Result<Value, String> {
+        block_on(async {
+            client(socket)
+                .await?
+                .request(
+                    acpmux::rpc::method::SESSION_SET_MODE,
+                    json!({"sessionId": session, "modeId": mode}),
+                )
+                .await
+        })
+    }
+
+    /// Changes an arbitrary ACP session config option (`session/set_config_option`).
+    pub(in crate::cli) fn set_config_option(
+        session: &str,
+        config: &str,
+        value: &str,
+        socket: Option<&Path>,
+    ) -> Result<Value, String> {
+        block_on(async {
+            client(socket)
+                .await?
+                .request(
+                    acpmux::rpc::method::SESSION_SET_CONFIG_OPTION,
+                    json!({"sessionId": session, "configId": config, "value": value}),
+                )
+                .await
         })
     }
 

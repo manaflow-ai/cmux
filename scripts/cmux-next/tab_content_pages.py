@@ -27,6 +27,7 @@ The pages are shaped after the two sites of Aziz's recording of 2026-12-06 23:37
 from __future__ import annotations
 
 import json, struct, threading, time, urllib.parse, zlib
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 KINDS = ("light", "heavy_js", "large_dom", "media", "video")
 MARKS = ("request", "fp", "fcp", "load", "content", "shown", "input")
