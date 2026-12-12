@@ -30,7 +30,7 @@ const MOVE_DEADLINE: Duration = Duration::from_secs(20 * 60);
 /// The bridge's refusal of `--on local` for a chat it never moved: the chat is already here.
 const NEVER_MOVED: &str = "has not been in Cloud";
 /// This runner's model logins never go with a move (the bridge would send them from its env).
-const DROPPED_ENV: &[&str] = &[
+pub(super) const DROPPED_ENV: &[&str] = &[
     "CLAUDE_CODE_OAUTH_TOKEN",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -189,7 +189,7 @@ fn app_origin(
 /// The bridge's first call to Cloud waited on its own mint (the token command: a process, the app,
 /// cmux Cloud). The mint now runs here while the app names its daemon, and goes to the bridge as
 /// `CMUX_CLOUD_V2_TOKEN_SEED` (cloud-ts `auth.ts`), which takes it as its first token.
-fn bridge_env(global: &GlobalArgs, exe: &Path) -> Result<Vec<(String, String)>, Value> {
+pub(super) fn bridge_env(global: &GlobalArgs, exe: &Path) -> Result<Vec<(String, String)>, Value> {
     let mut env = Vec::new();
     let (answer, socket) = std::thread::scope(|scope| {
         let mint = scope.spawn(|| super::auth_token::app_token_answer(None).ok());

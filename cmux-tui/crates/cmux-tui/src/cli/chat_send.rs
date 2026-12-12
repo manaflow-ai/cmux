@@ -47,7 +47,8 @@ Without SESSION (or with `last`) it goes to the last chat this terminal started 
   cmux chat --on vm:new 'Run the tests'
   cmux chat send -w 'Now fix the failing one'
 
-  --on TARGET        Where the chat runs, when the app does not show it: here, vm:ID|NAME,
+  --on TARGET        Where the chat runs, when the app does not show it: here, vm:ID|NAME or
+                     cloud (Cloud v2; a chat `cmux move --to cloud` moved needs no --on),
                      a joined machine by its name or joined:ID, or a machine acpmux reaches
                      (`cmux acp machine ls`) by its name
   -w, --wait         Wait for the turn to end and print the reply (here, on a Cloud VM or
@@ -143,6 +144,11 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     if send.wait
         && let Some(code) = ends_on_signal()
     {
+        return Some(code);
+    }
+    // A chat on Cloud v2 (one `cmux move --to cloud` moved, or `--on vm:ID|cloud`): the bridge's
+    // send, since Cloud v1's machine list is gone (chat_send_v2.rs).
+    if let Some(code) = super::chat_send_v2::run_if_routed(&global, &send) {
         return Some(code);
     }
     let place = locate_with(
