@@ -607,8 +607,8 @@ public final class AgentChatStore {
         if reading, !was { source.markSeen() }
         if !reading, was { source.stoppedReading() }
         if reading != was {
-            ChatPerfSignal.event("chat.reading", reading ? "on" : "off")
-            if reading { ChatPerfSignal.count("chat.markSeenSent") }
+            Self.perfEvent("chat.reading", reading ? "on" : "off")
+            if reading { Self.perfCount("chat.markSeenSent", 1) }
         }
     }
     /// Waits for the next display frame. nil applies every event at once (tests, macOS).
@@ -623,14 +623,14 @@ public final class AgentChatStore {
         // status (a turn finished, a permission asked) is marked with who read it.
         let statusBefore = summary.status
         defer {
-            ChatPerfSignal.count(reading ? "chat.eventsRead" : "chat.eventsUnread")
+            Self.perfCount(reading ? "chat.eventsRead" : "chat.eventsUnread", 1)
             if summary.status != statusBefore {
-                ChatPerfSignal.event("chat.status", "\(statusBefore)->\(summary.status) reading=\(reading) shown=\(isShown)")
+                Self.perfEvent("chat.status", "\(statusBefore)->\(summary.status) reading=\(reading) shown=\(isShown)")
             }
         }
         #endif
         // Read as it arrives: the person is at the newest row (the source sends each seq once).
-        defer { if reading { source.markSeen(); ChatPerfSignal.count("chat.markSeenSent") } }
+        defer { if reading { source.markSeen(); Self.perfCount("chat.markSeenSent", 1) } }
         guard let nextFrame, Self.isTextChunk(event) else {
             flushChunks()
             apply(event)
@@ -1849,6 +1849,14 @@ public final class AgentChatStore {
     private static func perfCount(_ name: String, _ by: Double) {
         #if DEBUG
         NotificationCenter.default.post(name: Notification.Name("cmux.perf.count"), object: nil, userInfo: ["name": name, "by": by])
+        #endif
+    }
+
+    /// A marker on the developer performance dashboard's timeline (the transcript's
+    /// `ChatPerfSignal.event`, which is iOS only; this file also builds for the Mac's tests).
+    private static func perfEvent(_ name: String, _ detail: String) {
+        #if DEBUG
+        NotificationCenter.default.post(name: Notification.Name("cmux.perf.event"), object: nil, userInfo: ["name": name, "detail": detail])
         #endif
     }
 
