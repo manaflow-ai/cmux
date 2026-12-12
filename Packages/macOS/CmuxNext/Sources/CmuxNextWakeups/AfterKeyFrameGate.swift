@@ -2,8 +2,8 @@
 /// Chrome's new tab shows its strip item before its renderer attaches (TERMINAL CREATE COST, STATUS 11073: New
 /// Terminal Tab took about 27 ms p50 to its commit because the key's turn also made the stand-in terminal's
 /// Ghostty surface, host view and session). The first ask for a stand-in's content waits: the key's frame shows
-/// the object selected on its themed pane, and right after that frame committed (``AfterFrameCommit``, no task,
-/// timer or wait) its asker shows it again and makes the content in that pass.
+/// the object selected over what its pane showed (its themed pane when it showed nothing), and right after that
+/// frame committed (``AfterFrameCommit``, no task, timer or wait) its asker shows it again and makes the content.
 /// Content that already exists, or that is no stand-in's, never waits.
 ///
 /// ```swift
@@ -36,6 +36,10 @@ public final class AfterKeyFrameGate {
         }
         return true
     }
+
+    /// Whether `key`'s content waits for its key's frame now: ``waits(_:standIn:exists:showAgain:)`` said so and that
+    /// frame has not committed. Its pane keeps what it showed meanwhile (`PaneStandInPlace`).
+    public func isWaiting(_ key: String) -> Bool { waiting[key] != nil }
 
     /// `key` went (its tab closed): nothing waits for it any more.
     public func forget(_ key: String) {

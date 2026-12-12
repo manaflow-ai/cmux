@@ -42,6 +42,7 @@ nonisolated final class TerminalPresents: Sendable {
 
     private let lastPresent = Mutex<Present?>(nil)
     private let presented = Atomic<UInt64>(0)
+    private let rendered = Atomic<Bool>(false)
     private let onPresent = Mutex(PresentObserver())
 
     init(prediction: TerminalEchoPrediction?) {
@@ -56,6 +57,11 @@ nonisolated final class TerminalPresents: Sendable {
     /// Frames Ghostty showed on the layer so far.
     var count: UInt64 { presented.load(ordering: .relaxed) }
 
+    /// A frame the renderer drew (``Present/sequence`` above 0) has been the layer's contents. A frame a display pass
+    /// draws on the main thread does not count: the renderer builds its cells only while the terminal is shown, so the
+    /// first such frame of a terminal never shown is its ground with no text and no cursor (``TerminalFirstFrame``).
+    var hasShownRendererFrame: Bool { rendered.load(ordering: .relaxed) }
+
     /// Asks `surface` to report its frames here; `layer` is the surface view's layer, the source the typing probe and
     /// the trace name. `userdata` is the surface's bridge, which owns this feed and outlives `ghostty_surface_free`.
     @MainActor func install(on surface: ghostty_surface_t, layer: ObjectIdentifier?, userdata: UnsafeMutableRawPointer) {
@@ -67,6 +73,7 @@ nonisolated final class TerminalPresents: Sendable {
     func record(_ present: Present) {
         lastPresent.withLock { $0 = present }
         presented.add(1, ordering: .relaxed)
+        if present.sequence > 0 { rendered.store(true, ordering: .relaxed) }
         onPresent.withLock { $0.handler }?()
         prediction?.presentedFrame()
         let layer = self.layer.withLock { $0 }

@@ -39,8 +39,8 @@ extension TerminalHostView: RevealPreparable {
     }
 
     /// Zero-copy paint gate for `PaneFirstPaintGated`: holds the outgoing tab ONLY when this
-    /// terminal's target reveal size/scale differs from its last committed frame or its volatile
-    /// frame was purged (`0 ms` when unchanged).
+    /// terminal's target reveal size/scale differs from its last committed frame, its volatile
+    /// frame was purged, or it has shown no frame yet (``TerminalFirstFrame``); `0 ms` when unchanged.
     public var awaitsRevealPaint: Bool {
         guard let current else { return false }
         let hostSize = pendingRevealTarget ?? bounds.size
@@ -49,14 +49,14 @@ extension TerminalHostView: RevealPreparable {
         if current.presentation.needsRevealRedraw(for: targetSurfaceSize, scale: scale, volatilePurged: current.isVolatileFramePurged) {
             return true
         }
-        return current.awaitsSizedFrame || current.awaitsPurgedRefresh
+        return current.awaitsSizedFrame || current.awaitsPurgedRefresh || TerminalFirstFrame.awaits(self)
     }
 
-    /// Invokes `body` once the incoming terminal has landed its target-size frame (immediately when
-    /// no resize or purge redraw is pending).
+    /// Invokes `body` once the incoming terminal has landed its target-size frame, and its first frame when it
+    /// has shown none (immediately when no resize or purge redraw is pending and it shows a frame).
     public func whenRevealPainted(_ body: @escaping () -> Void) {
         guard let current, awaitsRevealPaint else { return body() }
-        current.whenRedrawn(body)
+        current.whenRedrawn(body); TerminalFirstFrame.watch(self)
         current.revealLayoutDone()
     }
 }
