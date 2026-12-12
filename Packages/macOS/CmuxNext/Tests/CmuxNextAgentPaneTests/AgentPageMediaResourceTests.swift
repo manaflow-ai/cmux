@@ -17,6 +17,12 @@ struct AgentPageMediaResourceTests {
         return (folder, file, data)
     }
 
+    /// Blocks the calling thread (the main actor, in these tests) until `done` signals: a
+    /// synchronous wait an async test body may not make itself.
+    private nonisolated static func blockingWait(_ done: DispatchSemaphore, seconds: Double) -> Bool {
+        done.wait(timeout: .now() + seconds) == .success
+    }
+
     private static func handler(root: URL) -> PageSchemeHandler {
         let handler = PageSchemeHandler(page: .agent, root: root, dynamicSource: AgentPageMediaResource.shared, devServer: nil)
         handler.liveOverride = { WebDevOverride() }
@@ -108,7 +114,7 @@ struct AgentPageMediaResourceTests {
         nonisolated(unsafe) var answer: PageChromiumResponse?
         Task.detached { answer = await read(); done.signal() }
         // The main actor stays blocked here: a read that needed it never finishes.
-        #expect(done.wait(timeout: .now() + 10) == .success, "the range waited on the main actor")
+        #expect(Self.blockingWait(done, seconds: 10), "the range waited on the main actor")
         #expect(answer?.status == 206)
         #expect(answer?.body == data.subdata(in: 10 ..< 20))
         #expect(answer?.rangeHeaders["Content-Range"] == "bytes 10-19/100")
@@ -121,7 +127,7 @@ struct AgentPageMediaResourceTests {
         try handle.close()
         let bigURL = try #require(URL(string: AgentPaneMediaGrants.src(AgentPaneMediaGrants.shared.grant(big), on: AgentPaneMediaGrants.pageOrigin)))
         let bigRequest = try #require(PageSchemeHandler.dynamicRequest(for: bigURL, page: .agent))
-        let open = try #require(PageSchemeHandler.detachedResponse(to: bigRequest, range: "bytes=0-", source: AgentPageMediaResource.shared))
+        let open = try #require(PageSchemeHandler.detachedResponse(to: bigRequest, range: "bytes=0-", source: AgentPageResources(session: { nil }, allowed: { false })))
         let first = await open()
         #expect(first.status == 206)
         #expect(first.body.count == AgentPaneSchemeHandler.mediaChunk)
@@ -137,7 +143,7 @@ struct AgentPageMediaResourceTests {
         let check = Task { for await passed in gate { return passed }; return false }
         let url = try #require(URL(string: AgentPaneMediaGrants.src(AgentPaneMediaGrants.shared.grant(file, until: check), on: AgentPaneMediaGrants.pageOrigin)))
         let request = try #require(PageSchemeHandler.dynamicRequest(for: url, page: .agent))
-        let read = try #require(PageSchemeHandler.detachedResponse(to: request, range: "bytes=0-9", source: AgentPageMediaResource.shared))
+        let read = try #require(PageSchemeHandler.detachedResponse(to: request, range: "bytes=0-9", source: AgentPageResources(session: { nil }, allowed: { false })))
         let waiting = Task.detached { await read() }
         open.yield(true)
         let answer = await waiting.value
@@ -150,7 +156,7 @@ struct AgentPageMediaResourceTests {
         let refused = Task { false }
         let refusedURL = try #require(URL(string: AgentPaneMediaGrants.src(AgentPaneMediaGrants.shared.grant(refusedFile, until: refused), on: AgentPaneMediaGrants.pageOrigin)))
         let refusedRequest = try #require(PageSchemeHandler.dynamicRequest(for: refusedURL, page: .agent))
-        let refusedRead = try #require(PageSchemeHandler.detachedResponse(to: refusedRequest, range: "bytes=0-9", source: AgentPageMediaResource.shared))
+        let refusedRead = try #require(PageSchemeHandler.detachedResponse(to: refusedRequest, range: "bytes=0-9", source: AgentPageResources(session: { nil }, allowed: { false })))
         #expect(await refusedRead().status == 404)
         AgentPaneMediaGrants.shared.settle(refusedFile, passed: false)
         #expect(AgentPaneMediaGrants.shared.file(for: refusedURL) == nil)
