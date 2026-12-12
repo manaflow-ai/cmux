@@ -157,6 +157,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/cmux_next_media_runner.py
             scripts/ci/mac_grants.py
             scripts/ci/pr_runner_pool.py

@@ -6324,6 +6324,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/gh_app_token.sh
             scripts/ci/nightly-steps/release-notes-recheck-publication-head.sh
             scripts/ci/nightly-steps/release-notes-upload-to-r2.sh
@@ -6439,6 +6440,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/nightly_next_ring.py
             scripts/ci/nightly-next-guard.py
             scripts/ci/publish-release-assets.py
@@ -8794,6 +8796,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/gh_app_token.sh
             scripts/ci/nightly-steps/release-notes-recheck-publication-head.sh
             scripts/ci/nightly-steps/release-notes-upload-to-r2.sh

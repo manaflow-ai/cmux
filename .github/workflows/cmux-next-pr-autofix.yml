@@ -1763,6 +1763,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
           sparse-checkout: |
+            /scripts/ci/
             /.gitmodules
             /scripts/cmux-next/
             /scripts/ci/ci_pool_tokens.py

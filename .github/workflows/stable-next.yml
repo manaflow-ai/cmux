@@ -742,6 +742,7 @@ jobs:
           persist-credentials: false
           path: .stable-next-smoke
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/fresh_home_launch_smoke.py
             scripts/ci/apfs_clone.py
             scripts/ci/stable_next_ui_journey.py

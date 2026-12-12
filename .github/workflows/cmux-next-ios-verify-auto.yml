@@ -819,6 +819,7 @@ jobs:
           persist-credentials: false
           ref: feat-cmux-next
           sparse-checkout: |
+            /scripts/ci/
             /.gitmodules
             scripts/ci/ios_verify_requeue.py
           sparse-checkout-cone-mode: false

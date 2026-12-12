@@ -62,6 +62,7 @@ jobs:
           fetch-depth: 2
           filter: blob:none
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/docs_only_paths.py
             scripts/ci/workflow_paths_cover_inputs.py
             scripts/ci/gh_expressions.py

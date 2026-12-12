@@ -122,6 +122,8 @@ jobs:
       swift: ${{ steps.compile-route.outputs.swift }}
       # and its TypeScript route: compile-ts typechecks these workspaces on the merge.
       ts_workspaces: ${{ steps.compile-route.outputs.ts_workspaces }}
+      # How the dispatch's compile route ended: a failure or cancel (a dead router, its bound) fails the gate in post.
+      compile_route: ${{ steps.compile-route.outcome }}
       # A receipt step that failed (its status post included) or ran past its bound counts as no receipt: the gates
       # run, and post writes the status.
       receipt_valid: ${{ steps.receipt-verify.outcome == 'success' && steps.receipt-post.outcome != 'failure' && steps.receipt-verify.outputs.valid || '' }}
@@ -519,7 +521,14 @@ jobs:
           # Both sides of a rename; 3,000 files is the API's cap, so a list that long may be cut: no list.
           if (( $(wc -l < "$files") < 3000 )); then awk -F'\t' '{ print $2; if ($3 != "") print $3 }' "$files" > "$changed"; else : > "$changed"; fi
           if [[ "$(git rev-parse HEAD 2>/dev/null || true)" == "$BASE" && -f scripts/ci/cmux_next_fast_gates.py ]]; then
-            python3 -I scripts/ci/cmux_next_fast_gates.py compile-route --changed "$changed" --output "$GITHUB_OUTPUT"
+            # A router that dies routes every compile on and fails this step, and post fails the gate on it: from 12-10
+            # the router died with ModuleNotFoundError (its base checkout lacked pr_head_ref.py), wrote no route, every
+            # compile skipped and fast-gates still posted success on heads that compiled nothing.
+            if ! python3 -I scripts/ci/cmux_next_fast_gates.py compile-route --changed "$changed" --output "$GITHUB_OUTPUT"; then
+              echo "::error title=compile route::the base's router failed, so every compile runs and fast-gates fails"
+              { echo "rust=true"; echo "locks=true"; echo "swift=true"; } >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
           else
             echo "::notice title=compile route::the base's router is not checked out, so the Rust compile and lock check run"
             { echo "rust=true"; echo "locks=true"; echo "swift=true"; } >> "$GITHUB_OUTPUT"
@@ -2451,6 +2460,9 @@ jobs:
           # The merged tree's TypeScript typecheck of the routed workspaces (compile-ts): skipped when the change
           # reaches none of them.
           TS: ${{ needs.compile-ts.result }}
+          # The dispatch's compile route (resolve): a router that died or ran past its bound routed nothing, so the
+          # skipped compiles judged nothing: failure, never success (12-10..12-12 dispatches posted success so).
+          COMPILE_ROUTE: ${{ needs.resolve.outputs.compile_route }}
           UNMERGEABLE: ${{ needs.fast-gates.outputs.unmergeable }}
           PR: ${{ inputs.pr || github.event.pull_request.number }}
           # The route (resolve) skipped the gates: the pull request touches none of their inputs.
@@ -2491,6 +2503,10 @@ jobs:
           if [[ "${IOS_RUST:-skipped}" == failure ]]; then state=failure; fi
           # The TypeScript typecheck of the merge (compile-ts): the same.
           if [[ "${TS:-skipped}" == failure ]]; then state=failure; fi
+          if [[ "${COMPILE_ROUTE:-}" == failure || "${COMPILE_ROUTE:-}" == cancelled ]]; then
+            echo "::error title=compile route::the dispatch's compile route failed (resolve's log names why), so this run cannot say the change compiles"
+            state=failure
+          fi
           description="base $BASE"
           # Only success and failure are verdicts. A gates job that ended any other way (cancelled or timed
           # out, skipped, abandoned because its placed runner never reported, empty, or a result this step

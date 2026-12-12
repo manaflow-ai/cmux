@@ -188,6 +188,7 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /scripts/ci/
             /.github/
             /.gitmodules
             /scripts/ci/backend_push_scope.py

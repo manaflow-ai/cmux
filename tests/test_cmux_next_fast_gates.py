@@ -3803,5 +3803,68 @@ class ControllerPlacementHandoffTests(unittest.TestCase):
             self.assertIn(f"if [[ \"$mode\" == {mode} ]]; then", text)
 
 
+class CompileRouteFailsClosed(unittest.TestCase):
+    """12-10 11:55Z to 12-12 06:54Z: every dispatched fast-gates run's compile route died with ModuleNotFoundError
+    (its base checkout lacked pr_head_ref.py), wrote no route, and every compile job skipped (cmux#79912, cmux#79555,
+    cmux#80213: no test-compile at the head). The post job still read gates success with all compiles skipped and
+    posted cmux-next/fast-gates success. A route that dies now routes every compile on and fails the gate."""
+
+    def test_a_router_that_dies_routes_every_compile_on_and_fails_its_step(self):
+        step = next(s for s in job(workflow(), "resolve")["steps"] if s.get("id") == "compile-route")
+        self.assertIs(step["continue-on-error"], True)
+        with tempfile.TemporaryDirectory(prefix="fast-gates-route-dies-") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            git(repo, "init", "-q")
+            # The 12-10 router: it imports a sibling its checkout does not carry.
+            base = commit(repo, {"scripts/ci/cmux_next_fast_gates.py": "import pr_head_ref_missing_here\n"}, "base")
+            (root / "fast-check-route-files.tsv").write_text("modified\tPackages/macOS/CmuxNext/Tests/A.swift\t\n")
+            out = root / "out"
+            out.write_text("")
+            env = {**os.environ, "RUNNER_TEMP": str(root), "GITHUB_OUTPUT": str(out), "PR": "80213", "BASE": base,
+                   "GITHUB_REPOSITORY": "manaflow-ai/cmux", "PR_FILES_OK": step["env"]["PR_FILES_OK"]}
+            done = subprocess.run(["bash", "-c", step["run"]], cwd=repo, env=env, capture_output=True, text=True,
+                                  timeout=30)
+            self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertIn("ModuleNotFoundError", done.stderr)
+            outputs = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
+            self.assertEqual((outputs.get("rust"), outputs.get("locks"), outputs.get("swift")), ("true", "true", "true"))
+        resolve = job(workflow(), "resolve")
+        self.assertEqual(resolve["outputs"]["compile_route"], "${{ steps.compile-route.outcome }}")
+
+    def _post(self, **extra: str) -> tuple[subprocess.CompletedProcess, str]:
+        post = step_named(job(workflow(), "post")["steps"], "Post the cmux-next/fast-gates status")
+        self.assertEqual(post["env"]["COMPILE_ROUTE"], "${{ needs.resolve.outputs.compile_route }}")
+        with tempfile.TemporaryDirectory(prefix="fast-gates-route-post-") as tmp:
+            root = Path(tmp)
+            fake = root / "gh"
+            fake.write_text(f"#!/bin/bash\necho \"$*\" >> {root}/calls\n[[ \"$*\" == *statuses/* ]] && exit 0\nexit 1\n")
+            fake.chmod(0o755)
+            out = root / "out"
+            out.write_text("")
+            env = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}", "HEAD_SHA": "a" * 40, "BASE": "b" * 40,
+                   "RATCHET": "skipped", "ROUTED_OUT": "false", "CONTEXT": "cmux-next/fast-gates",
+                   "TARGET_URL": "https://example.invalid/run", "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+                   "GITHUB_STEP_SUMMARY": str(root / "summary"), "GITHUB_OUTPUT": str(out),
+                   "GH_TOKEN": "job", "APP_TOKEN": "app", "POST_MIN_GAP_SECONDS": "0", **extra}
+            done = subprocess.run(["bash", "-c", post["run"]], env=env, capture_output=True, text=True, timeout=30)
+            state = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line).get("state", "")
+            return done, state
+
+    def test_the_12_10_runs_post_failure_not_success(self):
+        # Run 48946471611's shape before the fix: gates success, every compile skipped, the route step failed.
+        replay = {"GATES": "success", "COMPILE": "skipped", "LOCKS": "skipped", "SWIFT_TESTS": "skipped",
+                  "SWIFT_APP": "skipped", "IOS_RUST": "skipped", "TS": "skipped", "PR": "80213"}
+        for outcome in ("failure", "cancelled"):
+            done, state = self._post(**replay, COMPILE_ROUTE=outcome)
+            self.assertEqual(state, "failure", done.stdout + done.stderr)
+            self.assertIn("compile route", done.stdout)
+        # A route that worked and routed nothing on is still a pass; a pull request event has no route step.
+        for outcome in ("success", "skipped", ""):
+            done, state = self._post(**replay, COMPILE_ROUTE=outcome)
+            self.assertEqual(state, "success", done.stdout + done.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

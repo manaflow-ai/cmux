@@ -64,6 +64,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/cmux_next_base_tier.py
             scripts/ci/cmux_next_tree_notify.py
             scripts/ci/github_quota_client.py

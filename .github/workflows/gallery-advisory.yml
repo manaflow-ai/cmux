@@ -134,6 +134,7 @@ jobs:
           ref: refs/heads/${{ github.event.pull_request.base.ref }}
           persist-credentials: false
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/pr_status.py
             scripts/ci/gallery_select.py
             scripts/ci/visual_baseline.py
@@ -709,6 +710,7 @@ jobs:
           ref: refs/heads/${{ github.event.pull_request.base.ref }}
           persist-credentials: false
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/pr_status.py
             scripts/ci/gallery_select.py
             scripts/ci/visual_baseline.py
