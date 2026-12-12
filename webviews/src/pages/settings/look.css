@@ -889,13 +889,23 @@
 }
 
 :root[data-settings-look="refined"] .settings .row-main {
-  gap: var(--look-row-gap);
+  row-gap: var(--ds-space-2);
+  column-gap: var(--look-row-gap);
 }
 
 :root[data-settings-look="refined"] .settings .rows .row-label {
   max-width: none;
-  flex: 1 1 auto;
+  flex: 1 1 10rem;
   min-width: 0;
+}
+
+:root[data-settings-look="refined"]
+  .settings
+  .rows
+  .row:is([data-kind="string_map"], [data-kind="json"])
+  > .row-main
+  > .row-label {
+  flex: none;
 }
 
 :root[data-settings-look="refined"] .settings .row-title {
@@ -1850,8 +1860,10 @@
 
 :root[data-settings-look="refined"] .settings .crafted-step-rail {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--look-px-10);
+  max-width: 100%;
 }
 
 :root[data-settings-look="refined"] .settings .crafted-step-anchor {
@@ -1943,12 +1955,14 @@
 
 :root[data-settings-look="refined"] .settings .crafted-seg {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   padding: var(--grid-half-step);
   gap: var(--grid-half-step);
   border-radius: 8px;
   background: color-mix(in srgb, var(--polish-ink) 5.5%, transparent);
   border: 1px solid var(--look-line);
+  max-width: 100%;
 }
 
 :root[data-settings-look="refined"] .settings .crafted-seg-item {
