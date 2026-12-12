@@ -2726,7 +2726,7 @@ VIM
   if command -v htop >/dev/null; then top_cmd="htop -d 10"; top_name="htop"; else top_cmd="top -s 1"; top_name="top (htop not installed)"; fi
   # In the foreground (a background job is stopped by SIGTTOU when it sets the
   # tty mode); the alarm survives exec and ends it after 12 s.
-  record top "perl -e 'alarm 12; exec @ARGV' $top_cmd"
+  record top "perl -e '\$t=shift; defined(\$p=fork) or die qq(fork \$!); if(!\$p){setpgrp; exec @ARGV or die qq(exec \$ARGV[0]: \$!)} \$SIG{\$_}=sub{kill KILL=>-\$p,\$p; exit 142} for qw(ALRM INT TERM HUP); alarm \$t; waitpid \$p,0; exit(\$?&127 ? 128+(\$?&127) : \$?>>8)' 12 $top_cmd"
   note ""
   note "## Flood benchmark (Demo build, in-app TerminalFloodBench, fake Mac daemon, real DaemonClient + Ghostty renderer)"
   note ""
@@ -2958,7 +2958,7 @@ if [[ "$mode" == listperf ]]; then
         fi
         started=$SECONDS
         # The rig exits the app after its last pass; bounded at 300 s (rig.sh's WAIT).
-        env "${envs[@]}" perl -e 'alarm shift; exec @ARGV' 300 xcrun simctl --set "$sims" launch --console-pty \
+        env "${envs[@]}" perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 300 xcrun simctl --set "$sims" launch --console-pty \
           --terminate-running-process "$udid" "$bundle_id" -cmuxMobile.setupComplete YES -cmux-mobile-no-restore \
           >"$lp/$run.console.txt" 2>&1 || { echo "$run: launch exited $? (142: the 300 s bound)"; listperf_status=1; }
         simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
@@ -3016,11 +3016,11 @@ if [[ "$mode" == energy ]]; then
   energy_time_profile() {
     local run=$1 pid=$2 d="$en/profile-$1" table bytes=0
     mkdir -p "$d"
-    perl -e 'alarm shift; exec @ARGV' 600 xcrun xctrace record --instrument 'Time Profiler' --attach "$pid" \
+    perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 600 xcrun xctrace record --instrument 'Time Profiler' --attach "$pid" \
       --time-limit 15s --output "$d/time.trace" --no-prompt >"$d/record.txt" 2>&1 ||
       echo "$run: xctrace Time Profiler --attach exited $?" >>"$d/record.txt"
     if [[ ! -d "$d/time.trace" ]]; then
-      perl -e 'alarm shift; exec @ARGV' 600 xcrun xctrace record --instrument 'Time Profiler' --all-processes \
+      perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 600 xcrun xctrace record --instrument 'Time Profiler' --all-processes \
         --time-limit 15s --output "$d/time.trace" --no-prompt >>"$d/record.txt" 2>&1 ||
         echo "$run: xctrace Time Profiler --all-processes exited $?" >>"$d/record.txt"
     fi
@@ -3029,7 +3029,7 @@ if [[ "$mode" == energy ]]; then
       return 0
     fi
     table="$d/time-profile.xml"
-    if perl -e 'alarm shift; exec @ARGV' 600 xcrun xctrace export --input "$d/time.trace" \
+    if perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 600 xcrun xctrace export --input "$d/time.trace" \
          --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' --output "$table" >>"$d/record.txt" 2>&1 &&
        python3 -I scripts/ci/ios_sim_time_profile.py "$table" --markdown "$d/summary.md" --json "$d/summary.json" >"$d/brief.txt" 2>&1; then
       echo "== $run: Time Profiler, 15 s, main thread (energy/profile-$run/summary.md)"

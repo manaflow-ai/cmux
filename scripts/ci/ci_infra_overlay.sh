@@ -20,7 +20,7 @@ bounded() {  # bounded CAP WHAT CMD...: CMD for at most CAP seconds, never past 
   left=$((deadline - ${reserve:-0} - SECONDS))
   [ "$left" -lt "$cap" ] && cap=$left
   if [ "$cap" -le 0 ]; then echo "cmux-infra overlay: no time left for $what" >&2; return 124; fi
-  if command -v perl >/dev/null 2>&1; then perl -e '$t = shift; alarm $t; exec @ARGV or exit 127' "$cap" "$@" || rc=$?
+  if command -v perl >/dev/null 2>&1; then perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' "$cap" "$@" || rc=$?
   else "$@" || rc=$?; fi
   if [ "$rc" = 142 ]; then echo "cmux-infra overlay: $what stalled past its $cap s bound, cut" >&2
   else echo "cmux-infra overlay: $what took $((SECONDS - t0)) s (exit $rc)" >&2; fi
