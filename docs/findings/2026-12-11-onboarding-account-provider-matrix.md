@@ -1,6 +1,6 @@
 # Onboarding and provider account matrix (Leo ask ask-5b99fd3030)
 
-**Evidence date:** 2026-12-11
+**Evidence date:** 2026-12-11  
 **Scope:** cmux NEXT first run, account setup, model picker, Cloud/integrations, and the
 provider/harness names Leo called out.
 
