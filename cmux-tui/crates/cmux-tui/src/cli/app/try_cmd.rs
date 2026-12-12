@@ -26,8 +26,8 @@
 //!    newest build says which builds contain it, and the oldest of those that
 //!    is not older than the app's own build is installed. An app whose build
 //!    already contains the commit is left alone.
-//! 3. **Whole app in place.** No feed build holds the commit (a PR head, a branch), but CI published its
-//!    Release app (`cmux-tui/<sha>/mac-app.json`, reload-build with `release` and `publish`): it replaces
+//! 3. **Whole app in place.** No feed build holds the commit (a PR head, a branch), but CI published its DEV try
+//!    build (`mac-app-dev.json`, every PR push, read first) or Release app (`cmux-tui/<sha>/mac-app.json`): it replaces
 //!    this app under the app's own identity, every session kept, and `undo` puts the app back
 //!    (try_cmd/app_build.rs). It comes before a daemon-only live plan: it brings the Swift that one leaves out.
 //!    A branch under `ours/` takes that app beside this one instead, as a
@@ -71,8 +71,8 @@ mod live;
 mod replaced;
 mod resolve;
 mod share;
-mod team_signed;
 mod side;
+mod team_signed;
 mod tip;
 use resolve::read_live;
 
@@ -987,7 +987,7 @@ fn run_try(
     if !live_only && matches!(plan, Plan::None { .. } | Plan::Live { scope: Scope::Daemon(_), .. })
     {
         let t = Instant::now();
-        match app_build::read(&commit, &base) {
+        match app_build::read_first(&commit, &base) {
             Ok(Some(payload)) => plan = Plan::App { payload: Box::new(payload) },
             Ok(None) => {
                 if let Plan::None { why } = &mut plan {
@@ -1010,7 +1010,7 @@ fn run_try(
             Plan::App { payload } => Ok(Some(*payload)),
             _ => {
                 let t = Instant::now();
-                let read = app_build::read(&commit, &base);
+                let read = app_build::read_first(&commit, &base);
                 phases.add("plan", t);
                 read
             }

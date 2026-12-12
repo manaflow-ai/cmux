@@ -93,12 +93,52 @@ pub(super) fn zip_url(commit: &str) -> String {
     format!("{}{commit}/mac-app-release.zip", cmux_host::updater::channel::FILES_PREFIX)
 }
 
+/// The one url a commit's DEV (Debug) try build zip may have: `cmux-tui/<commit>/mac-app-dev.zip`, named by the
+/// signed `mac-app-dev.json` beside it (pr-try-publish.yml). Every push to an open pull request gets one with no
+/// request (Leo, 2026-12-09: "but shouldnt ci also just be able to snap it into existence").
+pub(super) fn dev_zip_url(commit: &str) -> String {
+    format!("{}{commit}/mac-app-dev.zip", cmux_host::updater::channel::FILES_PREFIX)
+}
+
+/// The configuration a DEV try build's payload names.
+pub(super) const DEV_CONFIGURATION: &str = "debug";
+
 /// The payload of `body` when a `keys` signature covers it, it is a Mac app build of `commit` and its zip is
 /// the commit's own publication with a well-formed sha256 and size; else why not.
 pub(super) fn verify(
     body: &[u8],
     keys: &[(String, [u8; 32])],
     commit: &str,
+) -> Result<AppPayload, String> {
+    let payload = verify_at(body, keys, commit, &zip_url(commit))?;
+    if payload.configuration == DEV_CONFIGURATION {
+        return Err("a DEV build's payload is not a Release app build".to_owned());
+    }
+    Ok(payload)
+}
+
+/// [`verify`] for a DEV try build: the same envelope and checks, its zip at [`dev_zip_url`] and its
+/// configuration [`DEV_CONFIGURATION`].
+pub(super) fn verify_dev(
+    body: &[u8],
+    keys: &[(String, [u8; 32])],
+    commit: &str,
+) -> Result<AppPayload, String> {
+    let payload = verify_at(body, keys, commit, &dev_zip_url(commit))?;
+    if payload.configuration != DEV_CONFIGURATION {
+        return Err(format!(
+            "the payload's configuration is {:?}, not {DEV_CONFIGURATION}",
+            payload.configuration
+        ));
+    }
+    Ok(payload)
+}
+
+fn verify_at(
+    body: &[u8],
+    keys: &[(String, [u8; 32])],
+    commit: &str,
+    url: &str,
 ) -> Result<AppPayload, String> {
     let bytes = cmux_host::updater::channel::open_envelope(body, keys)?;
     let payload: AppPayload =
@@ -112,8 +152,8 @@ pub(super) fn verify(
     if payload.commit != commit {
         return Err(format!("the file is {}'s, not {commit}'s", payload.commit));
     }
-    if payload.app.url != zip_url(commit) {
-        return Err(format!("the app's url is not {}", zip_url(commit)));
+    if payload.app.url != url {
+        return Err(format!("the app's url is not {url}"));
     }
     if !cmux_host::updater::channel::lower_hex(&payload.app.sha256, 64) {
         return Err("the app's sha256 is not a sha256".to_owned());
@@ -130,6 +170,38 @@ pub(super) fn read(commit: &str, base: &str) -> Result<Option<AppPayload>, Strin
     match live::get_small(&url, live::LIVE_MAX_BYTES)? {
         None => Ok(None),
         Some(body) => verify(&body, &cmux_host::updater::channel::trusted_keys(), commit).map(Some),
+    }
+}
+
+/// What `mac-app-dev.json` says for `commit`: `Ok(None)` when no DEV try build of it is published.
+pub(super) fn read_dev(commit: &str, base: &str) -> Result<Option<AppPayload>, String> {
+    let url = format!("{base}{commit}/mac-app-dev.json");
+    match live::get_small(&url, live::LIVE_MAX_BYTES)? {
+        None => Ok(None),
+        Some(body) => {
+            verify_dev(&body, &cmux_host::updater::channel::trusted_keys(), commit).map(Some)
+        }
+    }
+}
+
+/// The commit's whole app, DEV try build first (every PR head gets one, minutes after the push), then the Release
+/// app CI published on request. A DEV file that does not verify falls through to the Release one; with neither,
+/// the DEV file's refusal is the answer when it had one.
+pub(super) fn read_first(commit: &str, base: &str) -> Result<Option<AppPayload>, String> {
+    pick_first(read_dev(commit, base), || read(commit, base))
+}
+
+pub(super) fn pick_first(
+    dev: Result<Option<AppPayload>, String>,
+    release: impl FnOnce() -> Result<Option<AppPayload>, String>,
+) -> Result<Option<AppPayload>, String> {
+    match dev {
+        Ok(Some(payload)) => Ok(Some(payload)),
+        Ok(None) => release(),
+        Err(why) => match release() {
+            Ok(None) => Err(why),
+            other => other,
+        },
     }
 }
 
