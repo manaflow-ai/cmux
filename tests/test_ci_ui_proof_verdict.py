@@ -941,6 +941,24 @@ class InfraLookTest(unittest.TestCase):
                     answered=lambda pr, sha: "", rerun=lambda sha: self.fail("no record, no rerun"), rules_at="")
         self.assertEqual([p[0] for p in posts], ["failure"])
 
+    def test_the_sweep_bounds_a_pending_that_waits_on_a_second_look(self) -> None:
+        # cmux#77485 (2026-12-12): the look failed ("invalid ci-step: ... has no commit"), the result run started one
+        # more look and posted look_failed(..., again=True) as pending at 15:01Z. The second look never answered, and
+        # the sweep read only "Visual change, " pendings, so cmux/ui-proof sat pending with nothing to end it.
+        now = u.dt.datetime(2026, 12, 12, 21, 30, tzinfo=u.dt.timezone.utc)
+        state, desc = u.look_failed("step 3e4a10f3 failed: invalid ci-step: manaflow-ai/cmuxterm-hq has no commit "
+                                    "e981f4779e883a12b6e4835c", 77485, again=True)
+        self.assertEqual(state, "pending")
+        prs = [LookFailedTest.node(77485, "PENDING", "2026-12-12T15:01:39Z", desc),
+               LookFailedTest.node(8, "PENDING", "2026-12-12T20:00:00Z", desc)]
+        self.assertEqual([s["pr"] for s in u.stale_pending(prs, now, 6)], [77485])
+        posts = []
+        with mock.patch.object(u, "open_prs", return_value=prs):
+            u.sweep("manaflow-ai/cmux", ["t"], 6, now=now, post=lambda *a: posts.append(a) or True,
+                    answered=lambda pr, sha: "", rerun=lambda sha, *a: self.fail("no record, no rerun"), rules_at="")
+        self.assertEqual([(p[0], p[3]) for p in posts], [("failure", f"{77485:040d}")])
+        self.assertTrue(posts[0][1].startswith(u.LOOK_FAILED + ": no look result within 6 h"))
+
     def test_a_look_that_could_not_run_for_infra_stays_pending(self) -> None:
         for why in (self.DOWN, "step none unsubmitted: the step could not be queued within 30m0s: HTTP 503 Service Unavailable", self.SHOT):
             with self.subTest(why=why):
