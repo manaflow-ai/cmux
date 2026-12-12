@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-build",
+  "step": "Record arm64 product for RC reuse",
+  "nightly_only": "records the nightly-next arm64 product for a later RC build; pull requests publish no nightly product and the reuse path is covered by tests/test_nightly_release_product_reuse.py"
+}
