@@ -30,10 +30,14 @@ extension ClassicImportPreview {
         )
     }
 
-    /// The Set Up cmux card's cmux Classic row for this preview: what the dialog says, as the row's facts. Nil
-    /// before the person consents to the read (no `counts`): the consent dialog asks, not the row.
+    /// The Set Up cmux card's cmux Classic row for this preview: what the dialog says, as the row's facts. Before the
+    /// person consents to the read (no `counts`) the row asks that consent (no workspace count), so a first run asks
+    /// once, on the card, not in a dialog beside it (goal next-first-run-setup, walk 46554862661).
     public var setupOffer: FirstRunSetup.ClassicOffer? {
-        guard let counts else { return nil }
+        guard let counts else {
+            return FirstRunSetup.ClassicOffer(workspaces: nil, app: ClassicImportPreviewStrings.appName(bundleID), savedAt: savedAt,
+                                              running: classicRunning)
+        }
         return FirstRunSetup.ClassicOffer(workspaces: counts.workspaces, app: ClassicImportPreviewStrings.appName(bundleID), savedAt: savedAt,
                                    running: classicRunning, browserTabs: counts.browserTabs, sshWorkspaces: counts.sshWorkspaces,
                                    agentChats: counts.agentChats)

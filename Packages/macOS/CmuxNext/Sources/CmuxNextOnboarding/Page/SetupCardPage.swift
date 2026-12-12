@@ -197,7 +197,7 @@ public final class SetupCardPageProvider: PageProvider {
     private var classicState: JSONValue {
         guard let offer = setup.classic else { return .null }
         var wire: [String: JSONValue] = [
-            "workspaces": .number(Double(offer.workspaces)), "app": .string(offer.app), "savedAt": .number(offer.savedAt * 1000),
+            "workspaces": offer.workspaces.map { .number(Double($0)) } ?? .null, "app": .string(offer.app), "savedAt": .number(offer.savedAt * 1000),
             "running": .bool(offer.running), "resumes": .bool(offer.resumes),
         ]
         switch setup.classicAnswer {

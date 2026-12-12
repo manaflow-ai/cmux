@@ -130,8 +130,10 @@ public final class FirstRunSetup {
     }
 
     /// What the launch's classic import would bring, shown on the card's cmux Classic row until answered.
+    /// `workspaces` nil: the launch asks consent before cmux reads classic's files (no counts yet), so the row asks
+    /// what the consent dialog asked, and Import is that consent (walk 46554862661: the dialog asked beside the card).
     public struct ClassicOffer: Equatable, Sendable {
-        public var workspaces: Int
+        public var workspaces: Int?
         /// The classic app that saved it, as its Dock names it (`ClassicImportPreviewStrings.appName`).
         public var app: String
         /// When it saved (seconds since 1970), and whether that app is still open (its autosave, not its quit save).
@@ -142,7 +144,7 @@ public final class FirstRunSetup {
         public var sshWorkspaces: Int
         public var agentChats: Int
 
-        public init(workspaces: Int, app: String, savedAt: Double, running: Bool, browserTabs: Int = 0, sshWorkspaces: Int = 0, agentChats: Int = 0) {
+        public init(workspaces: Int?, app: String, savedAt: Double, running: Bool, browserTabs: Int = 0, sshWorkspaces: Int = 0, agentChats: Int = 0) {
             (self.workspaces, self.app, self.savedAt, self.running) = (workspaces, app, savedAt, running)
             (self.browserTabs, self.sshWorkspaces, self.agentChats) = (browserTabs, sshWorkspaces, agentChats)
         }
