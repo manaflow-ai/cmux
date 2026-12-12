@@ -162,7 +162,15 @@ export default componentEntry<Props>({
     // https://github.com/manaflow-ai/cmux/issues/76198: moving a chat between this Mac and Cloud is off for now.
     "machine-fixed-local": {
       note: "Shipped: the row names this Mac and says This Mac at its end. No dropdown, no Runs On; Remote Control keeps its row.",
-      props: { stage: "info", look: "where", state: "off", machinePlace: "menu", pin: "local", noKeep: true, fixed: true },
+      props: {
+        stage: "info",
+        look: "where",
+        state: "off",
+        machinePlace: "menu",
+        pin: "local",
+        noKeep: true,
+        fixed: true,
+      },
     },
     "machine-fixed-cloud": {
       note: "Shipped on a Cloud chat: the machine's name, Cloud at the row's end, its card (size, state) under it. No dropdown.",

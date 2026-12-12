@@ -292,8 +292,9 @@ fn ensure_parent_dir(path: &Path) -> Result<(), String> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
-        std::fs::create_dir_all(parent)
-            .map_err(|err| format!("cannot create ratchet directory {}: {err}", parent.display()))?;
+        std::fs::create_dir_all(parent).map_err(|err| {
+            format!("cannot create ratchet directory {}: {err}", parent.display())
+        })?;
     }
     Ok(())
 }
@@ -659,7 +660,9 @@ pub(crate) fn enforce(
             }
             match read_ratchet_file(path) {
                 Ok(Some(armed)) => {
-                    if let Some(armed_id) = trusted_ids.iter().copied().find(|id| armed.contains(*id)) {
+                    if let Some(armed_id) =
+                        trusted_ids.iter().copied().find(|id| armed.contains(*id))
+                    {
                         return Err(format!(
                             "key {armed_id} in this keyring has signed with ML-DSA-87 before; a file without ML-DSA-87 is refused"
                         ));

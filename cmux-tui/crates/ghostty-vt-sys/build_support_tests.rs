@@ -7,8 +7,18 @@ fn invalid_exe_names_the_cache_entry_to_drop() {
         invalid_exe_cache_entries(log),
         vec![".zig-cache/o/8d719d58a49b543ace71646317b09a2e".to_string()]
     );
-    assert!(invalid_exe_cache_entries("error: failed to spawn and capture stdio from ./.zig-cache/o/ab/x: FileNotFound").is_empty());
-    assert!(invalid_exe_cache_entries("error: failed to spawn and capture stdio from ./../o/ab/x: InvalidExe").is_empty());
+    assert!(
+        invalid_exe_cache_entries(
+            "error: failed to spawn and capture stdio from ./.zig-cache/o/ab/x: FileNotFound"
+        )
+        .is_empty()
+    );
+    assert!(
+        invalid_exe_cache_entries(
+            "error: failed to spawn and capture stdio from ./../o/ab/x: InvalidExe"
+        )
+        .is_empty()
+    );
 }
 
 fn scratch_tree(name: &str, files: &[&str]) -> PathBuf {

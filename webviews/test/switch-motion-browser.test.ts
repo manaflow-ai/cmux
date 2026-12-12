@@ -68,7 +68,8 @@ await requireBrowserLane("switch-motion-browser.test.ts", async () => {
     port = (vite.httpServer!.address() as { port: number }).port;
     for (const [name, engine] of runs) browsers.set(name, await engine.launch({ headless: true }));
     const warm = browsers.get("chromium") ?? browsers.values().next().value;
-    for (const item of cases) await warmGalleryFrame(vite, item.entry, { browser: warm, params: { variant: item.variant } });
+    for (const item of cases)
+      await warmGalleryFrame(vite, item.entry, { browser: warm, params: { variant: item.variant } });
   }, 300_000);
   afterAll(async () => {
     for (const browser of browsers.values()) await browser.close();
@@ -77,7 +78,9 @@ await requireBrowserLane("switch-motion-browser.test.ts", async () => {
 
   async function open(browser: Browser, entry: string, variant: string, colorScheme: "light" | "dark") {
     const page = await browser.newPage({ viewport: { width: 1000, height: 760 }, reducedMotion: "no-preference" });
-    await page.goto(`http://127.0.0.1:${port}${galleryFrame(entry, { variant, width: 1000, height: 760, colorScheme })}`);
+    await page.goto(
+      `http://127.0.0.1:${port}${galleryFrame(entry, { variant, width: 1000, height: 760, colorScheme })}`,
+    );
     await page.waitForFunction(() => Boolean(document.documentElement.dataset.galleryReady));
     return page;
   }
@@ -93,10 +96,10 @@ await requireBrowserLane("switch-motion-browser.test.ts", async () => {
     );
     const before = await control.getAttribute("aria-checked");
     await control.click();
-    await page.waitForFunction(
-      ({ s, before }) => document.querySelector(s)?.getAttribute("aria-checked") !== before,
-      { s: selector, before },
-    );
+    await page.waitForFunction(({ s, before }) => document.querySelector(s)?.getAttribute("aria-checked") !== before, {
+      s: selector,
+      before,
+    });
     const motions = await page.evaluate((s) => {
       const root = document.querySelector(s)!;
       return root
@@ -122,10 +125,19 @@ await requireBrowserLane("switch-motion-browser.test.ts", async () => {
     const report = `${label}: ${JSON.stringify(motions)}`;
     // Every animated property runs on the compositor: no colour, shadow, width or position transition
     // that a busy main thread can stop mid-way.
-    expect(motions.filter((m) => !COMPOSITED.has(m.property)), report).toEqual([]);
+    expect(
+      motions.filter((m) => !COMPOSITED.has(m.property)),
+      report,
+    ).toEqual([]);
     // The thumb slides and a colour layer fades: the toggle is animated, both ways.
-    expect(motions.some((m) => m.property === "translate" || m.property === "transform"), report).toBe(true);
-    expect(motions.some((m) => m.property === "opacity"), report).toBe(true);
+    expect(
+      motions.some((m) => m.property === "translate" || m.property === "transform"),
+      report,
+    ).toBe(true);
+    expect(
+      motions.some((m) => m.property === "opacity"),
+      report,
+    ).toBe(true);
     // Slide and fade move together: one duration and one easing, at most the 250 ms a control gets.
     expect(new Set(motions.map((m) => m.duration)).size, report).toBe(1);
     expect(new Set(motions.map((m) => m.easing)).size, report).toBe(1);

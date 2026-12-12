@@ -235,17 +235,17 @@ export function HomeChannelsPage({
   const cloudOn = useReleaseFlag("cloudRelease");
   const newCloudMachine =
     host && cloudOn
-    ? () =>
-        void host.call<{ ran?: boolean }>(APP_ACTION_RUN, { action: NEW_CLOUD_MACHINE }).then(
-          // An action the app did not run (turned off, unavailable) answers `ran: false`; one that
-          // ran and then stopped (sign-in declined) says so in the app.
-          (reply) => {
-            if (reply?.ran === false) say(t("notice.cloudNotRun"));
-          },
-          // A refusal shows as the page's own short notice; the host's words stay in its log.
-          () => say(t("notice.cloudNotRun")),
-        )
-    : undefined;
+      ? () =>
+          void host.call<{ ran?: boolean }>(APP_ACTION_RUN, { action: NEW_CLOUD_MACHINE }).then(
+            // An action the app did not run (turned off, unavailable) answers `ran: false`; one that
+            // ran and then stopped (sign-in declined) says so in the app.
+            (reply) => {
+              if (reply?.ran === false) say(t("notice.cloudNotRun"));
+            },
+            // A refusal shows as the page's own short notice; the host's words stay in its log.
+            () => say(t("notice.cloudNotRun")),
+          )
+      : undefined;
   const copyLink = (message?: HomeMessage, conversation = snap.selected) => {
     if (!conversation || !navigator.clipboard) return;
     // The notice only when the copy happened.
@@ -583,7 +583,11 @@ export function HomeChannelsPage({
                 onSelect={select}
                 onOpenPalette={() => setPalette(true)}
                 onCompose={online && caps.start ? () => store.sheets.open({ kind: "newMessage" }) : undefined}
-                onNewChief={online && caps.chiefs && sheetState.canCreateChief ? () => store.sheets.open({ kind: "newChief" }) : undefined}
+                onNewChief={
+                  online && caps.chiefs && sheetState.canCreateChief
+                    ? () => store.sheets.open({ kind: "newChief" })
+                    : undefined
+                }
                 onNewCloudMachine={newCloudMachine}
                 cloudEntry={cloudEntry}
                 actions={rowActions}

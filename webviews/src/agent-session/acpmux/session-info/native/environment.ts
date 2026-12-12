@@ -227,16 +227,17 @@ export function environmentSection(
         }
       : undefined;
   // The composer chip's menu on the row, when the page built it; else the place choices alone.
-  const machineMenu = moves && input.machineMenu?.length
-    ? {
-        menu: input.machineMenu.map((entry) => ({
-          label: entry.label,
-          action: actions.add(`environment.machine:${entry.id}`, entry.run),
-          ...(entry.disabled ? { disabled: true } : {}),
-        })),
-        menuLabel: t("place.label"),
-      }
-    : undefined;
+  const machineMenu =
+    moves && input.machineMenu?.length
+      ? {
+          menu: input.machineMenu.map((entry) => ({
+            label: entry.label,
+            action: actions.add(`environment.machine:${entry.id}`, entry.run),
+            ...(entry.disabled ? { disabled: true } : {}),
+          })),
+          menuLabel: t("place.label"),
+        }
+      : undefined;
   const title = input.machineTitle ?? machine.name;
   rows.push({
     id: "machine",

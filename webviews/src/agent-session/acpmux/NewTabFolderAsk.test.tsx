@@ -38,7 +38,10 @@ beforeEach(() => {
     IS_REACT_ACT_ENVIRONMENT: true,
   };
   for (const key of Object.getOwnPropertyNames(dom.window))
-    if (/^(HTML|SVG|CSS|Shadow|Document|Mutation|KeyboardEvent|PointerEvent|MouseEvent|FocusEvent)/.test(key) && !(key in scope))
+    if (
+      /^(HTML|SVG|CSS|Shadow|Document|Mutation|KeyboardEvent|PointerEvent|MouseEvent|FocusEvent)/.test(key) &&
+      !(key in scope)
+    )
       replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
   for (const key of Object.keys(replacements)) saved.set(key, scope[key]);
   Object.assign(scope, replacements);

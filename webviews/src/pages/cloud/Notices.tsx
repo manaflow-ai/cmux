@@ -156,7 +156,9 @@ export function PlanNotice({
       message={refusalText(refusal, t, language)}
       // No See plans while pricing is off by release flag: the refusal is said alone.
       actions={
-        refusal.plan && releaseFlagOn("pricingRelease") ? [seePlans(refusal.plan, t(L.seePlans), onCheckout, paymentOff)] : []
+        refusal.plan && releaseFlagOn("pricingRelease")
+          ? [seePlans(refusal.plan, t(L.seePlans), onCheckout, paymentOff)]
+          : []
       }
       onDismiss={onDismiss}
       dismissLabel={t(L.dismissError)}

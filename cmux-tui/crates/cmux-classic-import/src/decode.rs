@@ -519,9 +519,10 @@ fn bound_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Option
     if binding.get("source").and_then(Value::as_str) != Some("agent-hook") {
         return None;
     }
-    if binding.get("launchFlavor").is_some_and(|flavor| {
-        flavor.get("kind").and_then(Value::as_str) != Some("local")
-    }) {
+    if binding
+        .get("launchFlavor")
+        .is_some_and(|flavor| flavor.get("kind").and_then(Value::as_str) != Some("local"))
+    {
         return None;
     }
     let kind = terminal_harness(binding)?;

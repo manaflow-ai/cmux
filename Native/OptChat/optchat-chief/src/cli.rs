@@ -77,7 +77,10 @@ mod tests {
     #[test]
     fn tool_words_keep_the_tools_own_options() {
         let args = strings(&["send", "--reply-to", "25747", "Filing an issue."]);
-        assert_eq!(tool_words(&args), ["--reply-to", "25747", "Filing an issue."]);
+        assert_eq!(
+            tool_words(&args),
+            ["--reply-to", "25747", "Filing an issue."]
+        );
         // Flags::parse drops them: the reason tool_words exists.
         assert_eq!(Flags::parse(&args).words, ["send", "Filing an issue."]);
         let args = strings(&["tell", "--queue", "a3", "and the tests"]);

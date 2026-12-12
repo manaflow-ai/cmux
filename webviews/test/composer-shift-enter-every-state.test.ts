@@ -109,9 +109,9 @@ await requireBrowserLane("composer-shift-enter-every-state.test.ts", async () =>
   const draft = (page: Page, markdown: string) =>
     page.evaluate(
       ([fieldSelector, value]) =>
-        (document.querySelector(fieldSelector) as HTMLElement & { acpmuxMarkdownField?: any }).acpmuxMarkdownField!.reset(
-          value,
-        ),
+        (
+          document.querySelector(fieldSelector) as HTMLElement & { acpmuxMarkdownField?: any }
+        ).acpmuxMarkdownField!.reset(value),
       [COMPOSER_MD_FIELD, markdown] as [string, string],
     );
 
@@ -125,8 +125,9 @@ await requireBrowserLane("composer-shift-enter-every-state.test.ts", async () =>
     }
     await page.waitForFunction(
       ([fieldSelector, at]) => {
-        const prompt = (document.querySelector(fieldSelector) as HTMLElement & { acpmuxMarkdownField?: any })
-          .acpmuxMarkdownField!.text() as { value: string; selectionStart: number };
+        const prompt = (
+          document.querySelector(fieldSelector) as HTMLElement & { acpmuxMarkdownField?: any }
+        ).acpmuxMarkdownField!.text() as { value: string; selectionStart: number };
         return prompt.selectionStart === (at === "end" ? prompt.value.length : at);
       },
       [COMPOSER_MD_FIELD, offset] as [string, number | "end"],

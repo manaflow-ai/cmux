@@ -223,8 +223,8 @@ export function useChatPages(load: LoadChatsPage) {
             const complete = page.ready !== false && !page.nextCursor;
             // A complete refresh is authoritative over any older page still in flight.
             const pending = inFlight.current;
-            const supersedesPage = complete && pending !== undefined &&
-              pending.startsWith(`${ticket}:`) && pending !== `${ticket}:`;
+            const supersedesPage =
+              complete && pending !== undefined && pending.startsWith(`${ticket}:`) && pending !== `${ticket}:`;
             if (supersedesPage) {
               generation.current++;
               inFlight.current = undefined;
@@ -252,7 +252,9 @@ export function useChatPages(load: LoadChatsPage) {
                   );
               // A formerly complete list can gain a later page even if its first rows are identical.
               // Preserve an outstanding later-page cursor; otherwise use the new first-page boundary.
-              const nextCursor = complete ? undefined : (s.nextCursor ?? (fresh.length > 0 ? page.nextCursor : undefined));
+              const nextCursor = complete
+                ? undefined
+                : (s.nextCursor ?? (fresh.length > 0 ? page.nextCursor : undefined));
               const ready = complete || s.ready;
               // Most pushes change nothing on the first page: the list keeps its rows (no re-render).
               const same =

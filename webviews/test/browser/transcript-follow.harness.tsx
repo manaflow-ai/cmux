@@ -255,7 +255,12 @@ const draw = () =>
     import("../../src/agent-session/acpmux/chips/host"),
     import("../../src/gallery/fixtures/toolImages"),
   ]);
-  const policy = { outsideRoots: "confirm", remoteImages: "click", clickFreeImageHosts: [], clickFreeMediaSources: sources };
+  const policy = {
+    outsideRoots: "confirm",
+    remoteImages: "click",
+    clickFreeImageHosts: [],
+    clickFreeMediaSources: sources,
+  };
   seedLinkStore({ policy: policy as never });
   const media = { src: `data:video/mp4;base64,${LOGIN_TESTS_MP4}` };
   setChipHost(async (method) => (method === "media.load" ? media : method === "link.inspect" ? { policy } : {}));

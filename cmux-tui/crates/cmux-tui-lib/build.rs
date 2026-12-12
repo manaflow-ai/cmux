@@ -18,8 +18,7 @@ fn main() {
 fn browser_names() {
     let manifest =
         PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    const REGISTRY: &str =
-        "../../../Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json";
+    const REGISTRY: &str = "../../../Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json";
     let registry = manifest.join(REGISTRY);
     // Package-relative path so warm targets reused across worktrees/slots stay fresh.
     println!("cargo:rerun-if-changed={REGISTRY}");

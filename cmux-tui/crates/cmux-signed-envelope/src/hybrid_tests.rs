@@ -493,7 +493,8 @@ fn shipped_partners_are_well_formed() {
 
 #[test]
 fn ratchet_persistence_failure_symlink_and_duplicate_keys_fail_closed() {
-    let dir = std::env::temp_dir().join(format!("cmux-pq-ratchet-hardening-{}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("cmux-pq-ratchet-hardening-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let signer = Signer::new();

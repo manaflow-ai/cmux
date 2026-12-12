@@ -66,7 +66,9 @@ await requireBrowserLane("reply-video-row-fit-browser.test.ts", async () => {
           SOURCES,
         );
         await page.evaluate((all) => (window as unknown as { __showRows(rows: unknown): void }).__showRows(all), rows);
-        await page.waitForFunction(() => document.querySelectorAll(".cv-media.is-remote .cv-image-placeholder__load").length === 2);
+        await page.waitForFunction(
+          () => document.querySelectorAll(".cv-media.is-remote .cv-image-placeholder__load").length === 2,
+        );
         const boxes = await page.evaluate(() =>
           [...document.querySelectorAll<HTMLElement>(".cv-media.is-remote")].map((row) => {
             // The message's own text column: the bubble's (or the reply's) paragraph.

@@ -57,9 +57,17 @@ fn a_link_only_message_then_a_question_both_reach_the_log() {
     let users = user_lines(&h);
     println!("user log lines: {users:?}");
     let link = users.iter().position(|l| l.contains(URL));
-    let question = users.iter().position(|l| l.contains("what's the state of this?"));
-    assert!(link.is_some(), "the link card's URL is not in the log: {users:?}");
-    assert!(question.is_some(), "the question is not in the log: {users:?}");
+    let question = users
+        .iter()
+        .position(|l| l.contains("what's the state of this?"));
+    assert!(
+        link.is_some(),
+        "the link card's URL is not in the log: {users:?}"
+    );
+    assert!(
+        question.is_some(),
+        "the question is not in the log: {users:?}"
+    );
     assert!(link <= question, "the link comes first: {users:?}");
 }
 
@@ -121,8 +129,13 @@ fn an_iphone_bitbucket_card_with_only_its_domain_reaches_the_log_with_its_url() 
     let users = user_lines(&h);
     println!("user log lines: {users:?}");
     let link = users.iter().position(|l| l.contains(BITBUCKET));
-    let words = users.iter().position(|l| l.contains("this one has been merged btw"));
-    assert!(link.is_some(), "the Bitbucket URL is not in the log: {users:?}");
+    let words = users
+        .iter()
+        .position(|l| l.contains("this one has been merged btw"));
+    assert!(
+        link.is_some(),
+        "the Bitbucket URL is not in the log: {users:?}"
+    );
     assert!(words.is_some() && link <= words, "{users:?}");
 }
 
@@ -130,7 +143,11 @@ fn an_iphone_bitbucket_card_with_only_its_domain_reaches_the_log_with_its_url() 
 fn github_and_bitbucket_cards_give_their_full_url_with_or_without_a_title() {
     let mut m = message(1, "user_local", "");
     for (url, site, title) in [
-        (URL, "github.com", Some("Fix cookie wipe by lawrence · Pull Request #74056")),
+        (
+            URL,
+            "github.com",
+            Some("Fix cookie wipe by lawrence · Pull Request #74056"),
+        ),
         (URL, "github.com", None),
         (BITBUCKET, "bitbucket.org", None),
         (BITBUCKET, "bitbucket.org", Some("Pull Request #2415")),

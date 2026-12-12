@@ -238,7 +238,9 @@ export function useLiveReconnectingLabel(
       failed
         ? {
             failed: true,
-            ...(retryAt !== undefined ? { retryAt, retryWords: (leftMs: number) => liveLinkRetryWords(leftMs, t) } : {}),
+            ...(retryAt !== undefined
+              ? { retryAt, retryWords: (leftMs: number) => liveLinkRetryWords(leftMs, t) }
+              : {}),
             ...(detail ? { detail } : {}),
           }
         : progressSince !== undefined

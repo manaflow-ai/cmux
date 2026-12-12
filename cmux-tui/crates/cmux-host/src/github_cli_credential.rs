@@ -26,12 +26,8 @@ pub(crate) fn credential(args: &[String]) -> u8 {
     }
     let workflows = std::env::var("CMUX_GITHUB_WORKFLOWS").is_ok_and(|v| v == "1");
     let socket = Path::new(AGENT_SOCKET);
-    let (out, note) = credential_get(
-        &input,
-        git_op(),
-        workflows,
-        &mut |ask| ask_retrying(socket, ask),
-    );
+    let (out, note) =
+        credential_get(&input, git_op(), workflows, &mut |ask| ask_retrying(socket, ask));
     if let Some(note) = note {
         eprintln!("cmux github credential: {note}");
     }
