@@ -1417,13 +1417,13 @@ def new_records(base_out: str, head_out: str, base_tree: Path, head_tree: Path,
     return fresh
 
 
-def run(cmd: list[str], cwd: Path, timeout: int = 120, extra_env: dict[str, str] | None = None) -> tuple[int, str]:
+def run(cmd: list[str], cwd: Path, timeout: int = 120) -> tuple[int, str]:
     """CMD's exit code and output, or 124 and "timed out" past TIMEOUT seconds, scaled for this host's load
-    (loaded_timeout). EXTRA_ENV is added to CMD's environment only.
+    (loaded_timeout).
 
     A timed-out command is stopped with stop(), not subprocess.run's SIGKILL, so a `git` under it clears
     the lock it holds (see stop())."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | CI_ENV | (extra_env or {})
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | CI_ENV
     cwd = absolute(cwd)
     limit = loaded_timeout(timeout)
     with subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
@@ -1714,52 +1714,17 @@ def rustfmt(repo: Path, config: Path, tree: Path, rust: list[str]) -> str:
     return "\n".join(findings)
 
 
-# SwiftLint loads sourcekitd at start, even for syntax-only rules, from the toolchain `xcrun -find swift` names, and
-# never from the Command Line Tools (their usr/lib layout). With those as the active developer dir and DEVELOPER_DIR
-# unset it traps (exit 133) before it reads a file: "Loading sourcekitdInProc.framework/Versions/A/sourcekitdInProc
-# failed".
-SOURCEKITD = "Toolchains/XcodeDefault.xctoolchain/usr/lib/sourcekitdInProc.framework/Versions/A/sourcekitdInProc"
-
-
-def swiftlint_developer_dir() -> tuple[str | None, str | None]:
-    """(the DEVELOPER_DIR to run SwiftLint with, a hint for its no verdict when no developer dir has SOURCEKITD).
-    Neither off macOS, when DEVELOPER_DIR is set, or when the active developer dir (`xcode-select -p`) has SOURCEKITD;
-    else the first installed Xcode with it: /Applications/Xcode.app, then the other /Applications/Xcode*.app by name.
-    The dir goes to SwiftLint's environment only: nothing global (xcode-select -s) changes."""
-    if platform.system() != "Darwin" or os.environ.get("DEVELOPER_DIR"):
-        return None, None
-    try:
-        active = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True, text=True, timeout=10,
-                                stdin=subprocess.DEVNULL).stdout.strip()
-    except (OSError, subprocess.TimeoutExpired):
-        active = ""
-    if active and (Path(active) / SOURCEKITD).is_file():
-        return None, None
-    apps = Path("/Applications")
-    for app in [apps / "Xcode.app", *sorted(p for p in apps.glob("Xcode*.app") if p.name != "Xcode.app")]:
-        if (app / "Contents" / "Developer" / SOURCEKITD).is_file():
-            return str(app / "Contents" / "Developer"), None
-    return None, (f"no full Xcode: SwiftLint loads sourcekitd from one, and the active developer dir "
-                  f"({active or 'unknown'}) and /Applications/Xcode*.app have none; install Xcode, or set DEVELOPER_DIR "
-                  "to an Xcode's Contents/Developer")
-
-
 def swiftlint(binary: Path, config: Path, tree: Path, swift: list[str]) -> str:
     binary, config, tree = absolute(binary), absolute(config), absolute(tree)
     present = [p for p in swift if (tree / p).is_file()]
     if not present:
         return ""
-    developer, hint = swiftlint_developer_dir()
     code, out = run([str(binary), "lint", "--config", str(config), "--quiet", "--no-cache", "--reporter", "xcode",
-                     *present], tree, extra_env={"DEVELOPER_DIR": developer} if developer else None)
+                     *present], tree)
     # Its verdicts exit 0, 2 (serious violations) or 3 (strict warnings). A config it cannot read or a crash exits 1
     # or a signal, and keeping only the located lines of that run passed a push it never read.
     if code not in (0, 2, 3):
-        said = " ".join(out.strip().splitlines()[-2:])[:300]
-        # The hint goes first: the gate prints only this line's first 300 characters (the NoVerdict at the head).
-        if hint and "sourcekitd" in out:
-            said = f"{hint}. SwiftLint said: {said}"
-        return f"SwiftLint gave no verdict: exit {code}: {said}"
+        return f"SwiftLint gave no verdict: exit {code}: {' '.join(out.strip().splitlines()[-2:])[:300]}"
     found = "\n".join(l for l in out.splitlines() if LOCATION.search(l))
     # Exit 2 or 3 says it found violations: with no located line the gate reads, that is no verdict, never "clean".
     if code in (2, 3) and not found:
