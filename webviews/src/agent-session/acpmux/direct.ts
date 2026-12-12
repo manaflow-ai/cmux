@@ -1777,7 +1777,7 @@ export class AcpmuxDirectClient {
   private turnOpen = false;
   /// Kept tail's turn acpmux lists ended: drawn ended (`endKeptTurn`) until a record
   /// reopens it (`reopenKeptTurn`) to end in place.
-  private keptTurnEnd?: { id: string; turnId: string; startedAt?: number; promptAt?: number };
+  private keptTurnEnd?: { id: string; turnId?: string; startedAt?: number; promptAt?: number };
   /// The pane's fold saw its last turn end (`turn_end`, `turn_result`, or acpmux holding none,
   /// ``hostEndedTurn``) and no turn start since. It is the one "turn ended" signal every end path
   /// sets: a summary that still says "running" without naming a turn the pane has not seen end is
@@ -3946,9 +3946,9 @@ export class AcpmuxDirectClient {
     // Unlisted yet: draws running (`tailMidTurn`) until acpmux's list or attach says.
     this.tailMidTurn =
       keptMidTurn && listed === undefined ? { sessionId, generation: this.selectionGeneration } : undefined;
-    // Not a paused queue's failure, nor a turn the tail can't name.
-    if (keptMidTurn && listed && !this.turnOpen && listed.queuePaused !== true && this.runningTurnId)
-      this.endKeptTurn(this.runningTurnId);
+    // Not a paused queue's failure. Even when `turn_started` scrolled off the kept tail so
+    // `runningTurnId` is absent, ending the open turn keeps its tool calls folded until attach lands.
+    if (keptMidTurn && listed && !this.turnOpen && listed.queuePaused !== true) this.endKeptTurn(this.runningTurnId);
     this.turnOpenedSeq = undefined;
     // Only attach's `session.pending` is pending; replayed asks are history, their row marks
     // stand till attach.
@@ -3973,20 +3973,22 @@ export class AcpmuxDirectClient {
   }
 
   /// Kept tail stops in a turn acpmux's list says ended: drawn as is, calls show open until
-  /// `turn_result` folds them (#50987). End it under `summary-<turnId>` so it draws folded; the
-  /// attach fills in the rest under the same keys.
-  private endKeptTurn(turnId: string): void {
+  /// `turn_result` folds them (#50987). End it under a provisional summary so it draws folded; the
+  /// attach fills in the rest under the real turn summary.
+  private endKeptTurn(turnId?: string): void {
     let at = this.turnStartedAtMs ?? 0;
     for (const row of this.rows.values()) at = Math.max(at, row.at);
     const turnStartedAtMs = this.turnStartedAtMs;
-    const id = `summary-${turnId}`;
+    const id = turnId ? `summary-${turnId}` : `summary-kept-${this.turnOpenedSeq ?? this.lastSeq}`;
+    this.rows.delete("typing");
+    this.rows.delete(TURN_RETRY);
     this.rows.set(id, {
       id,
       version: 1,
       at,
       kind: "turnSummary",
       ...(turnStartedAtMs !== undefined && { turnStartedAtMs }),
-      turnId,
+      ...(turnId ? { turnId } : {}),
       ...this.turnTotals(at, turnStartedAtMs),
       status: "completed",
     });
@@ -7368,6 +7370,12 @@ export class AcpmuxDirectClient {
       latest !== undefined &&
       (latest.seq === undefined || typeof detail.lastSeq !== "number" || latest.seq >= detail.lastSeq);
     if (latestIsNew) this.summary = { ...this.summary, ...latest.session };
+    // An attach whose `settledAppend` was empty left any provisional kept-tail end in place: reopen
+    // it if the host now says the turn still runs, else finalize so later records do not drop it.
+    if (this.keptTurnEnd) {
+      if (hostTurnState(this.summary) === "runs") this.reopenKeptTurn();
+      else this.keptTurnEnd = undefined;
+    }
     // The page may open a turn whose end it lacks, or miss a running turn's start: the summary
     // says (hostTurnState.ts).
     this.settleTurnWithHost();
@@ -9242,6 +9250,22 @@ export class AcpmuxDirectClient {
     return listed === undefined || listed.status === "running";
   }
 
+  /// Drawn tail's open turn was awaiting list status (`tailMidTurn`) and the list now says the chat
+  /// is no longer running: end the kept turn provisionally so its tool calls stay folded until attach
+  /// brings the real `turn_result`.
+  private settleTailMidTurn(): void {
+    const mid = this.tailMidTurn;
+    if (!mid || mid.sessionId !== this.selectedSessionId || mid.generation !== this.selectionGeneration) return;
+    if (this.attachedGeneration === this.selectionGeneration) {
+      this.tailMidTurn = undefined;
+      return;
+    }
+    const listed = this.sessions.find((session) => session.sessionId === mid.sessionId);
+    if (listed === undefined || listed.status === "running") return;
+    this.tailMidTurn = undefined;
+    if (listed.queuePaused !== true && !this.keptTurnEnd) this.endKeptTurn(this.runningTurnId);
+  }
+
   /// Whether the open turn is a `/compact` (with or without instructions): it ends with its compaction.
   private compactTurnRunning(): boolean {
     return this.turnOpen && this.turnCompacts;
@@ -9430,7 +9454,9 @@ export class AcpmuxDirectClient {
     const inFlight = new Set(this.optimisticPromptRows.values());
     // Those rows keep their place in the order.
     const keep = (row: AcpmuxRow) => row.failed === true || inFlight.has(row.id);
-    // Past a cut, refold only below it.
+    // Past a cut, refold only below it. Drop any provisional kept-tail end first so a partial
+    // rebuild never leaves it behind alongside the real `turn_result`.
+    if (this.keptTurnEnd) this.rows.delete(this.keptTurnEnd.id);
     if (frozenBefore === undefined) {
       this.rows.retain(keep);
       this.rows.forgetChanges();
@@ -12120,6 +12146,16 @@ export class AcpmuxDirectClient {
 
   /// acpmux holds no turn while the pane holds one open: its end never reached the pane. The turn closes as its end would, with no summary row (no Stop, no typing dots). A late end record still settles it (`turn_end`, `turn_result`).
   private hostEndedTurn(): void {
+    // Still showing a pre-attach kept tail whose turn acpmux now reports ended (`session_changed`
+    // arrived before `_acpmux/attach` landed): end it provisionally so tool calls stay folded until
+    // attach brings `turn_result`.
+    if (
+      this.drewKeptTail &&
+      this.attachedGeneration !== this.selectionGeneration &&
+      this.summary?.queuePaused !== true &&
+      !this.keptTurnEnd
+    )
+      this.endKeptTurn(this.runningTurnId);
     this.turnOpen = false;
     this.turnEndSeen = true;
     this.turnStartedAtMs = undefined;
@@ -12555,6 +12591,7 @@ export class AcpmuxDirectClient {
       this.askedSessions = this.sessions;
       this.asks.sessions(this.sessions);
     }
+    this.settleTailMidTurn();
     const summary = this.summary;
     const limits = subsessionLimits(summary?.subsessionLimits);
     const working = this.workingNow(summary);
@@ -12569,7 +12606,12 @@ export class AcpmuxDirectClient {
     // Store chats: rows/chatSource.ts.
     const fromStore = this.chatRows.view(this.selectedSessionId);
     this.noteReadWork(working, fromStore !== undefined);
-    const actualRows = fromStore?.rows ?? this.rows.sorted();
+    const actualRows =
+      fromStore !== undefined
+        ? this.chatRows.drawingKept(this.selectedSessionId) && !working && summary?.queuePaused !== true
+          ? withKeptStoreTurnEnd(fromStore.rows)
+          : fromStore.rows
+        : this.rows.sorted();
     // Only rail-jump windows have placeholders.
     const placeholders = this.indexedPlaceholders;
     const actualIds = placeholders?.size ? new Set(actualRows.map((row) => row.id)) : undefined;
@@ -19539,4 +19581,47 @@ function renumberedSegment(previous: string, next: string): boolean {
 /// prompt (Leo, 2026-11-25: "this is extremely strange").
 function opensTurn(row: AcpmuxRow): boolean {
   return (row.kind === "user" && !continuesTurn(row)) || row.kind === "backgroundTurn";
+}
+
+const keptStoreTurnEnds = new WeakMap<readonly AcpmuxRow[], AcpmuxRow[]>();
+
+/// Kept row-store window from a running turn drawn after the chat finished (`ChatSource.drawingKept`
+/// with `!working`): append a provisional `turnSummary` so `turns.ts` folds its tool calls from the
+/// first frame until the store's first window lands with the real `turn_result`.
+export function withKeptStoreTurnEnd(rows: AcpmuxRow[]): AcpmuxRow[] {
+  const cached = keptStoreTurnEnds.get(rows);
+  if (cached) return cached;
+  let lastAt = 0;
+  let toolCount = 0;
+  let hasWork = false;
+  let result = rows;
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    if (row.kind === "turnSummary") break;
+    if (row.kind === "user" && !row.pending && !row.failed && !continuesTurn(row)) {
+      if (hasWork) {
+        const at = Math.max(row.at, lastAt);
+        result = [
+          ...rows,
+          {
+            id: `summary-kept-store-${row.id}`,
+            version: 1,
+            at,
+            kind: "turnSummary",
+            durationMs: Math.max(0, at - row.at),
+            toolCount,
+            status: "completed",
+          },
+        ];
+      }
+      break;
+    }
+    if (row.at > lastAt) lastAt = row.at;
+    if (row.kind !== "user") hasWork = true;
+    if (row.kind === "activity") {
+      for (const item of row.items ?? []) if (item.tool !== undefined) toolCount += 1;
+    }
+  }
+  keptStoreTurnEnds.set(rows, result);
+  return result;
 }
