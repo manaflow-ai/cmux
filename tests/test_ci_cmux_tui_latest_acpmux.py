@@ -128,7 +128,8 @@ class LatestAcpmux(unittest.TestCase):
         beside = {s.get("name"): s for s in jobs["verify-publish"]["steps"]}["Verify published Unix manifests"]
         self.assertEqual(beside["run"], after["run"])
         self.assertNotIn("if", beside)
-        self.assertEqual(jobs["verify-publish"]["needs"], "publish")
+        # DARWIN_ONLY_VARIANT (RFD 0275): verify-publish reads the variant from tree-preflight too.
+        self.assertEqual(jobs["verify-publish"]["needs"], ["publish", "tree-preflight"])
 
         def calls(run: str) -> dict[str, set[str]]:
             found: dict[str, set[str]] = {}

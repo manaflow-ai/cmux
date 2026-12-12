@@ -261,7 +261,10 @@ class Wiring(unittest.TestCase):
     def test_publish_takes_the_retry_and_still_needs_every_linux_target(self):
         job = self.job("publish")
         condition = next(line for line in job.splitlines() if line.startswith("    if:"))
-        self.assertIn("(needs.build-linux.result == 'success' || needs.build-linux-retry.result == 'success')", condition)
+        # The retry stands in for a red build-linux; a darwin-only variant (RFD 0275) builds no Linux target, so the
+        # clause ends with its exemption (the RC x86_64-only skip may sit between them).
+        self.assertIn("(needs.build-linux.result == 'success' || needs.build-linux-retry.result == 'success' || ", condition)
+        self.assertIn(" || needs.tree-preflight.outputs.variant == 'darwin-only')", condition)
         needs = next(line for line in job.splitlines() if line.startswith("    needs:"))
         self.assertIn("build-linux-retry", needs)
 

@@ -756,9 +756,17 @@ class DownloadStallRetryTests(unittest.TestCase):
                         jobs.get("tree-preflight", {}).get("outputs", {})
                         else None
                     )
-                    self.assertEqual(first.get("if"), eligibility)
+                    # A Linux download is skipped for the darwin-only variant (RFD 0275): its retry gates the same way.
+                    darwin_only = ("needs.tree-preflight.outputs.variant != 'darwin-only'"
+                                   if job == "publish-tree" and "Linux" in name else None)
+                    self.assertEqual(first.get("if"), eligibility or darwin_only)
                     failure = f"steps.{first['id']}.outcome == 'failure'"
-                    expected_retry = f"({eligibility}) && {failure}" if eligibility else failure
+                    if eligibility:
+                        expected_retry = f"({eligibility}) && {failure}"
+                    elif darwin_only:
+                        expected_retry = f"{darwin_only} && {failure}"
+                    else:
+                        expected_retry = failure
                     self.assertEqual(retry["if"], expected_retry)
                     self.assertEqual(retry["uses"], first["uses"])
                     self.assertEqual(retry["with"], first["with"])

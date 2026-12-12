@@ -121,7 +121,7 @@ def elect(runs, fetch_seconds, deadline, key_seconds=0, limit=40, **fake):
                    REF="refs/heads/feat-cmux-next", SHA=SHA, SOURCE_COMMIT=SHA, REPOSITORY="manaflow-ai/cmux",
                    SERVER_URL="https://github.invalid", API_URL="https://api.github.invalid", RUN_ID=RUN_ID,
                    GITHUB_RUN_ID=RUN_ID, GH_TOKEN="x", STALE="false", DAEMON_POOL="blacksmith-32vcpu-ubuntu-2404",
-                   GITHUB_OUTPUT=output, RUNNER_TEMP=tmp, FAKE_LOG=log, FAKE_KEY=KEY, FAKE_LEGACY_KEY=LEGACY_KEY,
+                   GITHUB_OUTPUT=output, RUNNER_TEMP=tmp, VARIANT="", FAKE_LOG=log, FAKE_KEY=KEY, FAKE_LEGACY_KEY=LEGACY_KEY,
                    FAKE_RUNS=",".join(f"{run_id}:{sha}" for run_id, sha in runs),
                    FAKE_FETCH_SECONDS=str(fetch_seconds), FAKE_KEY_SECONDS=str(key_seconds), **fake)
         if deadline is not None:

@@ -77,7 +77,13 @@ class ManifestError(ValueError):
     """The manifest does not satisfy the raw-artifact contract."""
 
 
-def _machine_targets(named: Iterable[str]) -> tuple[str, ...]:
+# A darwin-only variant tree (PR-head dispatches, RFD 0275: a different step definition under its own key) builds no
+# Linux binary; only a caller that passes --darwin-only may leave the Linux targets out, and then the Apple Silicon
+# target must still be named.
+MACHINE_TARGETS_LEFT_OUT_BY_DARWIN_ONLY = ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl")
+
+
+def _machine_targets(named: Iterable[str], darwin_only: bool = False) -> tuple[str, ...]:
     """The exact target set a machine manifest must have: what the caller named, or every target."""
 
     named = tuple(named)
@@ -89,11 +95,8 @@ def _machine_targets(named: Iterable[str]) -> tuple[str, ...]:
     repeated = sorted({target for target in named if named.count(target) > 1})
     if repeated:
         raise ManifestError(f"machine target named more than once: {repeated}")
-    left_out = [
-        target
-        for target in MACHINE_TARGETS
-        if target not in named and target not in MACHINE_TARGETS_NOT_ON_EVERY_REF
-    ]
+    optional = MACHINE_TARGETS_NOT_ON_EVERY_REF + (MACHINE_TARGETS_LEFT_OUT_BY_DARWIN_ONLY if darwin_only else ())
+    left_out = [target for target in MACHINE_TARGETS if target not in named and target not in optional]
     if left_out:
         raise ManifestError(
             f"machine target set cannot leave out {left_out}: "
@@ -659,6 +662,7 @@ def verify_manifest(
     require_provenance: bool = False,
     machine_manifest: bool = False,
     machine_targets: Iterable[str] = (),
+    darwin_only: bool = False,
 ) -> None:
     """Fetch and validate one published manifest from a public URL."""
 
@@ -669,7 +673,7 @@ def verify_manifest(
     if machine_manifest:
         if any((required_artifacts, exact_artifacts, forbidden_artifacts, required_dependency_artifacts)):
             raise ManifestError("machine manifest cannot use generic artifact requirements")
-        targets = _machine_targets(machine_targets)
+        targets = _machine_targets(machine_targets, darwin_only)
         _validate_machine_manifest(document, source=url, expected_commit=expected_commit, targets=targets)
         _verify_machine_binary_digests(
             document,
@@ -711,6 +715,7 @@ def verify_manifest_file(
     require_provenance: bool = False,
     machine_manifest: bool = False,
     machine_targets: Iterable[str] = (),
+    darwin_only: bool = False,
 ) -> None:
     """Validate the manifest generated before any R2 upload occurs."""
 
@@ -724,7 +729,7 @@ def verify_manifest_file(
             raise ManifestError("machine manifest cannot use generic artifact requirements")
         if dependency_artifact_directory is not None:
             raise ManifestError("machine manifest cannot use a dependency artifact directory")
-        targets = _machine_targets(machine_targets)
+        targets = _machine_targets(machine_targets, darwin_only)
         _validate_machine_manifest(
             document, source=str(path), expected_commit=expected_commit, targets=targets
         )
@@ -826,6 +831,11 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         help="Read and hash cmux-tui dependency binaries from this local directory",
     )
+    parser.add_argument(
+        "--darwin-only",
+        action="store_true",
+        help="A darwin-only variant tree: the Linux machine targets may be left out (the Apple Silicon one may not)",
+    )
     artifact_source = parser.add_mutually_exclusive_group()
     artifact_source.add_argument(
         "--artifact-base-url",
@@ -854,6 +864,7 @@ def main(argv: list[str] | None = None) -> int:
                 require_provenance=args.require_provenance,
                 machine_manifest=args.machine_manifest,
                 machine_targets=args.machine_targets,
+                darwin_only=args.darwin_only,
             )
             source = args.manifest_url
         else:
@@ -870,6 +881,7 @@ def main(argv: list[str] | None = None) -> int:
                 require_provenance=args.require_provenance,
                 machine_manifest=args.machine_manifest,
                 machine_targets=args.machine_targets,
+                darwin_only=args.darwin_only,
             )
             source = str(args.manifest_file)
     except ManifestError as error:

@@ -807,6 +807,13 @@ jobs:
           # beyond this script, and this job holds no secret).
           key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 HEAD)"
           [[ "$key" =~ ^[0-9a-f]{40,64}$ ]] || { echo "::error::no cmux-tui tree key for ${HEAD_SHA:0:12}"; exit 1; }
+          # DARWIN_ONLY_VARIANT (RFD 0275): the look applies the darwin daemon only. A head whose full tree is published
+          # uses it; otherwise the look waits for the darwin-only tree that a branch dispatch of cmux-tui-artifacts.yml
+          # publishes under its own variant key, which skips the Linux legs (about 45 runner-min per merged PR).
+          if ! curl --fail --silent --max-time 15 -o /dev/null "https://files.cmux.com/cmux-tui/tree/$key/completion.json?hotverify=$GITHUB_RUN_ID-full"; then
+            key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 --variant darwin-only HEAD)"
+            [[ "$key" =~ ^[0-9a-f]{40,64}$ ]] || { echo "::error::no darwin-only cmux-tui tree key for ${HEAD_SHA:0:12}"; exit 1; }
+          fi
           echo "key=$key" >> "$GITHUB_OUTPUT"
           trailer="$(git log -1 --format='%(trailers:key=Cmux-Daemon-Tests,valueonly)' HEAD | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
           if curl --fail --silent --max-time 15 -o /dev/null "https://files.cmux.com/cmux-tui/tree/$key/completion.json?hotverify=$GITHUB_RUN_ID"; then
