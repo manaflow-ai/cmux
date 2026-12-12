@@ -11,6 +11,11 @@
 //! Only this chat's recorded Claude session folders and readable fork ancestors are tried.
 //! Neither a workflow index nor a sibling session folder grants access.
 //!
+//! A transcript the host's disk hygiene compressed in place (`agent-<agentId>.jsonl.zst`, zstd up
+//! to `--long=31`, host tooling) is read the same way, decompressed: on
+//! most subagent transcripts on a long-running host were `.zst` (2026-12-10), and every one of
+//! them answered `transcript.missing`, so the pane showed nothing for most past agents.
+//!
 //! The caller names plain ids, never a path, and nothing the harness says becomes one: the
 //! project folder comes from the store, and the file is opened below it one component at a time
 //! without following a link or crossing a mount (`media_read::open_regular_below`).
@@ -269,6 +274,12 @@ fn read(
         if let Ok(file) = super::media_read::open_regular_below(project, &parts) {
             return lines_of(file);
         }
+        // Compressed in place by disk hygiene: the same transcript, byte for byte.
+        parts.pop();
+        parts.push(format!("agent-{agent}.jsonl.zst").into());
+        if let Ok(file) = super::media_read::open_regular_below(project, &parts) {
+            return lines_of_zst(file);
+        }
     }
     Err(refused("transcript.missing", "no such transcript"))
 }
@@ -288,6 +299,40 @@ fn lines_of(mut file: File) -> Result<(Text, bool), RpcError> {
     }
     let mut bytes = Vec::new();
     file.take(FILE_BYTES + lead).read_to_end(&mut bytes).map_err(unreadable)?;
+    Ok(index(bytes, truncated))
+}
+
+/// `lines_of` for a transcript compressed with zstd: decompressed as a stream, keeping only its
+/// last `FILE_BYTES` (and the byte before them), so memory stays bounded whatever it holds.
+fn lines_of_zst(file: File) -> Result<(Text, bool), RpcError> {
+    use std::io::Read;
+    let unreadable = |_| refused("transcript.unreadable", "the transcript could not be read");
+    let mut decoder = zstd::stream::read::Decoder::new(file).map_err(unreadable)?;
+    // Disk hygiene may compress with `--long=31`: a 2 GiB window the default decoder refuses.
+    decoder.window_log_max(31).map_err(unreadable)?;
+    let keep = usize::try_from(FILE_BYTES + 1).unwrap_or(usize::MAX);
+    let (mut bytes, mut chunk) = (Vec::new(), vec![0u8; 1 << 20]);
+    let mut cut = false;
+    loop {
+        let n = decoder.read(&mut chunk).map_err(unreadable)?;
+        let Some(got) = chunk.get(..n).filter(|got| !got.is_empty()) else { break };
+        bytes.extend_from_slice(got);
+        if bytes.len() > 2 * keep {
+            bytes.drain(..bytes.len() - keep);
+            cut = true;
+        }
+    }
+    if bytes.len() > keep {
+        bytes.drain(..bytes.len() - keep);
+        cut = true;
+    }
+    Ok(index(bytes, cut))
+}
+
+/// The line index of a transcript's bytes. When `truncated`, `bytes` starts one byte before the
+/// window, which says whether the window's first line is whole; a line the cut fell inside is left
+/// out. At most the last `INDEXED_LINES` lines are kept.
+fn index(bytes: Vec<u8>, truncated: bool) -> (Text, bool) {
     let mut at = 0;
     if truncated {
         at = match bytes.first() {
@@ -313,7 +358,7 @@ fn lines_of(mut file: File) -> Result<(Text, bool), RpcError> {
         }
         at = end + 1;
     }
-    Ok((Text { bytes, lines: lines.into() }, truncated || dropped))
+    (Text { bytes, lines: lines.into() }, truncated || dropped)
 }
 
 /// The stub a line goes as when no reply could carry it: what it left out, and how much.
