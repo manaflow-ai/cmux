@@ -236,12 +236,6 @@ impl RateHold {
         self.lock().parked
     }
 
-    /// The backoff expires before a probe starts. Only a successful turn clears its strikes,
-    /// so agent messages wait through the probe itself as well as the backoff.
-    pub(super) fn holds_agent_steers(&self) -> bool {
-        self.strikes() > 0
-    }
-
     /// The chat's strikes: turns in a row that failed on the limit.
     pub(crate) fn strikes(&self) -> u32 {
         self.lock().strikes
@@ -257,7 +251,8 @@ impl RateHold {
     }
 
     /// Whether the limit has the chat: held, parked, or with a strike. A Stop parks such a chat
-    /// ([`Hub::park_at_stop`]).
+    /// ([`Hub::park_at_stop`]). Agent messages wait through the probe because the backoff
+    /// expires before the probe starts and only a successful turn clears its strikes.
     pub(super) fn limited(&self) -> bool {
         let s = self.lock();
         s.until.is_some() || s.parked.is_some() || s.strikes > 0

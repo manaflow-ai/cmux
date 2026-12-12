@@ -408,7 +408,7 @@ impl Hub {
                 true
             } else if trigger
                 || session.turn().is_some_and(|t| t.trigger)
-                || (agent_message && session.rate_hold.holds_agent_steers())
+                || (agent_message && session.rate_hold.limited())
             {
                 true
             } else if inbox_notice {

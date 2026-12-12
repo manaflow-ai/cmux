@@ -604,7 +604,7 @@ impl Hub {
                             // turn, at once (`cancel.rs` module docs).
                             let stopping =
                                 super::super::cancel::is_stopping(session, &turn.turn_id);
-                            let probing = session.rate_hold.holds_agent_steers();
+                            let probing = session.rate_hold.limited();
                             if stopping || probing {
                                 inbox.due_now = true;
                             }
