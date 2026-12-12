@@ -1041,9 +1041,11 @@ impl RemoteDaemon {
     pub async fn accept(self: &Arc<Self>, inbound: InboundLink) -> Result<(), DaemonError> {
         let (raw, evidence) = inbound.into_parts();
         if self.stopping.load(Ordering::Acquire) {
-            // A retryable refusal: the client dials again and reaches the next daemon.
+            // A retryable refusal: the client dials again and reaches the next daemon. Drained
+            // (bounded): a close with the client's first message unread resets the socket, and
+            // the client would read a closed link, not the refusal.
             let refusal = HandshakeRefusal::retryable(DaemonError::Stopping.to_string());
-            refuse_handshake(raw, &refusal, &refusal.reason, false).await;
+            refuse_handshake(raw, &refusal, &refusal.reason, true).await;
             return Err(DaemonError::Stopping);
         }
         let Ok(permit) = self.handshakes.try_acquire() else {
@@ -1211,6 +1213,14 @@ impl RemoteDaemon {
         .await?;
 
         let mut state = self.state.lock().await;
+        // A link whose handshake began before the stop: read under the state lock, which the
+        // stop's session list also takes, so the link either is in that list (its session gets
+        // the notice) or sees the stop here. Closed before link-ready, the client dials again.
+        if self.stopping.load(Ordering::Acquire) {
+            drop(state);
+            let _ = accepted.link.close().await;
+            return Err(DaemonError::Stopping);
+        }
         let registry_matches = match (&existing, state.clients.get(&key)) {
             (Some(expected), Some(actual)) => {
                 Arc::ptr_eq(expected, actual)
@@ -1362,6 +1372,12 @@ impl RemoteDaemon {
                 pending.close_notice,
             );
             let mut state = self.state.lock().await;
+            // As above: a new session registers only while the daemon takes links.
+            if self.stopping.load(Ordering::Acquire) {
+                drop(state);
+                let _ = connection.close().await;
+                return Err(DaemonError::Stopping);
+            }
             if state.clients.contains_key(&key) {
                 drop(state);
                 let _ = connection.close().await;

@@ -125,6 +125,8 @@ mod terminal_views;
 mod unreadable_exit_sidecar;
 mod view_close_replay;
 mod viewport_columns;
+#[cfg(unix)]
+mod wanted_now_waiters;
 mod window_record_put_cost;
 #[cfg(unix)]
 mod window_record_put_subjects;

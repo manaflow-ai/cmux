@@ -33,6 +33,9 @@ const STEP: Duration = Duration::from_secs(20);
 /// The terminal host wrote nothing more for this long: the daemon stopped reading its stream,
 /// because the stream's control-lane send waits on the client's acknowledgements.
 const QUIET: Duration = Duration::from_millis(500);
+/// The second daemon's bound for its notice, in place of the product's 250 ms: wide enough for
+/// a loaded machine, and short of [`STEP`], so a stop that holds the notice up still ends.
+const NOTICE_BOUND: Duration = Duration::from_secs(5);
 const SESSION: &str = "stopping-daemon";
 
 /// A client's link group that counts each channel the client opens.
@@ -282,18 +285,22 @@ async fn start_daemon(mux_socket: PathBuf, state_root: &Path) -> DaemonRuntimeHa
 fn stop_until_paused(
     daemon: DaemonRuntimeHandle,
     pause: &DaemonCleanupPauseHandle,
-) -> thread::JoinHandle<anyhow::Result<()>> {
-    let stopping = thread::spawn(move || daemon.shutdown());
+) -> tokio::sync::oneshot::Receiver<anyhow::Result<()>> {
+    let (stopped, stop) = tokio::sync::oneshot::channel();
+    // Not joined: a stop that hangs fails the test at its bound instead of hanging it.
+    thread::spawn(move || {
+        let _ = stopped.send(daemon.shutdown());
+    });
+    // Bounded (`wait_until_reached`).
     tokio::task::block_in_place(|| pause.wait_until_reached());
-    stopping
+    stop
 }
 
-async fn join_stop(stopping: thread::JoinHandle<anyhow::Result<()>>) {
-    tokio::time::timeout(STEP, tokio::task::spawn_blocking(move || stopping.join()))
+async fn join_stop(stop: tokio::sync::oneshot::Receiver<anyhow::Result<()>>) {
+    tokio::time::timeout(STEP, stop)
         .await
         .expect("the daemon did not stop")
-        .unwrap()
-        .unwrap()
+        .expect("the daemon's stop ended with no result")
         .expect("the daemon's stop failed");
 }
 
@@ -424,6 +431,9 @@ async fn a_stopping_daemon_refuses_new_links_keeps_its_services_and_its_last_byt
     flood_until_stalled(&mut host_c).await;
     let opens_before_stop = linked_c.opens.load(Ordering::SeqCst);
 
+    // The notice's bound is the test's here, so a slow machine does not miss it while the held
+    // send finishes; the stop's order is what this part checks.
+    let _notice_bound = SessionEndNoticeBound::install(state_dir.clone(), NOTICE_BOUND);
     let mut second_pause =
         DaemonCleanupPauseHandle::install(state_dir, DaemonCleanupPausePhase::BeforeSessionsEnd);
     let second_stopping = stop_until_paused(second, &second_pause);

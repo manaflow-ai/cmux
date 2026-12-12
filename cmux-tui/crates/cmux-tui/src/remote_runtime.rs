@@ -230,6 +230,52 @@ impl Drop for DaemonCleanupPauseHandle {
     }
 }
 
+/// A test's bound for the session end notices of the daemons of one state folder, in place of
+/// the product's (`SESSION_END_NOTICE_WITHIN`), so a test whose client is busy at the stop does
+/// not depend on the machine's load. Removed when dropped.
+#[cfg(test)]
+struct SessionEndNoticeBound {
+    state_dir: PathBuf,
+}
+
+#[cfg(test)]
+static SESSION_END_NOTICE_BOUNDS: std::sync::Mutex<Vec<(PathBuf, Duration)>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+impl SessionEndNoticeBound {
+    fn install(state_dir: PathBuf, within: Duration) -> Self {
+        let mut bounds =
+            SESSION_END_NOTICE_BOUNDS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(
+            !bounds.iter().any(|(existing, _)| *existing == state_dir),
+            "a session end notice bound is already installed for this state folder"
+        );
+        bounds.push((state_dir.clone(), within));
+        Self { state_dir }
+    }
+}
+
+#[cfg(test)]
+impl Drop for SessionEndNoticeBound {
+    fn drop(&mut self) {
+        SESSION_END_NOTICE_BOUNDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|(state_dir, _)| *state_dir != self.state_dir);
+    }
+}
+
+#[cfg(test)]
+fn session_end_notice_bound(state_dir: &Path) -> Option<Duration> {
+    SESSION_END_NOTICE_BOUNDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .find(|(bound, _)| bound == state_dir)
+        .map(|(_, within)| *within)
+}
+
 #[cfg(test)]
 fn pause_daemon_cleanup(state_dir: &Path, phase: DaemonCleanupPausePhase) {
     let pause = DAEMON_CLEANUP_PAUSES

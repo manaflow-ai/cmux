@@ -286,21 +286,24 @@ class Terminal:
         pattern = marker if isinstance(marker, re.Pattern) else re.compile(re.escape(marker))
         a = handshake(self.sock)
         c = handshake(self.sock)
-        # Wall-clock moments of this run, for `recovery_steps`: the attach, and the first output.
-        self.attached_at, self.first_output_at = time.time(), None
+        # Wall-clock moments of this run, for `recovery_steps`: the attach, the send, and the first
+        # output byte that is the terminal's echo of the typed text (not the attach's screen).
+        self.attached_at, self.sent_at, self.first_output_at = time.time(), None, None
         try:
             a.req({"cmd": "attach-surface", "surface": self.surface, "mode": "bytes", "cols": 120, "rows": 40})
+            self.sent_at = time.time()
             c.req({"cmd": "send", "surface": self.surface, "text": text + "\r"})
             out, deadline = b"", mono() + timeout
+            echo_from = len(out)
             while mono() < deadline:
                 try:
                     m = a.event(deadline - mono())
                 except (socket.timeout, TimeoutError):
                     break
                 if m.get("event") == "output" and m.get("surface") == self.surface:
-                    if self.first_output_at is None:
-                        self.first_output_at = time.time()
                     out += base64.b64decode(m.get("data") or "")
+                    if self.first_output_at is None and text[:4].encode() in out[echo_from:]:
+                        self.first_output_at = time.time()
                     text_out = out.decode(errors="replace")
                     if pattern.search(text_out.replace(text, "")):
                         return text_out
@@ -619,9 +622,9 @@ def recovery_steps(link: "Link", tag: str, restored: float, usable: float, term:
     client noticing the path, its probe or its backoff), the ssh login itself (the watcher's start and
     end), the channel open (the login's end to the link's first byte path, `link-open`: the remote exec
     of the session's link command), the session open (`link-open` to `link-ready`: the handshake and the
-    resume), the first byte (the link being ready to the terminal's first output byte of the echo run,
-    which includes the wait for the link's connected state and the attach), and the echo (the first byte
-    to the marker). A recovery with no login says so."""
+    resume), the first byte, and the echo (the first byte to the marker). The first byte is the send of
+    the echo run to the terminal's first echo of the typed text; the wait before it (the connected state,
+    the attach, any echo run that failed) is "link ready to send". A recovery with no login says so."""
     try:
         runs = (link.workdir / "ssh-runs.log").read_text().splitlines()
         log = (link.workdir / "connect.log").read_text(errors="replace").splitlines()
@@ -633,6 +636,10 @@ def recovery_steps(link: "Link", tag: str, restored: float, usable: float, term:
         parts = line.split()
         if len(parts) == 3 and parts[0] in ("start", "end"):
             (starts if parts[0] == "start" else ends).setdefault(parts[1], float(parts[2]))
+    # The link that became ready: its `link-ready:<lane>` and the last `link-open:<lane>` before it
+    # (an earlier attempt that opened and failed is part of the channel open's wait, not of the
+    # session open).
+    opens: dict[str, float] = {}
     opened = ready = None
     for line in log:
         head, _, rest = line.partition(" ")
@@ -640,12 +647,14 @@ def recovery_steps(link: "Link", tag: str, restored: float, usable: float, term:
             at = float(head)
         except ValueError:
             continue
-        if at < restored:
+        if at < restored or not rest.startswith("cmux-remote-timing "):
             continue
-        if opened is None and rest.startswith("cmux-remote-timing link-open"):
-            opened = at
-        if rest.startswith("cmux-remote-timing link-ready"):
-            ready = at
+        phase = rest.split()[1] if len(rest.split()) > 1 else ""
+        name, _, lane = phase.partition(":")
+        if name == "link-open":
+            opens[lane] = at
+        elif name == "link-ready":
+            ready, opened = at, opens.get(lane)
             break
     words = []
     first = min(starts.items(), key=lambda item: item[1], default=None)
@@ -668,13 +677,11 @@ def recovery_steps(link: "Link", tag: str, restored: float, usable: float, term:
         else:
             words.append(f"no login; to link ready {max(0.0, ready - restored):.2f}s")
     first_output = getattr(term, "first_output_at", None) if term is not None else None
-    attached = getattr(term, "attached_at", None) if term is not None else None
-    if ready is not None and first_output is not None and first_output >= ready:
-        if attached is not None and attached >= ready:
-            words.append(f"link ready to attach {attached - ready:.2f}s")
-            words.append(f"attach to first byte {max(0.0, first_output - attached):.2f}s")
-        else:
-            words.append(f"first byte {first_output - ready:.2f}s")
+    sent = getattr(term, "sent_at", None) if term is not None else None
+    if ready is not None and first_output is not None and sent is not None and sent >= ready:
+        # The send is the last echo run's: earlier runs that failed are in "link ready to send".
+        words.append(f"link ready to send {sent - ready:.2f}s")
+        words.append(f"first byte {max(0.0, first_output - sent):.2f}s")
         words.append(f"first byte to echo {max(0.0, usable - first_output):.2f}s")
     elif ready is not None:
         words.append(f"link ready to echo {max(0.0, usable - ready):.2f}s")
