@@ -2,11 +2,12 @@ import AppKit
 @testable import CmuxNextDesign
 import CmuxNextDesignTokens
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The flush corner (`chrome.cornerFlush`, Thunderdome r2 A): `flush`, no goo, by default, and the card's wedge on
 /// the sidebar's side goes while the selected first tab rises from that corner.
-@MainActor @Suite(.serialized, .closesItsWindows) struct CornerFlushTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct CornerFlushTests {
     /// Leo, 2026-11-13: "lawrence wanted no goo by default". The flush frame stays; goo is a Debug Settings choice.
     @Test func flushWithoutGooIsTheDefault() {
         #expect(CornerFlush.tunable.defaultValue == .flush)
@@ -23,18 +24,19 @@ import Testing
         let before = (design.densityTokens, design.chromeStyle)
         defer { (design.densityTokens, design.chromeStyle) = before }
         design.densityTokens = DensityPreset.cozy.tokens
-        for style in [ChromeStyle.flat, .default] {
+        for style in [ChromeStyle.shell, .connectedTabSheet] {
             design.chromeStyle = style
             #expect(CornerFlush.current == .flush, "\(style)")
         }
-        design.chromeStyle = .floating
-        #expect(CornerFlush.current == .off, "floating panes keep their cards")
         design.chromeStyle = .flat
-        design.densityTokens = .compact
-        #expect(CornerFlush.current == .off, "compact keeps the pill")
+        #expect(CornerFlush.current == .off, "flat keeps edge-to-edge panes")
     }
 
     @Test func tightHasNoGapOnTheSidebarSide() {
+        let design = DesignSettings.shared
+        let before = design.chromeStyle
+        defer { design.chromeStyle = before }
+        design.chromeStyle = .flat
         #expect(CornerFlush.tight.sidebarGap == 0)
         #expect(CornerFlush.flush.sidebarGap == CornerFlush.flush.gap)
         #expect(CornerFlush.off.sidebarGap == nil)
@@ -77,10 +79,11 @@ import Testing
     @Test(arguments: [1.0, 2.0])
     func transparentCornersReceiveOneShade(scale: Double) throws {
         let design = DesignSettings.shared
-        let before = (design.densityTokens, design.chromeStyle, design.tabBarPosition, design.titleAreaContrast, design.titleAreaTone)
-        defer { (design.densityTokens, design.chromeStyle, design.tabBarPosition, design.titleAreaContrast, design.titleAreaTone) = before }
+        let before = (design.densityTokens, design.chromeStyle, design.cornerFlush, design.tabBarPosition, design.titleAreaContrast, design.titleAreaTone)
+        defer { (design.densityTokens, design.chromeStyle, design.cornerFlush, design.tabBarPosition, design.titleAreaContrast, design.titleAreaTone) = before }
         design.densityTokens = DensityPreset.cozy.tokens
         design.chromeStyle = .flat
+        design.cornerFlush = .flush
         design.tabBarPosition = .top
         design.titleAreaContrast = 1
         design.titleAreaTone = .subtleTone
@@ -159,7 +162,7 @@ import Testing
 /// Lawrence, 2026-11-13: "get rid of border between tabs and omnibar, at all density levels." The tab row's divider
 /// leaves out a pane whose content starts with a toolbar row (a browser's omnibar), so its tabs and its omnibar read as
 /// one surface, and still runs under a pane whose content starts right under its tabs (a terminal).
-@MainActor @Suite(.serialized, .closesItsWindows) struct TabRowDividerOverToolbarTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct TabRowDividerOverToolbarTests {
     @Test(arguments: DensityPreset.allCases, [false, true])
     func noDividerBetweenTabsAndOmnibar(density: DensityPreset, isDark: Bool) throws {
         let design = DesignSettings.shared
@@ -232,7 +235,7 @@ import Testing
 /// Lawrence, 2026-11-15: "we still have the line below tabs which is very bad." No tab row line by default: none under
 /// a terminal's tabs, a browser's, a chat's or a Markdown page's, and none past the strips (under the docked Home's
 /// header), at every density, light and dark, under either title area tone and any contrast.
-@MainActor @Suite(.serialized, .closesItsWindows) struct NoLineUnderTabsTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct NoLineUnderTabsTests {
     @Test(arguments: DensityPreset.allCases, [false, true])
     func noLineUnderAnyTabStrip(density: DensityPreset, isDark: Bool) throws {
         let design = DesignSettings.shared
@@ -309,7 +312,7 @@ import Testing
 }
 
 /// The goo value's fillets: only `flush-goo` draws them.
-@MainActor @Suite(.closesItsWindows) struct CornerFlushGooTests {
+@MainActor @Suite(.designSettingsHeld, .closesItsWindows) struct CornerFlushGooTests {
     @Test func onlyGooHasFeet() {
         #expect(CornerFlush.goo.feetRadius > 0)
         for value in [CornerFlush.off, .flush, .tight] { #expect(value.feetRadius == 0) }

@@ -2,11 +2,11 @@
 use super::host_join_doctor::JoinStep;
 use super::host_steps::StepState;
 
-pub(super) const PROBE: &str = r#"printf 'bwrap\t%s\n' "$(if [ "$(uname -s)" != Linux ]; then echo n/a; elif /usr/bin/bwrap --unshare-user --unshare-net --disable-userns --ro-bind / / --bind-fd 3 /tmp --ro-bind-fd 4 /var true 3</tmp 4</var >/dev/null 2>&1; then echo ok; elif [ -x /usr/bin/bwrap ]; then echo broken; else echo missing; fi)"; "#;
+pub(crate) const PROBE: &str = r#"printf 'bwrap\t%s\n' "$(if [ "$(uname -s)" != Linux ]; then echo n/a; elif /usr/bin/bwrap --unshare-user --unshare-net --disable-userns --ro-bind / / --bind-fd 3 /tmp --ro-bind-fd 4 /var true 3</tmp 4</var >/dev/null 2>&1; then echo ok; elif [ -x /usr/bin/bwrap ]; then echo broken; else echo missing; fi)"; "#;
 
 // The package command is emitted, never an error message from the package manager. Keep this
 // selection shared: the command the person sees is the same one --fix attempts without a prompt.
-pub(super) const PACKAGE: &str = r#"
+pub(crate) const PACKAGE: &str = r#"
 if command -v apt-get >/dev/null 2>&1; then echo 'apt-get install -y bubblewrap';
 elif command -v dnf >/dev/null 2>&1; then echo 'dnf install -y bubblewrap';
 elif command -v yum >/dev/null 2>&1; then echo 'yum install -y bubblewrap';
@@ -16,19 +16,19 @@ elif command -v zypper >/dev/null 2>&1; then echo 'zypper --non-interactive inst
 else exit 1; fi
 "#;
 
-pub(super) fn fix_script() -> String {
+pub(crate) fn fix_script() -> String {
     format!(
         "package=$({PACKAGE}) || exit 1; if [ \"$(id -u)\" -ne 0 ]; then printf 'sudo '; fi; printf '%s\\n' \"$package\""
     )
 }
 
-pub(super) fn install_script() -> String {
+pub(crate) fn install_script() -> String {
     format!(
         "package=$({PACKAGE}) || exit 1; if [ \"$(id -u)\" -eq 0 ]; then $package; else sudo -n $package; fi >/dev/null 2>&1 && /usr/bin/bwrap --unshare-user --unshare-net --disable-userns --ro-bind / / --bind-fd 3 /tmp --ro-bind-fd 4 /var true 3</tmp 4</var"
     )
 }
 
-pub(super) fn detail(state: &str) -> &'static str {
+pub(crate) fn detail(state: &str) -> &'static str {
     if state == "missing" {
         "bwrap is not installed: sessions another machine starts here are refused until it works"
     } else if state == "unknown" {
@@ -38,7 +38,7 @@ pub(super) fn detail(state: &str) -> &'static str {
     }
 }
 
-pub(super) fn fix(command: Option<&str>) -> String {
+pub(crate) fn fix(command: Option<&str>) -> String {
     match command.filter(|c| !c.trim().is_empty()) {
         Some(command) => format!("Run `{}`", command.trim()),
         None => "Install bubblewrap 0.9 or newer using this machine's package manager".into(),
@@ -46,7 +46,7 @@ pub(super) fn fix(command: Option<&str>) -> String {
 }
 
 #[cfg(unix)]
-pub(super) fn local_step(repair: bool) -> Option<JoinStep> {
+pub(crate) fn local_step(repair: bool) -> Option<JoinStep> {
     if !cfg!(target_os = "linux") {
         return None;
     }

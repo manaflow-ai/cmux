@@ -74,6 +74,9 @@ pub(crate) struct EvictedKeys {
     pub(super) former_names: Vec<String>,
     pub(super) create_key: Option<String>,
     pub(super) agent_session_id: Option<String>,
+    /// Its summary's `hasDraft` ([`super::views::has_draft`]) when it left: a census's
+    /// `activeOnly` keeps it by this, unbuilt (an evicted chat has no work below).
+    pub(super) has_draft: bool,
 }
 
 impl EvictedKeys {
@@ -88,6 +91,7 @@ impl EvictedKeys {
             former_names: m.former_names.clone(),
             create_key: m.create_key.clone(),
             agent_session_id: m.agent_session_id.clone(),
+            has_draft: super::views::has_draft(m),
         }
     }
 }
@@ -599,6 +603,7 @@ impl Hub {
         drop(sessions);
         drop(order);
         self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         self.chat_activity_cache.invalidate();
         self.evicted.evictions.fetch_add(1, Ordering::Relaxed);
         tracing::debug!(session = %id, "evicted: an idle chat is a row");

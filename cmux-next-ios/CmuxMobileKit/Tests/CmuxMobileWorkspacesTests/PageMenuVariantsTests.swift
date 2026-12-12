@@ -167,7 +167,8 @@ import Testing
             // TabsKit adds Close Tab and Close Other Tabs to a card's menu itself.
             let card = Set(source.cardMenu(for: kit).flatMap { $0 }.map(\.id)).union(["Close Tab"])
             let palette = Set(source.paletteActions().map { $0.id.replacingOccurrences(of: "menu.", with: "") })
-            let rows = source.pageMenu(for: kit).flatMap { $0 }.map { item in
+            // Today's ≡ beside the drawer: the drawer's rows.
+            let rows = source.pageMenu(for: kit, from: .pageMenu(besideDrawer: true)).flatMap { $0 }.map { item in
                 Row(title: item.title, drawer: drawer.contains(item.id), longPress: card.contains(item.id),
                     palette: palette.contains(item.id) || item.id == WorkspaceTabsSource.paletteItemID,
                     onScreen: kind == "browser" && item.id == "Reload")
@@ -263,21 +264,22 @@ import Testing
         #expect(!source.pageMenu(for: zsh, variant: .page).flatMap { $0 }.contains { $0.id == WorkspaceTabsSource.shareItemID })
     }
 
-    /// The switch shapes only the page menu beside the drawer: the drawer itself, and a page menu
-    /// with no drawer beside it (horizontal tabs off), list every row whatever it says; "drawer"
-    /// sends the ≡ to the drawer.
+    /// The switch shapes only the page menu beside the drawer: the drawer itself lists its own rows
+    /// and a page menu with no drawer beside it (horizontal tabs off) lists every row, whatever it
+    /// says; "drawer" sends the ≡ to the drawer.
     @Test func theSwitchShapesOnlyThePageMenuBesideTheDrawer() throws {
         let (_, source) = make()
         let key = DevSwitch.tabsPageMenu.key
         defer { UserDefaults.standard.removeObject(forKey: key) }
         let docs = try #require(source.tabs.first { $0.id == "t-docs" })
         let full = source.pageMenu(for: docs).map { $0.map(\.id) }
+        let drawer = source.drawerMenu(for: docs).map { $0.map(\.id) }
         #expect(PageMenuVariant.current() == .full)
-        #expect(source.pageMenu(for: docs, from: .pageMenu(besideDrawer: true)).map { $0.map(\.id) } == full)
+        #expect(source.pageMenu(for: docs, from: .pageMenu(besideDrawer: true)).map { $0.map(\.id) } == drawer)
         #expect(!source.pageMenuOpensTabDrawer(for: docs))
         UserDefaults.standard.set("page", forKey: key)
         #expect(PageMenuVariant.current() == .page)
-        #expect(source.pageMenu(for: docs, from: .tabDrawer).map { $0.map(\.id) } == full)
+        #expect(source.pageMenu(for: docs, from: .tabDrawer).map { $0.map(\.id) } == drawer)
         #expect(source.pageMenu(for: docs, from: .pageMenu(besideDrawer: false)).map { $0.map(\.id) } == full)
         #expect(source.pageMenu(for: docs, from: .pageMenu(besideDrawer: true)).map { $0.map(\.id) }
                 == source.pageMenu(for: docs, variant: .page).map { $0.map(\.id) })

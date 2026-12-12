@@ -3005,5 +3005,155 @@
     "free": false
    }
   }
+ },
+ {
+  "name": "a Cloud v2 chat's icon (rename newIcon) for the pane's chat goes as sent and is free",
+  "text": "{\"jsonrpc\":\"2.0\",\"id\":90,\"method\":\"_acpmux/rename\",\"params\":{\"sessionId\":\"s1\",\"newIcon\":\"claude\"}}",
+  "state": {
+   "first": false,
+   "token": null,
+   "mode_fields": null,
+   "sessions": [
+    "s1"
+   ],
+   "denies": []
+  },
+  "expect": {
+   "frame": {
+    "jsonrpc": "2.0",
+    "id": 90,
+    "method": "_acpmux/rename",
+    "params": {
+     "sessionId": "s1",
+     "newIcon": "claude"
+    }
+   },
+   "facts": {
+    "is_first": false,
+    "method": "_acpmux/rename",
+    "page_id": "90",
+    "ticket": null,
+    "other_meta": false,
+    "other_meta_keys": [],
+    "pick": null,
+    "session_id": null,
+    "needs_gesture": false,
+    "needs_click": false,
+    "needs_path_check": false,
+    "setting": null,
+    "attach_session": null,
+    "foreign_source": false,
+    "handoff_id": null,
+    "harness_enable": false,
+    "starts_local_session": false,
+    "free": true
+   }
+  }
+ },
+ {
+  "name": "rename of a chat outside the scope is refused",
+  "text": "{\"jsonrpc\":\"2.0\",\"id\":91,\"method\":\"_acpmux/rename\",\"params\":{\"sessionId\":\"s9\",\"newIcon\":\"claude\"}}",
+  "state": {
+   "first": false,
+   "token": null,
+   "mode_fields": null,
+   "sessions": [
+    "s1"
+   ],
+   "denies": []
+  },
+  "expect": {
+   "refuse": "transport.session_not_in_pane",
+   "method": "_acpmux/rename",
+   "id": "91",
+   "spend": null
+  }
+ },
+ {
+  "name": "rename's newName goes without it (P0): the pane sets an icon, never a chat's name",
+  "text": "{\"jsonrpc\":\"2.0\",\"id\":92,\"method\":\"_acpmux/rename\",\"params\":{\"sessionId\":\"s1\",\"newName\":\"other\"}}",
+  "state": {
+   "first": false,
+   "token": null,
+   "mode_fields": null,
+   "sessions": [
+    "s1"
+   ],
+   "denies": []
+  },
+  "expect": {
+   "frame": {
+    "jsonrpc": "2.0",
+    "id": 92,
+    "method": "_acpmux/rename",
+    "params": {
+     "sessionId": "s1"
+    }
+   },
+   "facts": {
+    "is_first": false,
+    "method": "_acpmux/rename",
+    "page_id": "92",
+    "ticket": null,
+    "other_meta": false,
+    "other_meta_keys": [],
+    "pick": null,
+    "session_id": null,
+    "needs_gesture": false,
+    "needs_click": false,
+    "needs_path_check": false,
+    "setting": null,
+    "attach_session": null,
+    "foreign_source": false,
+    "handoff_id": null,
+    "harness_enable": false,
+    "starts_local_session": false,
+    "free": true
+   }
+  }
+ },
+ {
+  "name": "a reply's take over keeps waitWhileLive, so acpmux waits instead of refusing it as live (cmux#77823)",
+  "text": "{\"jsonrpc\":\"2.0\",\"id\":93,\"method\":\"_acpmux/watch_take_over\",\"params\":{\"sessionId\":\"s1\",\"waitWhileLive\":true}}",
+  "state": {
+   "first": false,
+   "token": null,
+   "mode_fields": null,
+   "sessions": [
+    "s1"
+   ],
+   "denies": []
+  },
+  "expect": {
+   "frame": {
+    "jsonrpc": "2.0",
+    "id": 93,
+    "method": "_acpmux/watch_take_over",
+    "params": {
+     "sessionId": "s1",
+     "waitWhileLive": true
+    }
+   },
+   "facts": {
+    "is_first": false,
+    "method": "_acpmux/watch_take_over",
+    "page_id": "93",
+    "ticket": null,
+    "other_meta": false,
+    "other_meta_keys": [],
+    "pick": null,
+    "session_id": null,
+    "needs_gesture": false,
+    "needs_click": false,
+    "needs_path_check": false,
+    "setting": null,
+    "attach_session": null,
+    "foreign_source": false,
+    "handoff_id": null,
+    "harness_enable": false,
+    "starts_local_session": false,
+    "free": true
+   }
+  }
  }
 ]

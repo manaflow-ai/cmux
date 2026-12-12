@@ -100,17 +100,18 @@ struct TabCloseSelectsBeforeTests {
         }
     }
 
-    /// A group's edge does not change the pick (close-selection-rule.md, DECISION 14:20Z: no group
-    /// preference): the group's last tab selects the tab after the group. A collapsed group's tabs
-    /// are skipped to the next visible tab.
-    @Test func groupsGiveTheNextTabAndSkipCollapsedOnes() async throws {
+    /// A pane's tabs read their group first, as Chromium does (plans/cmux-next/close-focus.md, row G1;
+    /// the 2026-11-11 decision that replaced "no group preference"): the group's last tab selects the
+    /// tab before it in its group, not the tab after the group. A collapsed group's tabs are skipped
+    /// to the next visible tab.
+    @Test func groupsKeepTheirOwnTabAndSkipCollapsedOnes() async throws {
         try await PinnedPageTests.withApp { services, connection in
             let (pane, ids, surface) = try await Self.pane(services, connection, browsers: 6) // T b0 [b1 b2 b3] b4 b5
             let group = try #require(try await connection.createTabGroup(tabs: [surface[ids[2]], surface[ids[3]], surface[ids[4]]].compactMap { $0 }).groupID)
             try await PinnedPageTests.until({ pane.stripModel.groups.count == 1 && pane.orderedIDs.map(\.rawValue) == ids })
             try await Self.select(ids[4], in: pane)
-            pane.stripModel.send(.close(TabID(ids[4]), source: .mouse)) // b3, the group's last: b4 after the group, not b2
-            try await Self.expect(pane, services, closed: [ids[4]], selects: ids[5], "the next tab outside the group")
+            pane.stripModel.send(.close(TabID(ids[4]), source: .mouse)) // b3, the group's last: b2 before it in the group, not b4
+            try await Self.expect(pane, services, closed: [ids[4]], selects: ids[3], "the tab before it in its group")
             try await Self.select(ids[1], in: pane)
             try await connection.updateTabGroup(group, collapsed: true)
             try await PinnedPageTests.until({ pane.stripModel.groups.first?.isCollapsed == true })

@@ -40,7 +40,7 @@ import Testing
         "browserBack", "browserForward", "browserReload", "browserHardReload", "focusBrowserAddressBar",
         "browserZoomIn", "browserZoomOut", "browserZoomReset", "markdownZoomIn", "markdownZoomOut", "markdownZoomReset",
         "toggleBrowserDeveloperTools", "showBrowserJavaScriptConsole", "toggleBrowserFocusMode",
-        "toggleBrowserDesignMode", "toggleReactGrab", "splitBrowserRight", "splitBrowserDown",
+        "toggleBrowserDesignMode", "splitBrowserRight", "splitBrowserDown",
         "saveFilePreview", "toggleFileEditorWordWrap", "openDiffViewer",
         // Sidebar
         "toggleSidebar",
@@ -142,7 +142,10 @@ import Testing
         let ssh = try #require(ActionCatalog.all.first { $0.id == "cloudSSH" })
         #expect(ssh.startsTerminal)
         #expect(ssh.cliName == "cloud ssh")
-        #expect(ssh.surfacePlan.contextMenus.map(\.context) == [.cloudMachine])
+        // The Menu Redesign (#76346, a6787f360cb) trims it from the machine menu; the palette and CLI keep it.
+        #expect(ssh.surfacePlan.contextMenus.isEmpty)
+        #expect(ssh.surfacePlan.contextMenuExemption == .pointerMenuTrim)
+        #expect(ssh.surfacePlan.palette.isOffered)
 
         let exec = try #require(ActionCatalog.all.first { $0.id == "cloudExec" })
         #expect(exec.startsTerminal)

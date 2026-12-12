@@ -1,0 +1,10 @@
+{
+  "app": "iphone",
+  "caption": "On iPhone, the + at the bottom of Workspaces opens into a panel of every way to start a workspace, with New Workspace at its foot.",
+  "launch_args": ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore", "-cmux-mobile-open-compose"],
+  "steps": [
+    {"title": "The Workspaces list with the + above the tab bar", "wait": 1.5},
+    {"title": "The + opens into the compose panel", "wait": 4, "clip": true}
+  ],
+  "crop": [0, 0.34, 1, 0.64]
+}

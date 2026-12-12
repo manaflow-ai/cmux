@@ -124,7 +124,9 @@ public nonisolated struct HomeChiefLocalEngine: HomeChiefEngineSource {
         }
         guard let connection = await connection() else { throw .localUnreachable }
         do {
-            return files.snapshot().offering(try await HomeChiefEngineSet.send(fields, on: connection, chief: chief))
+            return try await files.snapshot { () async throws(HomeChiefEngineError) -> ChiefEngineReport in
+                try await HomeChiefEngineSet.send(fields, on: connection, chief: chief)
+            }
         } catch .unreachable {
             // A brain that was not running is started here, and the same set (idempotent) goes again once it answers,
             // instead of asking the person to try again (Leo, 2026-11-22: "vacuous decisions like that should be just
@@ -144,7 +146,9 @@ public nonisolated struct HomeChiefLocalEngine: HomeChiefEngineSource {
             do { try await backoff.wait(owner: "HomeChiefLocalEngine.setOnceStarted") } catch { break }
             guard let connection = await connection() else { continue }
             do {
-                return files.snapshot().offering(try await HomeChiefEngineSet.send(fields, on: connection, chief: chief))
+                return try await files.snapshot { () async throws(HomeChiefEngineError) -> ChiefEngineReport in
+                    try await HomeChiefEngineSet.send(fields, on: connection, chief: chief)
+                }
             } catch .unreachable {
                 continue
             }

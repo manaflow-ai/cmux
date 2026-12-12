@@ -50,7 +50,11 @@ def policy_identity(root: str, rev: str, job: str) -> str:
 
 def candidate(root: str, rev: str, job: str, full: dict) -> tuple[str, dict]:
     """A proposed key. Never narrow a key when its declarations cannot be read."""
-    if not full.get("tree") or job not in inputs.JOBS:
+    # A whole-tree job keys `tree`; a product-closure job (release-compile since #77360, RFD 0275)
+    # keys `inputs`, a path -> object id map of the closure. Either is a declared closure; a job with
+    # neither (an explicit list only) is not one.
+    spec = inputs.JOBS.get(job)
+    if spec is None or not (full.get("tree") or (spec.product and full.get("inputs"))):
         raise inputs.Unresolved("job has no declared input closure")
     table = json.loads(inputs.git(root, "show", f"{rev}:{TABLE}"))
     policy = table["jobs"][f"cmux-next.yml:{job}"]["rebuild_mirror"]

@@ -76,7 +76,7 @@ extension SidebarListViewComponents {
     }
 
     /// Whether selecting workspace `id` (or leaving it) moves no row: it is the inserted row, not listed here, or a
-    /// drawn row that no fold, no collapsed group and no archive keeps for the selection.
+    /// drawn row of an open group that no fold and no archive keeps for the selection.
     private func keepsRows(selecting id: WorkspaceID?, inserted: WorkspaceID, _ o: SidebarLayoutOptions) -> Bool {
         keepsRows(selecting: id, spliced: [inserted], o)
     }
@@ -85,7 +85,8 @@ extension SidebarListViewComponents {
     private func keepsRows(selecting id: WorkspaceID?, spliced: Set<WorkspaceID>, _ o: SidebarLayoutOptions) -> Bool {
         guard let id, !spliced.contains(id), let ws = workspaces[id] else { return true }
         guard !ws.isArchived, !(o.foldsDone && ws.taskStatus == .done), !o.settled.contains(id) else { return false }
-        // Listed but not drawn: a collapsed group or a fold hides it, and its selection would draw it.
+        // Listed but not drawn: a fold hides it and its selection would draw it. A collapsed group hides it selected
+        // or not, and takes the full layout too (an archived group stays listed only while it holds the selection).
         guard let row = displayed.row(for: .workspace(id)) else { return false }
         // An archived group stays in its list while it holds the selection (`withoutArchived`),
         // and so do its subgroups: moving the selection into or out of one moves its rows.

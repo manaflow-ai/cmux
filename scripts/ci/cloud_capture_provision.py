@@ -89,6 +89,10 @@ Slots above N are left as they are.
 (cmux-cloud-capture-journey-prod@manaflow.dev), sealed to this repository's cmux-next-cloud-journey environment as
 CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD (cloud-journey-prod.yml, backend.yml journey-production).
 
+`--target accounts-probe` does the same for the Accounts NIGHTLY probe's own production account
+(cmux-cloud-capture-accounts-probe@manaflow.dev, no team), sealed to cmux-next-cloud-journey as
+CMUX_ACCOUNTS_PROBE_STACK_EMAIL and _PASSWORD (accounts-nightly-probe.yml).
+
 `--target platform-staging` and `--target platform-production` make cmux-platform's own journey accounts (staging and
 production projects), sealed to manaflow-ai/cmux-platform's repository secrets (no environment: its ci.yml job has
 none) as CMUX_DOGFOOD_STACK_* and CMUX_JOURNEY_PROD_STACK_*, which its deploy journeys read.
@@ -229,6 +233,14 @@ TARGETS = {
                                  "phe+RfKRmKGeO9B3rCULM4jdTzJX8aS7LbvGrIoTFWM=",
                                  "CMUX_DOGFOOD_STACK_EMAIL", "CMUX_DOGFOOD_STACK_PASSWORD",
                                  project=PRODUCTION_PROJECT_ID),
+    # The Accounts NIGHTLY probe (accounts-nightly-probe.yml, same environment, cloud-api.cmux.dev) reads its own
+    # pair as CMUX_ACCOUNTS_PROBE_STACK_*. Its own account: the cmux-sign-in flow signs it out, which must never sign
+    # out the journey's. No team.
+    "accounts-probe": Target("cmux-cloud-capture-accounts-probe@manaflow.dev", "cmux accounts probe (production)",
+                             "manaflow-ai/cmux", "cmux-next-cloud-journey", "3380204578043523366",
+                             "phe+RfKRmKGeO9B3rCULM4jdTzJX8aS7LbvGrIoTFWM=",
+                             "CMUX_ACCOUNTS_PROBE_STACK_EMAIL", "CMUX_ACCOUNTS_PROBE_STACK_PASSWORD",
+                             project=PRODUCTION_PROJECT_ID),
     # cmux-platform's deploys (its ci.yml job `ci`, no environment) journey after "Deploy staging" and "Deploy
     # production" and read these from that repository's own Actions secrets (environment None). Their own accounts:
     # rotating cmux's journey accounts would sign out the copies in cmux (cmuxterm-hq#8293, goal cloud-deploy-checked).

@@ -5,10 +5,10 @@
 
 use super::*;
 use crate::cli::harness::{DoctorOptions, DoctorReport, Step, StepStatus, doctor};
-use crate::cli::harness_secret::StoreCommand;
 use crate::config::profiles::{self, ProfileMeta, ProfileSources};
 use crate::config::{Config, HarnessKind, HarnessProfile, ProfileSource};
 use crate::harness_admin::{self as admin, AddParams, AdminError};
+use crate::harness_secret::StoreCommand;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -16,7 +16,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-const FAKE_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_endpoint_claude.py");
+fn fake_claude_script() -> &'static str {
+    crate::manifest_path("/tests/fake_endpoint_claude.py")
+}
 const GOOD_KEY: &str = "sk-byo-good-7f3a9c2e1b";
 const BAD_KEY: &str = "sk-byo-bad-4d8e6f0a2c";
 
@@ -943,7 +945,7 @@ fn answer(stream: std::net::TcpStream) -> std::io::Result<()> {
 /// The fake `claude`, copied executable into `root`.
 fn fake_claude(root: &Path) -> PathBuf {
     let path = root.join("claude");
-    crate::test_exec::write_executable(&path, std::fs::read(FAKE_CLAUDE).unwrap());
+    crate::test_exec::write_executable(&path, std::fs::read(fake_claude_script()).unwrap());
     path
 }
 
@@ -1481,7 +1483,7 @@ fn byo_endpoint_a_key_that_cannot_be_deleted_is_reported_never_claimed_gone() {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         StoreCommand { argv: vec![path.display().to_string()], stdin: Default::default() }
     };
-    use crate::cli::harness_secret::run_delete;
+    use crate::harness_secret::run_delete;
     run_delete(&script("security", 44)).unwrap();
     run_delete(&script("security", 0)).unwrap();
     let failed = run_delete(&script("security", 51)).unwrap_err().to_string();

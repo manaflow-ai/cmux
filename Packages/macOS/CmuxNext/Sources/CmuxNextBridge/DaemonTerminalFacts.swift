@@ -26,6 +26,8 @@ public nonisolated struct DaemonTerminalFacts: Hashable, Sendable {
     /// That agent is idle (no turn, nothing waits on the person) and its session id is recorded: showing the tab
     /// resumes it.
     public var agentResumable: Bool = false
-    /// When the command that runs now started; nil: none runs, or the shell sends no OSC 133.
+    /// When the command that runs now started, quiet or interactive; nil: none runs, or the shell sends no OSC 133.
     public var commandSince: Date?
+    /// That command is interactive (vim, htop, ssh, a REPL): relaunching it would lose its state.
+    public var interactive: Bool = false
 }

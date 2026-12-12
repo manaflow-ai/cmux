@@ -7,7 +7,7 @@ import CmuxNextDesign
 class HomeChiefCardButton: NSButton {
     private(set) var isHovering = false
     private(set) var isPressed = false
-    private var tracking: NSTrackingArea?
+    private var hover: PointerHover?
 
     init(cornerRadius: CGFloat) {
         super.init(frame: .zero)
@@ -18,6 +18,12 @@ class HomeChiefCardButton: NSButton {
         layer?.cornerRadius = cornerRadius
         layer?.cornerCurve = .continuous
         translatesAutoresizingMaskIntoConstraints = false
+        hover = PointerHover(self) { [weak self] hovering in
+            guard let self else { return }
+            isHovering = hovering
+            applyTheme()
+        }
+        hover?.isHoverable = { [weak self] in self?.isEnabled == true }
     }
 
     @available(*, unavailable)
@@ -26,22 +32,17 @@ class HomeChiefCardButton: NSButton {
     /// Draws the button's state, in its theme.
     func applyTheme() {}
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        tracking = area
+    override var isEnabled: Bool {
+        didSet {
+            hover?.refresh()
+            if !isEnabled { isPressed = false }
+            applyTheme()
+        }
     }
 
-    override func mouseEntered(with event: NSEvent) {
-        isHovering = true
-        applyTheme()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovering = false
-        applyTheme()
+    override func layout() {
+        super.layout()
+        hover?.refresh()
     }
 
     override func highlight(_ flag: Bool) {
@@ -52,6 +53,7 @@ class HomeChiefCardButton: NSButton {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        hover?.refresh()
         applyTheme()
     }
 
@@ -95,38 +97,70 @@ final class HomeChiefCardCloseButton: HomeChiefCardButton {
     }
 }
 
-/// The Chief profile's tabs: quiet labels, the selected one on a small-radius rect (not a
-/// capsule; Lawrence 2026-11-04). Rest: secondary ink, no fill. Hover: primary ink. Press: the hover
-/// fill. Selected: primary ink on the rect. Keyboard focus: the system ring around the rect.
+/// The Chief profile's tabs:
+/// - In the V3 popover (`segmented: true`): a full-width 2-segment pill track (`Controls | Computer`)
+///   with an elevated active segment thumb.
+/// - On the expanded computer page (`segmented: false`): quiet compact pill tabs (`Details | Computer`).
 @MainActor
 final class HomeChiefSettingsTabs: NSStackView {
     typealias Tab = HomeChiefProfileTab
 
     /// A tab was chosen by the person (not by ``select(_:)``).
     var onPick: (Tab) -> Void = { _ in }
+    let segmented: Bool
     private(set) var selected: Tab = .details
     private var pills: [(tab: Tab, pill: Pill)] = []
-    /// The tabs on show (the expanded computer page has no Settings).
+    /// The tabs on show (popover: Controls | Computer; expanded page: Details | Computer).
     var shown: [Tab] = Tab.allCases {
         didSet { for (tab, pill) in pills { pill.isHidden = !shown.contains(tab) } }
     }
 
-    init() {
+    init(segmented: Bool = false) {
+        self.segmented = segmented
         super.init(frame: .zero)
         orientation = .horizontal
         alignment = .centerY
         spacing = 2
+        if segmented {
+            distribution = .fillEqually
+            edgeInsets = NSEdgeInsets(top: 2, left: 2, bottom: 2, right: 2)
+            wantsLayer = true
+            layer?.cornerCurve = .continuous
+        }
         setAccessibilityRole(.radioGroup)
         for tab in Tab.allCases {
-            let pill = Pill(title: tab.title, target: self, action: #selector(picked(_:)))
+            let pill = Pill(title: tab.title, segmented: segmented, target: self, action: #selector(picked(_:)))
             pills.append((tab, pill))
             addArrangedSubview(pill)
         }
-        select(.details)
+        select(segmented ? .settings : .details)
+        applyTrackTheme()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyTrackTheme()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyTrackTheme()
+    }
+
+    private func applyTrackTheme() {
+        guard segmented else { return }
+        let track = Metrics.buttonContainer(padding: 2)
+        layer?.cornerRadius = track.outerRadius
+        let scale = window?.backingScaleFactor ?? 2
+        performWithTheme {
+            layer?.backgroundColor = Palette.hoverFill.cgColor
+            layer?.borderColor = Palette.paneBorder.cgColor
+            layer?.borderWidth = Metrics.lineWidth(1 / scale)
+        }
+    }
 
     func select(_ tab: Tab) {
         selected = tab
@@ -145,31 +179,60 @@ final class HomeChiefSettingsTabs: NSStackView {
     private final class Pill: HomeChiefCardButton {
         static let height: CGFloat = 26
         static let padding: CGFloat = 10
-        static let corner: CGFloat = 6
-        static var font: NSFont { Typography.system(size: TypeScale.field, weight: TypeScale.regular) }
+        private let segmented: Bool
         private let text: String
         var isChosen = false { didSet { applyTheme() } }
 
-        init(title: String, target: AnyObject, action: Selector) {
+        private var labelFont: NSFont {
+            segmented
+                ? Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
+                : Typography.system(size: TypeScale.field, weight: TypeScale.regular)
+        }
+
+        init(title: String, segmented: Bool, target: AnyObject, action: Selector) {
+            self.segmented = segmented
             text = title
-            super.init(cornerRadius: Self.corner)
+            super.init(cornerRadius: Metrics.buttonCornerRadius)
             self.target = target
             self.action = action
             setAccessibilityRole(.radioButton)
             setAccessibilityLabel(title)
-            let width = ceil((title as NSString).size(withAttributes: [.font: Self.font]).width) + 2 * Self.padding
-            NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: width), heightAnchor.constraint(equalToConstant: Self.height)])
+            heightAnchor.constraint(equalToConstant: Self.height).isActive = true
+            if !segmented {
+                let width = ceil((title as NSString).size(withAttributes: [.font: labelFont]).width) + 2 * Self.padding
+                widthAnchor.constraint(equalToConstant: width).isActive = true
+            }
             applyTheme()
         }
 
         override func applyTheme() {
+            layer?.cornerRadius = Metrics.buttonCornerRadius
             setAccessibilityValue(isChosen)
+            let scale = window?.backingScaleFactor ?? 2
+            let font = labelFont
+            let isDark = themeTokens.isDark
             performWithTheme {
-                layer?.backgroundColor = isChosen || isPressed ? Palette.hoverFill.cgColor : nil
-                let ink = isChosen || isHovering ? Palette.textPrimary : Palette.textSecondary
+                if segmented {
+                    if isChosen {
+                        layer?.backgroundColor = (isDark ? ChromeHover.raisedHoverFill : Palette.surfaceBackground.withAlphaComponent(0.96)).cgColor
+                        layer?.borderColor = Palette.paneBorder.cgColor
+                        layer?.borderWidth = Metrics.lineWidth(1 / scale)
+                        layer?.shadowColor = Palette.shadow.cgColor
+                        layer?.shadowOpacity = isDark ? 0.28 : 0.12
+                        layer?.shadowRadius = 2
+                        layer?.shadowOffset = CGSize(width: 0, height: -1)
+                    } else {
+                        layer?.backgroundColor = isPressed ? Palette.pressedFill.cgColor : nil
+                        layer?.borderWidth = 0
+                        layer?.shadowOpacity = 0
+                    }
+                } else {
+                    layer?.backgroundColor = isChosen || isPressed ? Palette.hoverFill.cgColor : nil
+                }
+                let ink = isChosen || isHovering || isPressed ? Palette.textPrimary : Palette.textSecondary
                 let style = NSMutableParagraphStyle()
                 style.alignment = .center
-                attributedTitle = NSAttributedString(string: text, attributes: [.font: Self.font, .foregroundColor: ink, .paragraphStyle: style])
+                attributedTitle = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: style])
             }
         }
     }

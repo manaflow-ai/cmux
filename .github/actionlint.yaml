@@ -31,6 +31,7 @@ self-hosted-runner:
     - cmux-linux-8vcpu
     - cmux-linux-16vcpu
     - cmux-linux-32vcpu
+    - cmux-linux-nightly
     - blacksmith-4vcpu-ubuntu-2404
     - blacksmith-4vcpu-ubuntu-2404-arm
     - blacksmith-8vcpu-ubuntu-2404
@@ -87,6 +88,8 @@ paths:
       # brings the live approval back, and tests/test_nightly_promotion_admission.py
       # pins that shape. Deleting them is a cross-branch decision, not a lint fix.
       - 'constant expression "false" in condition'
+      # GitHub supports queue: max on the Nightly source admission job.
+      - 'unexpected key "queue" for "concurrency" section'
   .github/workflows/backend.yml:
     ignore:
       # `concurrency.queue: max` keeps every pending run of a group in order instead of

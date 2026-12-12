@@ -164,8 +164,11 @@ async fn a_replaced_instances_late_notice_adds_no_rows_and_saves_no_cache() {
     let store = crate::store::open(&cfg.store, dir.path()).unwrap();
     let hub = Hub::new(cfg.clone(), store);
     let row = json!({"sessionId": "m1", "name": "lane", "status": "idle", "updatedAt": 5});
-    let changed =
-        || PeerNotice::SessionChanged { session: row.clone(), kind: "status".into(), seq: 1 };
+    let changed = || PeerNotice::SessionChanged {
+        session: std::sync::Arc::new(row.clone()),
+        kind: "status".into(),
+        seq: 1,
+    };
     let assert_clean = |path: &str| {
         assert!(hub.remote_sessions().is_empty(), "{path}: {:?}", hub.remote_sessions());
         let cache = dir.path().join("peers");

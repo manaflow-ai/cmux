@@ -107,16 +107,28 @@ struct SidebarRevealSelectionTests {
         #expect(abs(h.offset) < 0.5, "Cmd-1 into the first group left the list at \(h.offset), not at its top")
     }
 
-    @Test func aRowInACollapsedGroupShowsItsHeader() throws {
+    /// A collapsed group hides every member, the selected one too (user, 2026-12-08: "no exceptions, not even the
+    /// active workspace"): selecting a member draws no row, opens no group and, with no row to show, leaves the list
+    /// where it is. Only Reveal Workspace in Sidebar opens the group.
+    @Test func selectingARowInACollapsedGroupDrawsNoRowAndScrollsNothing() throws {
         defer { Motion.reduceMotionOverride = nil }
         let group = SidebarGroup(id: GroupID("grp-mid"), name: "Mid", isCollapsed: true, workspaces: (11...14).map(Self.ws))
         let h = Harness(sections: Self.sections(Self.loose(1...10) + [.group(group)] + Self.loose(15...50)), active: Self.id(50))
         defer { h.window.close() }
         try #require(h.clip.bounds.height > 0)
         h.scroll(to: h.maxOffset)
+        let (offset, rows) = (h.offset, h.list.displayed.rows.map(\.key))
+        try #require(offset > 100)
         h.select(Self.id(12))
-        #expect(try h.shows(.workspace(Self.id(12))), "the selected member of a collapsed group is out of view")
-        #expect(try h.shows(.group(GroupID("grp-mid"))), "the collapsed group's header above its shown member stayed hidden")
+        #expect(h.model.activeWorkspaceID == Self.id(12))
+        #expect(h.list.displayed.row(for: .workspace(Self.id(12))) == nil, "the selected member of a collapsed group drew a row")
+        #expect(h.list.displayed.rows.map(\.key) == rows, "selecting a member of a collapsed group changed the rows")
+        #expect(h.model.group(GroupID("grp-mid"))?.isCollapsed == true, "the selection opened the collapsed group")
+        #expect(abs(h.offset - offset) < 0.5, "a selection the list cannot show scrolled it \(offset) -> \(h.offset)")
+        // Leaving it for a row in view scrolls nothing either, and still draws no member.
+        h.select(Self.id(50))
+        #expect(h.list.displayed.rows.map(\.key) == rows)
+        #expect(abs(h.offset - offset) < 0.5, "leaving the hidden member scrolled the list \(offset) -> \(h.offset)")
     }
 
     @Test func theFirstRowOfAnExpandedGroupShowsItsHeader() throws {

@@ -209,7 +209,7 @@ impl SecretStore for OsStore {
             return Err(UNAVAILABLE);
         }
         let cmd = put_command(Self::os(), name, value)?;
-        crate::cli::harness_secret::run_store(&cmd).map_err(|_| "vault.secret_store_write_failed")
+        crate::harness_secret::run_store(&cmd).map_err(|_| "vault.secret_store_write_failed")
     }
 
     fn get(&self, name: &str) -> Result<Option<Zeroizing<String>>, &'static str> {
@@ -380,8 +380,8 @@ pub fn put_command(
     os: &str,
     name: &str,
     value: &str,
-) -> Result<crate::cli::harness_secret::StoreCommand, &'static str> {
-    crate::cli::harness_secret::store_item(
+) -> Result<crate::harness_secret::StoreCommand, &'static str> {
+    crate::harness_secret::store_item(
         os,
         SERVICE,
         &account(name),

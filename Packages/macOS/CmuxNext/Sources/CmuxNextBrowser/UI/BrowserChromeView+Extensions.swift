@@ -141,6 +141,8 @@ extension BrowserChromeView {
         if window == nil { extensionToolbar.hidePopups() }
         // A tab shown again repaints: overrides may have changed while it was out (R55).
         else {
+            reparentToolbarScope()
+            syncToolbarChromeTheme(animated: false)
             updateColors()
             renderPrompt()
             if frame.size != .zero, toolbar.frame.size == .zero { layoutSubtreeIfNeeded() } // sized before it had a window
@@ -164,6 +166,7 @@ extension BrowserChromeView {
         // Shown during its pane's key hold (a tab switch): it follows the pane from this frame (FRAME OWNER S3).
         (superview as? PaneContentAreaView)?.followerDidShow()
         guard window != nil else { return }
+        syncToolbarChromeTheme(animated: false)
         updateColors()
         renderPrompt()
         syncPageOverlays()
@@ -197,8 +200,8 @@ extension BrowserChromeView {
         let scale = OmnibarStyle.scale(of: self)
         return BrowserToolbarLayout.Metrics(
             button: OmnibarStyle.buttonSize(scale: scale), navigationSpacing: OmnibarStyle.buttonSpacing(scale: scale),
-            extensionSpacing: OmnibarStyle.buttonSpacing(scale: scale), inset: OmnibarStyle.toolbarInset,
-            margin: OmnibarStyle.barMargin(scale: scale), preferredAddress: Metrics.tabMaxWidth,
+            extensionSpacing: OmnibarStyle.buttonSpacing(scale: scale), inset: OmnibarStyle.navigationLeadingInset(scale: scale),
+            margin: OmnibarStyle.toolbarZoneMargin(for: self, scale: scale), preferredAddress: Metrics.tabMaxWidth,
             minimumAddress: BrowserMetrics.minimumAddressWidth
         )
     }

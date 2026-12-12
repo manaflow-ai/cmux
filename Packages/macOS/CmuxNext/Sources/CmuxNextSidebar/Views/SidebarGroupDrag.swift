@@ -1,7 +1,7 @@
 import CoreGraphics
 
-/// A held group drag's state (`SidebarListDrag.group`): the base frozen at lift, the plan over it, the drop each
-/// slot makes and the slot the card stands in now. The list draws `layout` and nothing else while it is held.
+/// A held group drag's state (`SidebarListDrag.group`): the base frozen at lift with its slots, and the slot the card
+/// stands in now. The list draws `layout` and nothing else while it is held.
 struct SidebarGroupDrag {
     /// What a drop in one slot sends: the list position (the model's reorder) and the document's move.
     struct Drop: Equatable {
@@ -10,16 +10,28 @@ struct SidebarGroupDrag {
         var doc: SidebarDocTarget?
     }
 
-    /// The list without the dragged group, laid out once at lift (or again when the model changes under the drag).
-    let base: SidebarLayout
-    let plan: SidebarGroupDragPlan
-    /// Per slot (0 through the base's block count): the drop there, nil where none is accepted.
-    let drops: [Drop?]
+    /// The base (the list without the dragged group, laid out once at lift or again when the model changes under
+    /// the drag), its slots and the drop each one makes, worked out where the card is.
+    let slots: SidebarGroupDragSlots
     /// The list structure (`SidebarModel.sectionsRevision`) the base was laid out for.
     let revision: UInt64
     /// The slot the card stands in now.
-    var slot: Int
+    private(set) var slot: Int
+    /// The list as drawn now: made when the card takes a slot, not at every read of it.
+    private(set) var layout: SidebarLayout
 
-    /// The list as drawn now.
-    var layout: SidebarLayout { plan.layout(base, slot: slot) }
+    /// A drag whose card stands where the group came from.
+    @MainActor init(slots: SidebarGroupDragSlots, revision: UInt64) {
+        self.slots = slots
+        self.revision = revision
+        slot = slots.origin
+        layout = slots.layout(slot: slots.origin)
+    }
+
+    /// Puts the card in `slot`.
+    @MainActor mutating func stand(in slot: Int) {
+        guard slot != self.slot else { return }
+        self.slot = slot
+        layout = slots.layout(slot: slot)
+    }
 }

@@ -67,7 +67,7 @@ import { turnWork, wallSpan } from "./waterfallSpans";
 import { isVisiblyEmptyMessage, isVisiblyEmptyText } from "./visibleMessage";
 import { agentCall } from "./agentCalls";
 import { hidesEveryCall } from "./mcpPresentation";
-import { isThought, isQuietThought, thoughtDuration } from "./thoughts";
+import { hasThoughtHeading, isThought, isQuietThought, thoughtDuration } from "./thoughts";
 import { SILENT_MS } from "./thinkingModel";
 import {
   BACKGROUND_TURN,
@@ -161,10 +161,43 @@ export function spanDuration(t: Translate, ms: number): string | undefined {
 export const toolCalls = (t: Translate, count = 0) => t("turn.toolCalls", { n: count });
 
 /// How a turn's time reads by how it ended: a turn killed by an API error (429, capacity refusal) says so, never "Worked for" (a coordinator looped on 429s for hours and every dead turn read as work). `turnTimeKey` is the same choice for labels that draw the time themselves (TurnRows.tsx WorkedLabel's TimedLabel).
-export function turnTimeKey(row: AcpmuxRow): "turn.failedAfter" | "turn.stopped" | "turn.worked" {
+export function turnTimeKey(row: AcpmuxRow): TurnTimeKey {
+  // A turn a daemon restart cut off is settled failed (`outcome_unknown`) and goes on by itself.
+  if (row.stopCause === "restart") return "turn.interruptedByRestart";
   if (row.status === "failed" || row.status === "error") return "turn.failedAfter";
-  if (row.status === "cancelled" || row.status === "interrupted") return "turn.stopped";
+  if (row.status === "cancelled" || row.status === "interrupted") return stoppedKey(row.stopCause);
   return "turn.worked";
+}
+
+export type TurnTimeKey =
+  | "turn.failedAfter"
+  | "turn.stopped"
+  | "turn.stoppedAfter"
+  | "turn.interruptedByRestart"
+  | "turn.interruptedByQuit"
+  | "turn.interruptedByMove"
+  | "turn.interruptedByMessage"
+  | "turn.worked";
+
+/// A stopped turn's words by what stopped it (`stopCause`, hub/stop_cause.rs). "You stopped after"
+/// only for the person's own Stop or Esc (Leo, 2026-12-08: "it shouldnt really say "you stopped""):
+/// a restart, a quit, a move or a message says so, and another agent's Stop, a stall, the agent's own
+/// end or an older record that names none reads "Stopped after".
+export function stoppedKey(cause: string | undefined): TurnTimeKey {
+  switch (cause) {
+    case "person":
+      return "turn.stopped";
+    case "restart":
+      return "turn.interruptedByRestart";
+    case "quit":
+      return "turn.interruptedByQuit";
+    case "moved":
+      return "turn.interruptedByMove";
+    case "message":
+      return "turn.interruptedByMessage";
+    default:
+      return "turn.stoppedAfter";
+  }
 }
 
 const turnTimeLabel = (t: Translate, row: AcpmuxRow, time: string) => t(turnTimeKey(row), { time });
@@ -246,6 +279,8 @@ const footerSays = (row: AcpmuxRow) =>
 /// buttons shold also leav eif they expired").
 export const isEmptyFooter = (row: AcpmuxRow) =>
   row.kind === "turnSummary" &&
+  // The turn that just ended keeps the live line's slot until it is off screen (turnEndKeep.ts).
+  row.turnEndKept !== true &&
   !row.text &&
   !row.githubConnect &&
   (failureExpired(row) || (row.status !== "failed" && row.status !== "error" && !endsOnWork(row)));
@@ -471,16 +506,16 @@ export type TurnView = {
     before?: AcpmuxRow;
     visible?: number;
     openRun?: string;
+    /// `lastWentOn` after this turn, which a reuse of the turns up to it starts from.
+    wentOn: number;
   }[];
   /// Position of each next-step card in `rows`, with the row as its turn shaped it (`settleNextSteps`).
   nextSteps: NextStepAt[];
-  /// Position of each failed turn's summary in `rows`, and the last row that shows the chat went on
-  /// (`wentOn`: a completed turn summary or an answer; `markRecovered`), -1 for none.
+  /// Position of each failed turn's summary in `rows` (`markRecovered`).
   failures: number[];
   /// Positions of rows where the chat switched harnesses (`forked` / `failover`), with the harness
   /// that ran before each boundary (`markFailureHarnesses`).
   harnessSwitches: HarnessSwitch[];
-  lastWentOn: number;
   rows: AcpmuxRow[];
 };
 
@@ -743,7 +778,7 @@ export function turnViewFrom(
     nextSteps = previous!.nextSteps.filter((card) => card.at < out.length);
     failures = previous!.failures.filter((at) => at < out.length);
     harnessSwitches = previous!.harnessSwitches.filter((entry) => entry.at < out.length);
-    lastWentOn = previous!.lastWentOn < out.length ? previous!.lastWentOn : -1;
+    lastWentOn = boundary?.wentOn ?? -1;
   } else {
     out = [];
     index = 0;
@@ -856,6 +891,8 @@ export function turnViewFrom(
     // Only the last turn can still be running.
     const last = at === starts.length - 1;
     const live = working && last;
+    // The model thought or called a tool (most of what tap.rs `from_the_model` counts): earlier failures are history.
+    if (failures.length && modelSpoke(rows, start + 1, end)) lastWentOn = Math.max(lastWentOn, out.length);
     dated[at] = showsTimestamp(times[at]!, visible === undefined ? undefined : times[visible], now, fromStart);
     // A quiet background turn that draws work keeps its answer in sight (`foldedWithoutWork`).
     const turnFolded = foldedWithoutWork(rows, start + 1, end, foldedBackground);
@@ -902,6 +939,7 @@ export function turnViewFrom(
         row: out.at(-1),
         before: out.at(-2),
         visible,
+        wentOn: lastWentOn,
       });
       continue;
     }
@@ -948,6 +986,7 @@ export function turnViewFrom(
           row: out.at(-1),
           before: out.at(-2),
           visible: at,
+          wentOn: lastWentOn,
         });
         visible = at;
         firstVisible ??= at;
@@ -983,6 +1022,7 @@ export function turnViewFrom(
       before: out.at(-2),
       visible,
       ...(openRun && { openRun }),
+      wentOn: lastWentOn,
     });
   }
   // A reused card a later one now supersedes changed: the unchanged prefix ends before it.
@@ -1031,7 +1071,6 @@ export function turnViewFrom(
     nextSteps,
     failures,
     harnessSwitches,
-    lastWentOn,
     rows: out,
   };
 }
@@ -1100,8 +1139,14 @@ const inferredHarnessBase = new WeakMap<AcpmuxRow, AcpmuxRow>();
 /// from then, not from that later turn's end (Lawrence, 2026-12-07: "we have capacity now but the
 /// error message still exists… applies to all our error messages").
 const wentOn = (row: AcpmuxRow) =>
-  (row.kind === "turnSummary" && row.status === "completed") ||
-  (isAnswer(row) && Boolean(row.text?.trim()));
+  (row.kind === "turnSummary" && row.status === "completed") || (isAnswer(row) && Boolean(row.text?.trim()));
+
+/// A call or a thought with text: the model answering (a late result held for an unseen call is not).
+const spoke = (item: AcpmuxActivity) => (item.tool ? !item.tool.awaitingCall : /\S/.test(item.text ?? ""));
+function modelSpoke(rows: readonly AcpmuxRow[], from: number, to: number) {
+  for (let at = from; at < to; at += 1) if (rows[at]!.kind === "activity" && rows[at]!.items?.some(spoke)) return true;
+  return false;
+}
 
 /// Marks `recovered` each failed summary the chat went on past (`wentOn`): Continue, acpmux's own
 /// continuation, a fork or a new message got an answer, so its error card (or capacity wait) is
@@ -2666,14 +2711,15 @@ function shapeTurn(
     // Leo, 2026-11-06: "your intermediate message got lost. that can never happen").
     // A `final_answer` before another agent's message counts as earlier: under `answer` only `said`
     // stays beside the fold. A turn that only replied to another agent (`promptOnly`) draws all replies.
-    const out = (row: AcpmuxRow) =>
+    const outWhen = (opened: boolean) => (row: AcpmuxRow) =>
       ((repliesArm !== "answer" || promptOnly) && isFinalAnswer(row)) ||
       staysOut(row) ||
-      (!open && taskLook === "card" && startsTask(row)) ||
-      (!open &&
+      (!opened && taskLook === "card" && startsTask(row)) ||
+      (!opened &&
         (steerDialogue.has(row.id) ||
           keptOut.has(row.id) ||
           (row.kind === "activity" && (row.items ?? []).some((item) => awaitsPermission(item.tool)))));
+    const out = outWhen(open);
     const work = [...before, ...after].filter((row) => !out(row));
     // A row drawn beside the closed fold is not in the card: the card takes its first row's id.
     // A file change with no input changed nothing (toolGroups.ts `isDraftCall`).
@@ -2771,6 +2817,11 @@ function shapeTurn(
       body.some((row) => row.kind === "assistant") &&
       steerDialogue.size === 0 &&
       work.every(isDialogue);
+    // Such a line with nothing under it when closed reads as words alone, "Worked for 3s" with no
+    // chevron and no toggle (`foldEmpty`, TurnRows.tsx `WorkedFor`), as a failed turn's does: a
+    // chevron over nothing promises rows the line never opens to.
+    const holdsNothing =
+      holdsHeader && [...before, ...after].filter((row) => !outWhen(false)(row)).flatMap(withoutDrafts).length === 0;
     if ((work.length && !dialogue && !unlabeled) || promptOnly || holdsHeader) {
       if (!promptOnly) folded = style.conclusion;
     } else if (lone) {
@@ -2818,6 +2869,7 @@ function shapeTurn(
         ...(style.countsCalls && (calls ?? 0) > 0 ? { workedCalls: calls } : {}),
         // A turn that said nothing after its work: no reply for the line's rule to set off (TurnRows.tsx).
         ...(!said && { workedAlone: true as const }),
+        ...(holdsNothing && { foldEmpty: true as const }),
         // Stands for the folded prompt as the turn's start, so the minimap keeps the tick when the closed
         // fold draws no prompt (threadMinimap/model.ts minimapTurns).
         ...(foldsPrompt && first && { foldedPrompt: user }),
@@ -2852,10 +2904,12 @@ function shapeTurn(
             // quiet (Leo, 2026-10-29: replies keep their action row).
             ...(replies.has(row.id) && row !== said && !flat && { foldedReply: true }),
             // A folded run draws otherwise, so its version moves (memos compare versions).
-            ...(row.kind === "activity" && {
-              foldRun: true,
-              version: row.version * RUN_STATES + 3,
-            }),
+            // A call row the turn's end keeps (turnEndKeep.ts) draws as the live turn drew it until off screen.
+            ...(row.kind === "activity" &&
+              row.turnEndKept !== true && {
+                foldRun: true,
+                version: row.version * RUN_STATES + 3,
+              }),
             // A steered turn's run lines open with its Worked for (`runsOpen`): the open fold's state doubled,
             // so the run redraws without a sixth `RUN_STATES` (`OPEN_RUN_STATES`).
             ...(runsOpen &&
@@ -5092,8 +5146,11 @@ function latestRunSteps(
     // A thought that is the run's first step waits out its first chunks (FIRST_THOUGHT_MS, by their
     // own times): its run arrives with the Working line (`shapeLiveTurn`) and the reply's last text,
     // and both rows landing in one frame moved rows above by 29 px (test/turn-transition-jumps.test.ts
-    // burst-thought). One step later it arrives alone.
-    (steps(false).length > 0 || (thoughtDuration(tail) ?? FIRST_THOUGHT_MS) >= FIRST_THOUGHT_MS);
+    // burst-thought). One step later it arrives alone. A single-chunk structured thought summary
+    // (Gemini's `**Heading**` emitted in one chunk, duration 0) arrives complete and draws at once.
+    (steps(false).length > 0 ||
+      (thoughtDuration(tail) ?? FIRST_THOUGHT_MS) >= FIRST_THOUGHT_MS ||
+      (thoughtDuration(tail) === 0 && hasThoughtHeading(tail.text)));
   return steps(thinking);
 }
 
@@ -5320,7 +5377,10 @@ export function mergeShortNotes(
   edits = false,
   joinNotes = true,
 ): AcpmuxRow[] {
-  const run = (row: AcpmuxRow | undefined) => isRun(row) || (edits && row?.kind === "activity");
+  // A call row the turn that just ended keeps as its live turn drew it (turnEndKeep.ts) joins no run
+  // until it is off screen: the join took a line out from under the reader.
+  const run = (row: AcpmuxRow | undefined) =>
+    row?.turnEndKept !== true && (isRun(row) || (edits && row?.kind === "activity"));
   const out: AcpmuxRow[] = [];
   // The stretch being joined at `out`'s end: its calls and member ids grow in place and go on its row
   // once it ends, so a live turn copies each call once, not once per note.

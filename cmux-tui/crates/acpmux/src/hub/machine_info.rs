@@ -9,7 +9,7 @@ impl Hub {
     pub(crate) fn machine_info(&self, session: &Session) -> Value {
         let meta = session.meta();
         let mut unavailable = Vec::new();
-        let identity = match crate::cli::cloud_join::identity() {
+        let identity = match crate::cloud_join::identity() {
             Ok(identity) => identity,
             Err(error) => {
                 unavailable.push(format!(

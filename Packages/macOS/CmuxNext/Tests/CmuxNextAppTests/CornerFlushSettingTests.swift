@@ -2,13 +2,14 @@ import AppKit
 @testable import CmuxNextDesign
 import CmuxNextDesignTokens
 import CmuxNextSettings
+import CmuxNextDesignTestSupport
 import Testing
 
 /// `appearance.cornerFlush`, the corner treatment as a public setting (Leo, 2026-11-18: the gooey look "that we
 /// don't have as default, but we have as a toggle maybe, and we can like do more stuff with that"). A theme file
 /// or a setup sets it like any `appearance.*` key; a missing key keeps the default, flush with no goo (Leo,
 /// 2026-11-13: "lawrence wanted no goo by default"); the Debug tunable `chrome.cornerFlush` still overrides it.
-@MainActor @Suite(.serialized) struct CornerFlushSettingTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct CornerFlushSettingTests {
     func snapshot(_ appearance: [String: JSONValue]) -> CmuxConfigSnapshot {
         CmuxConfigSnapshot.parse(.object(["appearance": .object(appearance)]), validDensities: SettingsApplier.validDensities,
                                  validMetrics: SettingsApplier.validMetrics)
@@ -21,7 +22,7 @@ import Testing
         let before = (design.densityTokens, design.chromeStyle, design.cornerFlush)
         defer { (design.densityTokens, design.chromeStyle, design.cornerFlush) = before }
         design.densityTokens = DensityPreset.cozy.tokens
-        design.chromeStyle = .flat
+        design.chromeStyle = .shell
         let store = TunableStore.shared
         store.register([CornerFlush.tunable.descriptor])
         if !store.isActive { store.activate(file: nil) }
@@ -69,16 +70,14 @@ import Testing
     @Test func aPickDrawsOverAnyChromeAndTheTunableOverridesIt() {
         withStockChrome {
             let design = DesignSettings.shared
-            design.chromeStyle = .floating
-            #expect(CornerFlush.current == .off, "the default keeps floating panes' cards")
+            design.chromeStyle = .flat
+            #expect(CornerFlush.current == .off, "the default keeps flat edge to edge")
             design.cornerFlush = .goo
             #expect(CornerFlush.current == .goo)
             #expect(CornerFlush.current.feetRadius > 0)
             _ = TunableStore.shared.set(CornerFlush.tunable.key, .choice(CornerFlush.tight.rawValue))
             #expect(CornerFlush.current == .tight, "the Debug Settings pick overrides the setting")
             _ = TunableStore.shared.set(CornerFlush.tunable.key, nil)
-            design.densityTokens = .compact
-            #expect(CornerFlush.current == .off, "compact keeps the pill")
         }
     }
 

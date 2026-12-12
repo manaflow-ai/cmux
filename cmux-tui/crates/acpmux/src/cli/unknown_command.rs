@@ -5,7 +5,7 @@
 //! `data.reason` of `usage.*`, never clap's plain text. A lone `-` among `new`'s prompt words is
 //! refused: it would go as the text "-", and only `--prompt-file -` reads stdin.
 
-use crate::cli::errors::{AppError, Code};
+use crate::errors::{AppError, Code};
 use crate::harness_health::channel::quote;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use cmux_json::JsonSet as _;

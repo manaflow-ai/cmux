@@ -122,12 +122,26 @@ pub(super) fn claim_terminal(
     if !plain(&terminal.as_str()) {
         return;
     }
-    let line = format!("export {OWNER_ENV}={terminal}/{session}\n");
-    let _ = std::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(file)
-        .and_then(|mut file| file.write_all(line.as_bytes()));
+    let prefix = format!("export {OWNER_ENV}=");
+    let assignment = format!("{prefix}{terminal}/{session}");
+    let _ = (|| -> std::io::Result<()> {
+        let mut file =
+            std::fs::OpenOptions::new().read(true).append(true).create(true).open(file)?;
+        file.lock()?;
+        let mut contents = Vec::new();
+        file.read_to_end(&mut contents)?;
+        let owner = contents.rsplit(|&byte| byte == b'\n').find_map(|line| {
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            line.starts_with(prefix.as_bytes()).then_some(line)
+        });
+        if owner == Some(assignment.as_bytes()) {
+            return Ok(());
+        }
+        // Other SessionStart hooks can append without taking this lock.
+        // Keep their lines intact by appending even when the owner changes.
+        let separator = if contents.is_empty() || contents.ends_with(b"\n") { "" } else { "\n" };
+        file.write_all(format!("{separator}{assignment}\n").as_bytes())
+    })();
 }
 
 /// Whether this run is the plugin's copy of a Claude hook.

@@ -601,7 +601,7 @@ pub static ACTIONS: &[Action] = &[
         symbol: "book",
         surfaces: MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        // Optional: the palette row and the Help menu open cmux.com/docs at once (Lawrence, 2026-12-07:
+        // Optional: the palette row and the Help menu open cmux.com/next/docs at once (Lawrence, 2026-12-07:
         // "without weird search stuff"); a caller that passes a topic still opens that page under it.
         arguments: &[args::TOPIC.optional()],
         cli_name: "settings documentation",

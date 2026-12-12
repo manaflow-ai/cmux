@@ -630,6 +630,19 @@ export default componentEntry<Props>({
         },
       },
       play: async (ctx) => {
+        // iMessage: replying inside a thread shows no reply-target strip (the thread above is the
+        // context); the composer only reads "Reply".
+        const reply = ".lg-sheet .hc-msg:not(.head)";
+        await ctx.waitFor(() => ctx.document.querySelector(reply));
+        await ctx.hover({ selector: reply });
+        await ctx.click({ role: "button", name: "Reply" });
+        await ctx.waitFor(() => ctx.document.querySelector(".lg-sheet .hc-composer [contenteditable]"));
+        await ctx.waitFor(
+          () =>
+            !ctx.document.querySelector(
+              ".lg-sheet .hc-thread-replying, .lg-sheet .hc-composer-reply-context, [data-reply-context]",
+            ),
+        );
         await ctx.waitFor(() => ctx.document.querySelector(".lg-sheet .hc-composer [contenteditable]"));
         await ctx.type("Shipping it.", { selector: ".lg-sheet .hc-composer [contenteditable]" });
         await ctx.press("Enter");
@@ -877,12 +890,11 @@ export default componentEntry<Props>({
       },
     },
     "chief-backend": {
-      note: "Edit Chief's Backend: the installed acpmux harnesses, a model and its effort from the harness's capabilities, and History with Undo.",
+      note: "Edit Chief's Backend: the installed acpmux harnesses, a model and its effort from the harness's capabilities.",
       props: { select: "c-chief", route: { kind: "editChief", chief: "agent_chief" }, hostGrants: true },
       checks: { longFrameFailMs: openFrame },
       play: async (ctx) => {
         await ctx.waitFor(() => ctx.document.querySelectorAll(".chief-editor [data-chief-backend] option").length > 3);
-        await ctx.waitFor(() => ctx.document.querySelector(".chief-editor [data-chief-history] .ce-history-row"));
       },
     },
     "chief-bring-your-own": {

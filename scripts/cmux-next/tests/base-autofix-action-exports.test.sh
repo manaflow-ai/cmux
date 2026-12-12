@@ -361,4 +361,24 @@ grep -q "^made at:" "$tmp/out" && fail "a failed checkout still names a commit: 
 grep -q "::error::cannot check out" "$tmp/err" || fail "a failed checkout raises no error: $(cat "$tmp/err")"
 rm -f "$tmp/mac/.git/index.lock"
 
+# 19. The re-pin markers the repair deletes land with the exports, as progress too, when the tip also moved
+#     a cmux-tui crate (the fmt area). Before, fmt claimed them: the exports landed without the deletions
+#     and swift_parity failed on the candidate (base autofix run 48434772571, 2026-12-10).
+marker=cmux-tui/crates/cmux-action-catalog/tests/awaiting-repin/removal/gone.action
+setup
+lane_commit "a re-pin marker" "$marker" "# waits for the re-pin"
+rm -rf "$tmp/bot"
+git clone -q --depth=1 -b feat "file://$tmp/remote.git" "$tmp/bot"
+base="$(git -C "$tmp/bot" rev-parse HEAD)"
+(cd "$tmp/bot" && echo "surfaces new" > "$surfaces" && echo "dump new" > "$dump" && git rm -q "$marker" \
+  && git commit -q -am "chore(next): base autofix at ${base:0:12}")
+lane_commit "lane edits an action" "$actions_src" "action v2"
+made="$(remote_tip)"
+lane_commit "lane edits a crate" cmux-tui/crates/other/src/lib.rs "pub fn x() {}"
+push_at "$made" > "$tmp/out" 2>&1 || fail "exports with a marker deletion did not land: $(cat "$tmp/out")"
+[[ "$(remote_show "$surfaces")" == "surfaces new" ]] || fail "the action exports did not land as progress"
+if git -C "$tmp/remote.git" cat-file -e "feat:$marker" 2>/dev/null; then
+  fail "the exports landed without the re-pin marker deletion: $(cat "$tmp/out")"
+fi
+
 echo "PASS: the action exports are made once at the newest tip and land, as progress when the tip moved their inputs again; what is built from them is made again on the tip"

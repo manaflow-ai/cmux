@@ -63,25 +63,8 @@ def wait_until(what: str, deadline: float, probe):
 
 
 def control_socket(app_pid: int, named: str | None = None) -> str | None:
-    """The copy's control socket: the one whose system.identify names the copy's pid (as hot-apply-nightly.py).
-    `named` (what `side-instance.sh socket NAME` prints: NAME/control.sock, or its short-path fallback) is
-    asked first; the usual places are searched only when it does not answer."""
-    import glob
-    if named:
-        reply = bench.rpc_at(named, "system.identify", timeout=5)
-        if isinstance(reply, dict) and reply.get("pid") == app_pid:
-            return named
-    socks = set(glob.glob("/tmp/cmux-*.sock"))
-    for home in dict.fromkeys([bench.account_home(), os.path.expanduser("~")]):
-        socks.update(glob.glob(os.path.join(home, ".local/state/cmux/*.sock")))
-    tmp = os.environ.get("TMPDIR")
-    if tmp:
-        socks.update(glob.glob(os.path.join(tmp, "cmux-side-*.sock")))
-    for sock in sorted(socks):
-        reply = bench.rpc_at(sock, "system.identify", timeout=5)
-        if isinstance(reply, dict) and reply.get("pid") == app_pid:
-            return sock
-    return None
+    """Find the side copy's socket and validate its app PID."""
+    return bench.control_socket_for_pid(app_pid, named)
 
 
 def cli_json(cli: Path, globals_: list[str], args: list[str], timeout: float = 300) -> dict:

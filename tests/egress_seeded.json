@@ -8,14 +8,14 @@
   "acpmux::happy_dial::http_client": {
    "test": "cmux-tui/crates/acpmux/src/happy_dial_tests.rs::seeded_keys_ride_only_in_the_providers_auth_header"
   },
+  "acpmux::hook_providers": {
+   "none": "POSTs Claude Code's hook input to an endpoint the person registered (acpmux hooks provider add), with only the headers they named for it (their own value, if they named one): no acpmux token, cookie or other secret of ours"
+  },
   "acpmux::hub::forum_hosted": {
    "test": "cmux-tui/crates/acpmux/src/hub/forum_hosted_tests.rs::seeded_secrets_ride_only_where_the_forum_needs_them"
   },
   "acpmux::range_fetch": {
    "none": "GETs with only a Range header and the acpmux user-agent: a public release archive (managed Codex install) or the URL the person typed (acpmux fetch URL); no auth, cookie or person data"
-  },
-  "acpmux::send_trace": {
-   "none": "a cloud start's two timing spans (epoch ms, a cold flag) and the machine's id, posted to the platform edge (platform.cmux.internal): no token, cookie, prompt or person text"
   },
   "acpmux::subscriptions::oauth": {
    "test": "cmux-tui/crates/acpmux/src/subscriptions/oauth_seeded_tests.rs::seeded_tokens_ride_only_in_the_form_body_and_authorization"
@@ -31,9 +31,6 @@
   },
   "chatmux_relay::session": {
    "test": "cmux-tui/crates/chatmux-relay/src/seeded_tests.rs::session_upgrade_carries_no_token_owner_or_root"
-  },
-  "cmux_autocloud::login": {
-   "test": "cmux-tui/crates/cmux-autocloud/src/login_tests.rs::seeded_secrets_ride_only_where_stack_needs_them"
   },
   "cmux_browser_sync::records": {
    "test": "cmux-tui/crates/cmux-browser-sync/src/records_seeded_tests.rs::seeded_secrets_ride_only_in_authorization_and_the_body"
@@ -110,9 +107,6 @@
   "cmux_tui::carrier::answer": {
    "test": "cmux-tui/crates/cmux-tui/src/carrier/tunnel_tests.rs::the_carrier_source_sends_its_bearer_and_team_only_in_their_headers"
   },
-  "cmux_tui::carrier::git_login": {
-   "test": "cmux-tui/crates/cmux-tui/src/carrier/git_login_tests.rs::the_git_token_rides_only_in_authorization_to_github"
-  },
   "cmux_tui::carrier::tunnel": {
    "test": "cmux-tui/crates/cmux-tui/src/carrier/tunnel_tests.rs::the_tunnel_read_carries_only_its_signed_proof"
   },
@@ -130,6 +124,9 @@
   },
   "cmux_tui::cli::automation_webhook_fire": {
    "test": "cmux-tui/crates/cmux-tui/src/cli/automation_webhook_fire_tests.rs::the_seeded_secret_never_leaves_the_machine"
+  },
+  "cmux_tui::cli::billing_usage": {
+   "test": "cmux-tui/crates/cmux-tui/src/cli/billing_usage_tests.rs::seeded_sign_in_rides_only_in_authorization"
   },
   "cmux_tui::cli::cloud_client_session": {
    "test": "cmux-tui/crates/cmux-tui/src/cli/cloud_client_session/tests.rs::seeded_secrets_ride_only_in_authorization_the_team_header_and_the_exec_body"
@@ -241,9 +238,6 @@
   },
   "cmux_weft::admin": {
    "test": "cmux-tui/crates/cmux-weft/src/admin_seeded_tests.rs::the_admin_token_rides_only_in_authorization"
-  },
-  "cmux_relay::wake": {
-   "none": "one signed POST of the slot name and the client's already-verified Connect ticket to the operator-named CMUX_RELAY_WAKE_URL (cmux_egress::allow_named): the ticket is the payload by design, signed with the relay's own ticket key; no cookie, token, prompt or person text"
   },
   "cmux_weft::client::relay_pool": {
    "test": "cmux-tui/crates/cmux-weft/src/client/relay_pool_seeded_tests.rs::the_ticket_never_rides_in_the_upgrade"

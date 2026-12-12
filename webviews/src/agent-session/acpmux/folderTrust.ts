@@ -67,6 +67,35 @@ export function readTrust(value: unknown): FolderTrust | undefined {
   };
 }
 
+/// Where the page keeps the last answer read per folder (useFolderTrustAsk.ts `knownTrust`): a JSON list of
+/// `FolderTrust`, each under the spelling the chat asked with (`key`, else its `cwd`).
+export const KEPT_TRUST_KEY = "cmux.agentPane.folderTrust.v1";
+
+/// Whether a page that opens in `cwd` draws a trust card over its composer from its first frame on, by the kept
+/// answers alone (`text`, the stored list): the kept answer for `cwd` is anything but trusted for every agent. No
+/// kept answer is false: such a page draws no card until its own read answers. Asked by the New Tab boot frame
+/// (newtab/boot.ts), which runs before the page and must not draw a composer where a card will push it from.
+export function keptAnswerDrawsCard(text: string | null | undefined, cwd: string | undefined): boolean {
+  if (!text || !cwd) return false;
+  let saved: unknown;
+  try {
+    saved = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(saved)) return false;
+  for (const value of saved) {
+    const trust = readTrust(value);
+    if (!trust) continue;
+    const key = (value as { key?: unknown }).key;
+    if ((typeof key === "string" && key ? key : trust.cwd) !== cwd) continue;
+    if (trust.level !== "trusted") return true;
+    // No answer of the person's: each agent's own level answers (`sessionTrust`), and the boot frame knows no agent.
+    return trust.decided === false && Object.values(trust.harnesses ?? {}).some((level) => level !== "trusted");
+  }
+  return false;
+}
+
 /// The folder's level for a chat with the agent `family`, as acpmux's trust gate reads it
 /// (`trust::session_level`): the user's answer first; without one, that agent's own level
 /// (Claude Code's or Codex's), else the stricter of both. The agent is the one acpmux named for the

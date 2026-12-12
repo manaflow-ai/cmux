@@ -3,7 +3,7 @@
 # moves the engine out of the app into the flat folder "<Product> Chromium"
 # inside a tar.xz with only safe entries, writes a pin whose sha256, size and URL match
 # the pack, puts the pin in the app, keeps the key stable for the same inputs
-# and changes it with the bundle id, reuses a published pin for the same key,
+# and changes it with the bundle id, reuses a published pin only with a trusted copy,
 # and refuses an app without the base helper.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -81,21 +81,56 @@ app3="$(make_app "$work/c" com.cmuxterm.app.other)"
 
 # 3. A published pin for the key is reused: no pack, the engine still leaves the app.
 mkdir -p "$work/site/cef-runtime/$key"
-cp "$pin" "$work/site/cef-runtime/$key/cef-runtime.json"
 port=$(( 20000 + RANDOM % 20000 ))
+trusted="$work/trusted-pin.json"
+/usr/bin/python3 - "$pin" "$trusted" "http://127.0.0.1:$port/cef-runtime/$key/cef-runtime-$key.tar.xz" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    pin = json.load(f)
+pin["url"] = sys.argv[3]
+with open(sys.argv[2], "w") as f:
+    json.dump(pin, f)
+PY
+cp "$trusted" "$work/site/cef-runtime/$key/cef-runtime.json"
+cp "$asset" "$work/site/cef-runtime/$key/cef-runtime-$key.tar.xz"
 /usr/bin/python3 -m http.server "$port" --bind 127.0.0.1 --directory "$work/site" > /dev/null 2>&1 &
 server=$!
 for _ in $(seq 50); do curl -fs -o /dev/null "http://127.0.0.1:$port/cef-runtime/$key/cef-runtime.json" && break; sleep 0.1; done
 app4="$(make_app "$work/d" com.cmuxterm.app.test)"
-"$pack" split "$app4" "$work/out4" --base-url "http://127.0.0.1:$port" --reuse-published > /dev/null
+CMUX_CEF_RUNTIME_TRUSTED_PIN="$trusted" "$pack" split "$app4" "$work/out4" --base-url "http://127.0.0.1:$port" --reuse-published > /dev/null
 [[ "$(cat "$work/out4/reused")" == "$key" ]] || fail "the published pin was not reused"
 ls "$work/out4"/cef-runtime-*.tar.xz > /dev/null 2>&1 && fail "a reused pack was written again"
-cmp -s "$pin" "$app4/Contents/Resources/cef-runtime.json" || fail "the reused pin is not the published one"
+cmp -s "$trusted" "$app4/Contents/Resources/cef-runtime.json" || fail "the reused pin is not the published one"
 [[ ! -e "$app4/Contents/Frameworks/Chromium Embedded Framework.framework" ]] || fail "reuse kept the engine in the app"
+# The publisher's readback checks the archive against the signed pin. A changed
+# archive with the same pin cannot be published, even when reuse was admitted.
+"$here/../publish-cef-runtime.sh" "$work/out4" > /dev/null
+printf 'changed archive' > "$work/site/cef-runtime/$key/cef-runtime-$key.tar.xz"
+if "$here/../publish-cef-runtime.sh" "$work/out4" > /dev/null 2>&1; then fail "a changed published archive passed readback"; fi
 
-# 4. No base helper: refused, the app untouched.
-app5="$(make_app "$work/e" com.cmuxterm.app.test no-base-helper)"
-if "$pack" split "$app5" "$work/out5" --base-url https://files.example.com > /dev/null 2>&1; then fail "split accepted an app without its base helper"; fi
-[[ -d "$app5/Contents/Frameworks/Chromium Embedded Framework.framework" ]] || fail "a refused split changed the app"
+# Without a trusted signed pin, a matching remote pin alone cannot authorize reuse.
+app5="$(make_app "$work/e" com.cmuxterm.app.test)"
+"$pack" split "$app5" "$work/out5" --base-url "http://127.0.0.1:$port" --reuse-published > /dev/null
+[[ ! -e "$work/out5/reused" && -f "$work/out5/cef-runtime-$key.tar.xz" ]] || fail "an untrusted published pin was reused"
+
+# A remote pin that keeps the same key and ABI but changes the archive digest is refused.
+/usr/bin/python3 - "$work/site/cef-runtime/$key/cef-runtime.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+with open(path) as f:
+    pin = json.load(f)
+pin["sha256"] = "f" * 64
+with open(path, "w") as f:
+    json.dump(pin, f)
+PY
+app6="$(make_app "$work/f" com.cmuxterm.app.test)"
+CMUX_CEF_RUNTIME_TRUSTED_PIN="$trusted" "$pack" split "$app6" "$work/out6" --base-url "http://127.0.0.1:$port" --reuse-published > /dev/null
+[[ ! -e "$work/out6/reused" && -f "$work/out6/cef-runtime-$key.tar.xz" ]] || fail "a changed remote digest was reused"
+[[ "$(field "$work/out6/cef-runtime.json" sha256)" != "$(field "$work/site/cef-runtime/$key/cef-runtime.json" sha256)" ]] || fail "the app inherited the remote digest"
+
+# No base helper: refused, the app untouched.
+app7="$(make_app "$work/g" com.cmuxterm.app.test no-base-helper)"
+if "$pack" split "$app7" "$work/out7" --base-url https://files.example.com > /dev/null 2>&1; then fail "split accepted an app without its base helper"; fi
+[[ -d "$app7/Contents/Frameworks/Chromium Embedded Framework.framework" ]] || fail "a refused split changed the app"
 
 echo "PASS cef-runtime-pack"

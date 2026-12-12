@@ -171,6 +171,15 @@ impl WorkspaceRegistry {
                 "terminal exit topology changes must be a JSON array"
             );
         }
+        // The detach's changes as the journal record will hold them: an upsert whose value the
+        // journal states already is left out, as each close leaves it out
+        // (`prune_stated_topology_deltas`). A detach that takes the full projection states each
+        // live value of the session; kept whole, one exit at 1,500 workspaces was a record of
+        // 3.5 MB with a subject-index row for each of its 8,000 values.
+        let topology_changes = match topology {
+            Some((_, changes, _)) => Some(self.prune_stated_topology_deltas(changes)?),
+            None => None,
+        };
         let db = self.connection.get();
         let tx = db.unchecked_transaction()?;
         let mut terminal = read_terminal(&tx, terminal_id)?
@@ -261,7 +270,7 @@ impl WorkspaceRegistry {
             "id": public_id,
             "value": terminal_snapshot,
         })];
-        if let Some((_, topology_changes, _)) = topology {
+        if let Some(topology_changes) = topology_changes.as_ref() {
             for change in topology_changes.as_array().expect("validated topology changes") {
                 let mut change = change.as_object().cloned().ok_or_else(|| {
                     anyhow::anyhow!("terminal exit topology change is not an object")

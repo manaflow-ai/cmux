@@ -36,7 +36,7 @@ fn a_join_refuses_a_symlinked_home_naming_its_target() {
     std::os::unix::fs::symlink(&target, &link).unwrap();
 
     let err = super::refuse_symlinked_home_at(&link).unwrap_err();
-    let app = err.downcast_ref::<crate::cli::errors::AppError>().unwrap();
+    let app = err.downcast_ref::<crate::errors::AppError>().unwrap();
     assert_eq!(app.detail, "join.home_symlink");
     assert!(app.message.contains(&format!("ACPMUX_HOME={}", target.display())), "{}", app.message);
 

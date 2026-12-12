@@ -116,7 +116,10 @@ def _ran_before(path: str, read):
 ROOT = Path(__file__).resolve().parents[CONFIG["depth"]]
 
 KINDS = {
-    "py": re.compile(r"(^|/)(test[-_][^/]*|[^/]*[-_]test)\.py$"),
+    # Match every conventional Python test basename.  Keep the prefix form broad enough for CI helpers such as
+    # ``scripts/ci/test_compile_carry.py``; the previous alternation could silently miss that path in a merged
+    # checkout even though the basename is an ordinary ``test_*.py`` test.
+    "py": re.compile(r"(^|/)(test[^/]*|[^/]+[-_]test)\.py$"),
     "sh": re.compile(r"(^|/)(test[-_][^/]*|[^/]*[-_]test)\.(sh|bash|zsh)$"),
     "go": re.compile(r"_test\.go$"),
     "rust": re.compile(r"(^|/)tests/[^/]+\.rs$"),
@@ -385,17 +388,74 @@ def shown(out: str, limit: int = SHOWN_CHARS) -> str:
     return head + note + out[cut_at:]
 
 
-def run(paths: list[str], root: Path = ROOT, jobs: int = 4, timeout: int = 600) -> int:
-    failed = []
+# A changed test file that fails the same way at the merge parent (2026-12-09). The check runs only on pull requests,
+# so the base-red classifier has no base verdict to compare its red with and refused it ("no feat-cmux-next run of its
+# workflow has a verdict for it to compare with"): 73 of the 165 PRs refused that way in the 24 h to 2026-12-09
+# 23:50Z were this check. cmux#78613 changed scripts/cmux-next/loop.py and its tests/test_loop_shim.py, whose three
+# ShimRefreshedOnPush tests already failed on feat-cmux-next. With a BASE (--base, or CHANGED_TESTS_BASE: the
+# workflow's merge parent HEAD^1), each failed file runs again at BASE in a detached worktree. Its red is the base's
+# only when the file exists there, both runs name failing tests, and every test failing at the head fails at BASE
+# too; then it is reported and not counted. A crash, a timeout, a run naming no failing test, a file new in the PR or
+# any test failing only at the head stays a failure. Detector: tests/test_changed_test_files_merge_parent.py.
+def failing_tests(out: str) -> set[str]:
+    """The failing tests OUT names (FAILING_TEST_LINE), without their timing or message."""
+    return {re.sub(r"\s+\(\d+(?:\.\d+)?s\)$", "", m.group(0).strip()) for m in FAILING_TEST_LINE.finditer(out)
+            if "_FailedTest" not in m.group(0)}  # a module that did not import: a crash, never a test to compare
+
+
+def base_worktree(root: Path, base: str) -> Path | None:
+    """A detached worktree of ROOT at BASE, or None when git cannot make one (BASE not fetched)."""
+    import tempfile
+    where = Path(tempfile.mkdtemp(prefix="changed-tests-base-"))
+    made = subprocess.run(["git", "-C", str(root), "worktree", "add", "--detach", str(where / "tree"), base],
+                          capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    return where / "tree" if made.returncode == 0 else None
+
+
+def same_at_base(path: str, head_out: str, base_root: Path | None, timeout: int) -> tuple[bool, str]:
+    """Whether PATH's red at the head is the base's: (True, why) only on the rule above, else (False, why)."""
+    head = failing_tests(head_out)
+    if not head:
+        return False, "its head run names no failing test (a crash, a timeout or a summary only)"
+    if base_root is None:
+        return False, "the merge parent could not be checked out"
+    if not (base_root / path).is_file():
+        return False, "the file does not exist at the merge parent"
+    _, ok, out = run_one(path, base_root, timeout)
+    if ok:
+        return False, "it passes at the merge parent"
+    base = failing_tests(out)
+    if new := sorted(head - base):
+        return False, f"failing only at the head: {new}"
+    return True, f"its {len(head)} failing test(s) fail at the merge parent too: {sorted(head)}"
+
+
+def run(paths: list[str], root: Path = ROOT, jobs: int = 4, timeout: int = 600, base: str | None = None) -> int:
+    failed, base_reds = [], []
+    results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
         for path, ok, out in pool.map(lambda p: run_one(p, root, timeout), paths):
             print(f"::group::{'ok' if ok else 'FAILED'} {path}")
             print(shown(out))
             print("::endgroup::")
-            if not ok:
-                print(f"::error file={path}::changed test file failed")
-                failed.append(path)
-    print(f"{len(paths) - len(failed)} of {len(paths)} changed test files passed" + (f"; failed: {failed}" if failed else ""))
+            results.append((path, ok, out))
+    base_root = base_worktree(root, base) if base and any(not ok for _, ok, _ in results) else None
+    for path, ok, out in results:
+        if ok:
+            continue
+        if base:
+            shared, why = same_at_base(path, out, base_root, timeout)
+            if shared:
+                print(f"::warning file={path}::changed test file fails the same way at the merge parent {base}, "
+                      f"a base red, not this pull request's: {why}")
+                base_reds.append(path)
+                continue
+            print(f"changed test file {path} is not a base red at {base}: {why}")
+        print(f"::error file={path}::changed test file failed")
+        failed.append(path)
+    print(f"{len(paths) - len(failed) - len(base_reds)} of {len(paths)} changed test files passed"
+          + (f"; red at the merge parent too: {base_reds}" if base_reds else "")
+          + (f"; failed: {failed}" if failed else ""))
     return 1 if failed else 0
 
 
@@ -406,10 +466,13 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--run", nargs="*", metavar="PATH", help="run each test file, its own command")
     ap.add_argument("-j", type=int, default=4)
     ap.add_argument("--timeout", type=int, default=600)
+    ap.add_argument("--base", default=os.environ.get("CHANGED_TESTS_BASE") or None,
+                    help="with --run: a failed file is run again at this ref (the merge parent), and a red it shares "
+                         "test for test is reported, not counted (also CHANGED_TESTS_BASE)")
     a = ap.parse_args(argv)
     root = Path(a.root)
     if a.run is not None:
-        return run(a.run, root, a.j, a.timeout)
+        return run(a.run, root, a.j, a.timeout, a.base)
     r = route(sys.stdin.read().splitlines(), root)
     if a.explain:
         print(json.dumps(r, indent=2))

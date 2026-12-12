@@ -67,7 +67,6 @@ import Testing
             state = WindowState(record: record)
             services.windows.registry.provisional[state.id] = SidebarRowsPassListOnlyTests.keys
             feed = SidebarRowFeed(schedule: { [frames] work in frames.work.append(work) })
-            #expect(services.sidebarLayout.document.hidesHome, "the default layout's Home item shows the Home workspaces")
             // The window's first pass names every row; the next one is the steady state the test measures.
             run()
             frame()

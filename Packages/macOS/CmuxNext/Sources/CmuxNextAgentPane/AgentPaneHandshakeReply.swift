@@ -53,8 +53,6 @@ enum AgentPaneHandshakeReply {
                 if handshake.cwd == nil { handshake.cwd = model.tabsNewTabFolder }
             }
             if model.sessionId == nil, let folderNeeded = model.seed?.folderNeeded { handshake.folderNeeded = AgentPaneHandshake.FolderNeeded(reason: folderNeeded.reason) }
-            // A start the last page sent and never saw end: this page shows it (AgentPaneCloudStartResume).
-            if request == .ready { handshake.cloudStartResume = model.cloudStartResumeForPage() }
             handshake.linkScheme = model.linkScheme
             handshake.tab = model.tabKey()
             // A chat on another machine names that machine (its host set it), never this Mac.
@@ -92,6 +90,10 @@ enum AgentPaneHandshakeReply {
             if request == .ready { handshake.subagentPane = model.shownSubagent?.subagent(of: chat) }
             handshake.revealTurn = model.pendingRevealTurn
             model.pendingRevealTurn = nil
+            if let chat,
+               let toneSubagent = AgentPaneShownSubagent(reveal: handshake.revealTurn, session: chat)?.subagent ?? handshake.subagentPane {
+                handshake.subagentTone = SubagentTabTitles.shared.tone(of: toneSubagent, of: chat)
+            }
             // Only a fresh page reads it; a reconnect keeps it for the page's own ready.
             if request == .ready {
                 // Where this tab left the chat rides on the reply, as on an adopt event
@@ -108,6 +110,9 @@ enum AgentPaneHandshakeReply {
                 if AgentPaneShownSubagent(reveal: handshake.revealTurn, session: chat) == nil,
                    let woken = AgentPaneShownSubagent(subagent: model.pendingWake?.subagentPane, session: chat) {
                     model.shownSubagent = woken
+                    if handshake.subagentTone == nil {
+                        handshake.subagentTone = SubagentTabTitles.shared.tone(of: woken.subagent, of: woken.session)
+                    }
                 }
                 (model.handedWake, model.pendingWake) = (model.pendingWake, nil)
                 model.openWaits.ran(.handshake)

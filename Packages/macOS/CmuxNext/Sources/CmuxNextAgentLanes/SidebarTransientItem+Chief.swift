@@ -26,9 +26,25 @@ extension SidebarTransientItem {
 
     /// The Chief item's indicator and badge (the subagents that need a person).
     public static func chiefStatus(lanes: some Collection<AgentActivityLane>) -> (activity: StatusIndicatorState, badge: Int?) {
-        let turns = lanes.filter { ChiefSessionRole(name: $0.name) == .turn }
-        let attention = lanes.count(where: { ChiefSessionRole(name: $0.name) == .subagent && $0.state == .input })
-        return (chiefActivity(turns: turns), attention > 0 ? attention : nil)
+        var attention = 0
+        var active: StatusIndicatorState?
+        var newest: (number: Int, state: AgentActivityLane.State)?
+        for lane in lanes {
+            switch ChiefSessionRole(name: lane.name) {
+            case .subagent:
+                if lane.state == .input { attention += 1 }
+            case .turn:
+                if lane.state == .input { active = .waiting }
+                else if lane.state == .working {
+                    if active == nil { active = .working }
+                } else if active == nil {
+                    let number = lane.turnNumber ?? -1
+                    if newest.map({ number > $0.number }) ?? true { newest = (number, lane.state) }
+                }
+            case .other: break
+            }
+        }
+        return (active ?? newest.map { activity(of: $0.state) } ?? .idle, attention > 0 ? attention : nil)
     }
 
     /// The subagent rows under the Chief item, in order; none draw while the item is not in the

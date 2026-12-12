@@ -130,6 +130,11 @@ impl Incoming {
             // 2026-11-30 19:09Z).
             Ok(Err(e)) => {
                 tracing::info!(peer = ?peer, via = %via, "hub carrier: a circuit was refused: {e}");
+                if matches!(peer, NetworkPeer::Relay)
+                    && super::slot_faults::is_slot_fault(&e.to_string())
+                {
+                    self.carrier.slot_faults.fault(&via);
+                }
                 return;
             }
             Err(_) => {

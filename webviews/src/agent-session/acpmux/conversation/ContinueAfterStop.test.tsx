@@ -32,7 +32,11 @@ const summary = (id: string, at: number, fields: Partial<AcpmuxRow> = {}): Acpmu
 const footers = (rows: AcpmuxRow[], working = false) =>
   turnView(rows, new Set(), { now: 100_000, working }).filter((row) => row.kind === "turnSummary");
 
-const stoppedTurn = [prompt("p1", 1_000), answer("a1", 30_000), summary("s1", 41_000, { status: "cancelled" })];
+const stoppedTurn = [
+  prompt("p1", 1_000),
+  answer("a1", 30_000),
+  summary("s1", 41_000, { status: "cancelled", stopCause: "person" }),
+];
 
 test("a stopped last turn exposes Resume eligibility", () => {
   expect(footers(stoppedTurn).map((row) => row.resumable)).toEqual([true]);

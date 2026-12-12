@@ -823,7 +823,7 @@ class WiringTest(unittest.TestCase):
         callee = yaml.safe_load((WORKFLOW.parent / suite.workflow).read_text())
         jobs = callee["jobs"]
         self.assertIn("inputs.only == 'ios-macos'", jobs["ios-macos"]["if"])
-        for other in ("ios-runner", "ios", "kit-sim-fleet"):
+        for other in ("ios", "kit-sim-fleet"):
             self.assertNotIn("'ios-macos'", jobs[other]["if"], other)
 
     def test_each_callee_takes_sha_and_only_and_gates_its_jobs(self) -> None:
@@ -1206,6 +1206,55 @@ class DispatchProbeRetryTests(unittest.TestCase):
         with self.assertRaises(RuntimeError), unittest.mock.patch("sys.stderr"):
             pmb.dispatch_probe("o/r", "feat-cmux-next", self.probe, api=api, sleep=lambda s: None)
         self.assertEqual(calls.count("POST"), 3)
+
+
+class DispatchBudgetTests(unittest.TestCase):
+    def test_dispatch_with_job_quota_spent(self) -> None:
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        dispatches = (
+            ("judge-early", "post_merge_batch.py judge", "probe"),
+            ("judge", "post_merge_batch.py judge", "probe"),
+            ("judge", "post_merge_batch.py tick", "batch"),
+            ("revert", "post_merge_batch.py revert", "probe"),
+        )
+        for job, command, mode in dispatches:
+            with self.subTest(job=job, mode=mode):
+                steps = jobs[job]["steps"]
+                dispatch = next(step for step in steps if command in step.get("run", ""))
+                mint = next((step for step in steps if step.get("id") == "dispatch-token"), {})
+                tokens = {
+                    "${{ github.token }}": "job",
+                    "${{ steps.app-token.outputs.token || github.token }}": "revert",
+                    "${{ steps.dispatch-token.outputs.token || github.token }}": "app" if mint else "job",
+                }
+                env = {name: tokens[expr] for name, expr in dispatch["env"].items()
+                       if name in {"DISPATCH_TOKEN", "GH_TOKEN"}}
+                sent: list[str] = []
+
+                def run_api(argv, *, env, **_):
+                    self.assertEqual(argv[2:5], ["-X", "POST", f"repos/o/r/actions/workflows/{pmb.WORKFLOW}/dispatches"])
+                    token = env["GH_TOKEN"]
+                    sent.append(token)
+                    if token == "job":
+                        return subprocess.CompletedProcess(argv, 1, "", "API rate limit exceeded for installation")
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+
+                def api(*args, **kwargs):
+                    return pmb.gh_api(*args, **kwargs, run=run_api, clock=lambda: 1000.0, reset_at=lambda: 1400.0)
+
+                with mock.patch.dict(os.environ, env, clear=True), \
+                        mock.patch.dict(pmb.API_WAIT_BUDGET, seconds=900), \
+                        mock.patch.dict(pmb.JUDGE_DEFER, seconds=180):
+                    if mode == "probe":
+                        pmb.dispatch_probe("o/r", "feat-cmux-next", DispatchProbeRetryTests.probe, api=api)
+                    else:
+                        api(f"repos/o/r/actions/workflows/{pmb.WORKFLOW}/dispatches", method="POST")
+                self.assertEqual(sent, ["app"])
+                self.assertEqual(mint["with"]["repositories"], "${{ github.event.repository.name }}")
+                self.assertEqual({key: value for key, value in mint["with"].items() if key.startswith("permission-")},
+                                 {"permission-actions": "write"})
+                self.assertIn("github.ref_name == 'feat-cmux-next'", mint["if"])
+                self.assertTrue(mint["continue-on-error"])
 
 
 class EarlyJudgeTest(unittest.TestCase):
@@ -1600,7 +1649,9 @@ class DeeperReachTest(unittest.TestCase):
         self.assertEqual([g[0] for g in gallops], legs, skipped)
         # Once the first leg's gallop is green, it bisects and the next leg gallops: no leg waits on another's bisect.
         self.jobs[71] = ({legs[0]: ("pr-pipeline-linux", "success")}, True)
-        green = run(71, "9" * 40, "2026-11-27T09:00:00Z", title=f"probe pr-pipeline-linux linux-1 at {1:040x}")
+        # A Linux probe's title carries the checkout version (pmb.probe_prefix): one without it predates the pool
+        # mirror honoring the requested SHA and is not read as this gallop's green.
+        green = run(71, "9" * 40, "2026-11-27T09:00:00Z", title=pmb.probe_prefix("pr-pipeline-linux", "linux-1") + f"{1:040x}")
         gallops, skipped = go([green])
         self.assertEqual([g[0] for g in gallops], [legs[1]])
         self.assertIn(legs[2], skipped)
@@ -2507,19 +2558,21 @@ class JudgeDeferTest(unittest.TestCase):
         self.assertEqual(pmb.defer_seconds("x"), pmb.DEFER_DEFAULT_SECONDS)
 
     def test_main_marks_the_deferral_for_the_workflow_step(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"RUNNER_TEMP": tmp}), \
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"RUNNER_TEMP": tmp, "GITHUB_ENV": str(Path(tmp, "env"))}), \
                 mock.patch("sys.stdout"):
             self.assertEqual(pmb.defer_judge(pmb.RateLimitDeferred("x", 1832.0)), pmb.DEFER_EXIT)
             self.assertTrue(Path(tmp, pmb.DEFER_MARK).exists())
+            self.assertEqual(Path(tmp, "env").read_text(), "POST_MERGE_JUDGE_DEFERRED=1\n")
 
     def test_the_workflow_step_names_the_deferral(self) -> None:
         doc = yaml.safe_load(WORKFLOW.read_text())
         steps = doc["jobs"]["judge"]["steps"]
         names = [st.get("name") for st in steps]
         self.assertIn(pmb.DEFER_STEP, names)
-        step = steps[names.index(pmb.DEFER_STEP)]
-        self.assertIn(pmb.DEFER_MARK, step["run"])
+        self.assertIn(pmb.FAIL_STEP, names)
         judge = next(st for st in steps if st.get("id") == "judge")
+        self.assertTrue(judge["continue-on-error"])
+        self.assertIn("POST_MERGE_JUDGE_DEFERRED", steps[names.index(pmb.DEFER_STEP)]["if"])
         self.assertIn("POST_MERGE_JUDGE_DEFER_SECONDS", judge["env"])
 
     def test_the_tick_reruns_a_deferred_judge_alone_and_starts_no_batch(self) -> None:

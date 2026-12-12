@@ -12,6 +12,11 @@ use crate::resource::TerminalPublicId;
 use crate::workspace_registry::JournalContentBlob;
 use crate::{JournalCheckpoint, JournalContentRef, JournalReplayPolicy, Mux, SessionJournalRecord};
 
+mod boundary;
+pub(crate) use boundary::{
+    JOURNAL_BOUNDARY_VERSION, RestorePreviewRefused, built_state, capture_boundary,
+};
+
 pub(crate) const JOURNAL_REDUCER_VERSION: u32 = 1;
 const MAX_CHECKPOINT_TERMINALS: usize = 4096;
 const CHECKPOINT_REPLAY_RETRY_BUDGETS: [usize; 3] = [
@@ -54,7 +59,49 @@ pub(crate) fn capture(mux: &Mux) -> anyhow::Result<CapturedCheckpoint> {
     anyhow::bail!("terminal replay recovery did not settle during checkpoint capture")
 }
 
+/// The most terminals a checkpoint lists ([`MAX_CHECKPOINT_TERMINALS`]; a test sets a small one).
+fn max_checkpoint_terminals() -> usize {
+    #[cfg(test)]
+    if let Some(max) = tests::MAX_TERMINALS.with(std::cell::Cell::get) {
+        return max;
+    }
+    MAX_CHECKPOINT_TERMINALS
+}
+
+/// Test seam: the terminal limit of captures on this thread (`None`: the real one).
+#[cfg(test)]
+pub(crate) fn set_max_checkpoint_terminals_for_test(max: Option<usize>) {
+    tests::MAX_TERMINALS.with(|limit| limit.set(max));
+}
+
+/// Durable terminals that a snapshot taken now lists for certain: the terminal records that are
+/// not tombstoned and have a live terminal resource. The snapshot lists each of them
+/// (`resource_api::public_terminal_values`) and may list more (a tab's terminal without a
+/// record), so a count over the limit here is over the limit there. One count over two indexes,
+/// with no registry lock, where the snapshot states every workspace, screen, pane, tab and
+/// terminal of the session.
+pub(crate) fn listed_terminal_floor(mux: &Mux) -> anyhow::Result<usize> {
+    crate::resource_api::read_committed_registry(mux, |connection, _| {
+        let count: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM terminal_hosts AS host
+             JOIN resource_terminals AS resource ON resource.terminal_id = host.terminal_id
+             WHERE host.lifecycle != 'tombstoned' AND resource.deleted_revision IS NULL",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(usize::try_from(count).unwrap_or(usize::MAX))
+    })
+}
+
 fn capture_attempt(mux: &Mux) -> anyhow::Result<Option<CapturedCheckpoint>> {
+    // The limit is checked before the snapshot is built. A session over it built the whole
+    // snapshot on every maintenance tick only to refuse it (1.2 to 1.3 s each 30 s, with
+    // 15,000 workspaces and 9,000 parked terminals, 2026-12-07).
+    let max_terminals = max_checkpoint_terminals();
+    anyhow::ensure!(
+        listed_terminal_floor(mux)? <= max_terminals,
+        "checkpoint contains more than {max_terminals} terminals"
+    );
     // Drain every output frame that reached ingress before the capture fence.
     // Per-terminal epochs below reject a parser snapshot taken while its
     // corresponding journal frame is still being enqueued.
@@ -86,8 +133,8 @@ fn capture_attempt(mux: &Mux) -> anyhow::Result<Option<CapturedCheckpoint>> {
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
     anyhow::ensure!(
-        terminal_ids.len() <= MAX_CHECKPOINT_TERMINALS,
-        "checkpoint contains more than {MAX_CHECKPOINT_TERMINALS} terminals"
+        terminal_ids.len() <= max_terminals,
+        "checkpoint contains more than {max_terminals} terminals"
     );
 
     // Terminal screens stay out of the journal (output_store.rs): a
@@ -287,6 +334,11 @@ pub(crate) struct RestoreReducer {
     unsupported: Vec<Value>,
     terminal_streams: HashMap<(String, String), TerminalReplayState>,
     last_sequence: u64,
+    /// The checkpoint row's own version: what the preview reports.
+    reducer_version: u32,
+    /// A boundary row's state was built at this sequence, so it already holds every record
+    /// through it (`boundary.rs`). `None`: the row stored its state.
+    built_through: Option<u64>,
 }
 
 struct TerminalReplayState {
@@ -303,13 +355,45 @@ struct TerminalReplayState {
 }
 
 impl RestoreReducer {
+    /// A reducer over the state a checkpoint row stored (version 1).
     pub(crate) fn new(checkpoint: &JournalCheckpoint) -> anyhow::Result<Self> {
         anyhow::ensure!(
-            checkpoint.reducer_version == JOURNAL_REDUCER_VERSION,
-            "unsupported checkpoint reducer version {}",
-            checkpoint.reducer_version
+            checkpoint.reducer_version != JOURNAL_BOUNDARY_VERSION,
+            "checkpoint {} is a boundary checkpoint: it stores no state",
+            checkpoint.checkpoint_id
         );
-        let mut state = checkpoint.state.clone();
+        if checkpoint.reducer_version != JOURNAL_REDUCER_VERSION {
+            return Err(boundary::unreadable_version(checkpoint));
+        }
+        Self::over(checkpoint, checkpoint.state.clone(), None)
+    }
+
+    /// A reducer for a boundary row (version 2), which stored no state: `built` is the
+    /// session's state at `built.source_sequence`, taken now ([`built_state`]). The records
+    /// from the row through that sequence are read for their terminal streams only; the state
+    /// holds their changes already.
+    pub(crate) fn from_built_state(
+        checkpoint: &JournalCheckpoint,
+        built: CapturedCheckpoint,
+    ) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            checkpoint.reducer_version == JOURNAL_BOUNDARY_VERSION,
+            "checkpoint {} is not a boundary checkpoint",
+            checkpoint.checkpoint_id
+        );
+        anyhow::ensure!(
+            built.source_sequence >= checkpoint.source_sequence,
+            "the session journal head is behind checkpoint {}",
+            checkpoint.checkpoint_id
+        );
+        Self::over(checkpoint, built.state, Some(built.source_sequence))
+    }
+
+    fn over(
+        checkpoint: &JournalCheckpoint,
+        mut state: Value,
+        built_through: Option<u64>,
+    ) -> anyhow::Result<Self> {
         let snapshot = state
             .get_mut("session_snapshot")
             .and_then(Value::as_object_mut)
@@ -346,6 +430,8 @@ impl RestoreReducer {
             unsupported: Vec::new(),
             terminal_streams: HashMap::new(),
             last_sequence: checkpoint.source_sequence,
+            reducer_version: checkpoint.reducer_version,
+            built_through,
         })
     }
 
@@ -380,6 +466,16 @@ impl RestoreReducer {
         self.last_sequence = record.sequence;
         if record.replay != JournalReplayPolicy::Required {
             self.ignored = self.ignored.saturating_add(1);
+            return Ok(());
+        }
+        if self.built_through.is_some_and(|built| record.sequence <= built) {
+            // The built state holds this record's change: only a terminal's stream is read.
+            match record.kind.as_str() {
+                "terminal.output" => self.apply_terminal_output(record)?,
+                "terminal.resized" => self.apply_terminal_resize(record)?,
+                _ => {}
+            }
+            self.applied = self.applied.saturating_add(1);
             return Ok(());
         }
         if self.apply_required_record(record)? {
@@ -448,7 +544,7 @@ impl RestoreReducer {
             "checkpoint_id":self.checkpoint_id,
             "checkpoint_source_sequence":self.checkpoint_source_sequence.to_string(),
             "head_sequence":head_sequence.to_string(),
-            "reducer_version":JOURNAL_REDUCER_VERSION,
+            "reducer_version":self.reducer_version,
             "fully_reducible":self.unsupported_count == 0,
             "applied_required_records":self.applied.to_string(),
             "ignored_non_required_records":self.ignored.to_string(),

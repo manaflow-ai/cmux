@@ -114,7 +114,7 @@ fn a_no_session_refusal_names_the_close_matches() {
     let plain =
         AppError::no_session_from("x", &daemon(RpcError::not_found("no session matches \"x\"")));
     assert_eq!(plain.message, AppError::no_session("x").message);
-    assert!(crate::cli::send_relay::no_such_session(&app.into()));
+    assert!(crate::send_relay::no_such_session(&app.into()));
 }
 
 /// A send to a Claude Code chat by its id prints how to reach it (`hub/no_session.rs`

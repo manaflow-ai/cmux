@@ -321,16 +321,44 @@ const HOME_INSTALL_DIRS: &[&str] = &[
 
 /// Package-manager directories outside home: Homebrew on Apple silicon and Intel, and Linuxbrew.
 /// A launchd or systemd daemon's PATH lists none of them.
+///
+/// Linuxbrew only on Linux: on macOS `/home` is the automounter's `auto_home` map, so every look at
+/// a missing `/home/linuxbrew/...` makes automountd exec `/usr/libexec/od_user_homes`, which asks
+/// opendirectoryd for a user record, and a miss is never cached. One probe per harness binary per
+/// `care tick` kept opendirectoryd busy on most of a core.
+#[cfg(not(target_os = "macos"))]
 const SYSTEM_INSTALL_DIRS: &[&str] =
     &["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"];
+#[cfg(target_os = "macos")]
+const SYSTEM_INSTALL_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
 
 /// A harness CLI in one of the known install directories (`HOME_INSTALL_DIRS` under home, then
 /// `SYSTEM_INSTALL_DIRS`), for every harness binary, so a CLI the login PATH did not list is found
 /// on the next look. Without it a fresh Mac's Codex install ended in "cmux can't run it yet"
 /// (first-run findings row 3), and an installed OpenCode showed as unavailable (ask c-b1c4bf40e6).
+///
+/// The account's own home (its passwd entry) is looked in too when `$HOME` is another folder: a copy
+/// of the app run with a scratch `HOME` (a from-zero side copy) and a bare launchd PATH still finds
+/// the CLIs the person installed (Leo, of such a copy listing Install for every agent he has:
+/// "shouldnt it maybe have detected it? ... or opencode or pi").
 fn native_install(bin: &str) -> Option<String> {
     let home = dirs::home_dir();
-    native_install_in(home.as_deref(), SYSTEM_INSTALL_DIRS, bin)
+    let account = crate::daemon::account_home();
+    native_install_from(home.as_deref(), account.as_deref(), SYSTEM_INSTALL_DIRS, bin)
+}
+
+/// [`native_install`] under `home` and `system`, then under `account` when that is another folder.
+fn native_install_from(
+    home: Option<&std::path::Path>,
+    account: Option<&std::path::Path>,
+    system: &[&str],
+    bin: &str,
+) -> Option<String> {
+    native_install_in(home, system, bin).or_else(|| {
+        account
+            .filter(|account| Some(*account) != home)
+            .and_then(|a| native_install_in(Some(a), &[], bin))
+    })
 }
 
 /// [`native_install`] under `home`, then in `system`.
@@ -353,8 +381,49 @@ fn native_install_in(home: Option<&std::path::Path>, system: &[&str], bin: &str)
 
 #[cfg(all(test, acpmux_tests_rest, unix))]
 mod tests {
-    use super::which_in;
+    use super::{native_install_from, which_in};
+
+    /// A launchd app's bare PATH and a scratch `$HOME` (a from-zero side copy): a CLI in the account's
+    /// own `~/.local/bin` is still found, and Homebrew's too.
+    #[test]
+    fn a_bare_path_and_a_scratch_home_still_find_the_accounts_clis() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let scratch = tempfile::tempdir().unwrap();
+        let account = tempfile::tempdir().unwrap();
+        let brew = tempfile::tempdir().unwrap();
+        let bin = account.path().join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for (dir, name) in [(&bin, "claude"), (&brew.path().to_path_buf(), "gemini")] {
+            let file = dir.join(name);
+            std::fs::write(&file, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let bare = std::ffi::OsString::from("/usr/bin:/bin:/usr/sbin:/sbin");
+        assert_eq!(which_in(&bare, "claude"), None);
+        let system = [brew.path().to_str().unwrap()];
+        let found =
+            |name| native_install_from(Some(scratch.path()), Some(account.path()), &system, name);
+        assert_eq!(found("claude"), Some(bin.join("claude").to_string_lossy().into_owned()));
+        assert_eq!(
+            found("gemini"),
+            Some(brew.path().join("gemini").to_string_lossy().into_owned())
+        );
+        assert_eq!(found("codex"), None);
+        // The same folder as home is looked in once.
+        assert_eq!(
+            native_install_from(Some(account.path()), Some(account.path()), &[], "claude"),
+            found("claude")
+        );
+    }
     use std::os::unix::fs::PermissionsExt as _;
+
+    /// On macOS a look under `/home` runs the automounter and opendirectoryd (`auto_home`), so the
+    /// install-dir probe stays out of it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_install_dirs_stay_out_of_the_home_automount() {
+        assert!(super::SYSTEM_INSTALL_DIRS.iter().all(|d| !d.starts_with("/home/")));
+    }
 
     /// A `claude` the shell could not run (no execute bit) earlier on PATH does not hide the one it
     /// would run.

@@ -1,16 +1,10 @@
 #!/usr/bin/env python3
-"""Is this nightly-next commit already published, or being built, by another run of nightly.yml?
+"""Confirm the resolved NEXT build source is current in every required appcast.
 
-Exit 0 and print one line ("published RUN" or "building RUN") when another run at the same commit uploaded the
-nightly-next appcasts, or (with --building) is past its leave step in nightly-next-one. Exit 1 otherwise, also
-when GitHub does not answer: an unread answer keeps today's path (build, or dispatch the retry).
-
-Why: e32a221ab (2026-12-07) had its push run 47822714535 plus loop retries 47825157470, 47829716862 and
-47835895299. Retry 47825157470 published it at 13:44Z; the push run had queued at the signer since 12:45Z and
-then took it at 13:24Z to build the same commit again, and later retries queued behind it. 517fad3d8 the same
-morning: retry 47763973602 took the signer at 06:42:46Z, 3 s after push run 47762077688 published that commit,
-and built it again for 27 min while newer landings waited. A same-commit build publishes nothing new.
-"""
+With --or-ancestor, a source that is an ancestor of what every required appcast
+already offers also counts: publishing it could only put an older commit over a
+newer one, so building it is a proven useless build (Leo, 2026-12-09: "we can
+always do it if it's proven useless builds")."""
 from __future__ import annotations
 
 import argparse
@@ -18,84 +12,71 @@ import json
 import os
 import re
 import subprocess
-import urllib.parse
 
-APPCAST = "Upload nightly-next appcasts to R2"
-LEAVE = "Leave the push slot to a newer nightly-next push"
-MAX_RUNS = 10
-API_TIMEOUT_SECONDS = 10
+import sys  # noqa: E402
 
-
-def api(path):
-    output = subprocess.run(
-        ["gh", "api", path],
-        env={**os.environ, "GH_BUDGET_WAIT_MAX_SECONDS": "0"},
-        check=True, capture_output=True, text=True, timeout=API_TIMEOUT_SECONDS,
-    ).stdout
-    return json.loads(output)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from nightly_version import Refused, SOURCE, published_source  # noqa: E402
 
 
-def step(job, name):
-    return next((s for s in job.get("steps") or [] if s.get("name") == name), None)
+def is_ancestor(sha, published, *, run=subprocess.run):
+    """True only when GitHub's compare proves `sha` is strictly behind `published`.
 
-
-def published(job):
-    s = step(job, APPCAST)
-    return bool(s) and s.get("conclusion") == "success"
-
-
-def building(job):
-    """In nightly-next-one, past the leave step without leaving (the step after it ran, not skipped)."""
-    if job.get("status") != "in_progress":
+    compare/{published}...{sha} reports "behind" when sha is an ancestor of
+    published. Any read failure, a diverged history or a missing token is no
+    proof, so the caller builds."""
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if not (os.environ.get("GH_TOKEN") and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo)):
         return False
-    steps = job.get("steps") or []
-    names = [s.get("name") for s in steps]
-    if LEAVE not in names:
+    try:
+        result = run(
+            ["gh", "api", f"repos/{repo}/compare/{published}...{sha}?per_page=1",
+             "--jq", "{status: .status, behind_by: .behind_by, ahead_by: .ahead_by}"],
+            check=True, capture_output=True, text=True, timeout=20,
+            env={**os.environ, "GH_BUDGET_WAIT_MAX_SECONDS": "0"},
+        )
+        data = json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
         return False
-    leave = steps[names.index(LEAVE)]
-    after = steps[names.index(LEAVE) + 1:names.index(LEAVE) + 2]
-    if leave.get("conclusion") != "success" or not after:
-        return False
-    nxt = after[0]
-    return nxt.get("status") in ("in_progress", "completed") and nxt.get("conclusion") not in ("skipped", "failure",
-                                                                                              "cancelled")
+    return (
+        isinstance(data, dict) and data.get("status") == "behind"
+        and data.get("ahead_by") == 0 and isinstance(data.get("behind_by"), int) and data["behind_by"] > 0
+    )
 
 
-def find(repo, sha, own_run, want_building):
-    query = urllib.parse.urlencode({"branch": "nightly-next", "head_sha": sha, "per_page": MAX_RUNS})
-    runs = api(f"repos/{repo}/actions/workflows/nightly.yml/runs?{query}")["workflow_runs"]
-    for run in runs[:MAX_RUNS]:
-        run_id = run.get("id")
-        if (not isinstance(run_id, int) or str(run_id) == str(own_run) or run.get("head_sha") != sha
-                or run.get("head_branch") != "nightly-next"):
-            continue
-        jobs = api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")["jobs"]
-        for job in jobs:
-            if job.get("name") != "nightly-next-one":
-                continue
-            if published(job):
-                return f"published {run_id}"
-            if want_building and building(job):
-                return f"building {run_id}"
-    return None
+def covered(sha, base, feeds, *, or_ancestor=False, ancestor=is_ancestor):
+    """"published", "ancestor" or "" (no proof) for `sha` against every feed."""
+    reasons = set()
+    for feed in feeds:
+        published = published_source(f"{base}/{feed}")
+        if published == sha:
+            reasons.add("published")
+        elif or_ancestor and SOURCE.fullmatch(published or "") and ancestor(sha, published):
+            reasons.add("ancestor")
+        else:
+            return ""
+    return "ancestor" if "ancestor" in reasons else "published"
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("repo")
     parser.add_argument("sha")
-    parser.add_argument("run_id")
-    parser.add_argument("--building", action="store_true", help="also report a same-commit run that is building")
+    parser.add_argument("--or-ancestor", action="store_true",
+                        help="also succeed when the source is an ancestor of every feed's published source")
     args = parser.parse_args()
-    if not re.fullmatch(r"[0-9a-f]{40}", args.sha):
+    base = os.environ.get("NIGHTLY_NEXT_FEED_BASE", "").rstrip("/")
+    feeds = os.environ.get("NIGHTLY_FEEDS", "").split()
+    if not (SOURCE.fullmatch(args.sha) and base and feeds):
         return 1
     try:
-        hit = find(args.repo, args.sha, args.run_id, args.building)
-    except (AttributeError, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
+        reason = covered(args.sha, base, feeds, or_ancestor=args.or_ancestor)
+    except (Refused, ValueError):
+        # No proof of publication. The original build or retry can proceed.
         return 1
-    if hit is None:
+    if not reason:
         return 1
-    print(hit)
+    if args.or_ancestor:
+        print(reason)
     return 0
 
 

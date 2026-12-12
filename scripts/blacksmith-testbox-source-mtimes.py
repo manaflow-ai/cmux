@@ -50,6 +50,9 @@ import sys
 SKIP_DIRS = {".git", "target", ".zig-cache", "zig-cache", "zig-out", "node_modules", ".build", "DerivedData", "testbox-benchmark"}
 MANIFEST_VERSION = "cmux-testbox-source-mtimes-v2"
 CPU_RECORD = ".cmux-testbox-cpu"
+# Old restores rewrote the CPU stamp without checking grouped targets. Salt
+# the fingerprint so their stamps force one complete native-output check.
+CPU_RECORD_POLICY = "grouped-targets-v2"
 # Packages whose build script compiles for the host CPU (zig native target).
 NATIVE_CPU_PACKAGES = ("ghostty-vt-sys",)
 # The build script input that makes their output portable, and its value.
@@ -75,28 +78,36 @@ def cpu_fingerprint() -> str:
         return ""
     if not flags:
         return ""
-    return hashlib.sha256(f"{model}\n{flags}".encode()).hexdigest()
+    return hashlib.sha256(f"{CPU_RECORD_POLICY}\n{model}\n{flags}".encode()).hexdigest()
 
 
 def native_output_dirs(target: str):
-    """Build and fingerprint dirs of NATIVE_CPU_PACKAGES at any profile depth."""
-    for dirpath, dirnames, _ in os.walk(target):
-        depth = os.path.relpath(dirpath, target).count(os.sep)
-        if os.path.basename(dirpath) in ("build", ".fingerprint"):
-            for name in dirnames:
-                if any(name.startswith(package + "-") for package in NATIVE_CPU_PACKAGES):
-                    path = os.path.join(dirpath, name)
-                    if not os.path.islink(path):
-                        yield path
-            dirnames[:] = []
-        elif depth >= 2 or os.path.islink(dirpath):
-            dirnames[:] = []
-        else:
-            dirnames[:] = [
-                name for name in dirnames
-                if not os.path.islink(os.path.join(dirpath, name))
-                and name not in ("deps", "incremental", "examples")
-            ]
+    """Native output in the main Cargo target and cargo-groups.sh's group targets."""
+    roots = [target]
+    groups = os.path.join(target, "groups")
+    if os.path.isdir(groups) and not os.path.islink(groups):
+        with os.scandir(groups) as entries:
+            roots.extend(entry.path for entry in entries if entry.is_dir(follow_symlinks=False))
+    for root in roots:
+        # Each root has <profile>/ or <triple>/<profile>/. Keep the walk bounded
+        # there, without scanning dependency outputs or following group links.
+        for dirpath, dirnames, _ in os.walk(root):
+            depth = os.path.relpath(dirpath, root).count(os.sep)
+            if os.path.basename(dirpath) in ("build", ".fingerprint"):
+                for name in dirnames:
+                    if any(name.startswith(package + "-") for package in NATIVE_CPU_PACKAGES):
+                        path = os.path.join(dirpath, name)
+                        if not os.path.islink(path):
+                            yield path
+                dirnames[:] = []
+            elif depth >= 2 or os.path.islink(dirpath):
+                dirnames[:] = []
+            else:
+                dirnames[:] = [
+                    name for name in dirnames
+                    if not os.path.islink(os.path.join(dirpath, name))
+                    and name not in ("deps", "incremental", "examples", "groups")
+                ]
 
 
 def fingerprint_kind(path: str):
@@ -228,15 +239,19 @@ def git_clean_blobs(repo: str) -> dict:
             return {}
         # Stat-dirty entries (a touched but unchanged file) are rehashed and kept; changed ones stay dirty.
         subprocess.run(["git", "-C", repo, "update-index", "-q", "--refresh"], capture_output=True, check=False)
-        staged = git("ls-files", "--stage", "-z").split(b"\0")
+        # A skip-worktree or assume-unchanged entry is omitted by diff-files even
+        # when its working-tree bytes differ. Only ordinary tracked entries can
+        # use the index shortcut; flagged files must be hashed from disk.
+        staged = git("ls-files", "-v", "--stage", "-z").split(b"\0")
         dirty = set(git("diff-files", "--name-only", "-z").split(b"\0"))
         blobs = {}
         for entry in staged:
             meta, _, name = entry.partition(b"\t")
             fields = meta.split()
-            if len(fields) != 3 or fields[0] not in (b"100644", b"100755") or fields[2] != b"0" or name in dirty:
+            if (len(fields) != 4 or fields[0] != b"H"
+                    or fields[1] not in (b"100644", b"100755") or fields[3] != b"0" or name in dirty):
                 continue
-            blobs[name] = fields[1].decode()
+            blobs[name] = fields[2].decode()
         if not blobs:
             return {}
         # check-attr -z output: path NUL attribute NUL value NUL, per path and attribute.

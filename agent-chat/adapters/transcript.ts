@@ -497,11 +497,20 @@ export class TranscriptTail {
   private stopped = false;
   private inflight: { generation: number; promise: Promise<void> } | null = null;
   private decoder = new TextDecoder();
+  // The first stat establishes the history snapshot boundary. Appends that
+  // race with the initial read are delivered on the next poll as live events.
+  private initialRead = true;
+  private skipPartialFirstLine = false;
 
   constructor(
     readonly path: string,
     private readonly onLines: (lines: string[], mtimeMs: number) => void,
-    private readonly opts: { pollMs?: number; initialWindowBytes?: number; onReset?: () => void } = {},
+    private readonly opts: {
+      pollMs?: number;
+      initialWindowBytes?: number;
+      onReset?: () => void;
+      onInitialLoad?: () => void;
+    } = {},
   ) {}
 
   start() {
@@ -546,7 +555,7 @@ export class TranscriptTail {
   private async read(generation: number): Promise<void> {
     const probe = await stat(this.path).catch(() => null);
     if (!this.ownsRead(generation) || !probe) return;
-    if (this.identity?.dev === probe.dev && this.identity.ino === probe.ino && probe.size === this.offset) return;
+    if (!this.initialRead && this.identity?.dev === probe.dev && this.identity.ino === probe.ino && probe.size === this.offset) return;
     const handle = await open(this.path, "r");
     try {
       if (!this.ownsRead(generation)) return;
@@ -563,37 +572,46 @@ export class TranscriptTail {
         this.decoder = new TextDecoder();
       }
       this.identity = { dev: info.dev, ino: info.ino };
-      let skipPartialFirstLine = false;
+      // A replaced file has its own snapshot boundary. Use the initial stat only
+      // when it describes this opened inode, and derive the tail window from it.
+      const sameFile = probe.dev === info.dev && probe.ino === info.ino;
+      const readLimit = this.initialRead && sameFile ? Math.min(probe.size, info.size) : info.size;
       if (this.offset < 0) {
         const window = this.opts.initialWindowBytes ?? TRANSCRIPT_INITIAL_WINDOW_BYTES;
-        this.offset = Math.max(0, info.size - window);
-        skipPartialFirstLine = this.offset > 0;
+        this.offset = Math.max(0, readLimit - window);
+        this.skipPartialFirstLine = this.offset > 0;
       } else if (info.size < this.offset) {
         // An in-place truncation keeps its inode but still resets decoding.
         this.offset = 0;
         this.pending = "";
         this.decoder = new TextDecoder();
+        this.skipPartialFirstLine = false;
       }
       if (reset) this.opts.onReset?.();
       if (!this.ownsRead(generation)) return;
-      if (info.size === this.offset) return;
+      // Keep batching across missing files, failed opens and partial reads.
+      // Even an empty readable file completes; a short read can retry.
       const buf = new Uint8Array(TRANSCRIPT_READ_CHUNK);
-      while (this.ownsRead(generation) && this.offset < info.size) {
-        const { bytesRead } = await handle.read(buf, 0, Math.min(buf.length, info.size - this.offset), this.offset);
+      while (this.ownsRead(generation) && this.offset < readLimit) {
+        const { bytesRead } = await handle.read(buf, 0, Math.min(buf.length, readLimit - this.offset), this.offset);
         if (!this.ownsRead(generation) || bytesRead <= 0) break;
         this.offset += bytesRead;
         this.pending += this.decoder.decode(buf.subarray(0, bytesRead), { stream: true });
-        if (skipPartialFirstLine) {
+        if (this.skipPartialFirstLine) {
           const nl = this.pending.indexOf("\n");
           if (nl < 0) continue;
           this.pending = this.pending.slice(nl + 1);
-          skipPartialFirstLine = false;
+          this.skipPartialFirstLine = false;
         }
         const lastNl = this.pending.lastIndexOf("\n");
         if (lastNl < 0) continue;
         const lines = this.pending.slice(0, lastNl).split("\n").filter((l) => l.trim());
         this.pending = this.pending.slice(lastNl + 1);
         if (lines.length) this.onLines(lines, info.mtimeMs);
+      }
+      if (this.ownsRead(generation) && this.initialRead && this.offset >= readLimit) {
+        this.initialRead = false;
+        this.opts.onInitialLoad?.();
       }
     } finally {
       await handle.close();
@@ -635,7 +653,7 @@ export function attachTranscript(
   agent: TranscriptAgent,
   path: string,
   onTitle?: (title: string) => void,
-  opts: { pollMs?: number; initialWindowBytes?: number; onTick?: () => void } = {},
+  opts: { pollMs?: number; initialWindowBytes?: number; onTick?: () => void; onInitialLoad?: () => void } = {},
 ): TranscriptTail {
   let parser = transcriptParser(agent);
   const refreshStatus = () => {

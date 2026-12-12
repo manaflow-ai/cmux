@@ -188,6 +188,7 @@ test("the page shows each harness's state on this Mac", async () => {
     "Hermes Agent": "notInstalled",
     DeepSeek: "notInstalled",
     OpenClaw: "notInstalled",
+    Kiro: "notInstalled",
     // The OpenCode-run provider harnesses the bundled catalog adds when its feed lacks them (#54956).
     "GitHub Copilot": "notInstalled",
     OpenRouter: "notInstalled",
@@ -624,6 +625,35 @@ test("a harness acpmux cannot run says why, with one fix action", async () => {
     command: "npm install -g opencode-ai@latest",
     cwd: "/Users/you/src/cmux",
   });
+});
+
+// Leo, 2026-11-30, on the Harnesses page's Gemini CLI row: "some other bulshit i have no idea". acpmux
+// found Gemini CLI and ran it, Google refused the sign-in, the row's Update finished, and the row said
+// "Installed, but cmux can't find Gemini CLI on this Mac yet". It now says acpmux's own reason.
+test("an update that finishes on a harness acpmux found but cannot run says why, never that cmux can't find it", async () => {
+  const refused: AcpmuxSnapshot["catalog"] = [
+    ...acpmux,
+    {
+      id: "opencode",
+      name: "OpenCode",
+      family: "opencode",
+      models: [],
+      unavailable: "This client is no longer supported\nmigrate to the new client",
+    },
+  ];
+  const refreshed: string[] = [];
+  const container = await renderPage([], [], {
+    acpmux: refused,
+    update: { command: "npm install -g opencode-ai@latest", elevated: false },
+    shell: { output: ["changed 1 package\n"], code: 0 },
+    refreshed,
+  });
+  await act(async () => row(container, "OpenCode")!.querySelector<HTMLButtonElement>("button")!.click());
+  await until(() => refreshed.length > 0, "the catalog read after the update");
+  await until(() => row(container, "OpenCode")!.dataset.harnessStatus === "failed", "the row to settle");
+  const detail = row(container, "OpenCode")!.querySelector(".acpmux-harness-detail")?.textContent;
+  expect(detail).toBe("This client is no longer supported");
+  expect(detail).not.toContain("can't find");
 });
 
 test("before acpmux has answered, the page says it is checking, never Not installed", async () => {

@@ -63,7 +63,7 @@ touch "$1/compiled.o"
             "package": ("release-compile", "Release compile", "release-compile-fleet-cas.sh"),
             "dev": ("cmux-scheme-compile", "Compile the cmux NEXT DEV Release app", "compile-dev-release.sh"),
         }[lane]
-        step = next(s for s in WORKFLOW["jobs"][job]["steps"] if s.get("name") == step)
+        step = next(s for s in WORKFLOW["jobs"][job]["steps"] if (s.get("name") or "") == step or (s.get("name") or "").startswith(step + " ("))
         # Run through the compiler invocation; packaging has its own tests.
         lines = []
         for line in step["run"].splitlines():

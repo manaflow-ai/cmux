@@ -313,6 +313,7 @@ private struct Fixture: Sendable {
     let clock: TestUptime
     let log: SlowRequestLog
     let daemon: ScriptedDaemon
+    let readerPool: LineReaderPool
     let transport: LineTransport
     let directory: URL
 
@@ -324,7 +325,9 @@ private struct Fixture: Sendable {
         log = SlowRequestLog(uptime: { clock.now }, wallMilliseconds: { Self.wallStart }, emit: emit)
         log.setDirectory(directory)
         daemon = try ScriptedDaemon()
-        transport = try LineTransport(path: daemon.path, slowLog: log)
+        let readerPool = LineReaderPool(loopCount: 1)
+        self.readerPool = readerPool
+        transport = try LineTransport(path: daemon.path, slowLog: log, readerPool: readerPool)
         transport.start(onEvent: { _, _, _ in }, onClose: { _ in })
     }
 

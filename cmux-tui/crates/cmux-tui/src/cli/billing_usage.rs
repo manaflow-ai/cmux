@@ -162,7 +162,7 @@ pub(super) fn summarize(plan: &Value, usage: Option<&Value>, awake: Option<&Awak
     let mut meters = Vec::new();
 
     // Machine hours: `pool` (cloud.plan.get) and `plan` (cloud.usage.current) report awake
-    // vCPU-minutes (90,000 / 225,000 / 900,000), converted to standard-machine hours (4 vCPU = 240
+    // vCPU-minutes (9,000 / 225,000 / 900,000), converted to standard-machine hours (4 vCPU = 240
     // vCPU-minutes/hr, matching PoolPanel.tsx); else plan.get's own hours.
     let pool_num = |key: &str| number(pool.and_then(|pool| pool.get(key)));
     let minute = |key: &str| number(minutes.and_then(|plan| plan.get(key)));
@@ -270,7 +270,7 @@ pub(super) fn summarize(plan: &Value, usage: Option<&Value>, awake: Option<&Awak
 /// src/server/inference/PlanInclusion.ts).
 pub(super) const INCLUDED_PATH: &str = "/v1/inference/included";
 /// The included read is one meter of the page: it never holds the summary up for long.
-const INCLUDED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const INCLUDED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10); // timeout: the usage meter must yield when its network read stalls
 
 /// The `ai_models` meter of the router's `/v1/inference/included` answer: this month's use of the
 /// models the plan includes against the plan's monthly amount, in plan credits (`*_credits`) when
@@ -308,9 +308,17 @@ fn read_included() -> Option<Value> {
         crate::cli::api_tokens::Signer::Env => crate::cli::inference_gateway::TokenSource::Env,
         crate::cli::api_tokens::Signer::App => crate::cli::inference_gateway::TokenSource::App,
     };
+    read_included_with(&source, &env)
+}
+
+/// [`read_included`] with its token source and environment given (the seeded-secret test).
+fn read_included_with(
+    source: &crate::cli::inference_gateway::TokenSource,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Option<Value> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
     let (token, issued_by) =
-        runtime.block_on(crate::cli::inference_gateway::backend_credential(&source, None)).ok()?;
+        runtime.block_on(crate::cli::inference_gateway::backend_credential(source, None)).ok()?;
     let token = zeroize::Zeroizing::new(token);
     let named = env("CMUX_PLATFORM_URL")
         .or_else(|| env("CMUX_PLATFORM_ORIGIN"))

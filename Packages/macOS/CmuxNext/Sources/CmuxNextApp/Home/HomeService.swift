@@ -28,10 +28,6 @@ final class HomeService {
     /// The Chief conversation whose settings open once its Home view shows it: Toggle Chief
     /// Settings with no Home in front brings Home forward there (`HomeChiefActions`).
     @ObservationIgnored var pendingChiefSettings: ConversationID?
-    #if DEBUG || CMUX_BENCH_HOOKS
-    /// DEBUG: the Chiefs of `debug.home.sidebar_fixture`'s rows, which wear their own characters too.
-    var debugChiefs: Set<String> = []
-    #endif
     /// While a Chief turn waits for the compactor (ChiefSettleWatch).
     var settleNotice: String?
     @ObservationIgnored var settleWatch: ChiefSettleWatch?
@@ -288,9 +284,9 @@ final class HomeService {
                 homeInbox.connectionChanged(connection)
                 guard let connection else { continue }; DebugTimings.markLaunch("home.chief_owner_connected")
                 reloadList(connection)
-                // Home opened before the owner answered, or the owner came back
-                // after a stop: start the host now if it does not run.
-                if homeWasOpened { homeDidOpen(asked: false) }
+                // Home opened before the owner answered, or the owner came back after a stop: start the host now if it does
+                // not run. Without Home, adopt and watch a host that runs or ran here, so one an update hands off restarts.
+                if homeWasOpened { homeDidOpen(asked: false) } else { brain.ownerConnected(homeOpened: false) }
                 // The Chief tab may wait on this owner (a local Chief with history
                 // takes it back from a placed chief): check it again now, unless the running ensure waits for this owner (CMUX-571).
                 if let local = services.machines.local.connection, !ensureOwner.follows(current: ensure.generation, connected: connection),

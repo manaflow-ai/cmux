@@ -5,6 +5,7 @@ Why: docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md
 from __future__ import annotations
 
 import importlib.util
+import sys
 import re
 import unittest
 from pathlib import Path
@@ -23,10 +24,11 @@ def job_block(name: str) -> str:
 
 
 def load_record_module():
-    spec = importlib.util.spec_from_file_location("npb", ROOT / "scripts/ci/nightly_published_build.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    # By name: a path load made a second module object for the file other tests import (test_script_module_loads).
+    ci = str(ROOT / "scripts" / "ci")
+    if ci not in sys.path:
+        sys.path.insert(0, ci)
+    return importlib.reload(importlib.import_module("nightly_published_build"))
 
 
 class PkgInOne(unittest.TestCase):

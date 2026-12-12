@@ -24,6 +24,13 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: ios-streamed-validate
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   validate:
     # The dev bundle, dogfood login, and agent OAuth token belong only to this
     # branch-restricted environment. The workflow file alone is not a branch
@@ -56,6 +63,7 @@ jobs:
       RESEND_API_KEY: "ci-dummy"
       CMUX_FEEDBACK_FROM_EMAIL: "ci@cmux.com"
       CMUX_FEEDBACK_RATE_LIMIT_ID: "ci-dummy"
+    needs: ci-infra-overlay
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -82,6 +90,12 @@ jobs:
         # use); fall back to a local build only if the prebuilt is unavailable.
         run: ./scripts/download-prebuilt-ghosttykit.sh || ./scripts/ensure-ghosttykit.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # The cmux-next web bundles the Mac app build makes need bun 1.4.4 or
       # newer; the runner's own bun is older, so pin it as nightly.yml does.
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
@@ -101,12 +115,14 @@ jobs:
         run: |
           set -euo pipefail
           command -v bun >/dev/null 2>&1 || curl -fsSL https://bun.sh/install | bash
-          command -v postgres >/dev/null 2>&1 || brew install postgresql@16 || true
+          # Homebrew only for a user who owns it: fleet Macs run CI as separate users (tests/test_ci_workflow_fleet_mac_brew.py).
+          brew_own() { [ -w "$(brew --prefix 2>/dev/null)/Cellar" ]; }  # this user owns Homebrew (GitHub-hosted: yes)
+          command -v postgres >/dev/null 2>&1 || { brew_own && brew install postgresql@16; } || true
           # idb_companion lives in the facebook/fb tap, not core (bare
           # "idb-companion" => "No available formula"). The python `idb` client
           # auto-spawns it from the hardcoded /usr/local/bin/idb_companion, but
           # arm64 brew installs to /opt/homebrew/bin, so symlink it there.
-          command -v idb_companion >/dev/null 2>&1 || brew install facebook/fb/idb-companion || true
+          command -v idb_companion >/dev/null 2>&1 || { brew_own && brew install facebook/fb/idb-companion; } || true
           COMP="$(command -v idb_companion || true)"
           if [ -n "$COMP" ] && [ ! -e /usr/local/bin/idb_companion ]; then
             sudo mkdir -p /usr/local/bin && sudo ln -sf "$COMP" /usr/local/bin/idb_companion || \
@@ -122,8 +138,11 @@ jobs:
             uv python install 3.15 >/dev/null 2>&1 || true
             IDB_PY="$(uv python find 3.15 2>/dev/null || true)"
           fi
-          [ -n "$IDB_PY" ] || { brew install python@3.15 || true; IDB_PY="$(brew --prefix python@3.15 2>/dev/null)/bin/python3.15"; }
+          [ -n "$IDB_PY" ] || { { brew_own && brew install python@3.15; } || true; IDB_PY="$(brew --prefix python@3.15 2>/dev/null)/bin/python3.15"; }
           [ -x "$IDB_PY" ] || IDB_PY="python3"
+          # Its real file, links resolved: a venv made through a linked python looks for the standard library beside
+          # the link and dies with "No module named 'encodings'".
+          IDB_PY="$("$IDB_PY" -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$(command -v "$IDB_PY")")"
           echo "using python for fb-idb: $IDB_PY ($($IDB_PY --version 2>&1))"
           "$IDB_PY" -m venv /tmp/idbvenv
           /tmp/idbvenv/bin/pip install --quiet --upgrade pip

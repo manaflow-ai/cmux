@@ -35,8 +35,7 @@ extension UpdaterService {
     /// sidebar slot from Now Playing (cmux#66319).
     public var cardWaitsOnPerson: Bool { flow.userAsked || cardPresentation?.actions.contains(.update) == true }
 
-    /// The found update's release notes: its GitHub release or commit, else
-    /// the releases page; nil without a found update.
+    /// The found update's published release notes, or its channel's releases page.
     public var cardReleaseNotesURL: URL? {
         let version: String?
         switch card {
@@ -44,8 +43,7 @@ extension UpdaterService {
         case .note(.found(let found)): version = found
         case .checking, .downloading, .installing, .note, .gettingNewest, .healthFailed, nil: return nil
         }
-        return version.flatMap { UpdateState.ReleaseNotes(displayVersionString: $0)?.url }
-            ?? URL(string: "https://github.com/manaflow-ai/cmux/releases")
+        return releaseNotesLink(forOfferedVersion: version) ?? channelReleaseNotesURL
     }
 
     /// A notice button. Release Notes is a link the App opens

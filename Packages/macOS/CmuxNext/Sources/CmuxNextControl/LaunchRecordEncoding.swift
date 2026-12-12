@@ -27,21 +27,15 @@ public nonisolated struct LaunchRecordEncoding {
             input.fullscreen = window.fullscreen ? 1 : 0
             return input
         }
-        let sidebars = value.sidebarRows.map { row in
-            CmuxLaunchSidebarInput(id: arena.put(row.id), title: arena.put(row.title), icon_key: arena.put(row.iconKey))
-        }
         guard windows.count == value.windows.count, arena.valid,
-              let windowCount = UInt(exactly: windows.count),
-              let sidebarCount = UInt(exactly: sidebars.count) else { return false }
+              let windowCount = UInt(exactly: windows.count) else { return false }
         // withExtendedLifetime keeps every C string and pointer array alive through Rust's borrow.
         return withExtendedLifetime(arena) {
             url.path.withCString { path in
                 value.sessionSocketPath.withCString { socket in
                     windows.withUnsafeBufferPointer { windows in
-                        sidebars.withUnsafeBufferPointer { sidebars in
-                            cmux_launch_record_write(path, windows.baseAddress, windowCount,
-                                                     sidebars.baseAddress, sidebarCount, socket)
-                        }
+                        // No sidebar rows: a null list of none (`LaunchRecordSnapshot`).
+                        cmux_launch_record_write(path, windows.baseAddress, windowCount, nil, 0, socket)
                     }
                 }
             }

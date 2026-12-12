@@ -65,7 +65,7 @@ xcodebuild_live() { # OUT CONFIG LOG [LIST]
   while IFS= read -r line; do args+=("CMUX_LIVE_CODE_PRIVATE_$line=-Xfrontend -enable-private-imports"); done < <(live_code_targets)
   local destination='generic/platform=iOS Simulator' signing=(CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=)
   # A device build is left unsigned: the Mac's Apple Development identity signs it before the install.
-  # It is cmux Dev (dev.cmux.mobile.dev), as cmux-next-ios-sim.sh try builds it, so it replaces the
+  # It is cmux Dev (dev.cmux.mobile.dev), the untagged app, so it replaces the
   # person's cmux Dev in place and keeps its sign-in and pairing.
   if [[ "$(live_code_sdk)" == iphoneos ]]; then
     destination='generic/platform=iOS'

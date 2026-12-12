@@ -78,6 +78,17 @@ fn scene_file(manifest: &Path) -> Option<String> {
     ["scene", "lottie"].iter().find_map(|k| v.get(*k)?.as_str().map(str::to_string))
 }
 
+/// `path`'s text as a Rust string literal. The generated `first_party.rs` carries the text itself, not
+/// `include_str!("<absolute path>")`: an absolute path put the checkout's location in this crate's
+/// source, so the compile cache keyed it (and every crate built on it, acpmux among them) per checkout,
+/// and a new worktree rebuilt them. `cargo:rerun-if-changed` already tracks each file.
+fn text_lit(path: &Path) -> String {
+    match std::fs::read_to_string(path) {
+        Ok(text) => format!("{text:?}"),
+        Err(e) => fail(&format!("cannot read {}: {e}", path.display())),
+    }
+}
+
 fn main() {
     // Read at run time, not with env!(): fleet Macs share one cargo target folder across checkouts, so a build
     // script compiled for another (since deleted) tree would otherwise look for wallpapers/ there (cmux25, step
@@ -86,9 +97,10 @@ fn main() {
         .unwrap_or_else(|_| fail("CARGO_MANIFEST_DIR is not set"));
     let here = Path::new(&here);
     let root = here.join("wallpapers");
-    println!("cargo:rerun-if-changed={}", root.display());
+    // Package-relative paths so warm targets reused across worktrees/slots stay fresh.
+    println!("cargo:rerun-if-changed=wallpapers");
     for f in ["src/program.rs", "src/prelude.wgsl", "src/scene_prelude.wgsl", "src/epilogue.wgsl"] {
-        println!("cargo:rerun-if-changed={}", here.join(f).display());
+        println!("cargo:rerun-if-changed={f}");
     }
     check_frame_layout();
     check_scene_layout();
@@ -97,7 +109,7 @@ fn main() {
 
     // The scene engine, once.
     let engine_path = root.join(SCENE_ENGINE);
-    println!("cargo:rerun-if-changed={}", engine_path.display());
+    println!("cargo:rerun-if-changed=wallpapers/{SCENE_ENGINE}");
     let Ok(engine_source) = std::fs::read_to_string(&engine_path) else {
         fail(&format!("wallpapers/{SCENE_ENGINE}: missing"))
     };
@@ -125,23 +137,23 @@ fn main() {
     for dir in folders {
         let Some(folder) = dir.file_name().and_then(|n| n.to_str()) else { continue };
         let manifest = dir.join("wallpaper.json");
-        println!("cargo:rerun-if-changed={}", dir.display());
-        println!("cargo:rerun-if-changed={}", manifest.display());
-        let manifest_lit = format!("{:?}", manifest.display().to_string());
+        println!("cargo:rerun-if-changed=wallpapers/{folder}");
+        println!("cargo:rerun-if-changed=wallpapers/{folder}/wallpaper.json");
+        let manifest_lit = text_lit(&manifest);
         let entry = if let Some(file) = scene_file(&manifest) {
             // A scene: its file's bytes, drawn by the engine.
             let scene_path = dir.join(&file);
-            println!("cargo:rerun-if-changed={}", scene_path.display());
+            println!("cargo:rerun-if-changed=wallpapers/{folder}/{file}");
             if !scene_path.is_file() {
                 fail(&format!("wallpapers/{folder}: no {file}"));
             }
             format!(
-                "    FirstParty {{ folder: {folder:?}, manifest_json: include_str!({manifest_lit}), source: SCENE_ENGINE_SOURCE, msl: SCENE_ENGINE_MSL, scene_json: Some(include_str!({:?})) }},\n",
-                scene_path.display().to_string(),
+                "    FirstParty {{ folder: {folder:?}, manifest_json: {manifest_lit}, source: SCENE_ENGINE_SOURCE, msl: SCENE_ENGINE_MSL, scene_json: Some({}) }},\n",
+                text_lit(&scene_path),
             )
         } else {
             let program_path = dir.join("wallpaper.wgsl");
-            println!("cargo:rerun-if-changed={}", program_path.display());
+            println!("cargo:rerun-if-changed=wallpapers/{folder}/wallpaper.wgsl");
             let Ok(source) = std::fs::read_to_string(&program_path) else {
                 fail(&format!("wallpapers/{folder}: no wallpaper.wgsl"))
             };
@@ -152,9 +164,9 @@ fn main() {
             let msl = out_dir.join(format!("{folder}.metal"));
             write(&msl, &compiled.msl);
             format!(
-                "    FirstParty {{ folder: {folder:?}, manifest_json: include_str!({manifest_lit}), source: include_str!({:?}), msl: include_str!({:?}), scene_json: None }},\n",
-                program_path.display().to_string(),
-                msl.display().to_string(),
+                "    FirstParty {{ folder: {folder:?}, manifest_json: {manifest_lit}, source: {}, msl: {}, scene_json: None }},\n",
+                text_lit(&program_path),
+                text_lit(&msl),
             )
         };
         embedded.push_str(&entry);
@@ -164,29 +176,17 @@ fn main() {
     }
     let mut out = String::new();
     let _ = writeln!(out, "/// `wallpapers/{SCENE_ENGINE}`: the scene engine's WGSL.");
-    let _ = writeln!(
-        out,
-        "pub const SCENE_ENGINE_SOURCE: &str = include_str!({:?});",
-        engine_path.display().to_string()
-    );
+    let _ = writeln!(out, "pub const SCENE_ENGINE_SOURCE: &str = {};", text_lit(&engine_path));
     let _ = writeln!(
         out,
         "/// The scene engine in Metal Shading Language 2.1: `vertex vs_main`, `fragment fs_main`; `frame` at buffer 0, `scene` at buffer 1, `scene_image` at texture 0, `scene_sampler` at sampler 0."
     );
-    let _ = writeln!(
-        out,
-        "pub const SCENE_ENGINE_MSL: &str = include_str!({:?});",
-        engine_msl.display().to_string()
-    );
+    let _ = writeln!(out, "pub const SCENE_ENGINE_MSL: &str = {};", text_lit(&engine_msl));
     let _ = writeln!(
         out,
         "/// The scene engine as a GLSL ES 3.00 fragment shader (the gallery): the `Frame` and `Scene` uniform blocks and one `sampler2D`."
     );
-    let _ = writeln!(
-        out,
-        "pub const SCENE_ENGINE_GLSL: &str = include_str!({:?});",
-        engine_glsl.display().to_string()
-    );
+    let _ = writeln!(out, "pub const SCENE_ENGINE_GLSL: &str = {};", text_lit(&engine_glsl));
     let _ = writeln!(
         out,
         "/// Every folder under `wallpapers/` with a `wallpaper.json`, sorted by name."

@@ -1,5 +1,5 @@
 use super::*;
-use crate::cli::machine_consent::for_account;
+use crate::machine_consent::for_account;
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
 
 const ACCOUNT_ID: &str = "user_abc";
@@ -328,10 +328,10 @@ fn a_signed_off_refuses_the_next_circuit_with_consent_required() {
     assert!(consent.control_granted_by.is_none() && consent.screen_granted_by.is_none());
     let off = status(&authority, Some(ACCOUNT_ID));
     let refused = crate::cmux_tui_service::admit(Some("127.0.0.1:7781"), &off, 7781).unwrap_err();
-    assert_eq!(refused.reason, crate::cli::cloud_join::CONSENT_REQUIRED);
+    assert_eq!(refused.reason, crate::cloud_join::CONSENT_REQUIRED);
     match decide(&off, Some(ACCOUNT_ID), false) {
         Decision::Refuse { refusal, .. } => {
-            assert_eq!(refusal.reason, crate::cli::cloud_join::CONSENT_REQUIRED)
+            assert_eq!(refusal.reason, crate::cloud_join::CONSENT_REQUIRED)
         }
         Decision::Admit => panic!("a workspace was admitted after the off"),
     }
@@ -873,7 +873,7 @@ fn an_account_off_revokes_on_the_next_circuit() {
     apply(&authority, &revoke, &target(), None, NOW).unwrap();
     let off = status(&authority, Some(ACCOUNT_ID));
     let refused = crate::cmux_tui_service::admit(Some("127.0.0.1:7781"), &off, 7781).unwrap_err();
-    assert_eq!(refused.reason, crate::cli::cloud_join::CONSENT_REQUIRED);
+    assert_eq!(refused.reason, crate::cloud_join::CONSENT_REQUIRED);
     assert!(matches!(decide(&off, Some(ACCOUNT_ID), false), Decision::Refuse { .. }));
     assert_eq!(source(&off, "control"), "account");
 }
@@ -1065,7 +1065,7 @@ fn unpinning_takes_back_the_keys_grants_and_the_gates_refuse() {
     assert_eq!((consent_of(&off, "control"), source(&off, "control")), ("none", "none"));
     assert_eq!(consent_of(&off, "screen"), "none");
     let refused = crate::cmux_tui_service::admit(Some("127.0.0.1:7781"), &off, 7781).unwrap_err();
-    assert_eq!(refused.reason, crate::cli::cloud_join::CONSENT_REQUIRED);
+    assert_eq!(refused.reason, crate::cloud_join::CONSENT_REQUIRED);
     assert!(status_fields(&authority, Some(ACCOUNT_ID), None)["accountPolicy"].is_null());
     // The other key is untouched and still counts.
     apply(&authority, &account_grant(&other, NOW, |_| {}), &target(), None, NOW).unwrap();

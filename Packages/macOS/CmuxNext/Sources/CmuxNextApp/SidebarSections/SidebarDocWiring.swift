@@ -1,4 +1,5 @@
 import CmuxNextActions
+import CmuxNextAppCore
 import CmuxNextBookmarks
 import CmuxNextBridge
 import CmuxNextCompat
@@ -57,7 +58,7 @@ extension SidebarDocument {
                                           byOrigin: { openTabs.byOrigin }, faviconKey: BookmarkURL.faviconKey(for:))
         docMachines.follow(store, connected: { local.connection != nil }, serves: serves, connectedRemotes: {
             Set(machines.remoteDaemons.filter { $0.connection != nil }.compactMap(\.store.registryID))
-        }, shown: { if layout.docLayout != $0 { layout.docLayout = $0 } })
+        }, shown: { [weak self] shown in if layout.docLayout != shown { layout.docLayout = shown }; if let shown { SidebarStrayHome.cleanIfReady(shown, active: self?.isActive == true, machines: machines) { _ = try self?.sendLayout($0, over: shown, title: "", undoable: false) } } })
     }
 
     /// Why band edits are refused now: nil while the document is active (it takes them), else the older owner's reason.
@@ -90,8 +91,7 @@ extension SidebarDocument {
     /// document is not active (the older path handles it).
     func handle(_ intent: SidebarIntent, bridge: SidebarBridge, undoable: Bool = true) -> Bool {
         guard docMachines.handle(intent, model: bridge.model, pinTitle: PinStrings.pinWorkspace, unpinTitle: PinStrings.unpinWorkspace,
-                                 undoable: undoable)
-        else { return false }
+                                 undoable: undoable, onShownPatched: { bridge.rows.applyDocumentGroupEdit(intent) }) else { return false }
         // A pin is the home daemon's document; the workspace's own daemon (any session) gets the flag too.
         if case let .setPinned(ids, pinned) = intent { WorkspacePinFlags.live(owner: bridge.services.machines.workspace(id:)).mirror(ids.map(\.rawValue), pinned: pinned) }
         return true

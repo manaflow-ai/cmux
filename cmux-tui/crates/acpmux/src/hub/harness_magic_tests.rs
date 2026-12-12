@@ -48,7 +48,7 @@ fn the_stamp_lists_only_registered_features() {
 /// [`FEATURES`], so no feature runs without the stamp saying so (RFD 0159 read-back).
 #[test]
 fn every_harness_magic_switch_is_a_registered_feature() {
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = std::path::Path::new(crate::manifest_dir()).join("src");
     let re = regex::Regex::new(r#""agents\.harnessMagic\.([A-Za-z0-9_-]+)\.enabled""#).unwrap();
     let mut stack = vec![src];
     let mut seen = std::collections::BTreeSet::new();

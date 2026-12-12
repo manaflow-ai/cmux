@@ -1175,7 +1175,9 @@ comment is not an exemption. Allowed: the fork branch
 (`github.repository_owner != 'manaflow-ai' && '<label>'`), the label list
 inside the `CI_TRUSTED_RUNNER` selector, and an exact exception list in the
 guard: npm provenance publish and verify jobs (npm accepts only GitHub-hosted
-runners), the artifact-attestation job, the cloud overflow probe's `watch` job
+runners), the artifact-attestation job, `backend-migrations.yml`'s `plan` job
+(`pull_request_target` runs it for a fork's pull request, so it must never
+reach the fleet), the cloud overflow probe's `watch` job
 (it detects a Blacksmith outage), the two CLA jobs (pinned by
 `validate-cla-policy.rb` until the CLA migration lands), and the Intel leg of
 the dispatch-only `ci-macos-compat.yml` (no Blacksmith image). GitHub retired

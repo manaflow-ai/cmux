@@ -125,7 +125,7 @@ pub async fn add_cmd(id: &str, force: bool, json_out: bool) -> Result<()> {
     let reg = registry(false).await?;
     let reg = if reg.agent(id).is_none() { registry(true).await? } else { reg };
     let (harness, path) = add(&reg, id, force, &ProfileSources::current(), &which)?;
-    let reloaded = super::harness::reload_daemon().await;
+    let reloaded = crate::cli::harness::reload_daemon().await;
     if json_out {
         println!("{}", json!({"id": harness, "path": path, "daemonReloaded": reloaded}));
     } else {

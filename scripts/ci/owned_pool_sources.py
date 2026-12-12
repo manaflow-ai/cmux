@@ -2,7 +2,7 @@
 """Which workflows can put a job on an owned (persistent) runner pool.
 
 A job on an owned pool can wait for good or be refused at job start, and only
-ci-owned-pool-rescue.yml moves it (scripts/ci/owned_pool_rescue.py). That rescue
+ci-owned-pool-rescue.yml moves it (cmux main's own owned_pool_rescue.py). That rescue
 acts only on the workflow files it knows (owned_pool_rescue.WATCHED_WORKFLOW_PATHS),
 so a workflow that takes an owned label without being listed there is never
 rescued: run 39638669325 (cmux-next-base-autofix.yml, 2026-10-21) had its Mac
@@ -131,7 +131,8 @@ def _constants(source: str) -> dict[str, object]:
     return found
 
 
-RESCUE_SCRIPT = "scripts/ci/owned_pool_rescue.py"
+# cmux main's own rescue, read from that tree (`git show`); cmux-infra#3254 deleted this tree's copy.
+RESCUE_SCRIPT = "scripts/ci/owned_pool_rescue.py"  # deleted-ref-ok: cmux main's copy, read with git show
 WATCHED_NAME = "WATCHED_WORKFLOW_PATHS"
 UNRESCUED_NAME = "UNRESCUED_WORKFLOW_PATHS"
 

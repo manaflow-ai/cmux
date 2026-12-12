@@ -37,19 +37,49 @@ import Testing
             self.ready = ready
         }
 
+        /// How many times a change that still waited for this surface asked it at a frame tick
+        /// (``PaneCommitSurface/commitStillAwaited(showsNow:)``), and how many of those said the change shows now.
+        private(set) var awaitedAsks = 0
+        private(set) var showsNowAsks = 0
+        /// The ask at which this surface reports by itself, as a producer that learns of its picture only by looking
+        /// (a terminal, whose renderer draws on its own thread); 0: it reports only when the test says.
+        var reportsAtAsk = 0
+        /// Whether it reports when it is told the change shows now, as a terminal does (it then trails its pane).
+        var reportsWhenTheChangeShows = false
+
+        func commitStillAwaited(showsNow: Bool) {
+            awaitedAsks += 1
+            if showsNow { showsNowAsks += 1 }
+            if awaitedAsks == reportsAtAsk || (showsNow && reportsWhenTheChangeShows) { report() }
+        }
+
         /// Its picture at the size it last heard shows from now on.
         func report() {
             let ready = self.ready
             self.ready = nil
             ready?()
         }
+
+        /// Whether it has shown no picture yet and has drawn none, as a terminal just made for a split's new pane
+        /// (``PaneCommitSurface/commitAwaitsFirstPicture``); the test clears it when its first frame is drawn.
+        var awaitsFirstPicture = false
+        var commitAwaitsFirstPicture: Bool { awaitsFirstPicture }
+        /// Whether this producer can keep its last drawn picture visible while its next-size frame is late.
+        var keepsLastPicture = false
+        var commitKeepsLastPicture: Bool { keepsLastPicture }
+        /// How many changes told it that they show in this step (``PaneCommitSurface/commitDidShow()``).
+        private(set) var shows = 0
+        func commitDidShow() { shows += 1 }
     }
 
     /// Pane content that is no producer itself and names one inside it (`PaneCommitSurfaceHosting`), as a container of
     /// tabs names its shown tab's.
     final class Hosting: Content, PaneCommitSurfaceHosting {
         let inner = Surface()
-        var commitSurfaces: [any PaneCommitSurface] { [inner] }
+        /// The producer the content names in `inner`'s place from now on, as a container of tabs names another tab's
+        /// once it shows that tab; nil: `inner`.
+        var next: Surface?
+        var commitSurfaces: [any PaneCommitSurface] { [next ?? inner] }
     }
 
     /// Pane content with a tab strip `header` points high that rounds its own content area below it, as the app's

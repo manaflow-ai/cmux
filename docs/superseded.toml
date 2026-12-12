@@ -38,20 +38,21 @@ symbols = [
   '"link",\s*"agent",\s*"move"',
 ]
 new = """
-AutoCloud's runtime (#52931, #54159): acpmux `auto_session` moves and hands back a chat (runtime/moves.rs,
-give.rs) while the machine reads the folder as a projection (`cmux link project`, cmux-projection): no
-folder copy before the chat runs, a spare claimed instead of a machine made.
+Cloud v2's moves (`cmux-cloud-v2 move --session CHAT --on cloud|local|auto`, cloud-ts/apps/cmux-bridge
+cli-moves.ts and moves.ts; AutoCloud's hand-off at sleep and wake is `cmux-cloud-v2 presence`): the bridge
+stops the chat on the Mac's daemon and runs the same session on a machine, while the folder is read as a
+projection (`cmux link project`): no folder copy before the chat runs. acpmux's `auto_session` runtime
+(#52931, #54159) that this entry first named went with Cloud v1 in #76577.
 """
 new_paths = [
-  "cmux-tui/crates/acpmux/src/auto_session/runtime/moves.rs",
-  "cmux-tui/crates/acpmux/src/auto_session/runtime/give.rs",
-  "cmux-tui/crates/acpmux/src/auto_session/runtime/projection.rs",
+  "cloud-ts/apps/cmux-bridge/src/cli-moves.ts",
+  "cloud-ts/apps/cmux-bridge/src/moves.ts",
   "cmux-tui/crates/cmux-tui/src/link/sync_cli/project.rs",
 ]
 why = """
 A Move to Cloud on 2026-12-03 spent most of its time in this path: listing the folder, making a new
-machine with warm spares unclaimed, and pumping the chat across, each a step AutoCloud's runtime already
-does without the wait.
+machine with warm spares unclaimed, and pumping the chat across while it was frozen. The replacement sends
+only what changed and does not freeze the chat to copy the folder.
 """
 leo = "we've already done tons of r&d on that stuff. we can't be having old nonsense use old nonsense paths (2026-12-04)"
 

@@ -112,9 +112,10 @@ pub mod kind {
 
 /// The recovery sentence of [`kind::LOGIN_SESSION_ENDED`].
 /// The recovery sentence of [`kind::LOGIN_SESSION_ENDED`], with the command for this daemon.
-/// Not `acpmux daemon restart`: it execs in place, same pid, still in the ended login. Not a
-/// plain shutdown either: it keeps the agent hosts, which run in the ended login too, for the
-/// next daemon to adopt. After it cmux starts a new daemon, in its own login, at the next request.
+/// `acpmux daemon restart`: a daemon whose login ended does not exec in place but exits
+/// (`daemon/login_placement.rs` `restart_leaves_login`), the command starts the next one in the
+/// login at the screen, and that one ends the hosts left in the ended login and continues their
+/// cut turns. No agent is ended for good, unlike `daemon shutdown --end-agents`.
 pub fn login_session_ended_recovery() -> String {
     format!(
         "Quit and reopen cmux, or run `{}` in a terminal and send your message again: acpmux then \
@@ -127,11 +128,11 @@ pub fn login_session_ended_recovery() -> String {
     )
 }
 
-/// `acpmux daemon shutdown --end-agents` for the daemon of `home`: a cmux build with a home of
+/// `acpmux daemon restart` for the daemon of `home`: a cmux build with a home of
 /// its own (a NIGHTLY, a tagged build) names that home and its own binary, since the `acpmux` on
 /// PATH stops the default home's daemon.
 pub(crate) fn shutdown_command(home: &Path, default: &Path, exe: Option<&Path>) -> String {
-    const ARGS: &str = "daemon shutdown --end-agents";
+    const ARGS: &str = "daemon restart";
     match exe {
         Some(exe) if home != default => format!(
             "ACPMUX_HOME={} {} {ARGS}",
@@ -361,11 +362,12 @@ pub(crate) fn object_data(e: &mut RpcError) -> bool {
     }
 }
 
-/// The typed keys of an annotated error, for a turn record (`turn_error`, `turn_result`).
+/// The typed keys of an annotated error, for a turn record (`turn_error`, `turn_result`), and
+/// its `reason`: a refusal's (`remote.full_access_ended`) stays on the turn's record.
 pub fn fields(e: &RpcError) -> Map<String, Value> {
     let mut out = Map::new();
     if let Some(data) = e.data.as_ref().and_then(Value::as_object) {
-        for key in ["errorKind", "recovery", "details"] {
+        for key in ["errorKind", "recovery", "details", "reason"] {
             if let Some(v) = data.get(key) {
                 out.insert(key.into(), v.clone());
             }

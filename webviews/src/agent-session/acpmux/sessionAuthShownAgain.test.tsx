@@ -82,3 +82,37 @@ test("a chat shown again draws its last answer at once, and the same answer rend
   await show(<Probe sessionId="b" />);
   expect(seen.at(-1)).toMatchObject({ sessionId: "b", state: "ready", pending: false });
 });
+
+test("background epoch recheck keeps previous verdict displayed without pending flicker (stale-while-revalidate)", async () => {
+  const resolvers: Array<(reply: unknown) => void> = [];
+  const read: ReadSessionAuth = () => new Promise((resolve) => resolvers.push(resolve));
+  const snapshots: Array<{ state: string; drawn: string; pending: boolean; revalidating: boolean }> = [];
+  function Probe({ epoch }: { epoch: number }) {
+    const { auth, drawn, pending, revalidating } = useSessionAuth({ sessionId: "chat-1" }, read, epoch);
+    snapshots.push({ state: auth.state, drawn: drawn.state, pending, revalidating });
+    return null;
+  }
+  root = createRoot(installDom());
+  await show(<Probe epoch={0} />);
+  expect(snapshots.at(-1)).toMatchObject({ state: "unknown", pending: true, revalidating: true });
+  await act(async () => {
+    resolvers[0]!({ state: "signedOut", source: "authCheck", fromSessionId: "chat-1" });
+  });
+  expect(snapshots.at(-1)).toMatchObject({
+    state: "signedOut",
+    drawn: "signedOut",
+    pending: false,
+    revalidating: false,
+  });
+
+  // Epoch bumps on focus / background recheck: previous verdict stays visible with pending=false while revalidating=true.
+  snapshots.length = 0;
+  await show(<Probe epoch={1} />);
+  expect(snapshots.every((s) => s.pending === false && s.state === "signedOut" && s.drawn === "signedOut")).toBe(true);
+  expect(snapshots.at(-1)?.revalidating).toBe(true);
+
+  await act(async () => {
+    resolvers[1]!({ state: "ready", source: "authCheck", fromSessionId: "chat-1" });
+  });
+  expect(snapshots.at(-1)).toMatchObject({ state: "ready", drawn: "ready", pending: false, revalidating: false });
+});

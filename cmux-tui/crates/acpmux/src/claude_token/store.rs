@@ -43,7 +43,7 @@ pub fn keychain_store(account: &str, label: &str, value: &str) -> Result<(), Str
         #[cfg(target_os = "macos")]
         return macos::store(account, label, value);
     }
-    use crate::cli::harness_secret::{run_store, store_item};
+    use crate::harness_secret::{run_store, store_item};
     let command = store_item(os(), SERVICE, account, label, value).map_err(|e| e.to_string())?;
     run_store(&command).map_err(|error| format!("cannot store it in the Keychain: {error}"))
 }

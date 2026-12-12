@@ -91,7 +91,8 @@ public final class SettingsAgentConfig: PageProvider {
 
     private func runJSON(_ arguments: [String]) async throws -> JSONValue {
         guard let binary = await cli() else { throw PageError(code: "cmux.page.unavailable", message: "no cmux CLI") }
-        let (status, stdout, stderr) = try await runCLI(binary, arguments, ProcessInfo.processInfo.environment)
+        let environment = ProcessInfo.processInfo.environment
+        let (status, stdout, stderr) = try await awaitConcurrently({ try await runCLI(binary, arguments, environment) })
         // A refusal is the CLI's envelope on stderr (`code`, `message`): the page shows its words.
         return (try? JSONValue.parse(status == 0 ? stdout : stderr)) ?? .object([:])
     }

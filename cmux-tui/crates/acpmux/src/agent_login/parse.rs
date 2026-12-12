@@ -279,6 +279,15 @@ pub fn offer(agent: Agent, output: &str) -> Option<Offer> {
     }
 }
 
+/// `codex login`'s printed page (its browser flow, no device code): an allowed link whose
+/// `redirect_uri` is Codex's own listener on this machine, so [`auto_url`] reads its port.
+pub fn browser_offer(output: &str) -> Option<Offer> {
+    let (plain, links) = strip_terminal(output);
+    let url = first_url_on(ALLOWED_HOSTS, &plain, &links)?;
+    auto_url(&url)?;
+    Some(Offer { url, user_code: None })
+}
+
 /// The page a CLI asks `$BROWSER` to open (`agent_login`'s shim saved it, one argument per
 /// line): its automatic sign-in link, whose approve sends the code straight back to the CLI's own
 /// listener on this machine. Only an allowed link whose `redirect_uri` is
@@ -302,8 +311,13 @@ fn callback_port(url: &str) -> Option<u16> {
         return None;
     }
     let redirect = percent_decode(raw)?;
-    let rest = redirect.strip_prefix("http://localhost:")?;
-    let digits = rest.strip_suffix("/callback").or_else(|| rest.strip_suffix("/oauth2callback"))?;
+    // Claude and Google: `localhost` and `/callback` or `/oauth2callback`; Codex: exactly
+    // `127.0.0.1` and `/auth/callback` (its registered redirect).
+    let digits = if let Some(rest) = redirect.strip_prefix("http://localhost:") {
+        rest.strip_suffix("/callback").or_else(|| rest.strip_suffix("/oauth2callback"))?
+    } else {
+        redirect.strip_prefix("http://127.0.0.1:")?.strip_suffix("/auth/callback")?
+    };
     let port: u16 = digits.parse().ok().filter(|p| *p > 0)?;
     // No leading zeros, no sign: the port as it is written.
     (port.to_string() == digits).then_some(port)

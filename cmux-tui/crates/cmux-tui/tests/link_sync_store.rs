@@ -691,3 +691,151 @@ fn a_push_registers_its_folders_gc_root_naming_every_blob_it_keeps() {
     let (_, named_last) = only_root(&store);
     assert!(named_last.contains(&sha(b"third\n")));
 }
+
+/// `cmux link seed ARGS` against `machine`'s state: exit status and its answer line.
+fn seed_cli(machine: &Machine, args: &[&str]) -> (bool, Value) {
+    seed_cli_with(machine, args, None)
+}
+
+/// [`seed_cli`] with `--store ORIGIN` and the credential on stdin when `origin` is given.
+fn seed_cli_with(machine: &Machine, args: &[&str], origin: Option<&str>) -> (bool, Value) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cmux-tui"));
+    command
+        .env("CMUX_TUI_STATE_DIR", machine.socket.parent().unwrap().join("state"))
+        .args(["link", "seed"])
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(origin) = origin {
+        command.args(["--store", origin]);
+    }
+    let mut child = command.spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    if origin.is_some() {
+        writeln!(stdin, "{CREDENTIAL}").unwrap();
+    }
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    let answer = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {
+        panic!(
+            "one JSON answer: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    (output.status.success(), answer)
+}
+
+/// The stamp of when a pair's root was last kept alive (`<pair>.root-kept`), under `state`.
+fn root_kept_stamp(state: &Path) -> PathBuf {
+    let mut stack = vec![state.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "root-kept") {
+                return path;
+            }
+        }
+    }
+    panic!("no root-kept stamp under {}", state.display());
+}
+
+/// RFD 0206 option 3, step 4 end to end: a folder whose source is gone and whose Cloud copy the
+/// person kept (`seed promote --store`) never pushes again, yet its store root stays alive: the
+/// promote registers it, and each refused push registers it again, at most once a day. After
+/// `promote --undo`, nothing does, so a folder nobody uses expires on the usual 90-day clock.
+#[test]
+fn a_promoted_folders_store_root_is_kept_alive_until_undo() {
+    let root = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(root.path()).unwrap();
+    let repo = root.join("app");
+    std::fs::create_dir_all(repo.join("assets")).unwrap();
+    std::fs::write(repo.join("readme.md"), b"hello\n").unwrap();
+    // Past the store's 1 MiB floor, so the first push uses the store and registers a root.
+    std::fs::write(repo.join("assets/big.bin"), noise(9, 3 * 1024 * 1024)).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    let (origin, store) = serve_store();
+    let machine = machine(&root, "promoted");
+    let first = push(&machine, &repo, Some(&origin), &store);
+    assert_eq!(first.summary["store"]["used"], true, "{}", first.summary);
+    let (pair, _) = only_root(&store);
+    let posts = || store.root_posts.load(Ordering::SeqCst);
+    let pushed = posts();
+    let state = machine.socket.parent().unwrap().join("state");
+
+    // The source goes mid-copy: the machine's copy ends partial, and this Mac's seed record of
+    // the pair outlives the folder.
+    let remote = machine.home.join("work/app");
+    std::fs::write(
+        machine.home.join(format!("work/.cmux-sync-{}.partial", sha(b"app"))),
+        "source_missing\n",
+    )
+    .unwrap();
+    let mut key = repo.as_os_str().as_encoded_bytes().to_vec();
+    key.push(0);
+    key.extend_from_slice(remote.as_os_str().as_encoded_bytes());
+    std::fs::create_dir_all(state.join("link-seed")).unwrap();
+    std::fs::write(
+        state.join("link-seed").join(format!("{}.json", sha(&key))),
+        json!({"mode": "copy"}).to_string(),
+    )
+    .unwrap();
+    let gone = root.join("app-gone");
+    std::fs::rename(&repo, &gone).unwrap();
+    let (socket, local, machine_folder) =
+        (machine.socket.to_str().unwrap(), repo.to_str().unwrap(), remote.to_str().unwrap());
+
+    // Promote with the store a push names: the promote itself registers the root.
+    let promote = ["promote", "--socket", socket, local, machine_folder];
+    let (ok, promoted) = seed_cli_with(&machine, &promote, Some(&origin));
+    assert!(ok, "{promoted}");
+    assert_eq!(promoted["promoted"], json!(true), "{promoted}");
+    assert_eq!(promoted["root"], json!("registered"), "{promoted}");
+    assert_eq!(posts(), pushed + 1, "the promote did not keep the root alive");
+    assert_eq!(only_root(&store).0, pair);
+    // Without `--store` there is no store to keep it in, and it says so.
+    let (ok, again) = seed_cli(&machine, &promote);
+    assert!(ok, "{again}");
+    assert_eq!(again["root"], json!("no_store"), "{again}");
+    // Once a day at most: a promote or a refused push the same day asks nothing.
+    let (ok, again) = seed_cli_with(&machine, &promote, Some(&origin));
+    assert!(ok, "{again}");
+    assert_eq!(again["root"], json!("fresh"), "{again}");
+    let refused_line = |output: std::process::Output| -> Value {
+        assert!(!output.status.success());
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let refused = refused_line(run_push(&machine, &repo, Some(&origin)));
+    assert_eq!(refused["error_code"], json!("seed.promoted"), "{refused}");
+    assert_eq!(posts(), pushed + 1);
+    // A day later it registers again, so the root never reaches its 90 days while promoted.
+    let stamp = root_kept_stamp(&state);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let day_ago = format!("{}\n", now - 2 * 24 * 60 * 60);
+    std::fs::write(&stamp, &day_ago).unwrap();
+    let refused = refused_line(run_push(&machine, &repo, Some(&origin)));
+    assert_eq!(refused["error_code"], json!("seed.promoted"), "{refused}");
+    assert_eq!(posts(), pushed + 2);
+
+    // --undo keeps no root, and from then on nothing registers it while the folder stays unused:
+    // a push refuses the missing source and leaves the root to its 90-day expiry.
+    let (ok, undone) = seed_cli(&machine, &["promote", "--undo", local, machine_folder]);
+    assert!(ok, "{undone}");
+    assert_eq!(undone["promoted"], json!(false), "{undone}");
+    assert!(undone.get("root").is_none(), "{undone}");
+    std::fs::write(&stamp, &day_ago).unwrap();
+    let refused = refused_line(run_push(&machine, &repo, Some(&origin)));
+    assert_eq!(refused["error_code"], json!("source_folder_missing"), "{refused}");
+    assert_eq!(posts(), pushed + 2, "an unpromoted, unused folder's root was kept alive");
+
+    // The source is back: a push registers the root as every push does.
+    std::fs::rename(&gone, &repo).unwrap();
+    push(&machine, &repo, Some(&origin), &store);
+    assert!(posts() > pushed + 2);
+    assert_eq!(only_root(&store).0, pair);
+}

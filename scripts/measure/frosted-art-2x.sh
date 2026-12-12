@@ -23,9 +23,9 @@ GITHUB_WORKSPACE="$PWD" scripts/ci/frame-pacing/console-session.sh /bin/bash -c 
   "$out/VDisplay.app/Contents/MacOS/VDisplay" 60 600 main 1920x1200 hidpi > "$out/vdisplay.log" 2>&1 &
   vd=$!
   for _ in $(seq 90); do grep -q "^ready" "$out/vdisplay.log" && break; sleep 1; done
-  echo "vdisplay: $(cat "$out/vdisplay.log" | tail -3)"
+  /bin/echo "vdisplay: $(cat "$out/vdisplay.log" | tail -3)" || true
   for mode in none filters filters-sublayer blur blur-sublayer blur-outset blur-outset-view preblur; do
-    perl -e "alarm 60; exec @ARGV" "$out/repro" "$mode" "$out" || echo "RESULT mode=$mode exited $?"
+    perl -e "\$t=shift; defined(\$p=fork) or die qq(fork \$!); if(!\$p){setpgrp; exec @ARGV or die qq(exec \$ARGV[0]: \$!)} \$SIG{\$_}=sub{kill KILL=>-\$p,\$p; exit 142} for qw(ALRM INT TERM HUP); alarm \$t; waitpid \$p,0; exit(\$?&127 ? 128+(\$?&127) : \$?>>8)" 60 "$out/repro" "$mode" "$out" || echo "RESULT mode=$mode exited $?"
   done
   kill "$vd" 2>/dev/null || true
 ' _ "$out" 2>&1 | tee "$out/run.log"

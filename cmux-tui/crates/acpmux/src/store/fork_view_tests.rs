@@ -841,7 +841,7 @@ fn a_cold_commit_behind_a_long_read_leaves_the_log_and_queues_no_reader() {
 fn the_fork_view_forwards_every_store_method() {
     // Not forwarded yet; each row is to be forwarded or given its reason.
     const DEFAULT_STANDS: &[&str] = &["audit_dir"];
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+    let root = crate::manifest_path("/src");
     let fns = |text: &str, from: &str| -> Vec<String> {
         let body = text.split(from).nth(1).unwrap_or_default();
         let body = body.split("\n}\n").next().unwrap_or_default();
@@ -886,4 +886,96 @@ fn a_delete_waits_for_a_fork_still_being_saved() {
     saver.join().unwrap();
     assert!(view.load("chat").unwrap().is_none());
     assert_eq!(seqs(&view.events("fork", 0, usize::MAX).unwrap()), [1, 2, 3, 4]);
+}
+
+/// The measurement of `scripts/measure/fork-lock-contention.sh` (not a check, so ignored): a
+/// background checkpoint's scan of a large chat holds `dropping` about 1.3 s every 1.8 s (1 ms a
+/// record, as a cold segment's reads), a chat is stopped (deleted) every 300 ms, and 16 readers
+/// page their chats' logs as attaches do. Prints one `FORK-LOCK {json}` line: each read's and
+/// each stop's ms (Leo's NIGHTLY, 2026-12-09 04Z: attach p50 15 s behind a stop queued on a
+/// checkpoint's scan).
+#[test]
+#[ignore = "a measurement: scripts/measure/fork-lock-contention.sh"]
+fn contention_under_stop_and_checkpoint() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+    let seconds: u64 =
+        std::env::var("FORK_LOCK_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(15);
+    let view = ForkView::new(Box::new(MemoryStore::default()));
+    view.save(&meta("big", None)).unwrap();
+    for seq in 1..=2000 {
+        let kind = if seq % 3 == 0 { "status" } else { "agent_message_chunk" };
+        view.append("big", &record(seq, kind)).unwrap();
+    }
+    for i in 0..16 {
+        let id = format!("r{i}");
+        view.save(&meta(&id, None)).unwrap();
+        for seq in 1..=50 {
+            view.append(&id, &record(seq, "agent_message_chunk")).unwrap();
+        }
+    }
+    let done = AtomicBool::new(false);
+    let quantile = |v: &mut Vec<f64>, q: f64| {
+        v.sort_by(f64::total_cmp);
+        v.get(((v.len().max(1) - 1) as f64 * q) as usize).copied().unwrap_or(-1.0)
+    };
+    let (mut reads, mut stops) = std::thread::scope(|sc| {
+        sc.spawn(|| {
+            while !done.load(Ordering::SeqCst) {
+                crate::qos::background(|| {
+                    view.scan_kinds("big", &["agent_message_chunk"], &mut |_| {
+                        std::thread::sleep(Duration::from_millis(1));
+                        !done.load(Ordering::SeqCst)
+                    })
+                })
+                .unwrap();
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        });
+        let stopper = sc.spawn(|| {
+            let mut took = Vec::new();
+            for n in 0.. {
+                if done.load(Ordering::SeqCst) {
+                    break;
+                }
+                let id = format!("gone{n}");
+                view.save(&meta(&id, None)).unwrap();
+                let t = Instant::now();
+                view.delete(&id).unwrap();
+                took.push(t.elapsed().as_secs_f64() * 1000.0);
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            took
+        });
+        let readers: Vec<_> = (0..16)
+            .map(|i| {
+                let (view, done) = (&view, &done);
+                sc.spawn(move || {
+                    let (id, mut took) = (format!("r{i}"), Vec::new());
+                    while !done.load(Ordering::SeqCst) {
+                        let t = Instant::now();
+                        assert_eq!(view.events(&id, 0, 50).unwrap().len(), 50);
+                        took.push(t.elapsed().as_secs_f64() * 1000.0);
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    took
+                })
+            })
+            .collect();
+        std::thread::sleep(Duration::from_secs(seconds));
+        done.store(true, Ordering::SeqCst);
+        let reads: Vec<f64> = readers.into_iter().flat_map(|r| r.join().unwrap()).collect();
+        (reads, stopper.join().unwrap())
+    });
+    let line = serde_json::json!({
+        "seconds": seconds,
+        "attaches": reads.len(),
+        "attach_p50_ms": quantile(&mut reads, 0.5),
+        "attach_p95_ms": quantile(&mut reads, 0.95),
+        "attach_max_ms": quantile(&mut reads, 1.0),
+        "stops": stops.len(),
+        "stop_p50_ms": quantile(&mut stops, 0.5),
+        "stop_max_ms": quantile(&mut stops, 1.0),
+    });
+    println!("FORK-LOCK {line}");
 }

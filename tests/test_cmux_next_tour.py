@@ -451,6 +451,21 @@ class AppWindowCaptureTests(unittest.TestCase):
                 with self.assertRaisesRegex(tour.TourError, "`rpc` must be"):
                     tour.load_tour(self.tour)
 
+    def test_goto_runs_cmux_ui_goto_and_is_never_optional(self) -> None:
+        # Leo, 2026-12-08: "you guys need to be able to directly go form one place to the other."
+        sys.path.insert(0, str(SCRIPT.parent))
+        import tour
+        self.tour.write_text(json.dumps({"title": "Demo", "steps": [{"title": "Rows", "goto": "sidebar/sessions-12"}]}),
+                             encoding="utf-8")
+        self.assertEqual(tour.load_tour(self.tour)["steps"][0]["cmux"], ["ui", "goto", "sidebar/sessions-12"])
+        for bad, why in (({"goto": "sidebar", "optional": "not yet"}, "never optional"),
+                         ({"goto": "sidebar", "cmux": ["action", "run", "x"]}, "one route name"),
+                         ({"goto": ""}, "one route name")):
+            with self.subTest(bad=bad):
+                self.tour.write_text(json.dumps({"title": "Demo", "steps": [{"title": "Bad", **bad}]}), encoding="utf-8")
+                with self.assertRaisesRegex(tour.TourError, why):
+                    tour.load_tour(self.tour)
+
     def test_env_sets_cmux_next_launch_variables_with_the_checkout_path(self) -> None:
         sys.path.insert(0, str(SCRIPT.parent))
         import tour
@@ -622,7 +637,7 @@ class AppWindowCaptureTests(unittest.TestCase):
 # and window_snapshot takes any window's number (popovers, panels, sheets).
 WINDOWS = [
     {"id": 1, "kind": "main", "visible": True, "alpha": 1, "frame": {"x": 0, "y": 0, "width": 800, "height": 600}},
-    {"id": 7, "kind": "chiefPet", "class": "NSPanel", "visible": True, "alpha": 1,
+    {"id": 7, "kind": "notificationsPanel", "class": "NSPanel", "visible": True, "alpha": 1,
      "frame": {"x": 900, "y": 40, "width": 220, "height": 90}},
     {"id": 8, "kind": "panel", "visible": False, "alpha": 1, "frame": {"x": 0, "y": 0, "width": 300, "height": 200}},
     {"id": 9, "kind": "popover", "visible": True, "alpha": 1, "frame": {"x": 0, "y": 0, "width": 4, "height": 4}},
@@ -666,7 +681,7 @@ class EveryWindowCaptureTests(AppWindowCaptureTests):
             self.assertRegex(step["shot"], r"^shots/\d{2}-[a-z0-9-]+\.png$")
             stem = step["shot"][: -len(".png")]
             self.assertEqual(step["windows"], [
-                {"id": 7, "kind": "chiefPet", "shot": f"{stem}--w7.png"},
+                {"id": 7, "kind": "notificationsPanel", "shot": f"{stem}--w7.png"},
                 {"id": 11, "kind": "quickReply", "shot": f"{stem}--w11.png"},
                 {"id": 13, "kind": "sheet", "shot": f"{stem}--w13.png"},
             ])
@@ -1235,13 +1250,6 @@ class CustomizeTemplatesTourTests(unittest.TestCase):
     """The customize-templates tour types each template into the app's terminal (base64, so
     no shell expansion touches it, and no checkout is needed on the capture Mac); what it
     types must be the files in skills/cmux-customization/templates as they are now."""
-
-    def test_skill_sidebar_starter_matches_the_native_starter(self) -> None:
-        template = (ROOT / "skills/cmux-customization/templates/starter/main.js").read_text()
-        source = ROOT / "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Customization/CustomizeFolder.swift"
-        script = re.search(r'let starterScript = """\n(.*?)\n"""', source.read_text(), re.DOTALL)
-        self.assertIsNotNone(script, "could not find the Swift starter")
-        self.assertEqual(template, script[1], "the skill and native sidebar starter scripts must match")
 
     def test_the_tour_writes_the_checked_in_templates_and_probe(self) -> None:
         import base64

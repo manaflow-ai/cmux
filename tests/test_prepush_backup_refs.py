@@ -5,6 +5,7 @@ ratchet, and keeps the workflow checks (scripts/cmux-next/prepush-gate.py, backu
 2026-11-28: the arch ratchet refused pushes of backup/cmux-cg-composer, backup/cmux-cg-tower and
 backup/cmux-tp-mutedtokens.noindex over code-quality rows, so old work could not be saved before its folder went.
 """
+import os
 import importlib.util
 import io
 import sys
@@ -19,10 +20,12 @@ ZERO = "0" * 40
 
 
 def load_gate():
-    spec = importlib.util.spec_from_file_location("cmux_next_prepush_gate_backup", SOURCE / "scripts/cmux-next/prepush-gate.py")
-    gate = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = gate
-    spec.loader.exec_module(gate)
+    gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+    if gate is None:
+        spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / "scripts/cmux-next/prepush-gate.py")
+        gate = importlib.util.module_from_spec(spec)
+        sys.modules['prepush_gate'] = gate
+        spec.loader.exec_module(gate)
     return gate
 
 

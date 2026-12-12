@@ -363,6 +363,9 @@ impl Hub {
                     crate::adopt_replay::PAGE_TURNS,
                 )
                 .unwrap_or(0);
+                // A forked transcript: what it copied shows from its parent (`fork_lineage.rs`), so the
+                // watch starts no earlier than its own work, and pages back into its lineage.
+                let start = start.max(super::fork_lineage::own_floor(&file));
                 Ok((start, super::native_history::mark(&mut input, start)))
             })
             .await;
@@ -851,6 +854,20 @@ impl Hub {
             .map_err(|e| RpcError::internal(e.to_string()))
     }
 
+    /// `_acpmux/watch_take_over {waitWhileLive: true}`: [`Self::watch_take_over`] refusing a live
+    /// conversation, tried again while another app runs it (`take_over_wait.rs`): a reply to a
+    /// chat another app runs waits for that app instead of making the person choose.
+    pub async fn watch_take_over_when_free(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        ends_terminal: Option<crate::adopt::EndsTerminal>,
+    ) -> Result<Value, RpcError> {
+        take_over_wait::while_live(take_over_wait::WAIT_LIVE_MAX, || {
+            self.watch_take_over(session, IfLive::Refuse, ends_terminal)
+        })
+        .await
+    }
+
     /// `_acpmux/watch_take_over`: ends the watch so the chat runs the conversation itself.
     /// Refused with `adopt.live` while the original app still runs it, unless `if_live` forks it
     /// (Claude Code) or opens it anyway.
@@ -982,6 +999,10 @@ impl Hub {
         Ok(self.session_summary(session))
     }
 }
+
+/// A reply's take over held while another app runs the conversation (`waitWhileLive`).
+#[path = "take_over_wait.rs"]
+mod take_over_wait;
 
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "watch_tests.rs"]

@@ -170,8 +170,8 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
         // first one keeps its empty placeholder, a drop target).
         let listsAnyMachineRow = sections.contains { $0.machine != nil && !$0.nodes.isEmpty }
         var previousWasMachine = false
-        // After a document section with no groups, what the next section adds: the row spacing under its block, or
-        // nothing under its drop zone (or the drop's gap there), whose row already ends with it. nil: a section gap.
+        // After a document section, what the next section adds: the row spacing under its block, or nothing under its drop
+        // zone (or the drop's gap there), a run or a top band's last group, which already end with it. nil: a section gap.
         var afterBlock: CGFloat?
         var shownEmptyMachine = false
 
@@ -264,9 +264,15 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
             var docID: String?
             if case let .custom(custom) = section.kind { docID = custom.id }
             let blockHeight = docID.flatMap { o.blockHeights[$0] } ?? 0
+            // A band's later runs (`SidebarBandRuns`): the items that follow a group in the document's order, each run
+            // in a block row of its own under that group's rows. A collapsed section shows its leading block alone.
+            var runs: [String] = []
+            if let docID, !o.collapsedDocSections.contains(docID), let later = o.blockRuns[docID] {
+                runs = later.filter { (o.blockHeights[$0] ?? 0) > 0 }
+            }
             if let docID, o.collapsedDocSections.contains(docID) { nodes = [] }
             let emptyDropZone = docID.map(o.emptyDocSections.contains) == true && !filtering
-            if isDocSection && nodes.isEmpty && blockHeight == 0 && !gapHere && !emptyDropZone { continue }
+            if isDocSection && nodes.isEmpty && blockHeight == 0 && !gapHere && !emptyDropZone && runs.isEmpty { continue }
 
             // A remote group (remote-groups-DESIGN.md slice 4) and the Chief's workspaces are a section of
             // their own in one list too.
@@ -292,10 +298,10 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
             // place, so the rows below stay put). Any other gap alone opens right under the block and moves the rows
             // below by exactly `gapShift`.
             let rowsUnderBlock = blockHeight > 0
-                && (!nodes.isEmpty || emptyDropZone)
+                && (!nodes.isEmpty || emptyDropZone || !runs.isEmpty)
             // An untitled section emptied by a drag has a 0 pt block and its drop zone (or the gap) alone.
-            let endsInZone = isDocSection && nodes.isEmpty && (blockHeight == 0 || rowsUnderBlock)
-            afterBlock = endsInZone ? 0 : blockHeight > 0 && nodes.isEmpty ? m.rowSpacing : nil
+            let endsInZone = isDocSection && nodes.isEmpty && runs.isEmpty && (blockHeight == 0 || rowsUnderBlock)
+            afterBlock = endsInZone ? 0 : blockHeight > 0 && nodes.isEmpty && runs.isEmpty ? m.rowSpacing : nil
             // Only a headerless computer joins the next one: rows after a headed section (a remote group,
             // the Chief's) never read as its members.
             previousWasMachine = section.machine != nil && flat
@@ -328,6 +334,47 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
                 y += m.sectionHeaderHeight + m.rowSpacing
             }
             if collapsed { continue }
+
+            // Each later run draws under the rows of the group its key names. One whose group lists no row here (the
+            // drag lifted it, the filter hides it) follows the run before it, so the runs keep the document's order.
+            var runsUnder: [String: [String]] = [:] // by top-level group; "": under the leading block
+            if !runs.isEmpty {
+                let topGroups = Set(nodes.compactMap { entry -> String? in
+                    if case let .group(group) = entry.node, group.parent == nil { group.id.rawValue } else { nil }
+                })
+                var under = ""
+                for key in runs {
+                    if let group = SidebarBandRuns.group(ofKey: key), topGroups.contains(group) { under = group }
+                    runsUnder[under, default: []].append(key)
+                }
+            }
+            // The top-level group whose rows are being placed ("": none yet), and the runs placed so far.
+            var runGroup = "", placedRuns = Set<String>()
+            // Places the runs that follow `runGroup`, before node `index` (the next top-level group, or the end). A
+            // drop right after that group opens its gap above them (`gapLeadsRuns`); one before the next group, under.
+            func placeRuns(before index: Int) {
+                guard let keys = runsUnder[runGroup] else { return }
+                if o.gapLeadsRuns { openGapIfNeeded(section: section.id, group: nil, index: index) }
+                for key in keys where placedRuns.insert(key).inserted {
+                    let height = o.blockHeights[key] ?? 0
+                    // A run is no node of its section: its row names the node it sits before, where a group dropped
+                    // beside it goes (`SidebarGroupDrag.side`).
+                    rows.append(SidebarRow(
+                        key: .block(key), y: y, height: height, section: section.id,
+                        group: nil, siblingIndex: index, parentIndex: nil, isLastInGroup: false,
+                        isCollapsed: false, childCount: 0, groupColor: nil
+                    ))
+                    y += height + m.rowSpacing
+                }
+            }
+            if nodes.isEmpty, !runs.isEmpty {
+                // No group lists here: the runs follow the leading block, as one band. The rows after them follow by
+                // the row spacing, as under any block.
+                placeRuns(before: 0)
+                openGapIfNeeded(section: section.id, group: nil, index: 0)
+                afterBlock = 0
+                continue
+            }
 
             if nodes.isEmpty {
                 if gapHere {
@@ -393,7 +440,13 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
                                              workspace: { if case let .workspace(ws) = nodes[$0].node { ws } else { nil } }, fold: fold,
                                              limits: { !isGroup(nodes[$0]) }, options: o)
                 let foldedGap = Self.gapEntry(drawn, gap: o.gap, section: section.id, group: nil, count: nodes.count)
+                if !runs.isEmpty { placeRuns(before: 0) }
                 for (index, depth) in drawn {
+                    // The next top-level group of a band: the runs that follow the one before it draw first.
+                    if !runs.isEmpty, index >= 0, case let .group(group) = nodes[index].node, group.parent == nil {
+                        placeRuns(before: index)
+                        runGroup = group.id.rawValue
+                    }
                     if index == foldedGap, let gap = o.gap { openGapIfNeeded(section: section.id, group: nil, index: gap.index) }
                     guard index < 0 else {
                         emit(index, nodes[index], tree: treeRow[index] ?? TreeRow(index: index, depth: depth), opensGap: foldedGap == nil)
@@ -402,6 +455,11 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
                     Self.appendFold(index, fold, count: depth, parent: nil, color: nil, last: false, options: o, to: &rows, y: &y, metrics: m)
                 }
                 if foldedGap == Self.gapAtEnd, let gap = o.gap { openGapIfNeeded(section: section.id, group: nil, index: gap.index) }
+                if !runs.isEmpty { placeRuns(before: nodes.count) }
+                // A band that ends in a run is followed by the row spacing, as under any block. A band of the top region
+                // (the pinned range) is, whatever it ends in: after a pinned group's rows the list stood a section gap off.
+                if case let .block(key)? = rows.last?.key, placedRuns.contains(key) { afterBlock = 0 }
+                if section.isTopBand { afterBlock = 0 }
                 openGapIfNeeded(section: section.id, group: nil, index: nodes.count)
                 continue
             }

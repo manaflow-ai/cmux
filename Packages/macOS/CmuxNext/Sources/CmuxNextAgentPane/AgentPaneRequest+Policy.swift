@@ -35,7 +35,6 @@ extension AgentPaneRequest {
         case "reconnect": self = .reconnect
         case "missingChat": self = .missingChat(session: text("session"), reason: text("reason"))
         case "persistSession": self = .persistSession(text("id"))
-        case "cloudStartQueue": self = .cloudStartQueue(text("text"))
         case "unsentDraft": self = .unsentDraft(text("text"))
         case "newChatLeftover": self = .newChatLeftover(text("text"))
         case "newChatLeftoverTaken": self = .newChatLeftoverTaken(text("text"))
@@ -70,7 +69,6 @@ extension AgentPaneRequest {
         case "jump": self = AgentPaneJumpTarget(rawValue: text("target")).map { .jump($0, id: text("id")) } ?? .unsupported(method)
         case "browseProject": self = .browseProject
         case "sandboxState": self = .sandboxState(wait: flag("wait"))
-        case "cloudHandoffTurn": self = .cloudHandoffTurn(sessionId: text("sessionId"))
         case "cloudSignInCancel": self = .cloudSignInCancel(expired: flag("expired"))
         case "cloudSignIn": self = .cloudSignIn(key: text("key"))
         case "sandboxRun": self = .sandboxRun(task: text("task"), agent: a["agent"] as? String, key: text("key"))
@@ -84,8 +82,6 @@ extension AgentPaneRequest {
         case "agentAvatar": self = .agentAvatar(text("sessionId"))
         case "setAgentAvatar": self = .setAgentAvatar(text("sessionId"))
         case "removeAgentAvatar": self = .removeAgentAvatar(text("sessionId"))
-        case "miniSubject": self = .miniSubject
-        case "showInMini": self = .showInMini(a["sessionId"] as? String)
         case "chiefFace": self = .chiefFace(text("chief"))
         case "projectIcon": self = .projectIcon(text("cwd"))
         case "openChat": self = .openChat(text("key"))

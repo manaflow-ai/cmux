@@ -3,7 +3,7 @@
 //! `host approvals` as a script that answers like it.
 
 use super::*;
-use crate::cli::host_peering::Ran;
+use crate::host_peering::Ran;
 use std::cell::RefCell;
 
 /// A 65-byte uncompressed P-256 point (the generator), as hex.
@@ -107,7 +107,7 @@ impl Io for Fake {
 
     fn ssh(&self, argv: &[String]) -> Ran {
         let command = argv.last().map(String::as_str).unwrap_or("");
-        let script = crate::cli::hosts::script_of(command).unwrap_or_else(|| command.to_owned());
+        let script = crate::hosts::script_of(command).unwrap_or_else(|| command.to_owned());
         self.scripts.borrow_mut().push(script.clone());
         let mut remote = self.remote.borrow_mut();
         let Some(macs) = remote.as_mut() else {

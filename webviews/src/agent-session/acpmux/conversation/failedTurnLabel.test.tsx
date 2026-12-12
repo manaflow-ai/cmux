@@ -39,7 +39,7 @@ test("a failed turn's line says it failed, not that it worked", () => {
 
 test("every turn end reads as what it was", () => {
   expect(workedLabel(t, row({ status: "completed" }))).toContain("Worked for 15s");
-  expect(workedLabel(t, row({ status: "cancelled" }))).toContain("You stopped after 15s");
+  expect(workedLabel(t, row({ status: "cancelled", stopCause: "person" }))).toContain("You stopped after 15s");
   expect(workedLabel(t, row({ status: "error" }))).not.toContain("Worked for");
 });
 

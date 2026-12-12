@@ -1,0 +1,19 @@
+{
+  "id": "new-message-bar-on-keyboard",
+  "title": "New Message's message bar sits on the keyboard's top edge in every state: To: focused, a name typed in To: (its matches rest above the bar and scroll under it), the bar's own field focused, and back from a picker",
+  "source": ["regression:new-message-bar-on-keyboard", "aziz:2026-12-10"],
+  "kit": ["CmuxMobileChiefTests/NewMessageScrollEdgeTests", "CmuxMobileTerminalTests/KeyboardDockSettleTests"],
+  "ui": ["NewMessageKeyboardUITests", "NewMessageScrollEdgeUITests"],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposeViewController.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ComposeRecipientField.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposerView.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ComposeListInsets.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/MobileKeyboardDock.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/MobileKeyboardFrameTracker.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/HomeNewMessage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefCompose.swift",
+    "cmux-next-ios/UITests/NewMessageKeyboardUITests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/KeyboardDockSettleTests.swift"
+  ]
+}

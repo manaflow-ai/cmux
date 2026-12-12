@@ -1,6 +1,7 @@
 import { waitUntil } from "cloudflare:workers"
 import { stackTeamIdFor } from "./domains/user.ts"
 import type { Env } from "./env.ts"
+import { LinkUnchecked, linkedStack } from "./front-link.ts"
 import { stackReadPace, stackServer, type StackServer } from "./stack-server.ts"
 
 /** What a heal reads Stack with: the Worker's server client and the shared pace of Stack reads (tests pass fakes). */
@@ -10,7 +11,8 @@ export interface StackHealDeps {
   readonly pace: () => Promise<boolean>
   readonly now: () => number
 }
-export const stackHealDeps = (env: Env): StackHealDeps => ({ stack: stackServer(env), pace: () => stackReadPace(env), now: () => Date.now() })
+/** A Worker without the Stack server key (the front, front.ts) reads through the API Worker's FrontLink, under the same pace. */
+export const stackHealDeps = (env: Env): StackHealDeps => ({ stack: stackServer(env) ?? (env.FRONT_LINK ? linkedStack(env.FRONT_LINK) : undefined), pace: () => stackReadPace(env), now: () => Date.now() })
 
 /** How often one person's Stack teams are compared with TeamDO. */
 export const HEAL_WINDOW_MS = 10 * 60_000
@@ -30,7 +32,7 @@ export const HEAL_BUDGET_MS = 3_000
  * does not confirm), and a mint retried while the read runs waits on it instead of finding no teams. A soft
  * limit: the shared pace and TeamDO's delivery dedupe bound the rest.
  */
-const healedAt = new Map<string, { readonly at: number; readonly teams: Promise<ReadonlyMap<string, string> | undefined>; settled: boolean }>()
+const healedAt = new Map<string, { readonly at: number; readonly teams: Promise<ReadonlyMap<string, string> | undefined | "unchecked">; settled: boolean }>()
 /**
  * A read or sync still running after this long is not waited on again (a Worker request that ended can drop
  * its fetch, leaving the promise unsettled for good): Stack's read gives up within about 12 s, a sync within 10 s.
@@ -68,7 +70,10 @@ export const within = <T>(p: Promise<T>, ms: number): Promise<{ readonly done: t
  * refused the app's own active team as not a member).
  */
 export const stackTeamsOf = async (env: Env, user: string, stackUser: string | undefined, deps: StackHealDeps): Promise<Map<string, string>> =>
-  new Map((await stackTeamsRead(env, user, stackUser, deps)) ?? [])
+  new Map(ifRead(await stackTeamsRead(env, user, stackUser, deps)) ?? [])
+
+/** A read's teams, or undefined when Stack (or the API, over FRONT_LINK) was not asked or did not answer. */
+const ifRead = (teams: ReadonlyMap<string, string> | undefined | "unchecked") => (teams === "unchecked" ? undefined : teams)
 
 /**
  * stackTeamsOf's read, telling "Stack answered" (its teams, maybe none) from "Stack was not asked or did not answer"
@@ -76,7 +81,7 @@ export const stackTeamsOf = async (env: Env, user: string, stackUser: string | u
  * again. memberCheck refuses "not a member" only on an answer (prod 2026-11-24: an unread Stack refused the probe
  * account's own selected team as auth.forbidden on every mint, where a retry would have healed it).
  */
-const stackTeamsRead = async (env: Env, user: string, stackUser: string | undefined, deps: StackHealDeps): Promise<ReadonlyMap<string, string> | undefined> => {
+const stackTeamsRead = async (env: Env, user: string, stackUser: string | undefined, deps: StackHealDeps): Promise<ReadonlyMap<string, string> | undefined | "unchecked"> => {
   if (!deps.stack || !stackUser) return new Map()
   const stack = deps.stack
   const now = deps.now()
@@ -85,7 +90,7 @@ const stackTeamsRead = async (env: Env, user: string, stackUser: string | undefi
   if (healedAt.size >= HEALED_MAX) healedAt.clear()
   // Published before the pace token is asked for, so a concurrent check waits on this read instead of asking for a
   // token of its own and, without one, refusing a real member while the read runs (review F1 on cmux#42958).
-  let entry: { readonly at: number; readonly teams: Promise<ReadonlyMap<string, string> | undefined>; settled: boolean } | undefined
+  let entry: { readonly at: number; readonly teams: Promise<ReadonlyMap<string, string> | undefined | "unchecked">; settled: boolean } | undefined
   // Stack was not asked (no token) or did not answer: nothing is kept for the window, so the next check asks again.
   const unread = (): undefined => {
     if (entry !== undefined && healedAt.get(user) === entry) healedAt.delete(user)
@@ -93,14 +98,15 @@ const stackTeamsRead = async (env: Env, user: string, stackUser: string | undefi
   }
   const teams = Promise.resolve()
     .then(() => deps.pace().catch(() => false))
-    .then(async (paced): Promise<ReadonlyMap<string, string> | undefined> => {
+    .then(async (paced): Promise<ReadonlyMap<string, string> | undefined | "unchecked"> => {
       if (!paced) return unread()
       try {
         const ids = await stack.listUserTeams(stackUser)
         return new Map(ids.map((id) => [stackTeamIdFor(env.STACK_PROJECT_ID, id), id] as const))
       } catch (e) {
         logged("stack teams unreadable", e)
-        return unread()
+        // The front's FRONT_LINK call failed (front-link.ts): every waiter on this read learns the API was not asked.
+        return e instanceof LinkUnchecked ? (unread(), "unchecked" as const) : unread()
       }
     })
   entry = { at: now, teams, settled: false }
@@ -166,8 +172,11 @@ export const refreshTeam = (env: Env, team: string, stackTeam: string, user: str
   return run
 }
 
-/** A membership answer: the role (null = not a member, by TeamDO and Stack), or `pending`: the step still running past its budget. */
-export type MemberCheck = { readonly role: string | null } | { readonly pending: string }
+/**
+ * A membership answer: the role (null = not a member, by TeamDO and Stack), or `pending`: the step still running past
+ * its budget; `unchecked` on a pending Stack read when the front's FRONT_LINK call failed (front.ts forwards then).
+ */
+export type MemberCheck = { readonly role: string | null } | { readonly pending: string; readonly unchecked?: true }
 
 export interface MemberCheckOptions {
   readonly readMs?: number
@@ -194,6 +203,7 @@ export const memberCheck = async (env: Env, team: string, user: string, stackUse
     const teams = await stackTeamsRead(env, user, stackUser, deps)
     // Stack was not asked or did not answer: not known to be outside the team, so ask again later.
     if (teams === undefined) return { pending: "reading your teams from Stack" }
+    if (teams === "unchecked") return { pending: "reading your teams from Stack", unchecked: true }
     const stackTeam = teams.get(team)
     if (stackTeam === undefined) return { role: null }
     step = "syncing the team from Stack"

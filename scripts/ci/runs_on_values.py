@@ -72,7 +72,7 @@ import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in
 # glaeda-cmux-runner's runner_label(): the static label only the runner registered under that name carries.
 RUNNER_NAME_LABEL = re.compile(r"glaeda-runner-[a-z0-9][a-z0-9._-]*")
 # A mini or perf host's name (tests/test_ci_runs_on_fallback.py on feat-cmux-next keeps the same list).
-HOST_NAME = re.compile(r"cmux\d+s?(?:-perf)?|cmuxs-mac-mini-\d+|cmux-austin-mini-\d+|cmux-lawrence|cmux\d+s?-mac-mini(?:-\d+)?")
+HOST_NAME = re.compile(r"cmux\d+s?(?:-perf)?|cmux-austin-mini-\d+|cmux\d*s?-mac-mini(?:-\d+)?")
 # The variables runner_label_policy.py lets hold a runner's own name label (nightly_runner_reason()).
 RUNNER_NAME_VARIABLES = ("CI_IOS_INTERNAL_RUNNER", "CI_NIGHTLY_NEXT_TRUSTED_RUNNER", "CI_NIGHTLY_TRUSTED_RUNNER")
 VARIABLE = re.compile(r"\bvars\.([A-Za-z0-9_]+)\b")

@@ -96,10 +96,11 @@ public struct ProvisionalTab: Sendable, Hashable {
         store.intentLog.noteCreatedToReport(id, page: provisional.conversation?.page != nil, tab: tab)
     }
 
-    /// The provisional tab a create intent shows: a created tab's, or a new workspace's first tab.
+    /// The provisional tab a create intent shows: a created tab's, a split's, or a new workspace's first tab.
     private static func createdTab(of intent: Intent) -> TabSnapshot? {
         switch intent {
         case .createTab(_, let provisional): provisional
+        case .splitPane(_, _, _, let provisional): provisional.tab
         case .createWorkspace(let provisional, _): provisional.tab
         default: nil
         }
@@ -135,6 +136,11 @@ public struct ProvisionalTab: Sendable, Hashable {
     /// (tab-spam-race).
     @MainActor static func matched(_ event: DaemonEvent, in store: DaemonStore) {
         guard case .tabAdded(let delta) = event, delta.clientTransactionID == nil else { return }
+        // A reopened tab comes back under its own id: the stand-in a reopen shows for that tab gives way in this apply (``ClosedTabLook``).
+        if let id = delta.entity.tabResourceID, let reopen = store.closedLooks.reopening.first(where: { $0.look.tab == id }) {
+            store.intentLog.noteCreated(reopen.transaction, surface: delta.surface)
+            return store.carry(reopen.look, to: delta.surface)
+        }
         if delta.entity.kind == .pty, let terminal = delta.entity.terminalID {
             return claimTerminal(delta.surface, terminal: terminal, in: store)
         }

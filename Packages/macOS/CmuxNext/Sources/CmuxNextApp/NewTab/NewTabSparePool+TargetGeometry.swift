@@ -19,22 +19,30 @@ extension NewTabSparePool {
         held = false
         scheduleWarm()
     }
-    func fitParked() {
-        spareFrames.cancel()
-        guard let content = parking.superview else { return }
-        let size = targetPaneSize ?? content.bounds.size
-        schedulePrepare()
-        BenchSpans.measure("pool.fit") {
-            spareFrames.fit(parking: parking, content: content, size: size, opening: refills.isOpening, views: slot.all, snapshot: snapshotParked)
-        }
+    /// What the parked pages' turns at rest read (`AgentPaneParkedSpares`): the pane a Cmd-T fills, whether the app is busy
+    /// (an open in flight, input not rested, the target window's layout moving or resizing), the spares and their split sizes.
+    var parkedHost: AgentPaneParkedSpares.Host {
+        .init(size: { [weak self] in self?.targetPaneSize }, busy: { [weak self] in self?.parkedBusy ?? true }, inputs: { [weak self] in self?.services.inputDispatch.inputCount ?? 0 }, whenInput: { [weak self] in self?.services.inputDispatch.onInput = $0 },
+              views: { [weak self] in self?.slot.all ?? [] }, splits: { [weak self] in self?.splitSizes(for: $0) }, span: { BenchSpans.measure($0, $1) }, surplus: { [weak self] in self?.slot.takeSurplus() }, returned: { [weak self] in self?.returned($0) ?? false })
     }
-    func paneLayoutDidChange(in window: NSWindow?) { guard let window, window === target, parking.superview != nil else { return }; if services.windows.controllers.first(where: { $0.window === window })?.content?.layoutView.isInLayoutMotion == true { spareFrames.cancel() }; if targetIdentity != preparedFor { schedulePrepare() }; services.windows.controllers.first { $0.window === window }?.content?.layoutView.whenSettled("NewTabSparePool.fit", after: Self.fitSettle, on: fits) { [weak self] in self?.fitParked() } }
-    func snapshotParked(_ view: AgentPaneView) { spareFrames.snapshot(view, parking: parking, covers: covers, parked: { [weak self] in view.superview === self?.parking && self?.slot.all.contains { $0 === view } == true }, after: { [weak self, weak view] in if let view { self?.prefetchSplits(view) } }) }
+    private var targetLayout: LayoutRootView? { services.windows.controllers.first { $0.window === target }?.content?.layoutView }
+    private var parkedBusy: Bool { refills.isOpening || !services.inputDispatch.inputQuiet(for: parked.quiet) || targetLayout?.isInLayoutMotion == true || target?.inLiveResize == true }
+    /// The pane the spare is parked for changed (its size, focus, selected tab; each frame of a divider drag): no layout here.
+    func paneLayoutDidChange(in window: NSWindow?) {
+        onPaneLayoutChange?()
+        guard let window, window === target, parking.superview != nil else { return }
+        if targetIdentity != preparedFor { schedulePrepare() }
+        parked.layoutChanged(moving: targetLayout?.isInLayoutMotion == true)
+    }
     static func splitContentSize(in pane: PaneController, zone: PaneDropZone) -> NSSize? { guard var size = pane.workspace?.layoutView.newSplitPaneSize(splitting: pane.layoutPaneID, zone: zone) else { return nil }; let full = newTabContentSize(in: pane); size.width = max(0, size.width - (pane.view.bounds.width - full.width)); size.height = max(0, size.height - (pane.view.bounds.height - full.height)); return size }
     static func dividerContentSize(in pane: PaneController, insertion: DividerInsertion) -> NSSize? { guard let change = insertion.sizing.first, let size = pane.workspace?.layoutView.newDividerPaneSize(splitting: change.split, ratio: change.ratio) else { return nil }; let full = newTabContentSize(in: pane); return NSSize(width: max(0, size.width - (pane.view.bounds.width - full.width)), height: max(0, size.height - (pane.view.bounds.height - full.height))) }
-    func prefetchSplits(_ view: AgentPaneView) {
-        guard !spareFrames.active, !refills.isOpening, view.superview === parking, view === slot.peek, let pane = targetPane, pane.workspace?.layoutView.isInLayoutMotion != true, view.model.hasPainted else { return }
-        let full = Self.newTabContentSize(in: pane), identity = targetIdentity, frames = AgentPaneNewTabFrame.shared, appearance = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]), generation = frames.generation, sizes = [PaneDropZone.right, .bottom].compactMap { Self.splitContentSize(in: pane, zone: $0) }, cached = sizes.filter { frames.image(size: $0, appearance: appearance) != nil }, plan = NewPlacementPlan.newTabPrefetch(parked: full, splits: sizes, cached: cached), attempt: [AnyHashable] = [ObjectIdentifier(view), generation, full.width, full.height, appearance?.rawValue ?? ""] + (identity ?? []) + sizes.flatMap { [AnyHashable($0.width), AnyHashable($0.height)] }
-        spareFrames.prefetch(view: view, parking: parking, covers: covers, frames: frames, appearance: appearance, generation: generation, full: full, plan: plan, attempt: attempt, valid: { [weak self, weak view, weak pane] in guard let self, let view, let pane else { return false }; return !self.refills.isOpening && view === self.slot.peek && view.superview === self.parking && self.targetIdentity == identity && self.targetPaneSize == full && pane.workspace?.layoutView.isInLayoutMotion != true }, finished: { [weak self, weak view] in guard let self, let view else { return }; if view.superview === self.parking, view === self.slot.peek { self.snapshotParked(view) } }, invalidated: { [weak self] in guard let self else { return }; self.paneLayoutDidChange(in: self.target) })
+    /// The pane content sizes a split of the target pane gives, for `view`'s split frames; nil while it is not the next spare, an open is in flight or the layout moves.
+    func splitSizes(for view: AgentPaneView) -> AgentPaneParkedSpares.Splits? {
+        guard !refills.isOpening, view === slot.peek, let pane = targetPane, pane.workspace?.layoutView.isInLayoutMotion != true else { return nil }
+        let full = Self.newTabContentSize(in: pane), identity = targetIdentity, sizes = [PaneDropZone.right, .bottom].compactMap { Self.splitContentSize(in: pane, zone: $0) }
+        return .init(full: full, sizes: sizes, identity: identity ?? [], renders: { NewPlacementPlan.newTabPrefetch(parked: full, splits: sizes, cached: $0) }, valid: { [weak self, weak view, weak pane] in
+            guard let self, let view, let pane else { return false }
+            return !self.refills.isOpening && view === self.slot.peek && view.superview === self.parking && self.targetIdentity == identity && self.targetPaneSize == full && pane.workspace?.layoutView.isInLayoutMotion != true
+        })
     }
 }

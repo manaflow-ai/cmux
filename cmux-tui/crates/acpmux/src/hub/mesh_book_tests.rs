@@ -745,7 +745,7 @@ async fn a_book_miss_asks_for_a_fresh_read_before_refusing() {
 
     // No relay: no read is coming, so the gate and resolve answer the miss at once.
     let began = tokio::time::Instant::now();
-    assert!(hub.mesh_book_machine_fresh("d-b").await.is_none());
+    assert!(hub.mesh_book_machine_settled("d-b").await.is_none());
     let err = hub.transfer_hub(&json!({"resolve": "machine-b"})).await.expect_err("unlisted");
     assert!(err.message.contains("not one of your machines"), "{}", err.message);
     assert_eq!(began.elapsed(), std::time::Duration::ZERO);
@@ -756,7 +756,7 @@ async fn a_book_miss_asks_for_a_fresh_read_before_refusing() {
     // A gate's miss asks for a heartbeat and admits the machine the next read lists.
     let gate = {
         let hub = hub.clone();
-        tokio::spawn(async move { hub.mesh_book_machine_fresh("d-b").await })
+        tokio::spawn(async move { hub.mesh_book_machine_settled("d-b").await })
     };
     let resolve = {
         let hub = hub.clone();
@@ -775,7 +775,7 @@ async fn a_book_miss_asks_for_a_fresh_read_before_refusing() {
     let began = tokio::time::Instant::now();
     let gate = {
         let hub = hub.clone();
-        tokio::spawn(async move { hub.mesh_book_machine_fresh("d-z").await })
+        tokio::spawn(async move { hub.mesh_book_machine_settled("d-z").await })
     };
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     hub.apply_mesh_book(book(), "person-1", Some("d-a"));
@@ -874,6 +874,108 @@ fn an_ssh_peers_hub_heartbeat_is_kept_for_the_offline_verdict() {
     hub.apply_mesh_book(book(), "person-1", Some("d-a"));
     assert_eq!(hub.mesh_book_beat("ssh-box"), Some(5));
     assert_eq!(hub.mesh_book_beat("teammate-box"), None, "a teammate's machine is not mine");
+}
+
+/// The first book read after a hub stall past the 30 s row TTL lists only the machines the hub
+/// heard from since: a live machine still in its heartbeat backoff is missing from it. Its gates
+/// wait for a read to list it again instead of refusing it (2026-12-01 04:48Z: two lane machines
+/// each "not listed" for the other), and admit only what a
+/// read lists: a machine never listed, or not back in time, is still refused.
+#[cfg(feature = "hub-carrier")]
+#[tokio::test]
+async fn a_machine_a_read_after_a_hub_stall_drops_is_admitted_once_listed_again() {
+    let hub = hub();
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    assert_eq!(hub.mesh_book_machine("d-b").as_deref(), Some("machine-b"));
+
+    // The partial read: machine-b's row expired during the stall.
+    let mut partial = book();
+    partial.daemons.retain(|d| d.daemon_id != "d-b");
+    hub.apply_mesh_book(partial, "person-1", Some("d-a"));
+    assert_eq!(hub.mesh_book_machine("d-b"), None, "the bare lookup misses it");
+    assert!(hub.mesh_book_dropped_lately("d-b"));
+    assert!(hub.mesh_book_dropped_lately("machine-b"), "by host too");
+    assert!(!hub.mesh_book_dropped_lately("d-never"));
+
+    // Never listed: refused at once, with no wait.
+    let started = std::time::Instant::now();
+    assert_eq!(hub.mesh_book_machine_settled("d-never").await, None);
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+
+    // Dropped a moment ago: the gate waits, and the next read listing it admits it.
+    let waiter = {
+        let hub = hub.clone();
+        tokio::spawn(async move { hub.mesh_book_machine_settled("d-b").await })
+    };
+    let resolve = {
+        let hub = hub.clone();
+        tokio::spawn(async move {
+            hub.mesh_book_listed_within("machine-b", true, std::time::Duration::from_secs(5)).await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    assert_eq!(waiter.await.unwrap().as_deref(), Some("machine-b"));
+    assert_eq!(resolve.await.unwrap(), Some(("d-b".to_owned(), "machine-b".to_owned())));
+    assert!(!hub.mesh_book_dropped_lately("d-b"), "listed again, no longer dropped");
+
+    // Dropped and not back within the wait: refused.
+    let mut partial = book();
+    partial.daemons.retain(|d| d.daemon_id != "d-b");
+    hub.apply_mesh_book(partial, "person-1", Some("d-a"));
+    let gone =
+        hub.mesh_book_listed_within("d-b", false, std::time::Duration::from_millis(100)).await;
+    assert_eq!(gone, None);
+}
+
+/// The fresh read alone does not cover a hub stall past the row TTL: the read after this
+/// daemon's own heartbeat still lacks a machine sitting in its heartbeat backoff (2026-12-01
+/// 04:48Z). A gate asks for a fresh read, and for a machine a read dropped a moment ago keeps
+/// reading until its bound, inside the dialer's 10 s answer wait; a machine no read listed is
+/// refused right after the fresh read.
+#[cfg(feature = "hub-carrier")]
+#[tokio::test(start_paused = true)]
+async fn a_dropped_machine_the_fresh_read_still_misses_is_waited_for_within_the_gate_bound() {
+    let hub = hub();
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    let beat = Arc::new(crate::server::mesh_relay::Beat::new());
+    *hub.mesh_beat.lock().unwrap() = Arc::downgrade(&beat);
+    let partial = || {
+        let mut partial = book();
+        partial.daemons.retain(|d| d.daemon_id != "d-b");
+        partial
+    };
+    hub.apply_mesh_book(partial(), "person-1", Some("d-a"));
+    assert!(hub.mesh_book_dropped_lately("d-b"));
+
+    let began = tokio::time::Instant::now();
+    let gate = {
+        let hub = hub.clone();
+        tokio::spawn(async move { hub.mesh_book_machine_settled("d-b").await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    beat.take_for_test();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    // The read after the heartbeat: machine-b is still in its backoff.
+    hub.apply_mesh_book(partial(), "person-1", Some("d-a"));
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert!(!gate.is_finished(), "a dropped machine is waited for past the fresh read's miss");
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    assert_eq!(gate.await.expect("join").as_deref(), Some("machine-b"));
+    assert!(began.elapsed() < super::mesh_book::GATE_RELIST_WAIT);
+
+    // Never listed: refused once the read after the heartbeat misses it, not at the bound.
+    let began = tokio::time::Instant::now();
+    let gate = {
+        let hub = hub.clone();
+        tokio::spawn(async move { hub.mesh_book_machine_settled("d-z").await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    beat.take_for_test();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    assert!(gate.await.expect("join").is_none());
+    assert!(began.elapsed() < std::time::Duration::from_secs(1));
 }
 
 #[tokio::test]

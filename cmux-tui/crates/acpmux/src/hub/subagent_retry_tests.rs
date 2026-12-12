@@ -10,14 +10,14 @@ use tokio::sync::mpsc;
 
 /// A hub with one chat (a stand-in agent) and `delays` as `autoResumeDelaysMs`.
 async fn chat(delays: Vec<u64>) -> (Arc<Hub>, Arc<Session>, mpsc::Sender<String>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     chat_argv(delays, json!(["python3", fake])).await
 }
 
 /// A chat whose every prompt fails (a bad request, which no turn retry takes up): a retry's turn
 /// that never answered it, so its next attempt comes (an answered one declines the retries).
 async fn failing_chat(delays: Vec<u64>) -> (Arc<Hub>, Arc<Session>, mpsc::Sender<String>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let error = "FAKE_PROMPT_ERROR=API Error: 400 invalid_request_error";
     chat_argv(delays, json!(["env", error, "python3", fake])).await
 }
@@ -797,7 +797,7 @@ async fn stop_and_close_end_an_attempt_in_flight() {
 #[tokio::test]
 async fn a_restart_settles_an_attempt_left_in_flight() {
     let dir = std::env::temp_dir().join(format!("acpmux-inflight-{}", uuid::Uuid::now_v7()));
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -882,7 +882,7 @@ async fn a_restart_settles_an_attempt_left_in_flight() {
 /// its entries, as a restart does, and re-arms a subagent a transient error failed (#55385).
 #[tokio::test]
 async fn an_import_settles_an_attempt_left_in_flight() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let dirs: Vec<std::path::PathBuf> = (0..3)
         .map(|_| std::env::temp_dir().join(format!("acpmux-inflight-{}", uuid::Uuid::now_v7())))
         .collect();
@@ -924,7 +924,7 @@ async fn an_import_settles_an_attempt_left_in_flight() {
 #[tokio::test]
 async fn a_restored_paused_queue_loses_an_unsent_subagent_retry_prompt() {
     let dir = std::env::temp_dir().join(format!("acpmux-stale-retry-{}", uuid::Uuid::now_v7()));
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",

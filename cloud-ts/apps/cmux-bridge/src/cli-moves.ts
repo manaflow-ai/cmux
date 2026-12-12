@@ -1,12 +1,12 @@
 import { CloudClient } from "@cloud-ts/client";
-import { AcpmuxSocket, socketPath } from "./acpmux.ts";
-import { accountAuth } from "./auth.ts";
+import { AcpmuxSocket, socketFor, socketPath } from "./acpmux.ts";
+import { accountAuth, parseMinted } from "./auth.ts";
 import { optionsFromEnv } from "./config.ts";
 import { localAgents } from "./extras.ts";
 import { GithubLogin } from "./github.ts";
 import { hostIdOf } from "./host.ts";
 import { commandLogin, envLogin, firstLogin, loginMayGoTo } from "./model-login.ts";
-import { AutoCloud, type MoveDeps, MoveRegistry, failureOf, movePaths, place } from "./moves.ts";
+import { AutoCloud, type MoveDeps, MoveRegistry, failureOf, movePaths, place, stepper } from "./moves.ts";
 import { SessionStore } from "./state.ts";
 
 // The move commands of `cmux-cloud-v2`, for a terminal, a script, an agent, or the app at
@@ -16,7 +16,7 @@ import { SessionStore } from "./state.ts";
 //   cmux-cloud-v2 move --session CHAT --on cloud|local|auto [--force] [--interrupt] [--json]
 //   cmux-cloud-v2 presence --state sleeping|awake [--json]     one AutoCloud hand-off, now
 //   cmux-cloud-v2 auto                                         the AutoCloud loop, until stopped
-//   cmux-cloud-v2 github --session CHAT [status|connect|carry|forget|device] [--json]
+//   cmux-cloud-v2 github --session CHAT [status|connect|carry|forget] [--json]
 //
 // CHAT is a chat of the agent daemon (a local chat to move, or the Cloud chat that shows a
 // moved one), a Cloud v2 thread, or a moved chat's id. Settings come from the environment the
@@ -31,20 +31,39 @@ type Env = Record<string, string | undefined>;
  * signs in through the app, and was answered "sign in to cmux".
  */
 export function moveClient(env: Env, url?: string): CloudClient {
-  const o = optionsFromEnv({ ...env, ...(url ? { CMUX_CLOUD_V2_URL: url } : {}) });
-  const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
-  accountAuth(opts, o.tokenCommand);
-  return new CloudClient(opts);
+  return signedMoveClient(env, url).client;
 }
 
-function deps(f: Flags, env: Env): MoveDeps & { store: SessionStore } {
+/**
+ * moveClient, and `warm`: starts what the first call waits on, the account token and the connection to the control
+ * plane, so they run while the move reads and stops the local session instead of in front of its first call. A token
+ * `cmux move` minted while it started this process (CMUX_CLOUD_V2_TOKEN_SEED, the `cmux --json auth token` answer) is
+ * taken as the first one: no second mint.
+ */
+export function signedMoveClient(env: Env, url?: string): { client: CloudClient; warm: () => void } {
+  const o = optionsFromEnv({ ...env, ...(url ? { CMUX_CLOUD_V2_URL: url } : {}) });
+  const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
+  const seed = parseMinted(env.CMUX_CLOUD_V2_TOKEN_SEED);
+  const auth = accountAuth(opts, o.tokenCommand, seed ? { seed } : {});
+  const warm = () => {
+    void auth.ready(0).catch(() => false);
+    // Any answer will do: it leaves an open connection (DNS, TLS) for the first real call.
+    void fetch(`${o.baseUrl.replace(/\/+$/, "")}/v1/health`, { signal: AbortSignal.timeout(10_000) })
+      .then((r) => r.body?.cancel())
+      .catch(() => undefined);
+  };
+  return { client: new CloudClient(opts), warm };
+}
+
+function deps(f: Flags, env: Env): MoveDeps & { store: SessionStore; warm: () => void } {
   const o = optionsFromEnv({ ...env, ...(typeof f.url === "string" ? { CMUX_CLOUD_V2_URL: f.url } : {}) });
-  const client = moveClient(env, typeof f.url === "string" ? f.url : undefined);
+  const { client, warm } = signedMoveClient(env, typeof f.url === "string" ? f.url : undefined);
   return {
     client,
+    warm,
     registry: new MoveRegistry(movePaths(o.statePath).registry),
     store: new SessionStore(o.statePath),
-    local: new AcpmuxSocket(typeof f.socket === "string" ? f.socket : socketPath(env), localAgents(env)),
+    local: new AcpmuxSocket(typeof f.socket === "string" ? socketFor(f.socket) : socketPath(env), localAgents(env)),
     hostId: hostIdOf(env),
     home: (typeof f.home === "string" ? f.home : env.CMUX_CLOUD_V2_HARNESS_HOME) || undefined,
     size: o.size,
@@ -64,6 +83,9 @@ const print = (f: Flags, value: unknown, words: string) => console.log(f.json ==
 /** Runs one of the commands above; answers the process exit code. */
 export async function moveCommand(cmd: string, f: Flags, env: Env = process.env): Promise<number> {
   const d = deps(f, env);
+  const t = stepper();
+  const t0 = performance.now();
+  const timings = () => ({ steps: t.steps, totalMs: Math.round(performance.now() - t0) });
   try {
     if (cmd === "move") {
       const on = f.on;
@@ -71,7 +93,9 @@ export async function moveCommand(cmd: string, f: Flags, env: Env = process.env)
         console.error("usage: cmux-cloud-v2 move --session CHAT --on cloud|local|auto [--force] [--interrupt] [--json]");
         return 2;
       }
-      const r = await place(d, f.session, on, { force: f.force === true, interrupt: f.interrupt === true });
+      d.warm();
+      const r = await place({ ...d, step: t.step }, f.session, on, { force: f.force === true, interrupt: f.interrupt === true });
+      if (r.status === "moved") Object.assign(r, timings());
       print(f, r, r.status === "already" ? `already ${r.place === "cloud" ? "in Cloud" : "on this computer"}` : r.status === "set" ? `set to ${r.policy}` : `moved to ${r.place === "cloud" ? "Cloud" : "this computer"}`);
       return 0;
     }
@@ -93,21 +117,10 @@ export async function moveCommand(cmd: string, f: Flags, env: Env = process.env)
       const chat = typeof f.session === "string" ? f.session : "";
       const threadId = chat.startsWith("th_") ? chat : (d.store.get(chat)?.threadId ?? d.registry.find(chat)?.threadId);
       if (!threadId) {
-        console.error("usage: cmux-cloud-v2 github --session CHAT [status|connect|carry|forget|device] [--json]  (a chat that has started)");
+        console.error("usage: cmux-cloud-v2 github --session CHAT [status|connect|carry|forget] [--json]  (a chat that has started)");
         return 2;
       }
       const gh = new GithubLogin(d.client, env);
-      if (f.device === true) {
-        // GitHub's device sign-in: show the code, then wait for the person (at most the code's life).
-        let m = await gh.device(threadId);
-        console.error(`open ${m.device!.verificationUri} and enter ${m.device!.userCode}`);
-        while (m.device?.state === "pending") {
-          await Bun.sleep(5_000);
-          m = await gh.status(threadId);
-        }
-        print(f, m, `device sign-in: ${m.device?.state}${m.user ? ` (${m.user})` : ""}`);
-        return m.device?.state === "done" ? 0 : 1;
-      }
       const m = f.connect === true ? await gh.connect(threadId) : f.carry === true ? await gh.carry(threadId) : f.forget === true ? await gh.forget(threadId) : await gh.status(threadId);
       print(f, m, [`login: ${m.login}${m.user ? ` (${m.user})` : ""}`, `repo: ${m.repo ?? "none"}`, m.needs ? `needs: ${m.needs}` : `credential: ${m.source ?? "none"}`, ...(m.connectUrl ? [`open: ${m.connectUrl}`] : [])].join("\n"));
       return 0;
@@ -115,7 +128,7 @@ export async function moveCommand(cmd: string, f: Flags, env: Env = process.env)
     return 2;
   } catch (e) {
     const failure = failureOf(e);
-    if (f.json === true) console.log(JSON.stringify({ error: failure }));
+    if (f.json === true) console.log(JSON.stringify({ error: failure, ...(cmd === "move" ? timings() : {}) }));
     else console.error(`${failure.message}${failure.files?.length ? `\n${failure.files.join("\n")}` : ""}`);
     return 1;
   } finally {

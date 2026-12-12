@@ -53,9 +53,8 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         }
     }, teardown: { $0.teardown() }, workspace: { $0.workspace }, isReserved: { [weak self] in self?.services.daemon.store.reserves($0) ?? false })
     private(set) lazy var prewarm = WorkspacePrewarmer<WorkspaceContentController>(owner: "WorkspacePrewarm", on: services.mainWork, hooks: prewarmHooks) // what this window likely shows next, warmed within a memory budget (workspace-prewarm-DESIGN.md)
-    /// Workspaces Toggle Left/Right/Top/Bottom Dock created for an empty edge, docked there once the daemon reports
-    /// them (`arrangeOnScreen`). In memory only.
-    var pendingDocks: [String: DockEdge] = [:]
+    /// In-memory dock coordination: pending docks, in-flight empty-edge creates, and last shown id (`WindowDockControllerState`).
+    var dockState = WindowDockControllerState()
     /// The Chief panel's view (`WindowController+ChiefPanel`), made the first time it shows.
     var chiefPanelView: ChiefPanelView?
     /// A link clicked in the Chief while Home fills the window: until this instant, the next workspace shown gets
@@ -96,7 +95,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     private(set) lazy var topPages = TopPageHost(services: services)
 
     /// A new shell window's size (no saved frame).
-    static let defaultSize = NSSize(width: 1100, height: 720)
+    static let defaultSize = WindowPlacement.newWindowSize
 
     init(state: WindowState, services: AppServices, frame: NSRect?) {
         self.state = state
@@ -224,11 +223,10 @@ final class WindowController: NSWindowController, NSWindowDelegate {
 
     private func observeWorkspace() {
         let machines = services.machines
-        let cloud = services.cloud
         let windows = services.windows
         let state = state
         workspaceObservation = Task { [weak self] in
-            for await _ in ObservationStream({ Self.readShowInputs(state, cloud: cloud, machines: machines, windows: windows) }) {
+            for await _ in ObservationStream({ Self.readShowInputs(state, machines: machines, windows: windows) }) {
                 self?.showWorkspace(requested: state.workspaceID)
                 // A parked terminal (the classic migration's background workspaces) starts on its first show.
                 if let id = state.workspaceID, let (workspace, daemon) = machines.workspace(id: id) { daemon.wakeParkedTabs(in: workspace) }
@@ -255,9 +253,8 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// Reads what `showWorkspace` depends on (the request, each machine's workspace list): O(machines), no id list.
-    private static func readShowInputs(_ state: WindowState, cloud: CloudService, machines: MachineRegistry, windows: WindowManager) {
-        _ = (state.workspaceID, state.page, state.machineID, cloud.hasLoadedMachines, multiViewEnabled, LayoutTunables.dockedWorkspaces.value)
-        _ = creationKey(state, cloud, machines)
+    private static func readShowInputs(_ state: WindowState, machines: MachineRegistry, windows: WindowManager) {
+        _ = (state.workspaceID, state.page, state.machineID, multiViewEnabled, LayoutTunables.dockedWorkspaces.value)
         _ = windows.registry.members(of: state.id)
         for daemon in machines.daemons { _ = (daemon.store.isLoaded, daemon.store.workspaces.count) }
     }
@@ -279,9 +276,8 @@ final class WindowController: NSWindowController, NSWindowDelegate {
             parked[id] = nil
             controller.teardown()
         }; prewarm.prune { id, controller in !unlisted.contains(id) && machines.workspace(id: id)?.0 === controller.workspace } // and a warm-up's
-        if state.page.map(showTopPage) == true || showCreation() { return arrangeOnScreen() }
+        if state.page.map(showTopPage) == true { return arrangeOnScreen() }
         if let requested, let (workspace, daemon) = machines.workspace(id: requested) { return showsHomePage(instead: workspace) ? () : show(workspace, on: daemon) }
-        if requested != nil, state.machineID != MachineRegistry.localID, isWaiting(for: state.machineID) || showPausedMachine(state.machineID) { return }
         if let requested, services.windows.claims.awaits(requested, in: state.id) { return content == nil ? showConnecting() : () }  // keeps the request
         let members = services.windows.registry.members(of: state.id)
         if let (workspace, daemon) = members.lazy.compactMap({ machines.workspace(id: $0) }).first { state.shownVia = "showWorkspace-fallback"; return showsHomePage(instead: workspace) ? () : show(workspace, on: daemon) }
@@ -304,11 +300,6 @@ final class WindowController: NSWindowController, NSWindowDelegate {
                 if self?.content != nil { return }
             }
         }
-    }
-
-    private func isWaiting(for machineID: String) -> Bool {
-        let cloud = services.cloud, session = services.machines.session(machineID)
-        return CloudWorkspaceWait(signedIn: cloud.isSignedIn || cloud.auth.isRestoring, machinesLoaded: cloud.hasLoadedMachines, machineLive: session?.machine.status.isLive, mirrored: session?.daemon.store.isLoaded == true).waits
     }
 
     private func show(_ workspace: WorkspaceModel, on daemon: DaemonService) {
@@ -339,7 +330,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         DebugWorkspaceSwitch.mark(self, "sidebar")
         // Catch up parked workspace theme/background before unhiding its view, so no stale color shows on switch.
         services.themes.contentDidShow(controller)
-        root.show(controller.contentView); controller.layoutView.releaseHeldAttention { [hold = root.paintHold, view = controller.contentView] release in hold.kept.map { $0 !== view && hold.afterHold(of: $0, release) } ?? false } // never on the kept workspace
+        root.show(controller.contentView); controller.layoutView.releaseHeldAttention { [hold = root.paintHold, view = controller.contentView] release in hold.releaseAfterHoldOrFirstPaint(of: view, release) } // never on the kept workspace
         DebugWorkspaceSwitch.mark(self, "root")
         arrangeOnScreen() // with `sidebar.multiView`, the workspaces shown beside it
         // Only the room's own views (sidebar, titlebar, backdrop) run their theme hook and blend; content never blends.
@@ -414,7 +405,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         services.windows.recordSaver.geometryDidChange(state)
     }
     func windowDidChangeScreen(_ notification: Notification) {
-        services.windows.recordSaver.geometryDidChange(state)
+        services.windows.recordSaver.geometryDidChange(state, moved: false)
         BackdropImageStore.shared.desktop.windowDidChange()
         if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) }
     }
@@ -431,7 +422,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     /// An incognito window closes its workspaces: it asks first while one
     /// of its terminals runs a program (`IncognitoCloseConfirmation`).
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard !closeConfirmed, services.windows.isIncognito(window: state.id) else { return !fadeOutThenClose(sender) }
+        guard services.onboarding.immersiveController?.isLockingWindow(sender) != true else { return false }; guard !closeConfirmed, services.windows.isIncognito(window: state.id) else { return !fadeOutThenClose(sender) }
         IncognitoCloseConfirmation.confirm(windows: [state.id], sheetOn: sender, services) { [weak self, weak sender] ok in
             guard ok, let self, let sender else { return }
             closeConfirmed = true
@@ -465,7 +456,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         pagePresentation = nil; chiefPanelView?.closeLauncher() // the floating Chief's own window goes with this one
         services.keyRouter.cancelChord()
         removeHistoryObserver()
-        services.windows.windowWillClose(self)
+        if let window { services.onboarding.immersiveController?.handleWindowWillClose(window) }; services.windows.windowWillClose(self)
     }
 }
 
@@ -509,7 +500,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
 
     /// Zoom without AppKit's blocking animation (``WindowZoom``): every entrypoint comes here.
     private let zoomState = WindowZoom()
-    override func zoom(_ sender: Any?) { if !zoomState.zoom(self) { super.zoom(sender) } }
+    override func zoom(_ sender: Any?) { if !((windowController as? WindowController)?.services.onboarding.immersiveController?.isLockingWindow(self) == true), !zoomState.zoom(self) { super.zoom(sender) } }; override func performZoom(_ sender: Any?) { if !((windowController as? WindowController)?.services.onboarding.immersiveController?.isLockingWindow(self) == true) { super.performZoom(sender) } }; override func performMiniaturize(_ sender: Any?) { if !((windowController as? WindowController)?.services.onboarding.immersiveController?.isLockingWindow(self) == true) { super.performMiniaturize(sender) } }; override func miniaturize(_ sender: Any?) { if !((windowController as? WindowController)?.services.onboarding.immersiveController?.isLockingWindow(self) == true) { super.miniaturize(sender) } }; override func performClose(_ sender: Any?) { if !((windowController as? WindowController)?.services.onboarding.immersiveController?.isLockingWindow(self) == true) { super.performClose(sender) } }; override func toggleFullScreen(_ sender: Any?) { if !((windowController as? WindowController)?.services.onboarding.immersiveController?.isLockingWindow(self) == true) { super.toggleFullScreen(sender) } }
     override var isZoomed: Bool { zoomState.isZoomingIn ?? super.isZoomed }
     func windowZoomFinished(_ generation: Int) { zoomState.end(generation) }
 
@@ -531,7 +522,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
     /// Every frame stays on the test screen in an agent screenshot launch, whichever path sets it
     /// (`WindowPlacement.containedOnTestScreen`), and is kept as given with no display (`constrainsToScreen`).
     override func setFrame(_ frameRect: NSRect, display flag: Bool) { ResizeStepTimes.windowStep(self) { super.setFrame(WindowPlacement.containedOnTestScreen(frameRect), display: flag) } }
-    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { WindowPlacement.constrainsToScreen ? super.constrainFrameRect(frameRect, to: screen) : frameRect }
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { WindowPlacement.constrainsToScreen ? super.constrainFrameRect(frameRect, to: WindowPlacementFallback.screenContaining(frameRect, fallback: screen)) : frameRect }
 
     /// The traffic lights, found once (`StandardWindowButtons`, cx-8w027.25).
     private var standardButtons = StandardWindowButtons()

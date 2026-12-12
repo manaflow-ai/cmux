@@ -67,7 +67,7 @@ fn the_cli_error_carries_the_cause_as_data() {
         panic: Some(json!({"thread": "relay", "location": "src/a.rs:1:1", "at_ms": NOW})),
     }
     .into();
-    let envelope = crate::cli::errors::classify(&closed).envelope();
+    let envelope = crate::errors::classify(&closed).envelope();
     assert_eq!(envelope["error"]["detail"], "daemon_closed");
     assert_eq!(envelope["error"]["retryable"], true);
     assert_eq!(envelope["error"]["data"]["cause"], "panicked");

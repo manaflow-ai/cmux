@@ -653,6 +653,10 @@
   text-decoration: underline dotted;
   text-underline-offset: 2px;
 }
+.acpmux-model .acpmux-model-detail[data-auth-warn] {
+  color: var(--acpmux-warning, var(--agent-status-warning, var(--agent-warning)));
+  font-weight: 500;
+}
 
 /* The agent CLI's update (QuickModelMenu `update`): a quiet footer under the model choices, never
    one of the numbered rows. It stays put while the list above it scrolls. */
@@ -958,3 +962,6 @@
   visibility: hidden;
   pointer-events: none;
 }
+
+/* The full picker's checked row (ModelPicker ModelRow): the theme's lit accent, as every menu's check. */
+.acpmux-mp-check { color: var(--agent-lit-glyph, var(--agent-accent, var(--agent-text))); }

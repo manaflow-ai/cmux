@@ -3,7 +3,36 @@ public import AppKit
 // The field editor, text field delegate and suggestion card surfaces of
 // `AddressBarView`: each turns an AppKit callback into one `OmnibarInput`.
 extension AddressBarView: OmnibarPopupSurface {
+    /// Reverts uncommitted edits and closes the suggestion card, showing the
+    /// current page's URL (Chromium `LocationBarView::Revert`).
+    public func revert() {
+        commitMarkedText()
+        controller.send(.revert)
+    }
+
+    // MARK: Paste and Go
+
+    func pastedText() -> String? {
+        let string = NSPasteboard.general.string(forType: .string)
+        let raw = string?.isEmpty == false ? string! : (NSURL(from: NSPasteboard.general)?.absoluteString ?? "")
+        let text = OmnibarRules.sanitizedForPaste(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    func pasteAndGoTitle() -> String? {
+        guard !isReadOnly, let text = pastedText(), let destination = resolver.destination(for: text) else { return nil }
+        if case .search = destination { return Strings.pasteAndSearch }
+        return Strings.pasteAndGo
+    }
+
+    func pasteAndGo() {
+        guard !isReadOnly, let text = pastedText() else { return }
+        commitMarkedText()
+        controller.send(.pasteAndGo(text))
+    }
+
     func showRows(_ rows: [BrowserSuggestion], highlighted: Int?) {
+        keptCard.end() // the rows are this tab's own
         guard let window else { return }
         panel.show(rows, highlighted: highlighted, at: self, upward: toolbarOpensUpward, pane: cardPane(in: window), in: window)
     }
@@ -30,7 +59,8 @@ extension AddressBarView: OmnibarPopupSurface {
 
     func highlightRow(_ row: Int?) { panel.highlight(row) }
 
-    func dismissRows() { panel.dismiss() }
+    /// A card kept over its tab's close stays where it is (`OmnibarKeptCard`); any other goes at once.
+    func dismissRows() { if keptCard.isKept, panel.isVisible { panel.keep() } else { panel.dismiss() } }
 }
 
 extension AddressBarView: OmnibarFieldEditorSink {
@@ -68,6 +98,10 @@ extension AddressBarView: NSTextFieldDelegate {
         return switch selector {
         case #selector(NSResponder.moveDown(_:)): send(.down)
         case #selector(NSResponder.moveUp(_:)): send(.up)
+        case #selector(NSResponder.scrollPageUp(_:)), #selector(NSResponder.pageUp(_:)):
+            (NSApp.currentEvent?.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty ?? true) && send(.pageUp)
+        case #selector(NSResponder.scrollPageDown(_:)), #selector(NSResponder.pageDown(_:)):
+            (NSApp.currentEvent?.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty ?? true) && send(.pageDown)
         case #selector(NSResponder.insertTab(_:)): send(.tab)
         case #selector(NSResponder.insertBacktab(_:)): send(.backTab)
         case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertLineBreak(_:)):

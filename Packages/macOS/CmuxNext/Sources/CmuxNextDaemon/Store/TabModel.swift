@@ -156,6 +156,10 @@ public final class TabModel: Identifiable {
     /// When the terminal's running shell command started (`extra.busy.since_ms`: the daemon's
     /// OSC 133 C..D fact), nil at a prompt. How long it must run to show is the client's call.
     public internal(set) var commandSinceMs: UInt64?
+    /// When the terminal's running shell command that took the terminal for interaction started (`extra.activity`
+    /// `in_use`: htop, vim, a REPL). `commandSinceMs` leaves such a command out (it is never work in progress), but the
+    /// close's question (`WindowRules.Reads.knownToAsk`) and every reader of `runningCommandSinceMs` must know it runs.
+    public internal(set) var inUseSinceMs: UInt64?
     /// This clock's time when `commandSinceMs` arrived: another machine's daemon may run ahead.
     @ObservationIgnored public private(set) var commandSeenAt: Date?
     /// Bumped when `recheckCommand(after:)` fires: whoever read the command's age reads it again.
@@ -180,6 +184,10 @@ public final class TabModel: Identifiable {
     /// Last snapshot, for fields the record does not surface. Views should
     /// read the typed fields; this one changes whenever any field does.
     @ObservationIgnored public private(set) var snapshot: TabSnapshot
+    /// The store whose index currently lists this model. Store ownership is maintained by
+    /// ``StoreIndex`` and is intentionally ignored by Observation: routing a tab must not
+    /// hash its ``SurfaceID`` or subscribe a title observer to every store's revision.
+    @ObservationIgnored public internal(set) var storeOwnerID: ObjectIdentifier?
     @ObservationIgnored private var observedCwd: String?
     public var displayTitle: String {
         if let name, !name.isEmpty { return name }
@@ -401,7 +409,8 @@ public final class TabModel: Identifiable {
 
     /// Lays the daemon's tab record and terminal progress over the record.
     func applyState(_ record: SessionStateMirror.TabRecord?, progress: TerminalProgressReport?, programStatus: [ProgramStatusRecord] = [],
-                    commandSinceMs: UInt64? = nil, promptSinceMs: UInt64? = nil, lastOutputMs: UInt64? = nil) {
+                    commandSinceMs: UInt64? = nil, promptSinceMs: UInt64? = nil, lastOutputMs: UInt64? = nil,
+                    inUseSinceMs: UInt64? = nil) {
         let record = record ?? SessionStateMirror.TabRecord()
         if zoom != record.zoom { zoom = record.zoom }
         if userIcon != record.icon { userIcon = record.icon }
@@ -424,6 +433,7 @@ public final class TabModel: Identifiable {
             self.commandSinceMs = commandSinceMs
             commandTimer?.cancel()
         }
+        if self.inUseSinceMs != inUseSinceMs { self.inUseSinceMs = inUseSinceMs }
         if self.promptSinceMs != promptSinceMs {
             promptSeenAt = promptSinceMs.map { _ in Date() }
             self.promptSinceMs = promptSinceMs

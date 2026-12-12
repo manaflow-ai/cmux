@@ -1446,6 +1446,11 @@
     targetMenu.className = "menu targets";
     targetMenu.setAttribute("role", "menu");
     targetMenu.addEventListener("pointerleave", () => setTargetActive(-1));
+    // The dock and its send menu sit on the screen, not on the page: this layer follows the visual
+    // viewport (placeScreenLayer), so a pinch zoom never scales them or moves them off screen.
+    const screenLayer = document.createElement("div");
+    screenLayer.className = "screen";
+    screenLayer.append(targetMenu, dock);
     dock.addEventListener("pointerenter", () => askTargets());
 
     // The right-click menu (react-grab's rows).
@@ -1497,8 +1502,7 @@
       threadLayer,
       bubble,
       menu,
-      targetMenu,
-      dock,
+      screenLayer,
     );
     document.documentElement.appendChild(overlayHost);
     overlay = {
@@ -1508,8 +1512,9 @@
       pinLayer, pins: [], threadLayer, threadCards: [], bubble, bubbleNumber, bubbleWhat, field, bubbleHint,
       bubbleSubmit, bubbleDelete, bubbleCancel, bubbleSave,
       dock, dockSlide, dockButtons, dockCount, dockClose, menu, menuHead, menuButtons, boxOutlines: [],
-      dockGrip, dockSendGroup, dockSend, dockCaret, targetMenu, dockIcons,
+      dockGrip, dockSendGroup, dockSend, dockCaret, targetMenu, dockIcons, screenLayer,
     };
+    placeScreenLayer();
     // The slide starts under Select without sliding there.
     dockSlide.style.transition = "none";
     refreshDock();
@@ -1577,6 +1582,9 @@
       background: transparent; color: inherit; font: inherit; font-size: 11px; cursor: pointer; }
     .thread[data-state="sent"] .resolve, .thread[data-state="answered"] .resolve, .thread[data-state="failed"] .resolve { display: inline-block; }
     @keyframes cmux-pin-in { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: none; } }
+    .screen { position: fixed; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; transform: scale(1);
+      pointer-events: none; }
+    .screen > * { pointer-events: auto; }
     .dock { position: fixed; left: 50%; bottom: 16px; display: flex; box-sizing: border-box; height: 40px; padding: 4px; gap: 2px;
       align-items: center; border-radius: 20px; background: rgba(254, 255, 255, 0.97); color: rgba(0, 0, 0, 0.72);
       -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6);
@@ -2491,9 +2499,12 @@
 
   // A click on `element`: it first settles the open bubble (a typed comment, or an edit, is kept;
   // an empty new pick is dropped), then opens the bubble for the element: its own when it is
-  // already a pick, else a new pick's.
-  const pickElement = (element) => {
+  // already a pick, else a new pick's. `extend` (Shift-click) selects several elements: the open
+  // bubble's pick stays, also with no comment, and the element is added at once with its bubble
+  // open for an optional comment; a Shift-click on a pick takes it out.
+  const pickElement = (element, extend = false) => {
     if (!element || element === overlayHost || overlayHost?.contains(element)) return snapshot();
+    if (extend) return extendSelection(element);
     if (draft) {
       if (referenceElement(draft.reference, false) === element) {
         try { overlay.field.focus({ preventScroll: true }); } catch (_) {}
@@ -2515,6 +2526,27 @@
       reference.comment = "";
     }
     openDraft(reference, reference.added === false);
+    return snapshot();
+  };
+
+  const extendSelection = (element) => {
+    if (draft) {
+      // A Shift-click on the open bubble's own pick takes it out, its typing too; on another
+      // element, the open bubble's pick stays, also with no comment.
+      if (referenceElement(draft.reference, false) === element) {
+        return draft.isNew ? finishDraft(false) : removeSelectionAt(selectedReferences.indexOf(draft.reference));
+      }
+      finishDraft(true);
+    }
+    // A pick whose element the page drew again is the same pick: matched by selector too.
+    const selector = selectorsFor(element)[0];
+    const index = selectedReferences.findIndex((reference) => reference.added !== false
+      && (reference.element === element || (selector && reference.baseline?.selector === selector)));
+    if (index >= 0) return removeSelectionAt(index);
+    selectElement(element, true, false);
+    const reference = selectedReferences[selectedReferences.length - 1];
+    if (!reference || reference.element !== element) return snapshot();
+    openDraft(reference, false);
     return snapshot();
   };
 
@@ -3068,11 +3100,12 @@
 
   const placeTargetMenu = () => {
     const menu = overlay.targetMenu;
-    const caret = overlay.dockCaret.getBoundingClientRect();
-    const rect = menu.getBoundingClientRect();
+    const box = overlay.dockCaret.getBoundingClientRect();
+    const near = toScreen(box.left, box.top), far = toScreen(box.right, box.bottom);
+    const width = menu.offsetWidth, height = menu.offsetHeight;
     const below = overlay.dock.hasAttribute("data-below");
-    const left = Math.max(8, Math.min(caret.right + 4 - rect.width, (globalThis.innerWidth || 0) - rect.width - 8));
-    const top = below ? caret.bottom + 10 : caret.top - rect.height - 10;
+    const left = Math.max(8, Math.min(far.x + 4 - width, screenSize().width - width - 8));
+    const top = below ? far.y + 10 : near.y - height - 10;
     menu.style.left = `${left}px`;
     menu.style.top = `${Math.max(8, top)}px`;
     menu.style.setProperty("--origin", `right ${below ? "top" : "bottom"}`);
@@ -3125,6 +3158,39 @@
 
   // ---- The dock's place ----
 
+  // The screen layer covers the visual viewport at its scale undone. Inside it, `position: fixed`
+  // is relative to the layer (its transform makes it their containing block), so the dock keeps its
+  // size and its place on the screen through a pinch zoom.
+  const placeScreenLayer = () => {
+    if (!overlay) return;
+    const layer = overlay.screenLayer;
+    const viewport = globalThis.visualViewport;
+    if (!viewport || !(viewport.scale > 0)) return;
+    layer.style.left = `${viewport.offsetLeft}px`;
+    layer.style.top = `${viewport.offsetTop}px`;
+    layer.style.width = `${viewport.width * viewport.scale}px`;
+    layer.style.height = `${viewport.height * viewport.scale}px`;
+    layer.style.transform = `scale(${1 / viewport.scale})`;
+  };
+
+  // The screen layer's size, and a page point (clientX/Y, layout viewport) in its coordinates.
+  const screenSize = () => {
+    const viewport = globalThis.visualViewport;
+    if (!viewport || !(viewport.scale > 0)) return { width: globalThis.innerWidth || 0, height: globalThis.innerHeight || 0 };
+    return { width: viewport.width * viewport.scale, height: viewport.height * viewport.scale };
+  };
+  const toScreen = (x, y) => {
+    const viewport = globalThis.visualViewport;
+    if (!viewport || !(viewport.scale > 0)) return { x, y };
+    return { x: (x - viewport.offsetLeft) * viewport.scale, y: (y - viewport.offsetTop) * viewport.scale };
+  };
+
+  const onVisualViewportChange = () => {
+    placeScreenLayer();
+    if (dockPosition) placeDock();
+    if (targetMenuOpen()) placeTargetMenu();
+  };
+
   // Puts the dock at `dockPosition` (kept inside the viewport), or back at its home; `data-below`
   // says it is in the top half, so its tips and menu open under it.
   const placeDock = () => {
@@ -3138,12 +3204,13 @@
       return;
     }
     const width = dock.offsetWidth, height = dock.offsetHeight;
-    const x = Math.max(8, Math.min(dockPosition.x, (globalThis.innerWidth || 0) - width - 8));
-    const y = Math.max(8, Math.min(dockPosition.y, (globalThis.innerHeight || 0) - height - 8));
+    const screen = screenSize();
+    const x = Math.max(8, Math.min(dockPosition.x, screen.width - width - 8));
+    const y = Math.max(8, Math.min(dockPosition.y, screen.height - height - 8));
     dock.setAttribute("data-moved", "");
     dock.style.left = `${x}px`;
     dock.style.top = `${y}px`;
-    const below = y + height / 2 < (globalThis.innerHeight || 0) / 2;
+    const below = y + height / 2 < screen.height / 2;
     dock.toggleAttribute("data-below", below);
     overlay.dockCaret.firstChild.outerHTML = below ? overlay.dockIcons.caretDown : overlay.dockIcons.caretUp;
   };
@@ -3155,13 +3222,15 @@
     closeTargetMenu();
     const dock = overlay.dock, grip = overlay.dockGrip;
     const rect = dock.getBoundingClientRect();
-    const offset = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    const start = toScreen(event.clientX, event.clientY), corner = toScreen(rect.left, rect.top);
+    const offset = { x: start.x - corner.x, y: start.y - corner.y };
     try { grip.setPointerCapture(event.pointerId); } catch (_) {}
     dock.setAttribute("data-dragging", "");
     const move = (next) => {
       next.preventDefault();
       next.stopPropagation();
-      dockPosition = { x: next.clientX - offset.x, y: next.clientY - offset.y };
+      const point = toScreen(next.clientX, next.clientY);
+      dockPosition = { x: point.x - offset.x, y: point.y - offset.y };
       placeDock();
     };
     const end = () => {
@@ -3438,7 +3507,7 @@
     // Clicks always stack: every click opens a comment bubble for its element
     // (pickElement); an added pick leaves through its bubble or the chat.
     const candidate = targetAt(armed.x, armed.y);
-    if (candidate) pickElement(candidate);
+    if (candidate) pickElement(candidate, armed.shift);
   };
 
   const finalizeRegion = (rect, id, box = false) => {
@@ -3485,7 +3554,7 @@
     if ((globalThis.performance?.now?.() || 0) < suppressClicksUntil) return;
     if (interactionMode !== "select") return;
     const candidate = targetAt(event.clientX, event.clientY);
-    if (candidate) pickElement(candidate);
+    if (candidate) pickElement(candidate, event.shiftKey === true);
   };
 
   const blockPageGesture = (event) => {
@@ -3573,6 +3642,8 @@
     for (const name of bubbleTextEvents) document.addEventListener(name, onBubbleText, true);
     globalThis.addEventListener("scroll", scheduleOverlayRefresh, true);
     globalThis.addEventListener("resize", scheduleOverlayRefresh, true);
+    globalThis.visualViewport?.addEventListener("resize", onVisualViewportChange);
+    globalThis.visualViewport?.addEventListener("scroll", onVisualViewportChange);
     observer = new MutationObserver(onMutations);
     observer.observe(document.documentElement, {
       childList: true,
@@ -3608,6 +3679,8 @@
     for (const name of bubbleTextEvents) document.removeEventListener(name, onBubbleText, true);
     globalThis.removeEventListener("scroll", scheduleOverlayRefresh, true);
     globalThis.removeEventListener("resize", scheduleOverlayRefresh, true);
+    globalThis.visualViewport?.removeEventListener("resize", onVisualViewportChange);
+    globalThis.visualViewport?.removeEventListener("scroll", onVisualViewportChange);
     observer?.disconnect();
     observer = null;
     if (overlayFrame) cancelAnimationFrame(overlayFrame);

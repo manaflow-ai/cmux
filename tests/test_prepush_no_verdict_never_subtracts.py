@@ -37,10 +37,12 @@ CRASH = "raise RuntimeError('the check crashed before it judged anything')\n"
 
 
 def load_gate():
-    spec = importlib.util.spec_from_file_location("prepush_gate_no_verdict", SCRIPTS / "prepush-gate.py")
-    gate = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = gate
-    spec.loader.exec_module(gate)
+    gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+    if gate is None:
+        spec = importlib.util.spec_from_file_location('prepush_gate', SCRIPTS / "prepush-gate.py")
+        gate = importlib.util.module_from_spec(spec)
+        sys.modules['prepush_gate'] = gate
+        spec.loader.exec_module(gate)
     return gate
 
 

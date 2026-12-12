@@ -29,6 +29,7 @@ pub(crate) use split_ids::collect_screen_split_ids;
 pub(crate) use split_ids::ensure_screen_split_public_ids;
 use split_ids::ensure_split_public_ids;
 
+mod closed_workspace_projection;
 mod full_projection;
 mod live_screen;
 mod projection_crosscheck;

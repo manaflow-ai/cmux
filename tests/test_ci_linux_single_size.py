@@ -64,7 +64,6 @@ SINGLE_SIZE: dict[str, int] = {
     "ci-compile-attribution.yml": 0,
     "ci-guards.yml": 0,
     "ci-health-report.yml": 0,
-    "ci-queue-janitor.yml": 0,
     "ci-web.yml": 0,
     "ci.yml": 0,
     "cloud-capture-provision.yml": 0,

@@ -102,7 +102,7 @@ case "$err" in *"CONSOLE-SESSION-FAIL reason=no GUI login"*) ;; *) fail "own wit
 err=$(MANAGER=Background GUI=1 BOOTSTRAP_FAIL=1 CONSOLE_SESSION=own runx echo RAN 2>&1 >/dev/null) && fail "bootstrap fail exited 0"
 case "$err" in *"CONSOLE-SESSION-FAIL reason=launchctl bootstrap"*"Input/output error"*) ;; *) fail "bootstrap fail: '$err'" ;; esac
 
-# auto, launchctl granted but the second hop refused (air-blue 2026-11-21): names the sudo refusal, falls back to own.
+# auto, launchctl granted but the second hop refused (the owner's laptop 2026-11-21): names the sudo refusal, falls back to own.
 both=$(MANAGER=Background GUI=1 SUDO_GRANTS="launchctl" SECOND=refuse runx echo RAN 2>&1) || fail "refused hop exited non-zero"
 case "$both" in *"CONSOLE-SESSION-FAIL reason=hop into console user 'person' refused: sudo: a password is required"*) ;; *) fail "refused hop reason: '$both'" ;; esac
 case "$both" in *RAN*) ;; *) fail "refused hop did not run own: '$both'" ;; esac

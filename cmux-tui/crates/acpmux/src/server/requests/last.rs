@@ -30,7 +30,7 @@ pub(super) fn handle(
 fn last(hub: &Arc<Hub>, params: &Value, caller: Option<&str>) -> Result<Value, RpcError> {
     let s = hub.resolve(session_key(params)?)?;
     let count = params.get("count").and_then(Value::as_u64).unwrap_or(1).clamp(1, MAX_COUNT);
-    let mut pages = crate::cli::last_reply::Pages::new(usize::try_from(count).unwrap_or(1));
+    let mut pages = crate::last_reply::Pages::new(usize::try_from(count).unwrap_or(1));
     while let Some(query) = pages.next_query(&s.id) {
         pages.take(&super::events::handle(hub, method::MUX_EVENTS, &query, caller)?);
     }

@@ -180,12 +180,12 @@ final class FocusEffectApplier: FocusEffectApplying {
         }
     }
 
-    /// The pane's content when it shows `tab` now, else nil (not presented
-    /// yet; `contentPresented` re-applies).
+    /// The pane's content when it shows `tab` now, else nil (not presented yet; `contentPresented` re-applies). A stand-in's page that its
+    /// daemon tab took (`TabContentCache.moveBrowser`) is still the pane's while its chrome shows it: its omnibar keeps the keyboard and the typed text.
     private func presented(pane: String, tab: String) -> TabContent? {
         guard let controller = content?.paneController(key: pane), controller.currentTabKey == tab,
               controller.view.window != nil else { return nil }
-        return controller.currentContent
+        return controller.currentContent ?? controller.daemon.store.creations.replacement(ofStandIn: tab, in: controller.pane).flatMap { controller.services.cache.browsers[$0.id] }.flatMap { controller.view.browserChrome.chrome?.shows($0.state) == true ? TabContent.browser($0) : nil }
     }
 
     private func focusPage(_ page: any BrowserTab, in window: NSWindow) {
@@ -441,7 +441,7 @@ final class FocusEffectApplier: FocusEffectApplying {
         if context.terminal { next.insert(.terminalFocused) }
         if context.browser { next.insert(.browserFocused) }
         if context.agent { next.insert(.agentPaneFocused) }
-        if case .addressBar = controller.focus.state.resolved { next.insert(.omnibarFocused) }
+        if case .addressBar = controller.focus.state.resolved { next.insert(.omnibarFocused) } else if NewTabPage.editingOmnibar(in: controller.content) != nil { next.insert(.omnibarFocused) }
         // The same rule as `KeyRouter.keyContext`: the focused page's id (diff, markdown, code editor).
         switch services.keyRouter.focusedPage(in: controller)?.descriptor.id {
         case KeyRouter.diffPageID?: next.insert(.diffViewerFocused)

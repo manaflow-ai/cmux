@@ -1,6 +1,6 @@
 title: Pick the message box look and center it in empty chats
 category: improved
-docs: https://cmux.com/docs/next/settings
+docs: https://cmux.com/next/docs/settings
 gallery: agent-pane.composer-studio/studio
 before: agent-pane.composer-studio/standard-beside
 

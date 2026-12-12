@@ -63,5 +63,13 @@ pub(in crate::server) async fn stop(
     params: &Value,
     session: &Arc<Session>,
 ) -> Result<(), RpcError> {
-    if of(conn, params) { hub.person_stop(session).await } else { hub.cancel(session).await }
+    use crate::hub::stop_cause::StopCause;
+    if of(conn, params) {
+        hub.note_stop_cause(session, StopCause::Person);
+        hub.person_stop(session).await
+    } else {
+        // Another agent or client: the chat says "Stopped", never "You stopped".
+        hub.note_stop_cause(session, StopCause::Requested);
+        hub.cancel(session).await
+    }
 }

@@ -19,6 +19,10 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex as StdMutex, Weak};
 use tokio::sync::{Mutex as TurnLock, OwnedMutexGuard};
 
+#[path = "relayed_open.rs"]
+mod relayed_open;
+pub(in crate::server) use relayed_open::gated_timed;
+
 /// [`forward_inner`], for a prompt to a peer after its link's restores are decided: run first, it
 /// would take the seqs they need (`hub/peer_snapshot/restore.rs`). It goes on the link the
 /// decision was of, or not at all (review of #37284 at 4dcbe192, F2): a link that replaced it

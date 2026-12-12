@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::{ForkRunCmd, execute, render};
 use crate::cli::command::{Cli, Command};
-use crate::cli::errors::AppError;
+use crate::errors::AppError;
 
 const VM: &str = "vm_abcdefghij0123456789";
 

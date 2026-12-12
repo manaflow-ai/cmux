@@ -19,6 +19,8 @@ struct SidebarRowViewPool {
         max(32, 2 * Int((height / max(rowHeight, 1)).rounded(.up)))
     }
     private var views: [SidebarRowKey: SidebarRowView] = [:]
+    /// The row badge rules' answers for this list's rows, handed to each workspace row when it is wired.
+    let badgeRules = WorkspaceRowBadgeRules()
     /// Workspace row views made after frames committed (`SidebarListView.makeSpareRow`), never shown: a new workspace
     /// row with no view of its own takes one, so a new workspace's turn makes no row view. At least `spareCount`, so a
     /// burst of Cmd-N faster than the frames (key repeat) takes views made before it too; a window with more than one
@@ -61,6 +63,18 @@ struct SidebarRowViewPool {
         if let spare = takeSpare(for: key, rowClass) { return spare }
         SidebarPerfCounters.add(.rowViewsMade)
         return rowClass.init(key: key)
+    }
+
+    /// Whether `key`'s own view waits here (a row that scrolled away and comes back takes it, with its content).
+    func parks(_ key: SidebarRowKey) -> Bool { views[key] != nil }
+
+    /// Whether `take(for:rebinding:)` hands `key` a view that waits here (its own, with `rebinding` a parked view
+    /// of its kind, or a spare) and makes none.
+    func waits(for key: SidebarRowKey, rebinding: Bool = false) -> Bool {
+        if views[key] != nil { return true }
+        let rowClass = Self.rowClass(for: key)
+        if rebinding, order.contains(where: { views[$0].map { type(of: $0) == rowClass } ?? false }) { return true }
+        return rowClass == WorkspaceRowView.self && !spares.isEmpty
     }
 
     /// A spare for workspace row `key`, reset for it; nil for another kind of row and with no spare.

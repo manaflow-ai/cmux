@@ -117,9 +117,11 @@ jobs:
       !cancelled() && github.event_name != 'push' && github.repository_owner == 'manaflow-ai' &&
       vars.CI_EVAL_STEP_GATEWAY != '' && (github.event_name != 'pull_request' || (needs.route.outputs.run == 'true' &&
       github.event.pull_request.head.repo.full_name == github.repository))
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     timeout-minutes: 120
-    permissions: {}
+    permissions:
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     steps:
       # No checkout: the gateway runner takes only thin cmux-ci clients. The fleet Mac checks the sha out itself.
       - name: chaos suite on a fleet Mac

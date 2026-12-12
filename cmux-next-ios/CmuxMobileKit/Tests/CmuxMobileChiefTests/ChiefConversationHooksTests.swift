@@ -158,6 +158,10 @@ struct ChiefConversationHooksTests {
             ConversationThemeOwners.disappeared(controller)
             controller.store.stop(); window.isHidden = true
         }
+        // The theme follows the conversation in front, and another suite's conversation can come to
+        // the front while `loaded` waits for the first page (this test read 17 pt after asking for
+        // 28, 2026-12-10). In front again here; nothing below waits.
+        ConversationThemeOwners.appeared(controller)
         let system = ConversationTheme.bubbleFont.pointSize
         #expect(ConversationTheme.textSizeTraits == nil)
         controller.textSize = .accessibilityMedium
@@ -334,6 +338,84 @@ struct ChiefConversationHooksTests {
         ChiefTextZoom.shared.actualSize()
         container.applyTextZoom()
         #expect(conversation.textSize == nil)
+    }
+
+    /// Aziz, 2026-12-09: "Very often the quoted bubbles aren't fitted to the text ... there's a
+    /// large space to the right of the text for no reason. This doesn't match iMessage." The
+    /// quote of a message of several lines was measured whole and drew its first line alone.
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        "out of curiosity, is it possible to\nutilize xcode previews for fast incremental loading in our app the way xcode does?",
+        "my bro\nwill arrive soon",
+        "my bro will arrive soon",
+    ])
+    func aQuoteBalloonFitsTheLineItDraws(text: String) async throws {
+        let asked = ConversationMessage(id: "m1", seq: 1, clientMessageID: nil, senderID: "me", sentAt: Date(), text: text)
+        let between = Self.message("m2", "Nothing needs you right now.", seq: 2)
+        var answer = Self.message("m3", "Not Xcode Previews itself.", seq: 3)
+        answer.replyToID = "m1"
+        let (controller, window) = try await loaded([asked, between, answer])
+        defer { ConversationThemeOwners.disappeared(controller); controller.store.stop(); window.isHidden = true }
+        let path = try #require(controller.indexPath(for: answer.rowID))
+        let cell = try #require(controller.collectionView.cellForItem(at: path) as? MessageCell)
+        #expect(!cell.quoteLabel.isHidden)
+        // One line: a line break reads as a space.
+        let line = try #require(cell.quoteLabel.text)
+        #expect(line == text.replacingOccurrences(of: "\n", with: " "))
+        let font = try #require(cell.quoteLabel.font)
+        let needed = (line as NSString).size(withAttributes: [.font: font]).width
+        let label = cell.quoteLabel.frame.width
+        let widest = controller.collectionView.bounds.width
+        if needed > label + 1 {
+            // Longer than the widest balloon: the line fills it and ends in "…".
+            #expect(label > widest * 0.5)
+        } else {
+            // Shorter: the label is as wide as its words, to the pixel.
+            #expect(abs(label - needed) < 1)
+        }
+        // The balloon is the label plus its insets and the tail, never wider.
+        let balloon = cell.quoteBubble.frame.width
+        #expect(abs(balloon - (label + 2 * MessageCellLayout.quoteTextInset + ConversationTheme.tailWidth)) < 1)
+    }
+
+    /// A row's swipe time is clear until a swipe shows it, so it is measured and placed then,
+    /// not when the row scrolls in: deep in a long history each row's time is new text, and
+    /// measuring it was 8 ms of every page of rows (stack samples, 2026-12-10).
+    @Test(.timeLimit(.minutes(1))) func aRowsSwipeTimeIsMeasuredWhenASwipeShowsIt() async throws {
+        let source = Self.message("m1", "Nothing needs you right now.", seq: 1)
+        let (controller, window) = try await loaded([source])
+        defer { ConversationThemeOwners.disappeared(controller); controller.store.stop(); window.isHidden = true }
+        let path = try #require(controller.indexPath(for: source.rowID))
+        let cell = try #require(controller.collectionView.cellForItem(at: path) as? MessageCell)
+        #expect(cell.timeLabel.alpha == 0)
+        #expect(cell.timeLabel.bounds.size == .zero, "at rest the time is not measured")
+
+        cell.timestampReveal = 1
+        #expect(cell.timeLabel.alpha == 1)
+        let font = try #require(cell.timeLabel.font)
+        let needed = ((cell.timeLabel.text ?? "") as NSString).size(withAttributes: [.font: font]).width
+        #expect(needed > 10)
+        #expect(abs(cell.timeLabel.bounds.width - needed) < 1.5)
+        // Fully revealed it sits inside the trailing edge, level with the bubble.
+        let frame = cell.timeLabel.frame
+        #expect(frame.minX > cell.contentView.bounds.midX && frame.maxX <= cell.contentView.bounds.width)
+        #expect(frame.minY >= 0 && frame.maxY <= cell.contentView.bounds.height)
+
+        cell.timestampReveal = 0
+        #expect(cell.timeLabel.alpha == 0)
+    }
+
+    /// A row's VoiceOver actions are made when they are asked for, not for every row a scroll
+    /// brings in; what is asked for is the same list as before.
+    @Test(.timeLimit(.minutes(1))) func aRowsVoiceOverActionsAreBuiltWhenAsked() async throws {
+        let source = Self.message("m1", "Nothing needs you right now.", seq: 1)
+        let (controller, window) = try await loaded([source])
+        defer { ConversationThemeOwners.disappeared(controller); controller.store.stop(); window.isHidden = true }
+        let path = try #require(controller.indexPath(for: source.rowID))
+        let cell = try #require(controller.collectionView.cellForItem(at: path) as? MessageCell)
+        let bubble = cell.accessibility.bubble
+        #expect(bubble.actionsProvider != nil)
+        let names = bubble.accessibilityCustomActions?.map(\.name) ?? []
+        #expect(names == [ConversationAccessibilityText.tapbackAction, ConversationAccessibilityText.replyAction, ConversationAccessibilityText.copyAction])
     }
 }
 

@@ -7,15 +7,20 @@
 // `_meta["cmux.cloud"].inference`), and unasked when the bridge says it beside its machine list
 // (`_meta["cmux.cloud"].machines.inference`). `hear` takes either.
 import { useSyncExternalStore } from "react";
+import { CLOUD_INCLUDED_KEPT_KEY, keepCloudIncluded, keptCloudIncluded } from "./cloudIncludedKept";
 import { CLOUD_INFERENCE_OPTION, consentView, type ConsentPort, type InferenceTiers } from "./inferenceConsent";
 import type { StringKey } from "./i18n";
 import { providerMarkId } from "../shared/harnessIcons";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
+import { subscribeExperimentSwitches } from "../../experiments/switches";
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 
 /// The inference status in a bridge answer or one of its `_meta`s; undefined when it says none.
 export function cloudInferenceOf(answer: unknown): InferenceTiers | undefined {
+  // Included inference (Particle) off by release flag: the page hears no offer, so no picker row, consent or limit.
+  if (!releaseFlagOn("particleInferenceRelease")) return undefined;
   const outer = record(answer);
   const meta = record(outer?._meta) ?? outer;
   const cloud = record(meta?.["cmux.cloud"]);
@@ -233,17 +238,36 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
   offers: readonly IncludedOffer[],
   agent: string | undefined,
   model: string | undefined,
+  /// Each included row's data tier note, as a new chat's picker says it (withIncludedEntries).
+  note?: (tier: "zdr" | "retained", more?: number) => IncludedNote,
 ): E[] {
   const offer = includedOfferFor(offers, agent, model);
   const stands = offer ? includedEntryId(offer.provider) : agent;
+  const offerOf = (row: M) =>
+    offers.find((listed) => listed.agent === agent && `${listed.agent}/${listed.model}` === row.id);
   const lead = offer
     ? own.map((entry) => ({
         ...entry,
         name: INCLUDED_NAME,
         mark: INCLUDED_MARK,
-        models: entry.models.filter((row) =>
-          offers.some((listed) => listed.agent === agent && `${listed.agent}/${listed.model}` === row.id),
-        ),
+        // The thread's list names each model as it was named when the list was read. The offer is the backend's
+        // word now, so a row takes its name and its data tier from there: the chip and the list then agree, and a
+        // person in shared-data mode sees it on every row.
+        models: entry.models.flatMap((row) => {
+          const listed = offerOf(row);
+          if (!listed) return [];
+          const name = includedRowName(listed);
+          const said = note?.(listed.tier, listed.more);
+          return [
+            {
+              ...row,
+              name,
+              shortName: name,
+              ...(said ? { included: typeof said === "string" ? said : said.text } : {}),
+              ...(said && typeof said !== "string" && said.title ? { includedTitle: said.title } : {}),
+            } as M,
+          ];
+        }),
       }))
     : // A chat on the person's own login keeps its agent's own models: the included ones are another entry's (a
       // thread started on a login is pinned to it, so it cannot move to them in place).
@@ -253,6 +277,83 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
       }));
   if (!stands || !fresh.some((entry) => entry.id === stands)) return [...lead, ...fresh];
   return fresh.flatMap((entry) => (entry.id === stands ? lead : [entry]));
+}
+
+/// The ids the "cmux models" endpoint takes when a person adds it (Settings > Agents > Add > Endpoint, the cmux
+/// Models preset: its name's slug), built-in auto-discovery adds it, or a person names it cmux.
+const LOCAL_CMUX_IDS: ReadonlySet<string> = new Set(["cmux-models", "cmux"]);
+
+/// The id of the built-in one (acpmux `config/discover.rs` CMUX_MODELS_PROFILE).
+const BUILT_IN_CMUX_ID = "cmux";
+
+export const isLocalCmuxId = (id: string | undefined): boolean => !!id && LOCAL_CMUX_IDS.has(id);
+
+/// This Mac's picker: the person's "cmux models" endpoint (cmux's own hosted models, signed by their cmux
+/// account) reads as the cmux entry a Cloud picker has, under the same name and mark, and keeps its own id, so a
+/// pick starts it as any other agent of this Mac. Where it stands in the rail is `familyTabs`' (under Antigravity,
+/// over OpenCode). When `offers` are given, matching rows take the backend's friendly names, reasoning levels and
+/// included tier notes; a built-in entry with no static models of its own is filled from `offers` (and omitted
+/// when `offers` is empty, keeping deployments without included models clean).
+export function withLocalCmuxEntry<
+  E extends { id: string; name: string; endpoint?: true; models?: readonly PickerModel[] },
+>(
+  entries: readonly E[],
+  account?: string,
+  offers?: readonly IncludedOffer[],
+  note?: (tier: "zdr" | "retained", more?: number) => IncludedNote,
+): E[] {
+  const byModel = offers ? new Map(offers.map((offer) => [offer.model, offer])) : undefined;
+  const offerRow = (offer: IncludedOffer): PickerModel => {
+    const name = includedRowName(offer);
+    const said = note?.(offer.tier, offer.more);
+    const levels = offer.efforts?.length ? { efforts: offer.efforts, defaultEffort: offer.defaultEffort } : {};
+    return {
+      id: offer.model,
+      name,
+      shortName: name,
+      ...(said
+        ? {
+            included: typeof said === "string" ? said : said.text,
+            ...(typeof said !== "string" && said.title ? { includedTitle: said.title } : {}),
+          }
+        : {}),
+      ...levels,
+    } as PickerModel;
+  };
+  return entries.flatMap((entry) => {
+    if (!entry.endpoint || !LOCAL_CMUX_IDS.has(entry.id)) return [entry];
+    // cmux's own hosted models ride on included inference: none while its release flag is off.
+    if (!releaseFlagOn("particleInferenceRelease")) return [];
+    // The built-in one (acpmux `add_cmux_models`, id `cmux`, on every Mac with Claude Code) shows only while the
+    // backend offers models to this person: signed out, or where nothing is offered, a pick could only be refused.
+    if (entry.id === BUILT_IN_CMUX_ID && !offers?.length) return [];
+    const base = {
+      ...entry,
+      name: INCLUDED_NAME,
+      mark: INCLUDED_MARK,
+      ...(account ? { accountName: account } : {}),
+    };
+    if (!offers) return [base];
+    const existing = entry.models ?? [];
+    if (existing.length === 0) {
+      if (offers.length === 0) return [];
+      return [{ ...base, models: offers.map(offerRow) }];
+    }
+    const models = existing.map((row) => {
+      const offer = byModel?.get(row.id);
+      if (!offer) return row;
+      const enriched = offerRow(offer);
+      return {
+        ...row,
+        name: enriched.name,
+        shortName: enriched.shortName,
+        ...(enriched.included ? { included: enriched.included } : {}),
+        ...(enriched.includedTitle ? { includedTitle: enriched.includedTitle } : {}),
+        ...(offer.efforts?.length ? { efforts: offer.efforts, defaultEffort: offer.defaultEffort } : {}),
+      };
+    });
+    return [{ ...base, models }];
+  });
 }
 
 /// The plan's included model leads whatever order the rest took (Austin, 2026-12-05: "particle harness is up at the
@@ -303,25 +404,64 @@ export class CloudInferenceStore {
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    // A live release flag change reaches every reader of the store (`get` and `consent` read it).
+    const unflag = subscribeExperimentSwitches(listener);
+    return () => {
+      unflag();
+      this.listeners.delete(listener);
+    };
   };
-  readonly get = () => this.tiers;
-  readonly consent = () => this.asked;
+  /// Nothing while included inference (Particle) is off by release flag, even an answer heard before it turned off.
+  readonly get = () => (releaseFlagOn("particleInferenceRelease") ? this.tiers : undefined);
+  readonly consent = () => (releaseFlagOn("particleInferenceRelease") ? this.asked : undefined);
 
   private changed() {
     for (const listener of [...this.listeners]) listener();
   }
   connect(bridge: InferenceBridge | undefined) {
     this.bridge = bridge;
+    this.follow(bridge !== undefined && this.kept);
+  }
+  /// While a chat page is connected: another page of the app heard a newer answer (Settings turned shared-data
+  /// mode on or off, another chat asked), and this page takes it as it is written (cloudIncludedKept.ts).
+  private unfollow: (() => void) | undefined;
+  private follow(on: boolean) {
+    this.unfollow?.();
+    this.unfollow = undefined;
+    if (!on || typeof globalThis.addEventListener !== "function") return;
+    const written = (event: Event) => {
+      const { key, newValue } = event as StorageEvent;
+      if (key !== CLOUD_INCLUDED_KEPT_KEY || newValue === null) return;
+      const tiers = lastKept();
+      if (!tiers || JSON.stringify(tiers) === JSON.stringify(this.tiers)) return;
+      this.tiers = tiers;
+      this.heardAt = Date.now();
+      this.changed();
+    };
+    globalThis.addEventListener("storage", written);
+    this.unfollow = () => globalThis.removeEventListener("storage", written);
   }
   /// Takes the status from a bridge answer or `_meta`; true when it carried one.
   hear(answer: unknown): boolean {
     const tiers = cloudInferenceOf(answer);
     if (!tiers) return false;
     this.tiers = tiers;
+    this.heardAt = Date.now();
     if (this.kept) keepLast(tiers);
     this.changed();
     return true;
+  }
+  private heardAt: number | undefined;
+  /// Whether the answer held is one the backend gave while this page was open (heard here, or by another page of
+  /// the app meanwhile), never the first guess kept from an earlier page. What the page says about the data tier
+  /// (the zero data retention hint, the chip's shared-data tag) waits for it: a guess may be of a mode the person
+  /// has since changed (2026-12-06: a chat said zero data retention was on after it had been turned off).
+  readonly known = () => this.heardAt !== undefined;
+  /// Asks again when the answer held is older than `ms` (or a guess): on a press in the chips row, so a mode
+  /// changed in Settings or another window shows at the next look at the picker.
+  refreshIfOlder(ms: number): Promise<InferenceTiers | undefined> {
+    if (this.heardAt !== undefined && Date.now() - this.heardAt < ms) return Promise.resolve(this.tiers);
+    return this.refresh(true);
   }
   /// Starts from the answer the last page of this launch heard and keeps each new one for the next, so a new
   /// page knows the included models as it opens: its chip draws the default at once instead of the agent This
@@ -384,6 +524,8 @@ export class CloudInferenceStore {
   /// The status read takes no ticket, so it spends nothing the sheet's own buttons need: "Agree and use" takes its
   /// ticket at its own press (`port`).
   askConsent(ask: Omit<ConsentAsk, "tiers"> = {}): Promise<"shown" | "agreed" | "unavailable" | "unknown"> {
+    // Included inference off by release flag: there is nothing to agree to.
+    if (!releaseFlagOn("particleInferenceRelease")) return Promise.resolve("unavailable");
     const known = this.tiers;
     if (known && consentView(known).show) {
       if (!this.asked) {
@@ -475,6 +617,8 @@ export class CloudInferenceStore {
   /// bridge refuses the value: purchases are not available here).
   /// `kind`: only what an older backend still names; credits are one balance.
   async checkout(kind?: "inference" | "machine_minutes"): Promise<string> {
+    // l10n-allow: never shown. Nothing is sold while pricing is off by release flag.
+    if (!releaseFlagOn("pricingRelease")) throw new Error("no checkout");
     const bridge = this.bridge;
     // l10n-allow: never shown (the card says its own words).
     if (!bridge) throw new Error("no bridge");
@@ -487,7 +631,9 @@ export class CloudInferenceStore {
     return url;
   }
   resetForTests() {
+    this.follow(false);
     this.tiers = undefined;
+    this.heardAt = undefined;
     this.asked = undefined;
     this.bridge = undefined;
     this.reading = undefined;
@@ -499,27 +645,23 @@ export class CloudInferenceStore {
   }
 }
 
-const LAST_KEY = "cmux.acpmux.cloudIncluded.last";
 function lastKept(): InferenceTiers | undefined {
   try {
-    return cloudInferenceOf({ "cmux.cloud": { inference: JSON.parse(localStorage.getItem(LAST_KEY) ?? "null") } });
+    return cloudInferenceOf({ "cmux.cloud": { inference: JSON.parse(keptCloudIncluded() ?? "null") } });
   } catch {
     return undefined;
   }
 }
-function keepLast(tiers: InferenceTiers | undefined) {
-  try {
-    if (tiers) localStorage.setItem(LAST_KEY, JSON.stringify(tiers));
-    else localStorage.removeItem(LAST_KEY);
-  } catch {
-    // No storage here: the next page asks, as before.
-  }
-}
+const keepLast = keepCloudIncluded;
 
 /// The page's one store.
 export const cloudInference = new CloudInferenceStore().keepAcrossPages();
 export { CLOUD_INFERENCE_OPTION };
 
+/// Whether the page's answer is the backend's own while it was open (`CloudInferenceStore.known`).
+export function useCloudInferenceKnown(store: CloudInferenceStore = cloudInference): boolean {
+  return useSyncExternalStore(store.subscribe, store.known, store.known);
+}
 export function useCloudInference(store: CloudInferenceStore = cloudInference): InferenceTiers | undefined {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }

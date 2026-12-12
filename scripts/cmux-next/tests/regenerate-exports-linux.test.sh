@@ -79,7 +79,7 @@ rm -f rewrite && git checkout -q HEAD -- . && git reset -q
 # this run's (newer than a marker taken before it), which base-autofix-exports-pack.sh checks: base-tier run
 # 45805125044 made no pack because the current action-catalog.json kept its old mtime. swift and the catalog
 # build are faked; the fake tool rewrites only action-surfaces.json.
-cp "$here/regenerate-action-exports-linux.sh" scripts/cmux-next/
+cp "$here/regenerate-action-exports-linux.sh" "$here/check-linux-export-sources.py" scripts/cmux-next/
 printf '#!/usr/bin/env bash\nmkdir -p "$1/include"\n' > scripts/cmux-next/build-action-catalog-linux.sh
 mkdir -p Packages/macOS/CmuxNext/LinuxActionExports "$tmp/bin" && : > Packages/macOS/CmuxNext/LinuxActionExports/sources.txt
 cat > "$tmp/bin/swift" <<'SH'

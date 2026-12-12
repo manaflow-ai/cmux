@@ -40,6 +40,20 @@ pub(super) fn nightly(home: &Path) -> Option<PathBuf> {
         .clone()
 }
 
+/// Whether the answering NIGHTLY stands in for `identity`'s socket `own`: a `cmux` in no app
+/// bundle (`bundled` false) whose environment names a NIGHTLY build (`CMUX_BUNDLE_ID`, with a
+/// `CMUX_TAG` that build never shipped) and no `CMUX_SOCKET_PATH`, and nothing at `own`. Such an
+/// environment named `/tmp/cmux-nightly--<key hash>.sock`, which no app opens, while NIGHTLY
+/// answered at `~/.local/state/cmux-next/cmux-nightly.sock`, so `cmux app chat memory` and
+/// `cmux app renderers` said no app runs. A `cmux` inside a bundle keeps its own build's socket
+/// (per-build isolation S4), and a named socket is never replaced.
+pub(super) fn stands_in(identity: &AppIdentity, bundled: bool, own: &Path) -> bool {
+    !bundled
+        && identity.socket_override.is_none()
+        && identity.build().kind() == build_identity::BuildKind::Nightly
+        && !own.exists()
+}
+
 /// Where an untagged cmux NIGHTLY listens: the path it uses now, then the
 /// paths an app from before a move uses (classic's state folder, `/tmp`).
 pub(super) fn candidates(home: &Path) -> Vec<PathBuf> {

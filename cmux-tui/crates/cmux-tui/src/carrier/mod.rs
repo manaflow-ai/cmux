@@ -162,9 +162,6 @@ pub(crate) mod drill;
 pub(crate) mod drill_dial;
 pub(crate) mod fault;
 mod first_byte;
-mod git_login;
-mod github_login_carry;
-mod github_login_sync;
 mod held;
 pub(crate) mod link_split;
 mod net_kind;
@@ -172,7 +169,6 @@ mod noise_key;
 mod progress;
 mod rd_link;
 mod route_log;
-mod secrets;
 mod serve;
 mod serve_machine;
 mod serve_policy;
@@ -184,6 +180,7 @@ mod state_root;
 mod supervise;
 mod supervise_hub;
 mod supervise_wire;
+mod ticket_cache;
 pub(crate) mod tunnel;
 mod tunnel_cli;
 pub(crate) mod tunnel_keeper;
@@ -238,16 +235,9 @@ pub(crate) enum DialService {
     /// `local-socket` to [`cmux_remote::bridge::CLOUD_DESKTOP_SOCKET`],
     /// which the daemon opens only for the machine owner's grant.
     Desktop,
-    /// The machine's acpmux: newline JSON-RPC on cmux-remote's `acpmux`
-    /// service, which the daemon bridges to acpmux's carrier socket.
-    Acpmux,
 }
 
-/// Exit code of an acpmux dial whose stream ended with an error after the
-/// ok reply (a resume reset it): the client redials and re-attaches.
-const ACPMUX_STREAM_LOST: i32 = 7;
-
-/// `dial --machine vm_… [--service mux|desktop|acpmux] [--deadline-ms N] [--cloud-api URL]
+/// `dial --machine vm_… [--service mux|desktop] [--deadline-ms N] [--cloud-api URL]
 /// [--cloud-token-file PATH] [--team team_…] [--answer-fd N] [--wg-hub PATH]`, each once,
 /// nothing else.
 pub(crate) fn parse(args: &[String]) -> Option<DialArgs> {
@@ -299,7 +289,6 @@ fn flags(rest: &[String], serve: bool) -> Option<(DialArgs, Option<String>)> {
     let service = match service.as_deref() {
         None | Some("mux") => DialService::Mux,
         Some("desktop") => DialService::Desktop,
-        Some("acpmux") => DialService::Acpmux,
         Some(_) => return None,
     };
     let deadline = match deadline {
@@ -475,21 +464,13 @@ fn jitter(ceiling: Duration) -> Duration {
 /// never a refusal.
 async fn open_service(
     multiplexer: &Arc<cmux_remote::service::ServiceMultiplexer>,
-    service: DialService,
     deadline: tokio::time::Instant,
 ) -> Result<Arc<cmux_remote::service::ServiceStream>, Failure> {
     use cmux_remote::bridge::{CLOUD_DESKTOP_SOCKET, open_local_socket};
-    let (opened, name) = match service {
-        DialService::Acpmux => (
-            tokio::time::timeout_at(deadline, cmux_remote::acpmux_bridge::open(multiplexer)).await,
-            "acpmux",
-        ),
-        _ => (
-            tokio::time::timeout_at(deadline, open_local_socket(multiplexer, CLOUD_DESKTOP_SOCKET))
-                .await,
-            "the desktop",
-        ),
-    };
+    let name = "the desktop";
+    let opened =
+        tokio::time::timeout_at(deadline, open_local_socket(multiplexer, CLOUD_DESKTOP_SOCKET))
+            .await;
     match opened {
         Ok(Ok(stream)) => Ok(stream),
         Ok(Err(error)) => Err(open_failure(error, multiplexer.session_unavailable(), name)),
@@ -627,12 +608,6 @@ pub(crate) fn run(args: &[String]) -> i32 {
     if args.first().is_some_and(|verb| verb == "supervise-hub") {
         return supervise_hub::run(args);
     }
-    if args.first().is_some_and(|verb| verb == "secrets") {
-        return secrets::run(args);
-    }
-    if args.first().is_some_and(|verb| verb == "github-login-plan") {
-        return github_login_sync::run(args);
-    }
     if args.first().is_some_and(|verb| verb == "key") {
         return key(args);
     }
@@ -647,7 +622,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
     }
     let Some(args) = parse(args) else {
         return usage(
-            "usage: cmux carrier dial --machine vm_… [--service mux|desktop|acpmux] [--deadline-ms N] [--cloud-api URL] [--cloud-token-file PATH] [--team team_…] [--answer-fd N] [--wg-hub PATH]",
+            "usage: cmux carrier dial --machine vm_… [--service mux|desktop] [--deadline-ms N] [--cloud-api URL] [--cloud-token-file PATH] [--team team_…] [--answer-fd N] [--wg-hub PATH]",
         );
     };
     let (args, source, identity) = match prepare(args) {
@@ -711,13 +686,11 @@ pub(crate) fn run(args: &[String]) -> i32 {
         let (dialed, opened) = loop {
             let dialed = client::dial(&plan).await;
             match (dialed, args.service) {
-                (Ok(dialed), service @ (DialService::Desktop | DialService::Acpmux)) => {
-                    if let Some(progress) = &progress
-                        && service == DialService::Desktop
-                    {
+                (Ok(dialed), DialService::Desktop) => {
+                    if let Some(progress) = &progress {
                         progress.desktop();
                     }
-                    match open_service(&dialed.multiplexer, service, plan.deadline).await {
+                    match open_service(&dialed.multiplexer, plan.deadline).await {
                         Ok(stream) => break (Ok(dialed), Some(stream)),
                         Err(failure) => {
                             dialed.multiplexer.shutdown().await;
@@ -757,14 +730,13 @@ pub(crate) fn run(args: &[String]) -> i32 {
             }
         });
         let client::Dialed { connection, multiplexer, mux, rd_link, .. } = dialed;
-        let mut code = 0;
+        let code = 0;
         // The first byte the machine sends back ends the Mac's end-to-end connect (RFD 0223 row 2).
         let stdout = {
             let machine = args.machine.clone();
             let service = match args.service {
                 DialService::Mux => "mux",
                 DialService::Desktop => "desktop",
-                DialService::Acpmux => "acpmux",
             };
             let first_log = route_log::default_path();
             first_byte::FirstByte::new(tokio::io::stdout(), dial_started, move |elapsed| {
@@ -774,22 +746,6 @@ pub(crate) fn run(args: &[String]) -> i32 {
             })
         };
         let _ = match opened {
-            Some(stream) if args.service == DialService::Acpmux => {
-                mux.close().await;
-                let pumped =
-                    cmux_remote::acpmux_bridge::pump_lines(stream, tokio::io::stdin(), stdout)
-                        .await;
-                if let Err(error) = &pumped {
-                    code = ACPMUX_STREAM_LOST;
-                    let detail = contract::detail_code(&error.to_string())
-                        .unwrap_or_else(|| "stream_ended".to_owned());
-                    reply(&format!(
-                        "cloud.acpmux machine={} outcome=stream_lost detail={detail}\n",
-                        args.machine
-                    ));
-                }
-                pumped
-            }
             Some(stream) => {
                 mux.close().await;
                 // The datagram link only when the platform turned it on and

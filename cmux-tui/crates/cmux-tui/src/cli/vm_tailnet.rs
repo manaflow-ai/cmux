@@ -1017,7 +1017,7 @@ pub(super) fn stable_name(env: &dyn Fn(&str) -> Option<String>) -> String {
     }
     let label = label.trim_end_matches('-');
     // A DNS label is at most 63 bytes; `-cmux` takes 5.
-    let label = &label[..label.len().min(58)];
+    let label = label.get(..label.len().min(58)).unwrap_or(label);
     if label.is_empty() {
         "cmux".to_owned()
     } else {

@@ -1,0 +1,30 @@
+name: Source CAS cache bucket (superseded)
+
+# This archival marker supersedes the direct R2 credential mint. The source
+# cache now uses the authenticated Worker path; this workflow deliberately has
+# no dispatch trigger and never reads credentials. Keep the push notice until
+# downstream consumers have removed their old check.
+on:
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/source-cas-cache.yml, scripts/ci/source-cas-cache-bucket.py, scripts/ci/repo-archive-store-bucket.py]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: source-cas-cache
+  cancel-in-progress: false
+
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  superseded:
+    if: github.ref == 'refs/heads/feat-cmux-next'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: billing-e2e environment and a Cloudflare token keep the owned label, never the overflow
+    environment: billing-e2e
+    timeout-minutes: 10
+    steps:
+      - name: Report superseded mint path
+        run: echo "Direct source-cache credential mint is superseded; no credentials were issued."

@@ -10,7 +10,17 @@ import { encryptCredential, type CredentialKeyService } from "../services/codero
 import type { CodexCredential } from "../services/coderouter/types";
 import { authenticateRequestRouteToken } from "../services/coderouter/routeTokenAuth";
 import "./vm-authorization-fixture";
-import { authenticateRouteToken, deleteAccount, issueRouteToken, issueVmAuthorizationToken, listAccounts, selectAccountForRequest, selectAccountForSession } from "../services/coderouter/repository";
+import {
+  authenticateRouteToken,
+  deleteAccount,
+  issueRouteToken,
+  issueVmAuthorizationToken,
+  listAccounts,
+  revokeRouteTokensForTeamMember,
+  revokeRouteTokensForVm,
+  selectAccountForRequest,
+  selectAccountForSession,
+} from "../services/coderouter/repository";
 import { listClaudeAccounts } from "../services/coderouter/claudeUpstream";
 import { resolveCoderouterUsageTeam, resolveCodeRouterRequestContext, resolveCoderouterControlContext } from "../services/coderouter/requestContext";
 import { GET as accountsGet } from "../app/api/coderouter/accounts/route";
@@ -138,6 +148,41 @@ dbTest("a signed VM authorization authenticates against the live VM row", async 
   expect(await authenticateRequestRouteToken(request)).toMatchObject({ ok: true, identity: { teamId: TEAM_A, vmId: vmA, poolId: poolA } });
   await db`update cloud_vms set status = 'destroyed' where id = ${vmA}`;
   expect(await authenticateRouteToken(signed.token)).toBeNull();
+});
+
+dbTest("member revocation ends their team CLI session and leaves the signed VM grant live", async () => {
+  const formerMember = await issueRouteToken(TEAM_A, USER);
+  const otherMember = await issueRouteToken(TEAM_A, "another-user");
+  const otherTeam = await issueRouteToken(TEAM_B, USER);
+  const machine = await issueVmAuthorizationToken(TEAM_A, USER, vmA);
+
+  await expect(authenticateRouteToken(formerMember.token)).resolves.toMatchObject({
+    teamId: TEAM_A,
+    stackUserId: USER,
+    vmId: null,
+  });
+
+  await revokeRouteTokensForTeamMember({ teamId: TEAM_A, userId: USER });
+
+  await expect(authenticateRouteToken(formerMember.token)).resolves.toBeNull();
+  await expect(authenticateRouteToken(otherMember.token)).resolves.toMatchObject({
+    teamId: TEAM_A,
+    stackUserId: "another-user",
+    vmId: null,
+  });
+  await expect(authenticateRouteToken(otherTeam.token)).resolves.toMatchObject({
+    teamId: TEAM_B,
+    stackUserId: USER,
+    vmId: null,
+  });
+  await expect(authenticateRouteToken(machine.token)).resolves.toMatchObject({
+    teamId: TEAM_A,
+    vmId: vmA,
+    poolId: poolA,
+  });
+
+  await revokeRouteTokensForVm(vmA);
+  await expect(authenticateRouteToken(machine.token)).resolves.toBeNull();
 });
 
 dbTest("a selected team's shared Codex account is routable through the VM model plane", async () => {

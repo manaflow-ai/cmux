@@ -28,8 +28,6 @@ public nonisolated struct ImportScanner: Sendable {
     /// Asked before each browser and each other source: true ends the scan there, with what it found
     /// so far (`browser.import.enabled` turned off while it ran).
     public var shouldStop: @Sendable () -> Bool
-    /// Whether the Move this Mac to AutoCloud card is offered (`cloud.autoCloud`, off by default).
-    public var offersAutoCloud: Bool
 
     /// The most entries one folder listing counts, so a huge session folder costs a bounded scan.
     public static let listingLimit = 20_000
@@ -39,7 +37,7 @@ public nonisolated struct ImportScanner: Sendable {
     public init(home: URL, environment: ImportEnvironment, variables: [String: String] = [:],
                 importedProfiles: Set<String> = [], classicAvailability: ClassicImportAvailability = .unavailable,
                 probe: @escaping @Sendable (URL) -> FileAccess = FileAccess.probe,
-                shouldStop: @escaping @Sendable () -> Bool = { false }, offersAutoCloud: Bool = false) {
+                shouldStop: @escaping @Sendable () -> Bool = { false }) {
         self.home = home
         self.environment = environment
         self.variables = variables
@@ -47,13 +45,12 @@ public nonisolated struct ImportScanner: Sendable {
         self.classicAvailability = classicAvailability
         self.probe = probe
         self.shouldStop = shouldStop
-        self.offersAutoCloud = offersAutoCloud
     }
 
     /// Every source found, browsers first in the order people most often come from.
     public func scan() -> [ImportFinding] {
         var findings = browsers()
-        let others: [() -> ImportFinding?] = [claudeCode, codex, classic, conductor, iterm2, ghostty] + (offersAutoCloud ? [autoCloud] : [])
+        let others: [() -> ImportFinding?] = [claudeCode, codex, classic, iterm2, ghostty]
         for source in others {
             if shouldStop() { break }
             if let found = source() { findings.append(found) }
@@ -67,7 +64,7 @@ public nonisolated struct ImportScanner: Sendable {
     public static let leading: [ImportBrowser] = [.chrome, .arc, .safari, .zen, .firefox, .brave, .edge, .dia]
 
     func browsers() -> [ImportFinding] {
-        let candidates = ImportBrowser.allCases.filter { browser in
+        let candidates = ImportBrowser.offered.filter { browser in
             browser.kind == .browser && !browser.refusesSessionData && [.chromium, .firefox, .safari].contains(browser.family)
         }
         let rank = { (browser: ImportBrowser) in Self.leading.firstIndex(of: browser) ?? Self.leading.count }
@@ -201,38 +198,6 @@ public nonisolated struct ImportScanner: Sendable {
         guard classicAvailability != .unavailable else { return nil }
         return ImportFinding(id: "cmux.classic", kind: .cmuxClassic, name: "cmux Classic",
                              count: classicAvailability == .alreadyImported ? 0 : nil)
-    }
-
-    /// Conductor's workspaces, one folder each under `~/conductor/workspaces/<repo>`, when its
-    /// database or that folder is here. Folder listings only, and only folders count (a file left
-    /// there is no workspace): what each one becomes is the import's dry run
-    /// (`conductor_import.plan`), read when the person presses Import.
-    func conductor() -> ImportFinding? {
-        let database = home.appending(path: "Library/Application Support/com.conductor.app/conductor.db")
-        let root = home.appending(path: "conductor/workspaces", directoryHint: .isDirectory)
-        let workspaces = subfolders(root).reduce(0) { total, repo in
-            total + subfolders(root.appending(path: repo, directoryHint: .isDirectory)).count
-        }
-        guard workspaces > 0 || size(database) > 0 else { return nil }
-        return ImportFinding(id: "agents.conductor", kind: .conductor, name: "Conductor", count: workspaces)
-    }
-
-    /// The folders `cmux migrate plan laptop` looks in for checkouts (cmux-migrate `laptop.rs`
-    /// `DEFAULT_ROOTS`), each under home.
-    public static let checkoutRoots = ["code", "src", "Projects", "Developer", "dev", "work", "repos", "github"]
-
-    /// This Mac's git checkouts, one level under each of ``checkoutRoots``: a folder holding `.git`.
-    /// Folder listings and file existence only; what each one becomes (its machine, setup, local
-    /// changes) is `cmux migrate plan laptop`'s dry run, read when the person presses Review.
-    func autoCloud() -> ImportFinding? {
-        var checkouts = 0
-        for root in Self.checkoutRoots {
-            let folder = home.appending(path: root, directoryHint: .isDirectory)
-            checkouts += subfolders(folder).count(where: { exists(folder.appending(path: $0, directoryHint: .isDirectory).appending(path: ".git")) })
-            if checkouts >= Self.listingLimit { break }
-        }
-        guard checkouts > 0 else { return nil }
-        return ImportFinding(id: "cloud.moveThisMac", kind: .autoCloud, name: ImportSuggestionStrings.moveToAutoCloud, count: min(checkouts, Self.listingLimit))
     }
 
     /// Ghostty's config: cmux terminals read it as it is, so it is listed as already in use.

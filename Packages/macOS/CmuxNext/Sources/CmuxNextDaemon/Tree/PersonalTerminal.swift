@@ -26,8 +26,4 @@ extension DaemonConnection {
     /// Whether this daemon stores per-terminal themes.
     public var supportsPersonalTerminals: Bool { identity?.supports(DaemonCapability.personalTerminals.rawValue) == true }
 
-    public func setPersonalTerminal(_ request: SetPersonalTerminalRequest) async throws {
-        guard supportsPersonalTerminals else { throw DaemonError.missingCapabilities([DaemonCapability.personalTerminals.rawValue]) }
-        _ = try await self.request(request)
-    }
 }

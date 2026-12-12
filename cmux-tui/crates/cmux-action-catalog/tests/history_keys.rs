@@ -3,9 +3,8 @@
 //! conflict with anything").
 //!
 //! - Opt-Cmd-, / Opt-Cmd-. are the titlebar's Go Back / Go Forward in every pane.
-//! - Cmd-[ / Cmd-] never run them: Cmd-[ jumped to another workspace from a terminal or a chat
-//!   (7756faca26b, cx-442, 2026-10-11). The keys stay a web page's and the Markdown viewer's own
-//!   Back / Forward (Chrome and Safari's), which need that page to have the keyboard.
+//! - Cmd-[ / Cmd-] switch pane surfaces outside browser content. A browser page keeps those
+//!   keys for its own Back / Forward (Chrome and Safari's), which need that page to have the keyboard.
 //! - Opt-Cmd-[ / Opt-Cmd-] stay Previous / Next Space (spaces-overhaul-DESIGN.md "Keys"), so they
 //!   are not history keys too. In the code editor (Monaco) they are Fold / Unfold.
 use cmux_action_catalog::{Binding, CMD, OPT, actions, bindings, find};
@@ -55,11 +54,30 @@ fn cmd_brackets_never_run_go_back_or_go_forward() {
         for (id, _) in &on_key {
             let action = find(id).unwrap_or_else(|| panic!("{id} is a binding, not a catalog key"));
             assert!(
-                !action.requires.is_empty(),
-                "Cmd-{key} = {id} runs with no focused page: only a page's own Back / Forward may \
-                 have it"
+                action.requires.contains(&"browserFocused")
+                    || action.requires.contains(&"markdownFocused")
+                    || *id == "nextSurface"
+                    || *id == "prevSurface",
+                "Cmd-{key} = {id} must be page-scoped history or pane switching"
             );
         }
+    }
+}
+
+#[test]
+fn cmd_brackets_switch_surfaces_only_for_content_outside_browser_pages() {
+    for (key, id) in [("[", "prevSurface"), ("]", "nextSurface")] {
+        let binding = bindings::TAB_CYCLE_ALIASES
+            .iter()
+            .find(|binding| {
+                binding.command == id
+                    && binding
+                        .keys
+                        .first()
+                        .is_some_and(|shortcut| shortcut.key == key && shortcut.modifiers == CMD)
+            })
+            .expect("plain Cmd bracket surface alias");
+        assert_eq!(binding.when, Some("focus == content && !browserFocused"));
     }
 }
 

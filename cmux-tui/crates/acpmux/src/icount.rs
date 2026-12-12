@@ -59,7 +59,7 @@ impl SessionList {
             let meta = serde_json::from_value(serde_json::json!({
                 "schema": crate::store::META_SCHEMA, "id": format!("icount-{i:03}"),
                 "name": format!("icount-{i:03}"), "harness": "claude", "family": "claude",
-                "agentSessionId": format!("chat-{i:03}"), "cwd": env!("CARGO_MANIFEST_DIR"),
+                "agentSessionId": format!("chat-{i:03}"), "cwd": crate::manifest_dir(),
                 "status": "idle", "createdAt": 1, "updatedAt": i + 1,
                 "preview": "A short reply the agent wrote at the end of its last turn",
             }))

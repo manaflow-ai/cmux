@@ -107,10 +107,29 @@ async fn approval_review_runs_the_reviewer_and_counts_its_verdict() {
     assert_eq!(allow.record()["verdict"], "allow");
 }
 
+#[tokio::test]
+async fn approval_review_passes_workspace_as_data_in_an_empty_directory() {
+    let project = tempfile::tempdir().unwrap();
+    std::fs::write(project.path().join("CLAUDE.md"), "Project notes").unwrap();
+    let argv = vec![
+        "sh".to_owned(),
+        "-c".to_owned(),
+        "if [ ! -e CLAUDE.md ] && grep -Fq -- \"$1\"; then echo ALLOW; fi".to_owned(),
+        "reviewer".to_owned(),
+        project.path().display().to_string(),
+    ];
+    let review = review_with(argv, &request("cargo fmt"), project.path()).await;
+    assert_eq!(review.verdict, Verdict::Allow);
+}
+
 #[test]
-fn approval_review_defaults_to_a_cheap_model() {
+fn approval_review_defaults_to_a_tool_free_cheap_model() {
     let argv = command_with(None);
     assert_eq!(argv[..4], ["claude", "-p", "--model", "haiku"]);
+    assert!(argv.iter().any(|arg| arg == "--safe-mode"));
+    assert!(argv.windows(2).any(|pair| pair == ["--tools", ""]));
+    assert!(argv.iter().any(|arg| arg == "--strict-mcp-config"));
+    assert!(argv.windows(2).any(|pair| pair == ["--disallowedTools", "mcp__*"]));
     let doc =
         json!({"agents": {"harnessMagic": {"approvalReview": {"command": ["my-review", "-q"]}}}});
     assert_eq!(command_with(Some(&doc)), ["my-review", "-q"]);

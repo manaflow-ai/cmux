@@ -46,7 +46,6 @@ import Testing
     /// goes here and into ``callers``, so the names its callers pass are checked. HostedChiefRules
     /// forwards `ChiefRules.Op.path`, a typed op that HostedChiefRulesOpsTests checks.
     static let wrappers: Set<String> = [
-        "CmuxNextChiefPetWiring/WelcomeRule.swift",
         "CmuxNextChiefViews/WelcomeRule.swift",
         "CmuxNextAgentLanes/ChiefSidebar.swift",
         "CmuxNextHomeEngine/ChiefHome.swift",
@@ -129,8 +128,8 @@ import Testing
         return areas.isEmpty ? nil : areas
     }
 
-    @Test func everyOpTheAppNamesIsInTheLinkedRules() throws {
-        let known = Set(try HomeRules.call("ops.list", HomeRules.Empty()) as [String])
+    /// Every op name the app's Swift passes to a home rules caller, with the files that name it.
+    static func namedOps() throws -> [String: Set<String>] {
         let files = try Self.swiftFiles()
         var named: [String: Set<String>] = [:]
         var silent: [String] = []
@@ -150,9 +149,27 @@ import Testing
         // The scan still reads real calls: a caller none of whose calls match has changed shape.
         #expect(silent.isEmpty, "callers whose calls the scan no longer finds (update its pattern): \(silent)")
         #expect(named.count > 100, "the scan found only \(named.count) op names")
+        return named
+    }
+
+    @Test func everyOpTheAppNamesIsInTheLinkedRules() throws {
+        let known = Set(try HomeRules.call("ops.list", HomeRules.Empty()) as [String])
+        let named = try Self.namedOps()
         let unknown = named.keys.filter { !known.contains($0) }.sorted()
         let report = unknown.map { "\($0) (\(named[$0, default: []].sorted().joined(separator: ", ")))" }.joined(separator: "; ")
         #expect(unknown.isEmpty, "ops the linked home rules do not know: \(report)")
+    }
+
+    /// RFD 0226 piece 2: each op's cost class is declared once, in the Rust op table, and `ops.classes`
+    /// answers it. Every caller here is synchronous, so none may name a `blocking` op (that op's wrapper is
+    /// `async` and `nonisolated`, and calling it from main does not compile).
+    @Test func noSynchronousCallerNamesABlockingOp() throws {
+        let classes = try HomeRules.call("ops.classes", HomeRules.Empty()) as [String: String]
+        let known = Set(try HomeRules.call("ops.list", HomeRules.Empty()) as [String])
+        #expect(Set(classes.keys) == known, "ops.classes and ops.list disagree")
+        #expect(Set(classes.values).isSubset(of: ["constant", "derived", "blocking"]), "\(Set(classes.values))")
+        let blocking = try Self.namedOps().keys.filter { classes[$0] == "blocking" }.sorted()
+        #expect(blocking.isEmpty, "blocking ops called synchronously (give each an async, nonisolated wrapper): \(blocking)")
     }
 
     @Test func everyWrapperIsChecked() throws {

@@ -258,10 +258,16 @@ One device with one driver made agents queue, so the default is slots:
   tip (`IOS_LIVE_WARM_SLOTS` 2, `IOS_LIVE_WARM_EVERY` 1800 s, which the env may lower and lengthen but not raise or
   shorten; a held slot is never touched): every slot every 600 s was six cold builds at once on aws-m4pro-1 (2026-12-04).
   `IOS_LIVE_PREVIEW_HOSTS=0` gives the old default: the ios pool alone.
+- A build controller member's Mac (its member directory exists; such a Mac runs only trusted signing work, nothing
+  untrusted beside the member's secrets) takes no slot, starts no test run and
+  warms nothing, whatever list names it: `ios-live: HOST: signing_only: ...; no slot here` (exit 3), and a take goes on
+  to the next host.
 - `ios-live lease take` holds the first free slot on any host (your own first, so a second take
   renews it) and prints `HOST/SLOT`. Every other command then drives that slot. The client
   remembers it in `~/.cache/ios-live/held-OWNER`.
 - `ios-live slots` lists every slot, its base and its holder, and how many are free.
+  When a host cannot report, it lists the responding hosts' slots, marks fleet availability
+  unknown, and exits with status 1.
 - `ios-live lease release` puts the slot back at `origin/feat-cmux-next` with no patch (`ios-live up`)
   and frees it. `lease release --erase` erases the device first: use it only if you changed its
   state (sign-in, settings, data).

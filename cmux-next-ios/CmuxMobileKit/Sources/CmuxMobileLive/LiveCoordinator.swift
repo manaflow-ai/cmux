@@ -114,7 +114,7 @@ public final class LiveCoordinator {
             case .paired: self = .allowed
             case .denied: self = .refused
             case .failed(let reason): self = .failed(reason, canRetry: reason != LinkPairing.identityChanged)
-            case .idle: return nil
+            case .idle, .held: return nil
             }
         }
 
@@ -224,7 +224,7 @@ public final class LiveCoordinator {
     /// `clock`'s now, for the instants kept beside its sleeps (link idle times, link down since).
     @ObservationIgnored let instants: ClockInstants
     @ObservationIgnored private var presence: PresenceListener?
-    @ObservationIgnored private var isBackgrounded = false
+    @ObservationIgnored private(set) var isBackgrounded = false
     /// When the scene last went to the background, on ``instants`` (the production clock is
     /// `ContinuousClock`, which counts the time iOS kept the process suspended).
     @ObservationIgnored private var backgroundedAt: ContinuousClock.Instant?
@@ -316,8 +316,14 @@ public final class LiveCoordinator {
     /// the list says it could not load them (with Retry), instead of a
     /// skeleton that never ends. Each try of a rebind gets it too (`rebindWorkspaces`).
     static let workspacesDeadline: Duration = .seconds(10)
+    /// How many `workspacesDeadline` windows in a row may bring nothing of the list while the link
+    /// itself still carries frames from the Mac (`armWorkspacesDeadline`): a minute in all.
+    static let workspacesQuietWindows = 6
     /// What the Mac's status line says when the list did not come by `workspacesDeadline`.
     static let workspacesLate = "the Mac didn't send its workspaces"
+    /// How long a link must have no route before its return binds a list whose tries ran out
+    /// (`workspacesLinkBack`): a network switch, not a path monitor's flicker.
+    static let noPathDrop: Duration = .seconds(3)
     /// The list's deadline after each word that cmux on the Mac is still starting (`macStarting`): the Mac
     /// host's own stall bound (120 s, `daemon_ready.rs` `STALL`) and a margin for the link.
     static let macStartingDeadline: Duration = .seconds(135)
@@ -539,14 +545,14 @@ public final class LiveCoordinator {
                 return ready && owner.creation.canManage(on: owner.macID)
             },
             choices: choices,
-            trust: { [weak owner] cwd in
+            trust: { [weak owner] cwd, homeConfirmed in
                 guard let owner else { throw LinkError(code: "offline", message: "Not connected to the Mac") }
-                try await owner.acpmux.trustFolder(cwd)
+                try await owner.creation.trustAppTabFolder(cwd, tabID: tabID, macID: owner.macID, homeConfirmed: homeConfirmed)
             },
             markedUntrusted: { [weak owner] cwd in
                 // A read that fails asks the question, as before; the Mac records the answer.
                 guard let owner else { return false }
-                return (try? await owner.acpmux.isMarkedUntrusted(cwd)) == true
+                return await owner.creation.appTabFolderMarkedUntrusted(cwd, tabID: tabID, macID: owner.macID)
             })
         // Read at Send from the Mac's daemon (`identify`), never the host's `version` list, which
         // names no daemon feature: that read made every current Mac say "Update cmux" (2026-12-04).
@@ -641,13 +647,13 @@ public final class LiveCoordinator {
     func networkPathChanged(_ event: NetworkPathEvent) {
         switch event {
         case .lost:
-            log.info("network lost")
+            log.notice("network lost")
             incidents.network(nil)
             ConnectTimeline.shared.mark("network_lost")
             // The offline banner and the Workspaces page's offline wording (CMUX-49).
             if !store.isOffline { store.isOffline = true }
         case .changed(let path):
-            log.info("network changed: \(path, privacy: .public)")
+            log.notice("network changed: \(path, privacy: .public)")
             incidents.network(Self.networkKind(path))
             if store.isOffline { store.isOffline = false }
             presence?.kick()
@@ -975,6 +981,8 @@ public final class LiveCoordinator {
         parkedTerminals[id] = nil
         // Its Feed rows' open-tab record goes too: a Mac added again under this id starts from a whole tree.
         feedStore.forgetOpenTabs(macID: id)
+        // So does what the phone learned of its daemon's paging: a Mac added again is asked afresh.
+        WorkspaceSync.forgetPages(macID: id)
         // Its banner, pairing prompt and Chief go with it (retarget may focus another Mac).
         if focusedMacID == id { setFocus(nil) }
         lastShown[id] = nil
@@ -1019,7 +1027,10 @@ public final class LiveCoordinator {
         // The remembered Mac (one this phone picked) is the team's picked Mac: it takes the focus.
         // Every build is listed on its own (``MacRoster``).
         store.setPickedMac(remembered, teamID: team.id)
-        let next = LinkMachine.target(in: listedMacs(store.activeTeam ?? team), remembered: remembered, current: focusedMacID)
+        // A Mac this phone is linked to is there, whatever presence says for a moment.
+        let linked = Set(sessions.filter { $0.value.link.phase.isConnected }.keys)
+        let next = LinkMachine.target(in: listedMacs(store.activeTeam ?? team), remembered: remembered, current: focusedMacID,
+                                      linked: linked)
         // The focused Mac's session exists before the focus moves to it.
         if let next { _ = session(for: next) }
         setFocus(next?.id)
@@ -1056,6 +1067,21 @@ public final class LiveCoordinator {
         chiefFollowsFocus()
         ChiefComputer.shared.macChanged()
         phaseChanged(focused)
+    }
+
+    /// The focused Mac's link changed: when it is no longer up and presence calls the Mac offline,
+    /// the focus is chosen again (``LinkMachine/focusFollowsPresenceAgain(_:linkConnected:)``).
+    func refocusIfFocusedLinkLost(_ session: MacSession) {
+        guard session.macID == focusedMacID, let team = store.activeTeam, registeredTeamID == team.id else { return }
+        let macs = listedMacs(team)
+        guard LinkMachine.focusFollowsPresenceAgain(macs.first { $0.id == session.macID },
+                                                    linkConnected: session.link.phase.isConnected,
+                                                    standby: session.link.holdsStandby) else { return }
+        // Only for another Mac that is there: with none, the focus stays where it is (its status
+        // says offline, and a dial of the last known Mac keeps its target).
+        guard macs.contains(where: { $0.id != session.macID && ($0.isOnline || sessions[$0.id]?.link.phase.isConnected == true) }) else { return }
+        log.info("the focused Mac's link is gone and presence says offline: choosing the focus again")
+        retarget()
     }
 
     /// Opens a link to every Mac the policy keeps and closes the others.
@@ -1139,6 +1165,8 @@ public final class LiveCoordinator {
     /// Closes a Mac's link and forgets its session.
     private func closeSession(_ id: String) {
         guard let session = sessions.removeValue(forKey: id) else { return }
+        store.setMacListReading(false, macID: id)
+        store.setMacListPartial(false, macID: id)
         let kept = session.terminals.filter { $0.session != nil }
         if !kept.isEmpty { parkedTerminals[id] = kept }
         session.pairingRetry?.cancel()
@@ -1157,6 +1185,8 @@ public final class LiveCoordinator {
         // Here, not only through the link's close (`linkChanged`): a Mac removed while its link
         // proves itself (a missed probe) holds that link as standby, and no close is said for it.
         endWorkspacesRebind(session)
+        endWorkspacesRefusalRetry(session)
+        store.setWorkspacesRefusal(nil, macID: id)
         session.acpmux.cancelWaiters()
         // Signed out: the unbind below ends each chat's link, which saves its kept copy; nothing
         // of the account may be written back after sign-out deleted it.
@@ -1211,11 +1241,31 @@ public final class LiveCoordinator {
             let asked = removedMacs.mark
             let macs = try await api.myMacs()
             guard !Task.isCancelled else { return }
+            discoveryFailing = false
             applyDiscovered(macs, askedAt: asked)
         } catch {
             guard !Task.isCancelled else { return }
             log.error("Mac discovery failed: \(String(describing: error), privacy: .public)")
+            dialLastKnownMac()
         }
+    }
+
+    /// Discovery has failed since it last answered (reset by its next answer).
+    @ObservationIgnored private var discoveryFailing = false
+
+    /// The service could not list the account's Macs (2026-12-09: `/v1/me/macs` answered 502
+    /// `membership_unavailable` 48 times in 95 minutes of one phone's log). The Macs this phone
+    /// already knows stay as they are, and the focused one is dialed once even if the last thing
+    /// heard about it was "offline": that word may be as stale as the list, the link does not
+    /// need the list, and the Mac itself decides whether this phone may connect. Once per run of
+    /// failures: a dial that fails while presence says offline goes back to offline, no loop.
+    private func dialLastKnownMac() {
+        guard !discoveryFailing else { return }
+        discoveryFailing = true
+        guard let focusedMacID, canLink(macID: focusedMacID), let session = sessions[focusedMacID],
+              session.link.phase == .macOffline else { return }
+        log.info("discovery failed: dialing the last known Mac anyway")
+        session.link.send(.open)
     }
 
     /// The account's Macs everywhere (`/me/macs`, or the bootstrap's copy): shows each in its
@@ -1444,6 +1494,8 @@ public final class LiveCoordinator {
         discovery.resume()
         // How long the app was away decides whether a link is kept (LinkMachine.shortSuspend).
         for session in sessions.values { session.link.send(away.map { .resumed(after: $0) } ?? .resume) }
+        // A refused list's loop that waited in the background binds soon, not up to 30 s later.
+        for session in sessions.values { wakeWorkspacesRefusalRetry(session) }
     }
 
 }

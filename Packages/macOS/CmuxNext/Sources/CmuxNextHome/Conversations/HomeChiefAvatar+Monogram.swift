@@ -1,3 +1,4 @@
+public import AppKit
 public import CmuxNextHomeModel
 import MessagesLabHome
 
@@ -9,6 +10,12 @@ nonisolated extension HomeChiefAvatar {
     /// - Returns: One or two uppercased letters or digits.
     public static func monogram(of name: String) -> String {
         name.isEmpty ? defaultText : MonogramAvatar(name: name).initials
+    }
+
+    /// `text`'s monogram as the header draws it (``MonogramAvatar``: white letters on a grey gradient
+    /// disc), `side` points across; nil when `text` is not letters or digits.
+    public static func monogramImage(_ text: String, side: CGFloat, light: Bool) -> NSImage? {
+        MonogramAvatar.isMonogram(text) ? MonogramAvatar(initials: text).image(side: side, light: light) : nil
     }
 
     /// Letters and digits draw as a monogram, like the header's; anything

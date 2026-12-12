@@ -7,9 +7,7 @@ import {
   githubReferences,
   latestMentionedRepository,
   mentionedRepository,
-  REPOSITORY_ALIASES,
   rememberRepositories,
-  shortNames,
 } from "./githubReferences";
 
 const REPO = "manaflow-ai/cmux";
@@ -108,14 +106,8 @@ describe("short repository names", () => {
     expect(linked(text).filter(([ref]) => !ref.includes("/"))).toEqual([]);
   });
 
-  test("a name two known repositories share names neither", () => {
-    const names = shortNames(["a/tools", "b/tools", "c/app"]);
-    expect([...names]).toEqual([["app", "c/app"]]);
-  });
-
   test("only agent replies take short names", () => {
     expect(githubReferences("cmux#54")).toEqual([]);
-    expect(REPOSITORY_ALIASES.get("cmux")).toBe("manaflow-ai/cmux");
   });
 });
 
@@ -154,11 +146,11 @@ describe("latestMentionedRepository", () => {
 describe("a repository named before the number", () => {
   const pull = (repository: string, number: number) => `https://github.com/${repository}/pull/${number}`;
   const reply = (text: string, repository = REPO) =>
-    githubReferences(text, repository, "pull", true).map((ref) => [ref.text, ref.href, ref.bare, ref.named]);
+    githubReferences(text, repository, "pull", true).map((ref) => [ref.text, ref.href, ref.bare]);
 
   test("OWNER/REPO #N names its repository", () => {
     expect(reply("merged someone/dev-notes #19225 today")).toEqual([
-      ["someone/dev-notes #19225", pull("someone/dev-notes", 19225), undefined, undefined],
+      ["someone/dev-notes #19225", pull("someone/dev-notes", 19225), undefined],
     ]);
   });
 
@@ -166,9 +158,9 @@ describe("a repository named before the number", () => {
     rememberRepositories(["someone/dev-notes", "acme/hq", undefined, "not a repo"]);
     try {
       expect(reply("as dev-notes #19225, hq #12 and dev-notes#843")).toEqual([
-        ["dev-notes #19225", pull("someone/dev-notes", 19225), undefined, undefined],
-        ["hq #12", pull("acme/hq", 12), undefined, undefined],
-        ["dev-notes#843", pull("someone/dev-notes", 843), undefined, undefined],
+        ["dev-notes #19225", pull("someone/dev-notes", 19225), undefined],
+        ["hq #12", pull("acme/hq", 12), undefined],
+        ["dev-notes#843", pull("someone/dev-notes", 843), undefined],
       ]);
       // cmux stays cmux's.
       expect(reply("cmux #5 and cmux#6").map(([, href]) => href)).toEqual([
@@ -180,8 +172,8 @@ describe("a repository named before the number", () => {
     }
   });
 
-  test("an unknown repository-shaped name is kept for the transcript, never the folder's link", () => {
-    expect(reply("as dev-notes #19225. I")).toEqual([["dev-notes #19225", "", 19225, "dev-notes"]]);
+  test("an unknown repository-shaped name is text, never the folder's link", () => {
+    expect(reply("as dev-notes #19225. I")).toEqual([]);
     expect(reply("dev-notes#843")).toEqual([]);
     // The markdown editor has no transcript: the number is text.
     expect(githubReferences("see dev-notes #12", REPO)).toEqual([]);
@@ -205,7 +197,7 @@ describe("a repository named before the number", () => {
     ["e.g. #12", "e.g. "],
     ["and/or #12", "and/or "],
   ])("a prose word before the number leaves a bare #N: %s", (text, before) => {
-    expect(reply(text)).toEqual([["#12", pull(REPO, 12), 12, undefined]]);
+    expect(reply(text)).toEqual([["#12", pull(REPO, 12), 12]]);
     expect(githubReferences(text, REPO)[0]?.start).toBe(before.length);
   });
 

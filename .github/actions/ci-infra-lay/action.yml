@@ -1,0 +1,94 @@
+name: Lay ci-stable scripts/ci (RFD 0284)
+description: >-
+  Lays cmux-infra's scripts/ci (or its copied tests) at the public ci-infra/stable branch over this job's checkout,
+  inside the job that reads them, instead of a separate fetch job and artifact in every workflow (RFD 0284). Asked
+  for as: "stop making complexity." One ls-remote resolves ci-infra/stable (or `pin`); the tree comes from the
+  host's git mirror when it holds the commit, else one shallow sparse fetch, cached per host by sha. Any failure
+  warns and leaves the checkout's own copy. Called by sha, so a sparse checkout without .github still reaches it.
+
+inputs:
+  path:
+    description: "Where the checkout's scripts/ci (or tests, with what=tests) is, relative to the workspace or absolute."
+    required: true
+  what:
+    description: "`scripts` (cmux-infra scripts/ci) or `tests` (its copied guard tests)."
+    required: false
+    default: scripts
+  pin:
+    description: A full cmux-infra-published sha to lay instead of ci-infra/stable (pass vars.CI_INFRA_PIN).
+    required: false
+    default: ""
+
+outputs:
+  ref:
+    description: The ci-infra/stable commit laid, empty when nothing was.
+    value: ${{ steps.lay.outputs.ref }}
+
+runs:
+  using: composite
+  steps:
+    - name: Lay ci-stable ${{ inputs.what }} over ${{ inputs.path }}
+      id: lay
+      shell: bash
+      env:
+        LAY_PATH: ${{ inputs.path }}
+        LAY_WHAT: ${{ inputs.what }}
+        LAY_PIN: ${{ inputs.pin }}
+        LAY_TOKEN: ${{ github.token }}
+        GIT_TERMINAL_PROMPT: "0"
+        GIT_CONFIG_COUNT: "0"
+      run: |
+        soft() { echo "::warning::ci-infra lay: $1: this job runs the checkout's own copy (RFD 0284)"; exit 0; }
+        url=https://github.com/manaflow-ai/cmux.git
+        mirrors=(/var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/nonexistent}/cmux.git")
+        # An anonymous ls-remote waits 30-107 s behind GitHub's rate limit; the run's own token answers in about 1 s.
+        auth=()
+        # actions/checkout leaves its own extraheader in the workspace repo; a second AUTHORIZATION header makes
+        # GitHub answer 400 (exit 128), so the empty value clears the list before ours.
+        [ -n "${LAY_TOKEN:-}" ] && auth=(-c "http.https://github.com/.extraheader=" -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$LAY_TOKEN" | base64 | tr -d '\n')")
+        if [[ "$LAY_PIN" =~ ^[0-9a-f]{40}$ ]]; then sha=$LAY_PIN
+        else sha=$(timeout 20 git "${auth[@]}" ls-remote "$url" refs/heads/ci-infra/stable 2>/dev/null | cut -f1 || true); fi
+        [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || soft "ci-infra/stable did not resolve"
+        cache="${CMUX_CI_INFRA_CACHE:-$HOME/.cache/cmux-ci-infra}/$sha"
+        if [ ! -f "$cache/.done" ]; then
+          tmp="$cache.part.$$"; rm -rf "$tmp"; mkdir -p "$tmp" || soft "no room for the cache"
+          mirror=""
+          for m in "${mirrors[@]}"; do
+            git --git-dir="$m" cat-file -e "$sha^{commit}" 2>/dev/null && { mirror=$m; break; }
+          done
+          if [ -n "$mirror" ]; then
+            git --git-dir="$mirror" archive "$sha" scripts/ci tests staged .cmux-infra-sha 2>/dev/null | tar -x -C "$tmp" \
+              || git --git-dir="$mirror" archive "$sha" scripts/ci | tar -x -C "$tmp" || soft "mirror archive failed"
+          else
+            ( cd "$tmp" && git init -q && git remote add origin "$url" \
+              && git sparse-checkout set --no-cone /scripts/ci/ /tests/ /staged/ /.cmux-infra-sha \
+              && for try in 1 2 3; do
+                   timeout 50 git "${auth[@]}" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$sha" \
+                     && timeout 50 git checkout -q FETCH_HEAD && exit 0
+                   sleep $((try * 3))
+                 done; exit 1 ) || soft "fetch of $sha failed"
+            rm -rf "$tmp/.git"
+          fi
+          [ -d "$tmp/scripts/ci" ] || soft "$sha has no scripts/ci"
+          : > "$tmp/.done"
+          mkdir -p "$(dirname "$cache")" && { mv "$tmp" "$cache" 2>/dev/null || rm -rf "$tmp"; }
+        fi
+        case "$LAY_PATH" in /*) dest=$LAY_PATH ;; *) dest="$GITHUB_WORKSPACE/$LAY_PATH" ;; esac
+        if [ "$LAY_WHAT" = tests ]; then
+          src="$cache/tests"; [ -d "$src" ] || soft "$sha carries no tests"
+          # A test this run's commit holds with the exact bytes of an infra-reviewed staged copy stays as the
+          # commit has it (scripts/ci/staged_tests.py; tests/test_ci_changed_tests_lay_copied_tests.py).
+          if [ -d "$cache/staged" ] && [ -f "$cache/scripts/ci/staged_tests.py" ]; then
+            g=$(mktemp -d); git init -q "$g"
+            timeout 50 git "${auth[@]}" -C "$g" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none "$url" "$GITHUB_SHA" 2>/dev/null \
+              && git -C "$g" config remote.origin.url "$url" \
+              && r=$(mktemp -d) && cp -R "$cache/scripts" "$cache/staged" "$r/" && mkdir -p "$r/tests" && cp -R "$src/." "$r/tests/" \
+              && python3 -I "$r/scripts/ci/staged_tests.py" keep --root "$r" --git-sha "$GITHUB_SHA" --git-dir "$g" >/dev/null 2>&1 \
+              && src="$r/tests" || echo "::warning::staged_tests.py keep failed: every ci-stable copy is laid"
+          fi
+        else
+          src="$cache/scripts/ci"
+        fi
+        mkdir -p "$dest" && cp -R "$src/." "$dest/" || soft "copy into $dest failed"
+        echo "ref=$sha" >> "$GITHUB_OUTPUT"
+        echo "ci-infra/stable ${sha:0:12} (cmux-infra $(head -c 12 "$cache/.cmux-infra-sha" 2>/dev/null)) $LAY_WHAT laid over $LAY_PATH"

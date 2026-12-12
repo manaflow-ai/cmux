@@ -15,7 +15,10 @@
 //! once into the peer's cache, checks out the base in a reusable worktree, applies the diff and
 //! runs the command there. The person's own ssh does the work, so the peer serves nothing new.
 
+use base64::Engine as _;
+use flate2::{Compression, write::GzEncoder};
 use sha2::{Digest as _, Sha256};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -544,6 +547,15 @@ pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
+/// The patch as the remote script sends it: gzip first, then base64 so the shell heredoc stays
+/// small and can carry binary git patches without requiring UTF-8.
+fn compressed_patch(patch: &[u8]) -> Result<String, String> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(patch).map_err(|e| format!("compressing the changes failed: {e}"))?;
+    let packed = encoder.finish().map_err(|e| format!("compressing the changes failed: {e}"))?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(packed))
+}
+
 /// The peer's cache folder name for a repository: its origin's readable part plus a short hash,
 /// so two origins never share one.
 fn cache_slug(origin: &str) -> String {
@@ -575,12 +587,9 @@ pub fn remote_script(
     command: &str,
     run_id: &str,
 ) -> Result<String, String> {
-    let patch = std::str::from_utf8(patch)
-        .map_err(|_| "the changes are not text git can send (a non-UTF-8 path?)".to_owned())?;
+    let no_patch = patch.is_empty();
+    let patch = compressed_patch(patch)?;
     let end = format!("CMUX_PATCH_{}", run_id.replace('-', "_"));
-    if patch.lines().any(|l| l == end) {
-        return Err("the changes hold the script's end marker".into());
-    }
     let short = plan.base.get(..12).unwrap_or(&plan.base);
     let mut s = String::new();
     s.push_str("set -eu\n");
@@ -594,6 +603,13 @@ pub fn remote_script(
     ));
     s.push_str(
         r#"say() { printf '[cmux] %s\n' "$*" >&2; }
+base64_decode() {
+  if base64 -d </dev/null >/dev/null 2>&1; then
+    base64 -d
+  else
+    base64 -D
+  fi
+}
 command -v git >/dev/null 2>&1 || { say "git is not installed on $(hostname)"; exit 127; }
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/cmux-run-elsewhere/$slug"
 mkdir -p "$cache"
@@ -648,10 +664,9 @@ else
 fi
 "#,
     );
-    if !patch.is_empty() {
+    if !no_patch {
         s.push_str(&format!(
-            "git -C \"$work\" apply --whitespace=nowarn --binary - <<'{end}'\n{patch}{nl}{end}\n",
-            nl = if patch.ends_with('\n') { "" } else { "\n" },
+            "patch_file=\"$work/.cmux-patch-$run\"\nbase64_decode <<'{end}' | gzip -dc >\"$patch_file\"\n{patch}\n{end}\ngit -C \"$work\" apply --whitespace=nowarn --binary \"$patch_file\"\nrm -f -- \"$patch_file\"\n",
         ));
     }
     // Only the files the base doesn't have: checkout restores the rest.

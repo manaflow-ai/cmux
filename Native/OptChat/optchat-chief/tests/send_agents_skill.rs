@@ -72,6 +72,25 @@ fn the_send_agents_skill_ships_with_the_whole_recipe() {
     }
 }
 
+/// One ask, one pull request. Leo's banner and composer-flash asks each got a second pull request
+/// beside an open one (cmux #76696 then #77823, #76357 then #76508 and #77990): the first stalled
+/// red, the ask came again, and a new agent opened its own. The person's repeated ask goes to the
+/// pull request that already exists, and every agent looks for one before it writes code.
+#[test]
+fn the_send_agents_skill_finishes_an_open_pull_request_instead_of_opening_a_second() {
+    let text = shipped();
+    for needle in [
+        "An ask an earlier agent already has an open pull request for",
+        "finish that pull request: never start an agent that opens a second one beside it",
+        "Before you write code, look for an open pull request on this same ask",
+        "gh pr list --state open --search",
+        "push your work to its branch instead of opening a second pull request",
+        "superseded by #<number>",
+    ] {
+        assert!(text.contains(needle), "send-agents lacks {needle:?}");
+    }
+}
+
 #[test]
 fn the_send_agents_skill_names_no_person() {
     let text = shipped();

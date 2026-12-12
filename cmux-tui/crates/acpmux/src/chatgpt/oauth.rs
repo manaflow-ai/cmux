@@ -407,7 +407,7 @@ impl Client {
             .exchange(code, &pending.verifier, &pending.redirect_uri, Some(&pending.nonce))
             .await?;
         let guard = self.save_slot().await;
-        self.save_sign_in(places.clone(), pending.reauth.clone(), sign_in, false, guard).await
+        self.save_sign_in(places.clone(), pending.reauth.clone(), sign_in, true, guard).await
     }
 
     pub(super) async fn exchange(
@@ -687,6 +687,9 @@ impl Page {
     pub(crate) fn failed(code: &str) -> Self {
         let detail = match code {
             "access_denied" => "The sign-in was cancelled. Return to cmux to try again.",
+            "already_signed_in" => {
+                "This ChatGPT account is already connected. Return to cmux to pick it."
+            }
             "no_chatgpt_account" => {
                 "This OpenAI account has no ChatGPT plan. Return to cmux and sign in with a ChatGPT account."
             }

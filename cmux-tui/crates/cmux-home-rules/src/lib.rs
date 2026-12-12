@@ -22,8 +22,8 @@
 //!   reply errors, server reach and cloud Chief tabs.
 //! - [`dock`]: the Home dock (pins, placeholder shells, kept tabs, tab keys, action plans, launch cache,
 //!   pin migration, Chief moves).
-//! - [`welcome`]: first run (the welcome script and its timing, intros, switch keys, mascot picks, pet
-//!   notices, Chief views' feeds, usage and memory tools, chat colors).
+//! - [`welcome`]: first run (the welcome script and its timing, intros, switch keys), Chief views'
+//!   feeds, usage and memory tools, chat colors.
 //! - [`mapping`]: owner, cloud and live wire rows mapped to Home rows (the projection the Mac and iOS share).
 
 pub mod chief_brain;
@@ -37,4 +37,4 @@ pub mod mapping;
 pub mod ops;
 pub mod welcome;
 
-pub use ops::{OpError, call, call_json};
+pub use ops::{Cost, OpError, call, call_json};

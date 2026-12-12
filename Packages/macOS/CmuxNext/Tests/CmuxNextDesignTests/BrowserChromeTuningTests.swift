@@ -30,7 +30,7 @@ import Testing
         }
         func half(_ value: Double) -> Double { (value * 2).rounded() / 2 }
         #expect(derived(.rowHeight) == preset.tokens.tokens["browserRowHeight"])
-        // Default's own 5 (`defaultStripPadding`) times the factor from Default up (Spacious a half point more,
+        // Default's own 3.5 (`defaultStripPadding`) times the factor from Default up (Spacious a half point more,
         // `spaciousGapNudge`); below Default, Default's 3 times it.
         let nudge = preset == .spacious ? DensityPreset.spaciousGapNudge : 0
         let rowGap: Double = preset.scaleFactor >= 1 ? half(DensityPreset.defaultStripPadding * preset.scaleFactor) + nudge : half(3 * preset.scaleFactor)

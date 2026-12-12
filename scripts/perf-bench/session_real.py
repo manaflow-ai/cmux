@@ -1933,6 +1933,84 @@ def uninstall(args):
 APP_ENV = {"CMUX_MOCK_KEYCHAIN": "1"}
 
 
+# ---------------------------------------------------------------- the launch sample
+
+SAMPLE_UNDER = ("FirstFrameGate.open()", "AppDelegate.finishLaunching", "applicationDidFinishLaunching")
+
+
+def sample_main_thread(text):
+    """The main thread of a `sample` report: (interval ms, [(depth, samples, symbol)]), the frames in the report's
+    order (a frame's children follow it, each two columns deeper). ([] when the report has no main thread.)"""
+    interval = re.search(r"every (\d+(?:\.\d+)?) millisecond", text)
+    frames, inside = [], False
+    for line in text.split("Call graph:", 1)[-1].splitlines():
+        lead = re.match(r"[ +!:|]*", line).end()
+        row = re.match(r"(\d+) (.*)", line[lead:])
+        if not row:
+            if inside:
+                break  # the blank line after the call graph
+            continue
+        if row.group(2).startswith("Thread_"):
+            if inside:
+                break  # the next thread
+            inside = "com.apple.main-thread" in row.group(2)
+            continue
+        if inside:
+            frames.append((lead, int(row.group(1)), row.group(2).split("  (in ", 1)[0].strip()))
+    return (float(interval.group(1)) if interval else None), frames
+
+
+def sample_under(frames, name, top=10, path=4):
+    """What the main thread did under its heaviest frame whose symbol holds `name`: that frame's samples and its
+    callees, heaviest first, each with the heaviest chain of calls below it (`path` frames), so a callee that is a
+    closure is named by what it calls. None when no frame holds `name`."""
+    found = [i for i, frame in enumerate(frames) if name in frame[2]]
+    if not found:
+        return None
+    start = max(found, key=lambda i: frames[i][1])  # the first of the heaviest: the outermost
+
+    def callees(at):
+        depth, out = frames[at][0], []
+        for i in range(at + 1, len(frames)):
+            if frames[i][0] <= depth:
+                break
+            if frames[i][0] == depth + 2:
+                out.append(i)
+        return sorted(out, key=lambda i: -frames[i][1])
+
+    def chain(at):
+        out = []
+        while len(out) < path:
+            below = callees(at)
+            if not below:
+                break
+            at = below[0]
+            out.append(f"{frames[at][1]} {frames[at][2]}")
+        return out
+
+    return {"symbol": frames[start][2], "samples": frames[start][1], "frames_named": len(found),
+            "callees": [{"symbol": frames[i][2], "samples": frames[i][1], "below": chain(i)} for i in callees(start)[:top]]}
+
+
+def start_sample(pid, seconds, path):
+    """A `sample` of `pid` for `seconds`, its report to `path`: the process, this script's own to wait for or to end."""
+    return subprocess.Popen(["sample", str(pid), str(seconds), "-file", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def launch_sample_report(path, seconds, names=SAMPLE_UNDER):
+    """The part of a launch's `sample` that a result keeps: the file, and the main thread under each of `names`."""
+    out = {"path": path, "seconds": seconds, "note": "a sampled launch is slower: its times are not for a table"}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            interval, frames = sample_main_thread(handle.read())
+    except OSError as error:
+        return {**out, "error": str(error)}
+    roots = [frame for frame in frames if frame[0] == min(f[0] for f in frames)] if frames else []
+    out.update(interval_ms=interval, main_thread_samples=sum(frame[1] for frame in roots),
+               under={name: sample_under(frames, name) for name in names})
+    return out
+
+
 def launch(args):
     """Starts the bench app ON its saved session and says how long the restore takes, then runs the other
     commands against it and quits it as a bench does ("End Sessions, Keep Layout"). Needs the GUI session of a
@@ -1946,6 +2024,7 @@ def launch(args):
     app = BenchApp(args.app, out=args.out, env=dict(APP_ENV), fresh_state=False, socket_only=args.socket_only)
     result = {"tag": tag, "want_workspaces": None, "host": host_facts(), "steps": {}, "socket_only": args.socket_only}
     held, installed = None, False
+    sampler = {}  # `--sample-launch`: the `sample` this launch started, and its file
     failures = []  # each one makes this command end with exit 1, after the quit and the uninstall
     stop_on_signals()  # a SIGTERM (a hold's watchdog) in the install or the steps runs the quit and the uninstall below
 
@@ -1971,8 +2050,15 @@ def launch(args):
                 want = (json.load(handle).get("asked") or {}).get("workspaces")
         result["want_workspaces"] = want
         started = time.monotonic()
+
+        def sample_from_spawn(process):
+            # A `sample` of the whole launch, from the spawn (`--sample-launch`): which step holds the main thread.
+            if args.sample_launch:
+                sampler["path"] = os.path.join(args.out, "launch.sample.txt")
+                sampler["process"] = start_sample(process.pid, args.sample_launch, sampler["path"])
+
         try:
-            app.launch(timeout=args.timeout)
+            app.launch(timeout=args.timeout, on_start=sample_from_spawn)
         except SystemExit:
             result["launch_failed_sample"] = sample("launch-failed.sample.txt")
             raise
@@ -2014,6 +2100,13 @@ def launch(args):
                 daemon.close()
             except (RuntimeError, OSError, ValueError, SystemExit) as error:
                 result["kept_terminals_error"] = str(error)
+        if sampler:
+            try:
+                sampler["process"].wait(timeout=args.sample_launch + 120)  # `sample` writes its report after its seconds
+            except subprocess.TimeoutExpired:
+                sampler["process"].kill()  # the PID this script started
+                failures.append(f"the launch sample did not end {args.sample_launch + 120} s after it began")
+            result["launch_sample"] = launch_sample_report(sampler["path"], args.sample_launch)
         try:
             marks = app_rpc(app.socket, "debug.timings", timeout=60) or {}
             result["launch_marks_ms"] = marks.get("launch_ms_since_process_start")
@@ -2072,6 +2165,8 @@ def launch(args):
             if code:
                 failures.append(f"step {key}: exit {code}")
     finally:
+        if sampler and sampler["process"].poll() is None:
+            sampler["process"].kill()  # the PID this script started: a launch that failed before the sample ended
         launch_end(args, app, tag, held, installed, result, failures)
     if failures:
         raise SystemExit("session_real: the launch had failures: " + "; ".join(failures))
@@ -2371,6 +2466,9 @@ def main():
     p.add_argument("--quit-timeout", type=float, default=60)
     p.add_argument("--restore-timeout", type=float, default=45, help="how long to wait for the app's restart of the kept agent terminals")
     p.add_argument("--socket-only", action="store_true", help="a host with no GUI session: counts, memory and processes only, never a frame time")
+    p.add_argument("--sample-launch", type=int, default=0, metavar="SECONDS",
+                   help="a `sample` of the app from its spawn for this long (<out>/launch.sample.txt): the result names what the main "
+                        "thread did under the first-frame gate and the launch. A sampled launch is slower: its times are not for a table")
     p.add_argument("--steps", default="counts", help="comma list, each `command[:arguments]`: counts, agents, clients[:total], "
                    "measure[:--seconds N], map[:--runs N ...], make[:...], still[:name], wait[:seconds]")
     p.set_defaults(run=launch)

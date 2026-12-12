@@ -45,6 +45,7 @@
 use super::transfer_precopy::PREFIX_SCHEMA;
 use super::*;
 use crate::hub::transfer_out::{bundle_files, inside, transfers_dir};
+use crate::store::{LogFilter, LogMarks};
 use cmux_session_pack as pack;
 
 /// The one file of a history export's manifest: a session-pack bundle.
@@ -130,13 +131,6 @@ struct LoggedLine<'a> {
     msg: &'a serde_json::value::RawValue,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     host_seq: Option<u64>,
-}
-
-/// The most records one scan of [`Hub::write_lines`] writes before it lets the store's
-/// fork-view lock go and scans on from the last one. Three in tests, so every export and pack
-/// test writes its lines in several passes and checks they are the bytes one pass wrote.
-fn write_lines_pass() -> usize {
-    if pack_as_it_grows::test_sizes() { 3 } else { 2_000 }
 }
 
 /// The calling thread at the lowest CPU priority, and the threads it starts after: nice 19 on
@@ -557,7 +551,7 @@ impl Hub {
             let mut check = pack::SegmentCheck::new(&candidates);
             let checked = {
                 let mut out = std::io::BufWriter::with_capacity(1 << 20, &mut check);
-                self.emit_lines(session, 0, last.1, &mut out).and_then(|_| {
+                self.emit_lines_at_stamp(session, 0, last.1, &mut out, stamp).and_then(|_| {
                     use std::io::Write as _;
                     Ok(out.flush()?)
                 })
@@ -574,7 +568,7 @@ impl Hub {
         };
         let after = after.1;
         let lines = work.join("history.ndjson");
-        let written = self.write_lines(session, after, through, &lines);
+        let written = self.write_lines_at_stamp(session, after, through, &lines, stamp);
         let packed = written.and_then(|(last, digest)| {
             anyhow::ensure!(last == through, "the log here holds no record at seq {through}");
             let digest = match digest.is_empty() {
@@ -587,6 +581,11 @@ impl Hub {
                     })?,
                 false => digest,
             };
+            anyhow::ensure!(
+                self.store.log_stamp(&session.id)? == stamp,
+                "chat {}'s log changed while packing",
+                session.id
+            );
             let files = std::slice::from_ref(&lines);
             let packed = pack::pack_kept(store, &session.id, keep, files, &params);
             Ok(packed.map_err(pack_error)?.map(|(manifest, stats)| (manifest, stats, digest)))
@@ -615,14 +614,27 @@ impl Hub {
         through: u64,
         lines: &Path,
     ) -> anyhow::Result<(u64, String)> {
+        let stamp = self.store.log_stamp(&session.id)?;
+        self.write_lines_at_stamp(session, after, through, lines, stamp)
+    }
+
+    fn write_lines_at_stamp(
+        &self,
+        session: &Session,
+        after: u64,
+        through: u64,
+        lines: &Path,
+        stamp: u64,
+    ) -> anyhow::Result<(u64, String)> {
         use std::io::Write as _;
         let mut out = std::io::BufWriter::new(crate::home_fs::create_file(lines)?);
-        let written = self.emit_lines(session, after, through, &mut out)?;
+        let written = self.emit_lines_at_stamp(session, after, through, &mut out, stamp)?;
         out.flush()?;
         Ok(written)
     }
 
     /// [`Self::write_lines`] into any writer: the same bytes, the same answer.
+    #[cfg(test)]
     fn emit_lines(
         &self,
         session: &Session,
@@ -630,43 +642,64 @@ impl Hub {
         through: u64,
         out: &mut dyn std::io::Write,
     ) -> anyhow::Result<(u64, String)> {
+        let stamp = self.store.log_stamp(&session.id)?;
+        self.emit_lines_at_stamp(session, after, through, out, stamp)
+    }
+
+    fn emit_lines_at_stamp(
+        &self,
+        session: &Session,
+        after: u64,
+        through: u64,
+        out: &mut dyn std::io::Write,
+        stamp: u64,
+    ) -> anyhow::Result<(u64, String)> {
         let mut out = Counted(out, 0);
         let (last, digest, _) =
-            self.emit_lines_capped(session, after, through, &mut out, u64::MAX)?;
+            self.emit_lines_capped_at_stamp(session, after, through, &mut out, u64::MAX, stamp)?;
         Ok((last, digest))
     }
 
-    /// [`Self::emit_lines`] that stops after the line that takes `out` to `cap` bytes.
-    fn emit_lines_capped<W: std::io::Write>(
+    /// Emits capped pieces while every piece reads the same log stamp. A whole pack
+    /// reuses sealed prefixes across pieces, so a stamp change must refuse the whole pack rather
+    /// than join a prefix read before the rewrite to a suffix read after it.
+    fn emit_lines_capped_at_stamp<W: std::io::Write>(
         &self,
         session: &Session,
         after: u64,
         through: u64,
         out: &mut Counted<W>,
         cap: u64,
+        stamp: u64,
     ) -> anyhow::Result<(u64, String, bool)> {
         use std::io::Write as _;
-        let (mut last, mut digest, mut failed) = (after, String::new(), None::<anyhow::Error>);
+        let (mut last, mut digest) = (after, String::new());
+        let mut cursor = after.saturating_add(1);
+        let mut marks = LogMarks::default();
+        let mut bytes = Vec::new();
         let mut capped = false;
-        // In passes of at most WRITE_LINES_PASS records, each a scan of its own: a scan holds the
-        // store's fork-view lock (`store/fork_view.rs` `dropping`, one for every chat) shared for
-        // its whole run, a cold archive commit waits for it exclusively, and every read of any
-        // chat queues behind that waiting commit. A whole 30 MB log written in one scan, on the
-        // pack worker's background-priority thread (`pack_as_it_grows.rs`) of a loaded host, held
-        // it for minutes (the coordinator Mac, 2026-11-27: every acpmux delivery there timed out).
-        //
-        // Each pass reads the log's lines as they are (`Store::scan_raw`) and copies a line that
-        // reads the same written back (every record `display_logged` leaves as it is: the
-        // stored line is `serde_json`'s of the record, and so the bytes it writes) without
-        // parsing its message; only the last line (its digest) and the ones `display_logged` may
-        // change are parsed whole. Parsing every line into a `Value` was a whole core on a
-        // loaded host (cosmic-gray, 2026-11-28: the pack-grow thread, 1,079 of 1,846 samples in
-        // `scan_lines` and its allocations).
+        // `read_log` keeps a segment and byte-offset cursor in `marks`, so each chunk advances
+        // through the raw log without scanning the segment prefix again. It also leaves the
+        // store's fork-view lock between chunks. Each line is copied as it is when
+        // `display_logged` would leave it unchanged, parsing only lines that need rewriting.
+        let mut again = Vec::new();
         loop {
-            let (mut seen, mut ended) = (0usize, true);
-            let from = last;
-            let mut again = Vec::new();
-            self.store.scan_raw(&session.id, from, &mut |line: &[u8]| {
+            let from = cursor;
+            let chunk = self.store.read_log(
+                &session.id,
+                from,
+                LogFilter { through, kinds: None },
+                stamp,
+                &mut marks,
+                &mut bytes,
+            )?;
+            anyhow::ensure!(
+                self.store.log_stamp(&session.id)? == stamp,
+                "chat {}'s log changed while read",
+                session.id
+            );
+            let mut ended = chunk.at_end;
+            for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
                 let head = serde_json::from_slice::<LoggedLine>(line).ok();
                 let seq = match &head {
                     Some(head) => head.seq,
@@ -674,14 +707,15 @@ impl Hub {
                     // below, or skipped as `scan` skips one it cannot read.
                     None => match serde_json::from_slice::<EventRecord>(line) {
                         Ok(rec) => rec.seq,
-                        Err(_) => return true,
+                        Err(_) => continue,
                     },
                 };
-                if seq <= from {
-                    return true;
+                if seq < from {
+                    continue;
                 }
                 if seq > through {
-                    return false;
+                    ended = true;
+                    break;
                 }
                 let at_end = seq == through;
                 let step = (|| -> anyhow::Result<()> {
@@ -713,29 +747,26 @@ impl Hub {
                     out.write_all(b"\n")?;
                     Ok(())
                 })();
-                if let Err(e) = step {
-                    failed = Some(e);
-                }
-                seen += 1;
-                let more = failed.is_none() && !at_end;
-                if more && out.1 >= cap {
+                step?;
+                if !at_end && out.1 >= cap {
                     capped = true;
-                    return false;
-                }
-                if more && seen >= write_lines_pass() {
-                    // This pass ends here; the next one starts after `last`.
                     ended = false;
-                    return false;
+                    break;
                 }
-                more
-            })?;
-            if failed.is_some() || capped || ended || last == from {
+            }
+            cursor = marks.end_seq().unwrap_or(from);
+            // A chunk may have consumed malformed or filtered lines without yielding one. The
+            // marks are still the read cursor, so take another chunk while the source says more
+            // bytes remain even when `next` stayed at `from`.
+            if capped || ended || (cursor <= from && chunk.at_end) {
                 break;
             }
         }
-        if let Some(e) = failed {
-            return Err(e);
-        }
+        anyhow::ensure!(
+            self.store.log_stamp(&session.id)? == stamp,
+            "chat {}'s log changed while emitting",
+            session.id
+        );
         Ok((last, digest, capped))
     }
 

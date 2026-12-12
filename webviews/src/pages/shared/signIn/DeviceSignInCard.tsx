@@ -15,7 +15,7 @@ import { AgentMark } from "../../../agent-session/shared/AgentMark";
 import { GitHubMark } from "../../../agent-session/acpmux/GitHubIcons";
 import { Spinner } from "../../../agent-session/acpmux/conversation/icons";
 import type { Strings } from "../i18n";
-import { FAMILY_BRAND, FAMILY_CLI, type AccountFamily, type SignInView } from "./accountSignIn";
+import { FAMILY_BRAND, FAMILY_CLI, type SignInFamily, type SignInView } from "./accountSignIn";
 import { useSignInStrings } from "./strings";
 import { experimentArm } from "../../../experiments/experiment";
 import { chatgptSignedInLook } from "./chatgptSignedIn.experiment";
@@ -27,7 +27,7 @@ export type SignInLook = "inline" | "sheet" | "strip";
 export type SignInAction = "cancel" | "copy" | "continue" | "done" | "newCode" | "tryAgain" | "install";
 
 export type DeviceSignInCardProps = {
-  family: AccountFamily;
+  family: SignInFamily;
   view: SignInView;
   look?: SignInLook;
   /** Copies the code again (it was copied on the start). */
@@ -62,7 +62,7 @@ export function primaryAction(view: SignInView): SignInAction {
   }
 }
 
-export function ProviderMark({ family, size = 16 }: { family: AccountFamily; size?: number }) {
+export function ProviderMark({ family, size = 16 }: { family: SignInFamily; size?: number }) {
   return (
     <span className="signin-mark" aria-hidden="true">
       {family === "github" ? <GitHubMark size={size} /> : <AgentMark agent={family} size={size} />}
@@ -70,14 +70,16 @@ export function ProviderMark({ family, size = 16 }: { family: AccountFamily; siz
   );
 }
 
-const TITLE_KEY: Record<AccountFamily, string> = {
+const TITLE_KEY: Record<SignInFamily, string> = {
   github: "signIn.title.github",
   codex: "signIn.title.codex",
   claude: "signIn.title.claude",
+  gemini: "signIn.title.google",
+  antigravity: "signIn.title.google",
 };
 
 /** The state's one line under (or beside) the code. */
-function statusLine(strings: Strings, family: AccountFamily, view: SignInView): string {
+function statusLine(strings: Strings, family: SignInFamily, view: SignInView): string {
   switch (view.state) {
     case "starting":
       return strings.t("signIn.starting");
@@ -96,7 +98,9 @@ function statusLine(strings: Strings, family: AccountFamily, view: SignInView): 
           ? "signIn.failed.cancelled"
           : view.reason === "shared_machine"
             ? "signIn.failed.sharedMachine"
-            : "signIn.failed.other",
+            : view.reason === "already_added"
+              ? "signIn.failed.alreadyAdded"
+              : "signIn.failed.other",
       );
   }
 }

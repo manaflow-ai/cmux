@@ -142,6 +142,10 @@ class FetchWait(unittest.TestCase):
         self.assertLessEqual(timeout, 10)
         self.assertGreaterEqual(timeout * 60, int(env["FETCH_WAIT_S"]) + int(env["PRIVATE_NAMES_READ_BOUND_S"]) + 30)
 
+    def test_the_check_job_declares_an_explicit_container(self) -> None:
+        job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["check"]
+        self.assertIn("container", job)
+
     def test_a_first_fetch_is_untouched(self) -> None:
         rc, calls, sleeps, out = self.run_step("200")
         self.assertEqual((rc, calls, sleeps), (0, 1, []), out)

@@ -654,10 +654,12 @@ fn an_unchanged_chats_newest_page_asked_again_reads_nothing() {
     assert_eq!(again, first);
     assert!(again_read < 64 << 10, "the same ask read {again_read} bytes of an unchanged log");
 
-    // A lane's own read marks its reports read: it reads the log every time.
+    // An authenticated caller can reuse the scan. Its receipt is checked against its own
+    // identity, separately from the caller-independent page.
     let lane_read = read_bytes();
-    handle(&hub, method::MUX_EVENTS, &ask, Some("lane")).unwrap();
-    assert!(read_bytes() - lane_read > 4 << 20);
+    let lane_page = handle(&hub, method::MUX_EVENTS, &ask, Some("lane")).unwrap();
+    assert_eq!(lane_page, first);
+    assert!(read_bytes() - lane_read < 64 << 10);
 
     let s = hub.resolve("c").unwrap();
     let update =

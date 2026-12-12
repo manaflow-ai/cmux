@@ -24,7 +24,7 @@ impl Drop for Fixture {
 
 async fn fixture() -> Fixture {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["/usr/bin/env", "FAKE_CLAUDE_STEER=1", "python3", fake]}},
         "defaultHarness": "fake",
@@ -92,11 +92,20 @@ async fn who_else_finds_the_session_that_edits_the_same_file_in_another_worktree
     assert_eq!(b_files.len(), 2);
     assert!(b_files.iter().any(|t| t.repo == "github.com/o/r" && t.path == "src/a.rs" && t.edited));
 
+    b.edit_meta_for_test(|m| {
+        m.family = Some("claude".into());
+        m.agent_session_id = Some("native-chat".into());
+        m.session_env.insert("CMUX_TAB_ID".into(), "tab_cccccccccccccccccccccccccccccccc".into());
+    });
+    let summary = f.hub.session_summary(&b);
+    assert_eq!(summary["tab_link"], "cmux://tab/tab_cccccccccccccccccccccccccccccccc");
     // A asks with nothing named: its own recent files.
     let answer = f.hub.who_else(&json!({"sessionId": a.id}), true, false).await.unwrap();
     let rows = answer["sessions"].as_array().unwrap();
     assert_eq!(rows.len(), 1, "{answer:#}");
     assert_eq!(rows[0]["sessionId"], json!(b.id));
+    assert_eq!(rows[0]["agent_link"], "cmux://agent/claude/native-chat");
+    assert_eq!(rows[0]["tab_link"], "cmux://tab/tab_cccccccccccccccccccccccccccccccc");
     assert_eq!(rows[0]["editedInCommon"], 1);
     assert_eq!(rows[0]["files"][0]["path"], "src/a.rs");
     assert_eq!(rows[0]["branch"], "lane/x");

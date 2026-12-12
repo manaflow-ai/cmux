@@ -72,6 +72,9 @@ grep -Fq '"${XCODEBUILD_COMMAND[@]}" "${XCODEBUILD_ARGS[@]}"' "$ROOT/scripts/rel
 [[ -x "$ROOT/scripts/cmux-next/stale-module-second-build.sh" ]] \
   || fail "scripts/cmux-next/stale-module-second-build.sh is missing or not executable"
 (
+  # Under CI set_xcodebuild_command wraps xcodebuild in scripts/ci/run-xcodebuild-with-diagnostics.sh, which this
+  # stand-in checkout does not carry: the case is a person's or a fleet step's reload, so CI is not set here.
+  unset CI GITHUB_ACTIONS
   co="$(mktemp -d /var/tmp/cmux-reload-second-build.XXXXXX)"; trap 'rm -rf "$co"' EXIT
   co="$(cd "$co" && pwd -P)"
   mkdir -p "$co/scripts/cmux-next" "$co/bin"

@@ -87,6 +87,12 @@ fn only_installed_agents_become_harnesses_and_known_ones_keep_our_ids() {
     // npx and uvx alone never add a harness: running a package is a choice.
     assert_eq!(found.keys().collect::<Vec<_>>(), ["github-copilot-cli", "goose"]);
     assert_eq!(found["goose"].argv, vec!["/u/bin/goose".to_owned(), "acp".into()]);
+    let cli = &found["github-copilot-cli"].argv;
+    assert_eq!(
+        copilot_login("github-copilot-cli", cli).as_deref(),
+        Some("cmux harness login github-copilot-cli")
+    );
+    assert_eq!(copilot_login("github-copilot", cli), None);
     assert_eq!(found["goose"].kind, HarnessKind::Acp);
     assert!(found["goose"].description.as_deref().unwrap().contains("ACP Registry"));
     // A harness found another way keeps its id.

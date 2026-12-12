@@ -37,7 +37,7 @@ nonisolated struct AgentPaneReplyPaths {
     init(roots: [String], imageRoots: [String] = [], home: String = NSHomeDirectory(), base: String?) {
         self.roots = roots.compactMap(AcpmuxPathPolicy.canonical).filter { $0 != "/" }
         self.imageRoots = imageRoots.compactMap(AcpmuxPathPolicy.canonical).filter { $0 != "/" }
-        self.home = AcpmuxPathPolicy.canonical(home) ?? home
+        self.home = AcpmuxPathPolicy.stableCanonical(home) ?? home
         self.base = base
     }
 
@@ -59,7 +59,7 @@ nonisolated struct AgentPaneReplyPaths {
     /// ``AgentPaneModel/sessionRoots()``'s rule), and for images and videos also the chat's folder
     /// (the session's, else the workspace's), `/tmp` and home.
     init(_ scope: Scope) {
-        let home = AcpmuxPathPolicy.canonical(NSHomeDirectory()) ?? NSHomeDirectory()
+        let home = AcpmuxPathPolicy.stableCanonical(NSHomeDirectory()) ?? NSHomeDirectory()
         let session = scope.session.flatMap(AcpmuxPathPolicy.canonical).flatMap { $0 != "/" && $0 != home ? $0 : nil }
         let base = session ?? scope.primary.resolve()
         guard scope.local else {

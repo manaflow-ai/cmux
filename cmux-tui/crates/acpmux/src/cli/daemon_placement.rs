@@ -15,6 +15,6 @@ pub async fn run(message: &str) -> Result<()> {
         client.request(method::MUX_TAILNET_PLACEMENT, serde_json::to_value(&message)?).await?;
     // Validated, but printed as sent: a newer daemon's extra fields stay visible.
     serde_json::from_value::<PlacementReply>(answer.clone()).context("not a placement reply")?;
-    crate::cli::output::print_json(&answer);
+    crate::output::print_json(&answer);
     Ok(())
 }

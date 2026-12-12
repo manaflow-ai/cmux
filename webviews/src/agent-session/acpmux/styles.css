@@ -1,9 +1,9 @@
 @import "./question/questionCard.css";
 @import "./chatLayout.css";
 
-.acpmux-shell{position:relative;height:100%;display:flex;color:var(--agent-text);font:13px var(--font-ui);background:var(--agent-page-bg);overflow:clip}.acpmux-header{display:flex;justify-content:space-between;align-items:center;gap:var(--ds-space-fixed-2);flex:0 0 var(--acpmux-header-height,28px);box-sizing:border-box;padding:0 var(--ds-space-fixed-2);white-space:nowrap}.acpmux-scroll{flex:1;overflow:auto;contain:strict}.acpmux-spacer{position:relative;min-height:100%}.acpmux-thread{position:absolute;inset:0 0 auto;padding:16px var(--cv-inset,max(18px,calc((100% - 760px)/2)));padding-right:var(--cv-inset-end,var(--cv-inset));}.acpmux-row{position:absolute;left:var(--cv-inset,max(18px,calc((100% - 760px)/2)));right:var(--cv-inset,max(18px,calc((100% - 760px)/2)));min-height:34px;box-sizing:border-box;padding-bottom:var(--ds-space-fixed-2);contain:layout paint}.acpmux-row.acpmux-user,.acpmux-row.acpmux-assistant{padding-bottom:var(--cv-message-gap,8px)}.acpmux-user{display:flex;justify-content:flex-end}.acpmux-bubble,.acpmux-user-bubble{max-width:78%;padding:9px 12px;box-sizing:border-box;border-radius:16px;background:color-mix(in srgb,var(--agent-accent) 20%,transparent);white-space:pre-wrap}.acpmux-markdown{line-height:20px}.acpmux-markdown>*{margin:var(--ds-space-fixed-2) 0 0}.acpmux-markdown>:first-child{margin-top:0}.acpmux-markdown code{font:11.5px var(--font-mono)}.acpmux-markdown blockquote{padding-left:var(--ds-space-fixed-3);border-left:2px solid var(--agent-border);color:var(--agent-soft)}.acpmux-markdown pre,.acpmux-activity-item pre{padding:9px;border-radius:8px;overflow:auto;background:var(--agent-input-bg);font:12px var(--font-mono)}.acpmux-summary,.acpmux-muted{color:var(--agent-muted);font-size:11px;padding:var(--ds-space-fixed-2) 0}.acpmux-activity-toggle{border:0;background:none;color:var(--agent-muted);padding:5px 0;cursor:default}.acpmux-activity-items{border-left:1px solid var(--agent-border);padding-left:var(--ds-space-fixed-3);color:var(--agent-soft)}.acpmux-activity-item{padding:3px 0}.acpmux-glyph{display:inline-block;width:18px;color:var(--agent-accent)}.acpmux-permission{padding:0 var(--cv-inset,max(18px,calc((100% - 760px)/2)));padding-right:var(--cv-inset-end,var(--cv-inset));min-width:0;min-height:0;flex-shrink:0}.acpmux-asks-stack{display:flex;flex-direction:column;gap:var(--ds-space-fixed-2);padding-bottom:10px}.acpmux-asks-stack .acpmux-trust-ask{margin-bottom:0}.acpmux-permission-card{min-inline-size:0;margin:0}.acpmux-permission-panel .acpmux-permission-buttons{display:flex;gap:7px;margin-top:9px}.acpmux-permission-panel .acpmux-permission-buttons button{border:0;border-radius:var(--ds-radius-control);padding:7px 12px;background:var(--agent-accent);color:var(--agent-accent-text,#fff)}
+.acpmux-shell{position:relative;height:100%;display:flex;color:var(--agent-text);font:13px var(--font-ui);background:var(--agent-page-bg);overflow:clip}.acpmux-header{display:flex;justify-content:space-between;align-items:center;gap:var(--ds-space-fixed-2);flex:0 0 var(--acpmux-header-height,28px);box-sizing:border-box;padding:0 var(--cmux-card-header-inset,var(--ds-space-fixed-2));white-space:nowrap}.acpmux-scroll{flex:1;overflow:auto;contain:strict}.acpmux-spacer{position:relative;min-height:100%}.acpmux-thread{position:absolute;inset:0 0 auto;padding:16px var(--cv-inset,max(18px,calc((100% - 760px)/2)));padding-right:var(--cv-inset-end,var(--cv-inset));}.acpmux-row{position:absolute;left:var(--cv-inset,max(18px,calc((100% - 760px)/2)));right:var(--cv-inset,max(18px,calc((100% - 760px)/2)));min-height:34px;box-sizing:border-box;padding-bottom:var(--ds-space-fixed-2);contain:layout paint}.acpmux-row.acpmux-user,.acpmux-row.acpmux-assistant{padding-bottom:var(--cv-message-gap,8px)}.acpmux-user{display:flex;justify-content:flex-end}.acpmux-bubble,.acpmux-user-bubble{max-width:78%;padding:9px 12px;box-sizing:border-box;border-radius:16px;background:color-mix(in srgb,var(--agent-accent) 20%,transparent);white-space:pre-wrap}.acpmux-markdown{line-height:20px}.acpmux-markdown>*{margin:var(--ds-space-fixed-2) 0 0}.acpmux-markdown>:first-child{margin-top:0}.acpmux-markdown code{font:11.5px var(--font-mono)}.acpmux-markdown blockquote{padding-left:var(--ds-space-fixed-3);border-left:2px solid var(--agent-border);color:var(--agent-soft)}.acpmux-markdown pre,.acpmux-activity-item pre{padding:9px;border-radius:8px;overflow:auto;background:var(--agent-input-bg);font:12px var(--font-mono)}.acpmux-summary,.acpmux-muted{color:var(--agent-muted);font-size:11px;padding:var(--ds-space-fixed-2) 0}.acpmux-activity-toggle{border:0;background:none;color:var(--agent-muted);padding:5px 0;cursor:default}.acpmux-activity-items{border-left:1px solid var(--agent-border);padding-left:var(--ds-space-fixed-3);color:var(--agent-soft)}.acpmux-activity-item{padding:3px 0}.acpmux-glyph{display:inline-block;width:18px;color:var(--agent-accent)}.acpmux-permission{padding:0 var(--cv-inset,max(18px,calc((100% - 760px)/2)));padding-right:var(--cv-inset-end,var(--cv-inset));min-width:0;min-height:0;flex-shrink:0}.acpmux-asks-stack{display:flex;flex-direction:column;gap:var(--ds-space-fixed-2);padding-bottom:10px}.acpmux-asks-stack .acpmux-trust-ask{margin-bottom:0}.acpmux-permission-card{min-inline-size:0;margin:0}
 /* The chat header's height (.acpmux-header); Session Info over the chat starts under it (session-info/sessionInfo.css). */
-.acpmux-shell{--acpmux-header-height:28px;--acpmux-glyph-slot:16px;--acpmux-glyph-line:20px;--acpmux-disclosure-slot:16px;--acpmux-row-compact:28px;--acpmux-row-expanded:40px}
+.acpmux-shell{--acpmux-header-height:var(--cmux-card-header-height,28px);--acpmux-glyph-slot:16px;--acpmux-glyph-line:20px;--acpmux-disclosure-slot:16px;--acpmux-row-compact:28px;--acpmux-row-expanded:40px}
 .acpmux-row-glyph{display:inline-flex;flex:none;align-items:center;justify-content:center;width:var(--acpmux-glyph-slot,16px);height:var(--acpmux-glyph-slot)}
 .acpmux-stage{position:relative;flex:1;display:flex;flex-direction:column;min-height:0}
 .acpmux-transcript-after-latest{flex:none;min-width:0}.acpmux-open-app-cards{display:flex;flex:none;flex-direction:column;gap:var(--ds-space-2);box-sizing:border-box;padding:var(--ds-space-2) var(--cv-inset-end,var(--cv-inset,var(--ds-space-4))) var(--ds-space-2) var(--cv-inset,var(--ds-space-4))}.acpmux-open-app-card{display:flex;flex:none;align-items:center;justify-content:space-between;gap:var(--ds-space-3);box-sizing:border-box;padding:var(--ds-space-2) var(--ds-space-3);border:1px solid var(--agent-border);border-radius:var(--ds-radius-xl);background:var(--acpmux-composer-tray);color:var(--agent-text)}.acpmux-open-app-card__copy{display:flex;min-width:0;flex-direction:column;gap:var(--ds-space-1);overflow:hidden}.acpmux-open-app-card__copy strong,.acpmux-open-app-card__copy span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.acpmux-open-app-card__copy strong{font-size:var(--text-control);font-weight:var(--weight-emphasis)}.acpmux-open-app-card__copy span{color:var(--agent-muted);font-size:var(--text-detail)}.acpmux-open-app-card__error{color:var(--agent-danger,#d35c5c)!important}.acpmux-open-app-card__button{flex:none;display:grid;border:0;border-radius:var(--ds-radius-control);padding:var(--ds-space-1) var(--ds-space-3);background:var(--agent-accent);color:var(--agent-accent-text,#fff);font:inherit}.acpmux-open-app-card__button:disabled{opacity:.7}.acpmux-open-app-card__button-label{grid-area:1/1}.acpmux-open-app-card__button-label[aria-hidden="true"]{visibility:hidden}.acpmux-open-app-card__button:focus-visible{outline:1.5px solid var(--agent-text);outline-offset:2px}
@@ -277,8 +277,8 @@
 .acpmux-help-search{flex:none;height:var(--ui-row-height);margin:0 0 var(--ui-popup-padding);padding:0 var(--ui-row-padding-inline);border:0;border-radius:var(--ui-row-radius);background:var(--acpmux-menu-hover);color:var(--agent-text);font:inherit;outline:none}
 .acpmux-help-search::placeholder{color:var(--acpmux-composer-dim)}
 .acpmux-help-list{flex:1 1 auto;min-height:0;overflow:auto}
-.acpmux-help-row:has(.acpmux-help-label){flex-wrap:wrap;height:auto;min-height:var(--ui-row-height)}
-.acpmux-help-label{flex:0 0 100%;padding-top:var(--grid-step);padding-bottom:var(--grid-half-step);font-size:var(--text-caption);color:var(--acpmux-composer-dim);pointer-events:none}
+.acpmux-help-sheet .acpmux-help-label{padding:var(--grid-gap,8px) var(--ui-row-padding-inline) var(--grid-base,4px);color:var(--menu-label-color,var(--acpmux-composer-dim));-webkit-user-select:none;user-select:none}
+.acpmux-help-list>[data-listbox-header]:first-child .acpmux-help-label{padding-top:calc(var(--grid-base,4px) / 2)}
 .acpmux-help-row[data-help-kind="key"] .acpmux-slash-name{flex:1 1 0}
 .acpmux-help-keys{flex:none;display:flex;gap:var(--ds-space-2)}
 .acpmux-import-input{display:none}
@@ -528,9 +528,112 @@
 .acpmux-composer .acpmux-composer-remote-note {
   margin: 0 0 var(--ds-space-fixed-1);
 }
+/* Fused 1-line Attached Top Strip inside the composer box (Unsigned Account Prompt: attached-top-bar). */
+.acpmux-composer-remote-note.acpmux-unsigned-top-strip,
+.acpmux-composer .acpmux-composer-remote-note.acpmux-unsigned-top-strip {
+  --acpmux-unsigned-strip-h: 38px;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  height: var(--acpmux-unsigned-strip-h);
+  margin: 0;
+  padding: 7px 8px 7px 12px;
+  box-sizing: border-box;
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  background: var(--ds-surface-inset);
+  border-bottom: var(--cmux-hairline, 0.5px) solid var(--ds-color-divider, var(--acpmux-composer-edge));
+  color: var(--agent-muted);
+  font-size: var(--text-detail, 12px);
+  line-height: 16px;
+}
+.acpmux-unsigned-top-strip-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.acpmux-unsigned-top-strip-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--acpmux-warning, var(--agent-status-warning));
+}
+.acpmux-unsigned-top-strip-copy {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acpmux-unsigned-top-strip-copy strong {
+  color: var(--agent-text);
+  font-weight: 500;
+}
+.acpmux-unsigned-top-strip-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.acpmux-unsigned-strip-ghost,
+.acpmux-unsigned-strip-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 24px;
+  border: 0;
+  border-radius: var(--ds-radius-md, 6px);
+  font: inherit;
+  font-size: var(--text-detail, 12px);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: default;
+}
+.acpmux-unsigned-strip-ghost {
+  padding: 0 8px;
+  background: transparent;
+  color: var(--agent-muted);
+}
+.acpmux-unsigned-strip-ghost:hover {
+  background: var(--ds-surface-hover);
+  color: var(--agent-text);
+}
+.acpmux-unsigned-strip-primary {
+  padding: 0 9px;
+  background: var(--ds-color-fg);
+  color: var(--ds-color-surface);
+}
+.acpmux-unsigned-strip-primary:hover {
+  opacity: 0.88;
+}
+.acpmux-unsigned-strip-ghost:focus-visible,
+.acpmux-unsigned-strip-primary:focus-visible {
+  outline: var(--cmux-focus-ring-width, 1.5px) solid var(--ds-color-focus, var(--agent-text));
+  outline-offset: -1px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .acpmux-unsigned-strip-ghost {
+    transition:
+      background-color var(--agent-motion-hover, 80ms) var(--agent-ease-out, ease-out),
+      color var(--agent-motion-hover, 80ms) var(--agent-ease-out, ease-out);
+  }
+  .acpmux-unsigned-strip-primary {
+    transition: opacity var(--agent-motion-hover, 80ms) var(--agent-ease-out, ease-out);
+  }
+}
 /* Context (ComposerContext.tsx): composerLocation.css. */
-/* The folder trust ask (TrustAsk.tsx): one quiet line among the chat's permission asks, its actions text buttons that step on hover and press. */
-.acpmux-trust-ask{display:flex;align-items:center;gap:var(--ds-space-fixed-1);min-height:34px;margin-bottom:var(--ds-space-fixed-2);padding:var(--ds-space-fixed-1) var(--ds-space-fixed-1) var(--ds-space-fixed-1) var(--ds-space-fixed-3);box-sizing:border-box;border-radius:var(--acpmux-composer-radius,12px);background:var(--acpmux-composer-tray);color:var(--acpmux-composer-dim);font-size:13px}.acpmux-trust-ask-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.acpmux-tool-card .acpmux-trust-ask-text{padding:var(--ds-space-fixed-1) 0;white-space:normal;overflow-wrap:anywhere}.acpmux-tool-card-input{flex:0 1 220px;min-width:80px;height:26px;padding:0 var(--ds-space-fixed-2);box-sizing:border-box;border:1px solid var(--acpmux-composer-hover);border-radius:6px;background:var(--agent-page-bg,var(--acpmux-base));color:var(--agent-text);font:inherit}.acpmux-tool-card-input:focus{outline:none}.acpmux-tool-card:is(:focus-visible, :has(:focus-visible)) .acpmux-tool-card-input{border-color:var(--agent-text)}.acpmux-trust-ask-action:disabled{opacity:.5;cursor:default}.acpmux-trust-ask-action{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:var(--ds-space-1);height:26px;padding:0 10px;border:0;border-radius:calc(var(--acpmux-composer-radius,12px) - 4px) /* radius-allow: concentric child of the 4px-padded composer-radius strip */;background:none;color:var(--agent-text);font:inherit;cursor:default}.acpmux-trust-ask-action:hover{background:var(--acpmux-composer-hover)}.acpmux-trust-ask-action:active{background:color-mix(in srgb,var(--agent-text) 20%,var(--agent-page-bg,var(--acpmux-base)))}.acpmux-trust-ask-action:focus-visible{outline:1.5px solid var(--agent-text);outline-offset:1px}@media (prefers-reduced-motion:no-preference){.acpmux-trust-ask-action{transition:background-color var(--agent-motion-hover,80ms) var(--agent-ease-out,ease-out)}}
+/* Legacy strip rules kept for ToolCards and NewTabScreen; TrustAsk itself now uses `<Surface role="ask">`. */
+.acpmux-trust-ask:not([data-surface-role]){display:flex;align-items:center;gap:var(--ds-space-fixed-1);min-height:34px;margin-bottom:var(--ds-space-fixed-2);padding:var(--ds-space-fixed-1) var(--ds-space-fixed-1) var(--ds-space-fixed-1) var(--ds-space-fixed-3);box-sizing:border-box;border-radius:var(--acpmux-composer-radius,12px);background:var(--acpmux-composer-tray);color:var(--acpmux-composer-dim);font-size:13px}.acpmux-trust-ask-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.acpmux-tool-card .acpmux-trust-ask-text{padding:var(--ds-space-fixed-1) 0;white-space:normal;overflow-wrap:anywhere}.acpmux-tool-card-input{flex:0 1 220px;min-width:80px;height:26px;padding:0 var(--ds-space-fixed-2);box-sizing:border-box;border:1px solid var(--acpmux-composer-hover);border-radius:6px;background:var(--agent-page-bg,var(--acpmux-base));color:var(--agent-text);font:inherit}.acpmux-tool-card-input:focus{outline:none}.acpmux-tool-card:is(:focus-visible, :has(:focus-visible)) .acpmux-tool-card-input{border-color:var(--agent-text)}.acpmux-trust-ask-action:not(.ui-btn):disabled{opacity:.5;cursor:default}.acpmux-trust-ask-action:not(.ui-btn){flex:none;display:inline-flex;align-items:center;justify-content:center;gap:var(--ds-space-1);height:26px;padding:0 10px;border:0;border-radius:calc(var(--acpmux-composer-radius,12px) - 4px) /* radius-allow: concentric child of the 4px-padded composer-radius strip */;background:none;color:var(--agent-text);font:inherit;cursor:default}.acpmux-trust-ask-action:not(.ui-btn):hover{background:var(--acpmux-composer-hover)}.acpmux-trust-ask-action:not(.ui-btn):active{background:color-mix(in srgb,var(--agent-text) 20%,var(--agent-page-bg,var(--acpmux-base)))}.acpmux-trust-ask-action:not(.ui-btn):focus-visible{outline:1.5px solid var(--agent-text);outline-offset:1px}@media (prefers-reduced-motion:no-preference){.acpmux-trust-ask-action:not(.ui-btn){transition:background-color var(--agent-motion-hover,80ms) var(--agent-ease-out,ease-out)}}
 /* Search files: a quick-open palette, centered over the transcript's upper part (main column). */
 /* Quick open drops from the top as it opens (ui-enter, ui/popupSurface.css). */
 .acpmux-file-search{--ui-enter-y:-8px;animation:ui-enter var(--ui-enter-duration) var(--ui-enter-ease) both}
@@ -773,15 +876,12 @@
 
 .acpmux-permission-panel{display:flex;flex-direction:column;gap:var(--acp-row-gap,8px);flex-shrink:0;min-height:0;max-height:45vh;overflow:auto;padding-bottom:0;font-size:var(--acp-font-size,13px);line-height:var(--acp-line-height,1.5)}
 .acpmux-asks-stack>.acpmux-permission-panel{padding-left:0;padding-right:0}
-.acpmux-permission-panel .acpmux-permission-card{padding:var(--acp-row-pad-y,11px);border-radius:6px}
-/* An approval's answers stay in the panel's view: a tall request (an edit's diff) scrolls in its own
-   list above them, as the card shrinks to the panel's height. */
-.acpmux-permission-panel .acpmux-permission-card{display:flex;flex-direction:column;min-height:0}.acpmux-permission-panel .acpmux-permission-card>*{flex-shrink:0}.acpmux-permission-panel .acpmux-permission-card>button{align-self:flex-start}.acpmux-permission-panel .acpmux-permission-card>.acpmux-permission-items{flex-shrink:1;min-height:48px;overflow:auto}
-.acpmux-permission-panel .acpmux-permission-buttons{gap:var(--acp-row-gap,7px)}
-.acpmux-permission-panel .acpmux-permission-buttons button{border-radius:var(--ds-radius-control);padding:var(--acp-row-pad-y,7px) 10px;font:inherit}
-.acpmux-permission-panel .acpmux-permission-coverage,.acpmux-permission-panel .acpmux-permission-scope,.acpmux-permission-panel .acpmux-permission-item-kind,.acpmux-permission-panel .acpmux-permission-allowance,.acpmux-permission-panel .acpmux-permission-error{font-size:var(--acp-font-size-small,11px)}
+/* Each waiting group is an ask card (Unified C2, Panel.tsx `GroupAsk`): it never shrinks below its rows; the
+   panel scrolls past 45vh. */
+.acpmux-permission-panel .acpmux-permission-ask{flex-shrink:0}
+.acpmux-permission-panel .acpmux-permission-coverage,.acpmux-permission-panel .acpmux-permission-item-kind,.acpmux-permission-panel .acpmux-permission-allowance,.acpmux-permission-panel .acpmux-permission-error{font-size:var(--acp-font-size-small,11px)}
 .acpmux-permission-panel .acpmux-permission-items details{padding:var(--acp-row-pad-y,5px) 0}
-.acpmux-permission-panel .acpmux-permission-items pre{font-size:var(--acp-font-size-small,11px);line-height:var(--acp-line-height,1.5)}.acpmux-permission-coverage{color:var(--agent-muted);font-size:var(--text-caption)}.acpmux-permission-scope{font-size:11px;color:var(--agent-muted);line-height:1.5;margin:6px 0}.acpmux-permission-items{margin-top:var(--ds-space-fixed-2)}.acpmux-permission-items details{padding:5px 0;border-top:1px solid var(--agent-border)}.acpmux-permission-items summary{cursor:default;overflow-wrap:anywhere}.acpmux-permission-items summary span{margin-right:var(--ds-space-fixed-2)}.acpmux-permission-item-kind{font-size:11px;color:var(--agent-muted)}.acpmux-permission-items pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;background:var(--agent-input-bg);padding:var(--ds-space-fixed-2);border-radius:6px;font:11px var(--font-mono)}.acpmux-permission-panel .acpmux-permission-buttons{flex-wrap:wrap}.acpmux-permission-buttons button:disabled{opacity:.5;cursor:default}.acpmux-permission-panel .acpmux-permission-buttons .acpmux-permission-deny{background:var(--agent-input-bg);color:var(--agent-text);border:1px solid var(--agent-border)}.acpmux-permission-allowance,.acpmux-permission-error{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;line-height:1.5}.acpmux-permission-allowance button,.acpmux-permission-error button{flex-shrink:0;border:1px solid var(--agent-border);border-radius:var(--ds-radius-control);background:var(--agent-input-bg);color:var(--agent-text);padding:var(--ds-space-fixed-1) var(--ds-space-fixed-2)}.acpmux-permission-error{color:var(--agent-text)}
+.acpmux-permission-panel .acpmux-permission-items pre{font-size:var(--acp-font-size-small,11px);line-height:var(--acp-line-height,1.5)}.acpmux-permission-coverage{color:var(--agent-muted);font-size:var(--text-caption)}.acpmux-permission-items{margin-top:var(--ds-space-fixed-2)}.acpmux-permission-items details{padding:5px 0;border-top:1px solid var(--agent-border)}.acpmux-permission-items summary{cursor:default;overflow-wrap:anywhere}.acpmux-permission-items summary span{margin-right:var(--ds-space-fixed-2)}.acpmux-permission-item-kind{font-size:11px;color:var(--agent-muted)}.acpmux-permission-items pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;background:var(--agent-input-bg);padding:var(--ds-space-fixed-2);border-radius:6px;font:11px var(--font-mono)}.acpmux-permission-buttons button:disabled{opacity:.5;cursor:default}.acpmux-permission-allowance,.acpmux-permission-error{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;line-height:1.5}.acpmux-permission-allowance button,.acpmux-permission-error button{flex-shrink:0;border:1px solid var(--agent-border);border-radius:var(--ds-radius-control);background:var(--agent-input-bg);color:var(--agent-text);padding:var(--ds-space-fixed-1) var(--ds-space-fixed-2)}.acpmux-permission-error{color:var(--agent-text)}
 /* Quick Composer (QuickSurface.tsx): the composer fills the panel, its transcript scrolls above once there is one, and the key hints sit under it. Compact: the panel is small. */
 .acpmux-quick{position:relative;flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;justify-content:flex-end}
 .acpmux-quick-thread{flex:1 1 0;min-height:0;display:flex;flex-direction:column;border-bottom:0.5px solid var(--agent-border)}
@@ -826,13 +926,8 @@
 .acpmux-chief-dock-rail,.acpmux-chief-dock-cards{pointer-events:auto}
 .acpmux-chief-dock-cards{position:relative;order:1;display:flex;flex-direction:column;width:100%;min-width:0;max-height:min(540px,calc(100vh - 48px));overflow:visible;padding:0;border-radius:0;background:transparent;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;transform-origin:bottom center;transition:max-height var(--agent-motion-in,120ms) var(--agent-ease-out,ease-out),opacity var(--agent-motion-out,80ms) var(--agent-ease-out,ease-out),transform var(--agent-motion-in,120ms) var(--agent-ease-out,ease-out),padding var(--agent-motion-in,120ms) var(--agent-ease-out,ease-out),border-color var(--agent-motion-in,120ms) var(--agent-ease-out,ease-out),box-shadow var(--agent-motion-in,120ms) var(--agent-ease-out,ease-out)}
 .acpmux-chief-dock-cards::after{content:none}
-.acpmux-chief-dock-mascot-wrap{order:2;display:flex;flex-direction:column;align-items:center;gap:10px;pointer-events:none}
-.acpmux-chief-dock-mascot{position:relative;display:flex;align-items:flex-end;justify-content:center;width:190px;height:164px;padding:0;border:0;border-radius:48px;background:transparent;cursor:default;pointer-events:auto}
-.acpmux-chief-dock-mascot img{position:relative;z-index:var(--layer-raised);display:block;width:190px;height:180px;object-fit:contain;filter:none;animation:acpmux-chief-mascot-float 2.8s cubic-bezier(.22,.7,.28,1) infinite;transform-origin:50% 92%;will-change:transform,translate,scale;transition:translate var(--agent-motion-hover,80ms) var(--agent-ease-out,ease-out),scale var(--agent-motion-hover,80ms) var(--agent-ease-out,ease-out),filter var(--agent-motion-hover,80ms) var(--agent-ease-out,ease-out)}
-.acpmux-chief-dock-badge{position:absolute;top:8px;right:16px;z-index:var(--layer-sticky);display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 5px;border:2px solid color-mix(in srgb,var(--agent-page-bg) 88%,transparent);border-radius:8px;background:var(--agent-status-warning);color:var(--agent-accent-text,var(--agent-page-bg));font-size:var(--text-caption);font-weight:700;line-height:16px;box-shadow:var(--elevation-1);letter-spacing:var(--text-caption--letter-spacing)}
-/* The lift is on the picture, not the button: moving the hit box would drop the hover at its bottom edge and flicker. */
-.acpmux-chief-dock-mascot:hover img{translate:0 -3px;scale:1.02;filter:brightness(1.06)}
-.acpmux-chief-dock-mascot:focus-visible{outline:1px solid color-mix(in srgb,var(--agent-accent,var(--agent-text)) 72%,transparent);outline-offset:2px}
+.acpmux-chief-dock-rail-wrap{order:2;display:flex;flex-direction:column;align-items:center;gap:10px;pointer-events:none}
+.acpmux-chief-dock-badge{position:absolute;top:var(--ds-space-fixed-1);right:var(--ds-space-fixed-2);z-index:var(--layer-sticky);display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 5px;border:2px solid color-mix(in srgb,var(--agent-page-bg) 88%,transparent);border-radius:8px;background:var(--agent-status-warning);color:var(--agent-accent-text,var(--agent-page-bg));font-size:var(--text-caption);font-weight:700;line-height:16px;box-shadow:var(--elevation-1);letter-spacing:var(--text-caption--letter-spacing)}
 .acpmux-chief-dock-rail{display:flex;align-items:center;justify-content:center;gap:0;min-height:46px;padding:3px;border:1px solid var(--chief-glass-edge);border-radius:24px;--glass-elevation:var(--elevation-1)}
 .acpmux-chief-dock-tool{position:relative;display:inline-flex;align-items:center;justify-content:center;width:72px;height:42px;border:0;border-radius:20px;background:transparent;color:var(--agent-text);cursor:default}.acpmux-chief-dock-tool>svg{flex:none;width:20px;height:20px}
 .acpmux-chief-dock-tool+.acpmux-chief-dock-tool{border-left:1px solid color-mix(in srgb,var(--agent-text) 15%,transparent);border-radius:0}
@@ -892,7 +987,6 @@
 .acpmux-chief-card:has(:focus-visible){box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--chief-selection) 78%,transparent),var(--elevation-1)}
 .acpmux-chief-card-main:focus-visible{outline:0}
 @keyframes acpmux-chief-card-in{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
-@keyframes acpmux-chief-mascot-float{0%,100%{transform:translate3d(0,0,0) rotate(-1deg)}50%{transform:translate3d(0,-7px,0) rotate(1deg)}}
 @media (max-width:520px){.acpmux-chief-dock{left:50%;bottom:8px;width:min(640px,calc(100vw - 16px))}.acpmux-chief-dock-cards{width:100%}.acpmux-chief-dock[data-attached=false]{top:auto;right:8px;bottom:8px;left:auto;width:min(360px,calc(100vw - 16px));transform:none;flex-direction:column-reverse}.acpmux-chief-dock[data-attached=false] .acpmux-chief-dock-cards{max-height:calc(100vh - 190px)}}
 @media (max-width:360px){.acpmux-chief-dock-cards{width:100%}}
 .acpmux-quick[data-floating=compact] .acpmux-chief-dock{position:relative;left:auto;right:auto;bottom:auto;transform:none;align-items:center;align-self:center;flex:none}
@@ -901,7 +995,7 @@
 /* Liquid Glass off (appearance.liquidGlass): no lit inset edges either; the plain border and the elevation stay (a focus ring still wins). */
 :where(:root[data-glass="off"]) :is(.acpmux-chief-dock-rail,.acpmux-chief-card){box-shadow:var(--elevation-1)}
 @keyframes acpmux-chief-dock-attention{0%,100%{opacity:.35;transform:scale(.96)}50%{opacity:0;transform:scale(1.12)}}
-@media (prefers-reduced-motion:reduce){.acpmux-chief-dock,.acpmux-chief-dock-rail,.acpmux-chief-dock-mascot,.acpmux-chief-card,.acpmux-chief-dock-cards{transition:none;animation:none}.acpmux-chief-dock-mascot img{animation:none;transition:none}}
+@media (prefers-reduced-motion:reduce){.acpmux-chief-dock,.acpmux-chief-dock-rail,.acpmux-chief-card,.acpmux-chief-dock-cards{transition:none;animation:none}}
 .acpmux-link-missing{margin:var(--ds-space-fixed-2) var(--ds-space-fixed-5);color:var(--agent-text);font-size:12px}
 .acpmux-live-chat p{margin:0}
 .acpmux-live-chat-command{display:block;margin:var(--ds-space-fixed-1) 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11px var(--font-mono);color:var(--agent-muted)}
@@ -924,6 +1018,7 @@
 .acpmux-composer{flex-wrap:wrap}.acpmux-composer-dropping .acpmux-composer-box{border-color:var(--agent-accent)}
 .acpmux-switch-notice{display:block;padding:0 var(--cv-inset,max(18px,calc((100% - 760px)/2))) 6px;padding-right:var(--cv-inset-end,var(--cv-inset));color:var(--agent-muted);font-size:12px;line-height:16px}
 .acpmux-newtab-folder-ask{position:relative;z-index:var(--layer-raised,2);padding-top:var(--ds-space-fixed-2)}
+.acpmux-pane-main>.acpmux-newtab-folder-ask{padding:var(--ds-space-fixed-3) var(--cv-inset,max(18px,calc((100% - 760px)/2))) 0;padding-right:var(--cv-inset-end,var(--cv-inset,max(18px,calc((100% - 760px)/2))))}
 .acpmux-folder-choice-button{padding:0;border:0;background:none;color:var(--agent-accent,inherit);font:inherit;text-decoration:underline;cursor:default}
 /* A New Tab start failure's Details stays on its line until opened (newtab/StartFailure.tsx). Its summary stays an
    inline flex row, so the chevron centers on the label (a plain inline svg sat on the baseline, 1.5 px high), and the
@@ -1076,26 +1171,49 @@ fieldset.acpmux-question[hidden]{display:none}
    and the edits' scroll boxes, the keycap marks and the split Approve plan button. */
 .acpmux-permission-request-label{min-width:0}
 .acpmux-permission-request-description,.acpmux-permission-waiting,.acpmux-permission-one-time,.acpmux-permission-fork-offer{margin:0;color:var(--ds-color-muted)}
-.acpmux-permission-details{display:flex;flex-direction:column;gap:var(--ds-space-2);min-width:0}
-.acpmux-permission-command{display:flex;flex-direction:column;align-items:flex-start;gap:var(--ds-space-1);min-width:0}
-.acpmux-permission-command>.ui-surface-inset{align-self:stretch}
-.acpmux-permission-command-preview code{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
-.acpmux-permission-command-full{max-height:220px}
-.acpmux-permission-command-full code{font:inherit}
 .acpmux-permission-plan-editor{display:block;box-sizing:border-box;width:100%;resize:vertical;overflow:auto;padding:var(--ds-space-2) var(--ds-space-3);border:1px solid var(--ds-border-control,var(--agent-border));border-radius:var(--ds-radius-control);background:var(--ds-surface-card);color:var(--ds-color-fg);font-family:var(--font-mono,ui-monospace,monospace);white-space:pre-wrap;overscroll-behavior:contain}
 .acpmux-permission-plan-editor:focus-visible{outline:2px solid var(--ds-focus-ring,var(--agent-accent));outline-offset:1px}
 .acpmux-permission-plan-edited{margin:var(--ds-space-1) 0 0;color:var(--ds-color-muted);font-size:var(--text-detail)}
 .acpmux-permission-plan{max-height:min(320px,45vh);font-size:var(--text-detail);line-height:1.5}
-.acpmux-permission-command-toggle{all:unset;color:var(--ds-color-muted);font-size:var(--text-caption);line-height:1.3;cursor:default;letter-spacing:var(--text-caption--letter-spacing)}
-.acpmux-permission-command-toggle:hover{color:var(--ds-color-fg)}
-.acpmux-permission-command-toggle:focus-visible{outline:1.5px solid var(--ds-color-fg);outline-offset:2px;border-radius:4px}
-/* Proposed edits (permissions/ProposedEdits.tsx, on the inline card and the grouped panel) never push
-   the rest of the ask out of view: a diff scrolls inside its own frame, so its header and border stay
-   whole, and several files together stop at 40vh. */
-/* In the grouped panel, which scrolls itself, the box hands the wheel on to the panel at its end. */
-.acpmux-permission-edits{max-height:40vh;min-height:0;overflow:auto;overscroll-behavior:contain}
-.acpmux-permission-edits .cv-edit-diff__body{max-height:calc(40vh - var(--cv-font-size,14px)*32/14 - 14px);overflow:hidden auto}
-.acpmux-permission-panel .acpmux-permission-edits{overscroll-behavior:auto}
+/* UNIFIED C2 (permissions/AskCard.tsx; Lucas's lab outputs/2026-11-29-permission-menus, view triage): every tool
+   permission ask, the single card and each of the grouped panel's, is one ask card. 12px over and under and 14px
+   at the sides (the lab's, not the role's 16). What it runs, edits or lists is in one recessed well with a
+   hairline, which scrolls at once: 136px for a command or a list, 204px for a diff, 300px after the header's
+   Expand; the edge with more past it fades, live, as it scrolls. No folder line and no scope line: those are
+   the title's and the answers' hover. */
+.acpmux-permission-ask[data-surface-role]{padding:var(--ds-space-3) calc(var(--ds-space-3) + var(--grid-half-step))}
+.ui-surface-title.acpmux-ask-title{display:flex;align-items:baseline;gap:var(--ds-space-2)}
+.acpmux-ask-title-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acpmux-ask-title-code{font-family:var(--font-mono);font-size:var(--text-detail)}
+.acpmux-ask-stats{display:inline-flex;flex:none;align-items:baseline;gap:var(--ds-space-1);font-family:var(--font-mono);font-size:var(--text-caption);font-weight:var(--weight-regular);line-height:1;font-variant-numeric:tabular-nums}
+.acpmux-ask-stat-add{color:color-mix(in srgb,var(--agent-diff-add) 90%,var(--agent-text))}
+.acpmux-ask-stat-del{color:color-mix(in srgb,var(--agent-diff-del) 90%,var(--agent-text))}
+/* Expand is a ghost Button (ui/Button, sm) in the header's quiet ink at the caption step; 24px tall in the 20px
+   header row, centred, so the row never grows. */
+.ui-btn.acpmux-ask-expand{color:var(--ds-color-muted);font-size:var(--text-caption)}
+.ui-btn.acpmux-ask-expand:hover{color:var(--ds-color-fg)}
+.ui-surface-inset.acpmux-ask-well{position:relative;padding:0;overflow:hidden;box-shadow:inset 0 0 0 var(--cmux-hairline,.5px) var(--ds-surface-card-line)}
+.acpmux-ask-well-scroll{box-sizing:border-box;max-height:136px;padding:var(--ds-space-2) var(--ds-space-3);overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:thin}
+.acpmux-ask-well[data-kind="diff"] .acpmux-ask-well-scroll{max-height:204px;padding:0}
+.acpmux-ask-well[data-expanded] .acpmux-ask-well-scroll{max-height:300px}
+/* In the grouped panel, which scrolls itself, the well hands the wheel on to the panel at its end. */
+.acpmux-permission-panel .acpmux-ask-well-scroll{overscroll-behavior:auto}
+.acpmux-ask-well-scroll[data-fade="bottom"]{-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 46px),rgba(0,0,0,.72) calc(100% - 28px),rgba(0,0,0,.28) calc(100% - 14px),rgba(0,0,0,.06) calc(100% - 5px),transparent 100%);mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - 46px),rgba(0,0,0,.72) calc(100% - 28px),rgba(0,0,0,.28) calc(100% - 14px),rgba(0,0,0,.06) calc(100% - 5px),transparent 100%)}
+.acpmux-ask-well-scroll[data-fade="top"]{-webkit-mask-image:linear-gradient(to bottom,transparent 0%,rgba(0,0,0,.25) 8px,rgba(0,0,0,.75) 18px,#000 28px,#000 100%);mask-image:linear-gradient(to bottom,transparent 0%,rgba(0,0,0,.25) 8px,rgba(0,0,0,.75) 18px,#000 28px,#000 100%)}
+.acpmux-ask-well-scroll[data-fade="both"]{-webkit-mask-image:linear-gradient(to bottom,transparent 0%,rgba(0,0,0,.32) 10px,#000 26px,#000 calc(100% - 36px),rgba(0,0,0,.32) calc(100% - 12px),transparent 100%);mask-image:linear-gradient(to bottom,transparent 0%,rgba(0,0,0,.32) 10px,#000 26px,#000 calc(100% - 36px),rgba(0,0,0,.32) calc(100% - 12px),transparent 100%)}
+.acpmux-ask-code{margin:0;color:var(--ds-color-fg);font-family:var(--font-mono);font-size:var(--text-detail);line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+.acpmux-ask-code code{font:inherit}
+.acpmux-ask-list{display:flex;flex-direction:column;gap:var(--ds-space-1);margin:0;padding:0;list-style:none}
+.acpmux-ask-well[data-kind="diff"] .acpmux-ask-list{padding:var(--ds-space-2) var(--ds-space-3)}
+.acpmux-ask-list-row{display:flex;align-items:flex-start;gap:var(--ds-space-2);min-width:0;color:var(--ds-color-fg);font-size:var(--text-detail);line-height:18px}
+.acpmux-ask-list-icon{display:inline-flex;flex:none;align-items:center;height:1lh;color:var(--ds-color-muted)}
+.acpmux-ask-list-text{min-width:0;overflow-wrap:anywhere}
+.acpmux-ask-list-text.is-code{font-family:var(--font-mono);white-space:pre-wrap;user-select:text;-webkit-user-select:text}
+.acpmux-ask-state{color:var(--ds-color-muted)}
+.acpmux-ask-note{display:block}
+/* Proposed edits (permissions/ProposedEdits.tsx) in the well: one file sits flat in it, headless (the card's
+   header names it); several keep each file's own header and box. */
+.acpmux-permission-edits{display:flex;flex-direction:column;min-width:0}
 /* A plan's Approve plan and its build menu's chevron are one split button (PermissionCard
    `PlanBuildSplit`): the halves touch, the outer corners round, and an inset hairline of the card's
    base on the chevron parts them. The chevron is a fixed 26px (cardHeight.ts `PLAN_BUILD_CHEVRON`), so the row never
@@ -1112,8 +1230,6 @@ fieldset.acpmux-question[hidden]{display:none}
 /* The hint inside the slot keeps that ink too: ui/KeyHint fades its glyphs to --instrument-ink-shortcut (62%) since
    #57918, which on an accent button (Sumi's seal red) read 3.18:1 and on a quiet one 4.4:1. */
 .acpmux-permission-ask .acpmux-permission-keys .ui-key-hint{color:inherit}
-/* The answer's letter, then its other keys: a faint slash between them reads as "or", never as a chord. */
-.acpmux-permission-ask .acpmux-permission-keys-or{color:color-mix(in srgb,currentColor 75%,transparent);font:var(--text-caption)/1 var(--font-ui)}
 /* A button's shortcut with no card key (ui/KeyHint) a fixed step after the label. */
 .acpmux-permission-ask .acpmux-permission-action-label+.ui-key-hint{flex-shrink:0;align-self:center;margin:0 0 0 var(--ds-space-2)}
 .acpmux-permission-ask .acpmux-permission-action-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1122,7 +1238,6 @@ fieldset.acpmux-question[hidden]{display:none}
 /* Read by screen readers only: clipped to nothing, still in the accessibility tree. */
 .acpmux-permission-sr-only{position:absolute;overflow:hidden;clip-path:inset(50%);white-space:nowrap;pointer-events:none}
 .acpmux-permission-ask .acpmux-permission-refused{margin:0;color:var(--agent-danger,var(--ds-color-fg));font-size:var(--text-caption);line-height:1.3;letter-spacing:var(--text-caption--letter-spacing)}
-.acpmux-permission-ask .acpmux-permission-scope{margin:0;color:var(--ds-color-muted);font-size:var(--text-caption);line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:var(--text-caption--letter-spacing)}
 .acpmux-permission-action-label{font:inherit;line-height:1.25}.acpmux-permission-action-label+.ui-key-hint{align-self:flex-end;margin-top:2px;margin-inline-start:var(--ds-space-2)}
 /* Deny with what to do instead (PermissionCard.tsx): Deny opens a field in the card. */
 .acpmux-permission-feedback{display:flex;flex-direction:column;gap:var(--ds-space-2);margin:0;padding:0}
@@ -1155,13 +1270,29 @@ fieldset.acpmux-question[hidden]{display:none}
 .acpmux-display-check { grid-template-columns: minmax(0, 1fr) auto; }
 .acpmux-display-reset { justify-self: end; font: inherit; color: var(--agent-muted); background: none; border: 0; padding: 2px 4px; border-radius: 6px; }
 .acpmux-display-reset:hover { background: var(--ds-surface-hover); }
-.acpmux-trust-ask[data-asking]{color:var(--agent-text);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--agent-accent) 45%,transparent)}.acpmux-trust-ask-action.acpmux-trust-ask-primary{background:color-mix(in srgb,var(--agent-accent) 14%,transparent);font-weight:500}.acpmux-trust-ask-action.acpmux-trust-ask-primary:hover{background:color-mix(in srgb,var(--agent-accent) 22%,transparent)}
-.acpmux-trust-ask[data-asking],.acpmux-trust-ask[data-recovery]{flex-wrap:wrap;row-gap:6px;padding-top:7px;padding-bottom:7px}.acpmux-trust-ask-body{flex:1 1 240px;min-width:0;display:flex;flex-direction:column;gap:2px}.acpmux-trust-ask-body .acpmux-trust-ask-text{white-space:normal;overflow-wrap:anywhere;font-weight:500}.acpmux-trust-ask-detail{color:var(--acpmux-composer-dim);font-size:var(--text-detail);line-height:1.35;overflow-wrap:anywhere;letter-spacing:var(--text-detail--letter-spacing)}.acpmux-trust-ask-actions{display:flex;flex-wrap:wrap;gap:var(--ds-space-fixed-1);margin-left:auto}
-/* The trust line is a fit card (cardFit.css, TrustAsk.tsx): in a narrow pane its answers take the line
-   under the words, and Undo shrinks to its icon. A receipt's words keep to their line; an open
-   question's body wraps as before. It takes its row's whole width: the stack around it sizes a child
-   to its content, which inline-size containment collapses to nothing. */
-.acpmux-trust-ask.cv-fit-row{column-gap:var(--ds-space-fixed-1)}.acpmux-trust-ask.cv-fit-row>.cv-fit-text{flex:1 1 12em}
+/* Folder trust ask (TrustAsk.tsx): unified on `<Surface role="ask">` with the same 12px 14px card shell,
+   recessed inset well, and subtle/solid action hierarchy as the C2 permission cards. */
+.acpmux-trust-ask[data-surface-role]{padding:var(--ds-space-3) calc(var(--ds-space-3) + var(--grid-half-step));margin-bottom:var(--ds-space-fixed-2)}
+.acpmux-asks-stack .acpmux-trust-ask[data-surface-role]{margin-bottom:0}
+.acpmux-trust-ask[data-surface-role][data-compact]{padding:var(--ds-space-2) calc(var(--ds-space-3) + var(--grid-half-step))}
+.acpmux-trust-ask[data-surface-role] .acpmux-trust-ask-text{display:block;flex:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acpmux-trust-ask[data-surface-role] .acpmux-trust-ask-detail{margin:0;color:var(--ds-color-muted);font-size:var(--text-detail);line-height:var(--text-detail--line-height);letter-spacing:var(--text-detail--letter-spacing);overflow-wrap:anywhere}
+.acpmux-trust-ask[data-surface-role] .acpmux-trust-ask-alert{color:var(--agent-danger,var(--ds-color-danger))}
+.ui-btn.acpmux-trust-ask-undo-compact{color:var(--ds-color-muted);font-size:var(--text-detail)}
+.ui-btn.acpmux-trust-ask-undo-compact:hover{color:var(--ds-color-fg)}
+.acpmux-trust-well.ui-surface-inset{padding:0;overflow:hidden;box-shadow:inset 0 0 0 var(--cmux-hairline,.5px) var(--ds-surface-card-line)}
+.acpmux-trust-option{appearance:none;display:flex;align-items:flex-start;gap:var(--ds-space-2);width:100%;margin:0;padding:var(--ds-space-2) var(--ds-space-3);border:0;background:transparent;color:var(--ds-color-fg);font:inherit;text-align:left;cursor:default}
+.acpmux-trust-option+.acpmux-trust-option{border-top:var(--cmux-hairline,.5px) solid var(--ds-surface-card-line)}
+.acpmux-trust-option:hover:not(:disabled){background:var(--ds-color-hover)}
+.acpmux-trust-option:active:not(:disabled){background:var(--ds-color-pressed)}
+.acpmux-trust-option:focus-visible{outline:1.5px solid var(--ds-focus-ring,var(--agent-text));outline-offset:-1.5px}
+.acpmux-trust-option:disabled{opacity:.5}
+@media (prefers-reduced-motion:no-preference){.acpmux-trust-option{transition:background-color var(--cmux-motion-quick) var(--cmux-ease-out)}}
+.acpmux-trust-option-icon{display:inline-flex;flex:none;align-items:center;justify-content:center;inline-size:var(--ds-icon-16);block-size:var(--text-control--line-height);color:var(--ds-color-muted)}
+.acpmux-trust-option-body{display:flex;flex:1;flex-direction:column;gap:var(--grid-half-step);min-inline-size:0}
+.acpmux-trust-option-label{color:var(--ds-color-fg);font-size:var(--text-control);line-height:var(--text-control--line-height);letter-spacing:var(--text-control--letter-spacing);font-weight:var(--weight-emphasis)}
+.acpmux-trust-option-chevron{display:inline-flex;flex:none;align-items:center;align-self:center;color:var(--ds-color-muted)}
+.acpmux-trust-option:hover:not(:disabled) .acpmux-trust-option-chevron{color:var(--ds-color-fg)}
 
 /* The composer's + palette is a command surface: searchable, compact and immediately interactive.
    A column: the search field, then the list, which is the scroller, so the field never scrolls away

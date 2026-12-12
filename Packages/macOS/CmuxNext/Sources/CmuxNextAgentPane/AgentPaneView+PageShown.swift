@@ -28,7 +28,7 @@ extension AgentPaneView {
     /// Runs `body` once, when the page has painted (``AgentPaneModel/whenPainted(_:)``) and the window shows it in
     /// place (``whenPageDrawsInPlace(limit:_:)``), or `limit` after the paint at the latest.
     package func whenPageShown(limit: Duration = .seconds(3), _ body: @escaping @MainActor () -> Void) {
-        (model.newTab != nil ? model.whenBootOrPainted : model.whenPainted) { [weak self] in
+        (model.newTab != nil ? model.whenBootShowsOrPainted : model.whenPainted) { [weak self] in
             guard let self else { return body() }
             whenPageDrawsInPlace(limit: limit, body)
         }

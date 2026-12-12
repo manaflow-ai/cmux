@@ -59,7 +59,7 @@ async fn a_resend_of_a_delivery_that_failed_fails_too() {
     assert!(err.message.contains("bridge.undelivered: refused"), "{}", err.message);
 }
 
-fn scratch(name: &str) -> PathBuf {
+pub(super) fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("acpmux-bridge-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("sessions")).unwrap();
@@ -84,7 +84,7 @@ fn fake_claude(
 /// [`fake_claude`] whose answer to its `n`th message (from 0) is `answer(n)`, keeping each
 /// message's text as its inbox got it.
 #[cfg(unix)]
-fn fake_claude_answering(
+pub(super) fn fake_claude_answering(
     config: &std::path::Path,
     sid: &str,
     transcript: PathBuf,
@@ -126,6 +126,42 @@ fn fake_claude_answering(
     (count, got)
 }
 
+/// A stand-in for the cmux session daemon used when Claude Code has no inbox: it resolves the
+/// terminal, records each typed prompt, and appends Claude's user and answer lines to the watch.
+#[cfg(unix)]
+fn fake_terminal_daemon(socket: &std::path::Path, transcript: PathBuf) -> Arc<Mutex<Vec<Value>>> {
+    let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let kept = sent.clone();
+    std::thread::spawn(move || {
+        for connection in listener.incoming() {
+            let Ok(mut connection) = connection else { continue };
+            let mut line = String::new();
+            std::io::BufReader::new(&mut connection).read_line(&mut line).unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            let data = match request["cmd"].as_str().unwrap() {
+                "resolve-terminal" => json!({"surface": 7}),
+                "send" => {
+                    kept.lock().unwrap().push(request.clone());
+                    let text = request["text"].as_str().unwrap();
+                    let user =
+                        json!({"type": "user", "message": {"role": "user", "content": text}});
+                    let answer = json!({"type": "assistant", "message": {"role": "assistant",
+                        "stop_reason": "end_turn", "content": [{"type": "text", "text": "PONG"}]}});
+                    let mut file =
+                        std::fs::OpenOptions::new().append(true).open(&transcript).unwrap();
+                    writeln!(file, "{user}\n{answer}").unwrap();
+                    json!({})
+                }
+                command => panic!("unexpected terminal daemon command: {command}"),
+            };
+            writeln!(connection, "{}", json!({"id": request["id"], "ok": true, "data": data}))
+                .unwrap();
+        }
+    });
+    sent
+}
+
 /// The whole loop: a prompt to a watched Claude chat goes into the app's inbox, the app's
 /// transcript line shows as that prompt (under its id, with its text, not the app's wrapper),
 /// its answer as the turn's answer, and the prompt's call answers when the turn ends.
@@ -138,7 +174,7 @@ async fn a_prompt_to_a_watched_desktop_chat_is_delivered_and_its_answer_shown() 
     std::fs::write(&transcript, "").unwrap();
     let inbox = fake_claude(&config, "sid-1", transcript.clone());
 
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -226,7 +262,7 @@ async fn a_bridged_prompts_context_reaches_the_app_but_never_the_transcript() {
     };
     let (_, got) = fake_claude_answering(&config, "sid-ctx", transcript.clone(), pong);
 
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -309,7 +345,7 @@ async fn a_resend_after_the_daemon_forgot_the_delivery_is_not_delivered_again() 
     std::fs::write(&transcript, "").unwrap();
     let inbox = fake_claude(&config, "sid-r", transcript.clone());
 
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -379,7 +415,7 @@ async fn a_watched_chat_with_no_live_app_is_still_read_only() {
     crate::claude_peers::TEST_ENABLED.store(true, std::sync::atomic::Ordering::SeqCst);
     let config = scratch("gone");
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -414,7 +450,7 @@ async fn a_watched_chat_with_no_live_app_is_still_read_only() {
 async fn a_registered_chat_whose_app_is_not_running_waits_instead_of_failing() {
     let config = scratch("registered-gone");
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -472,6 +508,21 @@ async fn a_registered_chat_whose_app_is_not_running_waits_instead_of_failing() {
         .await
         .unwrap_err();
     assert!(err.message.contains("bridge.not_running"), "tag removed: {}", err.message);
+    // Archived by the lifecycle: nothing runs it again on its own, so the send fails now and
+    // says so, instead of waiting out the outbox's day.
+    session.meta.lock().unwrap().tags.insert(
+        crate::hub::plan_build::ARCHIVED_TAG.into(),
+        crate::store::Tag { value: "1796890332336".into(), expires_at: None },
+    );
+    let blocks = vec![json!({"type": "text", "text": "hi"})];
+    let err = hub
+        .prompt_with(&session, blocks, "acpmux-outbox#4", false, PromptOptions::default())
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("bridge.archived"), "archived: {}", err.message);
+    let data = err.data.unwrap();
+    assert_eq!(data["reason"], "bridge.archived");
+    assert_eq!(data["retryable"], false, "the outbox fails it rather than holding it a day");
 }
 
 /// A registered chat whose live process handed over no token (a restarted session that has not
@@ -491,7 +542,7 @@ async fn a_registered_chat_with_no_token_from_its_process_waits_for_register() {
     doc["entrypoint"] = json!("cli");
     std::fs::write(&entry, doc.to_string()).unwrap();
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -557,7 +608,7 @@ async fn a_registered_chat_two_processes_claim_names_the_contest() {
     std::fs::write(config.join(format!("sessions/{}.json", other.id())), entry.to_string())
         .unwrap();
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -613,7 +664,7 @@ async fn a_watched_chat_the_bridge_did_not_list_is_still_read_only() {
     std::fs::write(&transcript, "").unwrap();
     let inbox = fake_claude(&config, "sid-u", transcript.clone());
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -736,7 +787,7 @@ fn a_sender_with_no_inbox_gets_no_answer_command() {
 async fn only_a_deliverable_sender_is_routable() {
     let config = scratch("routable");
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -768,7 +819,7 @@ async fn a_send_from_the_desktop_apps_process_tree_is_its_bridged_chats() {
     std::fs::write(&transcript, "").unwrap();
     // This test process stands in for the app's Claude Code: it is its own ancestor.
     let _inbox = fake_claude(&config, "sid-bind", transcript.clone());
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -906,7 +957,7 @@ async fn a_prompt_to_a_watched_codex_desktop_chat_is_queued_and_its_answer_shown
         writeln!(f, "{user}\n{answer}\n{end}").unwrap();
     });
 
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -984,7 +1035,7 @@ async fn a_watched_codex_chat_with_no_live_thread_is_still_read_only() {
     codex::state_db(&home, &[(thread, "codex_desktop", "/w", false)]);
     let added = codex::fake_daemon(&home, |_| {});
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -1027,7 +1078,7 @@ async fn a_prompt_awaiting_the_owners_approval_never_reaches_the_app() {
     std::fs::write(&transcript, "").unwrap();
     let inbox = fake_claude(&config, "sid-a", transcript.clone());
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -1079,7 +1130,7 @@ async fn a_prompt_awaiting_the_owners_approval_never_reaches_the_codex_thread() 
     let _lock = codex::hold(&home, thread);
     let added = codex::fake_daemon(&home, |_| {});
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -1126,7 +1177,7 @@ async fn a_prompt_the_dispatch_gate_refuses_never_reaches_the_app() {
     std::fs::write(&transcript, "").unwrap();
     let inbox = fake_claude(&config, "sid-d", transcript.clone());
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -1209,7 +1260,7 @@ async fn a_codex_chat_its_terminal_drives_takes_prompts_into_that_terminals_queu
         writeln!(f, "{user}\n{answer}\n{end}").unwrap();
     });
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -1281,10 +1332,94 @@ async fn a_codex_chat_its_terminal_drives_takes_prompts_into_that_terminals_queu
     assert_eq!(added.lock().unwrap().len(), 1, "nothing more reached the terminal");
 }
 
+/// A live terminal Claude Code session without an inbox receives a chat reply through the typed
+/// terminal queue, and its watched transcript answers the bridge without taking over the chat.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_live_terminal_claude_reply_uses_the_typed_terminal_queue() {
+    crate::claude_peers::TEST_ENABLED.store(true, std::sync::atomic::Ordering::SeqCst);
+    let config = scratch("typed-terminal");
+    let transcript = config.join("sid-typed.jsonl");
+    std::fs::write(&transcript, "").unwrap();
+    let socket = config.join("cmux.sock");
+    let sent = fake_terminal_daemon(&socket, transcript.clone());
+    let pid = std::process::id();
+    let started = crate::adopt_live::pid_start_ms(pid);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    let entry = json!({"pid": pid, "sessionId": "sid-typed", "cwd": "/w", "entrypoint": "cli",
+        "startedAt": u64::try_from(now.as_millis()).unwrap()});
+    std::fs::write(config.join(format!("sessions/{pid}.json")), entry.to_string()).unwrap();
+
+    let fake = crate::manifest_path("/tests/fake_agent.py");
+    let mut cfg: Config = serde_json::from_value(json!({
+        "harnesses": {"fake": {"argv": ["python3", fake]}},
+        "defaultHarness": "fake",
+    }))
+    .unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let hub = Hub::new(cfg, Box::new(MemoryStore::default()));
+    hub.set_terminal_chat_writable(true).await;
+    let session = hub
+        .new_session(crate::hub::NewRequest { cwd: Some(config.clone()), ..Default::default() })
+        .await
+        .unwrap();
+    {
+        let mut meta = session.meta.lock().unwrap();
+        meta.agent_session_id = Some("sid-typed".into());
+        meta.watching = Some(Watching {
+            family: "claude".into(),
+            file: transcript,
+            terminal: Some(crate::store::TerminalDriver {
+                pid,
+                started,
+                store: config.clone(),
+                input: Some(crate::store::TerminalInput {
+                    socket,
+                    terminal_id: "terminal-7".into(),
+                }),
+            }),
+            ..Default::default()
+        });
+    }
+    hub.save_meta(&session);
+    hub.start_watch(&session);
+
+    let started_at = std::time::Instant::now();
+    let reply = tokio::time::timeout(
+        Duration::from_secs(5),
+        hub.prompt_with(
+            &session,
+            vec![json!({"type": "text", "text": "from the chat"})],
+            "test",
+            false,
+            PromptOptions { prompt_id: Some("p-typed-terminal".into()), ..Default::default() },
+        ),
+    )
+    .await
+    .expect("typed terminal reply within seconds")
+    .unwrap();
+
+    assert_eq!(reply["_meta"]["acpmux"]["answered"], true, "{reply}");
+    assert!(started_at.elapsed() < Duration::from_secs(5), "reply took {:?}", started_at.elapsed());
+    let sent = sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "typed once");
+    assert_eq!(sent[0]["cmd"], "send");
+    assert_eq!(sent[0]["text"], "from the chat");
+    assert_eq!(sent[0]["expect_agent"]["session"], "sid-typed");
+    assert!(session.read_meta(|m| m.watching.is_some()), "the chat stayed watched");
+    let events = hub.store.events(&session.id, 0, usize::MAX).unwrap();
+    assert!(events.iter().all(|event| event.kind != "watch_taken_over"));
+    let user = events.iter().find(|event| event.kind == "user_message").expect("the prompt shows");
+    assert_eq!(user.msg["promptId"], "p-typed-terminal");
+    assert_eq!(user.msg["text"], "from the chat");
+    assert!(events.iter().any(|event| event.kind == "agent_message_chunk"
+        && event.msg.pointer("/params/update/content/text") == Some(&json!("PONG"))));
+}
+
 /// What Claude Code writes when the provider refuses a turn on the account's rate limit
 /// (a lane's transcript, 2026-11-10).
 #[cfg(unix)]
-fn rate_limited_line() -> Value {
+pub(super) fn rate_limited_line() -> Value {
     json!({"type": "assistant", "isSidechain": false, "isApiErrorMessage": true,
         "error": "rate_limit", "apiErrorStatus": 429, "apiErrorIsTransient": false,
         "message": {"model": "<synthetic>", "role": "assistant", "stop_reason": "stop_sequence",
@@ -1314,7 +1449,7 @@ async fn a_desktop_chat_the_rate_limit_stopped_holds_its_messages_and_sends_them
     };
     let (inbox, got) = fake_claude_answering(&config, "sid-429", transcript.clone(), answers);
 
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -1458,4 +1593,193 @@ async fn a_desktop_chat_the_rate_limit_stopped_holds_its_messages_and_sends_them
     let sent = got.lock().unwrap()[3].clone();
     assert!(sent.starts_with(hold::CONTINUE_LINE) && sent.contains("fifth report"), "{sent}");
     hold::TEST_MIN_HOLD_MS.store(0, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Waits, never blocking the runtime the watch runs on, until `f` counts `n`.
+#[cfg(unix)]
+async fn until_seen(n: usize, what: &str, f: impl Fn() -> usize) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while f() < n {
+        assert!(std::time::Instant::now() < deadline, "{what} within 20 s");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// What Claude Code writes when a turn hits the account's weekly limit, its reset three days
+/// out (Leo's chat, 2026-12-09: "You've hit your weekly limit · resets Dec 14 at 3pm
+/// (America/Los_Angeles)", `usage_limit_reached`, no retry-after).
+#[cfg(unix)]
+fn weekly_limit_line() -> Value {
+    let reset = chrono::Utc::now().with_timezone(&chrono_tz::America::Los_Angeles)
+        + chrono::Duration::days(3);
+    let text = format!(
+        "You've hit your weekly limit · resets {} at 3pm (America/Los_Angeles)",
+        reset.format("%b %-d")
+    );
+    json!({"type": "assistant", "isSidechain": false, "isApiErrorMessage": true,
+        "error": "rate_limit", "apiErrorStatus": 429, "apiErrorIsTransient": false,
+        "message": {"model": "<synthetic>", "role": "assistant", "stop_reason": "stop_sequence",
+            "stop_sequence": "", "type": "message", "content": [{"type": "text", "text": text}]}})
+}
+
+/// Leo, 2026-12-09: "i want acpmux/etc to stop spamming my account". A desktop chat on the
+/// weekly limit was held a guessed hour (its "resets Dec 14 at 3pm" went unread), then sent the
+/// 429 line with what it held; that turn failed on the limit at once, and the next release sent
+/// the line again: a turn and a card each round until the reset days later. Now the chat is held
+/// to the reset the error names, starts no turn before it, and reads the line exactly once.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_desktop_chat_on_its_weekly_limit_gets_no_turn_before_the_reset_and_one_notice() {
+    crate::claude_peers::TEST_ENABLED.store(true, std::sync::atomic::Ordering::SeqCst);
+    let config = scratch("weekly-hold");
+    let transcript = config.join("sid-weekly.jsonl");
+    std::fs::write(&transcript, "").unwrap();
+    // The cut turn, the reset's turn and the next held message's turn all meet the limit again;
+    // the message after that is answered.
+    let answers = |n: usize| match n {
+        0..=2 => weekly_limit_line(),
+        _ => json!({"type": "assistant", "message": {"role": "assistant",
+            "stop_reason": "end_turn", "content": [{"type": "text", "text": "DONE"}]}}),
+    };
+    let (inbox, got) = fake_claude_answering(&config, "sid-weekly", transcript.clone(), answers);
+    let sent = || inbox.load(std::sync::atomic::Ordering::SeqCst);
+
+    let fake = crate::manifest_path("/tests/fake_agent.py");
+    let mut cfg: Config = serde_json::from_value(json!({
+        "harnesses": {"fake": {"argv": ["python3", fake]}},
+        "defaultHarness": "fake",
+    }))
+    .unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let hub = Hub::new(cfg, Box::new(MemoryStore::default()));
+    hub.set_surge_inbox(Some(true));
+    hub.harness_homes.lock().unwrap().claude = config.clone();
+    let session = hub
+        .new_session(crate::hub::NewRequest { cwd: Some(config.clone()), ..Default::default() })
+        .await
+        .unwrap();
+    {
+        let mut meta = session.meta.lock().unwrap();
+        meta.agent_session_id = Some("sid-weekly".into());
+        meta.tags.insert(
+            "bridge".into(),
+            crate::store::Tag { value: "claude".into(), expires_at: None },
+        );
+        meta.watching = Some(Watching {
+            family: "claude".into(),
+            file: transcript,
+            offset: 0,
+            codex_items: false,
+            open: None,
+            ..Default::default()
+        });
+    }
+    hub.save_meta(&session);
+    hub.start_watch(&session);
+
+    let send = |id: &'static str, text: &'static str| {
+        let (hub, session) = (hub.clone(), session.clone());
+        let accepted = Arc::new(Mutex::new(None));
+        let seen = accepted.clone();
+        let task = tokio::spawn(async move {
+            let opts = PromptOptions {
+                prompt_id: Some(id.into()),
+                agent: Some("helper-stall".into()),
+                on_accepted: Some(Box::new(move |v| *seen.lock().unwrap() = Some(v))),
+                ..Default::default()
+            };
+            let blocks = vec![json!({"type": "text", "text": text})];
+            tokio::time::timeout(
+                Duration::from_secs(20),
+                hub.prompt_with(&session, blocks, "acpmux-outbox#1", false, opts),
+            )
+            .await
+            .expect("answered within 20 s")
+        });
+        (task, accepted)
+    };
+    let accepted = |seen: Arc<Mutex<Option<Value>>>| async move {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(v) = seen.lock().unwrap().clone() {
+                return v;
+            }
+            assert!(std::time::Instant::now() < deadline, "accepted within 20 s");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let events_of = |kind: &'static str| {
+        let (hub, id) = (hub.clone(), session.id.clone());
+        move || {
+            hub.store
+                .events(&id, 0, usize::MAX)
+                .unwrap()
+                .into_iter()
+                .filter(|e| e.kind == kind)
+                .map(|e| e.msg)
+                .collect::<Vec<_>>()
+        }
+    };
+    let held = events_of("rate_limit_held");
+    let lifted = events_of("rate_limit_lifted");
+
+    // The app's turn fails on the weekly limit: held to the reset the error names, days out,
+    // not a guessed minute or hour.
+    let (cut, _) = send("p-cut", "first report");
+    cut.await.unwrap().unwrap();
+    until_seen(1, "the hold", || held().len()).await;
+    let first = held()[0].clone();
+    assert_eq!(first["resetKnown"], true, "{first}");
+    assert_eq!(first["usageLimit"], true, "{first}");
+    let now = crate::store::now_ms();
+    let until = first["until"].as_u64().unwrap();
+    assert!(until > now + 2 * 86_400_000, "held to the named reset: {first}");
+    assert_eq!(hold::held_until(&session.id), Some(until));
+
+    // Messages from other sessions meanwhile are kept: zero turns before the reset.
+    let (two, two_seen) = send("p-two", "second report");
+    assert_eq!(accepted(two_seen).await["state"], "held");
+    let (three, three_seen) = send("p-three", "third report");
+    assert_eq!(accepted(three_seen).await["state"], "held");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(sent(), 1, "no turn starts before the reset");
+    assert_eq!(held().len(), 1, "and no replay failed into the limit");
+
+    // The reset: one message, the line first, then both.
+    hold::lift(&session.id);
+    let (two, three) = (two.await.unwrap().unwrap(), three.await.unwrap().unwrap());
+    assert_eq!(two["_meta"]["acpmux"]["turnId"], three["_meta"]["acpmux"]["turnId"]);
+    assert_eq!(sent(), 2, "one message at the reset");
+    let first_release = got.lock().unwrap()[1].clone();
+    assert!(first_release.starts_with(hold::CONTINUE_LINE), "{first_release}");
+    assert!(first_release.contains("second report") && first_release.contains("third report"));
+
+    // That turn meets the limit again: held again, and the next reset with nothing held starts
+    // no turn and sends no second line.
+    until_seen(2, "the second hold", || held().len()).await;
+    assert_eq!(held()[1]["noticed"], true, "{}", held()[1]);
+    let (four, four_seen) = send("p-four", "fourth report");
+    assert_eq!(accepted(four_seen).await["state"], "held");
+    hold::lift(&session.id);
+    four.await.unwrap().unwrap();
+    assert_eq!(sent(), 3);
+    let second_release = got.lock().unwrap()[2].clone();
+    assert!(!second_release.contains(hold::CONTINUE_LINE), "one line per limit: {second_release}");
+    assert!(second_release.contains("fourth report"), "{second_release}");
+    until_seen(3, "the third hold", || held().len()).await;
+    hold::lift(&session.id);
+    until_seen(3, "the quiet release", || lifted().len()).await;
+    let quiet = lifted()[2].clone();
+    assert_eq!(quiet["delivered"], false, "{quiet}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(sent(), 3, "nothing held, line already sent: no turn");
+
+    // Past the reset a turn is answered; across the whole limit the app read the line once.
+    let (five, _) = send("p-five", "fifth report");
+    let five = five.await.unwrap().unwrap();
+    assert_eq!(five["_meta"]["acpmux"]["answered"], true, "{five}");
+    assert_eq!(sent(), 4);
+    let lines: usize =
+        got.lock().unwrap().iter().map(|m| m.matches(hold::CONTINUE_LINE).count()).sum();
+    assert_eq!(lines, 1, "exactly one 429 notice");
 }

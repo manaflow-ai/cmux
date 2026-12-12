@@ -901,7 +901,7 @@ PY
     elif [[ "$name" == apple-rfb && -s "$dir/source-scene-$rep.json" && -s "$dir/host-$rep.png" && -s "$dir/viewer-frame-$rep" ]] &&
       crop=$(python3 -I - "$dir/source-scene-$rep.json" "$dir/host-$rep.png" "$dir/viewer-frame-$rep" <<'PY'
 import json, struct, sys
-# rfb-viewer's frame is the host's framebuffer: the same display in the same pixels as the host's
+# The rfb-viewer frame is the host framebuffer: the same display in the same pixels as the host
 # screenshot, so one crop, the text below the marker strip, fits both. Refuse when sizes differ.
 def size(path):
     head = open(path, "rb").read(24)

@@ -110,23 +110,38 @@ pub struct PopupItem {
 
 /// A picker's items and the selected index (0: "Default").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Popup {
     pub items: Vec<PopupItem>,
     pub selected: usize,
+    /// For a picker with no "Default" item: the index in `items` of the current value, else of the
+    /// value that stands for what runs while none is chosen (`Titles::standing_model`), else 0.
+    pub selected_item: usize,
 }
 
 /// `values` after the "Default" item, with the current value kept even when it is not one of them (titled
 /// `current_title`, else by its id).
 pub fn popup_items(values: &[Pick], current: Option<&str>, current_title: Option<&str>) -> Popup {
+    popup_standing(values, current, current_title, None)
+}
+
+/// `popup_items`, with `standing` the value a picker with no "Default" item selects while none is
+/// chosen (`selected_item`).
+pub fn popup_standing(
+    values: &[Pick],
+    current: Option<&str>,
+    current_title: Option<&str>,
+    standing: Option<&str>,
+) -> Popup {
     let mut all: Vec<Pick> = values.to_vec();
     if let Some(current) = current
         && !all.iter().any(|pick| pick.value == current)
     {
         all.push(Pick { value: current.into(), title: current_title.unwrap_or(current).into() });
     }
-    let selected = current
-        .and_then(|current| all.iter().position(|pick| pick.value == current))
-        .map_or(0, |index| index + 1);
+    let at = |value: &str| all.iter().position(|pick| pick.value == value);
+    let selected = current.and_then(at).map_or(0, |index| index + 1);
+    let selected_item = current.or(standing).and_then(at).unwrap_or(0);
     let items = all
         .into_iter()
         .map(|pick| {
@@ -134,7 +149,7 @@ pub fn popup_items(values: &[Pick], current: Option<&str>, current_title: Option
             PopupItem { value: pick.value, title: pick.title, tool_tip }
         })
         .collect();
-    Popup { items, selected }
+    Popup { items, selected, selected_item }
 }
 
 /// The Model popup's selected index: "Default" (0), headers included, and the chosen model in its own
@@ -536,6 +551,7 @@ struct PopupRequest {
     values: Vec<Pick>,
     current: Option<String>,
     current_title: Option<String>,
+    standing: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -605,10 +621,11 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "popupItems" => {
             let parsed: PopupRequest = ops::parse(request)?;
-            ops::reply(&popup_items(
+            ops::reply(&popup_standing(
                 &parsed.values,
                 parsed.current.as_deref(),
                 parsed.current_title.as_deref(),
+                parsed.standing.as_deref(),
             ))
         }
         "modelMenuSelected" => {

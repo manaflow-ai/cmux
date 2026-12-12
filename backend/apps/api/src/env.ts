@@ -1,3 +1,4 @@
+import type { FrontLinkRpc } from "./front-link.ts"
 import type { AddressDO } from "./address-do.ts"
 import type { ConversationDO } from "./conversation-do.ts"
 import type { MuxDO } from "./mux-do.ts"
@@ -11,7 +12,6 @@ import type { HostDO } from "./host-do.ts"
 import type { HandDO } from "./hand-do.ts"
 import type { WireTicketDO } from "./wire-ticket.ts"
 import type { TeamVmDO } from "./team-vm-do.ts"
-import type { TrajectoryDO } from "./cloud-trajectory-store.ts"
 import type { ConnectionDO } from "./connection-do.ts"
 import type { FeedDO } from "./feed-do.ts"
 import type { UsageMeterDO } from "./usage-meter-do.ts"
@@ -22,10 +22,6 @@ import type { FreeDeviceDO } from "./inference/free-device-do.ts"
 import type { AutomationRunParams, SchedulerDO } from "./scheduler-do.ts"
 import type { TeamDO } from "./team-do.ts"
 import type { UserDO } from "./user-do.ts"
-import type { HandoffDO } from "./handoffs/handoff-do.ts"
-import type { HandoffIndexDO } from "./handoffs/index-do.ts"
-import type { AutoSessionDO } from "./auto-sessions/session-do.ts"
-import type { AutoSessionIndexDO } from "./auto-sessions/index-do.ts"
 
 /** A build space: "" (nightly and stable) or `dev:<slug>` (one tagged dev build; build-space.ts). */
 export type BuildSpace = "" | `dev:${string}`
@@ -45,6 +41,11 @@ export interface WorkerBindings {
   readonly STACK_TEST_JWKS?: string
   /** Secret: ES256 private JWK that signs install access tokens. */
   readonly JWT_PRIVATE_JWK: string
+  /**
+   * The front Worker only (front.ts): the API Worker's FrontLink entrypoint (front-link.ts). With it the front verifies
+   * install tokens with the API's public keys and reads Stack teams through the API, holding neither secret.
+   */
+  readonly FRONT_LINK?: FrontLinkRpc
   readonly USER_DO: DurableObjectNamespace<UserDO>
   readonly TEAM_DO: DurableObjectNamespace<TeamDO>
   /** One SchedulerDO per owner team: automation definitions, schedules, recent runs. */
@@ -57,12 +58,9 @@ export interface WorkerBindings {
   readonly FEED_DO: DurableObjectNamespace<FeedDO>
   /** One AccountIndexDO per provider account key: which team connections a webhook goes to. */
   readonly ACCOUNT_INDEX_DO: DurableObjectNamespace<AccountIndexDO>
-  /** Cloud work mode's hand-offs (handoffs/): one HandoffDO per handed-off session, one HandoffIndexDO per owner. Unbound in production until hand-off ships there. */
-  readonly HANDOFF_DO?: DurableObjectNamespace<HandoffDO>
-  readonly HANDOFF_INDEX_DO?: DurableObjectNamespace<HandoffIndexDO>
-  /** Auto mode (auto-sessions/): one AutoSessionDO per Auto chat, one AutoSessionIndexDO per owner. Unbound in production until Auto mode ships there. */
-  readonly AUTO_SESSION_DO?: DurableObjectNamespace<AutoSessionDO>
-  readonly AUTO_SESSION_INDEX_DO?: DurableObjectNamespace<AutoSessionIndexDO>
+  /** Retired hand-off store namespaces (retired-handoff-do.ts): still bound so their stored rows stay; no route or RPC reaches them. */
+  readonly HANDOFF_DO?: DurableObjectNamespace
+  readonly HANDOFF_INDEX_DO?: DurableObjectNamespace
   /** One DomainDO per lowercased email domain: which team verified it (enterprise SSO). */
   readonly DOMAIN_DO: DurableObjectNamespace<DomainDO>
   /** Workers rate limit for unauthenticated sign-in discovery (30 per minute per client IP). */
@@ -78,6 +76,8 @@ export interface WorkerBindings {
   readonly HAND_DO: DurableObjectNamespace<HandDO>
   /** "1": Chief hands are on (the /hand and /v1/hands routes, and the brain's hands tools). Off by default; production keeps it off until hands are ready (decision 2026-10-19). */
   readonly HANDS_ENABLED?: string
+  /** Who may pair a hand (hand-api.ts handsAllowed): comma-separated team or user ids, "*" = everyone; unset = nobody. */
+  readonly HANDS_ALLOWED_TEAMS?: string
   /** "1": Cloud requests may reach a `mac` profile hand. Off until the Mac hand trust post (#13742) is confirmed. */
   readonly HANDS_MAC_ENABLED?: string
   /** Comma list of user ids: with HANDS_MAC_ENABLED, only their mac hands take Cloud requests (a scoped test). */
@@ -115,10 +115,6 @@ export interface WorkerBindings {
   readonly HAND_RELEASE_COMMIT?: string
   /** Single-use wire tickets for browser sockets, 256 shards (wire-ticket.ts). */
   readonly WIRE_TICKET_DO: DurableObjectNamespace<WireTicketDO>
-  /** ACP chat trajectories kept outside Cloud VMs, one object per team and machine (cloud-trajectory.ts, #25584). */
-  readonly TRAJECTORY_DO: DurableObjectNamespace<TrajectoryDO>
-  /** "1": the trajectory routes answer (development, tests). Unset: 404 cloud.trajectory.disabled. */
-  readonly CLOUD_TRAJECTORIES_ENABLED?: string
   /** "1": integration.approval.approve answers (approve-one-call.ts; development, staging and production). Unset: approval.one_call_off, and the Mac answers through feed.answer. */
   readonly CLOUD_APPROVE_ONE_CALL?: string
   /** One TeamVmDO per team: the team VM record, wake leases, provider calls (plans/cmux-next/team-vm-plan.md S2). */
@@ -530,6 +526,12 @@ export interface WorkerBindings {
   readonly CLIENT_MINIMUM_VERSION?: string
   /** Secret: the bearer of the catalog's internal routes (publish, kill switch, scout runs). Unset: they answer 401. */
   readonly MODELS_CATALOG_TOKEN?: string
+  /** Secret: the bearer of the feature-flags admin routes (/internal/v1/flags/*). Unset: they answer 401. */
+  readonly FEATURE_FLAGS_ADMIN_TOKEN?: string
+  /** Optional override for PostHog ingestion key used by the feature-flags exposure bridge. */
+  readonly POSTHOG_PROJECT_KEY?: string
+  /** Optional override for PostHog ingestion host used by the feature-flags exposure bridge. */
+  readonly POSTHOG_HOST?: string
   /** Free tier (src/inference/free.ts): one FreeDeviceDO per App Attest key. */
   readonly FREE_DEVICE_DO: DurableObjectNamespace<FreeDeviceDO>
   /** Per-IP limits of the free tier: every free route, and new device grants. */

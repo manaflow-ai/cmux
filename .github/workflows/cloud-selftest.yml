@@ -98,4 +98,4 @@ jobs:
           name: cloud-selftest-${{ github.run_id }}
           path: ${{ runner.temp }}/cloud-selftest
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3  # retention-class: report

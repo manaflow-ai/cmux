@@ -77,16 +77,27 @@ pub(super) async fn list(child: &mut Probe) -> Result<Vec<LiveModel>> {
 
 /// The models in a `list_models` or `initialize` payload (`{models: [...]}`
 /// or the array itself), without disabled rows, the "default" choice and
-/// update notices, each id once.
+/// update notices, each id once. The release the "default" choice resolves
+/// to (`resolvedModel`) is the CLI's default model (`is_default`), so a picker
+/// names it ("Opus 5.5") instead of "Default".
 pub fn parse(payload: &Value) -> Vec<LiveModel> {
     let rows = payload.as_array().or_else(|| payload.get("models").and_then(Value::as_array));
     let mut out: Vec<LiveModel> = Vec::new();
+    let mut default = None;
     for row in rows.into_iter().flatten() {
+        if text(row, "value") == Some("default") {
+            default = default.or_else(|| default_id(row));
+        }
         if let Some(model) = row_model(row)
             && !out.iter().any(|m| m.id == model.id)
         {
             out.push(model);
         }
+    }
+    if let Some(default) = default
+        && let Some(model) = out.iter_mut().find(|m| m.id == default)
+    {
+        model.is_default = true;
     }
     out
 }
@@ -160,6 +171,20 @@ fn row_model(row: &Value) -> Option<LiveModel> {
         is_default: false,
         upgrade: None,
     })
+}
+
+/// The launch id the "default" choice resolves to (`claude-opus-5-5`,
+/// `claude-sonnet-5-5[1m]`), as `row_model` names that release's own row.
+fn default_id(row: &Value) -> Option<String> {
+    let (id, wide) = split_context(text(row, "resolvedModel")?);
+    let mut id = launch_id(id, id);
+    if id.is_empty() {
+        return None;
+    }
+    if wide {
+        id.push_str("[1m]");
+    }
+    Some(id)
 }
 
 /// The display name, else the description's first part (`Opus 5.5 · ...`),

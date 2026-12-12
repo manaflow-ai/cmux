@@ -315,6 +315,8 @@ pub enum Command {
         /// The link, an id, `HOST/NAME`, a name, a spoken handle, a bead id, or `@` for this session.
         query: String,
     },
+    /// List the agents in a cmux workspace or find the agent in a tab.
+    Who(crate::cli::who::WhoArgs),
     /// Who else works on these files: the other live and recent sessions, here and on peers, that
     /// read or edited them, share this worktree or branch, or work on the same topic. With no
     /// files, what the session this shell runs in edited lately.
@@ -697,7 +699,7 @@ pub enum Command {
     },
     /// List sessions on every host: by default only live, named lanes, one short line each;
     /// `--json` with no filter is every session's full record.
-    #[command(aliases = aliases::LS, after_help = crate::cli::ls_table::HELP)]
+    #[command(aliases = aliases::LS, after_help = crate::ls_table::HELP)]
     Ls(crate::cli::run::LsArgs),
     /// Archive chats: off the chat lists until unarchived; `ls --archived` lists them. One
     /// archived already keeps its archive.
@@ -850,6 +852,10 @@ pub enum Command {
     /// Forum rules: announce one, list the current ones, ack one.
     #[command(subcommand)]
     Forum(crate::cli::forum::ForumCmd),
+    /// Hook providers: endpoints of yours that answer Claude Code hook events for every chat this
+    /// daemon starts, on the chat's own stream (`acpmux hooks provider add|ls|rm|check`).
+    #[command(subcommand)]
+    Hooks(crate::cli::hooks::HooksCmd),
     /// The memory mount shared by your machines (~/.cmux/memory): sync, put, get, ls, history,
     /// status, and link a harness's memory folder into it.
     #[command(subcommand)]
@@ -916,8 +922,8 @@ pub enum Command {
     /// Everything else about one session: info, cancel, stop, rename, fork, set, allow, deny, answer, export, import, tail, queue.
     #[command(subcommand, aliases = aliases::SESSION)]
     Session(SessionCmd),
-    /// This machine as a hand of a Cloud Chief: pair, run, status.
-    #[command(subcommand)]
+    /// This machine as a hand of a Cloud Chief: pair, run, status. Internal for now (not in help).
+    #[command(subcommand, hide = true)]
     Hand(crate::hand::HandCmd),
     /// This Mac's share host: the daemon serves screen shares with no app running. status, on, off, link.
     #[command(subcommand)]
@@ -1057,6 +1063,9 @@ pub enum Command {
         /// With `--purge`: delete now, with no grace to restore it.
         #[arg(long, requires = "purge")]
         now: bool,
+        /// With `--purge`: also when other machines hold a copy of the same session id.
+        #[arg(long, requires = "purge")]
+        all_hosts: bool,
         /// Set from `session stop --if-idle`; the hidden spelling takes no condition.
         #[arg(skip)]
         condition: StopIf,
@@ -1070,7 +1079,7 @@ pub enum Command {
     #[command(hide = true)]
     Deleted,
     #[command(hide = true)]
-    RestartAgent { session: String },
+    RestartAgent { session: String, cwd: Option<std::path::PathBuf> },
     #[command(hide = true)]
     RouteDeath {
         session: Option<String>,
@@ -1330,7 +1339,7 @@ pub enum Command {
     #[command(hide = true)]
     DaemonService {
         #[command(subcommand)]
-        action: crate::cli::daemon_service::ServiceAction,
+        action: crate::daemon_service::ServiceAction,
     },
     /// App sign-out: clear peer tails without starting an agent or daemon.
     #[command(hide = true, name = "__clear-peer-snapshots")]
@@ -1528,12 +1537,14 @@ pub fn flatten(c: Command) -> Command {
         Command::Session(sc) => match sc {
             SessionCmd::Info { session, fields } => Command::Info { session, fields },
             SessionCmd::Cancel { session } => Command::Cancel { session },
-            SessionCmd::Stop { session, purge, now, mesh, condition, close } if !mesh.mesh => {
-                Command::Kill { session, purge, now, condition, close }
+            SessionCmd::Stop { session, purge, now, all_hosts, mesh, condition, close }
+                if !mesh.mesh =>
+            {
+                Command::Kill { session, purge, now, all_hosts, condition, close }
             }
             SessionCmd::Undelete { session } => Command::Undelete { session },
             SessionCmd::Deleted => Command::Deleted,
-            SessionCmd::Restart { session } => Command::RestartAgent { session },
+            SessionCmd::Restart { session, cwd } => Command::RestartAgent { session, cwd },
             SessionCmd::Route { session, facts, show_facts } => {
                 Command::RouteDeath { session, facts, show_facts }
             }

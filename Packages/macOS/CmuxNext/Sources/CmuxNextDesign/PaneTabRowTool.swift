@@ -39,10 +39,13 @@ public nonisolated struct PaneTabRowTool: Equatable, Sendable {
     public let menu: [PaneTabRowMenuItem]
     /// Rows shown by a right-click on this button, such as quick-action customization.
     public let contextMenu: [PaneTabRowMenuItem]
+    /// The page draws what a click opens (its React menu or popover at the button, RFD 0207): the host sends the
+    /// button's frame instead of drawing ``menu``, which stays the fallback when the page cannot take it.
+    public let popup: Bool
 
     public init(id: String, symbol: String, label: String, enabled: Bool = true, toggled: Bool = false,
                 badge: String? = nil, menu: [PaneTabRowMenuItem] = [], text: String? = nil,
-                contextMenu: [PaneTabRowMenuItem] = [], glass: Bool = false) {
+                contextMenu: [PaneTabRowMenuItem] = [], glass: Bool = false, popup: Bool = false) {
         self.id = id
         self.symbol = symbol
         self.label = label
@@ -53,5 +56,6 @@ public nonisolated struct PaneTabRowTool: Equatable, Sendable {
         self.glass = glass
         self.menu = menu
         self.contextMenu = contextMenu
+        self.popup = popup
     }
 }

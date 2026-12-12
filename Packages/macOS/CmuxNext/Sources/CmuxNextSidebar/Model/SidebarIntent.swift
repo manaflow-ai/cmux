@@ -46,8 +46,10 @@ public nonisolated enum SidebarIntent: Hashable, Sendable {
     /// Close every workspace in the group. A pinned group stays as an empty,
     /// collapsed saved group; an unpinned one disappears.
     case closeGroup(GroupID)
-    /// Reopen an empty pinned group (clicking its header). The App restores
-    /// its workspaces; the sidebar applies no local change.
+    /// Reopen an empty pinned group. Sent when a command goes to one (Go to
+    /// Workspace, Next and Previous Workspace Group), never by a click or
+    /// Space on its header: those fold or open it. Nothing restores
+    /// workspaces for it yet; the sidebar applies no local change.
     case openGroup(GroupID)
     case toggleCollapse(CollapseTarget)
     case close([WorkspaceID])

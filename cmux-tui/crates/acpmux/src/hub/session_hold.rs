@@ -17,12 +17,18 @@
 //!   waits out a usage limit (`after_turn`) is refused.
 //! - Nor does a daemon start run what a held chat's log left queued (`resume_restored`): it waits
 //!   in place, as in a protected folder (`protected_hold.rs`).
+//! - A stop holds the chat (`hold_stopped`): a stopped chat stays stopped until its person's
+//!   prompt or `session release`; opening a stopped chat in the app keeps its hold.
 //! - What wakes it: the person's own prompt, the person opening the chat in the app (a visible
 //!   attach or view from the app or a proven person connection), or `session release`. Each lifts
 //!   the hold (`release`), so the chat then runs as any other; under a fleet hold it is marked
 //!   released, so the fleet hold no longer applies to it, until it is held again.
 //! - A fleet hold also refuses `session/new` for a name not on its allowlist, unless the person
 //!   asks for the chat (`Hub::fleet_hold_refuses_new`).
+//! - An allowlist entry `harness:FAMILY` lets every chat of that harness family run and start,
+//!   whatever its name. Leo, 2026-12-08: "let's pause the claudes running on 21/22/23/16/34" /
+//!   "the codexes can continue": a hold kept by names alone refused each new Codex lane the
+//!   fleet's Codex fill started, as its names were not on the list.
 //! - `session hold` also pauses the chat's agent when it is idle (`pause.rs`): a harness still
 //!   running could start a turn of its own (a Claude Code task notification) that acpmux cannot
 //!   fence. A busy chat is held all the same; its running turn ends as it would.
@@ -33,6 +39,7 @@
 
 use super::*;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 
 /// The tag on a held chat: [`HELD`], or [`RELEASED`] for one let go under a fleet hold.
 pub const TAG: &str = "acpmux.sessionHold";
@@ -40,6 +47,13 @@ const HELD: &str = "on";
 const RELEASED: &str = "released";
 /// The fleet hold, in the acpmux home.
 pub const FILE: &str = "fleet-hold.json";
+/// The allowlist entry prefix that names a harness family, not a chat: `harness:codex`.
+pub const HARNESS_ENTRY: &str = "harness:";
+
+/// A chat's harness family: its profile's declared family, else its harness name.
+fn family_of(session: &Session) -> String {
+    session.read_meta(|m| m.family.clone().unwrap_or_else(|| m.harness.clone()))
+}
 /// Listed in `initialize`'s `_meta.acpmux.features`.
 pub(crate) const FEATURE: &str = "sessionHold";
 
@@ -49,7 +63,8 @@ pub(crate) const FEATURE: &str = "sessionHold";
 pub struct FleetHold {
     pub on: bool,
     /// Chat names (or ids) it lets run: `NAME` exactly, `PREFIX*` a prefix, `*TERM*` any name
-    /// containing TERM, in any case (the coordinators' KEEP list is such terms).
+    /// containing TERM, in any case (the coordinators' KEEP list is such terms), and
+    /// `harness:FAMILY` every chat of that harness family (`harness:codex`), in any case.
     #[serde(default)]
     pub allow: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -96,6 +111,20 @@ impl FleetHold {
         self.allow.iter().any(|a| entry_matches(a, name, id))
     }
 
+    /// Whether the allowlist lets chat `name` (id `id`) of harness family `family` run: by its
+    /// name, or by a `harness:FAMILY` entry.
+    pub fn admits(&self, name: &str, id: &str, family: Option<&str>) -> bool {
+        self.allows(name, id) || family.is_some_and(|f| self.allows_family(f))
+    }
+
+    /// Whether a `harness:FAMILY` entry names `family`, in any case.
+    pub fn allows_family(&self, family: &str) -> bool {
+        !family.is_empty()
+            && self.allow.iter().any(|a| {
+                a.strip_prefix(HARNESS_ENTRY).is_some_and(|f| f.trim().eq_ignore_ascii_case(family))
+            })
+    }
+
     /// Where chat `name` (id `id`) thaws: the index of its first `thaw_order` entry, or after
     /// all of them.
     pub fn thaw_rank(&self, name: &str, id: &str) -> usize {
@@ -109,6 +138,9 @@ impl FleetHold {
 /// An allowlist or thaw-order entry: `NAME` (or id) exactly, `PREFIX*` a prefix, `*TERM*` any
 /// name containing TERM, in any case.
 fn entry_matches(entry: &str, name: &str, id: &str) -> bool {
+    if entry.starts_with(HARNESS_ENTRY) {
+        return false;
+    }
     match entry.strip_suffix('*') {
         Some(rest) => match rest.strip_prefix('*') {
             Some(term) => !term.is_empty() && name.to_lowercase().contains(&term.to_lowercase()),
@@ -240,7 +272,11 @@ impl Hub {
             _ => {
                 let fleet = self.fleet_hold();
                 fleet.active(now_ms())
-                    && !fleet.allows(&session.read_meta(|m| m.name.clone()), &session.id)
+                    && !fleet.admits(
+                        &session.read_meta(|m| m.name.clone()),
+                        &session.id,
+                        Some(&family_of(session)),
+                    )
             }
         }
     }
@@ -275,6 +311,48 @@ impl Hub {
         Ok(answer)
     }
 
+    /// A stopped chat stays stopped: `acpmux session stop` (or the app's Stop) holds it, so no
+    /// agent's message, tool notice, peer relay or background task's end reopens it. Only the
+    /// person's own prompt or `session release` runs it again. Leo: "hmm we may have too many
+    /// sessions right now on my machine. im running out of cpu!" Stopped chats ran again within
+    /// the hour: a bounce notice, a peer's relayed notice and a background task's end each
+    /// reopened one.
+    pub(crate) async fn hold_stopped(self: &Arc<Self>, session: &Arc<Session>) {
+        if session.status() != SessionStatus::Closed || session.purged.load(Ordering::SeqCst) {
+            return;
+        }
+        let _ = self.set_session_hold(session, true).await;
+    }
+
+    /// `stop_why`, then holds the chat. A conditional stop (the idle reaper's `--if-idle`) keeps a
+    /// stopped chat's reopen-on-prompt, so a coordinator's later send still lands; any other stop
+    /// holds it (`hold_stopped`).
+    pub(crate) async fn stop_then_hold(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        purge: bool,
+        condition: stop_if_idle::StopCondition,
+        why: crate::close_why::CloseWhy,
+        params: &Value,
+    ) -> Result<(), RpcError> {
+        let soft = stop_if_idle::StopCondition::asked(params);
+        self.stop_why(session, purge, condition, why).await?;
+        if !purge && !soft {
+            self.hold_stopped(session).await;
+        }
+        Ok(())
+    }
+
+    /// The person opened `session` in the app (an attach or view): an open chat's hold lifts, as
+    /// with their prompt. A stopped one keeps it: reading a stopped chat is no ask to run it, and
+    /// lifting it let the next notice reopen the chat. Their prompt still lifts it.
+    pub(crate) fn release_for_view(self: &Arc<Self>, session: &Arc<Session>) {
+        if session.status() == SessionStatus::Closed {
+            return;
+        }
+        self.release_session_hold_for_person(session);
+    }
+
     /// The person asked for `session` (their prompt, or opened it in the app): a hold lifts.
     pub(crate) fn release_session_hold_for_person(self: &Arc<Self>, session: &Arc<Session>) {
         if !self.session_held(session) {
@@ -294,7 +372,12 @@ impl Hub {
     pub(crate) fn set_fleet_hold(&self, params: &Value) -> Result<Value, RpcError> {
         let mut cache = self.fleet_hold.lock().unwrap_or_else(|e| e.into_inner());
         let Some(on) = params.get("on").and_then(Value::as_bool) else {
-            return Ok(json!({"fleetHold": cache.get()}));
+            // A read says what holds now: a hold past its `until` reads `on: false`, as `--status` prints
+            // "fleet hold off". 2026-12-09: `--json` kept `on: true` and lane-place refused Claude starts on
+            // a host for a hold that had lapsed.
+            let mut hold = cache.get();
+            hold.on = hold.active(now_ms());
+            return Ok(json!({"fleetHold": hold}));
         };
         let allow = params
             .get("allow")
@@ -374,7 +457,8 @@ impl Hub {
         self.session_handles()
             .into_iter()
             .filter(|s| {
-                tag_of(s).is_none() && !fleet.allows(&s.read_meta(|m| m.name.clone()), &s.id)
+                tag_of(s).is_none()
+                    && !fleet.admits(&s.read_meta(|m| m.name.clone()), &s.id, Some(&family_of(s)))
             })
             .map(|s| s.id.clone())
             .collect()
@@ -452,11 +536,12 @@ impl Hub {
         });
     }
 
-    /// The refusal of a new chat named `name` while the fleet hold is on and its allowlist does
-    /// not name it. The person's own ask passes.
+    /// The refusal of a new chat named `name` (harness family `family`) while the fleet hold is
+    /// on and its allowlist names neither. The person's own ask passes.
     pub(crate) fn fleet_hold_refuses_new(
         &self,
         name: Option<&str>,
+        family: Option<&str>,
         person: bool,
     ) -> Option<RpcError> {
         if person {
@@ -464,7 +549,10 @@ impl Hub {
         }
         let fleet = self.fleet_hold();
         let name = name.unwrap_or_default();
-        if !fleet.active(now_ms()) || (!name.is_empty() && fleet.allows(name, "")) {
+        if !fleet.active(now_ms())
+            || (!name.is_empty() && fleet.allows(name, ""))
+            || family.is_some_and(|f| fleet.allows_family(f))
+        {
             return None;
         }
         Some(

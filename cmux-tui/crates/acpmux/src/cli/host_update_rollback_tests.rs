@@ -1243,7 +1243,7 @@ fn a_mac_whose_launch_agent_runs_the_apps_acpmux_is_reported_not_restarted() {
     let peer = FakePeer::new("app-held");
     peer.under_launchd();
     peer.exe(app, &fake_acpmux(OLD, Some(OLD)));
-    let plist = crate::cli::daemon_service::plist_for(&peer.home, &peer.home.join(app));
+    let plist = crate::daemon_service::plist_for(&peer.home, &peer.home.join(app));
     peer.write("Library/LaunchAgents/com.acpmux.daemon.plist", &plist);
     peer.exe(&format!("binaries/acpmux-{MAC_TARGET}"), &fake_acpmux(NEW, Some(NEW)));
     peer.take_calls();
@@ -1270,7 +1270,7 @@ fn a_mac_whose_launch_agent_runs_the_apps_acpmux_is_reported_not_restarted() {
     let down = FakePeer::new("app-held-down");
     down.under_launchd();
     down.exe(app, &fake_acpmux(OLD, Some(OLD)));
-    let plist = crate::cli::daemon_service::plist_for(&down.home, &down.home.join(app));
+    let plist = crate::daemon_service::plist_for(&down.home, &down.home.join(app));
     down.write("Library/LaunchAgents/com.acpmux.daemon.plist", &plist);
     let _ = std::fs::remove_file(down.home.join("daemon"));
     let _ = std::fs::remove_file(down.home.join("loaded"));
@@ -1281,7 +1281,7 @@ fn a_mac_whose_launch_agent_runs_the_apps_acpmux_is_reported_not_restarted() {
     // The app is gone: the job runs ~/.local/bin/acpmux, so the update restarts it as any.
     let gone = FakePeer::new("app-gone");
     gone.under_launchd();
-    let plist = crate::cli::daemon_service::plist_for(&gone.home, &gone.home.join(app));
+    let plist = crate::daemon_service::plist_for(&gone.home, &gone.home.join(app));
     gone.write("Library/LaunchAgents/com.acpmux.daemon.plist", &plist);
     gone.exe(&format!("binaries/acpmux-{MAC_TARGET}"), &fake_acpmux(NEW, Some(NEW)));
     let up = gone.update_with(false, false);

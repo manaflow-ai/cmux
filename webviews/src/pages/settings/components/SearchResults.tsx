@@ -1,5 +1,5 @@
-import { memo, useEffect, useMemo, lazy, Suspense } from "react";
-import { categoryById, shownCategories, sidebarSections, type Category, type CategoryGroup } from "../categories";
+import { memo, useMemo, lazy, Suspense } from "react";
+import { categoryById, shownCategories, sidebarSections, type Category } from "../categories";
 import { shallowEqual, useSettingsSelector, useStore, useSettingsRouter } from "../context";
 import { valueOfRows, type SettingsState } from "../store";
 import type { DevicesJoinState } from "../ops";
@@ -7,11 +7,11 @@ import { Icon } from "../icons";
 import { CLOUD_MODELS_FOCUS, sectionHref } from "../router";
 import { filterRows, filterPages, modelSettingsMatches, filterPlaces, joinConsentPlaces, narrows } from "../search";
 import { t, text } from "../strings";
-import { CHIEF_PET_ROWS } from "../cardRows";
 import { AskCmuxRow } from "./AskCmuxRow";
 import { GroupList, SearchCategory } from "./GroupList";
 import { SearchMarks } from "./searchMarks";
 import { Button } from "../../../ui/Button";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
 /** Each category's page title (the sidebar section that holds it), for a result's crumb. */
 const pageTitles = new Map(
@@ -28,46 +28,12 @@ const searchInputs = (state: SettingsState) => ({
   join: state.host?.devices_join ?? null,
 });
 
-// The Chief Pet card (and its characters' art) loads when a search first matches its rows, not with
-// the page; its Chief category may draw later (near the viewport, or as Up or Down steps onto its
-// box), and then draws the loaded card in that frame, so the focus finds the card's stops.
-let petCardModule: typeof import("./ChiefPetCard") | null = null;
-let petCardLoad: Promise<void> | null = null;
-const loadPetCard = () =>
-  (petCardLoad ??= import("./ChiefPetCard").then((module) => {
-    petCardModule = module;
-  }));
-const LazyChiefPetCard = lazy(() => loadPetCard().then(() => ({ default: petCardModule!.ChiefPetCard })));
-function ChiefPetCard({ visibleRows }: { visibleRows: ReadonlySet<string> }) {
-  const Loaded = petCardModule?.ChiefPetCard;
-  return Loaded ? (
-    <Loaded visibleRows={visibleRows} />
-  ) : (
-    <Suspense fallback={null}>
-      <LazyChiefPetCard visibleRows={visibleRows} />
-    </Suspense>
-  );
-}
-// Settings > Devices' join consent switches, likewise, when a search first matches one.
+// Settings > Devices' join consent switches load when a search first matches one.
 const JoinGroup = lazy(() => import("./DevicesCard").then(({ JoinGroup }) => ({ default: JoinGroup })));
 
 /** Matching rows that draw their editors in a search's first frame (more than a window shows), and
  * the last matching row: End, Vim's G and Emacs' M-> reach it before the rows above it draw. */
 const FIRST_FRAME_ROWS = 12;
-
-// The Chief category's groups without the rows its Pet card draws: one list per schema, so each
-// group keeps its object across keys and its memoized SearchGroup skips the keys that leave it as is.
-const petFree = new WeakMap<readonly CategoryGroup[], CategoryGroup[]>();
-function withoutPetRows(groups: readonly CategoryGroup[]): CategoryGroup[] {
-  let kept = petFree.get(groups);
-  if (!kept) {
-    kept = groups
-      .map((group) => ({ ...group, rows: group.rows.filter((row) => !CHIEF_PET_ROWS.has(row.key)) }))
-      .filter((group) => group.rows.length > 0);
-    petFree.set(groups, kept);
-  }
-  return kept;
-}
 
 /**
  * Matching rows from every category, editable in place, grouped by category under a crumb, its
@@ -93,16 +59,16 @@ type SearchInputs = ReturnType<typeof searchInputs>;
 
 const Results = memo(function Results({ query, rows, revision, devBuild, join }: { query: string } & SearchInputs) {
   const store = useStore();
-  const categories = useMemo(() => shownCategories(devBuild), [devBuild]);
-  const matches = useMemo(() => filterNarrowing(query, rows, revision, devBuild), [devBuild, query, rows, revision]);
+  // cmux Cloud's categories hide and show with its release flag (categories.ts categoryHidden).
+  const cloudOn = useReleaseFlag("cloudRelease");
+  const categories = useMemo(() => shownCategories(devBuild), [devBuild, cloudOn]);
+  const matches = useMemo(
+    () => filterNarrowing(query, rows, revision, devBuild, cloudOn),
+    [devBuild, query, rows, revision, cloudOn],
+  );
   const shown = useMemo(() => new Set(matches.flatMap((match) => match.rows.map((row) => row.key))), [matches]);
   // Each category's matching rows, in the page's order: the filter's own groups, no scan of every row.
   const byCategory = useMemo(() => new Map(matches.map((match) => [match.category.id, match.rows])), [matches]);
-  // A search that matches the Chief Pet card's rows asks for its code (ChiefPetCard above).
-  const petMatched = useMemo(() => [...CHIEF_PET_ROWS].some((key) => shown.has(key)), [shown]);
-  useEffect(() => {
-    if (petMatched) void loadPetCard();
-  }, [petMatched]);
   const places = useMemo(() => filterPlaces(query, joinConsentPlaces(join)), [join, query]);
   // One key per line: the same places on the next key are the same prop (ResultCategory).
   const placeKeys = places.map((place) => place.key).join("\n");
@@ -121,9 +87,7 @@ const Results = memo(function Results({ query, rows, revision, devBuild, join }:
   const eager = useMemo(() => {
     const first = new Set<string>();
     let last: string | undefined;
-    // The matches are in the page's order. The Chief Pet card's rows count too: a Chief category
-    // whose Pet rows are among the first matches, or hold the last one, draws at once with its card
-    // (End reaches it).
+    // The matches are in the page's order.
     for (const match of matches)
       for (const row of match.rows) {
         if (first.size < FIRST_FRAME_ROWS) first.add(row.key);
@@ -208,6 +172,7 @@ type PriorFilter = {
   rows: SearchInputs["rows"];
   revision: number;
   devBuild: boolean;
+  cloudOn: boolean;
   matches: ReturnType<typeof filterRows>;
 };
 
@@ -221,13 +186,20 @@ const keySet = (keys: string) => new Set(keys ? keys.split("\n") : []);
  */
 let lastFilter: PriorFilter | null = null;
 
-function filterNarrowing(query: string, rows: SearchInputs["rows"], revision: number, devBuild: boolean) {
+function filterNarrowing(
+  query: string,
+  rows: SearchInputs["rows"],
+  revision: number,
+  devBuild: boolean,
+  cloudOn: boolean,
+) {
   const last = lastFilter;
   const within =
     last &&
     last.rows === rows &&
     last.revision === revision &&
     last.devBuild === devBuild &&
+    last.cloudOn === cloudOn &&
     narrows(query, last.query)
       ? last.matches
       : undefined;
@@ -239,7 +211,7 @@ function filterNarrowing(query: string, rows: SearchInputs["rows"], revision: nu
     revision,
     within,
   });
-  lastFilter = { query, rows, revision, devBuild, matches };
+  lastFilter = { query, rows, revision, devBuild, cloudOn, matches };
   return matches;
 }
 
@@ -255,8 +227,7 @@ const crumbOf = (category: Category) => {
  * a key that leaves both as they were draws nothing in it (a key that narrows the search draws
  * only the categories whose matches change). A category holding one of the search's first rows (or
  * its last match, or a join place) draws at once; any other is one box until it comes near the
- * viewport (SearchCategory), the Chief one and its Pet card too: the card's row keys hold most
- * letters, and its 18 mascot images drew on nearly every first letter, wherever the category sat.
+ * viewport (SearchCategory).
  */
 const ResultCategory = memo(function ResultCategory({
   category,
@@ -275,18 +246,11 @@ const ResultCategory = memo(function ResultCategory({
   const shown = useMemo(() => keySet(matched), [matched]);
   const only = useMemo(() => (places === null ? null : keySet(places)), [places]);
   const eager = useMemo(() => keySet(first), [first]);
-  const pet = category.id === "chief";
-  const petRows = useMemo(
-    () => (pet ? new Set([...shown].filter((key) => CHIEF_PET_ROWS.has(key))) : null),
-    [pet, shown],
-  );
-  const groups = pet ? withoutPetRows(category.groups) : category.groups;
   const crumb = crumbOf(category);
   return (
     <SearchCategory
       id={category.id}
       eager={join !== null || eager.size > 0}
-      // The box counts the Pet card's rows as rows.
       groups={category.groups}
       shown={shown}
       title={
@@ -305,13 +269,12 @@ const ResultCategory = memo(function ResultCategory({
     >
       {() => (
         <>
-          {petRows && petRows.size > 0 && <ChiefPetCard visibleRows={petRows} />}
           {join && only && (
             <Suspense fallback={null}>
               <JoinGroup join={join} only={only} />
             </Suspense>
           )}
-          <GroupList groups={groups} shown={shown} eager={eager} />
+          <GroupList groups={category.groups} shown={shown} eager={eager} />
         </>
       )}
     </SearchCategory>

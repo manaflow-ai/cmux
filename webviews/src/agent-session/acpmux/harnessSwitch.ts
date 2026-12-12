@@ -26,7 +26,9 @@ import {
   SIGN_IN_REQUIRED,
 } from "./startRefusal";
 import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
+import { primeSentImages } from "./conversation/imageEntries";
 import { sentRowContent } from "./direct/queue";
+import type { RuleChange, RuleOutcome, RulePick } from "./pickRule";
 
 // A harness or model switch as an intent. The pick changes picker, composer and session header in
 // the same frame: the store records it, the pane draws the snapshot via `applySwitch`, and acpmux
@@ -104,6 +106,11 @@ export type SwitchPort = {
   /// A chat on another machine starts only with its first send (cx-k21v): an earlier pick is
   /// remembered, and the send starts the session.
   startsOnSend?(): boolean;
+  /// acpmux's picker rule (`_acpmux/pick/next`, acpmux pick_rule.rs): the next pick, whole, for one
+  /// change. A harness picked without a model starts on the model it answers (another account of the
+  /// same family keeps the model that account offers), never one this store guesses. Undefined: an
+  /// acpmux that predates it, and the start keeps acpmux's own start model.
+  nextPick?(current: RulePick, change: RuleChange): Promise<RuleOutcome | undefined>;
 };
 
 /// Injected time: the debounce is testable and the store keeps no timer while idle.
@@ -155,6 +162,8 @@ export type SwitchView = {
     queued: readonly QueuedSwitchPrompt[];
     config: SwitchConfig;
     cwd?: string;
+    /// Why acpmux's pick is not exactly what was asked for (pick_rule.rs): the picker says it.
+    pickReason?: string;
   };
   /// A model picked in a live session, drawn until the session reports a change. `answered`: the
   /// agent answered. Until then the pick draws over any reported model, an earlier pick's included.
@@ -215,6 +224,9 @@ type Intent = {
   /// Options of the harness itself the chat never lists (Cloud v2's start options, cloudV2Moves.ts
   /// `START_OPTIONS`): sent to the opened chat as given, before the first prompt.
   direct?: [string, string][];
+  /// The change acpmux's picker rule answers before the start goes out (`SwitchPort.nextPick`).
+  ruled?: { current: RulePick; change: RuleChange };
+  pickReason?: string;
   /// The chat works in no project (`SwitchPort.create` `noProject`).
   noProject?: boolean;
   /// Each held mode or config pick's gesture ticket (`mode`, `config:<id>`), the newest pick's.
@@ -474,6 +486,25 @@ export class HarnessSwitch {
     }
     const done = deferred<string | undefined>();
     const model = options.model ?? (previous?.harness === harness ? previous.config.model : undefined);
+    // A harness picked without a model: acpmux's rule names the model before the start (`run`), so an
+    // account or route move keeps the model that account offers (Leo 2026-12-08: "didnt i say we want
+    // only the account to change, and it'd just inherit the exact same options?").
+    const leaving = previous ? previous.harness : shownSession?.harness;
+    const leftModel = previous ? previous.config.model : shownSession?.model;
+    const leftLevel = previous
+      ? undefined
+      : shownSession?.configOptions?.find((option) => isEffortOption(option))?.currentValue;
+    const ruled: Intent["ruled"] =
+      !model && leaving && leaving !== harness
+        ? {
+            current: {
+              harness: leaving,
+              ...(leftModel ? { model: leftModel } : {}),
+              ...(typeof leftLevel === "string" && leftLevel ? { reasoning: leftLevel } : {}),
+            },
+            change: { kind: "harness", harness },
+          }
+        : undefined;
     // The harness being left keeps its mode for a switch back: a pending start's pick, else the shown chat's mode.
     const leftHarness = previous ? previous.harness : shownSession?.harness;
     const leftMode =
@@ -498,6 +529,7 @@ export class HarnessSwitch {
       },
       tickets: previous?.harness === harness ? previous.tickets : new Map(),
       done,
+      ...(ruled ? { ruled } : {}),
     };
     // A start again (Retry, another folder) on the same harness keeps them.
     const direct = options.direct
@@ -574,6 +606,7 @@ export class HarnessSwitch {
     })();
     const id = promptId ?? crypto.randomUUID();
     const queued: Queued = { id, text, attachments, at: Date.now(), resolve, reject, written };
+    if (attachments.length) void primeSentImages(attachments);
     intent.queued = [...intent.queued, queued];
     if (bound && this.port) queued.ticket = { port: this.port, value: bound.catch(() => undefined) };
     // A prompt sent while waiting for the trust answer keeps this send's gesture for after Trust
@@ -880,6 +913,19 @@ export class HarnessSwitch {
     intent.lossRetry = { timer, delay };
   }
 
+  /// Takes acpmux's answer for a harness picked without a model: its model starts the chat and draws
+  /// now, and its reason (another model, because the account does not offer this one) is said once.
+  private takeRule(intent: Intent, answer: RuleOutcome | undefined): void {
+    const model = answer?.pick.harness === intent.harness ? answer.pick.model : undefined;
+    if (!model || intent.config.model) return;
+    intent.config = { ...intent.config, model };
+    if (answer?.reason) {
+      intent.pickReason = answer.reason;
+      this.handlers.notice?.(answer.reason);
+    }
+    this.changed();
+  }
+
   private async run(intent: Intent): Promise<void> {
     const port = this.port;
     if (!port || intent.running) return;
@@ -888,6 +934,18 @@ export class HarnessSwitch {
     // A chat on another machine starts with the first send, never a pick (cx-k21v).
     if (!sessionId && intent.queued.length === 0 && port.startsOnSend?.()) return;
     intent.running = port;
+    if (!sessionId && intent.ruled) {
+      const ruled = intent.ruled;
+      const answer = port.nextPick
+        ? await port.nextPick(ruled.current, ruled.change).catch(() => undefined)
+        : undefined;
+      // Replaced, cancelled or moved to another client while acpmux answered: that run goes on, and
+      // asks the rule again on the next client (an acpmux restarted mid-pick answers it there; dropping
+      // the ask started the chat on acpmux's own default model instead of the rule's).
+      if (this.intent !== intent || intent.running !== port) return;
+      intent.ruled = undefined;
+      this.takeRule(intent, answer);
+    }
     if (!sessionId) {
       // A start that never answers fails into the switch's card with Retry and held prompts back in
       // the composer, not under a Thinking line forever (cmux#55755).
@@ -1026,7 +1084,8 @@ export class HarnessSwitch {
         isEffortOption({ id: pick.configId }) &&
         pick.value !== ULTRACODE &&
         offered?.find((option) => option.id === ULTRACODE)?.currentValue === "on";
-      const switchId = pick.value === ULTRACODE && offered?.some((option) => option.id === ULTRACODE) ? ULTRACODE : undefined;
+      const switchId =
+        pick.value === ULTRACODE && offered?.some((option) => option.id === ULTRACODE) ? ULTRACODE : undefined;
       const drawn = switchId ? { configId: ULTRACODE, value: "on" } : pick;
       const current = offered?.find((option) => option.id === drawn.configId)?.currentValue ?? undefined;
       if (!switchesModel && !ultracodeWasOn && current === drawn.value) continue;
@@ -1229,6 +1288,7 @@ export class HarnessSwitch {
           queued: intent.queued.map(({ id, text, attachments, at }) => ({ id, text, attachments, at })),
           config: intent.config,
           cwd: intent.cwd,
+          ...(intent.pickReason && { pickReason: intent.pickReason }),
         },
       }),
       ...(this.modelPick && { model: this.modelPick }),

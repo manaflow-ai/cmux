@@ -35,7 +35,7 @@ pub(super) fn quote(s: &str) -> String {
 pub(super) fn command(ssh: Option<&str>, script: &str) -> Result<Command> {
     let mut cmd = if let Some(ssh) = ssh.filter(|s| !s.is_empty()) {
         let mut cmd = Command::new("ssh");
-        cmd.args(crate::cli::hosts::ssh_argv(ssh, script)?);
+        cmd.args(crate::hosts::ssh_argv(ssh, script)?);
         cmd
     } else {
         let mut cmd = Command::new("sh");
@@ -197,16 +197,28 @@ fn parse_manifest(bytes: &[u8]) -> Result<Vec<String>> {
     Ok(roots)
 }
 
+/// Why the secret-file rule excludes `relative` under `top`, if it does. cmux-git's rule is
+/// unix-only; on Windows every path is refused, so lane data never moves unchecked.
+#[cfg(unix)]
+fn secret_reason(top: &Path, relative: &[u8]) -> Option<&'static str> {
+    cmux_git::secrets::reason(top, relative)
+}
+
+#[cfg(not(unix))]
+fn secret_reason(_top: &Path, _relative: &[u8]) -> Option<&'static str> {
+    Some("the secret-file rule is unix-only, so Windows moves no lane data")
+}
+
 fn check_path(top: &Path, relative: &[u8]) -> Result<()> {
     for part in relative.split(|b| *b == b'/') {
         if [b".git".as_slice(), b".ssh", b".aws", b".gnupg", b".docker"].contains(&part) {
             bail!("lane-data contains repository metadata or a credential directory");
         }
-        if let Some(why) = cmux_git::secrets::reason(top, part) {
+        if let Some(why) = secret_reason(top, part) {
             bail!("lane-data contains a path excluded by the secret-file rule: {why}");
         }
     }
-    if let Some(why) = cmux_git::secrets::reason(top, relative) {
+    if let Some(why) = secret_reason(top, relative) {
         bail!("lane-data contains a path excluded by the secret-file rule: {why}");
     }
     Ok(())
@@ -395,7 +407,9 @@ impl Drop for LocalBridge {
             {
                 // SAFETY: successful fstatat initialized stat.
                 let stat = unsafe { stat.assume_init() };
-                if stat.st_dev as u64 == owned.dev() && stat.st_ino as u64 == owned.ino() {
+                #[allow(clippy::unnecessary_cast, reason = "st_dev is i32 on macOS, u64 on Linux")]
+                let (dev, ino) = (stat.st_dev as u64, stat.st_ino as u64);
+                if dev == owned.dev() && ino == owned.ino() {
                     // SAFETY: remove the original directory only if empty; no recursive cleanup.
                     unsafe {
                         libc::unlinkat(
@@ -890,7 +904,7 @@ impl Data {
         let status = tokio::time::timeout(COPY_BOUND, work)
             .await
             .context("destination-local lane-data copy timed out; source retained")
-            .and_then(|status| status.map_err(Into::into));
+            .and_then(|status| status);
         endpoint.shutdown().await.context("destination-local copy cleanup; source retained")?;
         let status = status?;
         if !status.success() {
@@ -915,6 +929,7 @@ impl Data {
         let source_top = plain_top(source_top)?;
         let target_top = plain_top(target_top)?;
         if manifest(source_ssh, source_top).await?.as_deref() != Some(self.manifest.as_slice()) {
+            // retry-prompt-ok: a lane move copies data between hosts; re-running it is the operator's choice
             bail!("lane-data registration changed before the freeze; retry the move");
         }
         validate(source_ssh, source_top, &self.roots).await?;
@@ -959,7 +974,6 @@ mod tests;
 #[cfg(all(test, acpmux_tests_cli, unix))]
 mod endpoint_lifecycle_tests {
     use super::*;
-    use tokio::io::AsyncReadExt as _;
 
     async fn blocked_endpoint(
         parent: &Path,
@@ -1038,10 +1052,10 @@ mod endpoint_lifecycle_tests {
     async fn receiver_spawn_failure_also_ends_the_already_started_sender() {
         let parent = tempfile::tempdir().unwrap();
         let (sender, stdout, bridge) = blocked_endpoint(parent.path()).await;
-        let result = (|| {
+        let result = {
             let _sender = sender;
             Endpoint::spawn(Command::new(parent.path().join("absent-executable")), None)
-        })();
+        };
         assert!(result.is_err());
         assert_ended(stdout, &bridge).await;
     }

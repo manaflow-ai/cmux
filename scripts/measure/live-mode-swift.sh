@@ -7,7 +7,8 @@
 # result.json has both restart times and whether every workspace, tab and running terminal was kept.
 #   scripts/measure/live-mode-swift.sh OUT     (OUT: result.json, the live code log, a snapshot)
 set -euo pipefail
-out="$(mkdir -p "${1:?usage: live-mode-swift.sh OUT}" && cd "$1" && pwd)"
+source "$(dirname "${BASH_SOURCE[0]}")/out-dir.sh"  # measure_out_dir: never an empty OUT
+out="$(measure_out_dir live-mode-swift.sh "${1:-}")" || exit 2
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 tag="live-mode-e2e"
 for sub in ghostty ghostty-next; do
@@ -21,7 +22,8 @@ if [ ! -f GhosttyKit.xcframework/Info.plist ]; then
   ./scripts/download-prebuilt-ghosttykit.sh
 fi
 build_start=$SECONDS
-CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" 2>&1 | tee "$out/normal-build.log" >&2
+# Begin with the ordinary build so start and stop exercise both app swaps.
+CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" --no-live-code 2>&1 | tee "$out/normal-build.log" >&2
 app="$(awk '/^App path:/{getline; sub(/^ +/, ""); print; exit}' "$out/normal-build.log")"
 [ -d "$app" ] || { echo "live-mode-swift: no app path in the build log" >&2; exit 1; }
 python3 scripts/measure/live-mode-swift.py --app "$app" --tag "$tag" --out "$out" --build-seconds "$((SECONDS - build_start))"

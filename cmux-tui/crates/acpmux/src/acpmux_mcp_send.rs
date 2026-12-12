@@ -681,7 +681,7 @@ pub(super) async fn aliases(daemon: &Arc<Client>, targets: &[Target]) -> Vec<Vec
                 }
                 let id = tokio::time::timeout_at(
                     deadline,
-                    crate::cli::resolve::control_route(&daemon, &name),
+                    crate::resolve::control_route(&daemon, &name),
                 )
                 .await
                 .ok()
@@ -836,16 +836,16 @@ pub(super) async fn relay(
         let why = "no session here or on a peer, and the send relay carries no attachments";
         return Some(target.row(false, "failed", Some(format!("{why}: {e:#}"))));
     }
-    let relay = crate::cli::send_relay::configured()?;
+    let relay = crate::send_relay::configured()?;
     // The session's name when its environment has one, else its id (an MCP server's environment
     // carries ACPMUX_SESSION_ID alone), so the relay always names the sender.
-    let from = crate::cli::send_relay::sender(None, crate::tool_env::var).or_else(|| {
+    let from = crate::send_relay::sender(None, crate::tool_env::var).or_else(|| {
         crate::tool_env::var(SESSION_ENV).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
     });
     // The subagent that made the call (`subagent_call.rs`), named to the relay as a label.
     // parse_item already validated the explicit class; aliases use the canonical wire value.
     let class = target.item.class.as_deref().and_then(crate::prompt_class::PromptClass::parse);
-    let from = crate::cli::send_relay::RelayMetadata::new(from, sub, class);
+    let from = crate::send_relay::RelayMetadata::new(from, sub, class);
     let (session, text) = (target.key.clone(), target.text.clone());
     if call_end <= tokio::time::Instant::now() {
         let why = format!(
@@ -856,7 +856,7 @@ pub(super) async fn relay(
     }
     let deadline = relay_deadline(call_end);
     let done = tokio::task::spawn_blocking(move || {
-        let done = crate::cli::send_relay::relay_with_deadline(
+        let done = crate::send_relay::relay_with_deadline(
             &relay,
             &session,
             &text,
@@ -865,7 +865,7 @@ pub(super) async fn relay(
             Some(deadline),
         );
         if let Ok(done) = &done {
-            crate::cli::send_relay::audit_sent(&session, &text, &from, done);
+            crate::send_relay::audit_sent(&session, &text, &from, done);
         }
         done
     })
@@ -938,20 +938,18 @@ async fn queue(
     // daemon until `call_end` (Leo, 2026-11-27: "ok well we should be able to just hold those
     // messages"). The outbox runs an id once, so the message lands exactly once.
     let deadline = call_end.min(tokio::time::Instant::now() + RESTART_WAIT);
-    let (daemon, queued) =
-        crate::cli::output::through_restart(daemon, deadline, |daemon, resend| {
-            let mut prompt = prompt.clone();
-            prompt.resend |= resend;
-            let mut request = prompt.params(&target.key, &target.text, target.item.steer, None);
-            if let Some(after) = after
-                && let Some(mux) =
-                    request.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut)
-            {
-                mux.insert(crate::hub::outbox::AFTER_KEY.into(), json!(after));
-            }
-            async move { daemon.request(method::MUX_SEND_QUEUE, json!({"request": request})).await }
-        })
-        .await?;
+    let (daemon, queued) = crate::output::through_restart(daemon, deadline, |daemon, resend| {
+        let mut prompt = prompt.clone();
+        prompt.resend |= resend;
+        let mut request = prompt.params(&target.key, &target.text, target.item.steer, None);
+        if let Some(after) = after
+            && let Some(mux) = request.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut)
+        {
+            mux.insert(crate::hub::outbox::AFTER_KEY.into(), json!(after));
+        }
+        async move { daemon.request(method::MUX_SEND_QUEUE, json!({"request": request})).await }
+    })
+    .await?;
     Ok((daemon, prompt, queued))
 }
 

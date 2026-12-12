@@ -1,6 +1,7 @@
 public import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
+import CmuxNextCompat
 public import Observation
 
 /// Settings > Automations: Cloud automations (cmux platform `/v1/automations`), from the bundled
@@ -84,7 +85,8 @@ public final class SettingsAutomationsCloud: PageProvider {
             throw PageError(code: PageNativeOp.userOnlyCode, message: "\(action) needs a click in the page")
         }
         guard let cli = await cli() else { throw PageError(code: "cmux.page.unavailable", message: "no bundled cmux CLI") }
-        let reply = try? await runCLI(cli, ["autocloud"] + request.words + ["--json"], request.stdin)
+        let argv = ["autocloud"] + request.words + ["--json"], stdin = request.stdin
+        let reply = try? await awaitConcurrently({ try await runCLI(cli, argv, stdin) })
         let answer = reply.flatMap { Self.lastLine($0.1) } ?? [
             "ok": .bool(false), "error": ["code": .string("cli.failed"), "message": .string("")],
         ]
@@ -166,7 +168,7 @@ public final class SettingsAutomationsCloud: PageProvider {
         generation += 1
         let mine = generation
         loading = true
-        let reply = try? await runCLI(cli, ["autocloud", "overview", "--json"], nil)
+        let reply = try? await awaitConcurrently({ try await runCLI(cli, ["autocloud", "overview", "--json"], nil) })
         guard mine == generation else { return }
         loading = false
         guard let reply, let value = Self.lastLine(reply.1) else {

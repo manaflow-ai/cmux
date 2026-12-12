@@ -64,6 +64,8 @@ nonisolated final class TerminalEchoPrediction: Sendable {
     private let redrawQueued = Atomic<Bool>(false)
     /// Frames presented by the surface layer this engine watches (tests read it).
     private let frames = Atomic<UInt64>(0)
+    /// Latest DECSCUSR (`ESC [ Ps SP q`) code seen in remote output (0 = default/unset).
+    private let cursorStyleCode = Atomic<UInt8>(0)
     /// The main actor's redraw (``TerminalEchoPredictor/refresh()``).
     private let redraw = Mutex<(@MainActor @Sendable () -> Void)?>(nil)
 
@@ -94,6 +96,9 @@ nonisolated final class TerminalEchoPrediction: Sendable {
     /// Output the remote sent, right after Ghostty parsed it on the output lane (same bytes, same order), so the
     /// overlay reads a cursor that already moved for every byte the engine saw.
     func output(_ bytes: Data) {
+        if let code = Self.parseDECSCUSR(bytes) {
+            cursorStyleCode.store(code, ordering: .relaxed)
+        }
         let changed = bytes.withUnsafeBytes { raw in
             cmux_terminal_prediction_output(handle, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, Self.now())
         }
@@ -103,6 +108,7 @@ nonisolated final class TerminalEchoPrediction: Sendable {
     /// The screen was replaced rather than written (a replay, a snapshot restore, a new grid): everything starts
     /// over, and `alternateScreen` (read from the surface after the restore) says whether a full-screen program owns it.
     func missedOutput(alternateScreen: Bool?) {
+        cursorStyleCode.store(0, ordering: .relaxed)
         let changed = cmux_terminal_prediction_missed_output(handle, Self.now())
         if let alternateScreen { cmux_terminal_prediction_seed_alternate_screen(handle, alternateScreen) }
         askRedraw(changed)
@@ -140,10 +146,48 @@ nonisolated final class TerminalEchoPrediction: Sendable {
     /// Turns prediction on or off (a fresh engine either way). Answers whether anything drawn went.
     @discardableResult
     func set(enabled: Bool, remote: Bool) -> Bool {
-        cmux_terminal_prediction_set(handle, enabled, remote)
+        cursorStyleCode.store(0, ordering: .relaxed)
+        return cmux_terminal_prediction_set(handle, enabled, remote)
     }
 
     var presentedFrames: UInt64 { frames.load(ordering: .relaxed) }
+
+    /// Active cursor style overridden by DECSCUSR in remote output, or nil to use Ghostty's configured default.
+    var cursorStyleOverride: String? {
+        switch cursorStyleCode.load(ordering: .relaxed) {
+        case 1, 2: "block"
+        case 3, 4: "underline"
+        case 5, 6: "bar"
+        default: nil
+        }
+    }
+
+    /// Scans `bytes` for the last DECSCUSR sequence (`ESC [ [0..6]? SP q`) and returns its numeric parameter (0..6).
+    static func parseDECSCUSR(_ bytes: Data) -> UInt8? {
+        guard bytes.count >= 4 else { return nil }
+        return bytes.withUnsafeBytes { raw -> UInt8? in
+            let buf = raw.bindMemory(to: UInt8.self)
+            var found: UInt8?
+            var i = 0
+            while i + 3 < buf.count {
+                if buf[i] == 0x1B, buf[i + 1] == 0x5B {
+                    if buf[i + 2] == 0x20, buf[i + 3] == 0x71 {
+                        found = 0
+                        i += 4
+                        continue
+                    }
+                    if i + 4 < buf.count, buf[i + 2] >= 0x30, buf[i + 2] <= 0x36,
+                       buf[i + 3] == 0x20, buf[i + 4] == 0x71 {
+                        found = buf[i + 2] - 0x30
+                        i += 5
+                        continue
+                    }
+                }
+                i += 1
+            }
+            return found
+        }
+    }
 
     // MARK: The overlay (main actor)
 

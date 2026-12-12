@@ -24,9 +24,29 @@ import Testing
 
     /// A Mac's acpmux channel. `healthy` answers everything; `quiet` answers the bind
     /// (`initialize`, the watch) and then nothing; `busy` is alive but slow (it answers the bind
-    /// and the harness list, nothing else); `closing` closes when asked for the list.
+    /// and the harness list, nothing else); `closing` closes when asked for the list; `loaded`
+    /// sends the list as a large reply in parts, one every 100 ms over ``loadedAnswerDelay`` (a
+    /// long page on a slow path); `chatty` keeps sending notifications every 100 ms and answers
+    /// nothing (its request handling wedged while its event fan-out runs).
     final class BenchMac: LinkChannel, @unchecked Sendable {
-        enum Mode { case healthy, quiet, busy, closing }
+        enum Mode { case healthy, quiet, busy, closing, loaded, chatty, restarting }
+        /// A flag read from the Mac's own tasks: whether the channel closed, whether the chatty
+        /// stream started.
+        final class Flag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+            var isSet: Bool { lock.withLock { value } }
+            /// Sets it; true when it was not set before.
+            @discardableResult func set() -> Bool { lock.withLock { defer { value = true }; return !value } }
+        }
+        private let closed = Flag()
+        private let streaming = Flag()
+        private let restarted = Flag()
+        /// `restarting`: the Mac's host closed the channel as its acpmux daemon is taken over.
+        var closedBy: LinkError? {
+            restarted.isSet ? LinkError(code: AcpmuxConnection.restartingCode, message: "acpmux is restarting") : nil
+        }
+        static let loadedAnswerDelay: Duration = .milliseconds(1500)
         let id: UInt32 = 1
         let mode: Mode
         private let inbox: AsyncStream<Data>
@@ -53,14 +73,41 @@ import Testing
                     reply(#"{"sessions":[{"sessionId":"s1","harness":"fake"}],"nextCursor":null}"#)
                 case .healthy: reply("{}")
                 case .busy where method == "_acpmux/harnesses": reply(#"{"harnesses":[]}"#)
-                case .quiet, .busy: break
+                case .loaded where method == "_acpmux/sessions":
+                    let continuation = continuation
+                    // As the link sends a message larger than one frame: full-size frames, then
+                    // the rest (PROTOCOL.md "Link"), 15 parts in all.
+                    let size = AcpmuxConnection.MessageJoiner.chunk
+                    let filler = String(repeating: "x", count: size * 14)
+                    let whole = Data(#"{"jsonrpc":"2.0","id":\#(id),"result":{"sessions":[{"sessionId":"s1","harness":"fake","note":"\#(filler)"}],"nextCursor":null}}"#.utf8)
+                    Task {
+                        for start in stride(from: 0, to: whole.count, by: size) {
+                            continuation.yield(whole.subdata(in: start..<min(start + size, whole.count)))
+                            try? await Task.sleep(for: .milliseconds(100)) // test: the Mac's frame cadence, not a sync
+                        }
+                    }
+                case .chatty where streaming.set():
+                    // The first request starts the stream; it runs until the channel closes.
+                    let continuation = continuation
+                    let closed = closed
+                    Task {
+                        while !closed.isSet {
+                            continuation.yield(Data(#"{"jsonrpc":"2.0","method":"session/update","params":{}}"#.utf8))
+                            try? await Task.sleep(for: .milliseconds(100)) // test: the Mac's event cadence, not a sync
+                        }
+                    }
+                case .quiet, .busy, .loaded, .chatty: break
                 case .closing: continuation.finish()
+                case .restarting:
+                    // The daemon closed its WebSocket with 1012 before it answered.
+                    restarted.set()
+                    continuation.finish()
                 }
             }
         }
 
         func receive() async throws -> Data? { await iterator.next() }
-        func close(code: String, reason: String) async { continuation.finish() }
+        func close(code: String, reason: String) async { closed.set(); continuation.finish() }
     }
 
     struct Outcome {
@@ -223,6 +270,133 @@ import Testing
         report("mac_gone", true, after)
         #expect(before.answered == 0 && after.answered == 0)
         #expect(after.errors == Array(repeating: "offline", count: Self.trials))
+    }
+
+    /// A read that takes longer than the stall bound on a channel still delivering other frames
+    /// is slow, not stalled: it is never rebound and answers on its own channel. Before, it was
+    /// rebound after 6 s whatever the channel delivered, which threw the Mac's work away and asked
+    /// again on the same slow path (a user's Wi-Fi-to-cellular log, 2026-12-07: five rebinds in
+    /// ten minutes, 18 to 39 s each with nothing loading while the Mac showed as connected).
+    @Test func aSlowReadOnAChannelStillDeliveringIsNotRebound() async {
+        let hub = hub(steady: true)
+        await hub.bind(BenchMac(.loaded))
+        var stalls = 0
+        hub.onStall = { stalls += 1; await hub.bind(BenchMac(.healthy)) }
+        var outcome = Outcome()
+        await read(hub, into: &outcome)
+        report("loaded_mac", true, outcome)
+        #expect(stalls == 0, "a channel still delivering frames is not stalled")
+        #expect(outcome.answered == 1)
+        // Answered by the loaded channel itself (a rebound healthy one answers at about 600 ms).
+        #expect(outcome.median >= 1400)
+    }
+
+    /// A read slow on a channel that still answers the probe is left to its own deadline even with
+    /// no write in flight: the channel is alive, and replacing it only asks everything again.
+    @Test func aSlowReadOnALiveChannelIsNotReboundWithoutAWrite() async {
+        let hub = hub(steady: true)
+        await hub.bind(BenchMac(.busy))
+        var stalls = 0
+        hub.onStall = { stalls += 1; await hub.bind(BenchMac(.healthy)) }
+        var outcome = Outcome()
+        await read(hub, into: &outcome)
+        #expect(stalls == 0, "a channel that answers the probe is alive")
+        #expect(outcome.answered == 0)
+        #expect(outcome.errors == ["timeout"])
+    }
+
+    /// A channel whose Mac keeps sending notifications but answers nothing (its request handling
+    /// wedged, its event fan-out still running) is dead for reads: notifications are not answers.
+    /// It is probed, the probe goes unanswered, and the read answers on a fresh channel.
+    @Test func aChannelSendingOnlyNotificationsIsStillRecovered() async {
+        let hub = hub(steady: true)
+        await hub.bind(BenchMac(.chatty))
+        var stalls = 0
+        hub.onStall = { stalls += 1; await hub.bind(BenchMac(.healthy)) }
+        var outcome = Outcome()
+        await read(hub, into: &outcome)
+        #expect(stalls == 1, "notifications are not replies")
+        #expect(outcome.answered == 1)
+    }
+
+    /// Two reads stalled on one dead channel share its probe and its recovery: the channel is
+    /// replaced once, and the second read's late probe never replaces the new, healthy channel
+    /// that carries the first read's retry.
+    @Test func twoReadsStalledOnOneChannelRecoverItOnce() async {
+        let hub = hub(steady: true)
+        await hub.bind(BenchMac(.quiet))
+        var stalls = 0
+        hub.onStall = { stalls += 1; await hub.bind(BenchMac(.healthy)) }
+        let first = Task { @MainActor in
+            try await hub.request("_acpmux/sessions", .object(["limit": .number(100)]), timeout: Self.readTimeout)
+        }
+        try? await Task.sleep(for: .milliseconds(200)) // test: the second read starts later, as in the field
+        let second = Task { @MainActor in
+            try await hub.request("_acpmux/sessions", .object(["limit": .number(100)]), timeout: Self.readTimeout)
+        }
+        let answers = [await first.result, await second.result]
+        #expect(stalls == 1, "one recovery for one dead channel")
+        #expect(answers.allSatisfy { (try? $0.get()) != nil })
+    }
+
+    /// RFD 0082 path 5: the Mac's acpmux daemon is taken over under a status read (it closes its
+    /// WebSocket with 1012 before it answers, and the Mac's host closes the channel as
+    /// `restarting`). The read is asked again on the next channel and answered there; a mutation
+    /// cut the same way is never sent twice and fails as `restarting`.
+    @Test(.timeLimit(.minutes(1))) func aStatusReadCutByATakeOverIsAnsweredOnTheNextChannel() async throws {
+        let hub = hub(steady: true)
+        await hub.bind(BenchMac(.restarting))
+        let first = try #require(hub.connection)
+        var recovered = 0
+        hub.onStall = { recovered += 1; await hub.bind(BenchMac(.healthy)) }
+        _ = try await hub.request("_acpmux/status", .object([:]), timeout: Self.readTimeout)
+        #expect(await first.endedByRestart, "the channel ended as a take-over, not a plain close")
+        #expect(recovered == 1)
+        #expect(hub.connection !== first)
+
+        await hub.bind(BenchMac(.restarting))
+        var stalls = 0
+        hub.onStall = { stalls += 1 }
+        do {
+            _ = try await hub.request("session/new", .object([:]), timeout: Self.readTimeout)
+            Issue.record("a mutation cut by a take-over was answered")
+        } catch {
+            #expect((error as? LinkError)?.code == AcpmuxConnection.restartingCode)
+        }
+        #expect(stalls == 0, "a mutation is never asked again")
+        await hub.bind(nil)
+    }
+
+    /// RFD 0082 path 5: a channel that ended for a take-over is reopened at once, with no wait on
+    /// the keeper's clock; one that just closed still waits its first backoff step.
+    @Test(.timeLimit(.minutes(1))) func aChannelEndedByATakeOverIsReopenedAtOnce() async {
+        let clock = LinkTestClock()
+        defer { clock.stop() }
+        let hub = hub(steady: true, clock: clock)
+        hub.downByRestart = true
+        let keeper = AgentsChannelKeeper()
+        keeper.keep(hub, clock: clock, canTry: { true }, reopen: { await hub.bind(BenchMac(.healthy)) })
+        var watchdog = AwakeDeadline(.seconds(30))
+        while !hub.isReady, watchdog.hasTimeLeft() {
+            try? await Task.sleep(for: .milliseconds(2)) // test: the poll interval of a watchdog wait, not a timing
+        }
+        #expect(hub.isReady, "reopened with the clock not moved")
+        #expect(!hub.downByRestart, "the next bind clears it")
+        await hub.bind(nil)
+
+        let plain = AcpmuxHub()
+        let slow = AgentsChannelKeeper()
+        slow.keep(plain, clock: clock, canTry: { true }, reopen: { await plain.bind(BenchMac(.healthy)) })
+        var waits = AwakeDeadline(.seconds(30))
+        while clock.nextDeadline == nil, waits.hasTimeLeft() {
+            try? await Task.sleep(for: .milliseconds(2)) // test: the poll interval of a watchdog wait, not a timing
+        }
+        #expect(!plain.isReady, "a plain close waits its backoff")
+        slow.stop()
+        #expect(AgentsChannelKeeper.delay(attempt: 0, restarting: true) == .zero)
+        #expect(AgentsChannelKeeper.delay(attempt: 0, restarting: false) == .milliseconds(500))
+        let quickTries = AgentsChannelKeeper.restartDelays.prefix(21).reduce(Duration.zero, +)
+        #expect(quickTries <= .seconds(5), "the quick tries cover a take-over's gap")
     }
 
     /// A mutation is never sent twice: a quiet channel's `session/new` fails at its deadline,

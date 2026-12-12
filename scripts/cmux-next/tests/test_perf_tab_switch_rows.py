@@ -6,14 +6,18 @@ tab-switch-matrix.py files each switch under the kind `debug.tab_switch` tagged:
 scenario's switches came out `cold`, and the row read that bucket: the time to an empty pane, not to the terminal.
 """
 import importlib.util
+import sys
 import unittest
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location("perf_budgets", ROOT / "scripts/cmux-next/perf-budgets.py")
-pb = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(pb)
+pb = sys.modules.get("perf_budgets")  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
+if pb is None:
+    spec = importlib.util.spec_from_file_location("perf_budgets", ROOT / "scripts/cmux-next/perf-budgets.py")
+    pb = importlib.util.module_from_spec(spec)
+    sys.modules["perf_budgets"] = pb
+    spec.loader.exec_module(pb)
 
 
 def stat(p50, p95):

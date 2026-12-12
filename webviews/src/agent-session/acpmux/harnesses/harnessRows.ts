@@ -1,7 +1,7 @@
 // The Harnesses page's rows (cx-uj5g8): every harness the model catalog names and every one acpmux
 // found on this Mac, each with its state here. The installed ones first, then the rest, each in
 // the catalog's order: a sign-in check that answers later changes a row's state, never its place.
-import { type HarnessHealth, needsLogin } from "../harnessHealthNoticeModel";
+import { type HarnessHealth, type HarnessVerdict, needsLogin } from "../harnessHealthNoticeModel";
 import type { AcpmuxSnapshot } from "../model";
 import type { PickerCatalog } from "../modelCatalogData";
 import { withNetworkRetry } from "./installRetry";
@@ -47,6 +47,16 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
     "openclaw",
     "curl -fsSL https://openclaw.ai/install.sh | bash -s -- --runtime bun",
     "https://openclaw.ai",
+  ),
+  grok: withNetworkRetry(
+    // l10n-allow: a shell command Install runs, never shown as text
+    "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+    { probeUrl: "https://x.ai" },
+  ),
+  kiro: withNetworkRetry(
+    // l10n-allow: a shell command Install runs, never shown as text
+    "curl -fsSL https://cli.kiro.dev/install | bash -s -- --force",
+    { probeUrl: "https://cli.kiro.dev" },
   ),
 };
 
@@ -96,6 +106,13 @@ function chiefRow(chief: HarnessRow, agent: HarnessRow): HarnessRow {
   };
 }
 
+/// A row's state from acpmux's one verdict (harness_health/verdict.rs), as the picker and Settings read it.
+function verdictStatus(verdict: HarnessVerdict, unavailable: string | undefined): HarnessStatus {
+  if (verdict === "missing") return "notInstalled";
+  if (verdict === "installed-signed-out") return "signIn";
+  return unavailable ? "unavailable" : "ready";
+}
+
 export function harnessRows(
   catalog: PickerCatalog,
   acpmux: AcpmuxSnapshot["catalog"],
@@ -113,19 +130,22 @@ export function harnessRows(
       // is the unqualified fallback while health has not answered.
       const login =
         checked?.login?.trim() || acpmux.find((candidate) => candidate.id === harness)?.auth?.login || undefined;
-      const status: HarnessStatus = !entry.installed
-        ? checking
-          ? "checking"
-          : "notInstalled"
-        : !checked
-          ? "checking"
-          : needsLogin(checked.auth)
-            ? "signIn"
-            : // Ready only on evidence of a sign-in: an answer without one (no `auth`, unknown, or a
-              // state this page does not know) is not ready, and the row offers its fix instead.
-              checked.auth !== "signedIn" || entry.unavailable
-              ? "unavailable"
-              : "ready";
+      const verdict = checked?.verdict;
+      const status: HarnessStatus = verdict
+        ? verdictStatus(verdict, entry.unavailable)
+        : !entry.installed
+          ? checking
+            ? "checking"
+            : "notInstalled"
+          : !checked
+            ? "checking"
+            : needsLogin(checked.auth)
+              ? "signIn"
+              : // Ready only on evidence of a sign-in: an answer without one (no `auth`, unknown, or a
+                // state this page does not know) is not ready, and the row offers its fix instead.
+                checked.auth !== "signedIn" || entry.unavailable
+                ? "unavailable"
+                : "ready";
       return {
         harness,
         name: entry.name,

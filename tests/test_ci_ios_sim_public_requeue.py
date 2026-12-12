@@ -73,9 +73,11 @@ class RequeueTest(unittest.TestCase):
                               env=self.env, capture_output=True, text=True, timeout=60)
 
     def test_a_requeued_step_gets_a_fresh_run_budget(self) -> None:
-        # 1.2 s running, 0.6 s queued, 1.2 s running, then done: 3 s in all, each run under its 1.5 s budget.
+        # 1.2 s running, 0.6 s queued, 1.2 s running, then done: 2.4 s running in all, over one 2 s budget, while each
+        # run stays under it. The 0.8 s left per run is room for the polls' own calls (two requests each, a token and
+        # the poll) on a loaded runner: with 0.3 s it went red there (cmux-infra#2577's guard run).
         Handler.states = ["running"] * 12 + ["queued"] * 6 + ["running"] * 12 + ["done"]
-        r = self.run_client("--timeout", "1.5", "--queue-timeout", "1", "--total", "30")
+        r = self.run_client("--timeout", "2", "--queue-timeout", "1", "--total", "30")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("done, exit 0", r.stdout)
 

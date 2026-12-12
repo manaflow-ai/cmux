@@ -263,6 +263,9 @@ impl AgentPort for PlacedPort {
     fn offered_models(&self, harness: &str) -> Result<Vec<Value>, String> {
         self.home.offered_models(harness)
     }
+    fn default_model(&self, harness: &str) -> Option<String> {
+        self.home.default_model(harness)
+    }
     fn harness_catalog(&self) -> Result<Value, String> {
         self.home.harness_catalog()
     }

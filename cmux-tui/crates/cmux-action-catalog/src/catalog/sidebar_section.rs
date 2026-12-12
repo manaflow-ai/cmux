@@ -12,20 +12,22 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "sidebar.home.add",
         group: GROUP,
-        title: t("SidebarSectionActions", "action.sidebar.home.add", "Add Chief to Sidebar"),
-        keywords: &["home", "sidebar", "section", "pin", "show"],
+        // Show Chief: the Chief item back in the sidebar, from the palette and the sidebar's empty space while it is
+        // hidden (Leo 2026-12-10: "should you be able to right click the sidebar to add chief back? yes, right?").
+        title: t("SidebarSectionActions", "action.sidebar.home.add", "Show Chief"),
+        keywords: &["chief", "home", "sidebar", "section", "add", "pin", "show"],
         category: "sidebar",
         symbol: "house",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "view", 99)], ..SurfacePlan::DEFAULT },
         cli_name: "sidebar add-home",
         ..Action::DEFAULT
     },
     Action {
         id: "sidebar.home.remove",
         group: GROUP,
-        title: t("SidebarSectionActions", "action.sidebar.home.remove", "Remove Chief from Sidebar"),
-        keywords: &["home", "sidebar", "section", "unpin", "hide"],
+        title: t("SidebarSectionActions", "action.sidebar.home.remove", "Hide Chief"),
+        keywords: &["chief", "home", "sidebar", "section", "remove", "unpin", "hide"],
         category: "sidebar",
         symbol: "house.slash",
         surfaces: PALETTE | KEYBOARD,
@@ -595,7 +597,6 @@ pub static ACTIONS: &[Action] = &[
         group: GROUP,
         title: t("SidebarSectionActions", "action.sidebar.custom.toggle", "Toggle Custom Sidebar"),
         keywords: &["sidebar", "custom", "customize", "custom views", "my views", "section", "show", "hide", "switch", "starter"],
-        default_shortcut: Some(Shortcut { key: "b", modifiers: CTRL | OPT | CMD }),
         category: "sidebar",
         symbol: "rectangle.3.group",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
@@ -611,7 +612,7 @@ pub static ACTIONS: &[Action] = &[
         category: "sidebar",
         symbol: "list.bullet",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("sidebarBackground", "organize", 100).folder("group")], ..SurfacePlan::DEFAULT },
         cli_name: "action sidebar-group-by-none",
         ..Action::DEFAULT
     },
@@ -623,7 +624,7 @@ pub static ACTIONS: &[Action] = &[
         category: "sidebar",
         symbol: "folder",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("sidebarBackground", "organize", 101).folder("group")], ..SurfacePlan::DEFAULT },
         cli_name: "action sidebar-group-by-folder",
         ..Action::DEFAULT
     },

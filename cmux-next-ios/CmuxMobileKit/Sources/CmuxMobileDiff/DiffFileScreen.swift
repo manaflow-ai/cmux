@@ -102,7 +102,11 @@ public struct DiffFileScreen: View {
             if let first = matches.first { scroll(to: first) }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
-        .safeAreaInset(edge: .top, spacing: 0) {
+        // The file's header and find bar are the code's top bar: the code scrolls under them into
+        // the system's hard scroll edge (`.scrollEdgeEffectStyle(.hard, for: .top)` on the Viewed note,
+        // `topEdgeEffect.style = .hard` on DiffCodeList's collection view),
+        // with no material strip or divider drawn by hand.
+        .safeAreaBar(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 stickyHeader(isViewed: isViewed)
                 if searching { findBar(isViewed: isViewed) }
@@ -252,8 +256,6 @@ public struct DiffFileScreen: View {
         .padding(.leading, 16)
         .padding(.trailing, 12)
         .frame(minHeight: 44)
-        .background(.bar)
-        .overlay(alignment: .bottom) { Divider() }
         .transition(.move(edge: .top).combined(with: .opacity))
     }
 
@@ -322,8 +324,6 @@ public struct DiffFileScreen: View {
         }
         .padding(.leading, 16)
         .padding(.trailing, 6)
-        .background(.bar)
-        .overlay(alignment: .bottom) { Divider() }
     }
 
     private func expand(_ range: ClosedRange<Int>) {

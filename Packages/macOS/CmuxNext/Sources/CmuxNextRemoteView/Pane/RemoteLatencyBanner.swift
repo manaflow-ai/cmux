@@ -6,7 +6,7 @@ import CmuxNextDesign
 final class RemoteLatencyBanner: NSView {
     var onControlAnyway: (() -> Void)?
 
-    let surface = Glass.makeOverlayPanel(cornerRadius: Metrics.surfaceCornerRadius, tone: .neutralGlass(.transient))
+    let surface = Glass.makeOverlayPanel(cornerRadius: Metrics.buttonContainer(padding: 10).outerRadius, tone: .neutralGlass(.transient))
     private let icon = RemoteChrome.symbol("exclamationmark.triangle.fill", size: 15)
     private let title = RemoteChrome.label(RemoteViewStrings.latencyTitle, size: 12.5, weight: .semibold)
     private let detail = RemoteChrome.label("", size: 11.5)
@@ -42,6 +42,7 @@ final class RemoteLatencyBanner: NSView {
     override func layout() {
         super.layout()
         surface.frame = bounds
+        surface.cornerRadius = Metrics.buttonContainer(padding: 10).outerRadius
     }
 
     func update(state: RemotePaneState, colors: RemotePaneColors) {

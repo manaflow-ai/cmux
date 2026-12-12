@@ -1,0 +1,24 @@
+{
+  "caption": "Run the performance doctor to see current frame timing, CPU and memory measurements.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "New workspace", "cmux": ["workspace", "new", "--name", "Performance"], "shot": false},
+    {"title": "Show the terminal", "cmux": ["workspace", "name:Performance", "focus"], "wait": 1},
+    {
+      "title": "Clear the terminal",
+      "daemon": true,
+      "cmux": ["workspace", "name:Performance", "screen", "current", "pane", "current", "tab", "current", "terminal", "current", "write", "--text", "clear\r"],
+      "wait": 1
+    },
+    {
+      "title": "Measure app performance",
+      "daemon": true,
+      "cmux": ["workspace", "name:Performance", "screen", "current", "pane", "current", "tab", "current", "terminal", "current", "write", "--text", "cmux app perf doctor --seconds 1\r"],
+      "wait": 4,
+      "clip": true
+    },
+    {"title": "Read the report", "wait": 0.3}
+  ],
+  "crop": [0.2, 0.08, 0.8, 0.82]
+}

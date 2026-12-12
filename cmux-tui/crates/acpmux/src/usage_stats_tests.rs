@@ -37,6 +37,55 @@ fn usage(input: u64, write: u64, read: u64, output: u64) -> Value {
 }
 
 /// A Claude chat in `home` (its CLAUDE_CONFIG_DIR), and the path of its transcript.
+/// A finished subagent keeps no message ids: it is never read again, and its ids weighed on every
+/// save of the chat's tracker (a coordinator's hundreds of finished subagents were half of its
+/// tracker, rewritten whole once a minute). A tracker saved before this drops them on its next
+/// pass, and counts nothing twice.
+#[test]
+fn a_finished_subagent_keeps_no_message_ids_in_the_saved_tracker() {
+    let home = tempfile::tempdir().unwrap();
+    let (source, path) = claude(home.path());
+    let saved = home.path().join("usage-trackers/chat-1.json");
+    let now = crate::store::now_ms();
+    let ago = |minutes: u64| iso(now - minutes * MINUTE_MS);
+    append(&path, &[assistant("msg_1", &ago(60), usage(1, 0, 0, 1), false)]);
+    let dir = path.parent().unwrap().join(SID).join("subagents");
+    let agent = dir.join("agent-a1.jsonl");
+    append(
+        &agent,
+        &[
+            json!({"type": "user", "isSidechain": true, "timestamp": ago(20)}),
+            assistant("msg_a1", &ago(19), usage(100, 0, 0, 10), true),
+            assistant("msg_a2", &ago(18), usage(100, 0, 0, 10), true),
+        ],
+    );
+    std::fs::write(dir.join("agent-a1.meta.json"), r#"{"agentType":"Explore"}"#).unwrap();
+    let mut tracker = Tracker::default();
+    tracker.refresh(&source, now, &models()).unwrap();
+    assert_eq!(tracker.subagents[&agent].tail.recent.len(), 2, "a running one keeps its ids");
+
+    std::fs::write(dir.join("agent-a1.meta.json"), r#"{"finished":true}"#).unwrap();
+    let stats = tracker.refresh(&source, now, &models()).unwrap();
+    assert_eq!(stats.tokens24h, Some(2 + 220));
+    assert!(tracker.subagents[&agent].done);
+    assert!(tracker.subagents[&agent].tail.recent.is_empty(), "finished: no ids kept");
+    assert!(tracker.save_if_due(&saved, now));
+    let text = std::fs::read_to_string(&saved).unwrap();
+    assert!(!text.contains("msg_a1") && !text.contains("msg_a2"), "none saved: {text}");
+
+    // A tracker saved before this: its finished subagent still holds ids, dropped on the next
+    // pass with nothing counted twice.
+    let mut old: Value = serde_json::from_str(&text).unwrap();
+    let key = agent.display().to_string();
+    old["tracker"]["subagents"][&key]["tail"]["recent"] = json!(["msg_a1", "msg_a2"]);
+    std::fs::write(&saved, old.to_string()).unwrap();
+    let mut loaded = Tracker::load(&saved).unwrap();
+    assert_eq!(loaded.subagents[&agent].tail.recent.len(), 2);
+    let again = loaded.refresh(&source, now, &models()).unwrap();
+    assert_eq!(again.tokens24h, Some(2 + 220), "nothing counted twice");
+    assert!(loaded.subagents[&agent].tail.recent.is_empty());
+}
+
 fn claude(home: &Path) -> (Source, PathBuf) {
     let cwd = PathBuf::from("/work/repo.x");
     let mut env = BTreeMap::new();
@@ -110,6 +159,50 @@ fn a_claude_transcript_counts_each_message_once_and_reads_only_what_was_appended
         (Some(0), Some(0), None)
     );
     assert_eq!(later.context_tokens, Some(1));
+}
+
+#[test]
+fn transcripts_outside_their_folder_are_found_through_one_shared_listing() {
+    // Claude: the cwd's folder has none; another project folder has it, plain or compressed.
+    let home = tempfile::tempdir().unwrap();
+    let (source, _) = claude(home.path());
+    let now = ms("2026-10-30T12:00:00Z");
+    std::fs::create_dir_all(home.path().join("projects/-other")).unwrap();
+    assert_eq!(locate(&source, ".jsonl", now), None);
+    let moved = home.path().join("projects/-elsewhere").join(format!("{SID}.jsonl"));
+    append(&moved, &[assistant("msg_1", "2026-10-30T11:00:00Z", usage(1, 0, 0, 1), false)]);
+    // The listing made at `now` answers until it is INDEX_TTL_MS old, then is made again.
+    assert_eq!(locate(&source, ".jsonl", now + 1000), None);
+    assert_eq!(locate(&source, ".jsonl", now + INDEX_TTL_MS), Some(moved.clone()));
+    let archived = moved.with_extension("jsonl.zst");
+    std::fs::rename(&moved, &archived).unwrap();
+    let later = now + 2 * INDEX_TTL_MS;
+    assert_eq!(locate(&source, ".jsonl", later), None);
+    assert_eq!(locate(&source, ".jsonl.zst", later), Some(archived.clone()));
+    // A file listed but gone since is not returned.
+    std::fs::remove_file(&archived).unwrap();
+    assert_eq!(locate(&source, ".jsonl.zst", later), None);
+
+    // Codex: a rollout far from its creation day, newest day first.
+    let home = tempfile::tempdir().unwrap();
+    let mut env = BTreeMap::new();
+    env.insert("CODEX_HOME".to_owned(), home.path().display().to_string());
+    let source = Source {
+        family: "codex".into(),
+        agent_session_id: SID.into(),
+        cwd: "/w".into(),
+        created_at: now,
+        argv: None,
+        env,
+        unprompted: false,
+    };
+    let old = home.path().join(format!("sessions/2026/09/01/rollout-a-{SID}.jsonl"));
+    let new = home.path().join(format!("sessions/2026/10/20/rollout-b-{SID}.jsonl"));
+    std::fs::create_dir_all(home.path().join("sessions/2026/10/30")).unwrap();
+    append(&old, &[json!({})]);
+    append(&new, &[json!({})]);
+    assert_eq!(locate(&source, ".jsonl", now), Some(new));
+    assert_eq!(locate(&source, ".jsonl.zst", now), None);
 }
 
 #[test]
@@ -228,7 +321,7 @@ fn claude_subagents_count_as_spawns_and_spend_and_live_until_finished() {
 }
 
 fn iso(at: u64) -> String {
-    crate::server::iso(at)
+    crate::clock_text::iso(at)
 }
 
 #[test]

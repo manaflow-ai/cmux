@@ -180,7 +180,16 @@ pub(crate) mod tabs;
 mod tests;
 pub(crate) mod values;
 #[cfg(test)]
+mod window_record_damaged_tests;
+#[cfg(test)]
 mod window_record_limit_tests;
+pub(crate) mod window_record_parts;
+#[cfg(test)]
+mod window_record_parts_format_tests;
+pub(crate) mod window_record_patch;
+#[cfg(test)]
+mod window_record_patch_tests;
+pub(crate) mod window_record_route;
 pub(crate) mod window_record_store;
 pub(crate) mod window_records;
 pub(crate) mod workspace;

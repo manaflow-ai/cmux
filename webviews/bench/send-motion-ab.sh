@@ -22,14 +22,16 @@ echo "send-motion-ab: writing to $out"
 
 run() {
   local label="$1" mode
-  local -a flags
+  local -a flags extra
+  extra=()
+  if [ "${SEND_TOP:-}" = 1 ]; then extra+=(--send-top); fi
   for mode in open mid-turn open-load12 mid-turn-load12; do
     flags=()
     case "$mode" in mid-turn*) flags+=(--mid-turn) ;; esac
     case "$mode" in *-load12) flags+=(--load 12) ;; esac
     echo "=== $label $mode"
     if ! bun bench/send-motion-pass.bench.ts "$rounds" --engines chromium,webkit --think-ms 1500 \
-      ${flags[@]+"${flags[@]}"} --json "$out/$label-$mode.json" 2>&1 | tee "$out/$label-$mode.log"; then
+      ${flags[@]+"${flags[@]}"} ${extra[@]+"${extra[@]}"} --json "$out/$label-$mode.json" 2>&1 | tee "$out/$label-$mode.log"; then
       echo "=== $label $mode FAILED"
     fi
   done

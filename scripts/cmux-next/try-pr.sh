@@ -11,11 +11,13 @@
 #               the cmux binary CI published for the PR head's cmux-tui tree, else the one in the
 #               PR's fleet dev build; its web UI, if any, is patched in as for web-live
 #   swift-live, rebuild
-#               says why it needs a new binary, requests the fleet dev build (cmux-ci build cmux,
-#               the same build the HQ request gives, tagged pr-N), waits for it and opens it
+#               says why it needs a new binary; a free warm slot (scripts/cmux-next/loop: a fleet Mac's
+#               checkout with a warm Debug build) builds it incrementally and that app opens; else, or with
+#               --cold, the fleet dev build (cmux-ci build cmux, the same build the HQ request gives,
+#               tagged pr-N), waited for and opened
 #   ios-only    the Mac app does not change
 #
-#   try-pr.sh PR [--here] [--from APP] [--front|--shown] [--no-build] [--dry-run] [--port N] [--fork]
+#   try-pr.sh PR [--here] [--from APP] [--front|--shown] [--no-build] [--cold] [--dry-run] [--port N] [--fork]
 #                [--live-code LOG] [--dev-backend]
 #   try-pr.sh PR --stop             quit and remove the PR's side instance and its dev server
 #
@@ -60,7 +62,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 usage() { awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit "${1:-0}"; }
 
 pr="${1:-}"; [[ "$pr" =~ ^[0-9]+$ ]] || usage 1; shift
-dry="" here="" front="" nobuild="" stop="" port="" from="/Applications/cmux NEXT.app" follow=() live_log="" dev_backend=""
+cold="" dry="" here="" front="" nobuild="" stop="" port="" from="/Applications/cmux NEXT.app" follow=() live_log="" dev_backend=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) dry=1; shift ;;
@@ -70,6 +72,7 @@ while [[ $# -gt 0 ]]; do
     --no-build) nobuild=1; shift ;;
     --dev-backend) dev_backend=1; shift ;;
     --build) shift ;;  # the default now; kept so older commands still run
+    --cold) cold=1; shift ;;  # the fleet build, with no warm slot first
     --stop) stop=1; shift ;;
     --from) [[ $# -ge 2 ]] || usage 1; from="${2%/}"; shift 2 ;;
     --port) [[ $# -ge 2 ]] || usage 1; port="$2"; shift 2 ;;
@@ -117,8 +120,11 @@ if [[ -n "$stop" ]]; then
 fi
 
 base_ref="${CMUX_TRY_PR_BASE:-feat-cmux-next}"
-git -C "$ROOT" fetch --no-recurse-submodules -q origin "refs/pull/$pr/head" "refs/heads/$base_ref"
-head="$(git -C "$ROOT" rev-parse "FETCH_HEAD")"
+# Into a ref of the PR's own, not FETCH_HEAD: tries of several PRs started together in one checkout each rewrite
+# FETCH_HEAD, and one read another's head (2026-12-08: #77011's try queued #77041's head).
+git -C "$ROOT" fetch --no-recurse-submodules -q origin "+refs/pull/$pr/head:refs/try-pr/$pr" \
+  "+refs/heads/$base_ref:refs/remotes/origin/$base_ref"
+head="$(git -C "$ROOT" rev-parse "refs/try-pr/$pr")"
 base="$(git -C "$ROOT" merge-base "$head" "origin/$base_ref")"
 
 result="$(python3 "$ROOT/scripts/cmux-next/live_apply.py" --repo "$ROOT" --json "$base" "$head")"
@@ -432,6 +438,74 @@ case "$verdict" in
     if [[ -n "$nobuild" ]]; then
       echo "run again without --no-build to build it on the fleet and open it (cmux PR #$pr)"
       exit 0
+    fi
+    # A warm slot first (Leo, 2026-12-08: "we replace the commands that you run. It should just be routed directly
+    # over"; and, of #77011 building on the fleet: why not on the Mac it is tried on?). A slot is a fleet Mac's
+    # persistent checkout with a warm Debug build (scripts/cmux-next/loop); `loop push BRANCH` rebuilds only what
+    # changed, where a fleet build of the same PR starts cold.
+    # The slot's app is copied beside this script's builds and opened like a fleet build. Any loop failure (exit 3:
+    # needs a clean build; no slot; a failed build) takes the fleet build below, as before. --cold or
+    # CMUX_TRY_PR_WARM=0 skips the slot; CMUX_TRY_PR_LOOP names another loop (tests). A build taken only for its
+    # daemon (rust_code 2) stays on the fleet.
+    loop="${CMUX_TRY_PR_LOOP:-$ROOT/scripts/cmux-next/loop}"
+    if [[ -z "$cold" && "${CMUX_TRY_PR_WARM:-1}" != 0 && "$rust_code" != 2 && -x "$loop" ]]; then
+      # remote_refs (lib/origin-net.sh) tells "origin did not answer" from "no branch has this head" (a fork).
+      # shellcheck source=lib/origin-net.sh
+      source "$ROOT/scripts/cmux-next/lib/origin-net.sh"
+      branch="" origin_silent=""
+      if heads="$(ORIGIN_NET_TRIES="${ORIGIN_NET_TRIES:-2}" remote_refs "$ROOT" origin "refs/heads/*")"; then
+        branch="$(printf '%s\n' "$heads" | awk -v h="$head" '$1 == h { sub("refs/heads/", "", $2); print $2; exit }')"
+      else
+        origin_silent=1
+      fi
+      if [[ -n "$dry" ]]; then
+        run "$loop" push "${branch:-BRANCH}" --json
+        echo "would open the warm slot's app as cmux PR #$pr, else take the fleet build below"
+      elif [[ -n "$origin_silent" ]]; then
+        echo "fast path: origin did not answer its branch list, so no warm slot: the fleet build"
+      elif [[ -z "$branch" ]]; then
+        echo "fast path: #$pr's head is on no branch of origin (a fork), so no warm slot: the fleet build"
+      else
+        warm_started=$SECONDS warm_code=0
+        warm_json="$("$loop" push "$branch" --json)" || warm_code=$?
+        # push answers {"host", "slot", "sha", "rung", "ok", "total_s", ...}; the slot's app path is in its status.
+        warm="$(python3 -c '
+import json, subprocess, sys
+d = json.loads(sys.stdin.read() or "{}")
+if not (d.get("ok") and d.get("sha") == sys.argv[1] and d.get("host")):
+    sys.exit(0)
+st = json.loads(subprocess.run([sys.argv[2], "status", d["host"], "--json"], capture_output=True, text=True,
+                               timeout=60).stdout or "{}")
+app = next((s.get("app_path") or s.get("app") for s in st.get("slots", []) if s.get("host") == d["host"]
+            and str(s.get("slot")) == str(d.get("slot", "a")) and s.get("built_sha") == sys.argv[1]), "")
+if app:
+    print("%s\t%s\t%s\t%s" % (d["host"], app, d.get("rung", "?"), d.get("total_s", "?")))
+' "$head" "$loop" < <(printf "%s\n" "$warm_json") 2>/dev/null || true)"
+        if [[ $warm_code -eq 0 && -n "$warm" ]]; then
+          IFS=$'\t' read -r warm_host warm_app warm_rung warm_s < <(printf "%s\n" "$warm")
+          out="$side_root/builds/pr-$pr-${head:0:12}-warm"
+          mkdir -p "$out"
+          # The slot's own Mac: a local copy (APFS clone). Another Mac: app_delta (only the files this Mac lacks,
+          # zstd, over the LAN when both are on it), else rsync over ssh.
+          delta="${CMUX_APP_DELTA:-$HOME/.local/share/ws-sync/deploy/tools/app_delta.py}"
+          if [[ "$warm_host" == "$(hostname -s)" || "$warm_host" == localhost ]]; then
+            fetched="$(rm -rf "$out/${warm_app##*/}"; cp -cR "$warm_app" "$out/" 2>/dev/null || cp -R "$warm_app" "$out/"; echo ok)"
+          elif [[ -x "$delta" ]] && "$delta" pull "$warm_host:$warm_app" "$out/${warm_app##*/}" >&2; then
+            fetched=ok
+          else
+            fetched="$(rsync -a --delete -e "ssh -o BatchMode=yes" "$warm_host:$warm_app" "$out/" >&2 && echo ok)"
+          fi
+          app="$out/${warm_app##*/}"
+          if [[ "$fetched" == ok && -d "$app" ]]; then
+            echo "fast path: warm slot on $warm_host built #$pr ($warm_rung, ${warm_s} s); here in $((SECONDS - warm_started)) s, no fleet build (--cold takes one)"
+            if [[ -n "$here" ]]; then echo "built: $app"; else open_side "$app"; fi
+            exit 0
+          fi
+          echo "fast path: the warm slot built #$pr but its app did not come back from $warm_host: the fleet build"
+        else
+          echo "fast path: no warm slot took #$pr (loop exit $warm_code): the fleet build"
+        fi
+      fi
     fi
     ci="${CMUX_CI:-$HOME/.local/bin/cmux-ci}"
     [[ -n "$dry" || -x "$ci" ]] || { echo "no cmux-ci client at $ci (CMUX_CI names another)" >&2; exit 1; }

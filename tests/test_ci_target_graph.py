@@ -14,8 +14,11 @@ The case-insensitive filesystem is simulated, so the test bites on Linux too.
 from __future__ import annotations
 
 import importlib.util
+import io
+import json
 import os
 import sys
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -172,6 +175,489 @@ class GlobReadsCase(unittest.TestCase):
 
     def test_a_pattern_literal_is_a_pattern_read(self):
         self.assertEqual(self.graph.literal_reads(self.tests), ["webviews/src/pages/*/main.tsx"])
+
+
+class DroppedTargetCase(unittest.TestCase):
+    """A dump that lacks a target the manifest still declares writes nothing (exit 3).
+
+    The base autofix at 22c399fcf71e (0355502c4020) wrote a graph from a dump of another manifest:
+    CmuxNextFeedbackTests left the graph while Package.swift kept it, and no check ran its tests.
+    """
+
+    MANIFEST = (
+        'let package = Package(\n'
+        '    name: "CmuxNext",\n'
+        '    targets: [\n'
+        '        .target(name: "Core"),\n'
+        '        .target(\n'
+        '            name: "Feedback",\n'
+        '            dependencies: ["Core"]\n'
+        '        ),\n'
+        '        .testTarget(\n'
+        '            // Help > Send Feedback\n'
+        '            name: "FeedbackTests",\n'
+        '            dependencies: ["Feedback"]\n'
+        '        ),\n'
+        '    ]\n'
+        ')\n'
+    )
+
+    def setUp(self):
+        self.graph = load_graph_module()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.package = self.root / "Packages" / "macOS" / "CmuxNext"
+        (self.package / "Tests" / "FeedbackTests").mkdir(parents=True)
+        (self.package / "Package.swift").write_text(self.MANIFEST, encoding="utf-8")
+        self.path = self.package / "ci-target-graph.json"
+        for name, value in (("ROOT", self.root), ("PACKAGE", self.package), ("GRAPH", self.path)):
+            patcher = mock.patch.object(self.graph, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        full = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]),
+                         ("FeedbackTests", "test", ["Feedback"]), ("Removed", "regular", []))
+        self.assertEqual(self.graph.main(["--dump", str(full)]), 0)
+        self.committed = self.path.read_text(encoding="utf-8")
+
+    def dump(self, *targets) -> Path:
+        manifest = {"dependencies": [], "targets": [
+            {"name": name, "type": kind, "dependencies": [{"byName": [d, None]} for d in deps]}
+            for name, kind, deps in targets
+        ]}
+        path = self.root / f"dump-{len(targets)}-{targets[-1][0]}.json"
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        return path
+
+    def test_a_dump_without_a_declared_target_writes_nothing(self):
+        stale = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]))
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(self.graph.main(["--dump", str(stale)]), self.graph.REFUSED)
+            self.assertEqual(self.graph.main(["--check", "--dump", str(stale)]), self.graph.REFUSED)
+        self.assertIn("FeedbackTests", err.getvalue())
+        self.assertNotIn("Removed", err.getvalue())
+        self.assertEqual(self.path.read_text(encoding="utf-8"), self.committed)
+
+    def test_a_target_the_manifest_no_longer_declares_leaves_the_graph(self):
+        current = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]), ("FeedbackTests", "test", ["Feedback"]))
+        self.assertEqual(self.graph.main(["--dump", str(current)]), 0)
+        targets = json.loads(self.path.read_text(encoding="utf-8"))["targets"]
+        self.assertEqual(sorted(targets), ["Core", "Feedback", "FeedbackTests"])
+
+    def test_every_target_call_counts_as_a_declaration(self):
+        text = (
+            '.target(name: "A") .testTarget(\n /* why */ name: "B") .plugin(name: "C", capability: .buildTool())\n'
+            '.executableTarget(name: "D") .binaryTarget(name: "E", path: "e") .systemLibrary(name: "F")\n'
+            'let appleOnly: Set<String> = ["G"]\n'
+        )
+        self.assertEqual(self.graph.missing_declared({"targets": {}}, text),
+                         ["A", "B", "C", "D", "E", "F"])
+
+    def test_a_commented_out_target_is_not_declared(self):
+        text = (
+            '// .testTarget(name: "Line"),\n'
+            '/* .target(\n    name: "Block") */\n'
+            '.target(name: "Kept", url: "https://example.com/x") // .target(name: "Trailing")\n'
+        )
+        self.assertEqual(self.graph.missing_declared({"targets": {}}, text), ["Kept"])
+
+    def test_a_new_target_missing_from_dump_is_refused(self):
+        manifest = self.MANIFEST + '\nlet leaf = Target.target(name: "NewLeaf")\n'
+        (self.package / "Package.swift").write_text(manifest, encoding="utf-8")
+        stale = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]),
+                          ("FeedbackTests", "test", ["Feedback"]))
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(self.graph.main(["--dump", str(stale)]), self.graph.REFUSED)
+            self.assertEqual(self.graph.main(["--check", "--dump", str(stale)]), self.graph.REFUSED)
+            self.assertEqual(self.graph.main(["--reach", "--dump", str(stale)]), self.graph.REFUSED)
+            self.assertEqual(self.graph.main(["--matrix", "--dump", str(stale)]), self.graph.REFUSED)
+        self.assertIn("NewLeaf", err.getvalue())
+        self.assertEqual(self.path.read_text(encoding="utf-8"), self.committed)
+        self.path.unlink()
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(self.graph.main(["--dump", str(stale)]), self.graph.REFUSED)
+        self.assertFalse(self.path.exists())
+
+    def test_linux_only_ffi_is_not_required_in_apple_graph(self):
+        manifest = '.binaryTarget(name: "CCmuxAppFFI")\n.systemLibrary(name: "CCmuxAppFFILinux")'
+        self.assertEqual(self.graph.missing_declared({"targets": {"CCmuxAppFFI": {}}}, manifest), [])
+
+    def test_dump_package_ignores_ambient_linux_target_selection(self):
+        with mock.patch.dict(self.graph.os.environ, {"CMUX_SWIFTPM_TARGET_LINUX": "1"}):
+            with mock.patch.object(self.graph.subprocess, "run", return_value=mock.Mock(stdout='{"targets": []}')) as run:
+                self.assertEqual(self.graph.dump_package(None), {"targets": []})
+            self.assertNotIn("CMUX_SWIFTPM_TARGET_LINUX", run.call_args.kwargs["env"])
+            self.assertEqual(self.graph.os.environ["CMUX_SWIFTPM_TARGET_LINUX"], "1")
+
+    def test_reach_uses_the_supplied_dump_without_writing_graph(self):
+        current = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]),
+                            ("FeedbackTests", "test", ["Feedback"]))
+        files = ["Packages/macOS/CmuxNext/Sources/Core/a.swift",
+                 "Packages/macOS/CmuxNext/Sources/Feedback/b.swift",
+                 "Packages/macOS/CmuxNext/Tests/FeedbackTests/test.swift"]
+        with mock.patch.object(self.graph, "tracked_swift_inventory", return_value=files):
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(self.graph.main(["--reach", "--dump", str(current)]), 0)
+        report = json.loads(out.getvalue())
+        self.assertEqual(report["targets"][0]["target"], "Core")
+        self.assertEqual(report["targets"][0]["reachable_swift_files"], 2)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), self.committed)
+
+    def test_matrix_uses_the_supplied_dump_without_writing_graph(self):
+        current = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]),
+                            ("FeedbackTests", "test", ["Feedback"]))
+        files = ["Packages/macOS/CmuxNext/Sources/Core/a.swift",
+                 "Packages/macOS/CmuxNext/Sources/Feedback/b.swift"]
+        with mock.patch.object(self.graph, "tracked_swift_inventory", return_value=files):
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(self.graph.main(["--matrix", "--dump", str(current)]), 0)
+        rows = {row["changed_target"]: row for row in json.loads(out.getvalue())["cases"]}
+        self.assertEqual(rows["Core"]["affected_test_targets"], ["FeedbackTests"])
+        self.assertEqual(rows["Core"]["affected_swift_files"], 2)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), self.committed)
+
+    def test_reporting_plugin_edges_leave_committed_graph_unchanged(self):
+        current = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]),
+                            ("FeedbackTests", "test", ["Feedback"]), ("Generator", "plugin", []))
+        manifest = json.loads(current.read_text(encoding="utf-8"))
+        manifest["targets"][0]["pluginUsages"] = [{"plugin": ["Generator", None]}]
+        current.write_text(json.dumps(manifest), encoding="utf-8")
+        self.assertEqual(self.graph.main(["--dump", str(current)]), 0)
+        generated = self.path.read_text(encoding="utf-8")
+        self.assertEqual(json.loads(generated)["targets"]["Core"]["targets"], [])
+        with mock.patch.object(self.graph, "tracked_swift_inventory", return_value=[]):
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(self.graph.main(["--matrix", "--dump", str(current)]), 0)
+        rows = {row["changed_target"]: row for row in json.loads(out.getvalue())["cases"]}
+        self.assertEqual(rows["Generator"]["affected_test_targets"], ["FeedbackTests"])
+        self.assertEqual(self.path.read_text(encoding="utf-8"), generated)
+        self.assertEqual(self.graph.main(["--check", "--dump", str(current)]), 0)
+
+    def test_the_refusal_is_not_argparse_usage_status(self):
+        self.assertNotEqual(self.graph.REFUSED, 2)
+
+
+class SourceReachCase(unittest.TestCase):
+    def test_diamond_counts_files_once_and_excludes_tests_and_plugins(self):
+        graph = {"targets": {
+            "Base": {"kind": "regular", "path": "Sources/Base", "targets": []},
+            "Left": {"kind": "regular", "path": "Sources/Left", "targets": ["Base"]},
+            "Right": {"kind": "regular", "path": "Sources/Right", "targets": ["Base"]},
+            "App": {"kind": "executable", "path": "Sources/App", "targets": ["Left", "Right"]},
+            "Alone": {"kind": "regular", "path": "Sources/Alone", "targets": []},
+            "Tests": {"kind": "test", "path": "Tests/Tests", "targets": ["Base"]},
+            "Plugin": {"kind": "plugin", "path": "Plugins/Plugin", "targets": ["Base"]},
+        }}
+        files = [
+            "Sources/Base/a.swift", "Sources/Base/nested/b.swift",
+            "Sources/Left/c.swift", "Sources/Right/d.swift", "Sources/App/e.swift",
+            "Sources/Alone/f.swift", "Tests/Tests/t.swift", "Plugins/Plugin/p.swift",
+            "Sources/Base/README.md", "Sources/BaseExtra/stray.swift",
+        ]
+        report = load_graph_module().source_reach(graph, files + files)
+        rows = {row["target"]: row for row in report["targets"]}
+        self.assertEqual(report["total_unique_swift_files"], 6)
+        self.assertEqual(set(rows), {"Base", "Left", "Right", "App", "Alone"})
+        self.assertEqual(report["targets"][0]["target"], "Base")
+        self.assertEqual(rows["Base"]["own_swift_files"], 2)
+        self.assertEqual(rows["Base"]["direct_dependents"], ["Left", "Right"])
+        self.assertEqual(rows["Base"]["reachable_targets"], ["App", "Base", "Left", "Right"])
+        self.assertEqual(rows["Base"]["reachable_swift_files"], 5)
+        self.assertEqual(rows["Left"]["reachable_swift_files"], 2)
+        self.assertEqual(rows["App"]["reachable_swift_files"], 1)
+        self.assertEqual(rows["Alone"]["reachable_swift_files"], 1)
+
+    def test_empty_and_overlapping_source_directories(self):
+        module = load_graph_module()
+        self.assertEqual(module.source_reach({"targets": {}}, [])["total_unique_swift_files"], 0)
+        graph = {"targets": {
+            "A": {"kind": "regular", "path": "Sources/A", "targets": []},
+            "B": {"kind": "regular", "path": "Sources/A/B", "targets": ["A"]},
+        }}
+        result = module.source_reach(graph, ["Sources/A/a.swift", "Sources/A/B/b.swift"])
+        self.assertEqual(result["total_unique_swift_files"], 2)
+        self.assertEqual(result["targets"][0]["reachable_swift_files"], 2)
+
+
+
+class PluginDependencyCase(unittest.TestCase):
+    def test_plugin_and_its_tool_are_in_the_test_dependency_closure(self):
+        manifest = {"dependencies": [], "targets": [
+            {"name": "Core", "type": "regular", "dependencies": [],
+             "pluginUsages": [{"plugin": ["Generator", None]}, {"plugin": ["Generator", None]}]},
+            {"name": "Generator", "type": "plugin", "dependencies": [{"byName": ["Helper", None]}]},
+            {"name": "Helper", "type": "executable", "dependencies": []},
+            {"name": "CoreTests", "type": "test", "dependencies": [{"byName": ["Core", None]}]},
+        ]}
+        module = load_graph_module()
+        with mock.patch.object(module, "literal_reads", return_value=[]):
+            targets = module.build_graph(manifest, include_plugins=True)["targets"]
+        self.assertEqual(targets["Core"]["targets"], ["Generator"])
+        self.assertEqual(targets["Generator"]["targets"], ["Helper"])
+        self.assertEqual(targets["CoreTests"]["targets"], ["Core"])
+
+    def test_explicit_package_plugin_is_not_a_same_named_local_target(self):
+        manifest = {"dependencies": [], "targets": [
+            {"name": "Core", "type": "regular", "dependencies": [],
+             "pluginUsages": [{"plugin": ["Generator", "External"]},
+                              {"plugin": ["LocalGenerator", "LocalTools"]}]},
+            {"name": "Generator", "type": "plugin", "dependencies": []},
+        ]}
+        module = load_graph_module()
+        with mock.patch.object(module, "local_packages", return_value={"LocalTools": "Packages/LocalTools"}):
+            entry = module.build_graph(manifest, include_plugins=True)["targets"]["Core"]
+        self.assertEqual(entry["targets"], [])
+        self.assertEqual(entry["packages"], ["LocalTools"])
+
+    def test_missing_local_plugin_refuses_incomplete_dump(self):
+        manifest = {"dependencies": [], "targets": [
+            {"name": "Core", "type": "regular", "dependencies": [],
+             "pluginUsages": [{"plugin": ["Missing", None]}]},
+        ]}
+        with self.assertRaisesRegex(SystemExit, "Core: plugin Missing"):
+            load_graph_module().build_graph(manifest, include_plugins=True)
+
+    def test_null_plugin_usages_are_empty(self):
+        manifest = {"dependencies": [], "targets": [
+            {"name": "Core", "type": "regular", "dependencies": [], "pluginUsages": None},
+        ]}
+        self.assertEqual(load_graph_module().build_graph(manifest, include_plugins=True)["targets"]["Core"]["targets"], [])
+
+    def test_default_graph_generation_is_unchanged_by_plugin_metadata(self):
+        manifest = {"dependencies": [], "targets": [
+            {"name": "Core", "type": "regular", "dependencies": [],
+             "pluginUsages": [{"plugin": ["Generator", None]}]},
+            {"name": "Generator", "type": "plugin", "dependencies": [{"byName": ["Helper", None]}]},
+            {"name": "Helper", "type": "executable", "dependencies": []},
+            {"name": "CoreTests", "type": "test", "dependencies": [{"byName": ["Core", None]}]},
+        ]}
+        module = load_graph_module()
+        without_plugins = {"dependencies": [], "targets": [
+            {key: value for key, value in target.items() if key != "pluginUsages"}
+            for target in manifest["targets"]
+        ]}
+        with mock.patch.object(module, "literal_reads", return_value=[]):
+            self.assertEqual(module.render(module.build_graph(manifest)),
+                             module.render(module.build_graph(without_plugins)))
+            graph = module.build_graph(manifest, include_plugins=True)
+        rows = {row["changed_target"]: row for row in module.change_matrix(graph, [])["cases"]}
+        self.assertEqual(rows["Helper"]["affected_test_targets"], ["CoreTests"])
+
+
+class ChangeMatrixCase(unittest.TestCase):
+    def test_all_single_target_edits_include_tools_and_tests(self):
+        graph = {"targets": {
+            "Tool": {"kind": "executable", "path": "Sources/Tool", "targets": []},
+            "Gen": {"kind": "plugin", "path": "Plugins/Gen", "targets": ["Tool"]},
+            "Core": {"kind": "regular", "path": "Sources/Core", "targets": ["Gen"]},
+            "App": {"kind": "regular", "path": "Sources/App", "targets": ["Core"]},
+            "Tests": {"kind": "test", "path": "Tests/Tests", "targets": ["App", "Core"]},
+            "Alone": {"kind": "regular", "path": "Sources/Alone", "targets": []},
+        }}
+        files = ["Sources/Tool/tool.swift", "Plugins/Gen/plugin.swift", "Sources/Core/core.swift",
+                 "Sources/App/app.swift", "Tests/Tests/test.swift", "Sources/Alone/alone.swift"]
+        cases = load_graph_module().change_matrix(graph, files + files)["cases"]
+        rows = {row["changed_target"]: row for row in cases}
+        self.assertEqual(len(rows), len(graph["targets"]))
+        self.assertEqual(rows["Tool"]["affected_targets"], ["App", "Core", "Gen", "Tests", "Tool"])
+        self.assertEqual(rows["Tool"]["affected_swift_files"], 3)
+        self.assertEqual(rows["Gen"]["affected_buildable_targets"], ["App", "Core"])
+        self.assertEqual(rows["Core"]["affected_test_targets"], ["Tests"])
+        self.assertEqual(rows["Tests"]["affected_buildable_targets"], [])
+        self.assertEqual(rows["Alone"]["affected_test_targets"], [])
+        self.assertEqual(rows["Alone"]["affected_swift_files"], 1)
+
+    def test_missing_dependency_or_cycle_refuses_simulation(self):
+        module = load_graph_module()
+        for edges, message in [({"A": ["B"], "B": ["A"]}, "cycle"),
+                               ({"A": ["B"]}, "missing dependency B")]:
+            with self.subTest(edges=edges):
+                graph = {"targets": {name: {"kind": "regular", "path": "Sources/" + name, "targets": deps}
+                                     for name, deps in edges.items()}}
+                with self.assertRaisesRegex(ValueError, message):
+                    module.change_matrix(graph, [])
+
+    def test_empty_graph(self):
+        self.assertEqual(load_graph_module().change_matrix({"targets": {}}, [])["cases"], [])
+
+
+
+
+class ImpactConsistencyCase(unittest.TestCase):
+    def test_tool_reaches_consumer_through_plugin(self):
+        graph = {"targets": {
+            "Tool": {"kind": "executable", "path": "Sources/Tool", "targets": []},
+            "Gen": {"kind": "plugin", "path": "Plugins/Gen", "targets": ["Tool"]},
+            "Core": {"kind": "regular", "path": "Sources/Core", "targets": ["Gen"]},
+            "App": {"kind": "regular", "path": "Sources/App", "targets": ["Core"]},
+            "Tests": {"kind": "test", "path": "Tests/Tests", "targets": ["App", "Core"]},
+            "Alone": {"kind": "regular", "path": "Sources/Alone", "targets": []},
+        }}
+        files = ["Sources/Tool/tool.swift", "Plugins/Gen/plugin.swift", "Sources/Core/core.swift",
+                 "Sources/App/app.swift", "Tests/Tests/test.swift", "Sources/Alone/alone.swift"]
+        module = load_graph_module()
+        reach = {row["target"]: row for row in module.source_reach(graph, files)["targets"]}
+        matrix = {row["changed_target"]: row for row in module.change_matrix(graph, files)["cases"]}
+        self.assertEqual(reach["Tool"]["reachable_targets"], ["App", "Core", "Tool"])
+        self.assertEqual(reach["Tool"]["reachable_swift_files"], 3)
+        self.assertEqual(reach["Tool"]["direct_dependents"], [])
+        self.assertEqual(matrix["Tool"]["affected_test_targets"], ["Tests"])
+        for name, row in reach.items():
+            self.assertEqual(row["reachable_targets"], matrix[name]["affected_buildable_targets"])
+            self.assertEqual(row["reachable_swift_files"], matrix[name]["affected_swift_files"])
+
+    def test_both_reports_reject_malformed_graphs(self):
+        module = load_graph_module()
+        for report in (module.source_reach, module.change_matrix):
+            for edges, message in [({"A": ["B"], "B": ["A"]}, "cycle"),
+                                   ({"A": ["B"]}, "missing dependency B")]:
+                with self.subTest(report=report, edges=edges):
+                    graph = {"targets": {name: {"kind": "regular", "path": "Sources/" + name, "targets": deps}
+                                         for name, deps in edges.items()}}
+                    with self.assertRaisesRegex(ValueError, message):
+                        report(graph, [])
+
+
+
+
+class PartitionReportCase(unittest.TestCase):
+    def setUp(self):
+        self.graph = {"targets": {
+            "Core": {"kind": "regular", "path": "Sources/Core", "targets": []},
+            "App": {"kind": "regular", "path": "Sources/App", "targets": ["Core"]},
+            "CoreTests": {"kind": "test", "path": "Tests/CoreTests", "targets": ["Core"]},
+            "Other": {"kind": "regular", "path": "Sources/Other", "targets": []},
+        }}
+        self.files = ["Sources/Core/leaf/a.swift", "Sources/Core/leaf/b.swift", "Sources/Core/c.swift",
+                      "Sources/App/app.swift", "Tests/CoreTests/test.swift", "Sources/Other/x.swift", "Package.swift"]
+        self.plan = {
+            "targets": {"Leaf": {"kind": "regular", "path": "Sources/Leaf", "targets": []},
+                        "Core": {"targets": ["Leaf"]}},
+            "moves": {"Sources/Core/leaf/": "Sources/Leaf/"},
+            "edits": [{"paths": ["Sources/Core/c.swift"], "weight": 5},
+                      {"paths": ["Sources/Core/leaf/a.swift", "Sources/Core/c.swift"]},
+                      {"paths": ["Sources/Other/x.swift"], "weight": 2}],
+        }
+
+    def report(self):
+        return load_graph_module().partition_report(self.graph, self.files, self.plan)
+
+    def test_weighted_partition_and_multi_file_deduplication(self):
+        report = self.report()
+        self.assertEqual(report["total_weight"], 8)
+        self.assertEqual(report["weighted_swift_files_before"], 26)
+        self.assertEqual(report["weighted_swift_files_after"], 16)
+        self.assertEqual(report["weighted_swift_files_saved"], 10)
+        self.assertEqual(report["cases"][1]["after"]["swift_files"], 4)
+        self.assertEqual(report["cases"][1]["after"]["test_targets"], ["CoreTests"])
+        self.assertEqual(self.graph["targets"]["Core"]["targets"], [])
+
+    def test_invalid_plans_refused(self):
+        for update, message in [({"moves": {"Sources/Core/leaf/": "Sources/App/", "Sources/Core/leaf/a.swift": "Sources/Other/a.swift"}}, "overlapping moves"),
+                                ({"moves": {"Sources/Core/c.swift": "Sources/App/app.swift"}}, "collide"),
+                                ({"moves": {"Sources/Missing/": "Sources/Leaf/"}}, "matches no tracked"),
+                                ({"moves": {"Sources/Core/leaf/": "../Elsewhere/"}}, "invalid move"),
+                                ({"moves": {"Sources/Core/leaf/": "Sources/Unknown/"}}, "unowned"),
+                                ({"moves": {"Sources/Core/leaf/": "Tests/CoreTests/"}}, "kind changed"),
+                                ({"targets": {"Core": {"targets": ["App"]}}}, "cycle"),
+                                ({"edits": [{"paths": ["Package.swift"]}]}, "unowned source"),
+                                ({"edits": [{"paths": ["Sources/Core/c.swift"], "weight": 0}]}, "positive integer"),
+                                ({"edits": []}, "at least one")]:
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                load_graph_module().partition_report(self.graph, self.files, {**self.plan, **update})
+
+    def test_direct_consumers_can_narrow_test_reach(self):
+        self.plan["targets"]["Core"] = {"targets": []}
+        self.plan["targets"]["App"] = {"targets": ["Core", "Leaf"]}
+        self.plan["edits"] = [{"paths": ["Sources/Core/leaf/a.swift"]}]
+        row = self.report()["cases"][0]
+        self.assertEqual(row["before"]["test_targets"], ["CoreTests"])
+        self.assertEqual(row["after"]["test_targets"], [])
+        self.assertEqual(row["after"]["swift_files"], 3)
+
+    def test_overlap_is_ambiguous(self):
+        self.plan["targets"]["Leaf"]["path"] = "Sources/Core/leaf"
+        self.plan["moves"] = {}
+        with self.assertRaisesRegex(ValueError, "ambiguous source ownership"):
+            self.report()
+
+
+
+class HistoryEditSetsCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.git("init", "-q")
+        self.git("config", "user.name", "Fixture")
+        self.git("config", "user.email", "fixture@example.invalid")
+        self.graph = {"targets": {"Core": {"path": "Package/Sources/Core"}}}
+        self.a = "Package/Sources/Core/a space.swift"
+        self.b = "Package/Sources/Core/b.swift"
+        self.old = "Package/Sources/Core/old.swift"
+        self.note = "Package/Package.swift"
+        self.doc = "Package/README.md"
+        self.write(self.a, "a")
+        self.write(self.b, "b")
+        self.write(self.old, "old")
+        self.commit("base")
+        self.base = self.git("rev-parse", "HEAD").strip()
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True).stdout
+
+    def write(self, path, content):
+        p = self.root / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content)
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-qm", message)
+
+    def test_actual_git_history_groups_edits_and_reports_omissions(self):
+        self.write(self.a, "a1")
+        self.write(self.b, "b1")
+        self.commit("both")
+        self.write(self.a, "a2")
+        self.write(self.b, "b2")
+        self.write(self.doc, "doc")
+        self.commit("both with non-swift input")
+        (self.root / self.old).unlink()
+        self.write(self.a, "a3")
+        self.commit("one edit and deleted historical source")
+        self.write(self.note, "manifest only")
+        self.commit("unowned Swift")
+        edits, stats = load_graph_module().history_edit_sets(self.graph, [self.a, self.b, self.note], self.base + "..HEAD",
+                                         self.root, "Package")
+        self.assertEqual(edits, [{"paths": [self.a], "weight": 1}, {"paths": [self.a, self.b], "weight": 2}])
+        self.assertEqual(stats["package_commits"], 4)
+        self.assertEqual(stats["retained_commits"], 3)
+        self.assertEqual(stats["partially_projected_commits"], 2)
+        self.assertEqual(stats["omitted_swift_path_occurrences"], 2)
+        self.assertEqual(stats["omitted_non_swift_path_occurrences"], 1)
+
+    def test_first_parent_merge_counts_landed_edit_once(self):
+        main = self.git("branch", "--show-current").strip()
+        self.git("checkout", "-qb", "side")
+        self.write(self.a, "side change")
+        self.commit("side")
+        self.git("checkout", "-q", main)
+        self.write(self.b, "main change")
+        self.commit("main")
+        self.git("merge", "--no-ff", "-qm", "merge side", "side")
+        edits, stats = load_graph_module().history_edit_sets(self.graph, [self.a, self.b, self.old], self.base + "..HEAD",
+                                         self.root, "Package")
+        self.assertEqual(edits, [{"paths": [self.a], "weight": 1}, {"paths": [self.b], "weight": 1}])
+        self.assertEqual(stats["retained_commits"], 2)
+
+    def test_empty_and_invalid_ranges(self):
+        edits, stats = load_graph_module().history_edit_sets(self.graph, [self.a], self.base + "..HEAD", self.root, "Package")
+        self.assertEqual(edits, [])
+        self.assertEqual(stats["package_commits"], 0)
+        for invalid in ("HEAD", "..HEAD", "HEAD...HEAD", "HEAD.."):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "explicit BASE..TIP"):
+                load_graph_module().history_edit_sets(self.graph, [self.a], invalid, self.root, "Package")
 
 
 if __name__ == "__main__":

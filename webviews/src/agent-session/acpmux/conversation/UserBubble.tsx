@@ -63,7 +63,7 @@ import { FileAttachment, type FileAttachmentInfo } from "../FileAttachment";
 
 import { SourceBadge } from "../composer/SourceBadge";
 import { useSourceLabel, withSourceLabel } from "../composer/sourceBadgeModel";
-import { ForkButton, MessageCopy, MessageTime, PinButton, RewindButton } from "./MessageActions";
+import { ForkButton, MessageCopy, MessageTime, PinButton } from "./MessageActions";
 import { RowSlots } from "./RowSlots";
 import { forkWithFeedback, ROW_ICON } from "./messageActionsModel";
 import { TurnActionsContext, type QueuedActions } from "./turnActions";
@@ -302,7 +302,7 @@ export function UserBubble({
         <div className="cv-user__files cv-user__inline-strip" data-inline-attachment-strip="true">
           {stripMedia.map((part, index) =>
             part.kind === "image" ? (
-              <span key={`${part.id}-${index}`} className="cv-user__inline-image">
+              <span key={`${part.attachmentId ?? part.id}-${index}`} className="cv-user__inline-image">
                 {renderImage(part)}
               </span>
             ) : (
@@ -382,7 +382,6 @@ export function UserBubble({
                   {keepsEdit && <UnavailableEdit reason={t("turn.afterTurnEnds")} />}
                   {forkButton}
                   {keepsFork && <ForkButton onFork={() => undefined} unavailable={t("turn.afterTurnEnds")} />}
-                  <RewindButton rowId={row.id} />
                   <PinButton rowId={row.id} bookmark />
                 </>
               }
@@ -456,7 +455,7 @@ export const SentImages = memo(function SentImages({
     <div className={className ? `cv-user__images ${className}` : "cv-user__images"}>
       {leading}
       {images.map((image) => (
-        <SentImage key={image.id} image={image} />
+        <SentImage key={image.attachmentId ?? image.id} image={image} />
       ))}
     </div>
   );

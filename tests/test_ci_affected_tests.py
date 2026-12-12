@@ -215,6 +215,9 @@ class AffectedTests(unittest.TestCase):
         # A replay of base reds (tap history since 2026-10-25) found 10 of 10 web/ reds in no plan:
         # next-docs.test.ts and docs-shortcuts.test.ts read the action catalog outside web/.
         self.assertIn("web-app-1of4", names(plan(["web/app/page.tsx"])))
+        native_token = plan(["web/app/api/native/token/handler.ts"])
+        self.assertFalse(native_token["all"], native_token["reasons"])
+        self.assertIn("web-app-1of4", names(native_token))
         self.assertIn("web-app-1of4", names(plan(["plans/cmux-next/action-surfaces.json"])))
         catalog = "Packages/macOS/CmuxNext/Sources/CmuxNextActions/NewTabActions.xcstrings"
         self.assertTrue(any(n.startswith("web-app") for n in names(plan([catalog]))))
@@ -279,7 +282,7 @@ class AffectedTests(unittest.TestCase):
         # path; before the import edge a gh_expressions.py change selected 3 tests of 55.
         import focused_tests
         picked = {p["path"] for p in focused_tests.plan(ROOT, ["scripts/ci/gh_expressions.py"])["python"]}
-        direct = "tests/test_ci_fork_runner_routing.py"  # `import gh_expressions`
+        direct = "tests/test_ci_pr_runs_cancel_superseded.py"  # `import gh_expressions`
         self.assertNotIn("gh_expressions.py", (ROOT / direct).read_text())
         self.assertIn(direct, picked)
         # Transitively: test_cmux_next_route imports cmux_next_route, which imports gh_expressions.

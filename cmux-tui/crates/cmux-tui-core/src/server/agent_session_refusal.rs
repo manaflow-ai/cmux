@@ -7,6 +7,17 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refusal {
     NotTrusted,
+    /// A paired phone the person removed from this Mac: acpmux refused its lane (acpmux
+    /// `device.revoked`). Its code is `not_trusted`'s, with `data.reason` `device.revoked`.
+    PhoneRemoved,
+    /// A paired phone's lane on an acpmux older than this daemon, which serves no phone lane
+    /// (method-not-found on `_acpmux/phone_lane`): refused, never run on the daemon's own link.
+    /// Its code is `not_trusted`'s, with `data.reason` `acpmux.outdated`, retryable: the app's
+    /// update is still handing over to a new acpmux.
+    PhoneLaneOutdated,
+    /// A paired phone's lane before this Mac's app gave the phone its pairing record (acpmux
+    /// `device.pending`): `agent_session.unavailable`, `data.reason` `device.pending`, retryable.
+    PhoneLanePending,
     Unavailable,
     BadRequest,
     UnknownTab,
@@ -67,8 +78,10 @@ pub(crate) enum Refusal {
 impl Refusal {
     pub(crate) fn code(self) -> &'static str {
         match self {
-            Self::NotTrusted => "agent_session.not_trusted",
-            Self::Unavailable => "agent_session.unavailable",
+            Self::NotTrusted | Self::PhoneRemoved | Self::PhoneLaneOutdated => {
+                "agent_session.not_trusted"
+            }
+            Self::Unavailable | Self::PhoneLanePending => "agent_session.unavailable",
             Self::BadRequest => "agent_session.bad_request",
             Self::UnknownTab => "agent_session.unknown_tab",
             Self::NotAttached => "agent_session.not_attached",
@@ -101,9 +114,12 @@ impl Refusal {
         }
     }
 
-    pub(super) fn message(self) -> &'static str {
+    pub(crate) fn message(self) -> &'static str {
         match self {
             Self::NotTrusted => "agent session attach needs a trusted local connection",
+            Self::PhoneRemoved => crate::mux::agent_message_pump::PHONE_REMOVED,
+            Self::PhoneLaneOutdated => agent_session_link::PHONE_LANE_OUTDATED,
+            Self::PhoneLanePending => agent_session_link::PHONE_LANE_PENDING,
             Self::Unavailable => "this daemon has no acpmux to attach to",
             Self::BadRequest => "bad request",
             Self::UnknownTab => "not an agent tab with a session in this daemon",
@@ -129,9 +145,10 @@ impl Refusal {
             Self::HostUnverified => {
                 "this machine cannot tell whether it is a team VM, so it starts no remote chat"
             }
-            Self::AboveHome => "a folder above the home folder is never trusted from here",
+            // One wording with acpmux's `acp.trust.set` (`cmux_agent_pane_policy::home_rule`).
+            Self::AboveHome => cmux_agent_pane_policy::home_rule::HomeRefusal::AboveHome.message(),
             Self::HomeUnconfirmed => {
-                "the home folder is trusted only after the person chose it as the chat's folder"
+                cmux_agent_pane_policy::home_rule::HomeRefusal::HomeUnconfirmed.message()
             }
             Self::NeedsKeyedStart => {
                 "acpmux on this machine holds no person key for this caller; restart it with one first"
@@ -153,12 +170,90 @@ impl Refusal {
         }
     }
 
+    /// The reason code a reply with this refusal carries in `data.reason` whatever else it says.
+    pub(crate) fn reason(self) -> Option<&'static str> {
+        match self {
+            Self::PhoneRemoved => Some("device.revoked"),
+            Self::PhoneLaneOutdated => Some("acpmux.outdated"),
+            Self::PhoneLanePending => Some("device.pending"),
+            _ => None,
+        }
+    }
+
+    /// The `data` a reply with this refusal carries: its [`Refusal::reason`], `retryable` for one
+    /// that clears by itself (`device.pending`, `acpmux.outdated`).
+    pub(crate) fn data(self) -> Option<Value> {
+        self.reason().map(agent_session_link::reason_data)
+    }
+
     pub(super) fn of(error: LinkError) -> Self {
         match error {
             LinkError::Closed => Self::Unavailable,
             LinkError::Timeout => Self::Timeout,
+            // A phone's lane whose phone was removed since it opened (acpmux `pairing::gate`).
+            LinkError::Rpc(_, data)
+                if data.get("reason").and_then(Value::as_str) == Some("device.revoked") =>
+            {
+                Self::PhoneRemoved
+            }
             LinkError::Rpc(..) | LinkError::MethodNotFound(_) => Self::Refused,
             LinkError::BadList(_) => Self::BadList,
         }
     }
 }
+
+/// An attachment verb's refusal, with acpmux's reason code when it gave one (`data.reason`, such
+/// as `remote.local_claude_session`, or `remote.mode_not_asking` for a phone whose Full access is
+/// off), so the client can say why acpmux did not take it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Refused {
+    pub(super) refusal: Refusal,
+    pub(super) reason: Option<String>,
+}
+
+impl From<Refusal> for Refused {
+    fn from(refusal: Refusal) -> Self {
+        Self { refusal, reason: None }
+    }
+}
+
+impl Refused {
+    /// acpmux's answer to a verb of the attachment (`session/prompt`, a mode switch, a permission
+    /// answer). Only a short code of acpmux's is passed on, never its message text.
+    pub(super) fn of_link(error: LinkError) -> Self {
+        let reason = match &error {
+            LinkError::Rpc(_, data) => data.get("reason").and_then(Value::as_str).filter(|code| {
+                (1..=64).contains(&code.len())
+                    && code.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            }),
+            _ => None,
+        };
+        Self { reason: reason.map(str::to_owned), refusal: Refusal::of(error) }
+    }
+
+    /// The refusal as the reply to request `id`: its code, its text, and acpmux's reason as `data`
+    /// ([`agent_session_link::reason_data`]: `retryable` for one that clears by itself). The text
+    /// names the reason only when it is not a phone's: a phone says `device.*` and the refusal's
+    /// own reason (such as `acpmux.outdated`) in its own words, and the text says it plainly.
+    pub(super) fn send(self, writer: &MessageWriter, id: Option<Value>) -> bool {
+        let Some(reason) = self.reason else { return refuse(writer, id, self.refusal) };
+        let message = self.refusal.message();
+        let phone = reason.starts_with("device.") || self.refusal.reason() == Some(reason.as_str());
+        let error = if phone { message.to_owned() } else { format!("{message} ({reason})") };
+        send_response(
+            writer,
+            Response {
+                id,
+                ok: false,
+                data: Some(agent_session_link::reason_data(&reason)),
+                error: Some(error),
+                error_code: Some(self.refusal.code().to_string()),
+                error_delivery: None,
+            },
+        )
+    }
+}
+
+#[cfg(test)]
+#[path = "agent_session_refusal_tests.rs"]
+mod tests;

@@ -95,6 +95,9 @@ pub(super) fn scope(
     None
 }
 
+// The shares' owner check reads it for a Drive grant (agent_session_shares.rs `handle`).
+use super::agent_session_link::mac_rules;
+
 pub(super) fn author(mux: &Mux, client: u64) -> Option<Value> {
     let authors = &mux.control_clients().agent_sessions.proxy_authors;
     if authors.publishing() {

@@ -347,6 +347,29 @@ import Testing
         #expect(rows.last?["sessionId"]?.stringValue == "s399")
     }
 
+    /// The Mac compresses messages from 1 KiB (2026-12-10; 16 KiB before): a chat's row notice of a
+    /// few KB, a reply of a few KB and one just over 1 KiB all read from one frame, in order, with
+    /// text messages between them.
+    @Test func smallEnvelopesReadLikeLargeOnes() {
+        var joiner = AcpmuxConnection.MessageJoiner()
+        func notice(_ pad: Int, _ seq: Int) -> Data {
+            Data(#"{"jsonrpc":"2.0","method":"_acpmux/session_changed","params":{"seq":\#(seq),"session":{"sessionId":"s1","preview":"\#(String(repeating: "word ", count: pad / 5))"}}}"#.utf8)
+        }
+        for (index, pad) in [1_100, 2_000, 6_000, 12_000, 15_900].enumerated() {
+            let text = notice(pad, index)
+            let bytes = Self.envelope(text)
+            #expect(bytes.count < AcpmuxConnection.MessageJoiner.chunk)
+            let value = joiner.push(bytes)
+            #expect(value?["method"]?.stringValue == "_acpmux/session_changed")
+            #expect(value?["params"]?["seq"]?.numberValue == Double(index))
+            #expect(joiner.push(Data(#"{"jsonrpc":"2.0","method":"between"}"#.utf8))?["method"]?.stringValue == "between")
+        }
+        joiner.replyIDs = [7]
+        let reply = Data(#"{"jsonrpc":"2.0","id":7,"result":{"pad":"\#(String(repeating: "a b ", count: 800))"}}"#.utf8)
+        #expect(joiner.push(Self.envelope(reply))?["id"]?.numberValue == 7)
+        #expect(joiner.takeClaimed() == 7)
+    }
+
     /// An envelope that inflates to more or less than its header says is refused, and the
     /// next message still reads.
     @Test func anEnvelopeThatLiesAboutItsLengthIsRefused() {

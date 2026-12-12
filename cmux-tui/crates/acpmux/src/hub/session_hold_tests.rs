@@ -5,7 +5,7 @@ use super::*;
 /// A hub with one open chat on the stand-in agent, its store in memory.
 async fn chat() -> (Arc<Hub>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;
@@ -103,10 +103,13 @@ async fn the_fleet_hold_keeps_all_but_its_allowlist() {
         hub.set_fleet_hold(&json!({"on": true, "allow": ["coord*"], "reason": "Leo"})).unwrap();
     assert_eq!(set["held"], 1, "{set}");
     assert!(hub.session_held(&s));
-    assert!(hub.fleet_hold_refuses_new(Some("lane-x"), false).is_some());
-    assert!(hub.fleet_hold_refuses_new(None, false).is_some());
-    assert!(hub.fleet_hold_refuses_new(Some("coord-2"), false).is_none());
-    assert!(hub.fleet_hold_refuses_new(Some("lane-x"), true).is_none(), "the person was refused");
+    assert!(hub.fleet_hold_refuses_new(Some("lane-x"), None, false).is_some());
+    assert!(hub.fleet_hold_refuses_new(None, None, false).is_some());
+    assert!(hub.fleet_hold_refuses_new(Some("coord-2"), None, false).is_none());
+    assert!(
+        hub.fleet_hold_refuses_new(Some("lane-x"), None, true).is_none(),
+        "the person was refused"
+    );
 
     let receipt = hub.prompt_with(&s, text("merged"), "test", false, notice_opts("n-3")).await;
     assert_eq!(receipt.unwrap().pointer("/_meta/acpmux/sessionHeld"), Some(&json!(true)));
@@ -115,7 +118,7 @@ async fn the_fleet_hold_keeps_all_but_its_allowlist() {
     hub.set_fleet_hold(&json!({"on": true, "allow": [name]})).unwrap();
     assert!(!hub.session_held(&s), "the allowlisted chat is held");
     hub.set_fleet_hold(&json!({"on": false})).unwrap();
-    assert!(hub.fleet_hold_refuses_new(Some("lane-x"), false).is_none());
+    assert!(hub.fleet_hold_refuses_new(Some("lane-x"), None, false).is_none());
     assert_eq!(hub.set_fleet_hold(&json!({})).unwrap()["fleetHold"]["on"], false);
 }
 
@@ -247,6 +250,20 @@ async fn lifting_the_fleet_hold_thaws_its_chats_in_thaw_order() {
     assert_eq!(thaws(&hub, &lane), 1);
 }
 
+/// A read of a fleet hold past its `until` says `on: false` (what `--status` prints), so a reader of the
+/// JSON never refuses on a lapsed hold.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_read_of_an_expired_fleet_hold_says_off() {
+    let (hub, _s) = chat().await;
+    let dir = tempfile::tempdir().unwrap();
+    hub.fleet_hold.lock().unwrap().path = Some(dir.path().join(FILE));
+    hub.set_fleet_hold(&json!({"on": true, "by": "c", "forMs": 1, "allow": ["x"]})).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert_eq!(hub.set_fleet_hold(&json!({})).unwrap()["fleetHold"]["on"], false);
+    hub.set_fleet_hold(&json!({"on": true, "by": "c", "forMs": 60000})).unwrap();
+    assert_eq!(hub.set_fleet_hold(&json!({})).unwrap()["fleetHold"]["on"], true);
+}
+
 /// A fleet hold thaws at its `until` by itself: the thaw task, not a lane's action.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_fleet_hold_thaws_at_its_until() {
@@ -329,4 +346,89 @@ fn thaw_rank_follows_the_first_matching_entry() {
     assert_eq!(hold.thaw_rank("lane-coord", ""), 0);
     assert_eq!(hold.thaw_rank("lane-7", ""), 1);
     assert_eq!(hold.thaw_rank("other", ""), 2);
+}
+
+/// A stopped chat stays stopped: held at its stop, a notice reopens nothing, and opening it in
+/// the app keeps the hold (stopped chats ran again within the hour).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stopped_chat_stays_stopped() {
+    let (hub, s) = chat().await;
+    hub.kill(&s, false).await.unwrap();
+    hub.hold_stopped(&s).await;
+    assert!(hub.session_held(&s));
+    hub.release_for_view(&s);
+    assert!(hub.session_held(&s), "opening a stopped chat lifted its hold");
+    // Refused while its close settles, or kept in the inbox once held: either way no turn.
+    let receipt = hub.prompt_with(&s, text("merged"), "test", false, notice_opts("n-s")).await;
+    if let Ok(receipt) = &receipt {
+        assert_eq!(receipt.pointer("/_meta/acpmux/sessionHeld"), Some(&json!(true)), "{receipt}");
+    }
+    // After the close settles (a later start attempt clears `closing`), a notice is held.
+    s.closing.store(false, std::sync::atomic::Ordering::SeqCst);
+    let receipt = hub.prompt_with(&s, text("merged"), "test", false, notice_opts("n-t")).await;
+    if let Ok(receipt) = &receipt {
+        assert_eq!(receipt.pointer("/_meta/acpmux/sessionHeld"), Some(&json!(true)), "{receipt}");
+    }
+    assert!(s.turn().is_none(), "a notice started a turn in a stopped chat");
+    assert_eq!(s.status(), SessionStatus::Closed, "a notice reopened a stopped chat");
+    assert_eq!(kinds(&hub, &s, "reopened"), 0);
+}
+
+/// Opening an open held chat in the app still lifts its hold, as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn opening_an_open_held_chat_releases_it() {
+    let (hub, s) = chat().await;
+    hub.set_session_hold(&s, true).await.unwrap();
+    hub.release_for_view(&s);
+    assert!(!hub.session_held(&s));
+}
+
+/// A warm starts no stopped chat: `_acpmux/warm` reopened one a second after its stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_warm_starts_no_stopped_chat() {
+    let (hub, s) = chat().await;
+    hub.kill(&s, false).await.unwrap();
+    hub.hold_stopped(&s).await;
+    let warmed = hub.warm_sessions(std::slice::from_ref(&s.id), 4, false, true).await;
+    assert!(warmed.is_empty(), "{warmed:?}");
+    assert_eq!(s.status(), SessionStatus::Closed, "a warm reopened a stopped chat");
+}
+
+/// `harness:codex` lets every Codex chat run and start under a fleet hold, whatever its name,
+/// and holds the rest. Leo, 2026-12-08: "the codexes can continue".
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_harness_entry_lets_that_family_run_and_start() {
+    let (hub, s) = chat().await;
+    let dir = tempfile::tempdir().unwrap();
+    hub.fleet_hold.lock().unwrap().path = Some(dir.path().join(FILE));
+    let family = s.read_meta(|m| m.family.clone().unwrap_or_else(|| m.harness.clone()));
+
+    hub.set_fleet_hold(&json!({"on": true, "allow": ["harness:codex"]})).unwrap();
+    assert!(hub.fleet_hold_refuses_new(Some("prism-dogfood-1"), Some("codex"), false).is_none());
+    assert!(hub.fleet_hold_refuses_new(Some("prism-dogfood-1"), Some("Codex"), false).is_none());
+    assert!(hub.fleet_hold_refuses_new(Some("prism-dogfood-1"), Some("claude"), false).is_some());
+    assert!(hub.fleet_hold_refuses_new(Some("prism-dogfood-1"), None, false).is_some());
+    assert!(
+        hub.fleet_hold_refuses_new(Some("harness:codex"), Some("claude"), false).is_some(),
+        "a chat named like the entry passed as if it were the family"
+    );
+    assert_eq!(hub.session_held(&s), !family.eq_ignore_ascii_case("codex"));
+
+    hub.set_fleet_hold(&json!({"on": true, "allow": [format!("harness:{family}")]})).unwrap();
+    assert!(!hub.session_held(&s), "a chat of the allowed family stayed held");
+    assert!(!hub.fleet_held_ids().contains(&s.id));
+}
+
+#[test]
+fn a_harness_entry_never_matches_by_name() {
+    let hold = FleetHold { on: true, allow: vec!["harness:codex".into()], ..FleetHold::default() };
+    assert!(!hold.allows("harness:codex", ""));
+    assert!(!hold.allows("codex", ""));
+    assert!(hold.admits("lane-1", "", Some("codex")));
+    assert!(!hold.admits("lane-1", "", Some("claude")));
+    assert!(!hold.admits("lane-1", "", None));
+    assert!(
+        !FleetHold { on: true, allow: vec!["harness:".into()], ..FleetHold::default() }
+            .allows_family("")
+    );
 }

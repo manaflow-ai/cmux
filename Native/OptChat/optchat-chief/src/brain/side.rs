@@ -222,16 +222,6 @@ impl Brain {
             )
             && self.under_chief_budget(conversation, summary, read, &message)
         {
-            let labelled = if self.settings.membership.local_side {
-                labelled_from(
-                    summary,
-                    &message.author,
-                    &text,
-                    &self.settings.membership.owner,
-                )
-            } else {
-                labelled(summary, &text)
-            };
             // The rights table first (rights_gate.rs), as in the Chief's
             // own conversation; another Chief is a `chief:` person.
             let owner_msg = self.settings.membership.is_owner_message(summary, &message);
@@ -254,6 +244,27 @@ impl Brain {
                     }
                     super::rights_gate::Admit::Queue { lifts_floor } => lifts_floor,
                 };
+            let reply_parent = if message.reply_to.is_some() {
+                self.reply_parent_message(conversation, &message, Some(read))
+            } else {
+                super::replies::ReplyParentLookup::Unavailable
+            };
+            let parent_msg = match &reply_parent {
+                super::replies::ReplyParentLookup::Found(m) => Some(&**m),
+                _ => None,
+            };
+            let reply_text =
+                self.reply_framed(Some(summary), conversation, &message, parent_msg, &text);
+            let labelled = if self.settings.membership.local_side {
+                labelled_from(
+                    summary,
+                    &message.author,
+                    &reply_text,
+                    &self.settings.membership.owner,
+                )
+            } else {
+                labelled(summary, &reply_text)
+            };
             let remote = message
                 .origin
                 .as_ref()

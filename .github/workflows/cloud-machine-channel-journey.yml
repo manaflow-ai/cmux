@@ -36,6 +36,8 @@ on:
         required: false
       CMUX_WEB_OTA_SIGNING_KEY:
         required: false
+      CMUX_WEB_OTA_PQ_SIGNING_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -82,6 +84,16 @@ jobs:
             Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
             Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources
             tests/fixtures/model-stub
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        continue-on-error: true
+        run: bash scripts/ci/ensure-openssl-pq.sh
       # The build the baseline measures: the commit the channel names now. Unread, the key is empty and the journey
       # runs as before, with nothing cached.
       - name: The channel's build, the baseline's key
@@ -152,7 +164,7 @@ jobs:
     name: Cloud machine channel journey (verdict)
     if: inputs.phase == 'after'
     continue-on-error: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
@@ -180,6 +192,15 @@ jobs:
             Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
             Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources
             tests/fixtures/model-stub
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: The commit the channel names
         id: channel
         run: |
@@ -228,7 +249,7 @@ jobs:
     continue-on-error: true
     # No group per ref (NO_RUN_CANCEL, see the baseline): its one channel write, the rollback, goes through
     # cmux-machine-channel-point.sh, whose compare-and-swap keeps it apart from every other writer.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 10
     permissions:
       contents: read
@@ -237,6 +258,15 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 402
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Record the proven build, or roll the channel back to it
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
@@ -244,6 +274,8 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # ML-DSA-87 partner of the key above (web-ota-pointer.py sign); empty until it is minted.
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           VERDICT: ${{ needs.machine-channel-journey.outputs.verdict }}
         run: |
           set -euo pipefail

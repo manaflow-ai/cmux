@@ -16,8 +16,17 @@
 //! 1. compacts every closed chat's log as the retention pass does (raw harness lines and long
 //!    tool output go; every message stays, `store/compact.rs`), with the same holds: an agent,
 //!    a client, a turn, a queue, a move or an import keep a chat whole;
-//! 2. while still under pressure, cold-archives closed chats oldest first (`store/cold.rs`: one
-//!    zstd file, rehydrated byte for byte on the next read), with the cold archive's own holds.
+//! 2. when pressure rises, cold-archives closed chats oldest first (`store/cold.rs`: one zstd
+//!    file, rehydrated byte for byte on the next read), with a cooldown between attempts.
+//!
+//! A wake (every chat that closes wakes the worker) costs one `statvfs`, no walk, while the store is
+//! clearly under its cap ([`Hub::relieve_store_pressure`]): the last walk, at most [`CHECK_EVERY`]
+//! old, plus what the disk filled since, estimates the store (capped by the disk's used bytes when
+//! those are under the relief line). It is an upper bound unless other files on the disk shrank
+//! since the walk; the walk every [`CHECK_EVERY`] puts that right. Only an estimate over the cap,
+//! or no walk in [`CHECK_EVERY`], walks again. Before (NIGHTLY 4619889819901, 2026-11-28), each
+//! measurement walked the whole store: a daemon taking over 646 chats spent most of a core walking
+//! 20 000 files.
 //!
 //! Nothing is deleted: every chat still opens, lists and resumes. Open and idle chats are never
 //! touched. It stops when the store is back under [`RELIEF`] of its cap and the disk has the
@@ -25,6 +34,7 @@
 //! to take. One log line per pass, with the bytes before and after.
 
 use super::*;
+use std::time::{Duration, Instant};
 
 /// How often the worker measures the store when nothing woke it.
 pub(super) const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
@@ -38,6 +48,19 @@ const MARGIN_PERCENT: u64 = 5;
 const MEASURE_EVERY_CHATS: u64 = 16;
 /// The longest a store stuck over its limits waits between passes ([`PressureClock`]).
 pub(super) const STUCK_CHECK_MAX: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+/// Ignore small disk and store fluctuations between cold archive passes.
+const ARCHIVE_RISE_MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// A losing or failed archive can already have scanned the whole log for its preview.
+const ARCHIVE_RETRY_GAP: Duration = Duration::from_secs(15 * 60);
+
+/// The store pressure check's last walk of the sessions folder.
+#[derive(Debug, Default)]
+pub(crate) struct Memo {
+    /// The last walk: when, its bytes, and the disk's free bytes then.
+    pub(super) walk: Option<(std::time::Instant, u64, u64)>,
+    /// Walks of the sessions folder, for tests.
+    pub(super) walks: u64,
+}
 
 /// The store's size and its disk's room, measured once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,11 +78,17 @@ impl Pressure {
         self.floor_percent.map(|p| self.total / 100 * (u64::from(p) + extra_percent))
     }
 
+    fn store_excess(&self) -> u64 {
+        self.store_bytes.zip(self.cap).map_or(0, |(bytes, cap)| bytes.saturating_sub(cap))
+    }
+
+    fn disk_deficit(&self) -> u64 {
+        self.floor_bytes(0).unwrap_or(0).saturating_sub(self.free)
+    }
+
     /// Over the cap, or under the free floor.
     pub(super) fn over(&self) -> bool {
-        let over_cap = matches!((self.store_bytes, self.cap), (Some(b), Some(c)) if b > c);
-        let under_floor = self.floor_bytes(0).is_some_and(|floor| self.free < floor);
-        over_cap || under_floor
+        self.store_excess() > 0 || self.disk_deficit() > 0
     }
 
     /// Back with room to spare: a pass may stop.
@@ -82,6 +111,53 @@ impl Pressure {
     fn json(&self) -> Value {
         json!({"freeBytes": self.free, "totalBytes": self.total, "storeBytes": self.store_bytes,
                "capBytes": self.cap, "minFreePercent": self.floor_percent})
+    }
+}
+
+/// The pressure left by the last cold archive pass and the chats it recently tried.
+#[derive(Default)]
+pub(super) struct ArchivePressure {
+    store_excess: u64,
+    disk_deficit: u64,
+    attempts: std::collections::HashMap<String, Instant>,
+}
+
+impl ArchivePressure {
+    fn rose(&self, now: Pressure) -> bool {
+        let rose = |current: u64, previous: u64, limit: u64| {
+            let step = (limit / 100).clamp(1, ARCHIVE_RISE_MAX_BYTES);
+            current > previous && (previous == 0 || current - previous >= step)
+        };
+        rose(now.store_excess(), self.store_excess, now.cap.unwrap_or(0))
+            || rose(now.disk_deficit(), self.disk_deficit, now.floor_bytes(0).unwrap_or(0))
+    }
+
+    // Recovery resets each limit independently, even while the other remains breached.
+    fn observe(&mut self, pressure: Pressure, archive_ran: bool) {
+        let store_excess = pressure.store_excess();
+        let disk_deficit = pressure.disk_deficit();
+        if archive_ran || store_excess == 0 {
+            self.store_excess = store_excess;
+        }
+        if archive_ran || disk_deficit == 0 {
+            self.disk_deficit = disk_deficit;
+        }
+    }
+
+    fn expire_attempts(&mut self, now: Instant) {
+        self.attempts.retain(|_, at| now.saturating_duration_since(*at) < ARCHIVE_RETRY_GAP);
+    }
+
+    fn start_attempt(&mut self, id: &str, now: Instant) -> bool {
+        if self
+            .attempts
+            .get(id)
+            .is_some_and(|at| now.saturating_duration_since(*at) < ARCHIVE_RETRY_GAP)
+        {
+            return false;
+        }
+        self.attempts.insert(id.to_owned(), now);
+        true
     }
 }
 
@@ -143,6 +219,53 @@ impl PressureClock {
     }
 }
 
+/// The file in the acpmux home that keeps [`PressureClock`] across daemon starts.
+pub(super) const CLOCK_FILE: &str = "store-pressure-clock.json";
+
+impl PressureClock {
+    /// The clock as it goes to disk at `now` (`now_ms` the same moment in ms since the epoch):
+    /// the last measurement as a wall-clock time, and the stuck count.
+    pub(super) fn saved(&self, now: std::time::Instant, now_ms: u64) -> Value {
+        let last_ms = self.last.map(|at| {
+            let ago =
+                u64::try_from(now.saturating_duration_since(at).as_millis()).unwrap_or(u64::MAX);
+            now_ms.saturating_sub(ago)
+        });
+        json!({"lastMs": last_ms, "stillOver": self.still_over, "stuck": self.stuck})
+    }
+
+    /// The clock [`Self::saved`] wrote, read back at `now` (`now_ms`). A time in the future (a
+    /// clock set back) counts as now; anything unreadable is a fresh clock.
+    pub(super) fn restored(saved: &Value, now: std::time::Instant, now_ms: u64) -> Self {
+        let mut clock = Self::default();
+        let Some(last_ms) = saved["lastMs"].as_u64() else { return clock };
+        let ago = std::time::Duration::from_millis(now_ms.saturating_sub(last_ms));
+        clock.last = Some(now.checked_sub(ago).unwrap_or(now));
+        clock.still_over = saved["stillOver"].as_bool().unwrap_or(false);
+        clock.stuck = saved["stuck"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+        clock
+    }
+
+    /// The clock in `path`, or a fresh one.
+    pub(super) fn load(path: &std::path::Path) -> Self {
+        let saved = std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .unwrap_or(Value::Null);
+        Self::restored(&saved, std::time::Instant::now(), now_ms())
+    }
+
+    /// Writes the clock to `path` (a temp file renamed over it). A failed write is logged once
+    /// per call and changes nothing else: the next start measures at once, as before.
+    pub(super) fn save(&self, path: &std::path::Path) {
+        let text = self.saved(std::time::Instant::now(), now_ms()).to_string();
+        let tmp = path.with_extension("json.tmp");
+        if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path)) {
+            tracing::warn!("store pressure: keep the pass clock: {e}");
+        }
+    }
+}
+
 /// Whether a pass's report (`store_pressure_pass`) freed anything: a chat archived, or the store
 /// smaller after than before.
 pub(super) fn pass_freed(report: &Value) -> bool {
@@ -186,13 +309,48 @@ impl Hub {
         self.store.session_path("_").and_then(|p| p.parent().map(std::path::Path::to_path_buf))
     }
 
+    /// Where [`PressureClock`] is kept: beside the sessions folder, so each store (and each
+    /// test's) has its own. None for a store with no folder.
+    pub(super) fn pressure_clock_path(&self) -> Option<PathBuf> {
+        Some(self.store_root()?.parent()?.join(CLOCK_FILE))
+    }
+
     /// Measures the store now (blocking: a `statvfs` and, with a cap, a walk). None for a store
     /// with no folder (memory) or a disk that does not answer.
     pub(super) fn store_pressure(&self, store: &crate::config::StoreConfig) -> Option<Pressure> {
         let root = self.store_root()?;
         let mut pressure = self.store_space(store, None)?;
-        pressure.store_bytes = pressure.cap.map(|_| dir_bytes(&root));
+        pressure.store_bytes = pressure.cap.map(|_| {
+            let bytes = dir_bytes(&root);
+            let mut memo = self.store_pressure_memo.lock().unwrap_or_else(|e| e.into_inner());
+            memo.walk = Some((std::time::Instant::now(), bytes, pressure.free));
+            memo.walks += 1;
+            bytes
+        });
         Some(pressure)
+    }
+
+    /// A wake's measure (module docs): one `statvfs`, and the store's bytes estimated with no walk
+    /// (an upper bound unless other files on the disk shrank since the walk): by the disk's used
+    /// bytes when those are under the relief line, else by the last walk (at most [`CHECK_EVERY`]
+    /// old) plus what the disk filled since. None: no store to measure, or the estimate needs a
+    /// walk (none recent, or it is over the cap).
+    fn store_pressure_bound(&self, store: &crate::config::StoreConfig) -> Option<Pressure> {
+        let mut space = self.store_space(store, None)?;
+        let Some(cap) = space.cap else { return Some(space) };
+        let used = space.total.saturating_sub(space.free);
+        let walked = self.store_pressure_memo.lock().unwrap_or_else(|e| e.into_inner()).walk;
+        // A walk at least every CHECK_EVERY, whatever the bound: on a compressing filesystem
+        // (btrfs zstd, ZFS lz4) or with clones the store's logical bytes can pass the disk's
+        // used bytes.
+        let (_, bytes, free) = walked.filter(|w| w.0.elapsed() < CHECK_EVERY)?;
+        let grown = bytes.saturating_add(free.saturating_sub(space.free));
+        let bound = if used <= cap / 10 * RELIEF { grown.min(used) } else { grown };
+        if bound > cap {
+            return None;
+        }
+        space.store_bytes = Some(bound);
+        Some(space)
     }
 
     /// The disk's room now (one `statvfs`) with `store_bytes` as given: no walk.
@@ -218,18 +376,31 @@ impl Hub {
     pub(super) fn relieve_store_pressure(
         self: &Arc<Self>,
         store: &crate::config::StoreConfig,
+        archive: &mut ArchivePressure,
     ) -> Option<Value> {
+        // Under its limits by a bound from the last walk: no walk (module docs). A bound over
+        // the real bytes that is still under the cap leaves no excess, as a walk would.
+        if let Some(bound) = self.store_pressure_bound(store)
+            && !bound.over()
+        {
+            archive.expire_attempts(Instant::now());
+            archive.observe(bound, false);
+            return None;
+        }
         let before = self.store_pressure(store)?;
+        archive.expire_attempts(Instant::now());
+        archive.observe(before, false);
         if !before.over() {
             return None;
         }
-        Some(self.store_pressure_pass(store, before))
+        Some(self.store_pressure_pass(store, before, archive))
     }
 
     fn store_pressure_pass(
         self: &Arc<Self>,
         store: &crate::config::StoreConfig,
         before: Pressure,
+        archive: &mut ArchivePressure,
     ) -> Value {
         let started = std::time::Instant::now();
         // 1. Compact every closed chat, any age (one pass at a time with `_acpmux/retention`).
@@ -242,11 +413,12 @@ impl Hub {
                 Err(e) => json!({"error": e.message}),
             }
         };
-        // 2. Cold-archive closed chats, oldest first, while still under pressure.
+        // 2. Cold-archive closed chats, oldest first, when pressure has risen.
         let mut now = self.store_pressure(store).unwrap_or(before);
         let mut archived = 0u64;
         let mut archived_freed = 0u64;
-        if !now.relieved() {
+        let archive_due = !now.relieved() && archive.rose(before);
+        if archive_due {
             let hosted = Self::live_host_sessions();
             let mut sessions: Vec<_> = self
                 .sessions()
@@ -268,6 +440,9 @@ impl Hub {
                 if self.rehydrated_lately(&session) {
                     continue;
                 }
+                if !archive.start_attempt(&session.id, Instant::now()) {
+                    continue;
+                }
                 let Ok(preview) = self.cold_archive_chat(&session, None, &hosted) else {
                     continue;
                 };
@@ -287,21 +462,24 @@ impl Hub {
             }
         }
         let after = self.store_pressure(store).unwrap_or(now);
+        archive.observe(after, archive_due);
         tracing::warn!(
             free_before = before.free,
             free_after = after.free,
             store_before = ?before.store_bytes,
             store_after = ?after.store_bytes,
             cap = ?before.cap,
+            archive_due,
             archived,
             "store pressure: compacted closed chats and cold-archived {archived} in {} ms{}",
             started.elapsed().as_millis(),
-            if after.over() { "; still over: nothing more acpmux may take" } else { "" }
+            if after.over() { "; still over" } else { "" }
         );
         json!({
             "before": before.json(),
             "after": after.json(),
             "compacted": compacted,
+            "coldArchiveRan": archive_due,
             "coldArchived": archived,
             "coldArchivedFreedBytes": archived_freed,
             "stillOver": after.over(),

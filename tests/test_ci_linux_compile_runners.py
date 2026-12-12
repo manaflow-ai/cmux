@@ -40,6 +40,7 @@ import unittest
 from pathlib import Path
 
 import yaml
+sys.path.insert(0, str(Path(__file__).resolve().parent)); import fork_pool; fork_pool.install()  # noqa: E402,E702  (RFD 0272: reads the fork pool pick as its GitHub-hosted label)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -153,6 +154,10 @@ CMUX_LINUX_TAILS = (
     CMUX_LINUX_TAIL,
     """|| fromJSON('["cmux-linux","cmux-has-netem"]') }}""",
     """|| fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }}""",
+    # A Docker-only job asks for a one-job VM by cmux-has-docker; netem stays for jobs that shape links.
+    """|| fromJSON('["cmux-linux","cmux-has-docker"]') }}""",
+    # backend.yml's Docker test job when no owned runner carries a Docker label (2026-12-08): Namespace.
+    """|| 'nscloud-ubuntu-24.04-amd64-8x32' }}""",
 )
 
 # `vars.LINUX_RUNNER` exactly; `vars.LINUX_RUNNER_DARWIN_CROSS` is its own knob.

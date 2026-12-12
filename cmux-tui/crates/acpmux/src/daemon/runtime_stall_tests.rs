@@ -483,6 +483,7 @@ fn a_stall_names_the_polls_threads_are_stuck_inside() {
 }
 
 /// The page-in count reads on the platforms the daemon runs on, and only grows.
+#[cfg(unix)]
 #[test]
 fn page_ins_read_and_grow() {
     let first = page_ins().expect("getrusage");
@@ -505,10 +506,10 @@ fn a_worker_blocked_in_a_named_poll_is_named_while_blocked() {
         std::sync::Arc::from("rpc test/blocks"),
         async move {
             inside.send(()).expect("send");
-            held.recv().expect("release");
+            held.recv_timeout(Duration::from_secs(30)).expect("the test never released the poll");
         },
     ));
-    entered.recv().expect("entered");
+    entered.recv_timeout(Duration::from_secs(10)).expect("the blocking poll never started");
     std::thread::sleep(STUCK_POLL + Duration::from_millis(100));
     let line = stuck_polls(&cmux_scope::polling::polling_now());
     release.send(()).expect("release");

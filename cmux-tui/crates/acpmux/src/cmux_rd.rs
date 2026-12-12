@@ -119,10 +119,10 @@ pub fn join_state(home: &Path) -> Join {
     if !matches!(crate::machine_record::load_at(home), Ok(Some(_))) {
         return Join::NotJoined;
     }
-    if crate::cli::cloud_join::copied_from_another_box_at(home) {
+    if crate::cloud_join::copied_from_another_box_at(home) {
         return Join::Copied;
     }
-    match crate::cli::cloud_join::joined_device_at(home) {
+    match crate::cloud_join::joined_device_at(home) {
         Some(device) if !loopback(&device.hub_origin) => Join::Joined,
         _ => Join::NotJoined,
     }

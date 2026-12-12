@@ -3,6 +3,17 @@ import { currentCloudPlan, useCloudTeams } from "../cloudMachines";
 import { cloudOptionsForSend } from "./cloudOptionsModel";
 import type { CloudOptionsPick, CloudOptionsState } from "./types";
 
+/// The composer's current project is authoritative once it has a value. The New Tab page can report the
+/// project it was showing earlier in the same generation while the composer is being changed.
+export function projectForCloudOptions(
+  projectDraft: string | undefined,
+  newTabProject: { page: number; project?: string } | undefined,
+  newTabGeneration: number,
+): string | undefined {
+  if (projectDraft !== undefined) return projectDraft;
+  return newTabProject?.page === newTabGeneration ? newTabProject.project : undefined;
+}
+
 /// A new chat's Cloud options, held per chat (App.tsx, with its run mode and environment pick, as
 /// chatCloudEnvironment.ts holds the environment), and remembered per project: a new chat in a project starts with the
 /// options last picked for it (https://github.com/manaflow-ai/cmux/issues/76080), else with nothing picked, so a pick

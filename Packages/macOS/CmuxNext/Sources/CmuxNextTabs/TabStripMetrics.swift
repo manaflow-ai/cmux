@@ -107,7 +107,7 @@ public struct TabStripMetrics: Equatable, Sendable {
     /// Horizontal padding inside the pill.
     public var groupChipPadding: CGFloat
     public var groupChipHeight: CGFloat
-    /// Diameter of the chip of an unnamed, expanded group.
+    /// Side of the rounded square chip of an unnamed, expanded group.
     public var groupChipDotSize: CGFloat
     /// Longer names are faded out.
     public var groupChipMaxNameWidth: CGFloat
@@ -255,7 +255,10 @@ public struct TabStripMetrics: Equatable, Sendable {
         groupChipOuterInset = Metrics.space1
         groupChipPadding = TabTunables.groupChipPadding.value
         groupChipHeight = max(Metrics.space6, Metrics.tabHeight - 2 * Metrics.space2)
-        groupChipDotSize = Metrics.space5 - Metrics.space1
+        // Even integer side (~60% of tab height across all densities: 14 / 16 / 18 / 20 / 22 pt) so the
+        // unnamed group chip reads as a clean rounded square with exact integer margins above and below.
+        let squareSide = min(groupChipHeight, Metrics.space6 + Metrics.space1)
+        groupChipDotSize = max(Metrics.space5, (squareSide / 2).rounded() * 2)
         groupChipMaxNameWidth = (Metrics.tabMaxWidth / 2).rounded()
         groupChipCountSpacing = Metrics.space2
         groupUnderlineHeight = TabTunables.groupUnderlineHeight.value
@@ -270,6 +273,13 @@ public struct TabStripMetrics: Equatable, Sendable {
 
     /// Token-derived metrics for the current density.
     public static var standard: TabStripMetrics { TabStripMetrics() }
+
+    /// Corner radius of an unnamed expanded group chip (a rounded square, never a circle).
+    /// Follows Helium's 8-on-28 proportional square curve and respects smaller user corner radii.
+    public static func groupSquareCornerRadius(side: CGFloat) -> CGFloat {
+        let cap = ((side * 8 / 28) * 2).rounded() / 2
+        return min(Metrics.buttonCornerRadius(proportionalTo: side), cap)
+    }
 }
 
 extension TabStripMetrics {

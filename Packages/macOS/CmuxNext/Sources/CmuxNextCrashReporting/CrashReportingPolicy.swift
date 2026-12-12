@@ -52,6 +52,8 @@ public nonisolated struct CrashReportingPolicy: Sendable, Equatable {
     /// Nil for a build that does not identify as cmux.
     public let channel: Channel?
     public let shouldStart: Bool
+    /// True when the `DisableTelemetry` managed MDM preference forces all telemetry off.
+    public let managedDisablesTelemetry: Bool
     /// `cmux-next@<CFBundleShortVersionString>+<CFBundleVersion>`.
     public let release: String
     /// `CFBundleVersion`.
@@ -80,6 +82,7 @@ public nonisolated struct CrashReportingPolicy: Sendable, Equatable {
         devTag = identity?.tag
         release = "cmux-next@\(shortVersion)+\(build)"
         dist = build
+        self.managedDisablesTelemetry = managedDisablesTelemetry
         let devAllowed = identity?.channel != .dev || processEnvironment[Self.devOptInKey] == "1"
         shouldStart = identity != nil && devAllowed && telemetryOptIn && !managedDisablesTelemetry
             && !Self.isTestProcess(processEnvironment, processName: processName)

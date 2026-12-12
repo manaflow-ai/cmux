@@ -589,6 +589,8 @@ impl Hub {
                 // Set by the server only where the caller may force (`server/requests.rs`).
                 can_force: req.force_admit,
                 person: false,
+                // A Chief's child is no Chief session: the saturated hold applies to it.
+                chief: false,
                 who: &who,
                 local: req.local,
                 peers: req.local,

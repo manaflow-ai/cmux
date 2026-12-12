@@ -14,7 +14,7 @@ use serde_json::Value;
 /// The text of `line` when it is Claude Code's own API error line on the chat's main loop: an
 /// assistant line marked `is_api_error_message`, or a `<synthetic>` one whose text starts with
 /// "API Error". None for any other line, a subagent's included (its own turn handles it).
-pub(super) fn text(line: &Value) -> Option<String> {
+pub(crate) fn text(line: &Value) -> Option<String> {
     if line.get("type").and_then(Value::as_str) != Some("assistant")
         || line.get("parent_tool_use_id").and_then(Value::as_str).is_some()
     {
@@ -53,9 +53,11 @@ pub(super) fn text(line: &Value) -> Option<String> {
 /// went wrong and the turn's last assistant line (`last`, [`text`]) was not an API error.
 /// A result's own text wins when it names the error (Claude Code puts it there too).
 pub(super) fn failure(result: &Value, last: Option<String>) -> Option<String> {
-    let last = last?;
     let own = result.get("result").and_then(Value::as_str).map(str::trim).unwrap_or("");
-    Some(if own.starts_with("API Error") { own.to_owned() } else { last })
+    if own.starts_with("API Error") {
+        return Some(own.to_owned());
+    }
+    last
 }
 
 /// The error codes Claude Code ends a finished turn with that fail none of it: auto mode did not

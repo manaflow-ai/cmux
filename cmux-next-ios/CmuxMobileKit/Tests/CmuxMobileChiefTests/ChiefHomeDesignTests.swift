@@ -167,6 +167,33 @@ import SwiftUI
         #expect(ChiefSettingsView.defaultModelLabel(chosen) == "Default")
     }
 
+    /// Lucas 2026-12-08: no "Default" item. While no model or effort is chosen the pickers select what
+    /// runs (GPT-6.1 Sol, the brain's level); an older Mac that names no model keeps "Default".
+    @Test func thePickersSelectWhatRunsWithNoDefaultItem() throws {
+        var new = try ChiefEngineReportDesignTests.newMacCodex()
+        new.choice.effort = nil
+        #expect(new.standingModelID == "gpt-6.1-sol")
+        #expect(ChiefSettingsView.modelSelection(new) == "gpt-6.1-sol")
+        #expect(new.standingEffort == "high")
+        #expect(ChiefSettingsView.effortSelection(new) == "high")
+        // A chosen value wins.
+        new.choice.model = "gpt-6.2"
+        new.choice.effort = "low"
+        #expect(ChiefSettingsView.modelSelection(new) == "gpt-6.2")
+        #expect(ChiefSettingsView.effortSelection(new) == "low")
+        // An older Mac: no model to name, so the Default item stays.
+        let old = try ChiefEngineReportDesignTests.olderMacCodex()
+        #expect(old.standingModelID == nil)
+        #expect(ChiefSettingsView.modelSelection(old) == "default")
+        // A resolved model the Mac does not offer to pick has no row to select.
+        let unlisted = ChiefEngineReport(engine: .init(harness: "claude", model: "opus", modelIsDefault: true),
+                                         offered: .init(models: [.init(id: "sonnet", name: "Claude Sonnet")]))
+        #expect(unlisted.standingModelID == nil)
+        // An effort the Mac does not offer keeps Default.
+        let odd = ChiefEngineReport(engine: .init(harness: "claude", effort: "minimal"), offered: .init(models: [], efforts: ["low", "high"]))
+        #expect(odd.standingEffort == nil && ChiefSettingsView.effortSelection(odd) == "default")
+    }
+
     /// F2: no Swift error dumps on the page.
     @Test func errorsAreSentences() {
         struct Weird: Error {}

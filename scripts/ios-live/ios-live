@@ -368,7 +368,7 @@ since() { perl -MTime::HiRes=time -e 'printf "%.2f\n", time - $ARGV[0]' "$1"; }
 
 # floor_said OUT: host.sh's Data floor refusal in OUT ("Data N GiB free, under the M GiB floor; ..."), or its disk cap's
 # ("Data N GiB free, under the M GiB a cold slot needs (...); no new cold slot here"), else nothing.
-floor_said() { grep -m 1 -o 'Data [0-9]* GiB free, under the [0-9]* GiB .*' < <(printf '%s\n' "$1") || true; }
+floor_said() { grep -m 1 -o -E 'Data [0-9]* GiB free, under the [0-9]* GiB .*|signing_only: .*' < <(printf '%s\n' "$1") || true; }
 
 # lease take, slot mode: your own slot first (a renewal), then the first free slot on any host.
 slot_take() {
@@ -409,15 +409,30 @@ slot_release() {
 }
 
 list_slots() {
-  local h free=0 total=0 line
+  local h free=0 total=0 reported=0 line out
   for h in "${hosts[@]}"; do
     host="$h"; slot=""
+    if out="$(host_sh slots)"; then
+      reported=$((reported + 1))
+    else
+      echo "ios-live: $h did not report slots (exit $?)" >&2
+      [[ -z "$out" ]] || printf '%s\n' "$out" >&2
+      continue
+    fi
     while IFS= read -r line; do
       [[ "$line" =~ ^[0-9]+$'\t' ]] || continue
       total=$((total + 1)); [[ "$line" == *$'\t'free ]] && free=$((free + 1))
       echo "$h/$line"
-    done < <(host_sh slots || echo "$h unreachable" >&2)
+    done < <(printf '%s\n' "$out")
   done
+  if (( reported == 0 )); then
+    echo "free: unknown (no host reported slots)"
+    return 1
+  fi
+  if (( reported < ${#hosts[@]} )); then
+    echo "free: unknown ($free of $total on $reported of ${#hosts[@]} hosts)"
+    return 1
+  fi
   echo "free: $free of $total"
 }
 

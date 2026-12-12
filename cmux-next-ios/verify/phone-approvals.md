@@ -102,6 +102,12 @@ The first channel of every link is `auth`:
      link, 3 new keys per device and 6 in all per 10 minutes, 10 minutes of
      silence for a device after a refusal). `pair_request` carries
      `registered_at_ms`, the device's registration date, for the dialog.
+     The first `{pending}` is `{"pending":true,"asked":false}`: the phone is held while the app
+     decides, and the app may let it in by itself (its stored list still loading after a relaunch,
+     a tagged dev build's own phone, Approve Phone Requests Automatically). hostd sends
+     `{"pending":true,"asked":true}` only once the app's `pair_asking` line names the request (its
+     prompt, or a row in Settings > Mobile). The phone says "Approve this iPhone on <Mac>" only for
+     that, or for a plain `{pending}` from an older Mac; a held phone shows its usual loading state.
 5. A channel the phone opens after `auth` waits for its outcome, at most
    the signature and approval waits, so a link still opens its workspaces,
    chats and Feed channels at once (fast connect). It is served only if

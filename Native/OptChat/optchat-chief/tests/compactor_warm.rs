@@ -7,9 +7,7 @@ mod common;
 
 use common::*;
 use optchat_chief::acpmux::Family;
-use optchat_chief::compactor::{
-    AcpmuxCompactor, COMPACTOR_SESSIONS, CompactorSpec, Slots, compactor_spec,
-};
+use optchat_chief::compactor::{AcpmuxCompactor, CompactorSpec, compactor_spec};
 use serde_json::json;
 
 fn warm_sessions(agents: &FakeAgents) -> Vec<String> {
@@ -45,8 +43,7 @@ fn the_start_up_probe_leaves_no_warm_claude_code_running() {
     };
     // Not shared: a warm-up runs on the caller's thread, so the assertions
     // below see it without waiting.
-    let compactor =
-        AcpmuxCompactor::new(agents.clone(), spec, Slots::new(COMPACTOR_SESSIONS)).with_warm(2);
+    let compactor = AcpmuxCompactor::new(agents.clone(), spec, slots()).with_warm(2);
 
     optchat_host::probe(&compactor, "SYS").unwrap();
     assert_eq!(

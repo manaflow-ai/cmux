@@ -1,0 +1,32 @@
+{
+ "description": "Invariant check: nightly-next-one ends green but its appcast upload wrote no feed and no step says why. The simulator must flag the run as a silent success (every success either publishes or shows a skip reason).",
+ "runs": [
+  {
+   "id": "push",
+   "event": "push",
+   "sha": "2222222222222222222222222222222222222222",
+   "at": 0,
+   "steps": {
+    "nightly-next-one": {
+     "upload_next_appcasts": {
+      "outputs": {
+       "feed_written": "false",
+       "feed_current": "false"
+      }
+     }
+    }
+   }
+  }
+ ],
+ "expect": {
+  "violations": [
+   "silent-success"
+  ],
+  "runs": {
+   "push": {
+    "conclusion": "success",
+    "published": false
+   }
+  }
+ }
+}

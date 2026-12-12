@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextAgentPane
 @testable import CmuxNextApp
 import CmuxNextDaemon
 import CmuxNextDesign
@@ -34,11 +33,11 @@ struct ClassicImportTests {
     @Test func previewIncludesInterruptedWorkspacesThatWillBeReplaced() {
         let plan = ClassicImportPreview(counts: ClassicImportReply.Preview(workspaces: 0, cleanupWorkspaces: 2),
                                         bundleID: "com.cmuxterm.app", savedAt: 1, classicRunning: false)
-        let lines = plan.promptLines(atLaunch: false)
+        let lines = plan.promptLines()
         #expect(lines.last == ClassicImportPreviewStrings.interruptedClose(2), "\(lines)")
-        // The launch's prompt says where the import waits; its Cancel reads Not Now.
-        let launch = plan.dialogSpec(atLaunch: true)
-        #expect(launch.lines.last == ClassicImportPreviewStrings.later && launch.cancelButton?.title == ClassicImportPreviewStrings.notNow)
+        // One prompt for the launch and Settings › Import: the same lines, and its Cancel reads Not Now.
+        let spec = plan.dialogSpec()
+        #expect(spec.lines == lines && spec.cancelButton?.title == ClassicImportPreviewStrings.notNow)
     }
 
     /// What the import left: each workspace's pane trees by name, the SSH
@@ -99,18 +98,17 @@ struct ClassicImportTests {
         #expect(shapes.contains { $0.hasSuffix("|browser:https://example.com/docs,browser:https://example.org/)") }, "\(shapes)")
     }
 
-    /// A terminal that ran a Claude Code session comes over as an agent chat
-    /// resuming that session (acpmux adopt), where the terminal was.
-    @Test func anAgentSessionComesOverAsItsChat() async throws {
+    /// A terminal that ran a Claude Code session stays in its terminal.
+    @Test func anAgentSessionStaysInItsTerminal() async throws {
         let shapes = try await importClassic(Self.everything).shapes["full"] ?? []
-        #expect(shapes.contains { $0.hasPrefix("right(down(app|chat:claude)|") }, "\(shapes)")
+        #expect(shapes.contains { $0.hasPrefix("right(down(app|claude)|") }, "\(shapes)")
     }
 
     /// Once the agent exits, classic drops `terminal.agent` and keeps only the
-    /// session's `resumeBinding`; that session still comes over as its chat.
-    @Test func anEndedAgentSessionComesOverAsItsChat() async throws {
+    /// session's `resumeBinding`; its terminal remains in the same split.
+    @Test func anEndedAgentSessionStaysInItsTerminal() async throws {
         let shapes = try await importClassic(Self.everything) { Self.endingTheAgent($0, source: "agent-hook") }.shapes["full"] ?? []
-        #expect(shapes.contains { $0.hasPrefix("right(down(app|chat:claude)|") }, "\(shapes)")
+        #expect(shapes.contains { $0.hasPrefix("right(down(app|claude)|") }, "\(shapes)")
     }
 
     /// A binding classic did not get from the agent's own hook (here a session
@@ -137,7 +135,7 @@ struct ClassicImportTests {
             #expect(session.contains("/Users/cmux/p4rt-full/proj/app"), "the fixture's folders changed")
             return session.replacingOccurrences(of: "/Users/cmux/p4rt-full/proj/app", with: "/Users/cmux/p4rt-full/gone/app")
         }.shapes["full"] ?? []
-        #expect(shapes.contains { $0.hasPrefix("right(down(app|chat:claude)|") }, "\(shapes)")
+        #expect(shapes.contains { $0.hasPrefix("right(down(app|claude)|") }, "\(shapes)")
     }
 
     /// An SSH workspace opens on its host (classic: `cmux ssh cmux@127.0.0.1
@@ -180,10 +178,13 @@ struct ClassicImportTests {
             let ssh = #""terminal":{"isRemoteTerminal":true,"#
             #expect(session.contains(app) && session.contains(ssh), "the fixture's terminals changed")
             return session
+                .replacingOccurrences(of: #""currentDirectory":"/Users/cmux/p4rt-full/proj/app""#,
+                                      with: #""currentDirectory":"/Users/cmux/p4rt-full/proj/docs""#)
                 .replacingOccurrences(of: app, with: #""terminal":{"isRemoteTerminal":false,"scrollback":"$ make test\n\u001b[32mall 12 passed\u001b[0m\n","workingDirectory":"/Users/cmux/p4rt-full/proj/app"}"#)
                 .replacingOccurrences(of: ssh, with: #""terminal":{"isRemoteTerminal":true,"scrollback":"remote build log\n","#)
         }
         #expect(imported.shapes["ssh box"] != nil, "\(imported.shapes.keys.sorted())")
+        #expect(imported.probes["full/app"]?.contains("/proj/app") == true, "first terminal opened outside its saved folder")
         #expect(imported.probes["full/app"]?.contains("all 12 passed") == true, "\(imported.probes)")
         let remote = imported.probes.filter { $0.key.hasPrefix("ssh box/") }.values
         #expect(!remote.isEmpty && remote.allSatisfy { $0.contains("probe-42") && !$0.contains("remote build log") }, "\(imported.probes)")
@@ -205,19 +206,23 @@ struct ClassicImportTests {
             return session
         }
         for (tab, name) in [("logs", "api/logs"), ("web", "web"), ("db", "db")] {
-            let screen = imported.probes["split api/\(tab)"] ?? ""
+            let screen = try #require(imported.probes["split api/\(tab)"],
+                                      "missing \(tab); shapes: \(imported.shapes); probes: \(imported.probes); notice: \(imported.notice ?? "none")")
             #expect(screen.contains("saved in \(name)"), "\(tab): \(screen)")
             #expect(screen.components(separatedBy: "saved in ").count == 2, "\(tab) printed another terminal's scrollback: \(screen)")
         }
     }
 
-    /// A session acpmux cannot resume as a chat (its plan is the harness's
-    /// own terminal) stays a terminal in its folder, never a broken chat.
-    @Test func anAgentSessionAcpmuxCannotResumeStaysATerminal() async throws {
-        let shapes = try await importClassic(Self.everything, plan: { _, cwd in
-            ["kind": "terminal", "terminal": ["argv": ["claude", "--resume", "7f3c2a10-5b4e-4c8d-9a61-2e0f8b9d4c37"]], "cwd": cwd ?? ""]
-        }).shapes["full"] ?? []
-        #expect(shapes.contains { $0.hasPrefix("right(down(app|claude)|") }, "\(shapes)")
+    @Test func agentTerminalsKeepTheirScrollback() async throws {
+        let imported = try await importClassic(Self.everything, probe: true) { session in
+            session.replacingOccurrences(of: #""agent":{"kind":"claude""#, with: #""scrollback":"agent replay\n","agent":{"kind":"claude""#)
+        }
+        #expect(imported.probes["full/claude"]?.contains("agent replay") == true)
+    }
+
+    @Test func matchingTabsKeepTheirSelectedIndex() throws {
+        let layout = try JSONDecoder().decode(ClassicSessionLayout.self, from: Data(#"{"pane":{"tabs":[{},{}],"selected_tab":1}}"#.utf8))
+        #expect(layout.keeping { _ in true }?.panes.first?.selectedTab == 1)
     }
 
     /// The import's preview is a real gate: before the answer no saved
@@ -229,18 +234,8 @@ struct ClassicImportTests {
         #expect(imported.sshDestinations.isEmpty, "\(imported.sshDestinations)")
     }
 
-    /// acpmux's answer for a session it can adopt.
-    private nonisolated static func adoptPlan(_ adopt: AgentPaneAdopt, _ cwd: String?) -> [String: Any] {
-        ["kind": "adopt", "adopt": ["harness": adopt.harness, "agentSessionId": adopt.agentSessionId],
-         "sessionNew": [String: Any](), "cwd": cwd ?? ""]
-    }
-
-    /// Runs the action on `fixture` (after `edit`), with SSH workspaces
-    /// reaching this test's daemon and acpmux answering `plan`, and returns
-    /// what it opened.
     private func importClassic(_ fixture: URL, probe: Bool = false, confirm: Bool = true,
-                               _ edit: (String) -> String = { $0 },
-                               plan: @escaping (AgentPaneAdopt, String?) -> [String: Any] = ClassicImportTests.adoptPlan) async throws -> Imported {
+                               _ edit: (String) -> String = { $0 }) async throws -> Imported {
         let binary = try #require(SameTreeDaemonBinary.url)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("cn-classic-\(UUID().uuidString.prefix(8))")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -267,7 +262,11 @@ struct ClassicImportTests {
                                  stateDirectory: root.appendingPathComponent("state"), installKey: key),
             environment: { home.daemonEnvironment() })
         _ = NSApplication.shared
-        let services = AppServices(environment: AppEnvironment.current([:]))
+        var environment = AppEnvironment.current([:])
+        // Replay terminals have their own env, supplied by the app rather than the daemon.
+        // Keep their shell and home identical to the daemon's fixture, not the runner's login shell.
+        environment.terminalEnvironment.merge(home.daemonEnvironment()) { _, fixture in fixture }
+        let services = AppServices(environment: environment)
         AppActions.bind(services)
         services.windows.ordersWindowsIn = false
         services.onboarding.classicMigrationAtLaunch = false
@@ -276,7 +275,6 @@ struct ClassicImportTests {
             destinations.append(destination)
             return services.daemon
         }
-        services.onboarding.classicChatPlan = { adopt, cwd in AcpmuxChatOpenPlan(result: plan(adopt, cwd)) }
         services.daemon.start {
             DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil, clientHello: .init(installKey: key)),
                              endpointProvider: launcher.endpointProvider)
@@ -356,7 +354,7 @@ struct ClassicImportTests {
     /// The test shell (`/bin/sh`) has no replay hook: print the replay file
     /// by hand and read the screen once the shell is done with it.
     private static func printReplay(_ surface: SurfaceID, _ connection: DaemonConnection) async throws -> String {
-        try await connection.send(surface, text: "cat \"${CMUX_RESTORE_SCROLLBACK_FILE:-/dev/null}\"; echo probe-$((40+2))\r")
+        try await connection.send(surface, text: "pwd; cat \"${CMUX_RESTORE_SCROLLBACK_FILE:-/dev/null}\"; echo probe-$((40+2))\r")
         let deadline = ContinuousClock.now + .seconds(10)
         var text = ""
         while ContinuousClock.now < deadline {

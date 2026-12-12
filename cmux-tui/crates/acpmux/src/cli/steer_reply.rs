@@ -191,7 +191,7 @@ fn last_turn_end(row: &Value, turn: &str) -> Option<Result<Value>> {
 /// Turn `turn`'s end in session `id`'s log, if it is there.
 async fn logged_end(client: &Arc<Client>, id: &str, turn: &str) -> Result<Option<Result<Value>>> {
     let query = json!({"sessionId": id, "limit": 2000, "kinds": ["turn_result"]});
-    let events = crate::cli::output::with_older(client, query).await?;
+    let events = crate::output::with_older(client, query).await?;
     let of_turn = |e: &Value| turn_end(method::MUX_EVENT, e).filter(|(t, _)| t == turn);
     Ok(events.iter().rev().find_map(of_turn).map(|(_, end)| end))
 }

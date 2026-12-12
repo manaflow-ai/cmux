@@ -183,6 +183,35 @@ describe("listen-only sockets end with their token (P0)", { timeout: 60_000 }, (
     expect(sock.frames.some((f) => f.t === "result")).toBe(false)
   })
 
+  it("ConversationDO never sends live frames to an expired subscribed socket", async () => {
+    const s = await cases.find((c) => c.name === "ConversationDO")!.setup()
+    const sock = await listen(s.stub, s.entity, { ...s.principal, expires_at: Date.now() + 600_000 })
+    await runInDurableObject(s.stub, async (instance) => {
+      const ws = instance.ctx.getWebSockets()[0]!
+      const att = ws.deserializeAttachment() as { principal: Record<string, unknown> }
+      // Model expiry between the last authorized frame and the alarm; the socket remains open.
+      ws.serializeAttachment({ ...att, principal: { ...att.principal, expires_at: Date.now() - 1 } })
+      instance.toMembers(instance.boundEngine.currentState, null, JSON.stringify({ t: "step.delta", text: "private live output" }))
+    })
+    await sleep(50)
+    expect(sock.frames.some((f) => f.t === "step.delta")).toBe(false)
+    expect(sock.state.closed).toBe(4401)
+  })
+
+
+  it("ConversationDO still refuses an unauthorized run.live.get", async () => {
+    const s = await cases.find((c) => c.name === "ConversationDO")!.setup()
+    const sock = await listen(s.stub, s.entity, { ...s.principal, expires_at: Date.now() + 600_000 })
+    await runInDurableObject(s.stub, async (instance) => {
+      const ws = instance.ctx.getWebSockets()[0]!
+      const att = ws.deserializeAttachment() as { principal: Record<string, unknown> }
+      ws.serializeAttachment({ ...att, principal: { ...att.principal, identity: "session:other", user: "other" } })
+    })
+    sock.ws.send(JSON.stringify({ t: "run.live.get" }))
+    for (let i = 0; i < 50 && !sock.frames.some((f) => f.t === "error"); i++) await sleep(10)
+    expect(sock.frames).toContainEqual(expect.objectContaining({ t: "error", code: "auth.forbidden" }))
+  })
+
   it("revoking an install closes its sockets on other owners at once (instant revocation)", async () => {
     const sub = `sock-inst-${crypto.randomUUID().slice(0, 6)}`
     const u = await userOf(sub)

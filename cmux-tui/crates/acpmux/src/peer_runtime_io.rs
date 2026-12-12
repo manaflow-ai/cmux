@@ -1154,7 +1154,7 @@ impl Peer {
                             }
                             let notice = if m == method::MUX_SESSION_CHANGED {
                                 // Taken, not copied: nothing below reads it from `p`.
-                                let session = p.get_mut("session").map(Value::take).unwrap_or(Value::Null);
+                                let session = held_rows.session(&mut p);
                                 // Remote session_changed notifications carry the
                                 // peer name at the top level; older summaries
                                 // also carry it inside `session`.

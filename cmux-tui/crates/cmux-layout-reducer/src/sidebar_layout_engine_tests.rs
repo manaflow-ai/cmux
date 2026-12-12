@@ -266,6 +266,46 @@ fn a_collapsed_group_hides_its_whole_subtree() {
     assert!(row(&l, &w("a2")).is_some());
 }
 
+/// A collapsed group is its header alone, whichever workspace is active. `revealedWorkspaces` (the members an
+/// earlier rule kept drawing) is no option any more: a request that still carries it is read, and it changes nothing.
+#[test]
+fn a_collapsed_group_draws_no_member() {
+    let sections = || {
+        let shut = json!({"group": {"id": "shut", "name": "shut", "isCollapsed": true,
+                                    "workspaces": [ws("m0"), ws("m1"), ws("m2")]}});
+        vec![machine("local", "local", vec![shut, loose("after")])]
+    };
+    for options in [
+        json!({}),
+        json!({"activeWorkspaceId": "m1"}),
+        json!({"activeWorkspaceId": "after"}),
+        json!({"activeWorkspaceId": "m1", "revealedWorkspaces": {"shut": ["m0", "m2"]}}),
+    ] {
+        let l = layout(sections(), options.clone());
+        assert_eq!(keys(&l), [g("shut"), w("after")], "{options}");
+        assert!(row(&l, &g("shut")).is_some_and(|r| r.is_collapsed && r.child_count == 3));
+    }
+}
+
+/// A group of one member named as the group draws that member's row in the header's place while it is open. Collapsed,
+/// it draws its header like any other group, the active member too.
+#[test]
+fn a_collapsed_group_of_one_draws_its_header() {
+    let solo = |collapsed: bool| {
+        let group = json!({"group": {"id": "solo", "name": "solo", "isCollapsed": collapsed,
+                                     "workspaces": [ws("solo")]}});
+        vec![machine("local", "local", vec![group])]
+    };
+    let open = layout(solo(false), json!({"activeWorkspaceId": "solo"}));
+    assert_eq!(keys(&open), [w("solo")]);
+    assert!(row(&open, &w("solo")).is_some_and(|r| r.stands_for_group));
+    for options in [json!({}), json!({"activeWorkspaceId": "solo"})] {
+        let shut = layout(solo(true), options.clone());
+        assert_eq!(keys(&shut), [g("solo")], "{options}");
+        assert!(row(&shut, &g("solo")).is_some_and(|r| r.is_collapsed && !r.stands_for_group));
+    }
+}
+
 #[test]
 fn a_filter_keeps_the_path_to_a_deep_match() {
     let l = layout(nested(&[]), json!({"filterMatches": ["a1"]}));

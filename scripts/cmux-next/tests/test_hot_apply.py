@@ -834,9 +834,11 @@ class OtherSessions(unittest.TestCase):
         self.restarted, self.restart_works, self.surfaces, self.state_dirs = [], True, [], []
         self.exes = {}
         test = self
+        rust_live = self.hot.load("rust_live", "rust-live.py")
 
-        class Swapper:
+        class Swapper(rust_live.Swapper):
             def __init__(self, _cli, socket, state=None):
+                super().__init__(None, socket, state=state)
                 self.socket = socket
 
             def owner(self, _cli, timeout=60):
@@ -872,8 +874,8 @@ class OtherSessions(unittest.TestCase):
         self.addCleanup(setattr, self.hot.subprocess, "run", real_run)
         self.hot.outside_login_session = lambda: False
         # The Chief's daemon keeps its session in its own state dir, as on Leo's NIGHTLY.
-        self.real_owner_state_dir = self.hot.owner_state_dir
-        self.hot.owner_state_dir = lambda pid: "/u/.cmux/chief/default/tui" if pid == 200 else None
+        self.real_owner_state_dir = rust_live.owner_state_dir
+        rust_live.owner_state_dir = lambda pid: "/u/.cmux/chief/default/tui" if pid == 200 else None
 
     def tearDown(self):
         subprocess.run(["rm", "-rf", str(self.tmp)])

@@ -14,9 +14,9 @@ Packages/macOS/CmuxNext/Sources/CmuxNextApp/Server/ServerReachService.swift	1	th
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/SidebarSnapshot/SidebarSnapshotFile.swift	1	per build: BuildIdentity.daemonStateDirectory, a kept tag, else the bundle id
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Themes/WorkspaceBackgroundStore.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Windows/IncognitoWorkspaceLedger.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
-Packages/macOS/CmuxNext/Sources/CmuxNextApps/Customization/CustomizeFolder.swift	1	its default only: a DEV build's launch sets the variable that names its own file (BuildStatePaths.environment)
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFKeychainItem.swift	1	per build: one service name, but the account is the bundle id (forApplication), so each channel and tagged DEV build keeps its own Chromium key item (base a9ef9e2774)
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFProfileStorage.swift	1	per build: the bundle id's folder, the build key in a DEV build (BuildIdentity.stateFolderName), so two copies of one bundle id with their own tags never share it
+Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFSafeStorageKeyTag.swift	1	read only, nothing stored: the user's Application Support folder is the parent Chromium joins CrProductDirName to (GetDefaultUserDataDirectory), used to predict Chromium's Safe Storage key for this build's own root
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/ChromiumHost/ChromiumHostPrototype.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Core/BrowserDownloadHistory.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Core/SiteZoomLevels.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
@@ -37,7 +37,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextDesign/DesktopPicture.swift	1	per build:
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Launch/LaunchShell.swift	1	per build: the launch record and image store live in the folder named after the bundle id (a DEV build has its own); Library/Application Support itself is only read for this session's registry id
 Packages/macOS/CmuxNext/Sources/CmuxNextDevices/DeviceMachine.swift	1	shared on purpose: cmux-device-hub/machine.key is the one per-Mac key every build and cmux Remote derive this Mac's device id from (an input of this Mac, never a build's data); a dev build reads the same Mac identity, not nightly's state (base #44039)
 Packages/macOS/CmuxNext/Sources/CmuxNextFiles/MarkdownTableWidths/MarkdownTableWidthRepository.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
-Packages/macOS/CmuxNext/Sources/CmuxNextFloating/ChiefPet/ChiefAvatarUploads.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
+Packages/macOS/CmuxNext/Sources/CmuxNextFloating/Avatars/AvatarUploads.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/DaemonHomeSource+Attachments.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefAvatars.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefFiles.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)

@@ -99,10 +99,17 @@ extern "C" {
 
 int cmux_shim_flush_cookie_stores(int reply) {
   CefRefPtr<FlushReply> pending = new FlushReply(reply);
+  CefRefPtr<CefRequestContext> global = CefRequestContext::GetGlobalContext();
+  bool flushed_global = false;
   ForEachRequestContext([&](CefRefPtr<CefRequestContext> context) {
+    if (global && context->IsSame(global)) flushed_global = true;
     CefRefPtr<CefCookieManager> manager = context->GetCookieManager(nullptr);
     if (manager) manager->FlushStore(new FlushDone(pending));
   });
+  if (global && !flushed_global) {
+    CefRefPtr<CefCookieManager> manager = global->GetCookieManager(nullptr);
+    if (manager) manager->FlushStore(new FlushDone(pending));
+  }
   // The last FlushDone (or this reference, when no store took one) sends the REPLY.
   return 1;
 }

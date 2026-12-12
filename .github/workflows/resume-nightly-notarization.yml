@@ -264,8 +264,8 @@ jobs:
       - name: Cleanup keychain
         if: always()
         run: |
-          ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
-            || security delete-keychain build.keychain >/dev/null 2>&1 || true
+          ./scripts/ci/signing-keychain.sh delete \
+            || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
           rm -f /tmp/cert.p12
 
   verify-stapled:
@@ -292,7 +292,6 @@ jobs:
         with:
           name: cmux-${{ inputs.channel }}-notarization-verified-${{ inputs.variant }}-${{ github.run_id }}
           path: recovered
-
       - name: Verify the exact stapled DMG artifact
         env:
           REQUESTED_CHANNEL: ${{ inputs.channel }}

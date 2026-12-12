@@ -17,6 +17,11 @@
 //! does not adopt. The projection itself stays readable and writable for
 //! older apps; after the migration the two are not kept in sync.
 //!
+//! A record's lists are parts: rows of their own, written one entry at a
+//! time by a patch (`window_record_parts.rs`, `window_record_patch.rs`). The
+//! row here is then the record's head. A record put whole (an app without
+//! patches) is at most [`MAX_RECORD_BYTES`]; a record in parts has no limit.
+//!
 //! Gap: the owner is not authenticated yet. The daemon trusts the
 //! `install_id` a request names (client-enforced single writer) until
 //! connections carry an authenticated install identity.
@@ -87,6 +92,7 @@ pub(crate) fn create_window_record_schema(transaction: &Transaction<'_>) -> anyh
            PRIMARY KEY(install_id, window_id)
          );",
     )?;
+    super::window_record_parts::create_window_record_parts_schema(transaction)?;
     Ok(())
 }
 
@@ -174,12 +180,37 @@ pub(crate) fn record(
         .transpose()
 }
 
-/// Every record of every install, ordered by install then window.
+/// Every record of every install, ordered by install then window. A record
+/// in parts is read as a reader of a whole record expects it
+/// ([`readable_record`](super::window_record_parts::readable_record)).
 pub(crate) fn record_snapshots(connection: &Connection) -> anyhow::Result<Vec<Value>> {
+    use super::window_record_parts as parts;
     let mut statement = connection
         .prepare(&format!("SELECT {COLUMNS} FROM window_records ORDER BY install_id, window_id"))?;
     let rows = statement.query_map([], row)?.collect::<Result<Vec<_>, _>>()?;
-    rows.into_iter().map(|row| stored(row).map(|record| record.snapshot)).collect()
+    rows.into_iter()
+        .map(|row| {
+            let (install_id, window_id) = (row.0.clone(), row.1.clone());
+            let mut snapshot = stored(row)?.snapshot;
+            if let Some(head) = snapshot.get("record").filter(|record| parts::in_parts(record)) {
+                let record = parts::readable_record(connection, &install_id, &window_id, head)?;
+                set_field(&mut snapshot, "record", record)?;
+            }
+            Ok(snapshot)
+        })
+        .collect()
+}
+
+/// Set `field` of `value`: a snapshot or a change, which the daemon builds
+/// as a JSON object. The write is checked, not indexed: a value that is not
+/// an object is an error of the request that met it, never a panic of the
+/// daemon.
+pub(crate) fn set_field(value: &mut Value, field: &str, to: Value) -> anyhow::Result<()> {
+    let Some(fields) = value.as_object_mut() else {
+        anyhow::bail!("window record: no field {field} in a value that is not a JSON object");
+    };
+    fields.insert(field.to_string(), to);
+    Ok(())
 }
 
 /// Write one record at `revision` (insert or replace) and return its

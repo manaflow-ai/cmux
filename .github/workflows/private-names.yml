@@ -34,13 +34,14 @@ env:
 
 jobs:
   check:
+    container: ${{ '' }}
     # Agent gate: a person's pull request skips it (Leo 2026-11-29, scripts/ci/pr_author.py).
     # edited also fires for changes that move nothing this job reads; it runs only when the title, body or base moved.
     if: ${{ (github.event.action != 'edited' || github.event.changes.title || github.event.changes.body || github.event.changes.base) && (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && (github.repository_owner == 'manaflow-ai' && github.event.pull_request.head.repo.full_name == github.repository) }}
     permissions:
       contents: read
       pull-requests: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it on our runners
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.run_attempt == 1 && 'cmux-linux' || 'nscloud-ubuntu-24.04-amd64-2x4') }} # frozen-label: holds a secret, the CI owner keeps it on our runners
     # The checker fetch's wait (at most 240 s) and the checker's PRIVATE_NAMES_READ_BOUND_S (300 s), inside 10 minutes.
     timeout-minutes: 10
     steps:
@@ -64,8 +65,13 @@ jobs:
             cmux
           permission-contents: read
           permission-pull-requests: read
+      # With CMUX_BOT_APP_ID set this mints the same App as the step above (same key, same repositories, same
+      # installation budget), so a second token bought nothing the first lacked and cost an API call and a step
+      # on every run. It now runs only when the cmux-bot mint gave no token or the variable is unset (then it is
+      # the routing App, a different budget).
       - name: Mint the private checker read token (routing App)
         id: route-token
+        if: steps.bot-token.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0

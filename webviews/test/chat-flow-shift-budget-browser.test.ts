@@ -38,7 +38,7 @@ import type { BoxShift } from "../src/gallery/shift";
 import { COMPOSER_EDITOR } from "../src/agent-session/acpmux/composerSelectors";
 import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
 import { installBoxTracker, installBoxTrackerOnLoad } from "./support/boxTrackerPage";
-import { papercutPane } from "./support/papercutChat";
+import { loadThroughNetworkChange, papercutPane } from "./support/papercutChat";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import {
   BUDGET,
@@ -445,22 +445,70 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
     page.addInitScript(() => {
       const w = window as unknown as {
         cmuxFlowCls: number;
+        cmuxFlowClsBy: { value: number; line: string }[];
         cmuxFlowClsLive: boolean;
       };
       w.cmuxFlowCls = 0;
+      w.cmuxFlowClsBy = [];
       w.cmuxFlowClsLive = false;
       try {
         new PerformanceObserver((list) => {
           for (const entry of list.getEntries() as unknown as {
             value: number;
             hadRecentInput: boolean;
-          }[])
-            if (!entry.hadRecentInput) w.cmuxFlowCls += entry.value;
+            sources?: { node?: Node | null; previousRect: DOMRectReadOnly; currentRect: DOMRectReadOnly }[];
+          }[]) {
+            if (entry.hadRecentInput) continue;
+            w.cmuxFlowCls += entry.value;
+            // What moved: each source's box, from where to where (a row by its id).
+            for (const source of entry.sources ?? []) {
+              const node = source.node instanceof Element ? source.node : source.node?.parentElement;
+              const id = node?.closest("[data-row-id]")?.getAttribute("data-row-id");
+              const name = node
+                ? `${node.tagName.toLowerCase()}.${[...node.classList].slice(0, 2).join(".")}${id ? `[${id}]` : ""}`
+                : "?";
+              const { previousRect: from, currentRect: to } = source;
+              w.cmuxFlowClsBy.push({
+                value: entry.value,
+                line: `${name} y${Math.round(from.y)}->${Math.round(to.y)} h${Math.round(from.height)}->${Math.round(to.height)} (${entry.value.toFixed(4)})`,
+              });
+            }
+          }
         }).observe({ type: "layout-shift", buffered: true });
         w.cmuxFlowClsLive = true;
       } catch {
         // WebKit: no layout-shift entries.
       }
+      // The live line's place in the viewport, each painted frame (both engines): reply text that
+      // streams in above it must not push it down the pane.
+      const live = window as unknown as { cmuxLiveTops: number[] };
+      live.cmuxLiveTops = [];
+      const sample = () => {
+        const row = document.querySelector<HTMLElement>('.acpmux-row[data-row-id="thinking-live"]');
+        const box = row?.getBoundingClientRect();
+        if (box && box.height > 0) live.cmuxLiveTops.push(Math.round(box.top * 10) / 10);
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    });
+  /** The layout-shift sources since the last read, largest first (empty in WebKit). */
+  const takeClsBy = (page: Page) =>
+    page.evaluate(() => {
+      const w = window as unknown as { cmuxFlowClsBy?: { value: number; line: string }[] };
+      const by = (w.cmuxFlowClsBy ?? [])
+        .sort((a, b) => b.value - a.value)
+        .slice(0, 4)
+        .map(({ line }) => line);
+      w.cmuxFlowClsBy = [];
+      return by;
+    });
+  /** How far the live line travelled in the viewport since the last read (0 when it never showed). */
+  const takeLiveDrift = (page: Page) =>
+    page.evaluate(() => {
+      const w = window as unknown as { cmuxLiveTops?: number[] };
+      const tops = w.cmuxLiveTops ?? [];
+      w.cmuxLiveTops = [];
+      return tops.length > 0 ? Math.round((Math.max(...tops) - Math.min(...tops)) * 10) / 10 : 0;
     });
   const takeCls = (page: Page) =>
     page.evaluate(() => {
@@ -535,6 +583,7 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
   const measure = async (page: Page, step: string, play: () => Promise<void>, seeded: boolean) => {
     const composerBefore = await composerBottom(page);
     await takeCls(page);
+    await takeClsBy(page);
     await page.evaluate(() => window.cmuxBoxTracker!.start());
     if (seeded) await page.evaluate(SEED, seedArgs);
     await play();
@@ -552,6 +601,7 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         frame,
       })),
       composer: Math.round(Math.abs((await composerBottom(page)) - composerBefore) * 10) / 10,
+      clsBy: await takeClsBy(page),
       cls: await takeCls(page),
     } satisfies StepReport;
   };
@@ -560,18 +610,46 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
   const runFlow = async (engine: string, flow: FlowName, seeded: boolean): Promise<StepReport[]> => {
     current = browsers.get(engine)!;
     const turn = `${engine}-${flow}-${++serial}`;
-    const page = await pane!.open({ width: 900, height: 760 }, async (page) => {
-      await installClsRecorder(page);
-      if (flow === "reload") {
-        await installBoxTrackerOnLoad(page);
-        if (seeded)
-          await page.addInitScript(SEED, {
-            ...seedArgs,
-            frames: 10,
-            once: true,
-          });
-      }
-    });
+    // What the page said, printed when the flow fails: a page that never draws a row waits out 120 s.
+    const said: string[] = [];
+    let opening: Page | undefined;
+    const tell = async (why: unknown) => {
+      const dom = await opening
+        ?.evaluate(() => ({
+          rows: document.querySelectorAll("article.acpmux-row").length,
+          scroll: document.querySelector(".acpmux-scroll") !== null,
+          text: document.body.innerText.slice(0, 300),
+        }))
+        .catch((error: unknown) => String(error));
+      console.log(
+        `flow-shift ${engine} ${flow} failed: ${String(why).slice(0, 300)}\n  dom ${JSON.stringify(dom)}\n  ${said.slice(-20).join("\n  ")}`,
+      );
+    };
+    const page = await pane!
+      .open({ width: 900, height: 760 }, async (page) => {
+        opening = page;
+        page.on("pageerror", (error) => said.push(`pageerror ${error.message}`));
+        page.on("console", (message) => {
+          if (message.type() === "error" || message.type() === "warning")
+            said.push(`${message.type()} ${message.text()}`);
+        });
+        page.on("crash", () => said.push("crash"));
+        await installClsRecorder(page);
+        if (flow === "reload") {
+          await installBoxTrackerOnLoad(page);
+          if (seeded)
+            await page.addInitScript(SEED, {
+              ...seedArgs,
+              frames: 10,
+              once: true,
+            });
+        }
+      })
+      .catch(async (error: unknown) => {
+        await tell(error);
+        await opening?.close();
+        throw error;
+      });
     try {
       const report: StepReport[] = [];
       if (flow === "reload") {
@@ -581,10 +659,16 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         if (seeded) await page.evaluate(() => sessionStorage.setItem("cmuxSeedShift", "1"));
         // The tracker starts on the new document's DOMContentLoaded; the clock stops once the chat is
         // back and has held still.
-        await page.reload();
         // The newest row, not Answer 10: by the reload flow the earlier flows' turns push Answer 10 past the
-        // transcript's mounted history, and a shelved row (#58987) reads as not visible.
-        await page.locator(TRANSCRIPT_ROW).last().waitFor({ state: "attached", timeout: 120_000 });
+        // transcript's mounted history, and a shelved row (#58987) reads as not visible. A load the runner's
+        // network change broke is loaded again (papercutChat.ts loadThroughNetworkChange).
+        await loadThroughNetworkChange(
+          page,
+          () => page.reload(),
+          (timeout) => page.locator(TRANSCRIPT_ROW).last().waitFor({ state: "attached", timeout }),
+          120_000,
+          (line) => console.log(`flow-shift ${engine} ${flow}: ${line}`),
+        );
         await settle(page);
         const shift: BoxShift = await page.evaluate(() => window.cmuxBoxTracker!.stop());
         const follow = shift.follow!;
@@ -624,7 +708,10 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         for (const text of await page.locator(TRANSCRIPT_ROW).allInnerTexts())
           rowsBefore.set(text, (rowsBefore.get(text) ?? 0) + 1);
         for (const [index, [step, play]] of flows(turn)[flow].entries()) {
+          // The send flow's reply streams in over a live line that stays where it first showed.
+          if (flow === "send" && step === "reply") await takeLiveDrift(page);
           report.push(await measure(page, step, () => play(pane!, page), seeded && index === 1));
+          if (flow === "send" && step === "reply" && !seeded) expect(await takeLiveDrift(page)).toBeLessThanOrEqual(1);
           if (SHOWS[step]) expect(await page.locator(".acpmux-scroll").innerText()).toMatch(SHOWS[step]!);
         }
         // The flow drew what it plays (a fixture that renders nothing would pass with 0px): rows it did
@@ -644,10 +731,13 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
           `flow-shift ${engine} ${flow}${seeded ? " (seeded)" : ""} ${entry.step}: stray ${entry.stray}px composer ${entry.composer}px cls ${entry.cls} ${entry.strays
             .slice(0, 2)
             .map((stray) => `${stray.label} ${stray.dy}px`)
-            .join("; ")}`.slice(0, 380),
+            .join("; ")}${entry.cls ? ` cls by ${entry.clsBy?.join("; ")}` : ""}`.slice(0, 700),
         );
       reports[`${engine} ${flow}${seeded ? " seeded" : ""}`] = report;
       return report;
+    } catch (error) {
+      await tell(error);
+      throw error;
     } finally {
       await page.close();
     }

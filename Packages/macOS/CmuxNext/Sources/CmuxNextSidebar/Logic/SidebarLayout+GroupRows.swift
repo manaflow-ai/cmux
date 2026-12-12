@@ -33,7 +33,7 @@ nonisolated extension SidebarLayout {
         // One member named as its group (`acpmux new --group X` names both X): the member's row alone, in
         // the header's place, where it draws as a live row (`SidebarLayout+SoleMember`).
         if let sole = soleMember(group, members, hasSubgroups: hasSubgroups, options: o),
-           let depth = liveDepth(of: sole, members, in: group, collapsed: groupCollapsed,
+           let depth = liveDepth(of: sole, members, collapsed: groupCollapsed,
                                  fold: SidebarDoneFoldID(section: section, group: group.id), options: o) {
             y = appendSoleMember(sole, of: group, treeDepth: depth, section: section,
                                  parent: index, machine: machineLabel, options: o, metrics: m, to: &rows, y: y)
@@ -54,23 +54,10 @@ nonisolated extension SidebarLayout {
         let memberRowsStart = rows.count
         defer { for i in memberRowsStart..<rows.count { rows[i].depth = group.depth + 1 } }
         y += m.groupHeaderHeight + m.rowSpacing
-        if groupCollapsed {
-            // The selected workspace, and one selected here before, stay visible members of a collapsed
-            // group: orientation without reopening it, and a click elsewhere removes no row.
-            let kept = members.indices.compactMap { i -> (Int, SidebarWorkspace)? in
-                guard case let .workspace(member) = members[i], o.shown(inCollapsed: group.id).contains(member.id) else { return nil }
-                return children.first(where: { $0.id == member.id }).map { (i, $0) }
-            }
-            for (n, (childIndex, ws)) in kept.enumerated() {
-                let content = o.rowContent(ws, machine: machineLabel)
-                let h = m.height(for: content)
-                rows.append(SidebarRow(key: .workspace(ws.id), y: y, height: h, section: section, group: group.id,
-                                       siblingIndex: childIndex, parentIndex: index, isLastInGroup: n == kept.count - 1,
-                                       isCollapsed: false, childCount: 0, groupColor: group.color, content: content))
-                y += h + m.rowSpacing
-            }
-            return
-        }
+        // A collapsed group draws its header and nothing under it: no member row, the active workspace's neither
+        // (user, 2026-12-08: "if the group is collapsed everything in it should be hidden, no exceptions, not even
+        // the active workspace"). Selecting a member leaves the group closed; Reveal Workspace in Sidebar opens it.
+        if groupCollapsed { return }
         let fold = SidebarDoneFoldID(section: section, group: group.id)
         let memberWorkspace: (Int) -> SidebarWorkspace? = { if case let .workspace(ws) = members[$0] { ws } else { nil } }
         let memberTree = treeRows(workspaceIDs(members), workspace: memberWorkspace, tree: o.sessionTree, filtering: filtering)

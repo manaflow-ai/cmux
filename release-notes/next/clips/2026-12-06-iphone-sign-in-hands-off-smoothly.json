@@ -7,5 +7,5 @@
     {"title": "Welcome, the email sheet, the address sent and the code step", "wait": 8},
     {"title": "The code is typed, signs in, and the sheet slides down over setup", "wait": 3.5, "clip": true}
   ],
-  "crop": [0, 0.25, 1, 0.75]
+  "crop": [0, 0.34, 1, 0.66]
 }

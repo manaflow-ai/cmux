@@ -41,7 +41,7 @@ public struct MarkdownBlock: Hashable, Sendable, Identifiable {
         case math(String)
         case rule
 
-        var needsWebRenderer: Bool {
+        public var needsWebRenderer: Bool {
             switch self {
             case .math: true
             case .paragraph(let text): MarkdownInlineMath.contains(text)

@@ -5,9 +5,9 @@
 //! home's lock without serving yet (a restart's handover), the listing waits for its socket.
 
 use super::{HANDOVER_RETRY, lock_has_live_holder};
-use crate::cli::errors::{AppError, Code};
 use crate::client::Client;
 use crate::config::{home, socket_path};
+use crate::errors::{AppError, Code};
 use anyhow::Result;
 use std::path::Path;
 use std::sync::Arc;

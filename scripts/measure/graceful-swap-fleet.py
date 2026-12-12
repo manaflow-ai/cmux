@@ -87,11 +87,11 @@ EDITS = {
                  "<InQuietRow.Provider value={true}>{children}",
                  "<InQuietRow.Provider value={true}><span style={{flex: \"none\", marginInlineEnd: 6}}>GSW</span>{children}"),
     # Over the search field: Settings has no title since Lawrence 2026-11-23 ("remove settings header"). The anchor
-    # is the sidebar's own tag, not the search field's props, which change (onRest, 2026-12-02, left this anchor
-    # matching nothing).
+    # is the search field's tag name alone: its props change (onRest, 2026-12-02, left a props anchor matching
+    # nothing), and so do the sidebar's (data-searching, #74622, left `<aside className="sidebar">` matching nothing).
     "settings": ("webviews/src/pages/settings/components/SettingsApp.tsx",
-                 '<aside className="sidebar">',
-                 '<aside className="sidebar"><span>GSW</span>'),
+                 "<SearchField ",
+                 "<span>GSW</span><SearchField "),
 }
 # Where each edit's marker draws (its "GSW" span), read in the chat pages' DOM when warm run 0 drew nothing: the
 # marker absent means the save never re-rendered the component; present means it drew out of the watched region.

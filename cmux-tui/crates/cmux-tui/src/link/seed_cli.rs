@@ -90,6 +90,7 @@ mod fetch;
 mod held;
 mod hop;
 mod link_speed;
+mod promote;
 mod pull;
 mod record;
 mod route;
@@ -97,6 +98,7 @@ mod route;
 pub(super) use hop::{
     abandon as hop_abandon, hop_bulk, hop_frozen, land, many_stashes, started as hop_started,
 };
+pub(super) use promote::refusal as promote_refusal;
 pub(super) use pull::bring_back;
 
 use std::path::{Path, PathBuf};
@@ -116,9 +118,15 @@ const USAGE: &str = "usage: cmux link seed push --socket PATH LOCAL_FOLDER REMOT
        (--store: the bundle through the content-addressed store, the cmux credential on stdin)
        cmux link seed clone --socket PATH --repo OWNER/NAME [--ref REF] REMOTE_FOLDER
        cmux link seed pull --socket PATH LOCAL_FOLDER REMOTE_FOLDER \
-[--or-copy | --base-head SHA --base-index SHA --base-work SHA]
-       cmux link seed fetch --socket PATH NEW_LOCAL_FOLDER REMOTE_FOLDER [--adopt] [--find-root]
-       cmux link seed move --from-socket PATH --socket PATH [LOCAL_FOLDER] FROM_FOLDER TO_FOLDER";
+[--or-copy | --base-head SHA --base-index SHA --base-work SHA] [--store PLATFORM|default]
+       cmux link seed fetch --socket PATH NEW_LOCAL_FOLDER REMOTE_FOLDER [--adopt] [--find-root] \
+[--store PLATFORM|default]
+       cmux link seed move --from-socket PATH --socket PATH [LOCAL_FOLDER] FROM_FOLDER TO_FOLDER
+       cmux link seed promote (--socket PATH [--store PLATFORM|default] | --undo) LOCAL_FOLDER \
+REMOTE_FOLDER
+       cmux link seed promote --status [--socket PATH] [--json] LOCAL_FOLDER REMOTE_FOLDER
+       (--store on pull, fetch and promote: the store whose root a promoted or candidate
+        folder keeps alive, the cmux credential on stdin)";
 
 /// Longest time between two `git.seed.status` requests (the first waits are shorter:
 /// [`super::spans::PollWait`]).
@@ -273,10 +281,14 @@ pub(super) fn run(args: &[String]) -> i32 {
         return if args.is_empty() { 64 } else { 0 };
     }
     // The held copy's own child ([`held::copy_rest`]), never typed by a person.
-    if let ["copy-rest", "--socket", socket, "--job", job, local, remote] =
-        args.iter().map(String::as_str).collect::<Vec<_>>().as_slice()
-    {
-        return held::copy_rest(Path::new(socket), job, Path::new(local), remote);
+    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["copy-rest", "--socket", socket, "--job", job, local, remote] => {
+            return held::copy_rest(Path::new(socket), job, Path::new(local), remote, false);
+        }
+        ["copy-rest", "--socket", socket, "--job", job, "--spare", local, remote] => {
+            return held::copy_rest(Path::new(socket), job, Path::new(local), remote, true);
+        }
+        _ => {}
     }
     // A folder from one machine to another as git, this Mac's folder untouched ([`hop`]): both
     // passes at once, as `cmux link agent move --sync relay [--sync-seed-local]` runs them.
@@ -333,8 +345,16 @@ pub(super) fn run(args: &[String]) -> i32 {
         println!("{}", SeedError::new("sync_failed", format!("{error:#}")).line());
         return 1;
     }
+    // The store a push sends through, and whose root a promote or a Bring Back of a promoted
+    // or candidate folder keeps alive (RFD 0206 option 3, `sync_cli::keep_root_alive`).
+    if let Some(store) = command.store()
+        && let Err(error) = sync_cli::store_from_stdin(store, &mut std::io::stdin().lock())
+    {
+        println!("{}", SeedError::new("unauthorized", error).line());
+        return 1;
+    }
     let answer = match command {
-        Command::Pull { socket, local, remote, base } => {
+        Command::Pull { socket, local, remote, base, .. } => {
             let (mut line, code) = pull::run(&socket, &local, &remote, base);
             // Where the pull went (`pull.read_here`, each git and machine request), as push reports it:
             // Bring Back's pre-freeze pull shows it under the move's `sync` step.
@@ -344,18 +364,27 @@ pub(super) fn run(args: &[String]) -> i32 {
             println!("{line}");
             return code;
         }
-        Command::Fetch { socket, local, remote, adopt, find_root } => {
+        Command::Promote { socket, local, remote, status: Some(json), .. } => {
+            let answer = promote::status(socket.as_deref(), &local, &remote);
+            match &answer {
+                Ok(line) if json => println!("{line}"),
+                Ok(line) => println!("{}", promote::human(line, &local)),
+                Err(error) if json => println!("{}", error.line()),
+                Err(error) => eprintln!("{} ({})", error.message, error.code),
+            }
+            return if answer.is_ok() { 0 } else { 1 };
+        }
+        Command::Promote { socket, local, remote, undo, status: None, .. } => {
+            let (line, code) = promote::run(socket.as_deref(), &local, &remote, undo);
+            println!("{line}");
+            return code;
+        }
+        Command::Fetch { socket, local, remote, adopt, find_root, .. } => {
             let (line, code) = fetch::run(&socket, &local, &remote, adopt, find_root);
             println!("{line}");
             return code;
         }
-        Command::Push { socket, local, remote, since_last, seed_only, head_first, store } => {
-            if let Some(store) = store
-                && let Err(error) = sync_cli::store_from_stdin(&store, &mut std::io::stdin().lock())
-            {
-                println!("{}", SeedError::new("unauthorized", error).line());
-                return 1;
-            }
+        Command::Push { socket, local, remote, since_last, seed_only, head_first, .. } => {
             let pushed = if since_last {
                 push_since_last(&socket, &local, &remote)
             } else if seed_only {
@@ -401,6 +430,8 @@ enum Command {
         local: PathBuf,
         remote: String,
         base: pull::Base,
+        /// `--store PLATFORM|default`: the store whose root Bring Back of a candidate refreshes.
+        store: Option<String>,
     },
     /// `head_first`: the chat's folder below LOCAL (`""` for LOCAL), as a start-chat copy.
     Push {
@@ -419,6 +450,18 @@ enum Command {
         git_ref: Option<String>,
         remote: String,
     },
+    /// Keep the Cloud copy as the source, or `undo` that (`promote.rs`). `socket` is needed
+    /// to promote, not to undo. `status` (`--status`, Some(`--json`)): only say the folder's row
+    /// and its next steps (`promote::status`), changing nothing.
+    Promote {
+        socket: Option<PathBuf>,
+        local: PathBuf,
+        remote: String,
+        undo: bool,
+        /// `--store PLATFORM|default`: the store whose root a promote keeps alive. Not with `undo`.
+        store: Option<String>,
+        status: Option<bool>,
+    },
     /// Transfer to This Mac of a folder this Mac never had (`fetch.rs`).
     Fetch {
         socket: PathBuf,
@@ -426,14 +469,30 @@ enum Command {
         remote: String,
         adopt: bool,
         find_root: bool,
+        /// `--store PLATFORM|default`: the store whose root a Bring Back with `adopt` refreshes.
+        store: Option<String>,
     },
+}
+
+impl Command {
+    /// The `--store` it names, configured before it runs ([`sync_cli::store_from_stdin`]).
+    fn store(&self) -> Option<&str> {
+        match self {
+            Self::Pull { store, .. }
+            | Self::Push { store, .. }
+            | Self::Promote { store, .. }
+            | Self::Fetch { store, .. } => store.as_deref(),
+            Self::Clone { .. } => None,
+        }
+    }
 }
 
 fn parse(args: &[String]) -> Option<Command> {
     let (action, rest) = args.split_first()?;
     let (mut socket, mut repo, mut git_ref, mut since_last) = (None, None, None, false);
     let (mut or_copy, mut seed_only, mut head_first, mut store) = (false, false, None, None);
-    let (mut adopt, mut find_root) = (false, false);
+    let (mut adopt, mut find_root, mut undo) = (false, false, false);
+    let (mut status, mut json) = (false, false);
     let (mut head, mut index, mut work) = (None, None, None);
     let mut positional = Vec::new();
     let mut rest = rest.iter();
@@ -447,6 +506,9 @@ fn parse(args: &[String]) -> Option<Command> {
             "--seed-only" => seed_only = true,
             "--adopt" => adopt = true,
             "--find-root" => find_root = true,
+            "--undo" => undo = true,
+            "--status" => status = true,
+            "--json" => json = true,
             "--head-first" => head_first = Some(rest.next()?.clone()),
             "--store" => store = Some(rest.next()?.clone()),
             "--base-head" => head = Some(rest.next()?.clone()),
@@ -473,7 +535,17 @@ fn parse(args: &[String]) -> Option<Command> {
     if head_first.is_some() && (action != "push" || since_last) {
         return None;
     }
-    if store.is_some() && action != "push" {
+    // `--store` on what sends or keeps a store root alive; never on `--undo`, which keeps none.
+    if store.is_some()
+        && (undo || !matches!(action.as_str(), "push" | "pull" | "fetch" | "promote"))
+    {
+        return None;
+    }
+    if ((undo || status) && action != "promote")
+        || (json && !status)
+        || (undo && status)
+        || (status && store.is_some())
+    {
         return None;
     }
     match (action.as_str(), positional.as_slice()) {
@@ -488,15 +560,32 @@ fn parse(args: &[String]) -> Option<Command> {
                     (None, true) => pull::Base::RecordOrCopy,
                     (None, false) => pull::Base::Record,
                 },
+                store,
             })
         }
         _ if base.is_some() || or_copy => None,
+        ("promote", [local, remote])
+            if plain && !since_last && !seed_only && !adopt && !find_root =>
+        {
+            if !undo && !status && socket.is_none() {
+                return None;
+            }
+            Some(Command::Promote {
+                socket,
+                local: PathBuf::from(local),
+                remote: absolute(remote)?,
+                undo,
+                store,
+                status: status.then_some(json),
+            })
+        }
         ("fetch", [local, remote]) if plain && !since_last && !seed_only => Some(Command::Fetch {
             socket: socket?,
             local: PathBuf::from(local),
             remote: absolute(remote)?,
             adopt,
             find_root,
+            store,
         }),
         _ if adopt || find_root => None,
         ("push", [local, remote]) if plain && !(seed_only && since_last) => Some(Command::Push {
@@ -652,7 +741,7 @@ fn push_full(
     if let Some(subpath) = head_first
         && let Some(hold) = held::take(&machine, &local, remote, subpath)?
     {
-        return held::copy(&machine, &local, remote, subpath, hold, Some(fallback));
+        return held::copy(&machine, &local, remote, subpath, hold, Some(fallback), false);
     }
     copy(&machine, &local, remote, Some(fallback))
 }
@@ -779,6 +868,11 @@ fn project_again(socket: &Path, local: &Path, remote: &str, key: &str) -> anyhow
 /// --sync seed` too. Its errors' codes are [`failure_code`]'s. A folder the last push projected
 /// is projected again ([`project_again`]).
 pub(super) fn push_since_last(socket: &Path, local: &Path, remote: &str) -> anyhow::Result<Pushed> {
+    // A promoted folder (RFD 0206 option 3) is the Cloud copy's now: refused before the
+    // deleted-source answer below, and before anything dials.
+    if let Some(refused) = promote::refusal(local, remote) {
+        return Err(refused);
+    }
     // A deleted source says so, as `cmux link sync push` does, and leaves the Cloud copy as it
     // is (RFD 0206): never a bare "cannot open".
     let canonical = std::fs::canonicalize(local).map_err(|error| {
@@ -818,6 +912,11 @@ pub(super) fn push_since_last(socket: &Path, local: &Path, remote: &str) -> anyh
             if partial {
                 return resume_partial(&machine, &local, remote);
             }
+        } else if pull::partial_reason(machine.socket, remote)?.is_some() {
+            // No fill to wait on, yet the machine folder is still partial (its copy ended short,
+            // then a promote and its `--undo` came between): the push resumes it all the same,
+            // so it deletes nothing there.
+            return resume_partial(&machine, &local, remote);
         }
         return copy(&machine, &local, remote, None);
     }
@@ -871,10 +970,13 @@ const PARTIAL: &str = "seed.partial";
 /// resumes on stderr first, so a move's card shows a step instead of silence.
 fn resume_partial(machine: &Machine<'_>, local: &Path, remote: &str) -> anyhow::Result<Pushed> {
     eprintln!("{}", json!({"progress": {"phase": "resume", "reason": "partial"}}));
+    // The resume deletes nothing on the machine (RFD 0206 goal 5): what landed and what the chat
+    // wrote there both stay, through the hold's head, its rest and the plain copy alike.
     if let Some(hold) = held::take(machine, local, remote, "")? {
-        return held::copy(machine, local, remote, "", hold, None);
+        return held::copy(machine, local, remote, "", hold, None, true);
     }
-    copy(machine, local, remote, None)
+    let summary = sync_cli::push_sparing(machine.socket, local, remote)?;
+    Ok(copied(machine, local, remote, &summary, None, None))
 }
 
 /// Why a full seed did not happen.
@@ -1025,6 +1127,7 @@ fn copied(
         filling: filling.map(str::to_owned),
         hop: None,
         snapshot: snapshot_base(local, remote),
+        promoted: None,
     };
     // A record that could not be kept only makes the next --since-last
     // answer seed.no_previous; the copy itself is done.
@@ -1090,6 +1193,7 @@ fn seed_record(machine: Option<String>, planned: &Planned, filling: Option<&str>
         filling: filling.map(str::to_owned),
         hop: None,
         snapshot: None,
+        promoted: None,
     }
 }
 
@@ -1854,6 +1958,29 @@ mod tests {
         ));
         assert!(parse(&args(&["push", "--socket", "/s", "/a", "/b", "--find-root"])).is_none());
         assert!(parse(&args(&["pull", "--socket", "/s", "/a", "/b", "--find-root"])).is_none());
+    }
+
+    #[test]
+    fn parses_a_store_on_what_sends_or_keeps_a_root_alive_only() {
+        let store = |list: &[&str]| parse(&args(list)).and_then(|c| c.store().map(str::to_owned));
+        for kept in [
+            &["push", "--socket", "/s", "/a", "/b", "--store", "default"][..],
+            &["pull", "--socket", "/s", "/a", "/b", "--or-copy", "--store", "default"],
+            &["fetch", "--socket", "/s", "/n", "/r", "--adopt", "--store", "default"],
+            &["promote", "--socket", "/s", "/a", "/b", "--store", "default"],
+        ] {
+            assert_eq!(store(kept).as_deref(), Some("default"), "{kept:?}");
+        }
+        assert!(matches!(
+            parse(&args(&["promote", "--socket", "/s", "/a", "/b"])),
+            Some(Command::Promote { store: None, .. })
+        ));
+        // `--undo` keeps no root; a clone sends nothing through the store.
+        assert!(parse(&args(&["promote", "--undo", "/a", "/b", "--store", "default"])).is_none());
+        assert!(
+            parse(&args(&["clone", "--socket", "/s", "--repo", "o/n", "/b", "--store", "default"]))
+                .is_none()
+        );
     }
 
     #[test]

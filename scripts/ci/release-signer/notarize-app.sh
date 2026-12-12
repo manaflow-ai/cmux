@@ -14,6 +14,7 @@
 # a mktemp -d directory (umask 077) that the EXIT trap removes, never on a
 # command line or in a signer process's environment.
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 [[ $# -eq 2 ]] || { echo "usage: $0 <app-path> <log-file>" >&2; exit 2; }
 APP="${1%/}" LOG="$2"

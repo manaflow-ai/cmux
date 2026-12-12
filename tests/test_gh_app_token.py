@@ -12,12 +12,16 @@ environment holds the App's credentials.
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import stat
 import subprocess
 import sys
 import tempfile
 import threading
+import time
+import types
+import types
 import unittest
 import unittest.mock
 import urllib.error
@@ -40,6 +44,9 @@ echo "${GH_TOKEN:-none} $*" >> "$state/log"
 left="$(cat "$state/${GH_TOKEN:-none}" 2>/dev/null || echo 0)"
 if [ "$left" -gt 0 ]; then
   echo $((left - 1)) > "$state/${GH_TOKEN:-none}"
+  case " $* " in
+    *" --include "*) if [ -f "$state/${GH_TOKEN:-none}.headers" ]; then cat "$state/${GH_TOKEN:-none}.headers"; fi ;;
+  esac
   cat "$state/${GH_TOKEN:-none}.err" >&2
   exit 1
 fi
@@ -73,13 +80,13 @@ class Harness:
         }
         install_env = {**self.env, "GH_APP_TOKEN": app_token, "GH_FALLBACK_TOKEN": FALLBACK}
         self.installed = subprocess.run(["bash", str(SCRIPT), "--install"], env=install_env,
-                                        capture_output=True, text=True, check=True)
+                                        capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
         self.shim = real / "gh"
         if self.github_path.exists():
             self.shim = Path(self.github_path.read_text().strip().splitlines()[-1]) / "gh"
         if budget:  # gh_budget_wait.sh installs after this wrapper, as in nightly.yml, and wraps it
             self.env["PATH"] = f"{self.shim.parent}:{self.env['PATH']}"
-            subprocess.run(["bash", str(BUDGET), "--install"], env=self.env, capture_output=True, text=True, check=True)
+            subprocess.run(["bash", str(BUDGET), "--install"], env=self.env, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
             self.shim = Path(self.github_path.read_text().strip().splitlines()[-1]) / "gh"
 
     def refuse(self, token: str, times: int, error: str) -> None:
@@ -139,6 +146,40 @@ class WrapperTests(unittest.TestCase):
             self.assertEqual(result.stdout, "ok api repos/o/r/actions/runs\n")
             self.assertEqual(h.calls(), [f"{APP} api repos/o/r/actions/runs", f"{FALLBACK} api repos/o/r/actions/runs"])
             self.assertEqual(h.waited(), 0)
+
+    def test_golden_verdict_owns_retry_after_both_tokens_are_refused(self) -> None:
+        workflow = (ROOT / ".github/workflows/nightly-golden-compile.yml").read_text()
+        record_step = workflow.split("- name: Record the verdict and alert on a failure\n", 1)[1].split("- name:", 1)[0]
+        attempts = re.search(r'GH_APP_TOKEN_ATTEMPTS: "(\d+)"', record_step)
+        h = self.harness(**({"GH_APP_TOKEN_ATTEMPTS": attempts[1]} if attempts else {}))
+        h.refuse(APP, 1, SECONDARY)
+        h.refuse(FALLBACK, 1, "gh: You have exceeded a secondary rate limit. (HTTP 403)")
+        (h.state / f"{FALLBACK}.headers").write_text("HTTP/2.0 403 Forbidden\nRetry-After: 121\n\n{}\n")
+        env = {**h.env, "PATH": f"{h.shim.parent}:{h.env['PATH']}"}
+        ci = str(ROOT / "scripts" / "ci")
+        if ci not in sys.path:
+            sys.path.insert(0, ci)
+        golden = importlib.reload(importlib.import_module("nightly_golden"))
+        sha = "a" * 40
+        # Patch only nightly_golden's time, not the shared module: subprocess.run(timeout=...) polls the
+        # child with time.sleep, and a global patch counted those polls (run 48440061079: 1374 calls).
+        nap = unittest.mock.Mock()
+        own_time = types.SimpleNamespace(**{**vars(time), "sleep": nap})
+        # Only nightly_golden's own time.sleep: patching the shared time module also counted subprocess's own wait
+        # polls (Python 3.12 on Linux sleeps 0.001 s doubling to 0.05 s in Popen.wait(timeout)), 157 calls in CI.
+        nap = unittest.mock.Mock()
+        own_time = types.SimpleNamespace(**{k: getattr(golden.time, k) for k in dir(golden.time) if not k.startswith("_")})
+        own_time.sleep = nap
+        with unittest.mock.patch.dict(os.environ, env, clear=True), \
+                unittest.mock.patch.object(golden, "time", own_time), \
+                unittest.mock.patch.object(golden, "move_golden", return_value=True) as move:
+            self.assertEqual(golden.record("o/r", sha, "success", "", "https://example.com/run"), 0)
+        nap.assert_called_once_with(121)
+        move.assert_called_once_with("o/r", sha)
+        self.assertEqual(h.waited(), 0)
+        self.assertEqual([call.split(maxsplit=3)[:3] for call in h.calls()], [
+            [token, "api", f"repos/o/r/statuses/{sha}"] for token in (APP, FALLBACK, APP)
+        ])
 
     def test_an_area_the_app_cannot_reach_goes_to_github_token_for_the_job(self) -> None:
         h = self.harness()

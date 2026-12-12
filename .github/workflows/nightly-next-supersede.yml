@@ -57,6 +57,7 @@ jobs:
           path: .supersede-tooling
           sparse-checkout: |
             scripts/ci/nightly_next_supersede.py
+            scripts/ci/ci_process_tree.py
             .gitmodules
           sparse-checkout-cone-mode: false
 
@@ -71,7 +72,6 @@ jobs:
             scripts/ci/delivery_workflows.py
             .gitmodules
           sparse-checkout-cone-mode: false
-
       - name: Drop an older nightly-next run that holds the tip's group and never started
         continue-on-error: true
         env:

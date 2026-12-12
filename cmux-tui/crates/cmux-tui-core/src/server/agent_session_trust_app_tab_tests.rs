@@ -8,6 +8,7 @@ use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use crate::server::agent_session_attach_tests::{
     Client, FakeAcpmux, Fixture, assert_code, mux_with, run as request, terminal_pane,
 };
+use std::path::PathBuf;
 use std::time::Duration;
 
 const APP: &str = "install:mac-app-1";
