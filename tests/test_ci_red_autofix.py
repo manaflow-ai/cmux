@@ -193,6 +193,21 @@ class HistoryTests(unittest.TestCase):
         self.assertTrue(confirmed)
         self.assertEqual(culprit["sha"], red)
 
+    def test_one_commit_range_that_misses_every_named_file_is_not_confirmed(self):
+        # cmux#72807 (2026-12-04): the red named only scripts/ci/r2-cache-host-store.test.sh (a test that read the
+        # runner's GITHUB_OUTPUT), the one commit since the last green was #72746, a Swift fix in another directory,
+        # and the bot reverted it as the "confirmed culprit". The revert removed `nonisolated deinit {}`, the Release
+        # compile broke, and no cmux NEXT nightly published until #74173.
+        red = commit(self.repo, {"Sources/App/View.swift": "nonisolated deinit {}\n"}, "Swift fix (#72746)")
+        commits = ra.range_commits(self.repo, self.good, red)
+        culprit, confirmed, suspects = ra.pick_culprit(commits, ["scripts/ci/r2-cache-host-store.test.sh"])
+        self.assertFalse(confirmed, "the only commit touches nothing the red names")
+        self.assertIsNone(culprit)
+        self.assertEqual(suspects, [])
+        culprit, confirmed, _ = ra.pick_culprit(commits, ["Sources/App/Other.swift"])
+        self.assertTrue(confirmed, "a commit in a named file's directory stays the culprit")
+        self.assertEqual(culprit["pr"], "72746")
+
     def test_truncated_range_confirms_no_culprit(self):
         # CodeRabbit 4691805817: past MAX_RANGE only the newest commits are read; an older one may be the culprit.
         commit(self.repo, {"pkg/a.py": "x = 2\n"}, "Old touch (#1)")
