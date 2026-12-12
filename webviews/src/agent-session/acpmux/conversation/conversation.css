@@ -3672,12 +3672,12 @@ body {
   .cv-shimmer__band.is-shimmer-active,
   .cv-row-shimmer.is-shimmer-active > .cv-row-shimmer__band {
     /* motion-allow: decorative loading sweep, 1s every 4s; runs only while visible and motion is allowed. */
-    animation: cmux-cadenced-shimmer-band var(--cv-shimmer-sweep-duration) steps(48, end) 1;
+    animation: cmux-cadenced-shimmer-band var(--cv-shimmer-sweep-duration) var(--cv-shimmer-sweep-ease, var(--cmux-ease-sweep)) 1;
   }
   .cv-shimmer__band.is-shimmer-active > .cv-shimmer__lit,
   .cv-row-shimmer.is-shimmer-active > .cv-row-shimmer__band > .cv-row-shimmer__lit {
     /* motion-allow: decorative loading sweep, 1s every 4s; runs only while visible and motion is allowed. */
-    animation: cmux-cadenced-shimmer-lit var(--cv-shimmer-sweep-duration) steps(48, end) 1;
+    animation: cmux-cadenced-shimmer-lit var(--cv-shimmer-sweep-duration) var(--cv-shimmer-sweep-ease, var(--cmux-ease-sweep)) 1;
   }
   :root[data-thinking-band] .cv-shimmer__band.is-shimmer-active,
   :root[data-thinking-band] .cv-row-shimmer.is-shimmer-active > .cv-row-shimmer__band {
@@ -3841,12 +3841,12 @@ body {
   .cv-shimmer__band.is-shimmer-continuous,
   .cv-row-shimmer.is-shimmer-continuous > .cv-row-shimmer__band {
     /* motion-allow: a look's opt-in loading sweep; runs only while visible and motion is allowed. */
-    animation: cmux-continuous-shimmer-band var(--cv-shimmer-period, 1250ms) linear var(--cv-shimmer-delay, 0ms) infinite;
+    animation: cmux-continuous-shimmer-band var(--cv-shimmer-period, 1250ms) var(--cmux-ease-sweep) var(--cv-shimmer-delay, 0ms) infinite;
   }
   .cv-shimmer__band.is-shimmer-continuous > .cv-shimmer__lit,
   .cv-row-shimmer.is-shimmer-continuous > .cv-row-shimmer__band > .cv-row-shimmer__lit {
     /* motion-allow: a look's opt-in loading sweep; runs only while visible and motion is allowed. */
-    animation: cmux-continuous-shimmer-lit var(--cv-shimmer-period, 1250ms) linear var(--cv-shimmer-delay, 0ms) infinite;
+    animation: cmux-continuous-shimmer-lit var(--cv-shimmer-period, 1250ms) var(--cmux-ease-sweep) var(--cv-shimmer-delay, 0ms) infinite;
   }
   :root[data-thinking-band] .cv-shimmer__band.is-shimmer-continuous,
   :root[data-thinking-band] .cv-row-shimmer.is-shimmer-continuous > .cv-row-shimmer__band {
