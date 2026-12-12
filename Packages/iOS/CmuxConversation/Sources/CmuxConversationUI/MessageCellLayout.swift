@@ -93,7 +93,7 @@ struct MessageCellLayout {
     /// Every balloon of the row (text, emoji, link card, pictures, documents), without the tail's drop: what
     /// VoiceOver outlines and a reply swipe grabs, whichever part the person touches.
     var balloonsFrame: CGRect {
-        let pieces = [bubbleFrame, emojiFrame, linkCardFrame].compactMap { $0 } + imageFrames + fileFrames
+        let pieces = [bubbleFrame, emojiFrame, linkCardFrame, cards?.cardFrame].compactMap { $0 } + imageFrames + fileFrames
         return pieces.reduce(CGRect.null) { $0.union($1) }
     }
 
