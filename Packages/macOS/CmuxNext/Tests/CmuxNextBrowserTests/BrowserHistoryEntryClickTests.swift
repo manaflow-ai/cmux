@@ -44,10 +44,10 @@ import Testing
 
     @Test func aHistoryRowPreservesCustomClickDispositions() {
         let mapping = BrowserLinkClickMapping(cmdClick: .linkPlacement, cmdShiftClick: .newWindow,
-                                              middleClick: .popup)
+                                              middleClick: .foregroundTab)
         #expect(BrowserHistoryEntryClick.opening(newTab: false, button: 0, command: true, shift: false, mapping: mapping) == .linkPlacement)
         #expect(BrowserHistoryEntryClick.opening(newTab: false, button: 0, command: true, shift: true, mapping: mapping) == .newWindow)
-        #expect(BrowserHistoryEntryClick.opening(newTab: false, button: 2, command: false, shift: false, mapping: mapping) == .popup)
+        #expect(BrowserHistoryEntryClick.opening(newTab: false, button: 2, command: false, shift: false, mapping: mapping) == .foregroundTab)
     }
 
     /// A chat link (`AgentPaneNavigation`): a middle click reads as Cmd-click, so its tab opens in the background.
