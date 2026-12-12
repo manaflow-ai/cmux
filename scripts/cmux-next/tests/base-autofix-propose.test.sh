@@ -88,7 +88,6 @@ out="$(TOKEN=push-app PR_TOKEN=pr run)"; grep -qx "proposed=7" < <(printf '%s\n'
 if grep '^push ' "$tmp/git-auth.log" | grep -vqF "push $(auth_of push-app)"; then
   fail "with no SOURCES_TOKEN the push did not carry TOKEN: $(cat "$tmp/git-auth.log")"
 fi
-mine-trash "$tmp/bin/git" 2>/dev/null || command rm -f "$tmp/bin/git"
 
 # 7. The decision in the workflow: push=refused proposes instead of repairing nothing. The Linux repair jobs
 #    still run into it; only the jobs that push straight to the branch (Mac exports, graph, pin) stay skipped.
