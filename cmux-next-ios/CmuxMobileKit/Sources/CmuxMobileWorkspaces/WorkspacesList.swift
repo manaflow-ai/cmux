@@ -198,7 +198,8 @@ public struct WorkspacesList: View {
     /// Live mode: each Mac's data phase (nil in mock mode: every list is live).
     private var phases: [String: MacDataMachine.Phase]? {
         guard store.tracksMacData else { return nil }
-        return Dictionary(macs.map { ($0.id, store.macDataPhase($0.id)) }, uniquingKeysWith: { first, _ in first })
+        // Rows held through a rebind are drawn as they were (`AppStore.macRowsPhase`).
+        return Dictionary(macs.map { ($0.id, store.macRowsPhase($0.id)) }, uniquingKeysWith: { first, _ in first })
     }
 
     private func listState(_ macID: String) -> WorkspaceInbox.ListState {

@@ -145,6 +145,13 @@ public final class AppStore {
     /// Live mode: Macs whose host refused this phone's workspace list while the link is up (``MacWorkspacesRefusal``).
     public internal(set) var macWorkspacesRefusal: [String: MacWorkspacesRefusal] = [:]
 
+    /// Live mode: Macs whose rows are still drawn as the Mac's own though their list reads last-known:
+    /// its channel is being bound again on a link that is up (``macRowsPhase(_:)``). The phone held
+    /// these rows live a moment ago and the Mac is reachable, so they are not dimmed for the second or
+    /// two a rebind takes; a list that is not back within the hold's bound dims then (cellular,
+    /// 2026-12-09: the list dimmed and brightened at every rebind, several times a minute).
+    public internal(set) var macRowsHeld: Set<String> = []
+
     /// Live mode: Macs whose workspace list is still being read (a bind, a rebind's try, a paged read
     /// that goes on) and is not whole yet. The list says "Updating…" while one of its Macs is here,
     /// whatever its data phase says: a long read over a slow relay, after a failure or under first

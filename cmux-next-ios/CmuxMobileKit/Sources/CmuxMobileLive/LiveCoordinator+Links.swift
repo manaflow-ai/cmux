@@ -129,6 +129,7 @@ extension LiveCoordinator {
             session.daemonError = nil
             self.store.replaceWorkspaces(macID: macID, with: part.workspaces)
             self.store.handleMacData(.received(count: part.workspaces.count), macID: macID)
+            self.endRowsHold(macID)
             // Part of the list: it says "Updating…" until whole, and a read that stops here is
             // watched by the list's bound (whichever path read it: a bind, a try, a refresh), never
             // left as if it were the list.
@@ -601,6 +602,8 @@ extension LiveCoordinator {
     func failWorkspaces(_ session: MacSession, _ reason: String, atOnce: Bool = false) {
         let macID = session.macID
         noteListReading(session, false)
+        // Said failed: rows held through a rebind are last-known now, and drawn so.
+        endRowsHold(macID, spent: true)
         store.setMacStarting(nil, macID: macID)
         session.daemonError = reason
         updateDiagnostics(session)
@@ -639,7 +642,12 @@ extension LiveCoordinator {
         // The bind's deadline no longer applies: each of the rebind's tries arms its own, and its last says so.
         session.workspacesTimeout?.cancel()
         session.workspacesTimeout = nil
-        if store.macData[macID]?.source == .live { store.handleMacData(.disconnected(at: Date()), macID: macID) }
+        if store.macData[macID]?.source == .live {
+            // The rows were the Mac's own until now and its link is up: they stay undimmed while the
+            // list binds again (`holdRows`).
+            holdRows(macID)
+            store.handleMacData(.disconnected(at: Date()), macID: macID)
+        }
         store.handleMacData(.connecting, macID: macID)
         // A list a rebind brought back that held a while: the next loss gets the tries over.
         if let held = session.workspacesRebindHeldSince, held.duration(to: instants.now()) >= RetryBounds.workspacesRebindHeld {
@@ -823,6 +831,29 @@ extension LiveCoordinator {
             guard self.store.macData[macID]?.source != .live else { return }
             self.store.handleMacData(.failed("Offline"), macID: macID)
         }
+    }
+
+    /// Keeps `macID`'s rows drawn as live for `rowsHoldGrace` after its list lost its channel on a
+    /// link that is up (``AppStore/macRowsHeld``): a rebind takes a second or two, and the rows were
+    /// current until the loss. One hold per time the list was live: a list that keeps losing its
+    /// channel without ever binding again dims when the first hold ends, and stays dimmed.
+    func holdRows(_ macID: String) {
+        guard rowsHolds[macID] == nil, !rowsHoldSpent.contains(macID) else { return }
+        store.holdMacRows(macID, true)
+        rowsHolds[macID] = Task { [weak self, clock] in
+            do { try await clock.sleep(for: Self.rowsHoldGrace) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.rowsHolds[macID] = nil
+            self.rowsHoldSpent.insert(macID)
+            self.store.holdMacRows(macID, false)
+        }
+    }
+
+    /// The Mac's list is live again (or its link is gone): no hold is left, and the next loss gets one.
+    func endRowsHold(_ macID: String, spent: Bool = false) {
+        rowsHolds.removeValue(forKey: macID)?.cancel()
+        if spent { rowsHoldSpent.insert(macID) } else { rowsHoldSpent.remove(macID) }
+        store.holdMacRows(macID, false)
     }
 
     /// The Mac answered: its offline hold ends unsaid.
@@ -1590,6 +1621,7 @@ extension LiveCoordinator {
         }
         store.replaceWorkspaces(macID: macID, with: tree.workspaces)
         store.handleMacData(.received(count: tree.workspaces.count), macID: macID)
+        endRowsHold(macID)
         // Rows of tabs and workspaces closed on the Mac or on this phone leave the Feed.
         feedStore.setOpenTabs(FeedOpenTabs(tree: tree), macID: macID)
         session.fedData = true
@@ -1659,7 +1691,10 @@ extension LiveCoordinator {
             if !session.showsFirstRows || reconnectQuietLeft(session, now: instants.now()) == .zero {
                 noteListReading(session, false)
             }
-        case .idle, .macOffline, .signedOut: noteListReading(session, false)
+        case .idle, .macOffline, .signedOut:
+            noteListReading(session, false)
+            // No link to vouch for the rows.
+            endRowsHold(macID, spent: true)
         }
         switch session.link.phase {
         case .idle:

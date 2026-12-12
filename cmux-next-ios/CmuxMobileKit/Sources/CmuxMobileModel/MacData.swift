@@ -132,6 +132,20 @@ extension AppStore {
         return macData[macID]?.phase ?? .idle
     }
 
+    /// The phase the Workspaces list draws `macID`'s rows by: ``macDataPhase(_:)``, but last-known
+    /// rows held as live (``macRowsHeld``) read live. Only how the rows are drawn follows it (dimmed,
+    /// and an agent's state hidden); what the list offers (Retry, edits) follows the data phase.
+    public func macRowsPhase(_ macID: String) -> MacDataMachine.Phase {
+        let phase = macDataPhase(macID)
+        if case .cached = phase, macRowsHeld.contains(macID) { return .live }
+        return phase
+    }
+
+    /// Holds `macID`'s last-known rows as live (true), or lets them be drawn as they are (false).
+    public func holdMacRows(_ macID: String, _ held: Bool) {
+        if held { macRowsHeld.insert(macID) } else if macRowsHeld.contains(macID) { macRowsHeld.remove(macID) }
+    }
+
     public func handleMacData(_ event: MacDataMachine.Event, macID: String) {
         var machine = macData[macID] ?? MacDataMachine()
         let before = machine.phase
