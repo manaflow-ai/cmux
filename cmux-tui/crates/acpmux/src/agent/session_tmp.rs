@@ -374,10 +374,7 @@ fn reopen_shut_dirs(dir: &Path) -> usize {
             continue;
         }
         let mode = meta.permissions().mode() & 0o7777;
-        if mode & 0o700 != 0o700
-            && std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode | 0o700))
-                .is_ok()
-        {
+        if mode & 0o700 != 0o700 && crate::home_fs::set_mode(&folder, mode | 0o700).is_ok() {
             changed += 1;
         }
         let Ok(entries) = std::fs::read_dir(&folder) else { continue };
