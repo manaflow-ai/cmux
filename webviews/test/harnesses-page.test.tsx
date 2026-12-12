@@ -391,16 +391,12 @@ test("a pending Start Chat cannot duplicate a launch or close the page early", a
   expect(closed).toEqual(["closed"]);
 });
 
-test("Install… opens the setup page of a harness with no install command in a browser tab", async () => {
+test("Pi installs its CLI and adapter from the Harnesses page", async () => {
   const calls: Call[] = [];
   const container = await renderPage(calls);
   await act(async () => row(container, "Pi")!.querySelector<HTMLButtonElement>("button")!.click());
-  expect(calls.filter((call) => call.method === "tab.open")).toEqual([
-    {
-      method: "tab.open",
-      params: { kind: "browser", text: "https://github.com/earendil-works/pi", keep: true },
-    },
-  ]);
+  expect(calls.find((call) => call.method === "shell.run")?.params.command).toBe(INSTALL_COMMANDS.pi);
+  expect(calls.some((call) => call.method === "tab.open")).toBe(false);
 });
 
 test("Install runs the install command in place, shows its progress, then checks the harness again", async () => {

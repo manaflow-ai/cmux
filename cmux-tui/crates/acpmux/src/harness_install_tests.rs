@@ -98,3 +98,22 @@ fn every_host_an_install_dials_is_listed_in_the_privacy_doc() {
         );
     }
 }
+
+#[test]
+fn pi_installs_the_maintained_cli_and_adapter() {
+    assert_eq!(
+        npm_packages("pi"),
+        &[("pi", "@earendil-works/pi-coding-agent"), ("pi-acp", "pi-acp")]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unusable_launcher_is_not_an_install() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("claude");
+    std::fs::write(&path, "#!/bin/sh\nexit 126\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(result_line("claude", &path)["installed"] != true);
+}
