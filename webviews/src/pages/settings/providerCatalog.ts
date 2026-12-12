@@ -241,7 +241,7 @@ export const providerCatalog: readonly CatalogProvider[] = [
     docsUrl: "https://grok.com/plans",
     mark: { agent: "grok" },
     families: ["grok"],
-    cloud: true,
+    cloud: false,
   },
   {
     id: "copilot",
