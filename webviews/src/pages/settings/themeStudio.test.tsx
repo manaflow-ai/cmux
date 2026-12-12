@@ -47,6 +47,33 @@ test("an override in a narrower scope shows inline, and Reset clears that level"
   expect(theme(page).querySelector('[data-override="workspace"]')).toBeNull();
 });
 
+test("a light/dark pair override names the scheme of the side in effect, not the raw pair", async () => {
+  for (const [scheme, want] of [
+    ["light", "Rose Pine Dawn"],
+    ["dark", "Dracula"],
+  ] as const) {
+    page = await renderCard(<ThemeStudio />, {
+      setup: (provider) =>
+        provider.setHost({
+          ...provider.host,
+          theme: {
+            ...provider.host.theme!,
+            system_scheme: scheme,
+            current: { room: null, workspace: "light:Rose Pine Dawn,dark:Dracula" } as Record<
+              ThemeLevel,
+              string | null
+            >,
+          },
+        }),
+    });
+    const note = theme(page).querySelector<HTMLElement>('[data-override="workspace"]')!;
+    expect(note.textContent).toContain(`Overridden in this workspace by ${want}`);
+    expect(note.textContent).not.toContain("light:");
+    page.unmount();
+    page = null;
+  }
+});
+
 test("only the space and workspace levels show an override; a stale terminal level shows none", async () => {
   page = await renderCard(<ThemeStudio />, {
     setup: (provider) =>
