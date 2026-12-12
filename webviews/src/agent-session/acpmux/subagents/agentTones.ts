@@ -26,7 +26,23 @@ export function hashTone(id: string): number {
 
 /// Tones a chat assigned, by agent id. Bounded: the oldest assignment is dropped first.
 const assigned = new Map<string, number>();
+/// Agent ids whose tone was pinned by the opening parent chat (`pinAgentTone`): never recolored.
+const pinned = new Set<string>();
 const ASSIGNED_LIMIT = 4096;
+
+/// Pins `id` to the tone its parent chat assigned (handshake/adopt/reveal `subagentTone`), so a
+/// subagent pane opening in a fresh WebView keeps the exact color the parent's row and tab use.
+export function pinAgentTone(id: string, tone: number): void {
+  if (!id || !Number.isInteger(tone) || tone < 0 || tone >= AGENT_TONES) return;
+  assigned.delete(id);
+  assigned.set(id, tone);
+  pinned.add(id);
+  if (assigned.size > ASSIGNED_LIMIT) {
+    const oldest = assigned.keys().next().value!;
+    assigned.delete(oldest);
+    pinned.delete(oldest);
+  }
+}
 
 /// The tone of the agent `id`: the one its chat assigned (`agentTones`), else its hash's.
 export function agentTone(id: string): number {
@@ -43,16 +59,20 @@ export function agentTones(agents: Iterable<TonedAgent>): Map<string, number> {
   const byStart = [...agents].sort(
     (a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );
-  // Agents this page already colored go first, so one found later (older history) never takes
-  // their tone; the rest follow in start order.
-  const ordered = [...byStart.filter(({ id }) => assigned.has(id)), ...byStart.filter(({ id }) => !assigned.has(id))];
+  // Pinned agents (handed over from a parent chat) go first, then agents this page already colored,
+  // so siblings or older history never take their tone; the rest follow in start order.
+  const ordered = [
+    ...byStart.filter(({ id }) => pinned.has(id)),
+    ...byStart.filter(({ id }) => !pinned.has(id) && assigned.has(id)),
+    ...byStart.filter(({ id }) => !pinned.has(id) && !assigned.has(id)),
+  ];
   const uses = Array.from({ length: AGENT_TONES }, () => 0);
   const tones = new Map<string, number>();
   for (const { id } of ordered) {
     if (tones.has(id)) continue;
     const kept = assigned.get(id);
     const least = Math.min(...uses);
-    let tone = kept !== undefined && uses[kept] === least ? kept : undefined;
+    let tone = kept !== undefined && (pinned.has(id) || uses[kept] === least) ? kept : undefined;
     if (tone === undefined) {
       const start = hashTone(id);
       for (let step = 0; step < AGENT_TONES; step++) {
@@ -78,6 +98,7 @@ export function agentTones(agents: Iterable<TonedAgent>): Map<string, number> {
 /// Forget every assignment (tests).
 export function resetAgentTones(): void {
   assigned.clear();
+  pinned.clear();
 }
 
 /// The shown chat's tones (App.tsx); undefined where none apply.

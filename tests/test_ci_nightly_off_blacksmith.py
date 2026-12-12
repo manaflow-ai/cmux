@@ -181,7 +181,9 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                 self.assertLess(ensure, names.index("Wait through GitHub API rate limits in this job's gh calls"))
                 self.assertLess(ensure, names.index(first_gh_step))
         script = (ROOT / "scripts/ci/nightly-steps/ensure-gh.sh").read_text()
-        self.assertIn("apt-get install -y -q gh", script)
+        # Linux takes the .deb without root: an owned cmux-need-secret* runner has no sudo.
+        self.assertIn("apt-get download -q gh", script)
+        self.assertIn("dpkg-deb -x", script)
         self.assertIn("HOMEBREW_NO_AUTO_UPDATE=1 \"$brew\" install gh", script)
         self.assertIn("https://cli.github.com/packages", script)
         self.assertIn("::error", script)
@@ -394,7 +396,18 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                 # On the nightly-only minis now, so never a hosted light job.
                 self.assertNotIn(f"nightly.yml#{name}", declared)
                 self.assertNotIn("pick-nightly-build-runner", jobs[name]["needs"])
-                self.assertNotIn("needs.pick-nightly-build-runner.outputs.", runs_on_text(jobs[name], name))
+                job = jobs[name]
+                if job.get("uses"):
+                    # A same-run reusable workflow (#80787): its one job runs on the runner_label its caller passes,
+                    # so that value is the route; the callee may not pick a runner of its own.
+                    callee = yaml.safe_load((ROOT / str(job["uses"]).removeprefix("./")).read_text(encoding="utf-8"))
+                    self.assertEqual([str(callee_job.get("runs-on")) for callee_job in callee["jobs"].values()],
+                                     ["${{ inputs.runner_label }}"])
+                    runs_on = str((job.get("with") or {}).get("runner_label") or "")
+                    self.assertTrue(runs_on.startswith("${{"), runs_on)
+                else:
+                    runs_on = runs_on_text(job, name)
+                self.assertNotIn("needs.pick-nightly-build-runner.outputs.", runs_on)
                 self.assertIsNone(workflow_jobs.resolve(jobs[name]).environment)
 
     def test_no_job_takes_a_mac_only_while_the_overflow_switch_is_on(self) -> None:
