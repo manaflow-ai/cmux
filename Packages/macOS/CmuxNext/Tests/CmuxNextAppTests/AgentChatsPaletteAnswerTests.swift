@@ -125,10 +125,11 @@ import Testing
         let windows = AcpmuxChatWindows()
         final class Owner {}
         let owner = Owner()
-        var changes = 0
+        var changes = 0, returns = 0
         var sent: [[String: any Sendable]] = []
+        windows.followAvailability(owner) { returns += 1 }
         windows.connected { (_: String, params: [String: any Sendable]) in sent.append(params) }
-        windows.followAvailability(owner) { changes += 1 }
+        windows.followRefills(owner) { changes += 1 }
         let stream = AgentChatsPalettePage.answers("prism", windows: windows, open: { _, _ in })
         let generation = try #require(sent.last?["gen"] as? UInt64)
         windows.requestFailed(AgentChatsPalettePage.window, generation: generation)
@@ -143,6 +144,7 @@ import Testing
                                       "full": true, "keys": ["codex:1"], "rows": [row]]
         windows.apply(try #require(AcpmuxChatWindows.Update(params: message)))
         #expect(changes == 1, "the retry's rows came: the palette asks the shown query again")
+        #expect(returns == 1, "only the connection: a busy refusal does not wake availability followers (sign-in enroll)")
         var again: [[PaletteItem]] = []
         for await answer in AgentChatsPalettePage.answers("prism", windows: windows, open: { _, _ in }) { again.append(answer) }
         #expect(again.first?.map(\.id) == ["chat:codex:1"], "\(again)")
