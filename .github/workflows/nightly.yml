@@ -325,6 +325,7 @@ jobs:
             echo "::warning::vars.CI_INFRA_PIN is not a full commit sha: this job runs its in-tree scripts/ci"; exit 0
           fi
           cache="${RUNNER_TOOL_CACHE:-${HOME:-/nonexistent}/.cache}/cmux-ci-infra"
+          m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           if [[ "$pin" =~ ^[0-9a-f]{40}$ ]]; then
             if [ -f "$cache/$pin/.complete" ] && [ -d "$cache/$pin/scripts/ci" ]; then
               src="$cache/$pin/scripts/ci"; sha=$(cat "$cache/$pin/.cmux-infra-sha" 2>/dev/null || true); how="local tool-cache (pin)"
@@ -337,26 +338,25 @@ jobs:
                 fi
               done
             done
-            if [ -z "$src" ] && [ -d "$cache" ]; then
-              best=""
-              for entry in "$cache"/*; do
-                name="${entry##*/}"
-                [[ "$name" =~ ^[0-9a-f]{40}$ ]] && [ -f "$entry/.complete" ] && [ -d "$entry/scripts/ci" ] || continue
-                if [ -z "$best" ] || [ "$entry/.complete" -nt "$best/.complete" ]; then best="$entry"; fi
-              done
-              if [ -n "$best" ]; then
-                src="$best/scripts/ci"; sha=$(cat "$best/.cmux-infra-sha" 2>/dev/null || true); how="local tool-cache"
-              fi
-            fi
           fi
           if [ -z "$src" ]; then
-            m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
             ref=refs/heads/ci-infra/stable; [[ "$pin" =~ ^[0-9a-f]{40}$ ]] && ref=$pin
             if [ -d "$m" ] && git --git-dir="$m" cat-file -e "${ref}^{tree}" 2>/dev/null; then
               mkdir -p "$work/mirror"
               if git --git-dir="$m" archive "$ref" scripts/ci 2>/dev/null | tar -x -C "$work/mirror" && [ -d "$work/mirror/scripts/ci" ]; then
                 src="$work/mirror/scripts/ci"; sha=$(git --git-dir="$m" show "$ref:.cmux-infra-sha" 2>/dev/null | tr -d '[:space:]' || true); how="local git mirror"
               fi
+            fi
+          fi
+          if [ -z "$src" ] && [ -z "$pin" ] && [ -d "$cache" ]; then
+            best=""
+            for entry in "$cache"/*; do
+              name="${entry##*/}"
+              [[ "$name" =~ ^[0-9a-f]{40}$ ]] && [ -f "$entry/.complete" ] && [ -d "$entry/scripts/ci" ] || continue
+              if [ -z "$best" ] || [ "$entry/.complete" -nt "$best/.complete" ]; then best="$entry"; fi
+            done
+            if [ -n "$best" ]; then
+              src="$best/scripts/ci"; sha=$(cat "$best/.cmux-infra-sha" 2>/dev/null || true); how="local tool-cache"
             fi
           fi
           [ -n "$src" ] || { echo "cmux-infra local overlay: no local copy present; using in-tree scripts/ci (zero network)"; exit 0; }
@@ -411,6 +411,7 @@ jobs:
     outputs:
       # Why: 2026-12-06-decide-no-build-when-no-app-input-changed.md
       should_build: ${{ steps.app-input-digest.outputs.skip_unchanged != 'true' && steps.saved-data.outcome != 'failure' && steps.decide.outputs.should_build || 'false' }}
+      decision_reason: ${{ steps.saved-data.outcome == 'failure' && 'The saved-data check refused the update.' || steps.app-input-digest.outputs.skip_unchanged == 'true' && 'The app input digest matches the published build.' || steps.decide.outputs.decision_reason }}
       head_sha: ${{ steps.decide.outputs.head_sha }}
       ci_infra_ref: ${{ steps.ci-infra-ref.outputs.sha }}
       short_sha: ${{ steps.decide.outputs.short_sha }}
@@ -513,7 +514,6 @@ jobs:
         with:
           ref: ${{ github.sha }}
           sparse: |
-            /.github/ci-infra.pin
             /scripts/ci/nightly-publication-marker.py
             /scripts/ci/app_input_digest.py
             /scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh
@@ -5019,6 +5019,7 @@ jobs:
             scripts/ci/github_refusal.py
             scripts/ci/deadline_http.py
             scripts/ci/gh_http.py
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Has the macOS matrix run today
         id: due
@@ -5177,6 +5178,7 @@ jobs:
             scripts/fuzz/macos-matrix/images.json
             scripts/ci/deadline_http.py
             scripts/ci/gh_http.py
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - &macos-matrix-legs
         name: Download the legs' verdicts
@@ -7252,7 +7254,7 @@ jobs:
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/shadow-compare-golden.sh" capture
       - name: Start the webview checks on the build commit
         if: ${{ !env.LEFT_SLOT }}
-        run: python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" webview-checks -- python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
+        run: command -v bun >/dev/null || PATH="$HOME/.bun/bin:$PATH"; python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" webview-checks -- python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
       - *x34
       - *x35
       - *x36
@@ -8495,6 +8497,79 @@ jobs:
           LIVE_CODE_MODULES_UPLOAD: ${{ runner.temp }}/live-code-modules-upload
         run: bash scripts/ci/nightly-steps/live-code-variant.sh publish "$BUILD" "$COMMIT" "$LIVE_CODE_DMG_IMMUTABLE" "$RUNNER_TEMP/live-code/live-code-modules-$COMMIT.tar.gz" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"
 
+  nightly-shipping-summary:
+    needs: [decide, runner-preflight, build-nightly-app, build-sign-notarize-nightly, verify-signed-nightly, verify-final-dmg-nightly, nightly-next-build, nightly-next-one, publish-nightly]
+    if: ${{ !cancelled() }}
+    runs-on: *nightly-control-runner
+    timeout-minutes: 5
+    permissions: {}
+    continue-on-error: true
+    steps:
+      - name: Summarize this attempt's shipping result
+        shell: bash
+        env:
+          PUBLISH_RESULT: ${{ needs.publish-nightly.result }}
+          PUBLISH_ATTEMPT: ${{ needs.publish-nightly.outputs.attempt }}
+          PUBLISH_REFUSED: ${{ needs.publish-nightly.outputs.refused }}
+          ALREADY_PUBLISHED: ${{ needs.publish-nightly.outputs.already_published }}
+          REFUSAL_REASON: ${{ needs.publish-nightly.outputs.refusal_reason }}
+          TRACK: ${{ needs.decide.outputs.track }}
+          SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
+          FEED_WRITTEN: ${{ needs.publish-nightly.outputs.feed_written }}
+          FEED_CHECK: ${{ needs.publish-nightly.outputs.feed_check }}
+          TAG_STATUS: ${{ needs.publish-nightly.outputs.tag_status }}
+          DECIDE_RESULT: ${{ needs.decide.result }}
+          DECISION_REASON: ${{ needs.decide.outputs.decision_reason }}
+          BUILD_SUCCEEDED: ${{ needs.build-nightly-app.result == 'success' || needs.nightly-next-build.result == 'success' || needs.nightly-next-one.result == 'success' }}
+          PREREQUISITE_FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+          ONE_JOB_FEED_WRITTEN: ${{ needs.nightly-next-one.outputs.attempt == github.run_attempt && needs.nightly-next-one.outputs.feed_written == 'true' }}
+          PROMOTION: ${{ inputs.promote_nightly_next_sha != '' }}
+        run: |
+          verdict='Shipping check incomplete'
+          detail="\`publish-nightly\` result: \`$PUBLISH_RESULT\`."
+          if [[ "$PUBLISH_RESULT" == success && "$PUBLISH_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]; then
+            if [[ "$PUBLISH_REFUSED" == true ]]; then
+              verdict='Publication was refused'
+              detail="$REFUSAL_REASON"
+            elif [[ "$ALREADY_PUBLISHED" == true ]]; then
+              verdict='No-op for shipping'
+              detail='The build was already published.'
+            elif [[ "$SHOULD_PUBLISH" != true ]]; then
+              verdict='Build only'
+              detail='`publish-nightly` collected branch artifacts.'
+            elif [[ "$TRACK" == nightly-next && ( "$FEED_WRITTEN" != true || "$FEED_CHECK" != success ) ]]; then
+              detail='`publish-nightly` succeeded. The feed write or public readback is unconfirmed.'
+            elif [[ "$TRACK" != nightly-next && "$TAG_STATUS" != updated && "$TAG_STATUS" != stale ]]; then
+              detail='`publish-nightly` succeeded. The channel publication marker is unconfirmed.'
+            else
+              verdict='Green for shipping'
+              detail='`publish-nightly` succeeded in this attempt. Check the live appcast for what shipped.'
+            fi
+          elif [[ "$PUBLISH_RESULT" == success ]]; then
+            detail='The successful `publish-nightly` result belongs to a different or unknown attempt.'
+          elif [[ "$PUBLISH_RESULT" == skipped && "$PREREQUISITE_FAILED" == false ]]; then
+            if [[ "$ONE_JOB_FEED_WRITTEN" == true ]]; then
+              detail='`publish-nightly` was skipped.'
+            elif [[ "$BUILD_SUCCEEDED" == true ]]; then
+              verdict='Build only'
+              detail='Build succeeded. `publish-nightly` was skipped.'
+            elif [[ "$PROMOTION" == true ]]; then
+              verdict='No-op for shipping'
+              detail='Promotion moves the ref and a separate run builds and publishes.'
+            elif [[ "$DECIDE_RESULT" == success ]]; then
+              verdict='No-op for shipping'
+              detail="${DECISION_REASON:-\`publish-nightly\` was skipped. See the job results for this run.}"
+            fi
+          elif [[ "$PUBLISH_RESULT" == failure ]]; then
+            verdict='Shipping check failed'
+          fi
+          {
+            printf '### %s (attempt %s)\n\n%s\n' "$verdict" "$GITHUB_RUN_ATTEMPT" "$detail"
+            if [[ "$ONE_JOB_FEED_WRITTEN" == true ]]; then
+              printf '\n`nightly-next-one` reports a feed write in this attempt. Check the live appcast for what shipped.\n'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # Why: docs/ci/nightly-workflow-notes.md#note-22
   published-build:
     environment:
@@ -9074,6 +9149,7 @@ jobs:
     if: "always() && !cancelled() && needs.runner-preflight.result == 'success' && github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.admit-nightly-next-source.outputs.published != 'true' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && needs.publish-nightly.result != 'success' && needs.nightly-next-one.result != 'success' && needs.nightly-next-one.outputs.webview_red != 'true' && needs.nightly-next-one.outputs.compile_red != 'true' && (needs.early-nightly-webviews.outputs.red_sha == '' || needs.early-nightly-webviews.outputs.red_sha != needs.resolve-nightly-cmux-tui-client.outputs.build_sha)"
     # Why: 2026-12-12-retry-nightly-next.md
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
+    environment: release-next
     # Why: 2026-11-28-retry-nightly-next-comments.md
     timeout-minutes: ${{ 70 }}
     permissions:

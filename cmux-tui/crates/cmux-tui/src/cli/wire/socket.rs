@@ -76,6 +76,9 @@ fn resolve_socket_inner(
     env: impl Fn(&str) -> Option<std::ffi::OsString>,
     cloud_socket: impl FnOnce() -> Option<PathBuf>,
 ) -> anyhow::Result<(PathBuf, bool)> {
+    if let Some(path) = &global.paired_daemon_socket {
+        return Ok((path.clone(), true));
+    }
     if let Some(path) = &global.socket {
         return Ok((path.clone(), false));
     }
@@ -170,7 +173,7 @@ fn resolve_socket_inner(
 
 /// Whether this call reaches the session of the caller's own terminal, so
 /// `caller` and `current` name the caller's objects (cli/resolve.rs): no
-/// `--socket` or `--session`, or one that names the socket the caller's
+/// `--socket`, `--session` or paired app daemon, or one that names the socket the caller's
 /// terminal belongs to (`CMUX_TUI_SOCKET`, `CMUX_MUX_SOCKET`). A route to any
 /// other session is never the caller's.
 pub(in crate::cli) fn routes_to_caller_session(global: &GlobalArgs) -> bool {
@@ -182,7 +185,8 @@ pub(in crate::cli) fn routes_to_caller_session_with(
     global: &GlobalArgs,
     env: impl Fn(&str) -> Option<std::ffi::OsString>,
 ) -> bool {
-    if global.socket.is_none() && global.session.is_none() {
+    if global.socket.is_none() && global.session.is_none() && global.paired_daemon_socket.is_none()
+    {
         return true;
     }
     let Some(own) = ["CMUX_TUI_SOCKET", "CMUX_MUX_SOCKET"]
