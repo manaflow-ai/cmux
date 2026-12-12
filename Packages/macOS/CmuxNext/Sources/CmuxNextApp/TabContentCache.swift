@@ -222,10 +222,10 @@ final class TabContentCache {
         if let url, MacScreenRecord.matches(url) { pageRequests.services?.macScreenTabs.replaceBrowserTab(key, url: url); return nil }
         if let page = appPage(for: tab, url: url) { return page }
         // Ready Chromium stand-in: pure-Swift CEFTab (`createAfterCommit` defers `createWindow`/`tab_add`), atomic chrome bind in Turn 0.
-        if isStandIn, tab.browserEngine == BrowserEngineTag.cef.rawValue, browserTabs.cefUnavailable() == nil,
+        if isStandIn, !loadInBackground, tab.browserEngine == BrowserEngineTag.cef.rawValue, browserTabs.cefUnavailable() == nil,
            !pendingBrowsers.contains(key), let page = ChromiumNewTabNow(cache: self).page(tab, url: url) { return tracked(install(page, for: key), tab) }
         // Cold Chromium or WebKit stand-ins defer page creation until after the key's frame commits.
-        if isStandIn, framedStandIns.insert(key).inserted, pendingBrowsers.insert(key).inserted {
+        if isStandIn, !loadInBackground, framedStandIns.insert(key).inserted, pendingBrowsers.insert(key).inserted {
             if tab.browserEngine != BrowserEngineTag.cef.rawValue, let url, MachineBrowserRecord(url: url) == nil, !pageRequests.staysOffThisMacLocalhost(key) { webKit.makeTabAhead(id: BrowserTabID(rawValue: key), profile: browserProfile?(key) ?? .default, url: url) }; afterFrame { [weak self] in if self?.pendingBrowsers.remove(key) != nil { self?.onBrowserReady?(key) } } // a WebKit page loads from this turn; the pane takes it after the frame
             return nil
         }
