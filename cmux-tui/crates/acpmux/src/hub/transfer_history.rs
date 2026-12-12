@@ -551,7 +551,7 @@ impl Hub {
             let mut check = pack::SegmentCheck::new(&candidates);
             let checked = {
                 let mut out = std::io::BufWriter::with_capacity(1 << 20, &mut check);
-                self.emit_lines(session, 0, last.1, &mut out).and_then(|_| {
+                self.emit_lines_at_stamp(session, 0, last.1, &mut out, stamp).and_then(|_| {
                     use std::io::Write as _;
                     Ok(out.flush()?)
                 })
@@ -568,7 +568,7 @@ impl Hub {
         };
         let after = after.1;
         let lines = work.join("history.ndjson");
-        let written = self.write_lines(session, after, through, &lines);
+        let written = self.write_lines_at_stamp(session, after, through, &lines, stamp);
         let packed = written.and_then(|(last, digest)| {
             anyhow::ensure!(last == through, "the log here holds no record at seq {through}");
             let digest = match digest.is_empty() {
@@ -581,6 +581,11 @@ impl Hub {
                     })?,
                 false => digest,
             };
+            anyhow::ensure!(
+                self.store.log_stamp(&session.id)? == stamp,
+                "chat {}'s log changed while packing",
+                session.id
+            );
             let files = std::slice::from_ref(&lines);
             let packed = pack::pack_kept(store, &session.id, keep, files, &params);
             Ok(packed.map_err(pack_error)?.map(|(manifest, stats)| (manifest, stats, digest)))
@@ -609,14 +614,27 @@ impl Hub {
         through: u64,
         lines: &Path,
     ) -> anyhow::Result<(u64, String)> {
+        let stamp = self.store.log_stamp(&session.id)?;
+        self.write_lines_at_stamp(session, after, through, lines, stamp)
+    }
+
+    fn write_lines_at_stamp(
+        &self,
+        session: &Session,
+        after: u64,
+        through: u64,
+        lines: &Path,
+        stamp: u64,
+    ) -> anyhow::Result<(u64, String)> {
         use std::io::Write as _;
         let mut out = std::io::BufWriter::new(crate::home_fs::create_file(lines)?);
-        let written = self.emit_lines(session, after, through, &mut out)?;
+        let written = self.emit_lines_at_stamp(session, after, through, &mut out, stamp)?;
         out.flush()?;
         Ok(written)
     }
 
     /// [`Self::write_lines`] into any writer: the same bytes, the same answer.
+    #[cfg(test)]
     fn emit_lines(
         &self,
         session: &Session,
@@ -624,23 +642,39 @@ impl Hub {
         through: u64,
         out: &mut dyn std::io::Write,
     ) -> anyhow::Result<(u64, String)> {
+        let stamp = self.store.log_stamp(&session.id)?;
+        self.emit_lines_at_stamp(session, after, through, out, stamp)
+    }
+
+    fn emit_lines_at_stamp(
+        &self,
+        session: &Session,
+        after: u64,
+        through: u64,
+        out: &mut dyn std::io::Write,
+        stamp: u64,
+    ) -> anyhow::Result<(u64, String)> {
         let mut out = Counted(out, 0);
         let (last, digest, _) =
-            self.emit_lines_capped(session, after, through, &mut out, u64::MAX)?;
+            self.emit_lines_capped_at_stamp(session, after, through, &mut out, u64::MAX, stamp)?;
         Ok((last, digest))
     }
 
-    /// [`Self::emit_lines`] that stops after the line that takes `out` to `cap` bytes.
-    fn emit_lines_capped<W: std::io::Write>(
+    /// Emits capped pieces while every piece reads the same log stamp. A whole pack
+    /// reuses sealed prefixes across pieces, so a stamp change must refuse the whole pack rather
+    /// than join a prefix read before the rewrite to a suffix read after it.
+    fn emit_lines_capped_at_stamp<W: std::io::Write>(
         &self,
         session: &Session,
         after: u64,
         through: u64,
         out: &mut Counted<W>,
         cap: u64,
+        stamp: u64,
     ) -> anyhow::Result<(u64, String, bool)> {
         use std::io::Write as _;
-        let (mut last, mut digest, mut failed) = (after, String::new(), None::<anyhow::Error>);
+        let (mut last, mut digest) = (after, String::new());
+        let mut cursor = after.saturating_add(1);
         let mut marks = LogMarks::default();
         let mut bytes = Vec::new();
         let mut capped = false;
@@ -650,8 +684,7 @@ impl Hub {
         // `display_logged` would leave it unchanged, parsing only lines that need rewriting.
         let mut again = Vec::new();
         loop {
-            let from = last.saturating_add(1);
-            let stamp = self.store.log_stamp(&session.id)?;
+            let from = cursor;
             let chunk = self.store.read_log(
                 &session.id,
                 from,
@@ -660,6 +693,11 @@ impl Hub {
                 &mut marks,
                 &mut bytes,
             )?;
+            anyhow::ensure!(
+                self.store.log_stamp(&session.id)? == stamp,
+                "chat {}'s log changed while read",
+                session.id
+            );
             let mut ended = chunk.at_end;
             for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
                 let head = serde_json::from_slice::<LoggedLine>(line).ok();
@@ -709,23 +747,26 @@ impl Hub {
                     out.write_all(b"\n")?;
                     Ok(())
                 })();
-                if let Err(e) = step {
-                    failed = Some(e);
-                }
-                let more = failed.is_none() && !at_end;
-                if more && out.1 >= cap {
+                step?;
+                if !at_end && out.1 >= cap {
                     capped = true;
                     ended = false;
                     break;
                 }
             }
-            if failed.is_some() || capped || ended || last < from {
+            cursor = marks.end_seq().unwrap_or(from);
+            // A chunk may have consumed malformed or filtered lines without yielding one. The
+            // marks are still the read cursor, so take another chunk while the source says more
+            // bytes remain even when `next` stayed at `from`.
+            if capped || ended || (cursor <= from && chunk.at_end) {
                 break;
             }
         }
-        if let Some(e) = failed {
-            return Err(e);
-        }
+        anyhow::ensure!(
+            self.store.log_stamp(&session.id)? == stamp,
+            "chat {}'s log changed while emitting",
+            session.id
+        );
         Ok((last, digest, capped))
     }
 

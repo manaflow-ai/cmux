@@ -3,6 +3,7 @@
 
     nightly_prebuild.py gate     the prebuild job: skip itself (LEFT_SLOT=1) when nightly-next-one has already passed its take step
     nightly_prebuild.py pack     the prebuild job: pack build-universal's products into the handoff archive
+    nightly_prebuild.py publish  the prebuild job: publish the archive, manifest and digest to the CI-cache R2 bucket
     nightly_prebuild.py install  nightly-next-one: move the unpacked app into build-universal once that is cleared
     nightly_prebuild.py take     the signer job: wait, bounded, for the archive, check it against its hand-off manifest, unpack it
                                  (hit=true) or compile itself (hit=false); with nightly-next-build in the run it never compiles
@@ -34,6 +35,10 @@ non-admin guest user that cannot reach the signing keys, while the previous run 
 Every wait here is a PATCH (root fix: a compile-only runner class with its own reserved units, so a guest job never
 queues behind a signer); each ends in the same fallback, nightly-next-one compiling itself. Nothing here cancels a run.
 
+The producer publishes an immutable run-and-attempt-scoped copy to CI_CACHE_R2_PUBLIC_URL. The signer checks that
+copy before GitHub's artifact service or REST API, verifies the same manifest and SHA-256 contract, and falls back to
+the GitHub artifact only when the public cache is absent or invalid.
+
 take reads its own run without the REST API when it can (cmuxterm-hq
 docs/handbook/own-run-state-read-over-the-shared-rest-bucket.md: "a job learns its own run's state without the REST
 API"). Started from a JavaScript step (the workflow's actions/github-script), it has the job's runtime token, so it asks
@@ -49,9 +54,12 @@ left divided by the seconds until that bucket resets, floor 60 s), github.token 
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import errno
 import json
 import os
+import re
 import random
 import shutil
 import subprocess
@@ -61,12 +69,15 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from github_refusal import describe, refusal  # noqa: E402
 import gh_http  # noqa: E402
+import nightly_prebuild_r2 as r2_http  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 CONSUMER_JOB = "nightly-next-one"
 # Every job that takes the app: today's one job, and the signer visit once the publication leaves the signer.
@@ -76,8 +87,13 @@ PREBUILD_JOB = "nightly-next-prebuild"
 BUILD_JOB = "nightly-next-build"
 PRODUCER_JOBS = (BUILD_JOB, PREBUILD_JOB)
 HANDOFF_SCHEMA = "cmux-signer-handoff/1"
+# The LAN cache identity is deliberately separate from app-host product
+# receipts. The handoff manifest remains the signer-side source of truth.
+NIGHTLY_PRODUCT_CONTRACT = "sha256:" + hashlib.sha256(b"cmux-nightly-prebuilt-app-v1").hexdigest()
 ARCHIVE_NAME = "cmux-prebuilt-app.tar.gz"
 MANIFEST_NAME = "cmux-prebuilt-app.json"
+ARCHIVE_DIGEST_NAME = f"{ARCHIVE_NAME}.sha256"
+R2_HANDOFF_PREFIX = "nightly-prebuild/v1"
 TAKE_STEP = "Take the prebuilt app"
 PRODUCTS = Path("build-universal/Build/Products/Release")
 # The unpacked app waits here: the step after "Start Release DerivedData empty" moves it into PRODUCTS, because that step
@@ -85,7 +101,10 @@ PRODUCTS = Path("build-universal/Build/Products/Release")
 STAGING = Path("prebuilt-app-staging")
 # PATCH (root fix: a start signal from the guest runner instead of a clock): a guest job that has not started this long
 # after nightly-next-one reached its take step is not coming; compile here.
-START_WAIT_SECONDS = 90
+# Run 48731609268 (2026-12-11): the prebuild was queued 06:58:17Z for the xl builder label, whose runners were busy, and
+# started 07:04:36Z (6.3 min) and finished in 2.3 min; the signer gave up at 90 s and failed nightly-next-one. A compile
+# here costs 20+ min and is no faster than waiting for the guest, so wait for a queued guest 10 min.
+START_WAIT_SECONDS = 600
 # PATCH (root fix: the same): the longest a started prebuild may take before nightly-next-one compiles itself. The
 # compile alone is 560 s plus the tui bundle 284 s.
 RUN_WAIT_SECONDS = 25 * 60
@@ -105,8 +124,10 @@ SIGN_ONLY_DOWNLOAD_WAIT_SECONDS = 15 * 60
 # waiting for, never under the fixed floor. A 712 MB app (run 48486480319) needs 6 MB/s to land in 120 s.
 # The floor is the slowest link still faster than compiling: run 48629897618's REST read of a 722 MB hand-off ran at
 # 1.2 MB/s, had all 722 MB at the 600 s bound the old 2 MiB/s floor gave it, and nightly-next-one compiled for
-# 20+ min instead. At 1 MiB/s that archive gets about 12.5 min, still well under a compile.
-DOWNLOAD_MIN_BYTES_PER_SECOND = float(os.environ.get("NIGHTLY_PREBUILD_MIN_BYTES_PER_SECOND", str(1024 * 1024)))
+# 20+ min instead. Run 48725806355 (2026-12-11): the signer read 703 of 723 MB at 0.8 MB/s and hit the 900 s floor 20 MB short,
+# so nightly-next-one failed with a good app in the artifacts and the NIGHTLY fell 77 min behind main. At 0.5 MiB/s a
+# 723 MB archive gets about 24 min, still under a 30 min compile.
+DOWNLOAD_MIN_BYTES_PER_SECOND = float(os.environ.get("NIGHTLY_PREBUILD_MIN_BYTES_PER_SECOND", str(512 * 1024)))
 DOWNLOAD_SLACK_SECONDS = 60
 # Within that budget a sign-only take downloads again after a download that failed outright (the downloader exited,
 # say "range(s) failed after retries" or a refused redirect), since there is no compile to fall back on; a try that
@@ -169,6 +190,143 @@ def artifact_name(run_id: str) -> str:
 
 
 Fetch = Callable[[str], dict]
+
+
+class R2Miss(RuntimeError):
+    """The public R2 handoff is absent or could not be downloaded."""
+
+
+class R2Absent(R2Miss):
+    """R2 answered 404: the producer never published this object. Asking again cannot help."""
+
+
+class R2Refused(OSError):
+    """The take found no R2 handoff for a ready prebuild and never reads the GitHub artifact: it fails at once.
+    Run 48782874544 (2026-12-11): its producer predated the R2 publish step, each try 404'd, and the take asked R2
+    again every 15 s for the whole 24 min download budget before failing."""
+
+
+def r2_handoff_prefix(repository: str, run_id: str, run_attempt: str | None = None) -> str:
+    """The immutable public-cache prefix for one workflow attempt."""
+    owner, _, name = repository.partition("/")
+    if not owner or not name or not run_id:
+        raise R2Miss("the R2 handoff has no repository or run id")
+    attempt = run_attempt or os.environ.get("GITHUB_RUN_ATTEMPT", "1") or "1"
+    if not attempt.isdigit() or int(attempt) < 1:
+        raise R2Miss(f"the R2 handoff has an invalid run attempt {attempt!r}")
+    return "/".join((os.environ.get("NIGHTLY_PREBUILD_R2_PREFIX", R2_HANDOFF_PREFIX), owner, name,
+                      run_id, attempt))
+
+
+def r2_publish_missing(env) -> list[str]:
+    """The publish inputs that are empty. An endpoint built from an empty account id has the host
+    `.r2.cloudflarestorage.com` and counts as empty. Run 48805536335 (2026-12-11): the prebuild ran in the
+    ci-routing-agent environment, where the CI_CACHE_R2_* secrets (scoped to ci-cache-writer) expand empty, uploaded
+    to https://.r2.cloudflarestorage.com and failed the build before the GitHub artifact and the LAN seed ran."""
+    host = urllib.parse.urlsplit(env.get("CI_CACHE_R2_ENDPOINT", "").strip()).hostname or ""
+    present = {"AWS_ACCESS_KEY_ID": bool(env.get("AWS_ACCESS_KEY_ID", "").strip()),
+               "AWS_SECRET_ACCESS_KEY": bool(env.get("AWS_SECRET_ACCESS_KEY", "").strip()),
+               "CI_CACHE_R2_ENDPOINT": bool(host) and not host.startswith(".")}
+    return [name for name, ok in present.items() if not ok]
+
+
+class R2Handoff:
+    """Read or publish one run's handoff through the CI-cache R2 public URL."""
+
+    def __init__(self, public_url: str, repository: str, run_id: str, run_attempt: str | None = None):
+        self.public_url = public_url.rstrip("/")
+        self.prefix = r2_handoff_prefix(repository, run_id, run_attempt)
+        self._ready_size: int | None = None
+
+    @classmethod
+    def from_env(cls, repository: str, run_id: str, env=None) -> "R2Handoff | None":
+        env = os.environ if env is None else env
+        public_url = env.get("CI_CACHE_R2_PUBLIC_URL", "").strip()
+        if not public_url:
+            return None
+        try:
+            return cls(public_url, repository, run_id, env.get("GITHUB_RUN_ATTEMPT"))
+        except R2Miss as error:
+            print(f"::warning title=nightly prebuild::R2 handoff disabled ({error})", file=sys.stderr)
+            return None
+
+    def url(self, name: str) -> str:
+        return f"{self.public_url}/{self.prefix}/{urllib.parse.quote(name, safe='.-_')}"
+
+    def _head(self, name: str) -> int | None:
+        request = urllib.request.Request(self.url(name), method="HEAD")
+        try:
+            headers = r2_http.head(request)
+            value = headers.get("Content-Length")
+            return int(value) if value and value.isdigit() else 0
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return None
+            raise
+
+    def size(self) -> int | None:
+        # Readiness already obtained the size for this immutable run/attempt.
+        # This is only a download budget hint; the downloaded bytes are still verified.
+        return self._ready_size if self._ready_size is not None else self._head(ARCHIVE_NAME)
+
+    def ready(self) -> bool:
+        """Require all three immutable objects before the producer is considered ready."""
+        self._ready_size = None
+        # The producer publishes the manifest last. Avoid probing the other
+        # objects while that publication marker is absent.
+        if self._head(MANIFEST_NAME) is None or self._head(ARCHIVE_DIGEST_NAME) is None:
+            return False
+        size = self._head(ARCHIVE_NAME)
+        if size is None:
+            return False
+        # Zero means Content-Length was unknown; allow size() to try again.
+        if size > 0:
+            self._ready_size = size
+        return True
+
+    def _download(self, name: str, destination: Path, timeout: float) -> None:
+        request = urllib.request.Request(self.url(name))
+        try:
+            r2_http.download(request, destination, timeout)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                raise R2Absent(f"R2 has no {name}") from error
+            raise
+        except (OSError, urllib.error.URLError) as error:
+            raise R2Miss(f"R2 could not download {name}: {error}") from error
+
+    def download(self, destination: Path, timeout: float) -> None:
+        """Download manifest, digest, and archive into destination."""
+        destination.mkdir(parents=True, exist_ok=True)
+        started = time.monotonic()
+        for name in (MANIFEST_NAME, ARCHIVE_DIGEST_NAME, ARCHIVE_NAME):
+            remaining = timeout - (time.monotonic() - started)
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(self.url(name), timeout)
+            self._download(name, destination / name, remaining)
+
+    def publish(self, handoff: Path) -> None:
+        """Publish the three handoff objects to the CI-cache bucket."""
+        endpoint = os.environ.get("CI_CACHE_R2_ENDPOINT", "")
+        bucket = os.environ.get("CI_CACHE_R2_BUCKET", "")
+        if not endpoint or not bucket:
+            raise R2Miss("CI_CACHE_R2_ENDPOINT and CI_CACHE_R2_BUCKET are required to publish the R2 handoff")
+        uploader = Path(__file__).with_name("upload-r2-object.py")
+        cache_control = "public, max-age=31536000, immutable"
+        types = {ARCHIVE_NAME: "application/gzip", ARCHIVE_DIGEST_NAME: "text/plain",
+                 MANIFEST_NAME: "application/json"}
+        for name in (ARCHIVE_NAME, ARCHIVE_DIGEST_NAME, MANIFEST_NAME):
+            path = handoff.parent / name
+            if not path.is_file():
+                raise R2Miss(f"the handoff has no {path}")
+            run_bounded(
+                [sys.executable, str(uploader), "--file", str(path), "--endpoint-url", endpoint,
+                 "--bucket", bucket, "--key", f"{self.prefix}/{name}", "--cache-control", cache_control,
+                 "--content-type", types[name], "--write-once"],
+                check=True,
+                timeout=max(60, int(os.environ.get("NIGHTLY_PREBUILD_R2_UPLOAD_TIMEOUT", "900"))),
+                env=os.environ.copy(),
+            )
 
 
 class QuotaWait(Exception):
@@ -337,6 +495,7 @@ class OwnRun:
 
     def __init__(self, api):
         self.api = api
+        self._listed_size: tuple[str, int] | None = None
 
     @classmethod
     def from_env(cls, env=None) -> "OwnRun | None":
@@ -358,13 +517,23 @@ class OwnRun:
         (run 48125247813: the plain list showed an archive 0.5 s before the filtered lookup did)."""
         import fetch_run_artifact
 
-        if self.api.listed().get(name, 0) <= 0:
+        self._listed_size = None
+        size = int(self.api.listed().get(name, 0))
+        if size <= 0:
             return False
         try:
             self.api.artifact(name)
         except fetch_run_artifact.Failed:
             return False
+        # Reuse the successful readiness listing only as a transfer budget hint.
+        # The actual download still looks up and verifies the artifact.
+        self._listed_size = (name, size)
         return True
+
+    def size(self, name: str) -> int:
+        if self._listed_size is not None and self._listed_size[0] == name:
+            return self._listed_size[1]
+        return int(self.api.listed().get(name, 0))
 
 
 class OwnRunFetch:
@@ -455,9 +624,17 @@ def has_artifact(fetch: Fetch, repo: str, run_id: str) -> bool:
     return any(a.get("name") == artifact_name(run_id) and not a.get("expired") for a in data.get("artifacts", []))
 
 
-def decide(fetch: Fetch, repo: str, run_id: str, waited: float, saw_start: bool) -> tuple[str, bool]:
+def decide(fetch: Fetch, repo: str, run_id: str, waited: float, saw_start: bool,
+           r2: R2Handoff | None = None) -> tuple[str, bool]:
     """One poll: ('ready'|'wait'|'compile:<why>', saw_start)."""
     try:
+        if r2 is not None:
+            try:
+                if r2.ready():
+                    return "ready", saw_start
+            except Exception as error:  # noqa: BLE001 - GitHub artifacts remain the fallback for this poll
+                print(f"::warning title=nightly prebuild::R2 readiness check failed ({describe(error)}); "
+                      "asking GitHub artifacts", file=sys.stderr)
         if has_artifact(fetch, repo, run_id):
             return "ready", saw_start
         _, job = producer_job(jobs(fetch, repo, run_id))
@@ -481,14 +658,15 @@ def decide(fetch: Fetch, repo: str, run_id: str, waited: float, saw_start: bool)
     return "wait", saw_start or started
 
 
-def take_wait(fetch: Fetch, repo: str, run_id: str, sleep=time.sleep, clock=time.monotonic) -> tuple[str, str]:
+def take_wait(fetch: Fetch, repo: str, run_id: str, sleep=time.sleep, clock=time.monotonic,
+              r2: R2Handoff | None = None) -> tuple[str, str]:
     start = clock()
     last_read = start
     saw_start = False
     told = False
     while True:
         now = clock()
-        verdict, saw_start = decide(fetch, repo, run_id, now - start, saw_start)
+        verdict, saw_start = decide(fetch, repo, run_id, now - start, saw_start, r2)
         if verdict.startswith("error:"):
             why = verdict[len("error:"):]
             if now - last_read >= API_ERROR_WAIT_SECONDS or now - start >= RUN_WAIT_SECONDS:
@@ -516,10 +694,9 @@ def sign_only(fetch: Fetch, repo: str, run_id: str) -> bool:
         name, _ = producer_job(jobs(fetch, repo, run_id))
     except Exception:  # noqa: BLE001
         return not may_compile
-    # Either producer means the app is compiled off the signer, so the signer never compiles it again. Run 48629897618:
-    # the compile guest (nightly-next-prebuild) made the app, the take's download ran out its bound, and the signer
-    # compiled for 33 min on its 16 GiB work volume, which then had no room for the DMG's R2 read-back.
-    return name == BUILD_JOB or (name == PREBUILD_JOB and not may_compile)
+    # The off-signer build is the only producer that makes this job sign-only. The prebuild guest is the rollback path
+    # where the signer may compile if its hand-off is unavailable.
+    return name == BUILD_JOB
 
 
 def sha256_file(path: Path) -> str:
@@ -538,7 +715,7 @@ def source_sha() -> str:
     if sha:
         return sha
     try:
-        return subprocess.run(["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True,
+        return run_bounded(["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True,
                               timeout=30).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -617,6 +794,144 @@ def emit(name: str, value: str) -> None:
     print(f"{name}={value}")
 
 
+def _peer_identity(expected_sha: str, expected_source: str, run_id: str, producer_attempt: str | None = None):
+    """Build the cache identity shared by the producer seed and signer fetch."""
+    import node_product_cache as cache
+
+    if not re.fullmatch(r"[a-fA-F0-9]{6,64}", expected_source or ""):
+        return None
+    try:
+        artifact_id = int(os.environ.get("PREBUILT_APP_ARTIFACT_ID", "1") or "1")
+        producer_run_id = int(run_id)
+        producer_attempt = int(producer_attempt or os.environ.get("GITHUB_RUN_ATTEMPT", "1") or "1")
+    except ValueError:
+        return None
+    provider_digest = (os.environ.get("PREBUILT_APP_PROVIDER_DIGEST", "") or expected_sha).removeprefix("sha256:")
+    if not re.fullmatch(r"[a-fA-F0-9]{64}", provider_digest):
+        provider_digest = expected_sha
+    if not re.fullmatch(r"[a-fA-F0-9]{64}", expected_sha):
+        return None
+    contract = os.environ.get("CMUX_PRODUCT_CONTRACT", NIGHTLY_PRODUCT_CONTRACT).removeprefix("sha256:")
+    if not re.fullmatch(r"[a-fA-F0-9]{64}", contract):
+        contract = NIGHTLY_PRODUCT_CONTRACT.removeprefix("sha256:")
+    return cache.Identity(
+        repository=os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"),
+        artifact_id=artifact_id,
+        provider_digest=provider_digest.lower(),
+        archive_digest=expected_sha.lower(),
+        product_contract=contract.lower(),
+        source_revision=expected_source.lower(),
+        producer_run_id=producer_run_id,
+        producer_run_attempt=producer_attempt,
+    )
+
+
+def _manifest_from_env() -> dict | None:
+    encoded = os.environ.get("PREBUILT_APP_MANIFEST", "").strip()
+    if not encoded:
+        return None
+    try:
+        padded = encoded + "=" * (-len(encoded) % 4)
+        value = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def retain_admitted_archive(download: Path, run_id: str, manifest: dict, source_class: str) -> None:
+    """Seed the receiver's existing immutable fleet cache after canonical admission.
+
+    The original producer output (not a peer's manifest alone) must name the
+    exact bytes. No signed app, secrets or unrelated workspace files enter it.
+    Cache publication is best effort; a miss never changes the signer's verdict.
+    """
+    if os.environ.get("NIGHTLY_PREBUILD_RELAY", "on") == "off":
+        return
+    expected = os.environ.get("PREBUILT_APP_SHA256", "").strip()
+    source = manifest.get("source_sha")
+    attempt = str(manifest.get("run_attempt", ""))
+    if (not re.fullmatch(r"[a-f0-9]{64}", expected)
+            or expected != manifest.get("sha256")
+            or not isinstance(source, str) or not re.fullmatch(r"[a-f0-9]{40}", source)
+            or str(manifest.get("run_id")) != str(run_id)
+            or not attempt.isdecimal() or int(attempt) < 1
+            or manifest.get("producer_job") not in PRODUCER_JOBS
+            or provenance_problems(manifest, os.environ.get("GITHUB_REF", ""))):
+        return
+    try:
+        import node_product_cache as cache
+
+        identity = _peer_identity(expected, source, run_id, attempt)
+        store = cache.configured_store()
+        if identity is None or store is None:
+            return
+        result = cache.seed_nightly(store, identity, download / ARCHIVE_NAME,
+                                    budget=cache.budget_bytes(), source_class=source_class)
+        print(f"::notice title=nightly prebuild relay::receiver cache {result.get('status', 'unknown')}")
+    except (OSError, ValueError, TypeError, KeyError, ImportError) as error:
+        print(f"::warning title=nightly prebuild relay::cache unavailable ({type(error).__name__})")
+
+
+def stage_direct_archive(workdir: Path, run_id: str) -> Path | None:
+    """Try the exact local object before the Mac LAN cache, then allow remote fallback."""
+    expected_sha = os.environ.get("PREBUILT_APP_SHA256", "").strip()
+    manifest = _manifest_from_env()
+    expected_source = str((manifest or {}).get("source_sha") or os.environ.get("PREBUILT_APP_SOURCE_SHA", "")).strip()
+    if not expected_sha or manifest is None:
+        return None
+    identity = _peer_identity(expected_sha, expected_source, run_id, str(manifest.get("run_attempt", "")))
+    if identity is None:
+        return None
+    try:
+        import peer_product_source as peer
+        import node_product_cache as cache
+
+        workdir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="nightly-peer-", dir=workdir.resolve()) as raw:
+            destination = Path(raw) / "peer-product"
+            local = False
+            if os.environ.get("NIGHTLY_PREBUILD_RELAY", "on") != "off":
+                store = cache.configured_existing_store()
+                local = cache.materialize_nightly(store, identity, destination)
+                if store is not None and not local:
+                    # The producer seeds before GitHub assigns a transport ID and ZIP digest.
+                    seeded = replace(identity, artifact_id=1, provider_digest=identity.archive_digest)
+                    if seeded != identity:
+                        seed_destination = Path(raw) / "producer-seed"
+                        local = cache.materialize_nightly(store, seeded, seed_destination)
+                        if local:
+                            destination = seed_destination
+            result = {}
+            if not local:
+                helper = peer.lan_helper()
+                if helper is None:
+                    helper_path = getattr(peer, "LAN_FETCH_HELPER", None)
+                    detail = f"no trusted LAN helper at {helper_path}" if helper_path else "no trusted LAN helper on this runner"
+                    print(f"::notice title=nightly prebuild::direct LAN handoff skipped ({detail})")
+                    return None
+                result = peer.lan_fetch_exact(identity, destination, helper)
+                if not result.get("hit"):
+                    print(f"::notice title=nightly prebuild::direct LAN handoff miss "
+                          f"({result.get('lan_status') or 'miss'} in {result.get('lan_seconds', 0)} s)")
+                    return None
+            source = destination / "app-host-products.tar.gz"
+            if not source.is_file():
+                return None
+            download = Path(tempfile.mkdtemp(prefix="nightly-direct-", dir=workdir.resolve()))
+            shutil.move(source, download / ARCHIVE_NAME)
+            (download / MANIFEST_NAME).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+            if local:
+                print("::notice title=nightly prebuild::exact node-local handoff hit")
+            else:
+                print(f"::notice title=nightly prebuild::direct LAN handoff hit from {result.get('lan_peer') or 'peer'} "
+                      f"({result.get('bytes_transferred', 0)} bytes in {result.get('lan_seconds', 0)} s)")
+            return download
+    except (OSError, ValueError, TypeError) as error:
+        print(f"::warning title=nightly prebuild::direct LAN handoff unavailable ({type(error).__name__}: {error})",
+              file=sys.stderr)
+        return None
+
+
 def download_bound(size: int | None) -> float:
     """Seconds the archive's download may take: DOWNLOAD_WAIT_SECONDS for an unknown size, else scaled with it."""
     if not size:
@@ -624,13 +939,21 @@ def download_bound(size: int | None) -> float:
     return max(float(DOWNLOAD_WAIT_SECONDS), DOWNLOAD_SLACK_SECONDS + size / DOWNLOAD_MIN_BYTES_PER_SECOND)
 
 
-def archive_size(own: "OwnRun | None", fetch: Fetch, repo: str, run_id: str) -> int | None:
+def archive_size(own: "OwnRun | None", fetch: Fetch, repo: str, run_id: str,
+                 r2: R2Handoff | None = None) -> int | None:
     """The hand-off archive's size: the artifact service's listing (no REST read), else one REST read, else None (the
     bounds fall to their floors). Never waits for a spent hour."""
+    if r2 is not None:
+        try:
+            size = r2.size()
+            if size and size > 0:
+                return size
+        except Exception:  # noqa: BLE001 - GitHub artifact sizing remains the fallback
+            pass
     name = artifact_name(run_id)
     if own is not None:
         try:
-            size = int(own.api.listed().get(name, 0))
+            size = own.size(name)
             if size > 0:
                 return size
         except Exception:  # noqa: BLE001 - the REST read below, or the floor
@@ -672,7 +995,7 @@ def service_download(run_id: str, download: Path, timeout: float) -> bool:
     if not (os.environ.get("ACTIONS_RUNTIME_TOKEN") and os.environ.get("ACTIONS_RESULTS_URL")):
         return False
     try:
-        done = subprocess.run(
+        done = run_bounded(
             [sys.executable, str(Path(__file__).with_name("fetch_run_artifact.py")), "--name", artifact_name(run_id),
              "--dest", str(download), "--budget", str(max(30, int(timeout) - 10))],
             check=False, timeout=timeout, env={**os.environ, "TMPDIR": str(download)},
@@ -684,40 +1007,94 @@ def service_download(run_id: str, download: Path, timeout: float) -> bool:
     return done.returncode == 0
 
 
-def stage_archive(run_id: str, workdir: Path, timeout: float) -> None:
+def stage_archive(run_id: str, workdir: Path, timeout: float, r2: R2Handoff | None = None,
+                  direct: Path | None = None) -> None:
     import nightly_release_product_reuse as reuse
 
     workdir.mkdir(parents=True, exist_ok=True)
+    expected_source = os.environ.get("PREBUILT_APP_SOURCE_SHA", "").strip()
+    if direct is None:
+        direct = stage_direct_archive(workdir, run_id)
+    if direct is not None:
+        try:
+            expected_source = expected_source or source_sha()
+            manifest = check_handoff(direct, run_id, expected_source, os.environ.get("PREBUILT_APP_SHA256", "").strip())
+            reuse.unpack(direct / ARCHIVE_NAME, STAGING)
+            retain_admitted_archive(direct, run_id, manifest, "peer")
+            shutil.rmtree(direct, ignore_errors=True)
+            print(f"::notice title=nightly prebuild::using the direct handoff for source {manifest['source_sha']}")
+            return
+        except (OSError, reuse.reuse.Miss) as error:
+            print(f"::warning title=nightly prebuild::direct LAN handoff rejected, using GitHub fallback: {error}", file=sys.stderr)
+            shutil.rmtree(direct, ignore_errors=True)
     # Own the downloader's temporary files too so a killed downloader cannot leave a partial archive on the signer.
     with tempfile.TemporaryDirectory(dir=workdir.resolve()) as download:
         started = time.monotonic()
+        transfer_deadline = started + timeout
+        verified_r2 = None
+
+        def remaining(phase: str) -> float:
+            left = transfer_deadline - time.monotonic()
+            if left <= 0:
+                raise subprocess.TimeoutExpired(phase, timeout)
+            return left
+
         try:
-            if not service_download(run_id, Path(download), timeout):
-                if os.environ.get("ACTIONS_RUNTIME_TOKEN"):
-                    timeout = timeout - (time.monotonic() - started)  # the service's try came out of the same budget
+            r2_ready = False
+            if r2 is not None:
+                try:
+                    r2.download(Path(download), remaining("R2 handoff"))
+                    identity = (source_sha(), os.environ.get("PREBUILT_APP_SHA256", "").strip(),
+                                os.environ.get("GITHUB_REF", ""))
+                    manifest = check_handoff(Path(download), run_id, *identity)
+                    digest = (Path(download) / ARCHIVE_DIGEST_NAME).read_text().split()
+                    if not digest or digest[0].lower() != manifest["sha256"].lower():
+                        raise R2Miss("the R2 handoff digest does not match its manifest")
+                    verified_r2 = (identity, manifest)
+                    r2_ready = True
+                    print("::notice title=nightly prebuild::using the R2 handoff before GitHub artifacts")
+                except (R2Miss, urllib.error.URLError) as error:
+                    # nightly-next has no R2 write credential (CI_CACHE_R2_* live in the main-only ci-cache-writer
+                    # environment), so its prebuild cannot publish here: run 48793725119's publish step failed
+                    # "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are required". The GitHub artifact stays the
+                    # hand-off until the producer can write R2; refusing it failed run 48782874544's signer.
+                    print(f"::warning title=nightly prebuild::R2 handoff unavailable ({describe(error)}); falling back "
+                          "to GitHub artifacts", file=sys.stderr)
                     shutil.rmtree(download, ignore_errors=True)
                     Path(download).mkdir()
-                    if timeout <= 0:
-                        raise subprocess.TimeoutExpired("fetch_run_artifact.py", 0)
-                subprocess.run(
-                    [sys.executable, str(Path(__file__).with_name("download-run-artifact.py")),
-                     "--name", artifact_name(run_id), "--out", download],
-                    check=True, timeout=timeout, env={**os.environ, "TMPDIR": download},
-                )
+            if not r2_ready:
+                if not service_download(run_id, Path(download), remaining("artifact service download")):
+                    if os.environ.get("ACTIONS_RUNTIME_TOKEN"):
+                        shutil.rmtree(download, ignore_errors=True)
+                        Path(download).mkdir()
+                    run_bounded(
+                        [sys.executable, str(Path(__file__).with_name("download-run-artifact.py")),
+                         "--name", artifact_name(run_id), "--out", download],
+                        check=True, timeout=remaining("REST artifact download"), env={**os.environ, "TMPDIR": download},
+                    )
         except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
             # What the failed transfer got, before the directory goes: the bytes and the time say slow link or stall.
             error.received = received_bytes(Path(download))  # type: ignore[attr-defined]
             error.elapsed = time.monotonic() - started  # type: ignore[attr-defined]
             raise
-        manifest = check_handoff(Path(download), run_id, source_sha(), os.environ.get("PREBUILT_APP_SHA256", "").strip())
+        identity = (expected_source or source_sha(), os.environ.get("PREBUILT_APP_SHA256", "").strip(),
+                    os.environ.get("GITHUB_REF", ""))
+        # The successful R2 download already verified its private directory.
+        # Reuse that proof only for identical source, digest and ref expectations.
+        if verified_r2 is not None and verified_r2[0] == identity:
+            manifest = verified_r2[1]
+        else:
+            manifest = check_handoff(Path(download), run_id, *identity)
         print(f"::notice title=nightly prebuild::hand-off verified: sha256 {manifest['sha256']}, source "
               f"{manifest['source_sha']}, built by {manifest.get('producer_job')} on {manifest.get('producer_runner')} "
               f"({manifest.get('clean_env', 'unrecorded')}, caches {manifest.get('cache_trust', 'unrecorded')})")
         reuse.unpack(Path(download) / ARCHIVE_NAME, STAGING)
+        retain_admitted_archive(Path(download), run_id, manifest, "r2" if r2_ready else "github")
 
 
 def download_until_verified(run_id: str, workdir: Path, size: int | None = None,
-                            floor: float = SIGN_ONLY_DOWNLOAD_WAIT_SECONDS) -> tuple[str, str]:
+                            floor: float = SIGN_ONLY_DOWNLOAD_WAIT_SECONDS,
+                            r2: R2Handoff | None = None) -> tuple[str, str]:
     """Take a ready app: each try gets what is left of the budget (floor, SIGN_ONLY_DOWNLOAD_WAIT_SECONDS for a
     sign-only take and DOWNLOAD_WAIT_SECONDS when the signer may compile, raised by download_bound for a big archive).
     A try that failed outright is tried again; one that timed out spent the budget; a hand-off that fails verification
@@ -734,24 +1111,26 @@ def download_until_verified(run_id: str, workdir: Path, size: int | None = None,
             return "compile", f"{why}; {attempt - 1} tries used the {budget:.0f}s download budget"
         shutil.rmtree(STAGING, ignore_errors=True)  # a try that died while unpacking leaves no half app behind
         try:
-            stage_archive(run_id, workdir, timeout)
+            stage_archive(run_id, workdir, timeout, r2)
             return "ready", ""
         except subprocess.TimeoutExpired as error:
             return "compile", f"downloading the archive timed out after {timeout:.0f}s ({got(error, size)})"
         except reuse.reuse.Miss as miss:
             return "compile", str(miss)
+        except R2Refused as error:
+            return "compile", str(error)
         except subprocess.CalledProcessError as error:
             why = f"downloading the archive exited {error.returncode} ({got(error, size)})"
         except OSError as error:
             why = str(error)
         print(f"::warning title=nightly prebuild::download try {attempt}: {why}; a ready app is downloaded again, "
               f"not compiled: next try in {POLL_SECONDS}s", file=sys.stderr)
-        time.sleep(POLL_SECONDS)
+        time.sleep(max(0.0, min(POLL_SECONDS, end - time.monotonic())))
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="nightly_prebuild.py")
-    parser.add_argument("command", choices=("gate", "pack", "take", "install"))
+    parser.add_argument("command", choices=("gate", "pack", "publish", "take", "install"))
     parser.add_argument("--out", default=f"prebuilt-app-handoff/{ARCHIVE_NAME}")
     parser.add_argument("--workdir", default="prebuilt-app-download")
     args = parser.parse_args(argv)
@@ -787,10 +1166,39 @@ def main(argv: list[str] | None = None) -> int:
         manifest = write_manifest(Path(args.out))
         emit("sha256", manifest["sha256"])
         emit("source_sha", manifest["source_sha"])
+        emit("contract", NIGHTLY_PRODUCT_CONTRACT)
+        emit("manifest", base64.urlsafe_b64encode(json.dumps(manifest, sort_keys=True).encode()).decode())
+        return 0
+    if args.command == "publish":
+        missing = r2_publish_missing(os.environ)
+        if len(missing) == 3:
+            print("::warning title=nightly prebuild R2 publish skipped::this job's environment has no CI_CACHE_R2_* "
+                  "secrets; the hand-off goes by the GitHub artifact and the direct LAN seed only", file=sys.stderr)
+            return 0
+        if not os.environ.get("CI_CACHE_R2_BUCKET", "").strip():
+            missing.append("CI_CACHE_R2_BUCKET")
+        if missing:
+            print(f"::error title=nightly prebuild R2 publish::empty: {', '.join(missing)}; the R2 credentials are "
+                  "only partly configured", file=sys.stderr)
+            return 1
+        r2 = R2Handoff.from_env(repo, run_id)
+        if r2 is None:
+            print("::error title=nightly prebuild::CI-cache R2 is not configured", file=sys.stderr)
+            return 1
+        try:
+            r2.publish(Path(args.out))
+        except (R2Miss, OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            print(f"::error title=nightly prebuild::publishing the R2 handoff failed: {error}", file=sys.stderr)
+            return 1
+        print(f"::notice title=nightly prebuild::published the archive, manifest, and digest to {r2.prefix}")
+        emit("r2_prefix", r2.prefix)
         return 0
     shutil.rmtree(STAGING, ignore_errors=True)  # a cancelled run's leftover would make install's rename fail
     fetch: Fetch = api_fetch
     own = OwnRun.from_env()
+    r2 = R2Handoff.from_env(repo, run_id)
+    if r2 is not None:
+        print(f"::notice title=nightly prebuild::checking the R2 handoff at {r2.prefix} before GitHub artifacts")
     if own is not None:
         fetch = OwnRunFetch(api_fetch, own)
         print("::notice title=nightly prebuild::reading the hand-off from the artifact service on the runtime token "
@@ -798,21 +1206,37 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print("::warning title=nightly prebuild::no runtime token (start take from an actions/github-script step): "
               "the hand-off is read over REST, on the repository's shared hour", file=sys.stderr)
-    verdict, why = take_wait(fetch, repo, run_id)
+    # The producer seeds the same archive on its Mac before the GitHub upload completes. A LAN hit is authoritative
+    # after the manifest check and skips the GitHub API wait entirely. A LAN miss keeps the bounded API wait and the
+    # artifact download as the fallback.
+    direct = stage_direct_archive(Path(args.workdir), run_id)
     signer_only = None
-    if verdict == "ready":
+    if direct is not None:
+        verdict, why = "ready", ""
+        size = None
+        try:
+            stage_archive(run_id, Path(args.workdir), download_bound(size), r2=r2, direct=direct)
+        except subprocess.TimeoutExpired as error:
+            verdict, why = "compile", f"downloading the archive timed out after {download_bound(size):.0f}s ({got(error, size)})"
+        except subprocess.CalledProcessError as error:
+            verdict, why = "compile", f"downloading the archive exited {error.returncode} ({got(error, size)})"
+        except (OSError, reuse.reuse.Miss) as miss:
+            verdict, why = "compile", str(miss)
+    else:
+        verdict, why = take_wait(fetch, repo, run_id, r2=r2)
+    if direct is None and verdict == "ready":
         signer_only = sign_only(fetch, repo, run_id)
-        size = archive_size(own, api_fetch, repo, run_id)
+        size = archive_size(own, api_fetch, repo, run_id, r2=r2)
         print(f"::notice title=nightly prebuild::the hand-off archive is {size or 'an unknown number of'} bytes; "
               f"download bound {download_bound(size):.0f}s ({DOWNLOAD_MIN_BYTES_PER_SECOND / 1e6:.1f} MB/s floor)")
         if signer_only:
-            verdict, why = download_until_verified(run_id, Path(args.workdir), size)
-    if verdict == "ready" and not signer_only:
+            verdict, why = download_until_verified(run_id, Path(args.workdir), size, r2=r2)
+    if direct is None and verdict == "ready" and not signer_only:
         # A ready archive always gets the whole download budget, even when its prebuild finished at the end of the
         # wait: RUN_WAIT_SECONDS bounds the wait for the prebuild, not the download, and compiling here costs about
         # 30 min where the download costs seconds. Run 48510828754 (2026-12-10): the prebuild uploaded its app 24.5 min
         # into the wait, the download was given the 43 s left of it, timed out, and nightly-next-one compiled for 31 min.
-        verdict, why = download_until_verified(run_id, Path(args.workdir), size, DOWNLOAD_WAIT_SECONDS)
+        verdict, why = download_until_verified(run_id, Path(args.workdir), size, DOWNLOAD_WAIT_SECONDS, r2=r2)
     if verdict == "ready":
         print("::notice title=nightly prebuild::using the app compiled while the previous run signed")
         emit("hit", "true")

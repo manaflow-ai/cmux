@@ -630,7 +630,7 @@ impl Hub {
                 {
                     digest = field("digestPromptId").map(str::to_owned);
                 }
-                ("queued", Some(_))
+                ("queued", _)
                     if digest.is_none()
                         && super::digest::inbox_digest::took(&rec.msg)
                             .iter()
@@ -639,7 +639,7 @@ impl Hub {
                     digest = field("promptId").map(str::to_owned);
                 }
                 // The digest it went into was withdrawn before its turn: so was it.
-                ("queue_removed", Some(_))
+                ("queue_removed", _)
                     if digest.is_some() && field("promptId") == digest.as_deref() =>
                 {
                     ended = Some(json!({"stopReason": "cancelled", "status": "withdrawn"}));
@@ -648,14 +648,14 @@ impl Hub {
                 // The digest's turn started, as the queue's restore reads it (`queue_waiting.rs`
                 // `Digests`): its `turn_started`, or its steer's `user_message` (a steer goes into
                 // the turn that ran then). That turn is this prompt's.
-                ("turn_started", Some(_))
+                ("turn_started", _)
                     if digest.is_some() && field("promptId") == digest.as_deref() =>
                 {
                     turn_id = field("turnId").map(str::to_owned);
                     started = true;
                     ended = None;
                 }
-                ("user_message", Some(_))
+                ("user_message", _)
                     if digest.is_some()
                         && field("promptId") == digest.as_deref()
                         && rec.msg.get("steer") == Some(&Value::Bool(true)) =>
@@ -671,7 +671,7 @@ impl Hub {
             }
             true
         };
-        if let Some(records) = self.prompt_dedupe_records(session, prompt_id, kinds) {
+        if let Some(records) = self.prompt_dedupe_records(session, prompt_id, kinds, false) {
             for record in records {
                 if !visit(record) {
                     break;
@@ -722,13 +722,24 @@ impl Hub {
         });
         let mut settled = Some(last.clone());
         if last.get("status").and_then(Value::as_str) == Some("failed") {
-            settled = None;
-            let _ = self.store.scan_kinds(&session.id, &["turn_result"], &mut |record| {
-                if record.msg.get("turnId") == last.get("turnId") {
-                    settled = Some(record.msg);
+            let indexed = last
+                .get("turnId")
+                .and_then(Value::as_str)
+                .map(|turn_id| self.prompt_dedupe_stored_turn_result(session, turn_id));
+            settled = match indexed {
+                Some(Some(stored)) => stored,
+                Some(None) => None,
+                None => {
+                    let mut stored = None;
+                    let _ = self.store.scan_kinds(&session.id, &["turn_result"], &mut |record| {
+                        if record.msg.get("turnId") == last.get("turnId") {
+                            stored = Some(record.msg);
+                        }
+                        true
+                    });
+                    stored
                 }
-                true
-            });
+            };
         }
         Some((Ok(result), settled))
     }

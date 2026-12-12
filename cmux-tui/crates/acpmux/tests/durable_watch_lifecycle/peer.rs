@@ -54,6 +54,9 @@ impl Peer {
                             } else { json!({
                                 "sessionId": format!("job-{i}"), "status": "ready", "lastSeq": summary,
                                 "lastTurn": {"turnId": "finished"}}) }).collect::<Vec<_>>()}),
+                            // The first read of a long chat asks for its newest turn start (#79507). This script
+                            // has no turn_started, so the answer is empty and is no page read.
+                            method::MUX_EVENTS if p.get("beforeSeq").is_some() => json!({"events": [], "lastSeq": 601, "hasMore": false}),
                             method::MUX_EVENTS => {
                                 let after = p["afterSeq"].as_u64().unwrap_or(0);
                                 seen.lock().unwrap().push(after);
