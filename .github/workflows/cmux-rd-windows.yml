@@ -404,6 +404,8 @@ jobs:
             echo 'existing=false' >> "$GITHUB_OUTPUT"
           fi
 
+      # Laid before the join: the DNS restore below must be the step right after it
+      # (tests/test_ci_macos_tailnet_keeps_dns.py), and the download needs no tailnet.
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.tailnet.outputs.existing == 'false'"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
