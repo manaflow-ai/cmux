@@ -17,7 +17,9 @@ pub const FREE_FLOOR_PERCENT: u64 = 25;
 /// The most the floor ever asks to keep free, in GiB. A quarter of a 20 GiB Cloud disk is 5 GiB;
 /// a quarter of a 256 GiB lane VM disk is 64 GiB, which refused every fill on a lane VM with
 /// 52 GiB free (2026-11-25) though an 11 GiB mirror fit with room to spare.
-pub const FREE_FLOOR_MAX_GIB: u64 = 16;
+/// 32, not 16: a 16 GiB floor let a Mac cache refill a 6 GiB mirror and hold a 228 GiB disk at
+/// 29 GiB free, under the 30 GiB many hosts treat as critically low.
+pub const FREE_FLOOR_MAX_GIB: u64 = 32;
 
 /// The bytes the cache leaves free on a filesystem of `total` bytes: a quarter of it, at most
 /// `FREE_FLOOR_MAX_GIB`.

@@ -214,12 +214,11 @@ fn main() {
         }
         panic!("zig build of libghostty-vt failed with {status}");
     }
-    if let Some((entry, key)) = &vt_cache {
-        if vt_cache_store(entry, key, &prefix, &target)
-            && let Some(tool) = shared.as_deref()
-        {
-            vt_shared_publish(tool, entry);
-        }
+    if let Some((entry, key)) = &vt_cache
+        && vt_cache_store(entry, key, &prefix, &target)
+        && let Some(tool) = shared.as_deref()
+    {
+        vt_shared_publish(tool, entry);
     }
     finish_link(&prefix, &target);
     generate_bindings(&ghostty_dir, &out_dir);
