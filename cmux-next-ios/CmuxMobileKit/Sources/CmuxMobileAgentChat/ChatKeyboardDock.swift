@@ -1186,9 +1186,16 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             return
         }
         // No flight (Reduce Motion, attachments, a long message): the row fades in where it rests.
+        // Not with Reduce Motion: there the row is drawn whole in the frame the list has it. Its
+        // turn's "Working" line comes in the same reload, and a row at opacity 0 beside it drew
+        // "Working" before the person's own message (a phone with Reduce Motion on, 2026-12-12).
         if let cell, !flight.hidRow {
             flight.hidRow = true
             sendFlight = flight
+            if reducesMotion() {
+                endSendFlight(showing: false)
+                return
+            }
             cell.contentView.alpha = 0
             // motion: allow a 0.2 s fade of the sent message's row; it does not move.
             UIView.animate(withDuration: ChatSendMotion.reducedFade, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
