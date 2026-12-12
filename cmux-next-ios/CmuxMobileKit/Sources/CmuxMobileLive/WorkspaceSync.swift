@@ -219,8 +219,9 @@ public final class WorkspaceSync {
     @ObservationIgnored private var pendingChanged = false
     /// Where a line's task resumes after an await a redial can cross: a drain's `subscribe`
     /// answered (the Mac's event stream overflowed), or a list that waited for the drain before it
-    /// (`startRefresh`). Tests bind another line there, as a redial queued on the main actor would.
-    enum Resumed { case resubscribed, listWaited }
+    /// (`startRefresh`), or a bind that told its client how to ask whether the link is alive
+    /// (`livenessSet`). Tests bind another line there, as a redial queued on the main actor would.
+    enum Resumed { case resubscribed, listWaited, livenessSet }
     @ObservationIgnored var onResumed: (@MainActor (Resumed) async -> Void)?
     /// Live updates waiting for the next display frame (`publish`).
     private struct PendingPublication {
@@ -597,6 +598,7 @@ public final class WorkspaceSync {
         listLaneDone = 0
         // A reply that brings nothing for its window is given up only when the link is silent too.
         await client.setLiveness(Self.liveness(of: owner))
+        await onResumed?(.livenessSet)
         lastLine = client
         setupTask = prepared.replies
         // This line holds the rows from here: nothing the line before handed on runs after this.
