@@ -153,6 +153,10 @@ final class ChatScrollBench: NSObject {
         var worstShifts: [ShiftRecord] = []
         var resizes = 0
         var resizeWorst = 0.0
+        /// Frames where two drawn rows cover the same points (one row drawn over another).
+        var overlapFrames = 0
+        var overlapWorst = 0.0
+        var overlapAt = ""
         var blankFrames = 0
         var blankWorst = 0.0
         var blankAt = ""
@@ -416,6 +420,47 @@ final class ChatScrollBench: NSObject {
                 }
                 steps += [
                     Step(pass: name, name: "swayBesideGiant", drive: .sway, seconds: 8),
+                    Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true),
+                ]
+                continue
+            }
+            if name == "knobstream" {
+                // The same drags beside a turn that streams, in a long chat (Aziz on a phone,
+                // 2026-12-08, about 2,000 turns): the turns in memory, the wait for rows and the
+                // indicator's place, during the drags and after them.
+                steps += [
+                    Step(pass: name, name: "streamOn", drive: .stream(on: true), seconds: 20, quiet: true),
+                    Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                    Step(pass: name, name: "settle", drive: .rest, seconds: 1, quiet: true),
+                ]
+                for place in [0.5, 0.1, 0.9, 0.3, 0.7, 0.02, 0.6, 0.25, 0.98] {
+                    steps.append(Step(pass: name, name: "knobTo\(Int(place * 100))", drive: .knob(place: place), seconds: 20))
+                    steps.append(Step(pass: name, name: "restAt\(Int(place * 100))", drive: .rest, seconds: 1.5))
+                }
+                steps += [
+                    Step(pass: name, name: "jumpToTop", drive: .jump(toTop: true), seconds: 20),
+                    Step(pass: name, name: "pauseAfterJumpToTop", drive: .rest, seconds: 1),
+                    Step(pass: name, name: "jumpToBottom", drive: .jump(toTop: false), seconds: 8),
+                    Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true),
+                ]
+                continue
+            }
+            if name == "knobfast" {
+                // A phone's sequence (Aziz's iPhone 16 Plus, 2026-12-08: 1,517 turns in memory): a long
+                // chat still streaming, fast drags of the indicator, each left before its rows
+                // show, then a jump to the top. What counts is the most turns in memory.
+                steps += [
+                    Step(pass: name, name: "streamOn", drive: .stream(on: true), seconds: 20, quiet: true),
+                    Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                    Step(pass: name, name: "settle", drive: .rest, seconds: 1, quiet: true),
+                ]
+                for (index, place) in [0.6, 0.2, 0.8, 0.05, 0.5, 0.95, 0.3, 0.1, 0.7, 0.4].enumerated() {
+                    steps.append(Step(pass: name, name: "fastKnob\(index)To\(Int(place * 100))", drive: .knob(place: place), seconds: 0.7))
+                }
+                steps += [
+                    Step(pass: name, name: "jumpToTop", drive: .jump(toTop: true), seconds: 60),
+                    Step(pass: name, name: "pauseAfterJumpToTop", drive: .rest, seconds: 2),
+                    Step(pass: name, name: "jumpToBottom", drive: .jump(toTop: false), seconds: 8),
                     Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true),
                 ]
                 continue
@@ -883,12 +928,19 @@ final class ChatScrollBench: NSObject {
                 landAt = nil
                 checksAnchors = false
                 beginDrag(scrollView, list)
-                let target = minOffset + (maxOffset - minOffset) * place
-                UIView.performWithoutAnimation { scrollView.contentOffset.y = target }
-                stats.traveled += Double(abs(target - offset))
+                if let knob = list.knob, knob.isOn {
+                    // The indicator cmux draws: the bench's finger takes it and holds it at the
+                    // place, and the list goes where a finger on it sends it (`ListScrollKnob.pressed`).
+                    knob.holdForBench(at: place)
+                } else {
+                    let target = minOffset + (maxOffset - minOffset) * place
+                    UIView.performWithoutAnimation { scrollView.contentOffset.y = target }
+                    stats.traveled += Double(abs(target - offset))
+                }
             } else {
-                if shown.isEmpty {
-                    // Nothing to hold in place yet.
+                if shown.isEmpty || !list.placeSettled {
+                    // Nothing to hold in place yet (or the rows on screen are the ones the reader
+                    // left, kept until the page at the place is in).
                     checksAnchors = false
                     landRun = 0
                     landAt = nil
@@ -903,14 +955,20 @@ final class ChatScrollBench: NSObject {
                 }
             }
             if done {
+                list.knob?.releaseForBench()
                 // The indicator's place on its track, and the place of the turn at the top of the
                 // screen among all the chat's turns.
+                // The system's is at the list's place in its own scroll range. The one cmux draws
+                // is at the place among all the chat's turns (`placeGeometry`), where it rests
+                // once the finger lifts.
                 let track = Double(maxOffset - minOffset)
-                let at = track > 0 ? Double(offset - minOffset) / track : 0
+                var at = track > 0 ? Double(offset - minOffset) / track : 0
+                if list.knob?.isOn == true, let geometry = list.placeGeometry() { at = Double(min(max(geometry.place, 0), 1)) }
                 var knob: [String: Any] = ["asked": num(Double(place), 3), "indicator": num(at, 4), "landed": stats.landMs != nil,
                                            "contentHeight": num(Double(height), 0),
                                            "roomBefore": num(Double(list.layout.room.before), 0), "roomAfter": num(Double(list.layout.room.after), 0),
-                                           "turnPt": num(Double(list.length?.turn ?? 0), 0), "onMac": list.length?.onMac ?? 0,
+                                           "turnPt": num(Double(list.placeMeasure?.turn ?? 0), 0), "onMac": list.placeMeasure?.onMac ?? 0,
+                                           "mode": Self.indicatorName(list), "turnsBefore": list.placeTurns.older, "turnsAfter": list.placeTurns.newer,
                                            "diskOlder": store.turnsOnDisk, "diskNewer": store.newerOnDisk, "inList": list.layout.items.count,
                                            "length": list.length != nil]
                 if let ms = stats.landMs { knob["landMs"] = num(ms, 0) }
@@ -1013,7 +1071,7 @@ final class ChatScrollBench: NSObject {
             "fps": screen?.maximumFramesPerSecond ?? 0,
             "turns": store.turns.count, "earlier": store.hasEarlierHistory, "rows": list.layout.items.count,
             "contentHeight": num(Double(scrollView.contentSize.height), 0),
-            "list": ChatListEngine.isSteady ? "steady" : "classic", "indicator": list.length != nil ? "length" : "pages",
+            "list": ChatListEngine.isSteady ? "steady" : "classic", "indicator": Self.indicatorName(list),
             "reduceMotion": ChatStreamPace.reducesMotion, "memMB": num(Self.footprintMB(), 0),
         ]
         results.append(start)
@@ -1051,6 +1109,11 @@ final class ChatScrollBench: NSObject {
         stepIndex += 1
         guard stepIndex < steps.count else { return finish(error: nil) }
         startStep(now: now)
+    }
+
+    /// The scroll indicator in use (`ChatIndicatorMode`, as the list was built for it).
+    private static func indicatorName(_ list: ChatTranscriptList) -> String {
+        list.knob?.isOn == true ? "app" : list.length != nil ? "length" : "pages"
     }
 
     private func beginDrag(_ scrollView: ChatTranscriptCollectionView, _ list: ChatTranscriptList) {
@@ -1170,6 +1233,21 @@ final class ChatScrollBench: NSObject {
             if let last = layout.items.last?.id, rows.contains(where: { $0.id == last }) { bottom = min(bottom, height - layout.room.after) }
         }
         guard bottom - top > 40 else { return }
+        // Two rows drawn on the same points, on screen: one is drawn over the other.
+        var covered: CGFloat = 0
+        var under: (maxY: CGFloat, id: String)?
+        var pair = ""
+        for row in rows.filter(\.drawn).sorted(by: { $0.frame.minY < $1.frame.minY }) {
+            if let under, min(under.maxY, row.frame.maxY, offset + bandBottom) - max(row.frame.minY, offset + bandTop) > covered {
+                covered = min(under.maxY, row.frame.maxY, offset + bandBottom) - max(row.frame.minY, offset + bandTop)
+                pair = "\(under.id) over \(row.id)"
+            }
+            if under == nil || row.frame.maxY > under!.maxY { under = (row.frame.maxY, row.id) }
+        }
+        if covered > 2 {
+            stats.overlapFrames += 1
+            if Double(covered) > stats.overlapWorst { (stats.overlapWorst, stats.overlapAt) = (Double(covered), String(pair.suffix(120))) }
+        }
         var holes: CGFloat = 0
         var cursor = top
         // Where the frame's largest hole is: above the first row drawn, between two, or under the last.
@@ -1215,6 +1293,7 @@ final class ChatScrollBench: NSObject {
                       "toTop": stats.topFollowFrames] as [String: Any],
             "resize": ["frames": stats.resizes, "worstPt": num(stats.resizeWorst, 1)] as [String: Any],
             "blank": ["frames": stats.blankFrames, "worst": num(stats.blankWorst), "at": stats.blankAt] as [String: Any],
+            "overlap": ["frames": stats.overlapFrames, "worstPt": num(stats.overlapWorst, 0), "at": stats.overlapAt] as [String: Any],
             "spinner": ["top": stats.spinnerTop, "bottom": stats.spinnerBottom] as [String: Any],
             "height": ["jumps": stats.heightJumps, "totalPt": num(stats.heightJumpTotal, 0), "worstPt": num(stats.heightJumpWorst, 0),
                        "paged": stats.heightPaged, "stream": stats.heightStream] as [String: Any],

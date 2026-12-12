@@ -14,6 +14,7 @@ private let theme = CmuxMobileTheme.standard
 /// theirs), and a footer that says when the choice applies.
 struct InternalSettingsPage: View {
     @AppStorage(InternalSettings.workspacesIndicatorKey) private var indicator = InternalSettings.workspacesIndicatorDefault
+    @AppStorage(InternalSettings.chatIndicatorKey) private var chatIndicator = InternalSettings.chatIndicatorDefault
 
     /// The list is built for one indicator a launch: a change waits for the next one.
     private var waitsForRelaunch: Bool {
@@ -40,6 +41,22 @@ struct InternalSettingsPage: View {
                             defaultValue: "Workspaces Scroll Indicator", bundle: .module))
             } footer: {
                 footer
+            }
+            // The agent chat's indicator. Read as each chat opens: no relaunch, the next chat opened has it.
+            // The team's words, not translated (as the choices' titles in `InternalSettings`).
+            Section {
+                ForEach(InternalSettings.chatIndicators, id: \.value) { choice in
+                    SettingsChoiceRow(choice.title, selected: chatIndicator == choice.value) {
+                        chatIndicator = choice.value
+                    }
+                    .accessibilityIdentifier("settings.internal.chatIndicator.\(choice.value)")
+                }
+            } header: {
+                Text(verbatim: "Chat Scroll Indicator")
+            } footer: {
+                Text(verbatim: "Applies to the next chat you open.")
+                    .foregroundStyle(theme.colors.label2)
+                    .accessibilityIdentifier("settings.internal.chatIndicator.footer")
             }
         }
         .settingsPage(LocalizedStringKey(Self.title))
