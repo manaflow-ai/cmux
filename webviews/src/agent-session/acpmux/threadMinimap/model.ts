@@ -705,6 +705,9 @@ export function minimapTurns(
     }
     keep = Math.max(0, Math.min(reuse.turns.length - 1, low - 1));
   }
+  // An older page landed above the rows (`olderPage`): read only its rows and the first kept turn's, then
+  // take the later turns as they were, moved down by the page. O(page) rows, never the whole chat's.
+  const page = from === 0 ? olderPage(reuse, rows) : undefined;
   // Turns re-read, from `keep` on; the earlier ones are `reuse.turns`' own, never copied.
   const tail: MinimapTurn[] = [];
   let user: AcpmuxRow | undefined;
@@ -783,6 +786,11 @@ export function minimapTurns(
     const startsRailTurn = !continuesCarriedSteer && (opensTurn(row) || sentByPerson(row));
     if (folded || (startsRailTurn && !(user && isFoldedPrompt(row, user, userIndex, rows)))) {
       close();
+      // The page's read reached the second kept turn and it still starts here: the rest are as they were.
+      if (page && index === page.stop && (folded ?? row).id === page.next.id) {
+        page.reached = true;
+        break;
+      }
       user = folded ?? row;
       userIndex = index;
       details = cardState(user, user);
@@ -846,6 +854,12 @@ export function minimapTurns(
       pendingCount: pending,
     };
   };
+  if (page?.reached && old && oldTicks) {
+    const list = tail.slice();
+    for (let at = 1; at < old.length; at += 1) list.push(movedTurn(old[at]!, page.by, rows, sessionId));
+    // A page's turns go in front: the kept ticks sit `tail.length - 1` further on (the first kept turn was re-read as tail's last).
+    return withEarlier(list, ticksOf(list, oldTicks, tail.length - 1), old as MinimapTurn[]);
+  }
   if (!old) {
     const loaded = ticksOf(tail, oldTicks);
     return withEarlier(tail, loaded);
@@ -860,6 +874,39 @@ export function minimapTurns(
   agreed.set(old, { list, same: keep });
   const loaded = sameTicks ? oldTicks! : ticksOf(list, oldTicks);
   return withEarlier(list, loaded, old as MinimapTurn[]);
+}
+
+/// When `rows` are `previous.rows` with `by` rows above them (an older page), where the read can stop:
+/// the second kept turn's prompt, past the page and the first kept turn (a page's last turn may run into
+/// the rows before it, and a "Worked for" may fold it). Undefined for any other change, or under two turns.
+function olderPage(
+  previous: MinimapTurns | undefined,
+  rows: readonly AcpmuxRow[],
+): { by: number; stop: number; next: MinimapTurn; reached: boolean } | undefined {
+  const before = previous?.rows;
+  const next = previous?.turns[1];
+  if (!before || !next || next.index < 0) return undefined;
+  const by = rows.length - before.length;
+  if (by <= 0) return undefined;
+  // Every kept row the same object one page further down. Pointer reads only: no row is read again.
+  for (let at = 0; at < before.length; at += 1) if (rows[at + by] !== before[at]) return undefined;
+  return { by, stop: next.index + by, next, reached: false };
+}
+
+/// A kept turn `by` rows further down, its memo entries with it, so a later token or page finds it there.
+function movedTurn(turn: MinimapTurn, by: number, rows: readonly AcpmuxRow[], sessionId: string): MinimapTurn {
+  const moved: MinimapTurn = {
+    ...turn,
+    index: turn.index + by,
+    ...(turn.replyAt && { replyAt: { index: turn.replyAt.index + by, id: turn.replyAt.id } }),
+  };
+  const reply = replyRows.get(turn);
+  if (reply) replyRows.set(moved, reply);
+  const row = rows[moved.index];
+  const user = row?.foldedPrompt ?? row;
+  const kept = user && turnsByPrompt.get(user);
+  if (kept && kept.turn === turn) turnsByPrompt.set(user, { turn: moved, sessionId, reply: kept.reply });
+  return moved;
 }
 
 /// Whether `row` is the open fold's copy of `user`, the prompt the "Worked for" at `rows[at]` folds:
@@ -911,7 +958,12 @@ const repeatKey = (turn: Pick<MinimapTurn, "key" | "id">) => `${turn.key}#${turn
 /// focus/hover/card maps) and stable: two turns can share a key (a retried send beside acpmux's echo,
 /// one promptId); the one that had it first keeps it, the other keys on its row too. Built when ticks
 /// change (new prompt, older turns), never per token.
-function ticksOf(turns: readonly MinimapTurn[], previous: readonly MinimapTick[] = []): MinimapTick[] {
+function ticksOf(
+  turns: readonly MinimapTurn[],
+  previous: readonly MinimapTick[] = [],
+  /// Where `previous` starts in `turns`: an older page's turns came in front of them.
+  shift = 0,
+): MinimapTick[] {
   const had = new Map(previous.map((tick) => [tick.id, tick.key]));
   const keys: (string | undefined)[] = [];
   const taken = new Set<string>();
@@ -928,7 +980,7 @@ function ticksOf(turns: readonly MinimapTurn[], previous: readonly MinimapTick[]
       key = taken.has(turn.key) ? repeatKey(turn) : turn.key;
       taken.add(key);
     }
-    const tick = previous[index];
+    const tick = index >= shift ? previous[index - shift] : undefined;
     return tick &&
       tick.key === key &&
       tick.prompt === turn.prompt &&
