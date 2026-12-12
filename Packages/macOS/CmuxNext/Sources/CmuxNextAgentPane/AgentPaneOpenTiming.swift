@@ -75,10 +75,11 @@ public struct AgentPaneOpenTiming: Sendable {
         waits.steps.last?.rawValue ?? "none"
     }
 
-    /// The painted line's text (tested).
-    public func paintedLine(ms: Int, waits: AgentPaneOpenWaits, keptTail: Bool, engine: String, session: String?,
-                           seen: Bool) -> String {
-        "chat-open painted ms=\(ms) kind=\(kind.rawValue) steps=\(waits.steps.map(\.rawValue).joined(separator: ",")) "
+    /// The outcome is a paint only when the page reported one. A timeout can reveal the pane first.
+    public func completionLine(ms: Int, waits: AgentPaneOpenWaits, keptTail: Bool, engine: String, session: String?,
+                               seen: Bool, pageReportedPaint: Bool) -> String {
+        let outcome = pageReportedPaint ? "painted" : "revealed without paint report"
+        return "chat-open \(outcome) ms=\(ms) kind=\(kind.rawValue) steps=\(waits.steps.map(\.rawValue).joined(separator: ",")) "
             + "kept_tail=\(keptTail) late=\(reportedNotLoaded) engine=\(engine) session=\(session ?? "none") seen=\(seen) "
             + "launch_ms=\(launchField)"
     }
@@ -127,13 +128,14 @@ extension AgentPaneView {
     /// that follows (``adoptSession(_:tab:revealTurn:place:moved:)``) starts its own in its place.
     public func handOutOpenTiming() { beginOpenTiming(kind: .spare) }
 
-    /// Ends the open record at the page's first paint.
+    /// Ends the open record when the loading cover leaves.
     func endOpenTiming() {
         loadingView.openTimingTimer.cancel()
         guard let timing = loadingView.openTiming else { return }
         loadingView.openTiming = nil
-        let line = timing.paintedLine(ms: timing.elapsedMs(), waits: model.openWaits, keptTail: model.paintedFromKeptTail,
-                                      engine: engineName, session: model.sessionId, seen: loadingView.paneIsSeen)
+        let line = timing.completionLine(ms: timing.elapsedMs(), waits: model.openWaits, keptTail: model.paintedFromKeptTail,
+                                         engine: engineName, session: model.sessionId, seen: loadingView.paneIsSeen,
+                                         pageReportedPaint: model.pageReportedPaint)
         AgentPaneOpenTiming.logger.notice("\(line, privacy: .public)")
     }
 }
