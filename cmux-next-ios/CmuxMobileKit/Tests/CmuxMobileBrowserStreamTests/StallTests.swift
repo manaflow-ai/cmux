@@ -35,7 +35,52 @@ import Testing
         dog.pictureShown(at: at(10.2))
         #expect(dog.check(at: at(14)) == .none)
         #expect(dog.check(at: at(19)) == .none)
-        #expect(dog.check(at: at(20.2)) == .askKeyframe, "probed again only after another idle stretch")
+        #expect(dog.check(at: at(21)) == .none, "the answered probe doubled the wait")
+        #expect(dog.check(at: at(31)) == .askKeyframe, "probed again only after another idle stretch")
+    }
+
+    /// Aziz's Mac, 2026-12-11: a still page got a keyframe every 10 s (one
+    /// 110 KB picture each, 11 KB/s) for as long as it was shown. Answered
+    /// probes of a page that stays still spread out; the page painting or a
+    /// touch brings the short wait back.
+    @Test func answeredProbesOfAStillPageSpreadOut() {
+        var dog = BrowserStallWatchdog()
+        dog.start(at: at(0))
+        var probes: [Double] = []
+        var second = 0.0
+        while second <= 600 {
+            if dog.check(at: at(second)) == .askKeyframe {
+                probes.append(second)
+                dog.pictureShown(at: at(second + 0.2))
+            }
+            second += 1
+        }
+        #expect(probes.prefix(5) == [10, 31, 72, 153, 234], "10 s, then 20, 40 and 80 s after each answer")
+        #expect(probes.count == 9, "9 keyframes in 10 minutes, not 60")
+        // The page paints by itself: the next still stretch is probed at 10 s again.
+        dog.pictureShown(at: at(601))
+        #expect(dog.check(at: at(610)) == .none)
+        #expect(dog.check(at: at(611)) == .askKeyframe)
+        dog.pictureShown(at: at(611.2))
+        #expect(dog.check(at: at(630)) == .none, "that answer doubled the wait")
+        // A touch: the short wait again (and the 2 s input probe as before).
+        dog.inputSent(at: at(630))
+        dog.pictureShown(at: at(630.1))
+        #expect(dog.check(at: at(639)) == .none)
+        #expect(dog.check(at: at(641)) == .askKeyframe)
+    }
+
+    /// A probe nothing answers is acted on as before, however long the wait had grown.
+    @Test func anUnansweredProbeAfterALongWaitStillRestartsAndReopens() {
+        var dog = BrowserStallWatchdog()
+        dog.start(at: at(0))
+        for second in [10.0, 31, 72] {
+            #expect(dog.check(at: at(second)) == .askKeyframe)
+            dog.pictureShown(at: at(second + 0.2))
+        }
+        #expect(dog.check(at: at(153)) == .askKeyframe)
+        #expect(dog.check(at: at(156)) == .restartDecoder)
+        #expect(dog.check(at: at(159)) == .reopen)
     }
 
     @Test func inputWithNoPictureIsProbedSooner() {

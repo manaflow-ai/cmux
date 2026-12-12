@@ -12,6 +12,13 @@ import Foundation
 struct BrowserStallWatchdog {
     /// No picture for this long while shown: ask for a keyframe.
     static let idleProbe: Duration = .seconds(10)
+    /// The longest wait between two probes of a page that stays still. Each
+    /// probe a working stream answers doubles the wait up to this: the answer
+    /// is a whole keyframe (about 110 KB at 804x1410), so probing a still page
+    /// every 10 s cost 11 KB/s for a picture that never changed (Aziz's Mac,
+    /// 2026-12-11). A picture the page painted itself, or any input, starts
+    /// over at ``idleProbe``.
+    static let idleProbeMax: Duration = .seconds(80)
     /// Input went to the page and no picture came for this long: ask sooner.
     static let inputProbe: Duration = .seconds(2)
     /// A keyframe asked for and nothing shown this long: the decoder starts over.
@@ -33,6 +40,10 @@ struct BrowserStallWatchdog {
     /// The oldest keyframe request no picture has answered yet.
     private var asked: ContinuousClock.Instant?
     private var restarted = false
+    /// The wait before the next probe of a still page.
+    private(set) var idleWait: Duration = BrowserStallWatchdog.idleProbe
+    /// The keyframe being waited for is the watchdog's own idle probe.
+    private var probing = false
 
     var watching: Bool { watchingSince != nil }
 
@@ -46,6 +57,11 @@ struct BrowserStallWatchdog {
     }
 
     mutating func pictureShown(at now: ContinuousClock.Instant) {
+        // The answer to an idle probe shows the stream works and says nothing
+        // about the page: it stays still, so the next probe waits longer. Any
+        // other picture is the page painting: probe at the short wait again.
+        idleWait = probing && asked != nil ? min(idleWait * 2, Self.idleProbeMax) : Self.idleProbe
+        probing = false
         lastPicture = now
         asked = nil
         restarted = false
@@ -59,6 +75,7 @@ struct BrowserStallWatchdog {
 
     mutating func inputSent(at now: ContinuousClock.Instant) {
         lastInput = now
+        idleWait = Self.idleProbe
     }
 
     mutating func check(at now: ContinuousClock.Instant) -> Action {
@@ -76,8 +93,10 @@ struct BrowserStallWatchdog {
         }
         let last = lastPicture ?? watchingSince
         let inputUnanswered = lastInput.map { $0 > last && $0.duration(to: now) >= Self.inputProbe } ?? false
-        if inputUnanswered || last.duration(to: now) >= Self.idleProbe {
+        let idle = last.duration(to: now) >= idleWait
+        if inputUnanswered || idle {
             asked = now
+            probing = !inputUnanswered
             return .askKeyframe
         }
         return .none
