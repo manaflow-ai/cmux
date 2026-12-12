@@ -15,11 +15,13 @@ afterAll(() => restore());
 const { changeValue, click, ops, renderPage, rowElement, settle } = await import("./testing");
 const { sectionReads } = await import("./sectionQueries");
 const { settingsKeys } = await import("./queries");
+const { setExperimentSwitches } = await import("../../experiments/switches");
 
 let page: Rendered | null = null;
 afterEach(() => {
   page?.unmount();
   page = null;
+  setExperimentSwitches({});
 });
 
 const baseGitHub: GitHubConnectionState = {
@@ -303,6 +305,12 @@ describe("Settings > Cloud GitHub controls", () => {
     const card = page.container.querySelector<HTMLElement>('[data-card="github-connection"]')!;
     expect(card.querySelector('[data-github-method="app"]')?.textContent).toBe("GitHub App");
     expect(card.querySelector('[data-github-method="cli"]')?.textContent).toBe("GitHub CLI");
+    await act(async () => setExperimentSwitches({ cloudRelease: false }));
+    expect(card.querySelector("[data-github-cloud-summary]")).toBeNull();
+    expect(card.querySelector('[data-github-method="app"]')?.textContent).toBe("GitHub App");
+    expect(card.querySelector('[data-github-method="cli"]')?.textContent).toBe("GitHub CLI");
+
+    await act(async () => setExperimentSwitches({ cloudRelease: true }));
     const summary = card.querySelector<HTMLElement>("[data-github-cloud-summary]")!;
     expect(summary.textContent).toContain("Cloud");
     expect(summary.textContent).toContain("GitHub App");
