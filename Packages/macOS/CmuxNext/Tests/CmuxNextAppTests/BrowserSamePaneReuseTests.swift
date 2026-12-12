@@ -35,4 +35,31 @@ struct BrowserSamePaneReuseTests {
             #expect(page.state.url?.fragment == "section", "the reused tab did not navigate to the requested fragment")
         }
     }
+
+    @Test(.enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
+    func aHistoryPageRequestKeepsItsSavedBrowserProfile() async throws {
+        try await PinnedPageTests.withApp { services, connection in
+            let pane = try #require(services.windows.active?.focusedPane)
+            let created = try await connection.newFrontendBrowserTab(url: "https://example.com/", engine: .webkit,
+                                                                      in: pane.pane.handle, activate: true)
+            try await PinnedPageTests.until({ services.daemon.store.tab(surface: created.surface) != nil })
+            let model = try #require(services.daemon.store.tab(surface: created.surface))
+            let controller = try #require(services.paneController(for: pane.pane))
+            controller.select(TabID(model.id), source: .intent)
+            try await PinnedPageTests.until({ services.cache.existingBrowser(model.id) != nil })
+            let page = try #require(services.cache.existingBrowser(model.id)?.tab)
+            let savedProfile = try await services.browserProfiles.createProfile(name: "History", color: nil, icon: nil)
+            try await services.browserProfiles.awaitReported(savedProfile, deadline: .seconds(5))
+            let before = Set(pane.pane.tabs.map(\.id))
+            let target = try #require(URL(string: "https://history.example/"))
+
+            services.cache.pageRequests.openHistory(target, disposition: .backgroundTab, profile: savedProfile, from: page)
+
+            try await PinnedPageTests.until({ pane.pane.tabs.contains { !before.contains($0.id) } })
+            let opened = try #require(pane.pane.tabs.first { !before.contains($0.id) })
+            try await PinnedPageTests.until({ services.browserProfiles.profileID(ofTab: opened) == savedProfile })
+            #expect(opened.url == target.absoluteString)
+            #expect(services.browserProfiles.profileID(ofTab: opened) == savedProfile)
+        }
+    }
 }

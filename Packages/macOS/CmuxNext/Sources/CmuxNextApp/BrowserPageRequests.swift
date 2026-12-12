@@ -261,6 +261,24 @@ final class BrowserPageRequests: BrowserTabDelegate {
         }
     }
 
+    /// Opens a History page entry with its saved browser profile, preserving the
+    /// opener's engine and the disposition's placement rules.
+    func openHistory(_ url: URL, disposition: BrowserNewTabDisposition, profile: String?, from page: any BrowserTab) {
+        guard let services, let key = services.cache.key(of: page),
+              let (openerTab, pane) = services.locateTabOnAnyMachine(key) else { return }
+        let engine = page.engineKind.daemonEngine.rawValue
+        let browserProfile = profile ?? services.browserProfiles.profileID(ofTab: openerTab)
+        switch disposition {
+        case .newWindow:
+            openInNewWorkspace(url, opener: page, browserProfile: browserProfile)
+        case .linkPlacement:
+            openOnRight(url: url, adopting: nil, engine: engine, profile: browserProfile, from: pane, opener: openerTab.surface)
+        default:
+            open(url: url, adopting: nil, engine: engine, profile: browserProfile, in: pane,
+                 opener: openerTab.surface, background: disposition == .backgroundTab)
+        }
+    }
+
     /// Moves to WebKit for a protected media failure or a site rule (`BrowserDRMFallbackMover`, AppServices+BrowserDRMFallbackHost.swift).
     private(set) lazy var drm = BrowserDRMFallbackMover(mode: { BrowserDRMFallback(variant: VariantSwitch.browserDRMFallback.current) }) { [weak self] in self?.services }
 
@@ -338,7 +356,8 @@ final class BrowserPageRequests: BrowserTabDelegate {
     /// on another machine, opens a foreground tab next to it instead: the
     /// new workspace would leave its profile or its machine.
     func openInNewWorkspace(_ url: URL?, adopting child: (any BrowserTab)? = nil, opener page: any BrowserTab,
-                            newWindow: Bool = true, window: String? = nil, room: ProfileID? = nil) {
+                            newWindow: Bool = true, window: String? = nil, room: ProfileID? = nil,
+                            browserProfile: String? = nil) {
         guard let services, let key = services.cache.key(of: page), let tab = services.cache.tabModel(key) else {
             child?.close()
             return
@@ -352,7 +371,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
         }
         let engine = page.engineKind.daemonEngine.rawValue
         let choice = Self.choice(adopting: child, inherited: engine, browserTabs: browserTabs)
-        let profile = services.browserProfiles.profileID(ofTab: tab)
+        let profile = browserProfile ?? services.browserProfiles.profileID(ofTab: tab)
         let address = child == nil ? (url?.absoluteString ?? "about:blank") : BrowserNewTabPage.blankURL
         WorkspaceHandlers.show(.browser(WorkspaceFirstBrowserTab(url: address, engine: choice.engine, profileID: profile), profile: room) { [weak self] _, created in
             await browserTabs.opened(choice, created.surface, on: daemon)
