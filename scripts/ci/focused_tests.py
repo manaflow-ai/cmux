@@ -797,7 +797,10 @@ def plan(root: Path, files: list[str], names_data: bool = True) -> dict:
                 cargo.append(path)
                 hit = True
         if reads is None:
-            reads = index_readers(test_reads(root, corpus, (py_imports or PythonImports(root)).modules))
+            # Data-only changes need the module inventory for helper reads, not
+            # the reverse import graph (which reads every Python source).
+            modules = py_imports.modules if py_imports is not None else python_modules(root)
+            reads = index_readers(test_reads(root, corpus, modules))
         for test, via in matching_readers(reads, path).items():
             if test != path and via:
                 python.setdefault(test, f"reads {via} (reaches {path})")

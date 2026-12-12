@@ -577,6 +577,50 @@ class HandoffContract(unittest.TestCase):
             manifest = pb.write_manifest(archive)
         return out, manifest
 
+    def test_r2_handoff_reuses_digest_only_for_identical_expectations(self):
+        import nightly_release_product_reuse as reuse
+
+        for case in ("matching", "different producer source", "bad R2 sidecar"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                handoff, manifest = self.packed(root)
+                if case == "bad R2 sidecar":
+                    (handoff / pb.ARCHIVE_DIGEST_NAME).write_text("bad\\n", encoding="utf-8")
+
+                def download(destination, timeout):
+                    for path in handoff.iterdir():
+                        (destination / path.name).write_bytes(path.read_bytes())
+
+                def service(_run_id, destination, timeout):
+                    download(destination, timeout)
+                    # A failed R2 attempt must not lend its verification to a
+                    # different download, even when the manifest is identical.
+                    (destination / pb.ARCHIVE_NAME).write_bytes(b"tampered fallback")
+                    return True
+
+                env = {"GITHUB_REF": self.REF, "GITHUB_RUN_ID": RUN,
+                       "NIGHTLY_BUILD_SHA": self.SOURCE,
+                       "PREBUILT_APP_SOURCE_SHA": "b" * 40 if case == "different producer source" else self.SOURCE,
+                       "PREBUILT_APP_SHA256": manifest["sha256"]}
+                with (
+                    patch.dict(os.environ, env),
+                    patch.object(pb, "stage_direct_archive", return_value=None),
+                    patch.object(pb, "service_download", side_effect=service) as fallback,
+                    patch.object(pb, "sha256_file", wraps=pb.sha256_file) as hash_file,
+                    patch.object(reuse, "unpack") as unpack,
+                ):
+                    r2 = types.SimpleNamespace(download=download)
+                    if case == "matching":
+                        pb.stage_archive(RUN, root / "downloads", 60, r2=r2)
+                        self.assertEqual(hash_file.call_count, 1)
+                        unpack.assert_called_once()
+                    else:
+                        with self.assertRaises(reuse.reuse.Miss):
+                            pb.stage_archive(RUN, root / "downloads", 60, r2=r2)
+                        self.assertEqual(hash_file.call_count, 2)
+                        unpack.assert_not_called()
+                    self.assertEqual(fallback.call_count, int(case == "bad R2 sidecar"))
+
     def test_pack_writes_the_manifest_and_digest(self):
         with tempfile.TemporaryDirectory() as tmp:
             out, manifest = self.packed(Path(tmp))

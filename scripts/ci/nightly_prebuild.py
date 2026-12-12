@@ -1013,6 +1013,7 @@ def stage_archive(run_id: str, workdir: Path, timeout: float, r2: R2Handoff | No
     with tempfile.TemporaryDirectory(dir=workdir.resolve()) as download:
         started = time.monotonic()
         transfer_deadline = started + timeout
+        verified_r2 = None
 
         def remaining(phase: str) -> float:
             left = transfer_deadline - time.monotonic()
@@ -1025,11 +1026,13 @@ def stage_archive(run_id: str, workdir: Path, timeout: float, r2: R2Handoff | No
             if r2 is not None:
                 try:
                     r2.download(Path(download), remaining("R2 handoff"))
-                    manifest = check_handoff(Path(download), run_id, source_sha(),
-                                             os.environ.get("PREBUILT_APP_SHA256", "").strip())
+                    identity = (source_sha(), os.environ.get("PREBUILT_APP_SHA256", "").strip(),
+                                os.environ.get("GITHUB_REF", ""))
+                    manifest = check_handoff(Path(download), run_id, *identity)
                     digest = (Path(download) / ARCHIVE_DIGEST_NAME).read_text().split()
                     if not digest or digest[0].lower() != manifest["sha256"].lower():
                         raise R2Miss("the R2 handoff digest does not match its manifest")
+                    verified_r2 = (identity, manifest)
                     r2_ready = True
                     print("::notice title=nightly prebuild::using the R2 handoff before GitHub artifacts")
                 except (R2Miss, urllib.error.URLError) as error:
@@ -1056,9 +1059,14 @@ def stage_archive(run_id: str, workdir: Path, timeout: float, r2: R2Handoff | No
             error.received = received_bytes(Path(download))  # type: ignore[attr-defined]
             error.elapsed = time.monotonic() - started  # type: ignore[attr-defined]
             raise
-        expected_source = expected_source or source_sha()
-        manifest = check_handoff(Path(download), run_id, expected_source,
-                                 os.environ.get("PREBUILT_APP_SHA256", "").strip())
+        identity = (expected_source or source_sha(), os.environ.get("PREBUILT_APP_SHA256", "").strip(),
+                    os.environ.get("GITHUB_REF", ""))
+        # The successful R2 download already verified its private directory.
+        # Reuse that proof only for identical source, digest and ref expectations.
+        if verified_r2 is not None and verified_r2[0] == identity:
+            manifest = verified_r2[1]
+        else:
+            manifest = check_handoff(Path(download), run_id, *identity)
         print(f"::notice title=nightly prebuild::hand-off verified: sha256 {manifest['sha256']}, source "
               f"{manifest['source_sha']}, built by {manifest.get('producer_job')} on {manifest.get('producer_runner')} "
               f"({manifest.get('clean_env', 'unrecorded')}, caches {manifest.get('cache_trust', 'unrecorded')})")

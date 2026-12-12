@@ -149,6 +149,28 @@ class ReadsSelectTests(unittest.TestCase):
                          {"docs/a": 2, "docs/b": 1, "docs": 4})
         self.assertEqual(focused_tests.tracked_folder_counts(set()), {})
 
+    def test_non_python_changes_need_only_module_inventory(self) -> None:
+        root = tree({
+            "docs/privacy.md": "x",
+            "tests/helper.py": 'DOC = ROOT / "docs" / "privacy.md"\n',
+            "tests/test_gate.py": "from helper import DOC\n",
+            "scripts/ci/unrelated.py": "import helper\n",
+        })
+        with mock.patch.object(focused_tests, "PythonImports", side_effect=AssertionError("unused import graph")):
+            got = selected(root, "docs/privacy.md")
+        self.assertIn("tests/test_gate.py", got)
+
+    def test_python_change_still_builds_the_reverse_import_graph(self) -> None:
+        root = tree({
+            "scripts/ci/fixture_leaf.py": "VALUE = 1\n",
+            "scripts/ci/fixture_middle.py": "import fixture_leaf\n",
+            "tests/test_gate.py": "import fixture_middle\n",
+        })
+        with mock.patch.object(focused_tests, "PythonImports", wraps=focused_tests.PythonImports) as imports:
+            got = selected(root, "scripts/ci/fixture_leaf.py")
+        imports.assert_called_once_with(root)
+        self.assertIn("tests/test_gate.py", got)
+
     def test_a_path_chain_and_a_markdown_file_select_the_reader(self) -> None:
         root = tree({"docs/privacy.md": "x", "tests/test_gate.py": 'DOC = ROOT / "docs" / "privacy.md"\n'})
         self.assertIn("tests/test_gate.py", selected(root, "docs/privacy.md"))
