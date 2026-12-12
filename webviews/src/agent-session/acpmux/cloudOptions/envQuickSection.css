@@ -365,6 +365,7 @@
 }
 
 .cloud-options-envq-row:hover .cloud-options-envq-action,
+.cloud-options-envq-row:has([data-popup-open]) .cloud-options-envq-action,
 .cloud-options-envq-row:focus-within .cloud-options-envq-action,
 .cloud-options-envq-action:hover,
 .cloud-options-envq-action:focus-visible {

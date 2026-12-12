@@ -435,7 +435,8 @@ fieldset.ce-grant > legend.ce-label {
   flex: none;
 }
 @media (hover: hover) and (pointer: fine) {
-  .ce-picture:hover:not(:disabled) .ce-picture-overlay {
+  .ce-picture:hover:not(:disabled) .ce-picture-overlay,
+  .ce-picture:has([data-popup-open]):not(:disabled) .ce-picture-overlay {
     opacity: 1;
     visibility: visible;
   }
