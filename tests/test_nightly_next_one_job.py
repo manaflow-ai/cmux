@@ -128,6 +128,44 @@ class NightlyNextOneJobTests(unittest.TestCase):
         )
         self.assertEqual(self.job.get("environment"), "${{ needs.decide.outputs.environment }}")
 
+    def test_rc_and_nightly_share_the_verified_iphone_host_cache(self) -> None:
+        resolver = self.jobs["resolve-nightly-cmux-tui-client"]
+        self.assertEqual(resolver["outputs"]["mobile_host_source_key"], "${{ steps.mobile-host-source.outputs.key }}")
+        source = next(step for step in resolver["steps"] if step.get("id") == "mobile-host-source")
+        for track in ("rc", "nightly-next"):
+            self.assertIn(f"needs.decide.outputs.track == '{track}'", source["if"])
+
+        for name in ("build-nightly-app", JOB, "nightly-next-prebuild", "nightly-next-hedge"):
+            with self.subTest(job=name):
+                steps = self.jobs[name]["steps"]
+                by_id = {step["id"]: step for step in steps if "id" in step}
+                key, restore, build = (by_id[step_id] for step_id in
+                                       ("mobile-host-key", "mobile-host-cache", "mobile-host-build"))
+                self.assertLess(steps.index(key), steps.index(restore))
+                self.assertLess(steps.index(restore), steps.index(build))
+                self.assertEqual(key["env"]["SOURCE_KEY"],
+                                 "${{ needs.resolve-nightly-cmux-tui-client.outputs.mobile_host_source_key }}")
+                self.assertEqual(build["env"]["REUSE_KEY"], "${{ steps.mobile-host-key.outputs.key }}")
+                self.assertEqual(build["env"]["TOOLCHAIN_KEY"], "${{ steps.mobile-host-key.outputs.toolchain }}")
+                if name != "nightly-next-hedge":
+                    save = next(step for step in steps if step.get("name") == "Publish the iPhone host for unchanged inputs")
+                    self.assertLess(steps.index(by_id["chief-bundle"]), steps.index(save))
+                    self.assertEqual(restore["with"], save["with"])
+                    for term in ("refs/heads/nightly-next", "refs/heads/rc/", "github.event_name == 'push'"):
+                        self.assertIn(term, save["if"])
+
+        release = yaml.safe_load((WORKFLOW.parent / "release.yml").read_text(encoding="utf-8"))
+        steps = release["jobs"]["build-sign-notarize"]["steps"]
+        key = next(step for step in steps if step.get("id") == "mobile-host-key")
+        restore = next(step for step in steps if step.get("id") == "mobile-host-cache")
+        build = next(step for step in steps if "bash scripts/ci/nightly-steps/app-build-mobile-host.sh" in step.get("run", ""))
+        self.assertIn("refs/heads/rc/", key["if"])
+        self.assertIn('--revision "$GITHUB_SHA"', key["run"])
+        self.assertLess(steps.index(key), steps.index(restore))
+        self.assertLess(steps.index(restore), steps.index(build))
+        self.assertEqual(build["env"]["REUSE_KEY"], "${{ steps.mobile-host-key.outputs.key }}")
+        self.assertEqual(build["env"]["TOOLCHAIN_KEY"], "${{ steps.mobile-host-key.outputs.toolchain }}")
+
     def test_no_artifact_carries_the_app_into_or_out_of_it(self) -> None:
         for step in self.job.get("steps") or []:
             if "signer shadow" in str(step.get("name") or "").lower():

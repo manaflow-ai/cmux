@@ -12,8 +12,15 @@
 # xcodebuild. An unsigned resume restores the app and builds neither.
 set -euo pipefail
 hostd_bin="$RUNNER_TEMP/cmux-next-mobile-host/cmux-mobile-host"
+host_build=(env CMUX_NEXT_MOBILE_HOST_ARCHS="$NIGHTLY_COMPILE_ARCHS"
+  scripts/cmux-next/build-mobile-host.sh --output "$hostd_bin")
+if [[ -n "${REUSE_KEY:-}" && -n "${TOOLCHAIN_KEY:-}" && -f scripts/ci/nightly_mobile_host_reuse.py ]]; then
+  host_build=(python3 scripts/ci/nightly_mobile_host_reuse.py build --key "$REUSE_KEY"
+    --toolchain-key "$TOOLCHAIN_KEY" --archs "$NIGHTLY_COMPILE_ARCHS" --cache "$GITHUB_WORKSPACE/.nightly-mobile-host"
+    --output "$hostd_bin")
+fi
 python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" mobile-host -- \
-  nice -n 10 env CMUX_NEXT_MOBILE_HOST_ARCHS="$NIGHTLY_COMPILE_ARCHS" scripts/cmux-next/build-mobile-host.sh --output "$hostd_bin"
+  nice -n 10 "${host_build[@]}"
 echo "CMUX_NEXT_MOBILE_HOST_PENDING_BIN=$hostd_bin" >> "$GITHUB_ENV"
 # The Screen Sharing helper (plans/cmux-next/screen-sharing-helper.md) builds beside it the same
 # way: bundled after xcodebuild (app-bundle-chief-and-mobile-host.sh) into
