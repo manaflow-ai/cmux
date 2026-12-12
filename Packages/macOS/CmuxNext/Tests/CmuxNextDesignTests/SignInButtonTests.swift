@@ -23,7 +23,7 @@ import Testing
     }
 
     /// Whether two metrics match, the text size to a hundredth of a point: a scaled size is a product of doubles
-    /// (13 x 0.8 is 11.200000000000001).
+    /// (16 x 0.8 is 12.8).
     private static func same(_ a: SignInButtonMetrics, _ b: SignInButtonMetrics) -> Bool {
         a.height == b.height && a.paddingX == b.paddingX && a.cornerRadius == b.cornerRadius
             && abs(a.textSize - b.textSize) < 0.01
@@ -33,7 +33,7 @@ import Testing
     /// whole points.
     @Test func compactIsAControlsSize() {
         let compact = SignInButtonMetrics(density: DensityPreset.compact.tokens, cornerRadius: 6)
-        #expect(Self.same(compact, SignInButtonMetrics(height: 25, paddingX: 9, cornerRadius: 6, textSize: 12.6)), "\(compact)")
+        #expect(Self.same(compact, SignInButtonMetrics(height: 25, paddingX: 9, cornerRadius: 6, textSize: 14.4)), "\(compact)")
     }
 
     @Test func levelOneIsAComfortableControlsSize() {
@@ -46,7 +46,7 @@ import Testing
         let spacious = SignInButtonMetrics(density: DensityTokens(id: "roomy", name: "Roomy", level: 1.75, spacing: 1.25),
                                            cornerRadius: 8)
         // Ultra-compact is 0.8 of Default (#44449).
-        #expect(Self.same(ultra, SignInButtonMetrics(height: 22, paddingX: 8, cornerRadius: 6, textSize: 11.2)), "\(ultra)")
+        #expect(Self.same(ultra, SignInButtonMetrics(height: 22, paddingX: 8, cornerRadius: 6, textSize: 12.8)), "\(ultra)")
         #expect(spacious == SignInButtonMetrics(height: 35, paddingX: 13, cornerRadius: 8, textSize: 14))
     }
 
