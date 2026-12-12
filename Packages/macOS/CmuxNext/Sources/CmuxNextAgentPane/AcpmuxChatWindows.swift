@@ -203,8 +203,12 @@ public final class AcpmuxChatWindows {
     private var failed: Set<String> = []
     /// Windows whose request acpmux answered `ready: false` (its index has not started): they fill when it does.
     private var notReady: Set<String> = []
+    /// Windows whose readers ended on a busy refusal: their retry's full answer calls ``followRefills(_:_:)``.
+    private var refusedReaders: Set<String> = []
     /// Called when acpmux can answer again (``followAvailability(_:_:)``).
     private var availability = OwnedCallbacks<@MainActor () -> Void>()
+    /// Called when a refused window's retry filled it (``followRefills(_:_:)``): not "acpmux came back".
+    private var refills = OwnedCallbacks<@MainActor () -> Void>()
     /// The rows the last applied message installed (decoded values taken), for tests and the
     /// debug counters: one changed chat is one row.
     public private(set) var lastTouchedRows = 0
@@ -236,7 +240,7 @@ public final class AcpmuxChatWindows {
         generations[id, default: 0] += 1
         awaitingFull.remove(id)
         failed.remove(id)
-        notReady.remove(id)
+        notReady.remove(id); refusedReaders.remove(id)
         models[id]?.set(rows: [])
         send?("_acpmux/chats_window_close", ["window": id, "gen": generations[id] ?? 0])
     }
@@ -293,6 +297,13 @@ public final class AcpmuxChatWindows {
         availability.add(owner, changed)
     }
 
+    /// Calls `changed` when a window whose readers ended on a busy refusal got its rows from the retry, while
+    /// `owner` lives. Only readers of rows follow this; a refusal says nothing about acpmux's availability, so
+    /// ``followAvailability(_:_:)`` followers (sign-in enroll) are not woken while the daemon is busy.
+    public func followRefills(_ owner: AnyObject, _ changed: @escaping @MainActor () -> Void) {
+        refills.add(owner, changed)
+    }
+
     private func becameAvailable() {
         for changed in availability.callbacks() { changed() }
     }
@@ -302,7 +313,7 @@ public final class AcpmuxChatWindows {
     public func requestFailed(_ id: String) {
         guard specs[id] != nil else { return }
         awaitingFull.remove(id)
-        failed.insert(id)
+        failed.insert(id); refusedReaders.insert(id)
         models[id]?.refused()
     }
 
@@ -357,7 +368,10 @@ public final class AcpmuxChatWindows {
         answeredGeneration[update.window] = generations[update.window]
         model.answered()
         // The index that was not ready filled this window: a reader that ended on `ready: false` asks again.
-        if update.full, notReady.remove(update.window) != nil { becameAvailable() }
+        guard update.full else { return }
+        if notReady.remove(update.window) != nil { refusedReaders.remove(update.window); becameAvailable() }
+        // A refused window's retry filled it: a reader that ended with no rows asks again.
+        else if refusedReaders.remove(update.window) != nil { for changed in refills.callbacks() { changed() } }
     }
 
     /// Whether `spec` is its window's current spec and acpmux answered it (the rows are `spec`'s). A
@@ -373,42 +387,5 @@ public final class AcpmuxChatWindows {
     private func ask(_ spec: Spec) {
         guard let send, awaitingFull.insert(spec.window).inserted else { return }
         send("_acpmux/chats_window", spec.params(generation: generations[spec.window] ?? 0))
-    }
-}
-
-/// Callbacks that run while their owner lives (a weak owner per callback). Adding one is O(1) amortized
-/// (entries whose owner is gone are dropped once they could be half of what is held, not on every add),
-/// and running them costs the live callbacks plus the dead entries it drops once. The held entries stay
-/// bounded by the live owners, so a window's diffs (``AcpmuxChatWindows/apply(_:)``, one run per message)
-/// cost what its live readers cost, not every reader it ever had.
-@MainActor
-struct OwnedCallbacks<Callback> {
-    private struct Entry {
-        weak var owner: AnyObject?
-        let callback: Callback
-    }
-
-    private var entries: [Entry] = []
-    /// The held count at which the next add drops the entries whose owner is gone.
-    private var sweepAt = 16
-
-    var isEmpty: Bool { entries.isEmpty }
-    var held: Int { entries.count }
-    var live: Int { entries.reduce(0) { $1.owner == nil ? $0 : $0 + 1 } }
-
-    mutating func add(_ owner: AnyObject, _ callback: Callback) {
-        if entries.count >= sweepAt {
-            entries.removeAll { $0.owner == nil }
-            sweepAt = max(16, entries.count * 2)
-        }
-        entries.append(Entry(owner: owner, callback: callback))
-    }
-
-    /// The callbacks whose owner lives, in the order they were added (a copy: a callback may add another).
-    /// The same pass drops the entries whose owner is gone.
-    mutating func callbacks() -> [Callback] {
-        guard !entries.isEmpty else { return [] }
-        entries.removeAll { $0.owner == nil }
-        return entries.map(\.callback)
     }
 }

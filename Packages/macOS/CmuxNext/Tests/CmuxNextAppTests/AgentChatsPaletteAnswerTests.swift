@@ -117,6 +117,39 @@ import Testing
         #expect(changes == 2, "the index that was not ready answered")
     }
 
+    /// Leo 2026-12-07: "help. agent chat search is not working": searching "prism" showed No Results. A slow
+    /// acpmux refuses a window request (`connection.busy`, "connection request limit reached"), so the query
+    /// ends with no rows. The retry later fills the window with the matching chats, and the palette must then
+    /// ask the shown query again; before, nothing did, and No Results stayed on screen.
+    @Test(.timeLimit(.minutes(1))) func aBusyRefusalAsksTheQueryAgainWhenTheRetryAnswers() async throws {
+        let windows = AcpmuxChatWindows()
+        final class Owner {}
+        let owner = Owner()
+        var changes = 0, returns = 0
+        var sent: [[String: any Sendable]] = []
+        windows.followAvailability(owner) { returns += 1 }
+        windows.connected { (_: String, params: [String: any Sendable]) in sent.append(params) }
+        windows.followRefills(owner) { changes += 1 }
+        let stream = AgentChatsPalettePage.answers("prism", windows: windows, open: { _, _ in })
+        let generation = try #require(sent.last?["gen"] as? UInt64)
+        windows.requestFailed(AgentChatsPalettePage.window, generation: generation)
+        var refused: [[PaletteItem]] = []
+        for await answer in stream { refused.append(answer) }
+        #expect(refused.allSatisfy { $0.isEmpty }, "refused: the query ends with no rows")
+        // The daemon answers again (an index change): the refused window is asked again and its rows come.
+        windows.retryFailed()
+        #expect(sent.count == 2, "the refused window is asked again")
+        let row: [String: Any] = ["key": "codex:1", "sessionId": "1", "harness": "codex", "title": "prism review", "updatedMs": 1_000]
+        let message: [String: Any] = ["window": AgentChatsPalettePage.window, "gen": NSNumber(value: generation), "revision": 1,
+                                      "full": true, "keys": ["codex:1"], "rows": [row]]
+        windows.apply(try #require(AcpmuxChatWindows.Update(params: message)))
+        #expect(changes == 1, "the retry's rows came: the palette asks the shown query again")
+        #expect(returns == 1, "only the connection: a busy refusal does not wake availability followers (sign-in enroll)")
+        var again: [[PaletteItem]] = []
+        for await answer in AgentChatsPalettePage.answers("prism", windows: windows, open: { _, _ in }) { again.append(answer) }
+        #expect(again.first?.map(\.id) == ["chat:codex:1"], "\(again)")
+    }
+
     /// Review 5 note 2: Search's more row counts the chats past acpmux's page from the answer itself, so it stays
     /// right after the chats page's window closed (the person went back from the pushed Agent Chats page).
     @Test(.timeLimit(.minutes(1))) func theMoreRowKeepsItsCountAfterTheWindowCloses() async throws {
