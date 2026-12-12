@@ -2,7 +2,7 @@
 // peer link slower than the pane waits for it (TRUST_READ_TIMEOUT_MS), so Send was refused with
 // nothing to answer. acpmux's refusal names the folder and why (`trust_gate.rs`): the question
 // draws from it when the read still gets no answer, and Trust sends the held prompt. A read that
-// fails gets the pane the same nothing as one that times out (`readFolderTrust`), without a wait.
+// fails gets the pane the same nothing as one that times out (`readFolderTrustTimed`), without a wait.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { teardownDom } from "./support/domTeardown";

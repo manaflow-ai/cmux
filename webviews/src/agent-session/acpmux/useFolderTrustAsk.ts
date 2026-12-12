@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import {
   KEPT_TRUST_KEY,
   agentHomeTrust,
-  readFolderTrust,
+  readFolderTrustTimed,
   folderOnly,
   readTrust,
   sessionTrust,
@@ -508,9 +508,7 @@ export function useFolderTrustAsk(
     const answered = answers.current.get(cwd) ?? 0;
     // The chat the read asks for (the client names the one on screen): `family` is that chat's.
     const askedFor = current.current.sessionId;
-    void readFolderTrust(source, cwd).then((read) => {
-      if (!live || !sameAuthority()) return;
-      setReading(false);
+    const settle = (read: FolderTrust | undefined) => {
       // An answer saved since this read began is newer: it stands.
       if ((answers.current.get(cwd) ?? 0) !== answered) return;
       // An unreadable folder is not asked about (a known answer stays); acpmux still refuses its prompts, and that refusal draws the question for the folder it named.
@@ -556,6 +554,17 @@ export function useFolderTrustAsk(
       setAsk((was) => (sameAsk(was, shown.ask) ? was : shown.ask));
       setTrusted(shown.trusted);
       setScope((was) => (sameScope(was, shown.scope) ? was : shown.scope));
+    };
+    const reply = readFolderTrustTimed(source, cwd);
+    void reply.timely.then(async (read) => {
+      if (!live || !sameAuthority()) return;
+      setReading(false);
+      settle(read);
+      // No answer in time: Send no longer waits, and the host's late answer (an SSH host's, ~2 s) still draws
+      // the question. Before, it was dropped: no card, and the first prompt was refused for the folder.
+      if (read) return;
+      const late = await reply.answer;
+      if (late && live && sameAuthority()) settle(late);
     });
     return () => {
       live = false;

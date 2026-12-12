@@ -114,27 +114,33 @@ export function stricterTrust(left: TrustLevel, right: TrustLevel): TrustLevel {
   return rank[left] <= rank[right] ? left : right;
 }
 
-/// How long the pane waits on a folder's trust before leaving it unasked.
+/// How long Send waits on a folder's trust read before it stops waiting (the read's answer still counts later).
 export const TRUST_READ_TIMEOUT_MS = 1500;
 
-/// The folder's trust, or undefined when the host can't say (no reply in time, a failed read):
-/// a folder the pane can't read is never asked about.
-export async function readFolderTrust(
+/// One read of the folder's trust, in two parts. `timely` settles by `timeoutMs`: undefined when the host has not
+/// answered by then (or the read failed), so Send waits no longer. `answer` settles with the host's answer whenever
+/// it comes (undefined for a failed or malformed read): a folder the pane can't read is never asked about. A Space's
+/// SSH host answers over its link in about 2 s (rs-int-18 run 3: 1997 ms, rs-chatp-6 run 4: 2.1 s): with only
+/// `timely`, that answer was dropped, the chat drew no "Trust folder" card, and its first prompt was refused for the
+/// folder with nothing to press.
+export function readFolderTrustTimed(
   source: TrustSource,
   cwd: string,
   timeoutMs = TRUST_READ_TIMEOUT_MS,
-): Promise<FolderTrust | undefined> {
+): { timely: Promise<FolderTrust | undefined>; answer: Promise<FolderTrust | undefined> } {
+  let asked: Promise<unknown>;
+  try {
+    asked = Promise.resolve(source.get(cwd));
+  } catch (error) {
+    asked = Promise.reject(error);
+  }
+  const answer = asked.then(readTrust, () => undefined);
   let timer: number | undefined;
   const late = new Promise<undefined>((resolve) => {
     timer = window.setTimeout(resolve, timeoutMs);
   });
-  try {
-    return readTrust(await Promise.race([source.get(cwd), late]));
-  } catch {
-    return undefined;
-  } finally {
-    clearTimeout(timer);
-  }
+  const timely = Promise.race([answer, late]).finally(() => window.clearTimeout(timer));
+  return { timely, answer };
 }
 
 /// A folder the app made for a chat in no project (Do not work in a project): its workspace's
