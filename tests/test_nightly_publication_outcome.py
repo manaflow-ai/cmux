@@ -61,12 +61,27 @@ class PublicationOutcomeTest(unittest.TestCase):
         self.assertIn("outcome=skipped", output)
         self.assertIn(reason, summary)
 
+    def test_publication_requires_this_attempts_publisher(self) -> None:
+        for publisher_attempt in ("", "1", "2"):
+            with self.subTest(publisher_attempt=publisher_attempt):
+                result, output, summary = self.run_outcome(
+                    DECIDE_RESULT="success", SHOULD_BUILD="true", SHOULD_PUBLISH="true",
+                    BUILD_RESULT="success", SIGN_RESULT="success", VERIFY_RESULT="success",
+                    PUBLISH_RESULT="success", TAG_STATUS="updated",
+                    PUBLISH_ATTEMPT=publisher_attempt, GITHUB_RUN_ATTEMPT="2",
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                expected = "published" if publisher_attempt == "2" else "deferred"
+                self.assertIn(f"outcome={expected}", output)
+                self.assertIn(f"Nightly publication outcome: {expected}", summary)
+
     def test_workflow_wires_final_job_and_decide_output(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertEqual(workflow.count("  publication-outcome:\n"), 1)
         final = workflow.split("  publication-outcome:\n", 1)[1]
         self.assertIn("    if: \"!cancelled()\"\n", final)
         self.assertIn("needs: [decide, build-nightly-app", final)
+        self.assertIn("PUBLISH_ATTEMPT: ${{ needs.publish-nightly.outputs.attempt }}", final)
         self.assertGreaterEqual(workflow.count("      skip_reason:"), 2)
 
 
