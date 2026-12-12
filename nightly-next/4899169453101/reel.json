@@ -1,0 +1,123 @@
+{
+  "version": 1,
+  "build": "4899169453101",
+  "notes": "notes/4899169453101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 81574,
+      "title": "web bundles: schemas/theme/theme-sides.json publishes the bundles",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80121,
+      "title": "fix Cloud ChatGPT browser sign-in",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/80121/hv-fc005db83f5f-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 81348,
+      "title": "Fix CLI chat routing to the selected NEXT app",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/81348/hv-90f57c5b92c6-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 81564,
+      "title": "tests: hot-verify plan's docs-only case uses a path no webviews file names (base red)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81257,
+      "title": "Show the current attempt’s Nightly shipping result",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81563,
+      "title": "check-state-roots: reviewed keep rows for the no-local-builds marker and the update harness refusal list",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77889,
+      "title": "tests: align Copy Agent Identifier with trimmed menus",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81553,
+      "title": "tests: copy merge-workflow-overlay-if.py into the prepush gate fixture",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81565,
+      "title": "ci: keep PagedList overlay aligned with stress events",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81551,
+      "title": "Keep a departing pane painted during tab transfer",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81571,
+      "title": "ci(nightly): give retry-nightly-next the release-next environment; find bun for the in-job webview checks",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81569,
+      "title": "ci(ios-sim-linux-build): build-fleet lays ci-stable scripts/ci before it runs them (base overlay guard red)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81568,
+      "title": "ci(nightly): warn when an owned signer has no LAN helper",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81530,
+      "title": "Fix device cancellation and Swift regression failures",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81365,
+      "title": "ci(nightly): prefer live local git mirror over stale tool-cache in ci-infra-scripts-local",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81559,
+      "title": "nightly-sim: routing replay gives each job its own random stream, so an unchanged queue replays the same",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79690,
+      "title": "Agent chat: chat-flow-shift-budget green again (turn-end fold, send seat, clear-draft rise, network-change reload)",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/79690/hv-5fe12e806f85-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 59011,
+      "title": "Fix Rust base reds on feat-cmux-next (acpmux tests, ios/optchat clippy)",
+      "author": "Leo",
+      "clip": "no clip"
+    }
+  ]
+}
