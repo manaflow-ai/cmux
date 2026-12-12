@@ -5,6 +5,7 @@
 # the scene, and tar the PNGs with receipt.json (build_s, shoot_s, the host's per-scene receipt).
 #
 #   scripts/ci/ui-shell-shoot.sh --scene tabs [--variant pinned-tabs-gap] [--appearance light,dark] [--out DIR]
+#   scripts/ci/ui-shell-shoot.sh --list-products   # host products in this checkout, without a Swift build
 #   scripts/ci/ui-shell-shoot.sh --list            # every host's scenes and variants, JSON (builds every host)
 #   scripts/ci/ui-shell-shoot.sh --build-all       # builds every host product, shoots nothing
 #   scripts/ci/ui-shell-shoot.sh --gallery [--scene a,b] [--appearance light,dark]
@@ -23,14 +24,15 @@
 # chooses it. Prints `ui-shell-shoot: {...}` with the timings.
 set -euo pipefail
 
-# The hosts the "ui shells build" job builds (.github/workflows/cmux-next-ui-shells.yml). Every UiShellShootKit
-# executable in Prototypes/UiLayerHost/Package.swift: scripts/cmux-next/check-ui-shell-scenes.py fails one left out.
+# The pre-discovery scene checker reads this literal from the overlaid script.
+# Runtime discovery below replaces it with the products in the source checkout.
 HOST_PRODUCTS=(cmux-ui-layer cmux-ui-home cmux-ui-layout cmux-ui-browser cmux-ui-agentpane cmux-ui-screen cmux-ui-settings
-  cmux-ui-cloud cmux-ui-actions cmux-ui-accounts cmux-ui-terminal cmux-ui-palette cmux-ui-gallery)
+  cmux-ui-cloud cmux-ui-actions cmux-ui-accounts cmux-ui-gallery)
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 package="$repo/Prototypes/UiLayerHost"
 out="$package/.build/ui-shell-shoot"
+scene_check="$repo/scripts/cmux-next/check-ui-shell-scenes.py"
 scenes="" variant="" appearance="" mode=shoot gallery=0
 
 while [ $# -gt 0 ]; do
@@ -40,6 +42,7 @@ while [ $# -gt 0 ]; do
     --appearance) appearance="${2:?--appearance needs light, dark or light,dark}"; shift 2 ;;
     --out) out="${2:?--out needs a folder}"; shift 2 ;;
     --list) mode=list; shift ;;
+    --list-products) mode=products; shift ;;
     --build-all) mode=build; shift ;;
     --gallery) gallery=1; shift ;;
     -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
@@ -49,6 +52,20 @@ done
 if [ "$mode" = shoot ] && [ -z "$scenes" ] && [ "$gallery" = 0 ]; then
   echo "ui-shell-shoot: give --scene NAME[,NAME] (or --list, --build-all)" >&2
   exit 64
+fi
+
+# The checked-out package is the source of truth, including when the CI script is an overlay.
+list_products() {
+  python3 "$scene_check" --json | python3 -c '
+import json, sys
+for product in json.load(sys.stdin):
+    if product != "cmux-ui-gallery":
+        print(product)
+'
+}
+if [ "$mode" = products ]; then
+  list_products
+  exit
 fi
 
 if [ -n "${CMUX_CI_STEP_KEY:-}" ] && [ -z "${DEVELOPER_DIR:-}" ]; then
@@ -72,10 +89,15 @@ elif [ "$mode" = shoot ]; then
   for scene in "${scene_list[@]}"; do
     scene="$(echo "$scene" | tr -d '[:space:]')"
     [ -n "$scene" ] || continue
-    product="$(python3 "$repo/scripts/cmux-next/check-ui-shell-scenes.py" --product-for "$scene")"
+    product="$(python3 "$scene_check" --product-for "$scene")"
     case " ${products[*]-} " in *" $product "*) ;; *) products+=("$product") ;; esac
   done
 else
+  product_names="$(list_products)"
+  HOST_PRODUCTS=()
+  while IFS= read -r product; do
+    if [ -n "$product" ]; then HOST_PRODUCTS+=("$product"); fi
+  done < <(printf '%s\n' "$product_names")
   products=("${HOST_PRODUCTS[@]}")
   # --build-all is the hosts' only compile before a merge: the gallery (every host's scenes in one app, not a host)
   # builds too, else a break in Sources/UiGallery reached feat-cmux-next unbuilt (cmux#77487, 2026-12-10).

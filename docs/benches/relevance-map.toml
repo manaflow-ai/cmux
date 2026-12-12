@@ -5183,6 +5183,10 @@ name = "docs:findings"
 paths = ["docs/findings/**"]
 
 [[unit]]
+name = "docs:handbook"
+paths = ["docs/handbook/**"]
+
+[[unit]]
 name = "docs:investigations"
 paths = ["docs/investigations/**"]
 
