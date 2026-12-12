@@ -4,7 +4,7 @@
 # try-pr.sh opens pull requests in one by default (docs/cmux-next/hot-reload.md, "Try a pull request").
 #
 #   side-instance.sh make NAME [--from APP] [--label TEXT] [--live-code] [--neutral-shell] [--swap BUILD]
-#                         [--customize] [--keep-icon] [--fresh]
+#                         [--customize] [--keep-icon] [--fresh] [--bundle-env KEY=VALUE]
 #                                   copy APP (default /Applications/cmux NEXT.app, refused when built
 #                                   over 7 days ago; --from takes any build) as NAME; remade
 #                                   from another app, it clears the state of the identity it replaces.
@@ -22,6 +22,8 @@
 #                                   Every copy shows the SIM icon (side-icon/AppIcon-Side.icns: a dark tile
 #                                   with an amber SIM band) so it is never taken for the real app in the Dock or
 #                                   the app switcher; --keep-icon keeps the original's icon (a look of the icon)
+#                                   --bundle-env KEY=VALUE: set an app launch environment value in the copy's
+#                                   LSEnvironment before its ad hoc seal (the bundle value wins over `open --env`)
 #                                   --fresh: a from-zero Mac for the copy, so onboarding shows what a new person
 #                                   sees (Leo, 2026-12-07: "my things are already configured / how do we get a
 #                                   from-zero state of stuff"). Each make is a new bundle id (no TCC grant, no
@@ -112,6 +114,17 @@ if [[ $OSTYPE == darwin* ]] && ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 50
 
 usage() { awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit "${1:-0}"; }
 die() { echo "side-instance: $*" >&2; exit 1; }
+# PATH as the app names it: Swift's standardizedFileURL drops the leading /private of a path that exists
+# (/private/tmp/x is /tmp/x), and the app sends its settings file to the daemon in that form. A copy whose
+# CMUX_NEXT_CONFIG_FILE kept /private started its daemon's settings owner on /private/tmp/... while the app
+# named /tmp/...: every write was refused as another file, so settings.set answered "settings are not
+# available" with the daemon connected and a ui-proof look under /private/tmp took no themed shot. The root
+# itself stays physical (the pid checks compare executable paths); only the paths the app reads take this form.
+app_path() {
+  local p=$1
+  if [[ "$p" == /private/* && -e "${p#/private}" && "${p#/private}" -ef "$p" ]]; then printf '%s' "${p#/private}"
+  else printf '%s' "$p"; fi
+}
 
 root="${CMUX_SIDE_ROOT:-$HOME/Library/Application Support/cmux-side}"
 # Not under a folder macOS guards with a privacy prompt (Documents, Desktop, Downloads): the copy reads
@@ -532,7 +545,7 @@ park_stop() {
 case "$cmd" in
   make)
     # SIDE_INSTANCE_DEFAULT_APP: a stand-in for tests (tests/test_side_instance_stale_default.py).
-    from="${SIDE_INSTANCE_DEFAULT_APP:-/Applications/cmux NEXT.app}" label="cmux $name" live="" neutral="" swap="" own_customize="" keep_icon="" fresh=""
+    from="${SIDE_INSTANCE_DEFAULT_APP:-/Applications/cmux NEXT.app}" label="cmux $name" live="" neutral="" swap="" own_customize="" keep_icon="" fresh="" bundle_env=()
     chosen=""
     while [[ $# -gt 0 ]]; do
       case "$1" in
@@ -544,6 +557,9 @@ case "$cmd" in
         --keep-icon) keep_icon=1; shift ;;
         --fresh) fresh=1; shift ;;
         --swap) [[ $# -ge 2 ]] || usage 1; swap="$2"; shift 2 ;;
+        --bundle-env)
+          [[ $# -ge 2 && "$2" =~ ^[A-Z_][A-Z_0-9]*= ]] || die "--bundle-env needs KEY=VALUE"
+          bundle_env+=("$2"); shift 2 ;;
         *) usage 1 ;;
       esac
     done
@@ -626,7 +642,7 @@ case "$cmd" in
     # Its login items would carry the original's labels.
     rm -rf "$app/Contents/Library/LaunchAgents" "$app/Contents/Library/LaunchDaemons"
     "$buddy" -c "Print :LSEnvironment" "$plist" >/dev/null 2>&1 || "$buddy" -c "Add :LSEnvironment dict" "$plist"
-    plist_set "$plist" LSEnvironment:CMUX_NEXT_CONFIG_FILE "$dir/config/cmux-next.json"
+    plist_set "$plist" LSEnvironment:CMUX_NEXT_CONFIG_FILE "$(app_path "$dir")/config/cmux-next.json"
     # Its own customize folder (local/customize: the folder its daemon watches, where `cmux customize`
     # and `cmux ext` write): without it every copy on the Mac shares ~/.config/cmux-next/customize, so one
     # copy's extension shows in another's sidebar and a save reloads both.
@@ -711,6 +727,12 @@ PY
     # the seal, which covers them too.
     if [[ -n "$swap" ]]; then
       "$(dirname "${BASH_SOURCE[0]}")/swap-binary.sh" place "$app" "$swap" || die "the swap into $name failed"
+    fi
+    if [[ "${#bundle_env[@]}" -gt 0 ]]; then
+      for entry in "${bundle_env[@]}"; do
+        key="${entry%%=*}"; value="${entry#*=}"
+        plist_set "$plist" "LSEnvironment:$key" "$value"
+      done
     fi
     # The seal covers Info.plist (and a swapped binary): re-signed ad hoc, as every copy that has to launch is
     # (lib/adhoc-seal.sh), with the original's unrestricted entitlements only: the copy starts signed out.
@@ -911,7 +933,7 @@ PY
     # worker's stale installed NIGHTLY had ABI 7, while the copy, from NIGHTLY 4605751670101, had the
     # head's ABI 9.
     printf 'export CMUX_NEXT_CONFIG_FILE=%q CMUX_CUSTOMIZE_DIR=%q CMUX_WEB_OVERLAY_DIR=%q CMUX_WEB_SLOT_STATE_DIR=%q CMUX_WEB_OVERLAY_APP=%q\n' \
-      "$dir/config/cmux-next.json" "$dir/config/customize" "$dir/web-overlay" "$dir/web-slot" "$copy"
+      "$(app_path "$dir")/config/cmux-next.json" "$dir/config/customize" "$dir/web-overlay" "$dir/web-slot" "$copy"
     cli_env
     ;;
   cli-env)
@@ -920,6 +942,9 @@ PY
   cli)
     [[ "${1:-}" == -- ]] && shift
     copy="$(app_of)"
+    # Someone drives the copy: loop's idle bound reads this mark (IDLE_RELEASE_S); loop's own ping sets
+    # CMUX_SIDE_NO_TOUCH, so a status sweep is not use.
+    [[ -n "${CMUX_SIDE_NO_TOUCH:-}" ]] || touch "$dir/cli-used" 2>/dev/null || true
     eval "$(cli_env)"
     exec "$copy/Contents/Resources/bin/cmux" "$@"
     ;;
