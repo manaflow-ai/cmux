@@ -347,6 +347,43 @@ class Install(unittest.TestCase):
 
 
 class StoreSigning(unittest.TestCase):
+    def test_nightly_signer_runs_after_a_failed_or_skipped_producer(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/nightly.yml").read_text()
+        signer = workflow.split("  nightly-next-one:\n", 1)[1]
+        self.assertIn('if: "always() && !cancelled()', signer)
+        self.assertIn("needs.nightly-next-build.result != 'cancelled'", signer)
+        self.assertIn("needs.nightly-next-prebuild.result != 'cancelled'", signer)
+
+    def test_direct_handoff_uses_producer_identity_and_supported_commands(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("PREBUILT_APP_ARTIFACT_ID: '1'", workflow)
+        self.assertIn(
+            "PREBUILT_APP_PROVIDER_DIGEST: ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}",
+            workflow,
+        )
+        self.assertNotIn("nightly_prebuild.py publish", workflow)
+
+    def test_direct_handoff_failure_stays_signer_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output, github_env = root / "output", root / "env"
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "GITHUB_REPOSITORY": REPO,
+                        "GITHUB_RUN_ID": RUN,
+                        "GITHUB_OUTPUT": str(output),
+                        "GITHUB_ENV": str(github_env),
+                    },
+                ),
+                patch.object(pb, "stage_direct_archive", return_value=root / "direct"),
+                patch.object(pb, "stage_archive", side_effect=subprocess.TimeoutExpired("direct", 1)),
+                patch.object(pb, "sign_only", return_value=True),
+            ):
+                self.assertEqual(pb.main(["take", "--workdir", str(root / "work")]), 1)
+            self.assertEqual(output.read_text(), "hit=false\n")
+
     def test_the_signer_signs_the_guests_store_packages(self):
         root = Path(__file__).resolve().parents[1]
         text = (root / ".github/workflows/nightly.yml").read_text()

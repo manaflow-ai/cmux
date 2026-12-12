@@ -6839,9 +6839,9 @@ jobs:
   nightly-next-one:
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-one-comments.md
     needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-next-signer, nightly-next-build, nightly-next-prebuild]
-    # The selected producer is intentionally skipped when the other producer mode is enabled. `always()` and the
-    # explicit result checks keep the signer runnable in either mode instead of GitHub's implicit success() skipping it.
-    if: "always() && !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true') && (needs.nightly-next-build.result == 'success' || needs.nightly-next-build.result == 'skipped') && (needs.nightly-next-prebuild.result == 'success' || needs.nightly-next-prebuild.result == 'skipped')"
+    # The selected producer may be skipped or fail when the signer must compile its own fallback. `always()` and
+    # non-cancelled result checks keep the signer runnable instead of GitHub's implicit success() skipping it.
+    if: "always() && !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true') && needs.nightly-next-build.result != 'cancelled' && needs.nightly-next-prebuild.result != 'cancelled'"
     environment: ${{ needs.decide.outputs.environment }}
     # Why: docs/ci/nightly-workflow-notes/concurrency.md
     concurrency:
@@ -7134,8 +7134,10 @@ jobs:
           PREBUILT_APP_SHA256: ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
           PREBUILT_APP_SOURCE_SHA: ${{ needs.nightly-next-build.outputs.source_sha || needs.nightly-next-prebuild.outputs.source_sha }}
           PREBUILT_APP_MANIFEST: ${{ needs.nightly-next-build.outputs.manifest || needs.nightly-next-prebuild.outputs.manifest }}
-          PREBUILT_APP_ARTIFACT_ID: ${{ needs.nightly-next-build.outputs.artifact_id || needs.nightly-next-prebuild.outputs.artifact_id || '1' }}
-          PREBUILT_APP_PROVIDER_DIGEST: ${{ needs.nightly-next-build.outputs.artifact_digest || needs.nightly-next-prebuild.outputs.artifact_digest || needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
+          # The producer seeds the LAN cache before GitHub assigns an artifact ID or ZIP digest.
+          # Keep the signer on that producer-local identity so the direct lookup can hit.
+          PREBUILT_APP_ARTIFACT_ID: '1'
+          PREBUILT_APP_PROVIDER_DIGEST: ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
           CMUX_PRODUCT_CONTRACT: ${{ needs.nightly-next-build.outputs.contract || needs.nightly-next-prebuild.outputs.contract }}
           CMUX_PRODUCT_SOURCE_REVISION: ${{ needs.nightly-next-build.outputs.source_sha || needs.nightly-next-prebuild.outputs.source_sha }}
           CMUX_PRODUCT_PRODUCER_RUN_ID: ${{ github.run_id }}
@@ -7868,17 +7870,6 @@ jobs:
         id: up_app_retry
         uses: *a-upload
         with: *w-pre
-      - name: Publish the prebuilt app handoff to R2
-        if: ${{ !env.LEFT_SLOT }}
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
-          CI_CACHE_R2_ACCOUNT_ID: ${{ secrets.CI_CACHE_R2_ACCOUNT_ID }}
-          CI_CACHE_R2_ENDPOINT: https://${{ secrets.CI_CACHE_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-          CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET || 'cmux-ci-cache' }}
-          CI_CACHE_R2_PUBLIC_URL: ${{ vars.CI_CACHE_R2_PUBLIC_URL || 'https://ci-cache.cmux.com' }}
-        run: python3 scripts/ci/nightly_prebuild.py publish --out prebuilt-app-handoff/cmux-prebuilt-app.tar.gz
-
   # Why: docs/ci/nightly-workflow-notes/2026-12-08-nightly-next-build-off-signer.md
   # Why: docs/ci/nightly-workflow-notes/2026-12-11-the-build-half-of-the-signer.md
   nightly-next-build:

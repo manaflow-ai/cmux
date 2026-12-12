@@ -899,10 +899,13 @@ def main(argv: list[str] | None = None) -> int:
             stage_archive(run_id, Path(args.workdir), DOWNLOAD_WAIT_SECONDS, direct=direct)
         except subprocess.TimeoutExpired as error:
             verdict, why = "compile", f"direct handoff timed out ({got(error, None)})"
+            signer_only = sign_only(api_fetch, repo, run_id)
         except subprocess.CalledProcessError as error:
             verdict, why = "compile", f"direct handoff exited {error.returncode}"
+            signer_only = sign_only(api_fetch, repo, run_id)
         except OSError as error:
             verdict, why = "compile", str(error)
+            signer_only = sign_only(api_fetch, repo, run_id)
     else:
         signer_only = None
         fetch: Fetch = api_fetch
