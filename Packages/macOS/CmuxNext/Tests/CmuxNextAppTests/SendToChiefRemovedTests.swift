@@ -29,6 +29,6 @@ struct SendToChiefRemovedTests {
         let shown = rows(menu)
         #expect(!shown.contains { $0.id == "home.sendSelectionToChief" }, "\(shown.map(\.title))")
         #expect(!shown.contains { $0.title.localizedCaseInsensitiveContains("Chief") }, "\(shown.map(\.title))")
-        #expect(shown.contains { $0.id == "home.sendSelectionTo" }, "\(shown.map(\.title))")
+        #expect(shown.contains { $0.id == "home.sendSelectionTo" } == (context == .browserSelection), "\(shown.map(\.title))")
     }
 }

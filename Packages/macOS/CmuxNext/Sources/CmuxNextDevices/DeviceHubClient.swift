@@ -343,6 +343,8 @@ public actor DeviceHubClient {
     }
 
     private func perform(_ request: URLRequest) async throws -> Data {
+        // A shared account exchange may finish after this caller was cancelled.
+        try Task.checkCancellation()
         let data: Data, response: URLResponse
         do { (data, response) = try await session.data(for: request) } catch {
             throw DeviceHubError.transport(error.localizedDescription)
