@@ -134,9 +134,12 @@ jobs:
         env:
           SCRATCH_URL: postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/postgres
         # test/cmux-old.test.ts regenerates the committed spec from the v0.65.1 tag; the depth-1 checkout has no tags.
+        # The runner starts with nothing preloaded: the CI API call log (scripts/ci/api_call_log/env.sh) exports
+        # BUN_OPTIONS=--preload=... and NODE_OPTIONS=--require=..., and the production cases refuse a hooked runtime
+        # (guards.ts runtimeInjection; base run 48983774119). tests/test_release_rails_tests_run_unhooked.py runs this.
         run: |
           git cat-file -e "v0.65.1^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "refs/tags/v0.65.1:refs/tags/v0.65.1"
-          bun test --timeout 60000 test
+          env -u BUN_OPTIONS -u NODE_OPTIONS bun test --timeout 60000 test
 
   # The Worker's schema gate now reads src/db/schema-requirements.ts (shared with the deploy gate).
   cmux-vm-schema-gate:
