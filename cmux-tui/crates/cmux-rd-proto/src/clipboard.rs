@@ -197,11 +197,10 @@ fn unique_name(files: &[ClipboardFile], name: String) -> String {
     if !files.iter().any(|f| f.name == name) {
         return name;
     }
-    let (stem, ext) = name
-        .rfind('.')
-        .filter(|&i| i > 0)
-        .and_then(|i| name.split_at_checked(i))
-        .unwrap_or((name.as_str(), ""));
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name.as_str(), ""),
+    };
     (2..)
         .map(|n| format!("{stem} {n}{ext}"))
         .find(|candidate| {
