@@ -17,6 +17,10 @@
 use serde::{Deserialize, Serialize};
 
 /// The warning's load line, as a share of the budget's load limit.
+fn default_cpu_limit() -> f64 {
+    90.0
+}
+
 pub const LOAD_WARN_FRACTION: f64 = 0.75;
 /// The deadband under the load line that keeps a warning up.
 pub const LOAD_RELEASE_FRACTION: f64 = 0.10;
@@ -59,8 +63,9 @@ pub struct Reading {
     pub over: Vec<String>,
     /// `None` when the host could not read it (it then counts as 0).
     #[serde(default)]
-    pub load1: Option<f64>,
-    pub load_limit: f64,
+    pub cpu_busy_pct: Option<f64>,
+    #[serde(default = "default_cpu_limit")]
+    pub cpu_limit_pct: f64,
 }
 
 impl From<&crate::Verdict> for Reading {
@@ -68,8 +73,8 @@ impl From<&crate::Verdict> for Reading {
         Self {
             pressure: v.pressure.to_owned(),
             over: v.over.clone(),
-            load1: v.load1,
-            load_limit: v.load_limit,
+            cpu_busy_pct: v.cpu_busy_pct,
+            cpu_limit_pct: v.cpu_limit_pct,
         }
     }
 }
@@ -84,7 +89,7 @@ pub fn level_for(reading: &Reading, holding: Level) -> Level {
     }
     let release = if holding > Level::Normal { LOAD_RELEASE_FRACTION } else { 0.0 };
     let line = LOAD_WARN_FRACTION - release;
-    if reading.load1.unwrap_or(0.0) >= reading.load_limit * line {
+    if reading.cpu_busy_pct.unwrap_or(0.0) >= reading.cpu_limit_pct * line {
         Level::Warning
     } else {
         Level::Normal

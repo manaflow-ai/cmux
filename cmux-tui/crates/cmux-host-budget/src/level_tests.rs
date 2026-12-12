@@ -12,7 +12,7 @@ const WARN: u32 = 2;
 const CRITICAL: u32 = 4;
 
 fn verdict(load: f64, pressure: u32, ram: f64, swap: f64) -> crate::Verdict {
-    gray(load, pressure, ram, swap, &Budget::default())
+    gray((load * 7.5).min(100.0), pressure, ram, swap, &Budget::default())
 }
 
 fn at(load: f64, pressure: u32) -> Reading {
@@ -64,7 +64,7 @@ fn the_reasons_are_acpmuxs() {
     assert_eq!(
         verdict(13.0, WARN, 0.04, 70.0).over,
         [
-            "load1 13.0 >= 12 (12 P-cores)",
+            "CPU 98% busy >= 90%",
             "memory pressure warn",
             "available RAM 4% < 10%",
             "swap +70 MB/min"
@@ -79,8 +79,8 @@ fn an_allowed_warn_is_within_budget() {
         formula: Formula { pressure: "warn".into(), ..Formula::default() },
         ..Budget::default()
     };
-    assert!(gray(2.0, WARN, 0.5, 0.0, &budget).ok);
-    let busy = serde_json::to_value(gray(13.0, NORMAL, 0.5, 0.0, &budget)).unwrap();
+    assert!(gray(20.0, WARN, 0.5, 0.0, &budget).ok);
+    let busy = serde_json::to_value(gray(95.0, NORMAL, 0.5, 0.0, &budget)).unwrap();
     let warned = with_pressure(&busy, "warn").unwrap();
     assert_eq!(warned["over"].as_array().unwrap().len(), 1);
     let read = |v: serde_json::Value| serde_json::from_value::<Reading>(v).unwrap();
@@ -136,18 +136,11 @@ fn calm_samples_is_at_least_one() {
 fn the_dispatch_sources_pressure_replaces_the_sampled_one() {
     let sampled = serde_json::to_value(verdict(13.0, NORMAL, 0.5, 70.0)).unwrap();
     assert_eq!(sampled["formula"]["pressure"], "normal");
-    assert_eq!(
-        sampled["over"],
-        serde_json::json!(["load1 13.0 >= 12 (12 P-cores)", "swap +70 MB/min"])
-    );
+    assert_eq!(sampled["over"], serde_json::json!(["CPU 98% busy >= 90%", "swap +70 MB/min"]));
     let newer = with_pressure(&sampled, "warn").unwrap();
     assert_eq!(
         newer["over"],
-        serde_json::json!([
-            "load1 13.0 >= 12 (12 P-cores)",
-            "swap +70 MB/min",
-            "memory pressure warn"
-        ])
+        serde_json::json!(["CPU 98% busy >= 90%", "swap +70 MB/min", "memory pressure warn"])
     );
     assert_eq!(newer["pressure"], "warn");
     let critical = with_pressure(&newer, "critical").unwrap();
@@ -186,14 +179,14 @@ fn the_warning_line_follows_the_new_pressure() {
 #[test]
 fn a_mixed_case_host_gets_its_override() {
     let file = br#"{"formula": {"min_available_ram_fraction": 0.2},
-        "hosts": {"cosmic-gray": {"load1_per_core": 2, "min_available_ram_fraction": 0}}}"#;
-    let host = short_host_name(" Cosmic-Gray.local");
-    assert_eq!(host, "cosmic-gray");
+        "hosts": {"studio-a": {"cpu_busy_pct": 99, "min_available_ram_fraction": 0}}}"#;
+    let host = short_host_name(" Studio-A.local");
+    assert_eq!(host, "studio-a");
     let budget = parse_budget(Some(file), &host);
     assert_eq!(budget.formula.min_available_ram_fraction, 0.0);
-    let v = gray(25.0, NORMAL, 0.04, 0.0, &budget);
-    assert_eq!(v.load_limit, 24.0);
-    assert_eq!(v.over, ["load1 25.0 >= 24 (12 P-cores)"]);
+    let v = gray(100.0, NORMAL, 0.04, 0.0, &budget);
+    assert_eq!(v.cpu_limit_pct, 99.0);
+    assert_eq!(v.over, ["CPU 100% busy >= 99%"]);
     assert_eq!(level_for(&Reading::from(&v), Level::Normal), Level::Warning);
     assert_eq!(short_host_name(""), "localhost");
 }
@@ -204,9 +197,10 @@ fn a_logical_core_budget_says_cores() {
         formula: Formula { cores: "logical".into(), ..Formula::default() },
         ..Budget::default()
     };
-    let sample = crate::Sample { load1: Some(15.0), logical_cpus: 15, ..crate::Sample::default() };
+    let sample =
+        crate::Sample { cpu_busy: Some(0.98), logical_cpus: 15, ..crate::Sample::default() };
     let v = crate::evaluate("x", &sample, None, &budget);
-    assert_eq!(v.over, ["load1 15.0 >= 15 (15 cores)"]);
+    assert_eq!(v.over, ["CPU 98% busy >= 90%"]);
 }
 
 #[test]
