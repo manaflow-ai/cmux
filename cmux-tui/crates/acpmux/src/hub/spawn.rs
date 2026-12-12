@@ -135,6 +135,7 @@ impl Hub {
         let (profile, preset_digest, account_home) = self
             .spawn_profile_read(&meta, forking, profile, defaults_env, credential.as_ref())
             .await?;
+        crate::agy_pin::note_start(&meta, &profile);
         Ok(Spawn { profile, preset_digest, account_home, opencode, launch_digest })
     }
 
@@ -221,6 +222,7 @@ impl Hub {
     ) -> Result<(HarnessProfile, Option<String>, Option<std::path::PathBuf>), RpcError> {
         // Lockdown mode's allowlists hold at every start, the session pool's included.
         crate::lockdown::check_start(&meta.harness, meta.model_request.as_deref())?;
+        crate::agy_pin::check_start(meta, profile).map_err(RpcError::invalid_params)?;
         let mut p = profile.clone();
         let mut digest = None;
         for (k, v) in defaults_env {
