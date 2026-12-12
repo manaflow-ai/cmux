@@ -90,7 +90,9 @@ env:
 
 jobs:
   ci-infra-overlay:
-    if: ${{ github.event_name != 'pull_request' }}
+    # Keep this event set identical to stress. Any event that can run the simulator must receive
+    # the ci-stable scripts/ci artifact before the job starts.
+    if: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-ios-pagedlist-stress
@@ -99,7 +101,7 @@ jobs:
   stress:
     # A fork's pull request gets no owned Mac; it runs on a dispatch from a maintainer.
     # A pull request does not build the iPhone app. A push of feat-cmux-next and a dispatch still do.
-    if: github.event_name != 'pull_request'
+    if: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) }}
     name: PagedList under load (iPhone simulator)
     # No secret in this job: the lab's mock data drives the list.
     # Request one simulator, 6 cores and 16 GiB on a Mac with the Xcode required by Select Xcode.

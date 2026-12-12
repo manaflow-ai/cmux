@@ -606,7 +606,14 @@ jobs:
           set -uo pipefail
           client="$RUNNER_TEMP/fleet-client"
           mkdir -p "$client" "$RUNNER_TEMP/mac-rows"
-          python3 -I scripts/ci/fleet_client_fetch.py fetch "$client" "$CONTROLLER" --tries 3 || exit 1
+          # A runner the tailnet controller does not answer (a cmux-runner-pool-* VM is off the tailnet: job
+          # 150593756417 on w1c-0014-2, 2026-12-12, "has no route to the controller" 5 times in a row) fetches the
+          # client through the controller's public route with the run's OIDC token (cmux-infra#6233), and every later
+          # call goes there too: the job's CMUX_CI_PUBLIC_URL above is the tailnet address.
+          public=()
+          if grep -q 'PUBLIC_MARK' scripts/ci/fleet_client_fetch.py; then public=(--public https://gh-events.cmux.com/github/ci); fi
+          python3 -I scripts/ci/fleet_client_fetch.py fetch "$client" "$CONTROLLER" --tries 3 ${public[@]+"${public[@]}"} || exit 1
+          if [[ -s "$client/public-route" ]]; then export CMUX_CI_PUBLIC_URL="$(<"$client/public-route")"; fi
           # A 30 min queue plus a 35 min run outlived the 40 min job, which lost every row's verdict and
           # log; each row's wait gets what is left of the job, 300 s kept for the summary.
           deadline=$(( ${JOB_STARTED_AT:-$(date +%s)} + JOB_MINUTES * 60 - 300 ))

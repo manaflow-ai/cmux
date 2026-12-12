@@ -4,6 +4,7 @@ import CmuxNextBridge
 import CmuxNextControl
 @testable import CmuxNextDaemon
 @testable import CmuxNextLayout
+@testable import CmuxNextTerminal
 import CmuxNextTestSupport
 import Foundation
 import Testing
@@ -152,6 +153,13 @@ final class SourcePaneRig {
                 let work = committed
                 committed = []
                 for item in work { item() }
+            }
+            // The offline store has no terminal renderer to deliver the new surface's painted
+            // frame. Finish that reveal after reading this frame so the next one can move the tab.
+            for pane in content.panes.values where pane.view.paintHold.kept != nil {
+                if case .terminal(let terminal)? = pane.currentContent {
+                    terminal.session.surfaceView.flushRevealRedraws()
+                }
             }
         }
 

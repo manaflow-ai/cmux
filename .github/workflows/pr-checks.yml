@@ -459,6 +459,7 @@ jobs:
             scripts/ci/run_python_test_lane.py
             scripts/ci/select_package_tests.py
             scripts/ci/test_execution_registry.py
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
 
       # The paths the description lints read, from the event's merge commit and its first parent (the base),
