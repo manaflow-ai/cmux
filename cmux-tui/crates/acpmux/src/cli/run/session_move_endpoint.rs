@@ -112,8 +112,9 @@ impl Endpoint {
                 .spawn(move || {
                     let result = (|| {
                         if let Some(status) =
-                            process.wait_timeout(super::COPY_BOUND + Duration::from_secs(5))?
-                        // timeout: give the copy child a short cleanup grace after its transfer bound
+                            // timeout: give the copy child a short cleanup grace after its transfer bound
+                            process
+                                .wait_timeout(super::COPY_BOUND + Duration::from_secs(5))?
                         {
                             return Ok(status);
                         }
