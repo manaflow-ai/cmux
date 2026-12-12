@@ -314,9 +314,13 @@ pub(super) async fn run_daemon(
             tokio::select! {
                 () = &mut run => {}
                 () = wait_for_shutdown(&mut owner_stop) => {
-                    daemon.end_sessions(SESSION_END_NOTICE_WITHIN).await;
-                    let _ = services_stop.send(true);
-                    run.await;
+                    // The services keep running while the sessions end: a handler that holds a
+                    // session's control lane finishes its send, so the notice is not held up.
+                    let ending = async {
+                        daemon.end_sessions(SESSION_END_NOTICE_WITHIN).await;
+                        let _ = services_stop.send(true);
+                    };
+                    tokio::join!(ending, &mut run);
                 }
             }
         } else {
@@ -414,8 +418,8 @@ fn report_unknown_kid(kid: &str) {
 
 /// Each step of an unknown-kid report (connect is local and immediate).
 const UNKNOWN_KID_REPORT_TIMEOUT: Duration = Duration::from_secs(2);
-/// The longest a stopping daemon spends on one session's end notice and close
-/// (`RemoteDaemon::end_sessions`); the sessions end side by side, so this bounds the whole step.
+/// The longest a stopping daemon spends on one session's end notice, and again on its close
+/// (`RemoteDaemon::end_sessions`); the sessions end side by side.
 const SESSION_END_NOTICE_WITHIN: Duration = Duration::from_millis(250);
 
 pub(super) async fn load_daemon_auth_during_handoff(

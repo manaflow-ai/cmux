@@ -914,6 +914,9 @@ pub struct RemoteDaemon {
     handshakes: Semaphore,
     approvals: Semaphore,
     revocation_monitor: StdMutex<Option<tokio::task::AbortHandle>>,
+    /// The daemon is ending ([`Self::end_sessions`]): it takes no new link, so a client it told
+    /// its session ended opens the new one on the next daemon, not on this one.
+    stopping: AtomicBool,
 }
 
 struct DaemonState {
@@ -999,6 +1002,7 @@ impl RemoteDaemon {
             handshakes: Semaphore::new(MAX_CONCURRENT_HANDSHAKES),
             approvals: Semaphore::new(MAX_PENDING_APPROVALS),
             revocation_monitor: StdMutex::new(None),
+            stopping: AtomicBool::new(false),
         });
         daemon.spawn_revocation_monitor();
         Ok((daemon, accepted_rx))
@@ -1015,6 +1019,12 @@ impl RemoteDaemon {
 
     pub async fn accept(self: &Arc<Self>, inbound: InboundLink) -> Result<(), DaemonError> {
         let (raw, evidence) = inbound.into_parts();
+        if self.stopping.load(Ordering::Acquire) {
+            // A retryable refusal: the client dials again and reaches the next daemon.
+            let refusal = HandshakeRefusal::retryable(DaemonError::Stopping.to_string());
+            refuse_handshake(raw, &refusal, &refusal.reason, false).await;
+            return Err(DaemonError::Stopping);
+        }
         let Ok(permit) = self.handshakes.try_acquire() else {
             // Say so rather than drop the link: the client then retries on a named, retryable
             // refusal instead of "link closed during handshake". No drain: under a handshake
@@ -1521,6 +1531,7 @@ impl RemoteDaemon {
     /// resume the next daemon must refuse. Each session gets at most `within` for its notice
     /// and its close; they end side by side.
     pub async fn end_sessions(&self, within: Duration) {
+        self.stopping.store(true, Ordering::Release);
         let mut ending = JoinSet::new();
         for connection in self.connections().await {
             ending.spawn(async move { connection.end_with_notice(within).await });
@@ -2031,6 +2042,8 @@ pub enum DaemonError {
     },
     GenerationExhausted,
     HandshakeBusy,
+    /// The daemon is ending ([`RemoteDaemon::end_sessions`]) and takes no new link.
+    Stopping,
     ApprovalBusy,
     HandshakeTimeout,
     Closed,
@@ -2057,6 +2070,7 @@ impl fmt::Display for DaemonError {
             }
             Self::GenerationExhausted => formatter.write_str("connection generation exhausted"),
             Self::HandshakeBusy => formatter.write_str("too many concurrent remote handshakes"),
+            Self::Stopping => formatter.write_str("the remote daemon is stopping"),
             Self::ApprovalBusy => formatter.write_str("too many pending enrollment approvals"),
             Self::HandshakeTimeout => formatter.write_str("remote handshake timed out"),
             Self::Closed => formatter.write_str("daemon connection is closed"),
