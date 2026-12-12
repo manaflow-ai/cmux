@@ -136,6 +136,47 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(h.gh("api", "repos/o/r").stdout, "ok api repos/o/r\n")
         self.assertEqual(h.calls(), ["call api repos/o/r"])
 
+    def test_api_log_reserve_refusal_reaches_the_installed_retry_wrapper(self) -> None:
+        h = self.harness()
+        real = Path(h.env["PATH"].split(":")[0]) / "gh"
+        real.write_text(r'''#!/bin/bash
+if [ "$*" = "workflow run cmux-tui-artifacts.yml" ]; then
+  echo "$GH_TOKEN" >> "$FAKE_STATE/dispatches"
+  echo "dispatched"
+elif [ "$1 $2" = "api rate_limit" ]; then
+  if [ "$GH_TOKEN" = job ]; then left=0; else left=1000; fi
+  printf '5000\t%s\t%s\n' "$left" "$(($(date +%s) + 60))"
+fi
+''')
+        github_env = h.github_path.with_name("github_env")
+        h.github_path.write_text("")
+        env = {
+            **h.env,
+            "BASH_ENV": str(SCRIPT.parent / "api_call_log" / "env.sh"),
+            "GITHUB_ENV": str(github_env),
+            "RUNNER_OS": "macOS" if sys.platform == "darwin" else "Linux",
+            "GH_TOKEN": "job",
+            "GH_TOKEN_SPARES": "app",
+        }
+        subprocess.run(["bash", str(SCRIPT), "--install"], env=env, check=True,
+                       capture_output=True, text=True, timeout=30)
+
+        # The runner applies GITHUB_PATH and GITHUB_ENV before a fresh shell loads BASH_ENV again.
+        env["PATH"] = f"{h.github_path.read_text().strip()}:{env['PATH']}"
+        if github_env.exists():
+            env.update(line.split("=", 1) for line in github_env.read_text().splitlines())
+        result = subprocess.run(["bash", "-ec", "gh workflow run cmux-tui-artifacts.yml"],
+                                env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "dispatched\n")
+        self.assertEqual((h.state / "dispatches").read_text().splitlines(), ["app"])
+        pending = h.runner_temp / "api-call-log" / "pending.log"
+        audit = result.stderr + (pending.read_text() if pending.exists() else "")
+        self.assertEqual(audit.count("job-token-reserve: gh-shim"), 1, audit)
+        self.assertEqual(audit.count("GH workflow run [gh tok="), 2, audit)
+        self.assertIn("gh-refused\t", audit)
+        self.assertEqual(h.waited(), 0)
+
     def test_a_rate_limited_call_waits_and_succeeds(self) -> None:
         # Retain one real successful sleep/retry path alongside the logical schedule tests.
         h = self.harness(refusals=1, real_sleep=True, GH_BUDGET_WAIT_MAX_SECONDS="1")

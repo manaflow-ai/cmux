@@ -30,6 +30,9 @@ for d in $PATH; do
   [ -n "$d" ] || continue
   [ "$d" = "$self" ] && continue
   [ "$d/gh" -ef "$0" ] && continue
+  if [ -n "${API_CALL_LOG_GH_BUDGET_ACTIVE:-}" ] && [ "$d/gh" -ef "$API_CALL_LOG_GH_BUDGET_ACTIVE" ]; then
+    continue
+  fi
   case ":${API_CALL_LOG_GH_SEEN:-}:" in *":$d/gh:"*) continue ;; esac
   if [ -x "$d/gh" ] && [ ! -d "$d/gh" ]; then
     real="$d/gh"
@@ -46,6 +49,13 @@ fi
 if [ -z "$real" ]; then
   echo "gh: command not found" >&2
   exit 127
+fi
+
+# When --install captured this shim, let the budget wrapper own the call. Its
+# callbacks log and check the reserve for each token it tries.
+if [ -z "$reentry" ] && [ -n "${API_CALL_LOG_GH_BUDGET_WRAPPER:-}" ] && [ "$real" -ef "$API_CALL_LOG_GH_BUDGET_WRAPPER" ]; then
+  set +f
+  exec "$real" "$@"
 fi
 
 if [ -n "$reentry" ]; then

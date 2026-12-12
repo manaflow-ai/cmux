@@ -225,6 +225,11 @@ if [ "${1:-}" = "--install" ]; then
   sed "s|^REAL_GH=gh |REAL_GH='$real' |" "$0" >"$ledger_dir/bin/gh"
   chmod +x "$ledger_dir/bin/gh"
   echo "$ledger_dir/bin" >>"$GITHUB_PATH"
+  # BASH_ENV prepends the API log shim again in the next step. If this wrapper calls
+  # back through it, let the shim hand off to the retry loop before checking the reserve.
+  if [ -n "${GITHUB_ENV:-}" ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "$real" -ef "$API_CALL_LOG_DIR/bin/gh" ]; then
+    echo "API_CALL_LOG_GH_BUDGET_WRAPPER=$ledger_dir/bin/gh" >>"$GITHUB_ENV"
+  fi
   echo "gh calls in this job wait through a rate limit (real gh: $real)"
   # --job-minutes N: the job's timeout-minutes, counted from now (install runs in the job's first
   # steps, so this errs late by their seconds; the leave margin covers them).
@@ -336,6 +341,12 @@ if [ "${1:-}" = "--reserve" ]; then
     wait_for_budget "$(seconds_to_reset_core)" "the core budget has $left calls left, under $want" || true
   fi
   exit 0
+fi
+
+# A logger called by the installed retry wrapper must resolve the next gh past
+# this wrapper. This also covers callers that invoke the wrapper by path.
+if [ -n "${API_CALL_LOG_GH_BUDGET_WRAPPER:-}" ] && [ "$0" -ef "$API_CALL_LOG_GH_BUDGET_WRAPPER" ]; then
+  export API_CALL_LOG_GH_BUDGET_ACTIVE="$API_CALL_LOG_GH_BUDGET_WRAPPER"
 fi
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/gh-budget-wait.XXXXXX")" || exec "$REAL_GH" "$@"
