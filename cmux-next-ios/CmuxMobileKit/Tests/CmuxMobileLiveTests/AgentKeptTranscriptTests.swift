@@ -151,7 +151,9 @@ import Testing
         #expect(store.turns.map(\.id) == ["t0", "t1", "t2", "t3", "t4", "t5", "t6"])
         let attach = try #require(requests.all.first { $0.method == "_acpmux/attach" })
         #expect((attach.params["afterSeq"] as? NSNumber)?.intValue == 25)
-        #expect(attach.params["maxBytes"] == nil)
+        // Tail-first and capped as an open is: a kept copy too far behind then opens on this page.
+        #expect(attach.params["beforeSeq"] != nil)
+        #expect(attach.params["maxBytes"] != nil)
     }
 
     /// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load
