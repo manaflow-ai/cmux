@@ -593,6 +593,32 @@ const HELP: &str = "cmux list-surfaces";
             self.assertEqual({item.code for item in diagnostics}, {"boundary.surface"})
             self.assertIn("EXCLUDED_KEYS", diagnostics[0].message)
 
+    def test_cli_allows_action_catalog_ids_where_the_cli_drives_actions(self) -> None:
+        # `cmux app perf` drives the app through its action catalog, whose stable
+        # key-binding ids for terminal tabs are newSurface/nextSurface/prevSurface
+        # (persisted config keys, not public vocabulary), as `cmux welcome` reads them.
+        with tempfile.TemporaryDirectory() as directory:
+            tui = Path(directory)
+            write(
+                tui / "crates/cmux-tui/src/cli/app/perf/sim.rs",
+                """\
+const ROUNDS: &[(&str, &str, &str)] = &[("tab", "nextSurface", "prevSurface")];
+fn add() { action("newSurface"); }
+const HELP: &str = "cmux list-surfaces";
+""",
+            )
+            write(
+                tui / "crates/cmux-tui/src/cli/other.rs",
+                'const HELP: &str = "nextSurface";\n',
+            )
+
+            diagnostics, _ = CHECKER.scan_public_boundaries(tui)
+
+            self.assertEqual(
+                sorted((item.path.name, item.line) for item in diagnostics),
+                [("other.rs", 1), ("sim.rs", 3)],
+            )
+
     def test_live_terminal_identity_env_table_names_cmux_surface_id(self) -> None:
         self.assertIn("CMUX_SURFACE_ID", CHECKER.terminal_identity_env_names(CHECKER.TUI))
 

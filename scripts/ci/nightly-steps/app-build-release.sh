@@ -2,6 +2,13 @@
 # nightly.yml build-nightly-app: "Build nightly app (Release)". Moved out of the workflow to keep nightly.yml under
 # its size budget (tests/test_workflow_file_size.py); the step's env: still sets every input.
 set -euo pipefail
+# One "nightly build phase:" line per phase of this step (build-phase.sh); a build tree without it times nothing.
+if [[ -f scripts/ci/nightly-steps/build-phase.sh ]]; then
+  # shellcheck source=scripts/ci/nightly-steps/build-phase.sh
+  source scripts/ci/nightly-steps/build-phase.sh
+else
+  nightly_phase() { :; }
+fi
 # The asset catalog compile leaves Xcode's ibtoold running, detached, with this job's environment, for about a
 # minute after xcodebuild returns; nightly-next-one's check before the signing secrets then counted two of them
 # (run 43431310245). This step ends the build daemons it started however it exits (refuse_stray_processes.py).
@@ -182,9 +189,11 @@ if [[ "${BUILD_TRACK:-}" == nightly-next && "$cas_free_kib" =~ ^[0-9]+$ ]] && ((
   cas_limit_bytes=10737418240
 fi
 echo "compilation cache limit: $cas_limit_bytes bytes (${cas_free_kib:-unknown} KiB free under ${cas_dir:-/})" >&2
+nightly_phase "setup (FFI pin check, Swift defines, cache settings)"
 # One build root per nightly Mac when this slot keeps build state (app-host-build-root.sh).
 # shellcheck source=scripts/ci/nightly-steps/app-host-build-root.sh
 source scripts/ci/nightly-steps/app-host-build-root.sh
+nightly_phase "host build root (source clone, DerivedData decision)"
 # The host build root compiles HOST_ROOT/src into HOST_ROOT/DerivedData, not this checkout: map those, so every compile
 # key holds /^repo and /^dd paths instead of this Mac's own (run 48480828323 mapped the workspace while the compiler read
 # host/src, so no key of it could replay on another Mac or for another user).
@@ -220,6 +229,7 @@ seed_build_root_package_cache() {
     echo "::warning title=Swift package artifacts::could not prepare the app FFI cache; continuing with SwiftPM"
 }
 seed_build_root_package_cache >&2
+nightly_phase "package cache seed"
 spm_preflight_log="$(mktemp "${RUNNER_TEMP:-/tmp}/spm-preflight.XXXXXX")"
 spm_artifact_preflight() (
   cd "$build_root"
@@ -234,6 +244,7 @@ if ! spm_artifact_preflight 2>&1 | tee "$spm_preflight_log" >&2; then
   spm_artifact_preflight >&2
 fi
 rm -f "$spm_preflight_log"
+nightly_phase "package preflight (xcodebuild -resolvePackageDependencies)"
 # run_release_build 0: the fleet cache; 1: Xcode's local cache; 2: no compilation cache at all.
 run_release_build() (
   local disable_fleet_cache="${1:-0}"
@@ -299,6 +310,7 @@ fi
 set +e
 run_release_build 0 2>&1 | tee "$RUNNER_TEMP/nightly-release-build.log"
 release_status=${PIPESTATUS[0]}
+nightly_phase "xcodebuild (status $release_status)"
 set -e
 if [[ -e "$hedge_marker" ]]; then fail_host_build "$release_status"; exit 3; fi
 # A compiler error is the commit's, so the alert goes out now, before the one retry below (a retry on another cache
@@ -332,6 +344,7 @@ if [[ -n "$release_retry" ]]; then
   set +e
   run_release_build "$retry_mode" 2>&1 | tee "$RUNNER_TEMP/nightly-release-build-retry.log"
   retry_status=${PIPESTATUS[0]}
+  nightly_phase "xcodebuild retry (status $retry_status)"
   set -e
   if [[ -e "$hedge_marker" ]]; then fail_host_build "$retry_status"; exit 3; fi
   if [[ "$retry_status" -eq 124 ]]; then

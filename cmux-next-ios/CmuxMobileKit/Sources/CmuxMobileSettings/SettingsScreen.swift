@@ -211,13 +211,16 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     NavigationLink(value: SettingsRoute.transport) {
                         SettingsLabel(verbatim: TransportPage.title, symbol: "antenna.radiowaves.left.and.right", value: transportValue)
                     }
+                    // Only in cmux INTERNAL, the team's own TestFlight build: one row to its own page.
+                    if InternalSettings.isAvailable { InternalSettingsRow() }
                 } header: {
                     Text("Advanced")
                 }
-                // Only in cmux INTERNAL, the team's own TestFlight build.
-                if InternalSettings.isAvailable { InternalSection() }
                 #if DEBUG
                 DeveloperSection(auth: auth, store: store, context: rowContext)
+                #else
+                // Granted accounts only (a verified manaflow.ai email): the Session Timeline's switch.
+                SessionTimelineDeveloperSection()
                 #endif
                 Section {
                     // Help, Troubleshooting and Support, Send feedback, Diagnostics and Copy Logs: one nested page.
@@ -365,6 +368,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             cloudPages?.automations()
         case .longPressMenus:
             LongPressMenusPage()
+        case .internalSettings:
+            if InternalSettings.isAvailable { InternalSettingsPage() }
         case .devSwitches:
             #if DEBUG
             DevSwitchesPage()
@@ -413,6 +418,8 @@ public enum SettingsRoute: Hashable, Sendable {
     case longPressMenus
     /// Developer → Switches: every developer switch (``DevSwitches``) with its picker (DEBUG and Demo builds).
     case devSwitches
+    /// Internal: the choices only cmux INTERNAL offers (``InternalSettings``), its own page.
+    case internalSettings
     /// A registered feature's own page (``SettingsFeatureRows/destination``), by its id.
     case feature(String)
 
@@ -430,7 +437,7 @@ public enum SettingsRoute: Hashable, Sendable {
         }
         let all: [SettingsRoute] = [.account, .team, .transport, .devices, .terminal, .terminalSizing, .composer, .browser, .notifications,
                                     .folderAccess, .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .cloudMachines, .automations,
-                                    .longPressMenus, .devSwitches, .help]
+                                    .longPressMenus, .devSwitches, .help, .internalSettings]
         guard let route = all.first(where: { "\($0)" == name }) else {
             // A registered feature's page, by its id (SettingsFeatureRows).
             guard SettingsFeatureRows.page(name) != nil else { return nil }
@@ -442,6 +449,8 @@ public enum SettingsRoute: Hashable, Sendable {
         // The other v1-hidden pages the same way.
         if route == .chiefCalls, !UnfinishedFeature.chiefCalls.isEnabled(), !UnfinishedFeature.voice.isEnabled() { return nil }
         if route == .longPressMenus, !UnfinishedFeature.longPressMenus.isEnabled() { return nil }
+        // Internal only where the build offers it (cmux INTERNAL).
+        if route == .internalSettings, !InternalSettings.isAvailable { return nil }
         // No Cloud on the iPhone for now (CloudGate).
         if route == .cloudMachines || route == .automations, !CloudGate.enabled { return nil }
         self = route
