@@ -362,14 +362,14 @@ class FakeResponse(io.BytesIO):
 class Have(unittest.TestCase):
     NOW = 1_800_000_000.0
 
-    def run_have(self, replies, budget=600.0):
+    def run_have(self, replies, budget=600.0, spares=()):
         """replies: a list of (status, headers, body); returns (result or exception, sleeps, calls)."""
         import urllib.error
         clock = [self.NOW]
         sleeps, calls = [], []
 
         def opener(request, timeout):
-            calls.append(request.full_url)
+            calls.append((request.full_url, request.headers["Authorization"]))
             status, headers, body = replies.pop(0)
             if status == 200:
                 return FakeResponse(json.dumps(body).encode())
@@ -380,7 +380,8 @@ class Have(unittest.TestCase):
             clock[0] += s
 
         try:
-            result = cap.have("k" * 64, "o/r", "t", budget, opener=opener, sleep=sleep, clock=lambda: clock[0])
+            result = cap.have("k" * 64, "o/r", "t", budget, opener=opener, sleep=sleep,
+                              clock=lambda: clock[0], spares=spares)
         except cap.LookupFailed as e:
             result = e
         return result, sleeps, calls
@@ -396,8 +397,17 @@ class Have(unittest.TestCase):
         result, sleeps, calls = self.run_have([(200, {}, {"artifacts": arts}), (200, {}, {"artifacts": recent})])
         self.assertEqual(result, (1, 1), "13 days for a complete capture, one day for an incomplete one")
         self.assertEqual(sleeps, [])
-        self.assertIn("name=hybrid-ref-capture-" + "k" * 64 + "&", calls[0])
-        self.assertIn("name=" + cap.incomplete_name("k" * 64) + "&", calls[1])
+        self.assertIn("name=hybrid-ref-capture-" + "k" * 64 + "&", calls[0][0])
+        self.assertIn("name=" + cap.incomplete_name("k" * 64) + "&", calls[1][0])
+
+    def test_rate_limit_moves_to_a_spare_installation_without_waiting(self) -> None:
+        limited = (403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(self.NOW) + 120)},
+                   '{"message":"API rate limit exceeded for installation."}')
+        result, sleeps, calls = self.run_have(
+            [limited, (200, {}, {"artifacts": []}), (200, {}, {"artifacts": []})], spares=("spare",))
+        self.assertEqual(result, (0, 0))
+        self.assertEqual(sleeps, [])
+        self.assertEqual([token for _, token in calls], ["Bearer t", "Bearer spare", "Bearer spare"])
 
     def test_rate_limit_waits_for_its_reset(self) -> None:
         limited = (403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(self.NOW) + 120)},
@@ -486,6 +496,20 @@ class Workflow(unittest.TestCase):
             env = self.steps[step]["env"]
             self.assertEqual(cap.settings({"HYBRID_REF_SETTINGS": env["HYBRID_REF_SETTINGS"]}), want, step)
             self.assertFalse(set(cap.SETTINGS) & set(env), f"{step}: only the compile step carries the settings")
+
+    def test_github_reads_use_the_ci_pool_before_the_workflow_token(self) -> None:
+        checkout = self.steps["hybrid-ref-pool-checkout"]
+        mint = self.steps["hybrid-ref-pool-mint"]
+        self.assertEqual(checkout["with"]["path"], ".ci-pool-mint")
+        self.assertIn("ci_pool_tokens.py", checkout["with"]["sparse-checkout"])
+        self.assertIn("CMUX_CI_POOL_APPS", mint["env"]["CI_POOL_APPS"])
+        self.assertIn("CMUX_CI_POOL_KEYS", mint["env"]["CI_POOL_KEYS"])
+        self.assertIn('"actions":"read"', mint["env"]["CI_POOL_PERMISSIONS"])
+        self.assertLess(self.order.index("hybrid-ref-pool-mint"), self.order.index("hybrid-ref"))
+        for step_id in ("hybrid-ref", "dev-product"):
+            env = self.steps[step_id]["env"]
+            self.assertEqual(env["GH_TOKEN"], "${{ env.CI_POOL_GH_TOKEN || github.token }}")
+            self.assertIn("CI_POOL_GH_TOKEN_SPARES", env["GH_TOKEN_SPARES"])
 
     def test_off_by_default_and_never_in_the_way(self) -> None:
         decide, capture = self.steps["hybrid-ref"], self.steps["hybrid-ref-capture"]
