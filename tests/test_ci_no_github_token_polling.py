@@ -138,6 +138,35 @@ ALLOWED: dict[str, str] = {
         'retry only: an artifact download is retried after a failure, at most 4 tries, 1-8 s apart',
     'cloud-chat-proof.yml: Read the pinned zip\'s artifact again, resumably':
         'a download, not a poll: at most 8 resumed reads of one artifact, 5 s growing between them, each bounded at 10 min and ending when the zip tests whole; one API call per read (the signed-URL redirect), none to learn a state',
+    # From cmux feat-cmux-next's own copy (2026-12-12): steps that landed there while this check was red on other
+    # steps, with that copy's reasons. cmux-next-batch.yml still runs next_batch.py on cmux.
+    'cmux-next-batch.yml: Run the batch':
+        'a batch, only when CMUX_NEXT_BATCH_ENABLED=1: the flagged loop pages GraphQL with one 10 s retry on a timeout; the batch also waits for its dispatched runs, one read every 15 s to find a run (10 min) and every 90 s for it to finish',
+    'cmux-next-batch.yml: Wait for quiet, then dispatch a batch':
+        'only when CMUX_NEXT_BATCH_ENABLED=1: one debounce sleep between two run listings, then a dispatch; the flagged loop (GraphQL paging with one 10 s retry) is in the batch subcommand this step does not run',
+    "cloud-vm-image-qcow2.yml: Encrypt the URLs to the qcow2 job's one-time public key":
+        "bounded: at most 120 artifact reads, 10 s apart, on a CI pool App token (pool-token-pick.sh); github.token "
+        "only when no pool token has 500 calls left; a dispatch-only export a few times a week",
+    "cloud-vm-image-qcow2.yml: Receive the presigned URLs from qcow2-grant":
+        "bounded: at most 120 artifact reads, 10 s apart, on a CI pool App token (pool-token-pick.sh); github.token "
+        "only when no pool token has 500 calls left; a dispatch-only export a few times a week",
+    'cmux-tui-artifacts.yml: Fetch reused targets from R2 and verify source attestations':
+        "retry only: ensure-gh-attestation.sh gh_waiting_out_rate_limit runs a verify again only after GitHub refused "
+        "it for the rate limit, sleeping to the reset (rate_limit reads are free) within CMUX_GH_RATE_LIMIT_WAIT_S and "
+        "the job's deadline",
+    # webviews_test_history.py's one loop is fetch-verdict's wait (85792eca2): one artifact listing every VERDICT_POLL_S
+    # (30 s), only while the webviews-base-verdict run at the sha is unfinished, up to --wait seconds. No cmux workflow
+    # runs fetch-verdict yet (2026-12-12), so none of these steps enters it; a step that does needs its own entry.
+    'ci-web.yml: Hand the duration manifest to the shards':
+        'no wait here: webviews_test_history.py, never its fetch-verdict; the script\'s only loop is fetch-verdict\'s bounded wait, not run by this step',
+    'ci-web.yml: Download the files that passed at the previous head':
+        'no wait here: webviews_test_history.py, never its fetch-verdict; the script\'s only loop is fetch-verdict\'s bounded wait, not run by this step',
+    "ci-web.yml: Restore the base's webview test history":
+        'no wait here: webviews_test_history.py, never its fetch-verdict; the script\'s only loop is fetch-verdict\'s bounded wait, not run by this step',
+    'ci-web.yml: Restore the history':
+        'no wait here: webviews_test_history.py, never its fetch-verdict; the script\'s only loop is fetch-verdict\'s bounded wait, not run by this step',
+    "cmux-next-web.yml: Restore the base's webview test history":
+        'no wait here: webviews_test_history.py, never its fetch-verdict; the script\'s only loop is fetch-verdict\'s bounded wait, not run by this step',
     "gallery-advisory.yml: Update the PR's gallery section":
         'pr_status.py: a request is retried only after a rate limit or 5xx (at most 5 waits); the settle re-read after a write runs at most 4 rounds',
     'pr-status.yml: Write the line':

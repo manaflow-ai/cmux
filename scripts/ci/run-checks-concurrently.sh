@@ -36,7 +36,9 @@
 # --deadline-at EPOCH (with --start or the plain form): a command still running at EPOCH stops
 # (scripts/ci/timeout.sh: TERM to its process group, KILL 10 s later), fails by name and says
 # "timed out at the pool deadline", so a job whose cap is near ends in a verdict, not a cancel
-# with no name. A command that starts after EPOCH gets 1 s. --wait gives up 60 s after it too,
+# with no name. A command still queued at EPOCH never starts: it fails as "not started by the pool
+# deadline" with the pool's width and how many were still queued, so a pool too long for its job says
+# so instead of killing late commands after a 1 s window. --wait gives up 60 s after it too,
 # and every minute it waits it prints which of its commands are still running and for how long
 # (CHECK_POOL_HEARTBEAT seconds, 60 by default).
 #
@@ -99,9 +101,17 @@ run_one() {
   # A command it was there for and is gone after fails and says so; the culprit is one of those it names.
   [ -z "${GITHUB_WORKSPACE:-}" ] || [ ! -e "$GITHUB_WORKSPACE/.git" ] || had_git=1
   [ ! -s "$work/deadline" ] || read -r deadline < "$work/deadline"
-  if [ -n "$deadline" ]; then
+  if [ -n "$deadline" ] && [ "$start" -ge "$deadline" ]; then
+    # Queued until the deadline: it gets no run at all rather than a fake 1 s one (job 150670283691: four
+    # checks "timed out at the pool deadline after 1s" mid-test). The pool's width and backlog say why.
+    local queued
+    queued=$(( $(wc -l < "$work/run") - $(find "$work" -maxdepth 1 -name '*.started' | wc -l) + 1 ))
+    echo "check-pool: not started by the pool deadline: $queued commands were still queued at $jobs at a time" \
+      > "$work/$index.log"
+    : > "$work/$index.unstarted"
+    status=1
+  elif [ -n "$deadline" ]; then
     limit=$(( deadline - start ))
-    [ "$limit" -ge 1 ] || limit=1
     bash "$CHECK_POOL_TIMEOUT" --kill-after=10 "$limit" bash -c "$(<"$work/$index.cmd")" \
       > "$work/$index.log" 2>&1 < /dev/null || status=$?
     # 124: the deadline's TERM ended it; 137: the KILL after it. A command's own 124 ends before the deadline.
@@ -122,29 +132,33 @@ run_one() {
 
 # Keep the worker pool in this shell. xargs starts a new shell just to invoke run_one for every command,
 # which adds a process pair to each check. Backgrounding the function directly keeps one worker shell per
-# command while preserving the same bounded parallelism and result files.
+# command. A slot frees when any command ends, never only when the oldest does: waiting on the oldest held
+# every other slot behind a 250 s command, so the 4-wide pool of job 150670283691 ran its 2474 s of checks in
+# 1457 s with the last ones queued past the deadline (by its durations: 1469 s waiting on the oldest, 823 s
+# waiting on any). bash 4.3+ has `wait -n` (its only children here are the workers); an older bash (macOS
+# /bin/bash 3.2) polls them.
 run_pool() {
-  local work="$1" index pid active=0
-  local -a pids=()
+  local work="$1" index pid
+  local -a pids=() alive
   while IFS= read -r index; do
+    while [ "${#pids[@]}" -ge "$jobs" ]; do
+      if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 3) )); then
+        wait -n 2>/dev/null || true
+      else
+        sleep 0.2
+      fi
+      alive=()
+      for pid in "${pids[@]}"; do
+        if kill -0 "$pid" 2>/dev/null; then alive+=("$pid"); else wait "$pid" 2>/dev/null || true; fi
+      done
+      pids=(${alive[@]+"${alive[@]}"})
+    done
     run_one "$work" "$index" &
     pids+=("$!")
-    active=$((active + 1))
-    if [ "$active" -ge "$jobs" ]; then
-      wait "${pids[0]}" || true
-      if [ "${#pids[@]}" -gt 1 ]; then
-        pids=("${pids[@]:1}")
-      else
-        pids=()
-      fi
-      active=$((active - 1))
-    fi
   done < "$work/run"
-  if [ "$active" -gt 0 ]; then
-    for pid in "${pids[@]}"; do
-      wait "$pid" || true
-    done
-  fi
+  for pid in ${pids[@]+"${pids[@]}"}; do
+    wait "$pid" || true
+  done
 }
 
 # Prints a passing command's log with each `::error` line inert: the line prints as text between
@@ -171,6 +185,7 @@ report() {
     fi
     [ "$status" = 0 ] || { verdict="failed (exit $status)"; failed+=("$index"); }
     [ ! -e "$work/$index.timedout" ] || verdict="timed out at the pool deadline after ${seconds}s"
+    [ ! -e "$work/$index.unstarted" ] || verdict="not started by the pool deadline"
     echo "::group::$command: $verdict, ${seconds}s"
     if [ "$verdict" = ok ] && [ -e "$work/$index.log" ]; then
       print_passing_log "$work/$index.log"

@@ -43,6 +43,16 @@ class RunChecksConcurrently(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertLess(time.monotonic() - start, 3.5)
 
+    def test_a_long_command_does_not_hold_the_other_slots(self):
+        # The pool waited on its oldest command before starting the next: behind a 250 s check the other three
+        # slots of a 4-wide pool sat idle, and job 150670283691's 2474 s of checks ran past its 1457 s deadline
+        # (four checks "timed out at the pool deadline after 1s"). A slot frees when any command ends.
+        start = time.monotonic()
+        result = run("sleep 6\n" + "sleep 1\n" * 6, "--jobs", "2")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # Any-slot: about 6 s (the 1 s sleeps run beside the 6 s one); oldest-first: about 11 s.
+        self.assertLess(time.monotonic() - start, 9, result.stdout)
+
     def test_command_files_are_read_without_spawning_cat(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -230,6 +240,16 @@ class APoolDeadlineEndsInAVerdict(unittest.TestCase):
         self.assertIn("::group::echo fast: ok", result.stdout)
         self.assertIn("::error title=check failed::sleep 40", result.stdout)
         self.assertRegex(result.stdout, r"sleep 40: timed out at the pool deadline after \d+s")
+
+    def test_a_command_still_queued_at_the_deadline_never_starts_and_fails_by_name(self):
+        # It used to get a 1 s run, killed mid-test ("timed out at the pool deadline after 1s"), which read as the
+        # test's own hang. It does not run at all, fails by name, and says the pool's width and backlog.
+        result = run("sleep 40\necho late-ran\n", "--jobs", "1", "--deadline-at", str(int(time.time()) + 2))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r"::group::echo late-ran: not started by the pool deadline, \d+s")
+        self.assertIn("::error title=check failed::echo late-ran", result.stdout)
+        self.assertIn("still queued at 1 at a time", result.stdout)
+        self.assertNotIn("\nlate-ran\n", result.stdout)
 
     def test_a_background_wait_ends_at_the_deadline_and_names_what_ran(self):
         with tempfile.TemporaryDirectory() as tmp:
