@@ -77,7 +77,8 @@ class Table(unittest.TestCase):
     def test_over_budget_and_never_settled(self):
         rows = [{"name": "split", "load": "idle", "switches": [
                     {"settled_ms": 100, "page_settled_ms": 90, "sidebar_settled_ms": None},
-                    {"settled_ms": 300, "page_settled_ms": 280, "sidebar_settled_ms": None}]},
+                    {"settled_ms": 300, "page_settled_ms": 280, "sidebar_settled_ms": None,
+                     "changed_after_first": 3}]},
                 {"name": "new-chat", "load": "idle", "switches": [{"settled_ms": 40, "page_settled_ms": 40,
                                                                    "sidebar_settled_ms": 10}]}]
         lines = {x["scenario"]: x for x in matrix.table(rows)}
@@ -86,7 +87,11 @@ class Table(unittest.TestCase):
         self.assertEqual(lines["split"]["sidebar_settled_never"], 2)
         self.assertFalse(lines["new-chat"]["over_budget"])
         text = matrix.table_markdown(list(lines.values()))
-        self.assertIn("| split | idle | 2 | 100 / 300 | 90 / 280 | - / - | 0 | no |", text)
+        self.assertEqual(lines["split"]["changed_after_first_max"], 3)
+        self.assertIn("| split | idle | 2 | 100 / 300 | 90 / 280 | - / - | 0 / 3 | 0 | no |", text)
+
+    def test_resized_switch_is_a_matrix_scenario(self):
+        self.assertIn("switch-workspace-resized", matrix.MATRIX_SCENARIOS)
 
 
 if __name__ == "__main__":

@@ -14,6 +14,12 @@ trigger, so every time counts from the frame that showed the flip, not from the 
 Scenarios (MATRIX_SCENARIOS), each once a round, in the measured workspace with its chat shown:
   switch-workspace-cold  goToWorkspace to one of the scale workspaces this launch never showed
   switch-workspace-warm  back to the measured workspace, then to that workspace again, then back (3 a round)
+  switch-workspace-resized  away to another workspace, the window resized there (zoomWindow), then back to the
+                         measured one: timed is the way back, whose terminals were hidden at the old size (2 a round:
+                         zoomed, then unzoomed). Leo, 2026-11-29: "i leave a tab then resize another tab and then i go
+                         back and then it re-renders instead of simply already being at hte new position". Its
+                         re-render count is changed_after_first (frames that changed after the first): a stale
+                         old-size frame then the new one counts 1 or more
   new-workspace          the harness's own (workspace_round), kept as it is
   new-chat               new.agentChat.tab in the measured pane
   split                  splitRight of the measured pane (the chat shown in it)
@@ -43,7 +49,7 @@ import tab_switch_settle as settle
 import tab_switch_cold as cold
 from state_wait import wait_until
 
-MATRIX_SCENARIOS = ("switch-workspace-cold", "switch-workspace-warm", "new-workspace", "new-chat", "split",
+MATRIX_SCENARIOS = ("switch-workspace-cold", "switch-workspace-warm", "switch-workspace-resized", "new-workspace", "new-chat", "split",
                     "resize-split", "tab-move", "unsplit", "window-resize", "pane-to-window", "chat-10k-open",
                     "chat-10k-return", "launch-restore")
 # Explicit opt-in cases; keep --scenarios matrix and all unchanged.
@@ -215,6 +221,7 @@ def matrix_round(h, load, r, scenarios, agents):
         time.sleep(h.args.settle)  # sleep-ok: --settle, the recorded span before the next step's leave flip (its last AMBIENT_S are the ambient baseline)
 
     section(("switch-workspace-cold", "switch-workspace-warm"), lambda: workspace_switches(h, load, r, scenarios))
+    section(("switch-workspace-resized",), lambda: workspace_resized(h, load, r))
     section(("new-chat",), lambda: new_chat(h, load, r, pane0))
     section(("split", "resize-split", "tab-move", "unsplit"), lambda: split_steps(h, load, r, scenarios, pane0))
     for name in cold.SCENARIOS:
@@ -276,6 +283,37 @@ def workspace_switches(h, load, r, scenarios):
         if "switch-workspace-warm" in scenarios:
             out.append(item)
         h.wait_workspace(target, "the warm switch's workspace shown")
+    return out
+
+
+def workspace_resized(h, load, r):
+    """switch-workspace-resized: away to another workspace (one already open, else a scratch one made and closed), the
+    window resized there, then the timed way back to the measured workspace; once zoomed, once unzoomed."""
+    out = []
+    ws0 = h.workspace_id
+    other = next((w for w in h.workspace_ids() if w != ws0), None)
+    made = None
+    if other is None:
+        before = set(h.workspace_ids())
+        h.c.action("workspace new")
+        wait_until(lambda: any(w not in before for w in h.workspace_ids()), "a scratch workspace made", timeout=15,
+                   raise_on_timeout=False)
+        made = other = next((w for w in h.workspace_ids() if w not in before), None)
+        if other is None:
+            raise RuntimeError("no other workspace to leave to, and workspace new made none")
+    try:
+        for n in (1, 2):
+            h.c.action("goToWorkspace", workspace=other)
+            h.wait_workspace(other, "the other workspace shown")
+            h.c.action("zoomWindow")
+            time.sleep(h.args.settle)  # sleep-ok: --settle, the resize lands while the measured workspace is hidden
+            out.append(step(h, "switch-workspace-resized", load, r,
+                            lambda: h.c.action("goToWorkspace", workspace=ws0), n=n))
+            h.wait_workspace(ws0, "the measured workspace shown again")
+            time.sleep(h.args.settle)  # sleep-ok: --settle, the recorded span before the next step's leave flip (its last AMBIENT_S are the ambient baseline)
+    finally:
+        if made:
+            h.c.action("closeWorkspace", confirm=True, target=f"workspace:{made}")
     return out
 
 
@@ -426,6 +464,9 @@ def table(rows):
             line[key.replace("_ms", "_p95")] = settle.percentile(vals, 95)
             line[key.replace("_ms", "_never")] = sum(1 for x in s if x.get(key) is None and not x.get("error"))
         line["errors"] = sum(1 for x in s if x.get("error"))
+        redraws = [x.get("changed_after_first") or 0 for x in s if not x.get("error")]
+        line["changed_after_first_p50"] = settle.percentile(redraws, 50) if redraws else None
+        line["changed_after_first_max"] = max(redraws, default=None)
         p95 = line["settled_p95"]
         line["over_budget"] = p95 is None or p95 > BUDGET_MS
         if row.get("notes"):
@@ -438,14 +479,15 @@ def table_markdown(lines):
     def ms(v):
         return "-" if v is None else f"{v:.0f}"
     head = ("| scenario | load | n | window settled p50 / p95 ms | page settled p50 / p95 ms | "
-            f"sidebar settled p50 / p95 ms | never settled | under {BUDGET_MS:.0f} ms p95 |\n"
-            "|---|---|---|---|---|---|---|---|\n")
+            f"sidebar settled p50 / p95 ms | re-renders p50 / max | never settled | under {BUDGET_MS:.0f} ms p95 |\n"
+            "|---|---|---|---|---|---|---|---|---|\n")
     body = []
     for x in lines:
         never = x["settled_never"] + x["errors"]
         note = f" ({x['notes'][:60]})" if x.get("notes") and not x["n"] else ""
         body.append(f"| {x['scenario']} | {x['load']} | {x['n']}{note} | {ms(x['settled_p50'])} / {ms(x['settled_p95'])} | "
                     f"{ms(x['page_settled_p50'])} / {ms(x['page_settled_p95'])} | "
-                    f"{ms(x['sidebar_settled_p50'])} / {ms(x['sidebar_settled_p95'])} | {never} | "
+                    f"{ms(x['sidebar_settled_p50'])} / {ms(x['sidebar_settled_p95'])} | "
+                    f"{ms(x.get('changed_after_first_p50'))} / {ms(x.get('changed_after_first_max'))} | {never} | "
                     f"{'no' if x['over_budget'] else 'yes'} |")
     return head + "\n".join(body) + "\n"
