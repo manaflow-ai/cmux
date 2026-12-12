@@ -153,6 +153,23 @@ describe("the room a running turn's rows give back", () => {
     expect(rig.frame.tail?.hold).toBe(30);
   });
 
+  test("a box that goes while a reply grows: the reply fills the room held first, the box closes at once", () => {
+    const failed = { id: "row-97", kind: "turnSummary", status: "failed", version: 1 } as AcpmuxRow;
+    const rows = turn(96).map((row) => (row.id === "row-97" ? failed : row));
+    const rig = makeRig({ rows, running: true });
+    rig.render();
+    for (let frame = 0; frame < 20; frame += 1) rig.advance(16);
+    // A reply draws 30 px shorter: held as room.
+    rig.resize("row-99", 20);
+    rig.render();
+    expect(rig.frame.tail?.hold).toBe(30);
+    // The card goes (50 to 10) as the reply grows back 20 px: the reply takes 20 of the room held.
+    rig.resize("row-97", 10);
+    rig.resize("row-99", 40);
+    rig.render();
+    expect(rig.frame.tail?.hold).toBe(10);
+  });
+
   test("with no turn running a shorter row brings the rows down, as a view at its end does", () => {
     const rows = turn(96);
     const rig = makeRig({ rows });

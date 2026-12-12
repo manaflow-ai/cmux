@@ -120,10 +120,11 @@ export function tailRoomFor(
     break;
   }
   const change = now.end - now.geometry.topAt(to) - (before.end - before.geometry.topAt(from));
-  // What a box gave goes at once: the rows come down in this pass, so its place closes in one move.
-  const given = change < -ROWS_MOVED_PX ? -change - boxesGave(before, from, now, to) : 0;
-  const gave = given > ROWS_MOVED_PX && now.running && now.follows ? given : 0;
-  const grew = change > ROWS_MOVED_PX ? change : 0;
+  // What a box gave goes at once: the rows come down in this pass, so its place closes in one move. The
+  // rest is read as before: rows that gave hold room, rows that grew fill it.
+  const net = Math.abs(change) > ROWS_MOVED_PX ? change + boxesGave(before, from, now, to) : change;
+  const gave = net < -ROWS_MOVED_PX && now.running && now.follows ? -net : 0;
+  const grew = net > ROWS_MOVED_PX ? net : 0;
   const hold = Math.max(0, base.hold + gave - grew);
   return hold === base.hold ? base : { prompt, hold };
 }
