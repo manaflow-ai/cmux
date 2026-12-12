@@ -207,6 +207,13 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
       return w.__log;
     });
 
+  const gap = (page: Page) =>
+    page.evaluate(() => {
+      const dock = document.querySelector<HTMLElement>(".acpmux-dock")!;
+      const rows = [...document.querySelectorAll<HTMLElement>(".acpmux-thread > .acpmux-row")];
+      const last = rows[rows.length - 1];
+      return last ? Math.round(dock.getBoundingClientRect().top - last.getBoundingClientRect().bottom) : -1;
+    });
   for (const [name] of engines)
     for (const list of ["default", "shipped", "anchored"] as const)
       test(`${name}, ${list} list: under a short reply the composer grows and shrinks as one motion`, async () => {
@@ -228,6 +235,7 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
         await page.waitForTimeout(600);
         const field = page.locator(".acpmux-composer-box .ProseMirror").first();
         await field.click();
+        const gapBefore = await gap(page);
         await page.keyboard.type("Short question", { delay: 5 });
         await page.keyboard.press("Enter");
         await page.locator(".cv-user__bubble", { hasText: "Short question" }).first().waitFor({ timeout: 30_000 });
@@ -252,6 +260,9 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
         // fixed-wait: the send's motion and the turn's end come to rest.
         await page.waitForTimeout(1500);
         await field.click();
+        console.log(
+          `MOVES_AS_ONE_GAP ${JSON.stringify({ engine: name, list, before: gapBefore, after: await gap(page) })}`,
+        );
         await probe(page);
         for (const line of ["One", "Two", "Three"]) {
           await page.keyboard.press("Shift+Enter");
@@ -259,9 +270,9 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
           // fixed-wait: a person's pace between lines.
           await page.waitForTimeout(400);
         }
-        for (let index = 0; index < 3; index++) {
-          await page.keyboard.press("Control+Shift+ArrowLeft").catch(() => {});
-          for (let k = 0; k < 6; k++) await page.keyboard.press("Backspace");
+        // Each line back out, its text and its break.
+        for (const line of ["Three", "Two", "One"]) {
+          for (let k = 0; k <= line.length; k++) await page.keyboard.press("Backspace");
           // fixed-wait: a person's pace between lines.
           await page.waitForTimeout(400);
         }
