@@ -113,6 +113,7 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
     "ACPMUX_IDLE_SUBS_WINDOW_S",
     "ACPMUX_IDLE_SUBS_OUT",
     "ACPMUX_HANDOFF_GAP_OUT",
+    "ACPMUX_HANDOFF_GAP_PATH1_N",
 ]);
 
 use serde_json::{Value, json};
