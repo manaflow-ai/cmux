@@ -39,6 +39,9 @@ jobs:
       CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   benches-fleet:
+    environment:
+      name: ci-routing-agent
+      deployment: false
     if: github.repository == 'manaflow-ai/cmux'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     container: ubuntu:24.04
@@ -174,6 +177,9 @@ jobs:
   # The benches on this Linux runner whenever the fleet job published no state: the fleet returned no results, the
   # gateway refused or lost the job, or it failed before writing one.
   benches:
+    environment:
+      name: ci-routing-agent
+      deployment: false
     needs: [benches-fleet, ci-infra-overlay]
     if: ${{ always() && !cancelled() && github.repository == 'manaflow-ai/cmux' && needs.benches-fleet.outputs.published == '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
