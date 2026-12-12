@@ -21,7 +21,19 @@ from nightly_workflow_text import nightly_text, write_out_step_aliases
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
-TEXT = write_out_step_aliases(nightly_text())
+
+
+def write_out_scalar_aliases(text):
+    """Put each one-line env anchor's value in place of its aliases (#80393 shares
+    `NIGHTLY_COMPILE_ARCHS: &same-nightly-compile-archs-14 ${{ ... }}` that way)."""
+    anchors = dict(re.findall(r"(?m)^ +[A-Z][A-Z0-9_]*: &([A-Za-z0-9_-]+) (\S.*)$", text))
+    text = re.sub(r"(?m)^( +[A-Z][A-Z0-9_]*: )&[A-Za-z0-9_-]+ (?=\S)", r"\1", text)
+    for name, value in anchors.items():
+        text = re.sub(r"(?m)(: )\*" + re.escape(name) + r"$", lambda m: m.group(1) + value, text)
+    return text
+
+
+TEXT = write_out_scalar_aliases(write_out_step_aliases(nightly_text()))
 FOUR = ["appcast-arm64.xml", "appcast-x86_64.xml", "appcast-universal.xml", "appcast.xml"]
 
 
