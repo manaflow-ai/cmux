@@ -226,13 +226,51 @@ where
             return;
         }
         self.stop.cancel();
-        // The hub's work from here, as the turn is: the connection that asked for it is done.
-        self.stop.hub.scope.spawn_named("cancelled-prompt-settle", async move {
-            let _answer = run.await;
-            tracing::debug!(
-                target: crate::request_cancel::LOG_TARGET,
-                "a cancelled prompt's turn settled; its answer went to nobody"
-            );
-        });
+        settle_unread(&self.stop.hub, run);
+    }
+}
+
+/// A cancelled prompt's `run`, as the hub's work from here: the connection that asked for it is
+/// done. The hub's close ends it at once. A daemon's stop cancels its in-flight requests and
+/// leaves their turns to the next daemon (`stop_if_due`), so the turn does not end here; as work
+/// that ignored the cancellation it held the stop's close to its deadline, about 750 ms of the
+/// first hand-off from a daemon that had served a prompt.
+fn settle_unread<F>(hub: &Hub, run: Pin<Box<F>>)
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    hub.scope.spawn_until_cancelled("cancelled-prompt-settle", async move {
+        let _answer = run.await;
+        tracing::debug!(
+            target: crate::request_cancel::LOG_TARGET,
+            "a cancelled prompt's turn settled; its answer went to nobody"
+        );
+    });
+}
+
+#[cfg(all(test, acpmux_tests_server))]
+mod settle_tests {
+    use super::*;
+    use crate::config::{Config, StoreMode};
+    use std::time::{Duration, Instant};
+
+    /// A cancelled prompt whose turn outlives the daemon's stop (it is the next daemon's) ends
+    /// with the hub's close: the close never waits for it to its deadline.
+    #[tokio::test]
+    async fn a_cancelled_prompt_never_holds_the_close_to_its_deadline() {
+        let mut config = Config::default();
+        config.store.mode = StoreMode::Memory;
+        let store =
+            crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
+        let hub = Hub::new(config, store);
+        settle_unread(&hub, Box::pin(std::future::pending::<()>()));
+        let started = Instant::now();
+        let reports =
+            hub.close_owned_tasks_until(tokio::time::Instant::now() + Duration::from_secs(2)).await;
+        let took = started.elapsed();
+        let aborted: Vec<_> = reports.iter().flat_map(|r| r.still_running.iter()).collect();
+        assert!(aborted.is_empty(), "aborted at the deadline: {aborted:?}");
+        assert!(took < Duration::from_millis(500), "the close took {took:?}");
     }
 }
