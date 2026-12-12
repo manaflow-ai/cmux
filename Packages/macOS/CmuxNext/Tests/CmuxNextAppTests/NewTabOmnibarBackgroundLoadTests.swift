@@ -15,7 +15,10 @@ import Testing
 /// Regression tests for background-tab eager loading (`TabContentCache.browser(for:loadInBackground:)`)
 /// and modified omnibar commits from the New Tab page (`NewTabPage.openOmnibar`).
 @MainActor @Suite(.serialized) struct NewTabOmnibarBackgroundLoadTests {
-    private static func setupPane(tabs: [TabSnapshot]) throws -> (AppServices, PaneController) {
+    /// One pane over `tabs`, with the state of the window it stands in. A pane holds that state weakly
+    /// (`PaneController.state`): the window owns it, so here the test does, to its end. Without it the pane
+    /// opens no session tab and its strip selects nothing.
+    private static func setupPane(tabs: [TabSnapshot]) throws -> (AppServices, PaneController, WindowState) {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         let snapshot = PaneSnapshot(id: PaneID(rawValue: 1), tabs: tabs)
@@ -23,21 +26,22 @@ import Testing
         services.daemon.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: nil, name: "w1", screens: [screen])]))
         let model = try #require(services.daemon.store.workspaces.first?.screens.first?.panes.first)
         let record = try JSONDecoder().decode(WindowRecord.self, from: Data(#"{"id":"w1","workspace_key":"w1"}"#.utf8))
+        let state = WindowState(record: record)
         let pane = PaneController(pane: model, daemon: services.daemon, layoutPaneID: LayoutPaneID(model.id), services: services,
-                                  state: WindowState(record: record))
-        return (services, pane)
+                                  state: state)
+        return (services, pane, state)
     }
 
     /// `mountPage` (`loadInBackground: true`) configures Chromium to start loading immediately,
     /// whereas normal unshown `browser(for:)` calls leave `startsInBackground == false` so restored tabs stay lazy.
     @Test func browserMountInBackgroundPassesStartsInBackgroundAndRestoredStaysLazy() throws {
-        let (services, pane) = try Self.setupPane(tabs: [
+        let (services, pane, windowState) = try Self.setupPane(tabs: [
             TabSnapshot(surface: SurfaceID(rawValue: 1), kind: .browser, title: "Example",
                         url: "https://example.com/", browserRenderer: "frontend", browserEngine: BrowserEngineTag.cef.rawValue),
             TabSnapshot(surface: SurfaceID(rawValue: 2), kind: .browser, title: "Restored",
                         url: "https://example.org/", browserRenderer: "frontend", browserEngine: BrowserEngineTag.cef.rawValue),
         ])
-        defer { pane.teardown() }
+        defer { pane.teardown(); withExtendedLifetime(windowState) {} }
         let tab = try #require(services.daemon.store.tab(surface: SurfaceID(rawValue: 1)))
         let tab2 = try #require(services.daemon.store.tab(surface: SurfaceID(rawValue: 2)))
         let mockEngine = MockBrowserEngine(kind: .cef)
@@ -64,8 +68,8 @@ import Testing
 
     /// Cmd-Return on a lone New Tab page opens a background browser tab without closing or replacing the New Tab page.
     @Test func cmdReturnOnLoneNewTabKeepsNewTabAndOpensBackgroundTab() throws {
-        let (services, pane) = try Self.setupPane(tabs: [TabSnapshot(surface: SurfaceID(rawValue: 2), title: "New Tab")])
-        defer { pane.teardown() }
+        let (services, pane, windowState) = try Self.setupPane(tabs: [TabSnapshot(surface: SurfaceID(rawValue: 2), title: "New Tab")])
+        defer { pane.teardown(); withExtendedLifetime(windowState) {} }
         let pageKey = try #require(services.daemon.store.tab(surface: SurfaceID(rawValue: 2))).id
         let agentKey = AgentTabKey(machine: "local", key: pageKey)
         services.agentTabs.newTabPages[agentKey] = (AgentPaneNewTab(kind: .agent), NewTabPageHandler(open: { _, _ in }, jump: { _, _ in }, editShortcut: { _ in }))
@@ -82,8 +86,8 @@ import Testing
 
     /// Pairing links committed via modified omnibar disposition are refused without opening a tab.
     @Test func pairingLinkRefusedOnModifiedNewTabOmnibarOpen() throws {
-        let (services, pane) = try Self.setupPane(tabs: [TabSnapshot(surface: SurfaceID(rawValue: 2), title: "New Tab")])
-        defer { pane.teardown() }
+        let (services, pane, windowState) = try Self.setupPane(tabs: [TabSnapshot(surface: SurfaceID(rawValue: 2), title: "New Tab")])
+        defer { pane.teardown(); withExtendedLifetime(windowState) {} }
         let pageKey = try #require(services.daemon.store.tab(surface: SurfaceID(rawValue: 2))).id
         var refusals: [String] = []
         services.registry.refusalObserver = { reason, _ in refusals.append(reason) }
