@@ -788,7 +788,7 @@ daa43b316f000a9c4b1f2110099e561d4b01e232e9742170f0a0a15459e9e174  scripts/ci/nig
 2324014fb9341c5aaa2c8523892a26fe1fa8b80bb3383aa141729fd5b18f602d  scripts/ci/nightly-steps/inline-12-drop-the-mirror-borrowing-git.sh
 5270f3a6ab412975aa02625518a88203a2e90e341e0c4d1e50b3e64cc9c9d739  scripts/ci/nightly-steps/inline-13-clear-the-half-made-checkout-b.sh
 57a3f7b2ba34035525db4425cab70f71c7369fef6d908ab99f268c6d7573c4c6  scripts/ci/nightly-steps/inline-14-install-linux-build-dependenci.sh
-7879d334700ce652d4eacc46c39dacc8d5fb5188a340f3a150699775b337e87f  scripts/ci/nightly-steps/inline-15-keep-the-shelf-build-in-the-ru.sh
+85ec2cd8dcf104ce6528420a4d8f6136882244a87083b73a21be136db0d05b98  scripts/ci/nightly-steps/inline-15-keep-the-shelf-build-in-the-ru.sh
 cbb8d62e518f8699dd166b48c401f8f5b68e1478e80ba2975ed77b0ae125078c  scripts/ci/nightly-steps/inline-16-initialize-cmux-next-notices-s.sh
 08c0799a9b3c74382f3958de00121eec60af7ac47fb6df6856b5d5cf49102866  scripts/ci/nightly-steps/inline-17-restore-signed-app.sh
 a1ed984db2ed97eee823de8e3c186c130604d006fa64f1840a68f4ab9f5cd38c  scripts/ci/nightly-steps/inline-18-report-where-the-leg-stood.sh
@@ -1403,7 +1403,7 @@ c1322a4245861151fa5a26f494961a3ff1fed50fc76179db692f4233f8b500ef  scripts/ci/tri
 6f3afd45b67e0ab6752a29eb6df029d2ba4e41ee9d4e738fb290b8e4ad794d32  scripts/ci/triage_rules.py
 817d90af5cf10d68f3d2d73790fe2af2c6fe06661f18416db76954ac0b2d3af5  scripts/ci/tui-tree-minutes-bench.py
 40b89cba67e2b880a367e7501e873b94b8b0a8815f7c5b8c8cfe3458a7cd5645  scripts/ci/ui-gallery-diff.py
-7607de205f70b373aadd0ac2e861babcbc34b6323e48c2f284571eb8aeeed304  scripts/ci/ui-shell-shoot.sh
+28a1232349559c3931036fdf5d3497b4e2a9640ff8725730460db0f504d41848  scripts/ci/ui-shell-shoot.sh
 827c3e525d0758c95b12e801f0d2e01f472eb02dc53da886d8327e1ce6ac374d  scripts/ci/ui_proof_verdict.py
 8ee76d6d0050f5b9de35052153517969348f92899870c34c7157f05c733ba58d  scripts/ci/ui_review_advisory.py
 ffd431e576f132f70e2a3c2780d33809b2c01541e72127e5bd19511e9b162810  scripts/ci/ui_shot_check.py
