@@ -8,127 +8,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Full access"
+            "value" : "Auto-approve"
           }
         },
         "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "وصول كامل"
+          "stringUnit": {
+            "state": "translated",
+            "value": "موافقة تلقائية"
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Potpuni pristup"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatsko odobravanje"
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fuld adgang"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Godkend automatisk"
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Vollzugriff"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-Freigabe"
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Acceso total"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aprobación automática"
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Accès complet"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approbation auto"
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Accesso completo"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approvazione automatica"
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "フルアクセス"
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動承認"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "សិទ្ធិចូលប្រើពេញលេញ"
+          "stringUnit": {
+            "state": "translated",
+            "value": "អនុម័តដោយស្វ័យប្រវត្តិ"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "전체 액세스"
+          "stringUnit": {
+            "state": "translated",
+            "value": "자동 승인"
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Full tilgang"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Godkjenn automatisk"
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pełny dostęp"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatyczna zgoda"
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Acesso total"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aprovação automática"
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Полный доступ"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Автоодобрение"
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "สิทธิ์เข้าถึงเต็มรูปแบบ"
+          "stringUnit": {
+            "state": "translated",
+            "value": "อนุมัติอัตโนมัติ"
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tam erişim"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otomatik onay"
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Повний доступ"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Автосхвалення"
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Toàn quyền truy cập"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tự động phê duyệt"
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "完全访问"
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动批准"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "完整存取"
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動核准"
           }
         }
       }

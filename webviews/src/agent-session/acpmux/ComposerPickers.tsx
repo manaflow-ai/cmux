@@ -1566,7 +1566,9 @@ export function ComposerPickers({
       : undefined
     : startMode;
   const startModeName = shownStart
-    ? (pendingMenu?.rows.find((row) => row.id === shownStart.modeId)?.name ??
+    ? // Full access has one cmux name, whatever the harness calls it (fullAccessLabel).
+      (fullAccessLabel(shownStart.modeId, t) ??
+      pendingMenu?.rows.find((row) => row.id === shownStart.modeId)?.name ??
       shownStart.name ??
       harnessProfiles.get(chipHarness)?.modes?.availableModes.find((choice) => choice.id === shownStart.modeId)?.name ??
       shownStart.modeId)
@@ -2088,6 +2090,16 @@ const MODE_PLACEHOLDER: KeptStartMode = { modeId: "", borrowed: true };
 
 /// The mode a chat starts in before it reports modes: the access chip's inert face (AccessMenu),
 /// replaced in place by the session's own. `modeId` comes from storage: only a string names a mode.
+/// The one cmux name for a full-access mode id (Claude Code's Bypass permissions, Codex's Full access), else nothing.
+function fullAccessLabel(modeId: unknown, t: ReturnType<typeof useT>): string | undefined {
+  return typeof modeId === "string" && unrestricted(modeId) ? t(PICKER_LABELS.fullAccess) : undefined;
+}
+
+/// A full-access row's subtitle: the harness's own name for the mode when it differs from cmux's, then what it does.
+export function fullAccessDetail(ownName: string, cmuxName: string, detail: string): string {
+  return ownName && ownName !== cmuxName ? `${ownName} · ${detail}` : detail;
+}
+
 function PendingMode({ label, modeId, icon }: { label: string; modeId?: unknown; icon?: ModeIconName }) {
   const warning = typeof modeId === "string" && unrestricted(modeId) ? " acpmux-unrestricted" : "";
   return (
@@ -2203,9 +2215,13 @@ function AccessMenu({
   // access, not Manual (cmux#27847). The menu still marks the harness's own mode, which a pick
   // changes. Plan stops edits in the harness itself, so it keeps its name.
   const answeredForYou = approvesAll && reportedMode !== undefined && !unrestricted(value) && !isPlan(value);
+  // Full access reads "Full access" for every harness (Claude Code's Bypass permissions, Codex's Full
+  // access): the row keeps the harness's own name in its subtitle (`fullAccessDetail`).
+  const fullAccessName = t(PICKER_LABELS.fullAccess);
+  const shownName = (choice: ModeChoice) => (unrestricted(choice.id) ? fullAccessName : choice.name);
   const currentMode: ModeChoice | undefined = answeredForYou
     ? { id: value, name: t(PICKER_LABELS.approvesAll), icon: "shield-alert" }
-    : reportedMode;
+    : reportedMode && { ...reportedMode, name: shownName(reportedMode) };
   const fullAccess = answeredForYou || unrestricted(value);
   // The row's fit counts the room of the longest name a pick can show (`.acpmux-mode-room`,
   // composerRowFit.ts), so picking another mode never changes the row's forms: the model chip stays
@@ -2213,7 +2229,7 @@ function AccessMenu({
   // cloud, change modes and stuff"; a wider mode at 400 px took the row's room, and the row's fit
   // shortened the model's level to "Med" to make it). The chip itself hugs its label, its chevron
   // right after it: the label no longer holds that room as blank space ("Auto      ⌄", cmux#68790).
-  const widest = [...modes.map((choice) => choice.name), offMenu?.name, currentMode?.name].reduce<string>(
+  const widest = [...modes.map(shownName), offMenu?.name, currentMode?.name].reduce<string>(
     (longest, name) => (name && name.length > longest.length ? name : longest),
     "",
   );
@@ -2251,7 +2267,7 @@ function AccessMenu({
     <AccessModeRow
       key={choice.id}
       id={choice.id}
-      name={choice.name}
+      name={shownName(choice)}
       icon={choice.icon}
       badge={choice.recommended ? badge : undefined}
       detail={
@@ -2260,9 +2276,9 @@ function AccessMenu({
             managedReason
           : refusedSet.has(choice.id)
             ? refusedReason
-            : choice.description || unrestricted(choice.id)
-              ? (choice.description ?? warning)
-              : undefined
+            : unrestricted(choice.id)
+              ? fullAccessDetail(choice.name, fullAccessName, choice.description ?? warning)
+              : choice.description || undefined
       }
       disabled={blocked(choice.id)}
       shortcut={numbered && !newTab && index < 9 ? String(index + 1) : undefined}
