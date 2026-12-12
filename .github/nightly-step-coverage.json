@@ -2407,6 +2407,9 @@
         "Seed the direct LAN handoff": {
           "plumbing": true,
           "note": "seeds the built app into the on-host product cache for the signer; continue-on-error"
+        },
+        "Publish the prebuilt app handoff to R2": {
+          "nightly_only": "uploads this run's signer handoff to the CI-cache R2 bucket with the ci-cache-writer keys; pull requests hold no R2 keys and run no signer; continue-on-error"
         }
       },
       "release-unadopted-nightly-next-source": {
@@ -2642,6 +2645,9 @@
         "Seed the direct LAN handoff": {
           "plumbing": true,
           "note": "seeds the built app into the on-host product cache for the signer; continue-on-error"
+        },
+        "Publish the prebuilt app handoff to R2": {
+          "nightly_only": "uploads this run's signer handoff to the CI-cache R2 bucket with the ci-cache-writer keys; pull requests hold no R2 keys and run no signer; continue-on-error"
         }
       },
       "place-nightly-next-hedge": {
