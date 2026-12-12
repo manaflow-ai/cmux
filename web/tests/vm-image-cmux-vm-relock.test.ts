@@ -19,8 +19,8 @@ const same = { kernelRelease: fp.kernelRelease, dpkgListSha256: fp.dpkgListSha25
 const drifted = { kernelRelease: fp.kernelRelease, dpkgListSha256: SHA_A, dpkgPackageCount: fp.dpkgPackageCount + 1 };
 const closureDrifted = {
   ...drifted,
-  basePackages: { ...lock.basePackages, tmux: "3.4-1ubuntu0.3" },
-  runtimes: { ...lock.runtimes, node: "v26.15.0" },
+  basePackages: { ...lock.basePackages, tmux: "3.4-1ubuntu0.4" },
+  runtimes: { ...lock.runtimes, node: "v26.16.0" },
 };
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -61,8 +61,8 @@ describe("decideRelock", () => {
     expect(decision.action).toBe("relock");
     if (decision.action === "relock") {
       expect(decision.problems).toEqual(expect.arrayContaining([
-        "base package tmux: lock 3.4-1ubuntu0.2, base 3.4-1ubuntu0.3",
-        "base runtime node: lock v26.14.0, base v26.15.0",
+        "base package tmux: lock 3.4-1ubuntu0.3, base 3.4-1ubuntu0.4",
+        "base runtime node: lock v26.15.0, base v26.16.0",
       ]));
     }
   });
@@ -105,8 +105,8 @@ describe("relock.ts apply", () => {
     ], { cwd: dir });
     expect(r.status).toBe(0);
     const written = JSON.parse(readFileSync(file, "utf8"));
-    expect(written.base.basePackages.tmux).toBe("3.4-1ubuntu0.3");
-    expect(written.base.runtimes.node).toBe("v26.15.0");
+    expect(written.base.basePackages.tmux).toBe("3.4-1ubuntu0.4");
+    expect(written.base.runtimes.node).toBe("v26.16.0");
     expect(written.base.fingerprint).toMatchObject({
       kernelRelease: fp.kernelRelease,
       dpkgListSha256: fp.dpkgListSha256,

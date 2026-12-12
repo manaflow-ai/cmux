@@ -10,7 +10,7 @@
       "recordedAt": "2026-12-08T18:05:00Z"
     },
     "runtimes": {
-      "node": "v26.14.0",
+      "node": "v26.15.0",
       "npm": "11.21.3",
       "bun": "1.4.5",
       "python3": "Python 3.12.3",
@@ -27,7 +27,7 @@
       "ca-certificates": "20261130ubuntu0.24.04.1",
       "wireguard-tools": "1.0.20210914-1ubuntu4",
       "openssh-server": "1:9.6p1-3ubuntu13.20",
-      "tmux": "3.4-1ubuntu0.2",
+      "tmux": "3.4-1ubuntu0.3",
       "perl": "5.38.2-3.2ubuntu0.7"
     },
     "npmGlobals": {
