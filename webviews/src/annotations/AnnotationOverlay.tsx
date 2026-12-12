@@ -12,6 +12,15 @@ import { Surface } from "../ui/surface/Surface";
 import { focusRoute } from "../ui/focusRoute";
 import { Icon } from "../agent-session/acpmux/icons/Icon";
 import { ArrowUpIcon } from "../agent-session/acpmux/icons/arrowUpIcon";
+import {
+  MINIMAL_SCROLLER_ATTRIBUTE,
+  SETTLING_SCROLLER_ATTRIBUTE,
+  SHOWN_SCROLLER_ATTRIBUTE,
+  followShownScrollerFade,
+  installScrollerProximity,
+  installScrollingMarks,
+  unmarkScrolling,
+} from "../scrollers";
 import { unionOf, visibleRects } from "./annotationAnchor";
 import { HALF, previewPlacement, spreadMarkers } from "./markerLayout";
 import "./annotations.css";
@@ -646,10 +655,14 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   const [commandHeld, setCommandHeld] = useState(false);
   const [lines, setLines] = useState(1);
   const multiline = lines > 1;
+  const overflowing = lines > EDITOR_MAX_LINES;
   const field = useRef<HTMLTextAreaElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   // The words as typed, for handlers bound before the next draw.
   const valueRef = useRef(value);
+  const prevHeightRef = useRef<number | undefined>(undefined);
+  const settleTimerRef = useRef<number | undefined>(undefined);
+  const settleFrameRef = useRef<number>(0);
   useHighlight(hidden ? undefined : marker.range);
 
   const footer = mode === "edit" ? EDITOR_FOOTER : 0;
@@ -671,8 +684,15 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   const spanBottom = marker.selection.bottom;
   const oneLine = EDITOR_COLLAPSED + footer;
   const below = spanTop - GAP - oneLine < clip.top + GAP && spanBottom + GAP + oneLine <= clip.bottom - GAP;
-  let top = below ? spanBottom + GAP : spanTop - GAP - height;
+  const viewHeight = doc.defaultView?.innerHeight ?? 0;
+  const anchorBottom = Math.min(spanTop - GAP, clip.bottom - GAP);
+  // When placed above the selection with room to grow, anchor the card's bottom edge instead of
+  // shifting `top` on each line: `height` transitions smoothly upward while the bottom edge and
+  // Send/footer controls stay completely still.
+  const pinBottom = !below && viewHeight > 0 && anchorBottom - height >= clip.top + GAP;
+  let top = below ? spanBottom + GAP : anchorBottom - height;
   top = Math.max(clip.top + GAP, Math.min(top, clip.bottom - GAP - height));
+  const editorPosStyle: CSSProperties = pinBottom ? { left, bottom: viewHeight - anchorBottom } : { left, top };
 
   const close = () => {
     store.open(undefined);
@@ -707,18 +727,75 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
     field.current?.setSelectionRange(end, end);
   }, [focusTick]);
 
-  // The lines the words take at the field's width: measured wrapped at no height, before the paint.
+  // The lines the words take at the field's width: measured wrapped at no height, before the paint,
+  // preserving scrollTop so typing past the cap never jitters the visible lines.
   useLayoutEffect(() => {
     const node = field.current;
     if (!node) return;
-    const { whiteSpace, height: shown } = node.style;
-    node.style.whiteSpace = "pre-wrap";
+    const savedScrollTop = node.scrollTop;
+    const { height: shown } = node.style;
     node.style.height = "0px";
     const taken = node.scrollHeight;
-    node.style.whiteSpace = whiteSpace;
     node.style.height = shown;
+    if (savedScrollTop > 0 && node.scrollTop !== savedScrollTop) node.scrollTop = savedScrollTop;
     setLines(Math.max(1, Math.round(taken / EDITOR_LINE)));
   }, [value]);
+
+  // Inherit the composer/sidebar minimal scroller behavior: thumb stays hidden at rest and on
+  // hover, fading in only on interactive scroll (wheel/drag/scroll keys) and never while growing.
+  useEffect(() => {
+    installScrollingMarks(doc);
+    installScrollerProximity(doc);
+    const node = field.current;
+    if (!node) return;
+    return followShownScrollerFade(node);
+  }, [doc]);
+
+  // Suppress scroll thumb flashes while the editor's height transitions between 1..4 lines, and
+  // keep the settling mark one frame past transitionend so the final settle scroll never leaks.
+  useLayoutEffect(() => {
+    const prev = prevHeightRef.current;
+    prevHeightRef.current = height;
+    const node = field.current;
+    const card = frame.current;
+    const view = doc.defaultView;
+    if (prev === undefined || prev === height || !node || !card) return;
+    const clearTimers = () => {
+      if (settleTimerRef.current !== undefined) {
+        view?.clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = undefined;
+      }
+      if (settleFrameRef.current) {
+        view?.cancelAnimationFrame(settleFrameRef.current);
+        settleFrameRef.current = 0;
+      }
+    };
+    const finish = () => {
+      clearTimers();
+      if (typeof view?.requestAnimationFrame === "function") {
+        settleFrameRef.current = view.requestAnimationFrame(() => {
+          settleFrameRef.current = 0;
+          node.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+        });
+      } else {
+        node.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+      }
+    };
+    clearTimers();
+    if (!card.hasAttribute("data-entered")) card.setAttribute("data-entered", "");
+    node.setAttribute(SETTLING_SCROLLER_ATTRIBUTE, "");
+    unmarkScrolling(node);
+    const onEnd = (event: TransitionEvent) => {
+      if (event.target === card && event.propertyName === "height") finish();
+    };
+    card.addEventListener("transitionend", onEnd);
+    settleTimerRef.current = view?.setTimeout(finish, 260);
+    return () => {
+      card.removeEventListener("transitionend", onEnd);
+      clearTimers();
+      node.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+    };
+  }, [doc, height]);
 
   // Escape anywhere (no menu or dialog open) acts as it does in the field; a press outside keeps or
   // drops a new annotation by where it lands, and closes an opened one.
@@ -773,25 +850,30 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
       ref={frame}
       className="cv-annotation-editor"
       data-mode={mode}
-      style={{ left, top, width: EDITOR_WIDTH, height, visibility: hidden ? "hidden" : undefined }}
+      data-pinned={pinBottom ? "bottom" : undefined}
+      style={{ ...editorPosStyle, width: EDITOR_WIDTH, height, visibility: hidden ? "hidden" : undefined }}
       // The entrance plays once: marked done, a shake after it never plays it again.
       onAnimationEnd={(event) => {
         if (event.animationName === "cv-annotation-editor-enter") event.currentTarget.setAttribute("data-entered", "");
         if (event.animationName === "cv-annotation-shake") event.currentTarget.removeAttribute("data-shake");
       }}
     >
-      <div className="cv-annotation-editor__body" style={{ height: height - footer }}>
+      <div className="cv-annotation-editor__body">
         <textarea
           ref={field}
           className="cv-annotation-editor__field"
           data-multiline={multiline ? "" : undefined}
+          data-overflowing={overflowing ? "" : undefined}
           data-mode={mode}
+          {...{ [SHOWN_SCROLLER_ATTRIBUTE]: "", [MINIMAL_SCROLLER_ATTRIBUTE]: "" }}
           value={value}
           rows={1}
           aria-label={labels.note}
           placeholder={labels.placeholder}
           onChange={(event) => {
             valueRef.current = event.target.value;
+            // Typing alone should never flash the scrollbar thumb; only interactive scrolling does.
+            unmarkScrolling(event.currentTarget);
             setValue(event.target.value);
           }}
           onBlur={() => setCommandHeld(false)}

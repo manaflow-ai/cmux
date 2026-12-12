@@ -153,7 +153,6 @@
   padding: 0;
   border-radius: var(--cv-annotation-editor-radius);
   transform-origin: 0 0;
-  transition: height var(--cmux-motion-micro) var(--cv-annotation-ease);
   animation: cv-annotation-editor-enter var(--cmux-motion-micro) var(--cmux-ease-out) both;
   --cv-annotation-font-size: var(--text-body);
   --cv-annotation-line: calc(24 * var(--ui-px, 1px));
@@ -168,8 +167,12 @@
     transform: none;
   }
 }
+.cv-annotation-layer .cv-annotation-editor[data-pinned="bottom"] {
+  transform-origin: 0 100%;
+}
 .cv-annotation-layer .cv-annotation-editor[data-entered] {
   animation: none;
+  transition: height var(--cmux-motion-standard) var(--cv-annotation-ease);
 }
 /* A press outside while the new comment holds words: a short sideways shake, no fade. */
 .cv-annotation-layer .cv-annotation-editor[data-shake] {
@@ -199,13 +202,14 @@
 }
 .cv-annotation-editor__body {
   position: relative;
-  flex-shrink: 0;
-  transition: height var(--cmux-motion-micro) var(--cv-annotation-ease);
+  flex: 1;
+  min-height: 0;
 }
 .cv-annotation-editor__field {
   position: absolute;
   /* One 24 px line centred in the 44 px pill: 10 above, 10 below; 44 at the right for Send. */
   inset: var(--cv-annotation-field-inset) calc(32px + 12px) var(--cv-annotation-field-inset) 16px;
+  --cmux-minimal-scroller-inset: 6px;
   width: auto;
   min-height: var(--cv-annotation-line);
   margin: 0;
@@ -219,15 +223,18 @@
   font: inherit;
   font-size: var(--cv-annotation-font-size);
   line-height: var(--cv-annotation-line);
-  white-space: nowrap;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .cv-annotation-editor__field[data-mode="edit"] {
   right: 16px;
   bottom: 0;
 }
-.cv-annotation-editor__field[data-multiline] {
+.cv-annotation-layer .cv-annotation-editor__field:not([data-overflowing]) {
+  overflow-y: hidden;
+}
+.cv-annotation-layer .cv-annotation-editor__field[data-overflowing] {
   overflow-y: auto;
-  white-space: pre-wrap;
 }
 .cv-annotation-editor__field::placeholder {
   color: var(--agent-muted);
@@ -261,7 +268,8 @@
    their 14 px ends sit concentric in its 22 px corners (Lucas, 2026-12-06: "less padding but remain concentric"). */
 .cv-annotation-editor__footer {
   display: flex;
-  flex: 1;
+  flex: none;
+  height: 44px;
   margin-top: -8px;
   align-items: flex-start;
   gap: 8px;
@@ -426,7 +434,6 @@
   position: fixed;
   z-index: var(--layer-tooltip);
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 .cv-annotation-list__items {
   display: flex;
