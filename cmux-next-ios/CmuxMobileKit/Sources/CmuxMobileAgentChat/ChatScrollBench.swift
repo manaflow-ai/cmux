@@ -1169,12 +1169,19 @@ final class ChatScrollBench: NSObject {
         topLandedFirst = first
     }
     private var topHoldDrawn: [String: CGFloat] = [:]
+    private var openRowsMs: Double?
+    private var openWorstMs: Double = 0
+    private var openLastFrame: CFTimeInterval = 0
 
     private func waitUntilLoaded(_ scrollView: ChatTranscriptCollectionView, _ list: ChatTranscriptList, _ now: CFTimeInterval) {
         let store = list.store
         let loaded = !store.turns.isEmpty && !store.isLoadingHistory && port.isPositioned()
             && scrollView.contentSize.height > scrollView.bounds.height
         readyFrames = loaded ? readyFrames + 1 : 0
+        // The open's own cost: when its rows first stood, and its longest frame until the steps start.
+        if loaded, openRowsMs == nil { openRowsMs = (now - startedAt) * 1000 }
+        if openLastFrame > 0 { openWorstMs = max(openWorstMs, (now - openLastFrame) * 1000) }
+        openLastFrame = now
         if now - startedAt > 90 { return finish(error: "the transcript did not load in 90 s (turns \(store.turns.count))") }
         if let early = Self.earlyMs {
             // `CMUX_MOBILE_CHAT_BENCH_EARLY_MS=N`: the steps start N ms after the chat first showed its rows (a tap
@@ -1198,6 +1205,7 @@ final class ChatScrollBench: NSObject {
             "contentHeight": num(Double(scrollView.contentSize.height), 0),
             "list": ChatListEngine.isSteady ? "steady" : "classic", "indicator": Self.indicatorName(list),
             "reduceMotion": ChatStreamPace.reducesMotion, "memMB": num(Self.footprintMB(), 0),
+            "openRowsMs": num(openRowsMs ?? 0, 0), "openWorstFrameMs": num(openWorstMs, 1),
         ]
         results.append(start)
         emit(Self.line(start))
