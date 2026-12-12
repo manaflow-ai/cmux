@@ -8240,7 +8240,6 @@ jobs:
           LIVE_CODE_MODULES_UPLOAD: ${{ runner.temp }}/live-code-modules-upload
         run: bash scripts/ci/nightly-steps/live-code-variant.sh publish "$BUILD" "$COMMIT" "$LIVE_CODE_DMG_IMMUTABLE" "$RUNNER_TEMP/live-code/live-code-modules-$COMMIT.tar.gz" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # Why: docs/ci/nightly-workflow-notes.md#note-22
   nightly-shipping-summary:
     needs: [decide, build-nightly-app, nightly-next-build, nightly-next-one, publish-nightly]
     if: ${{ !cancelled() }}
@@ -8258,6 +8257,7 @@ jobs:
           ALREADY_PUBLISHED: ${{ needs.publish-nightly.outputs.already_published }}
           REFUSAL_REASON: ${{ needs.publish-nightly.outputs.refusal_reason }}
           TRACK: ${{ needs.decide.outputs.track }}
+          SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
           FEED_WRITTEN: ${{ needs.publish-nightly.outputs.feed_written }}
           FEED_CHECK: ${{ needs.publish-nightly.outputs.feed_check }}
           DECIDE_RESULT: ${{ needs.decide.result }}
@@ -8267,38 +8267,48 @@ jobs:
           ONE_JOB_FEED_WRITTEN: ${{ needs.nightly-next-one.outputs.attempt == github.run_attempt && needs.nightly-next-one.outputs.feed_written == 'true' }}
           PROMOTION: ${{ inputs.promote_nightly_next_sha != '' }}
         run: |
-          {
-            printf '### Nightly shipping check (attempt %s)\n\n' "$GITHUB_RUN_ATTEMPT"
-            if [[ "$PUBLISH_RESULT" == success && "$PUBLISH_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]; then
-              if [[ "$PUBLISH_REFUSED" == true ]]; then
-                printf 'Publication was refused. %s\n' "$REFUSAL_REASON"
-              elif [[ "$ALREADY_PUBLISHED" == true ]]; then
-                printf 'No-op for shipping. The build was already published.\n'
-              elif [[ "$TRACK" == nightly-next && ( "$FEED_WRITTEN" != true || "$FEED_CHECK" != success ) ]]; then
-                printf '`publish-nightly` succeeded. The feed write or public readback is unconfirmed.\n'
-              else
-                printf '**Green for shipping.** `publish-nightly` succeeded in this attempt. Check the live appcast for what shipped.\n'
-              fi
-            elif [[ "$PUBLISH_RESULT" == success ]]; then
-              printf 'The successful `publish-nightly` result belongs to a different or unknown attempt.\n'
-            elif [[ "$PUBLISH_RESULT" == skipped && "$BUILD_FAILED" == false && "$DECIDE_RESULT" != failure ]]; then
-              if [[ "$BUILD_SUCCEEDED" == true ]]; then
-                printf 'Build succeeded. `publish-nightly` was skipped.\n'
-              elif [[ "$PROMOTION" == true ]]; then
-                printf 'No-op for shipping. Promotion moves the ref and a separate run builds and publishes.\n'
-              else
-                printf 'No-op for shipping. `publish-nightly` was skipped. %s\n' "${DECISION_REASON:-See the job results for this run.}"
-              fi
-            elif [[ "$PUBLISH_RESULT" == failure ]]; then
-              printf 'Shipping check failed. `publish-nightly` failed.\n'
+          verdict='Shipping check incomplete'
+          detail="\`publish-nightly\` result: \`$PUBLISH_RESULT\`."
+          if [[ "$PUBLISH_RESULT" == success && "$PUBLISH_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]; then
+            if [[ "$PUBLISH_REFUSED" == true ]]; then
+              verdict='Publication was refused'
+              detail="$REFUSAL_REASON"
+            elif [[ "$ALREADY_PUBLISHED" == true ]]; then
+              verdict='No-op for shipping'
+              detail='The build was already published.'
+            elif [[ "$SHOULD_PUBLISH" != true ]]; then
+              verdict='Build only'
+              detail='`publish-nightly` collected branch artifacts.'
+            elif [[ "$TRACK" == nightly-next && ( "$FEED_WRITTEN" != true || "$FEED_CHECK" != success ) ]]; then
+              detail='`publish-nightly` succeeded. The feed write or public readback is unconfirmed.'
             else
-              printf 'Shipping check incomplete. `publish-nightly` result: `%s`.\n' "$PUBLISH_RESULT"
+              verdict='Green for shipping'
+              detail='`publish-nightly` succeeded in this attempt. Check the live appcast for what shipped.'
             fi
+          elif [[ "$PUBLISH_RESULT" == success ]]; then
+            detail='The successful `publish-nightly` result belongs to a different or unknown attempt.'
+          elif [[ "$PUBLISH_RESULT" == skipped && "$BUILD_FAILED" == false && "$DECIDE_RESULT" != failure ]]; then
+            if [[ "$BUILD_SUCCEEDED" == true ]]; then
+              verdict='Build only'
+              detail='Build succeeded. `publish-nightly` was skipped.'
+            elif [[ "$PROMOTION" == true ]]; then
+              verdict='No-op for shipping'
+              detail='Promotion moves the ref and a separate run builds and publishes.'
+            else
+              verdict='No-op for shipping'
+              detail="${DECISION_REASON:-\`publish-nightly\` was skipped. See the job results for this run.}"
+            fi
+          elif [[ "$PUBLISH_RESULT" == failure ]]; then
+            verdict='Shipping check failed'
+          fi
+          {
+            printf '### %s (attempt %s)\n\n%s\n' "$verdict" "$GITHUB_RUN_ATTEMPT" "$detail"
             if [[ "$ONE_JOB_FEED_WRITTEN" == true ]]; then
               printf '\n`nightly-next-one` reports a feed write in this attempt. Check the live appcast for what shipped.\n'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # Why: docs/ci/nightly-workflow-notes.md#note-22
   published-build:
     environment:
       name: ci-routing-agent

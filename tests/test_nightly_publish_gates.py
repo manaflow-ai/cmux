@@ -108,6 +108,7 @@ class ShippingSummaryTest(unittest.TestCase):
             ({"PUBLISH_RESULT": "success"}, "different or unknown attempt", False),
             ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "2", "PUBLISH_REFUSED": "true"}, "Publication was refused", False),
             ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "2", "ALREADY_PUBLISHED": "true"}, "already published", False),
+            ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "2", "SHOULD_PUBLISH": "false"}, "Build only", False),
             ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "2", "TRACK": "nightly-next"}, "unconfirmed", False),
             ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "2", "TRACK": "nightly-next", "FEED_WRITTEN": "true", "FEED_CHECK": "failure"}, "unconfirmed", False),
             ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "2", "TRACK": "nightly-next", "FEED_WRITTEN": "true", "FEED_CHECK": "success"}, "Green for shipping", True),
@@ -125,6 +126,7 @@ class ShippingSummaryTest(unittest.TestCase):
                     env = {**os.environ, **dict.fromkeys(step["env"], ""),
                            "GITHUB_RUN_ATTEMPT": "2", "GITHUB_STEP_SUMMARY": str(summary),
                            "PUBLISH_RESULT": "skipped", "BUILD_FAILED": "false", "DECIDE_RESULT": "success",
+                           "SHOULD_PUBLISH": "true",
                            **overrides}
                     subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], env=env, check=True)
                     report = summary.read_text()
