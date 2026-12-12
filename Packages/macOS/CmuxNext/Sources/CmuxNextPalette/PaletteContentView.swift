@@ -287,9 +287,8 @@ final class PaletteContentView: NSView {
     /// AppKit bitmap capture does not composite the scroll mask and backdrop the way the window server does.
     /// Keep the real search bar and table, using the same frames and insets without those effects.
     func prepareForOffscreenCapture() {
-        // The footer has its own glass effect, independent of the panel material. Use the
-        // opaque path for both so the bitmap needs no window-server compositing.
         glass.materialOverride = .opaque
+        // glass-opaque-allow: The DEBUG bitmap has no window-server backdrop for the footer’s separate glass effect.
         footer.reduceTransparency = .alwaysOpaque
         footer.needsLayout = true
         fieldBlur.isHidden = true

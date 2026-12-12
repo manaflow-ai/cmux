@@ -42,7 +42,7 @@ public struct PaletteUiScene {
         panel.contentView = content
         panel.center()
         panel.orderFront(nil)
-        Task { @MainActor in
+        Task {
             await palette.model.settle()
             guard panel.isVisible else { return }
             content.render()
