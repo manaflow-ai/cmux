@@ -114,6 +114,13 @@ public final class BrowserExternalApps {
     /// "popup ending on vscode").
     private var toldNoApp: [NoAppKey: Date] = [:]
     private struct NoAppKey: Hashable { let tab: ObjectIdentifier?; let scheme: String }
+    /// How many "open this app?" questions each tab has open per scheme (``open``). A gesture-less
+    /// return (a page retrying its sign-in return in a loop) adds none while one is open, so the person
+    /// sees one question, not a stack (https://github.com/manaflow-ai/cmux/issues/38296). A click's
+    /// question counts too: Chromium can count the first return after a click as a gesture and the
+    /// retries after it as not. A click always asks. Per tab, so one tab's open question never hides
+    /// another's return; a closed tab answers its prompts, which clears its counts.
+    private var asking: [NoAppKey: Int] = [:]
     private static let noAppQuiet: TimeInterval = 5
     var now: () -> Date = Date.init
 
@@ -198,7 +205,13 @@ public final class BrowserExternalApps {
             return launch(url)
         }
         let name = FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: "")
+        let pending = NoAppKey(tab: tab, scheme: scheme)
+        if tab != nil {
+            if !userGesture, asking[pending] != nil { return }
+            asking[pending, default: 0] += 1
+        }
         ask(.openExternalApp(app: name, scheme: scheme), site) { [weak self] response in
+            if tab != nil, let self, let open = asking[pending] { asking[pending] = open > 1 ? open - 1 : nil }
             switch response {
             case .allow:
                 self?.allowAlways(scheme, for: site)

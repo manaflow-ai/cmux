@@ -214,6 +214,39 @@ struct BrowserExternalAppNoAppTests {
         withExtendedLifetime((opener, popup)) {}
     }
 
+    /// A page that sends its tab to another app in a loop (a sign-in's return by script, retried) asks once
+    /// while the question is open, not a stack of the same question
+    /// (https://github.com/manaflow-ai/cmux/issues/38296). Per tab: another tab's return still asks.
+    @Test func aRetriedReturnAsksOnceWhileItsQuestionIsOpen() throws {
+        let suite = "BrowserExternalAppNoAppTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let apps = BrowserExternalApps(defaults: defaults, ownSchemes: [],
+                                       appFor: { _ in URL(fileURLWithPath: "/Applications/Some App.app") })
+        var answers: [(BrowserPromptResponse) -> Void] = []
+        let back = try #require(URL(string: "someapp://callback?code=1"))
+        let page = URL(string: "https://login.example.test/cb")
+        let tab = NSObject(), other = NSObject()
+        func send(_ from: NSObject, gesture: Bool = false) {
+            apps.open(back, from: page, engine: .cef, userGesture: gesture, tab: ObjectIdentifier(from)) { _, _, answer in answers.append(answer) }
+        }
+        for _ in 0..<5 { send(tab) }
+        #expect(answers.count == 1)
+        send(other)
+        #expect(answers.count == 2, "another tab's return asks")
+        answers[0](.cancel)
+        // Chromium can count the first return after a click as a gesture and the retries after it as
+        // not: the clicked question covers them.
+        send(tab, gesture: true)
+        #expect(answers.count == 3, "a click always asks")
+        send(tab)
+        #expect(answers.count == 3, "a retry while the click's question is open adds none")
+        answers[2](.cancel)
+        send(tab)
+        #expect(answers.count == 4, "answered, the next return asks again")
+        withExtendedLifetime((tab, other)) {}
+    }
+
     @Test func aSchemeWithAnAppStillAsksToOpenIt() throws {
         let suite = "BrowserExternalAppNoAppTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
