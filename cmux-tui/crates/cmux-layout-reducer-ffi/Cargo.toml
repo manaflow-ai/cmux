@@ -39,6 +39,8 @@ cmux-tab-discard = { path = "../cmux-tab-discard" }
 # The Feed's rules (src/app_feed.rs: `app_feed_*`).
 cmux-app-feed = { path = "../cmux-app-feed" }
 cmux-tasks-core = { path = "../cmux-tasks-core" }
+# The app updater's decisions (ops updater_*): Sparkle's version order, the appcast reader, the offer.
+cmux-updater-core = { path = "../cmux-updater-core" }
 # The VNC client's rules (src/vnc.rs: `vnc_*`).
 cmux-vnc = { path = "../cmux-vnc" }
 cmux-window-rules = { path = "../cmux-window-rules" }

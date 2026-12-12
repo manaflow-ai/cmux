@@ -119,6 +119,7 @@ on:
       - "cmux-tui/crates/cmux-remote-browser/**"
       - "cmux-tui/crates/cmux-rollout/**"
       - "cmux-tui/crates/cmux-tasks-core/**"
+      - "cmux-tui/crates/cmux-updater-core/**"
       - "cmux-tui/crates/cmux-terminal-prediction/**"
       - "cmux-tui/crates/cmux-url-input/**"
       - "cmux-tui/crates/cmux-unix-socket/**"
