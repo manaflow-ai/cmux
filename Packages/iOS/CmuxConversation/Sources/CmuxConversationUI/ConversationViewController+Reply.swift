@@ -287,7 +287,7 @@ extension ConversationViewController {
               case let .message(source) = rows[index] else { return [] }
         var views: [UIView] = []
         if !source.showsSenderName, !copy.senderLabel.isHidden { views.append(copy.senderLabel) }
-        if !source.showsAvatar, !copy.avatar.isHidden { views.append(copy.avatar) }
+        if !source.showsAvatar, let avatar = copy.avatarIfLoaded, !avatar.isHidden { views.append(avatar) }
         return views
     }
 

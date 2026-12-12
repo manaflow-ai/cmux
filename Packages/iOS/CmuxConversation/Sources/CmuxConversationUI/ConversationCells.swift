@@ -12,8 +12,13 @@ final class MessageCell: UICollectionViewCell {
     static func reuseID(class reuseClass: Int) -> String { "message.\(reuseClass)" }
 
     let senderLabel = UILabel()
-    let quoteBubble = BubbleBackgroundView()
-    let quoteLabel = UILabel()
+    /// A reply's quote: its outline, its one line and the "N Replies" under
+    /// it. Made for the first reply this cell shows (`MessageCellParts`).
+    private(set) var quoteIfLoaded: (bubble: BubbleBackgroundView, label: UILabel, replies: UILabel)?
+    var quoteBubble: BubbleBackgroundView { quote.bubble }
+    var quoteLabel: UILabel { quote.label }
+    /// "N Replies" under the quote: the quoted message's own thread.
+    var quoteRepliesLabel: UILabel { quote.replies }
     let threadLine = CAShapeLayer()
     let bubble = BubbleBackgroundView()
     let textLabel = ConversationEffectLabel()
@@ -26,18 +31,21 @@ final class MessageCell: UICollectionViewCell {
         return card
     }()
     private var hasLinkCard = false
-    let avatar = ConversationAvatarView()
+    /// The sender's avatar beside a row of a group conversation, made for
+    /// the first such row this cell shows.
+    private(set) var avatarIfLoaded: ConversationAvatarView?
     let reactionBadge = ReactionBadgeView()
     let footerLabel = UILabel()
     let editedLabel = UILabel()
     let repliesLabel = UILabel()
-    /// "N Replies" under the quote: the quoted message's own thread.
-    let quoteRepliesLabel = UILabel()
     let translationLabel = UILabel()
-    let failedBadge = UIImageView(image: UIImage(systemName: "exclamationmark.circle.fill"))
+    /// The red badge beside a message that was not delivered, made when
+    /// this cell first shows one.
+    private(set) var failedBadgeIfLoaded: UIImageView?
     let timeLabel = UILabel()
-    /// Swipe-to-reply indicator, parked behind the bubble (ChatKit's CKSwipeActionIndicator).
-    let replyIndicator = ReplySwipeIndicator()
+    /// Swipe-to-reply indicator, parked behind the bubble (ChatKit's
+    /// CKSwipeActionIndicator), made when a swipe first reaches this cell.
+    private(set) var replyIndicatorIfLoaded: ReplySwipeIndicator?
     private(set) var imageViews: [UIImageView] = []
     /// Document balloons, one per file attachment.
     private(set) var fileViews: [ConversationFileBubbleView] = []
@@ -46,10 +54,12 @@ final class MessageCell: UICollectionViewCell {
     var replayButtonIfLoaded: UIButton?
     var effectStage: MessageBubbleStage?
     var inkView: InvisibleInkView?
-    /// Poll card pieces, added on first use (ConversationPolls.swift).
-    let pollCard = PollCardView()
-    let addChoiceButton = UIButton(type: .system)
-    let pollFailedLabel = UILabel()
+    /// Poll card pieces, made and added for the first poll this cell shows
+    /// (ConversationPolls.swift); `hasPollViews` says they exist.
+    private(set) lazy var pollCard = PollCardView()
+    private(set) lazy var addChoiceButton = UIButton(type: .system)
+    private(set) lazy var pollFailedLabel = UILabel()
+    var hasPollViews = false
     /// Everything that moves with the bubble during swipes.
     let shiftable = UIView()
     /// The parts of `shiftable` a reply swipe leaves in place (avatar,
@@ -113,9 +123,6 @@ final class MessageCell: UICollectionViewCell {
         threadLine.lineCap = .round
         senderLabel.font = ConversationTheme.senderNameFont
         senderLabel.textColor = ConversationTheme.secondaryText
-        // Messages' quote is one line, truncated (`replyBalloon…`).
-        quoteLabel.numberOfLines = 1
-        quoteLabel.lineBreakMode = .byTruncatingTail
         textLabel.numberOfLines = 0
         // A row scrolled on before its effect glyphs were rendered ahead
         // shows them when ready instead of typesetting them in the frame.
@@ -125,7 +132,7 @@ final class MessageCell: UICollectionViewCell {
         // largest single cost of a frame that shows a screen of new rows
         // (stack samples of a status-bar tap, 2026-12-10: 8 to 22 ms of a
         // 28 to 48 ms frame in CoreGraphics' glyph drawing on the main thread).
-        for label in [textLabel, quoteLabel, emojiLabel] as [UILabel] { label.layer.drawsAsynchronously = true }
+        for label in [textLabel, emojiLabel] as [UILabel] { label.layer.drawsAsynchronously = true }
         emojiLabel.font = .systemFont(ofSize: ConversationTheme.emojiOnlyFontSize)
         emojiLabel.numberOfLines = 0
         footerLabel.font = ConversationTheme.footerFont
@@ -135,26 +142,83 @@ final class MessageCell: UICollectionViewCell {
         editedLabel.textColor = .systemBlue
         repliesLabel.font = ConversationTheme.footerFont
         repliesLabel.textColor = .systemBlue
-        quoteRepliesLabel.font = ConversationTheme.quoteRepliesFont
-        quoteRepliesLabel.textColor = .systemBlue
-        failedBadge.tintColor = ConversationTheme.notDelivered
-        failedBadge.contentMode = .scaleAspectFit
         timeLabel.font = ConversationTheme.timestampDrawerFont
         timeLabel.textColor = ConversationTheme.timestampText
         timeLabel.alpha = 0
         translationLabel.accessibilityIdentifier = "conversation.message.translation"
-        for view in [senderLabel, quoteBubble, quoteLabel, quoteRepliesLabel, avatar] {
-            replyPinned.addSubview(view)
-        }
+        // The quote and the avatar join `replyPinned` when a row first needs
+        // them (`quote`, `avatar`), above the sender's name as before.
+        replyPinned.addSubview(senderLabel)
         for view in [bubble, textLabel, emojiLabel, reactionBadge, editedLabel, repliesLabel, translationLabel] {
             shiftable.addSubview(view)
         }
         shiftable.bringSubviewToFront(reactionBadge)
-        for view in [footerLabel, failedBadge, timeLabel] {
+        // The not-delivered badge goes between these two (`failedBadge`),
+        // and the reply arrow behind everything (`replyIndicator`).
+        for view in [footerLabel, timeLabel] {
             contentView.addSubview(view)
         }
+    }
+
+    // MARK: Parts made on first use
+
+    // A cell is built in the frame its row scrolls in when no spare cell
+    // of its reuse class is queued. Most rows are a bubble and its text:
+    // the views below were three fifths of a cell's construction (stack
+    // samples of the bench, 2026-12-12: the reply arrow 88 ms, the badge's
+    // symbol 76 ms, the poll's button 56 ms of 430 ms in `init`), paid by
+    // every cell and shown by few. Each is made hidden, in the place among
+    // its siblings it had when `init` added them all.
+
+    private var quote: (bubble: BubbleBackgroundView, label: UILabel, replies: UILabel) {
+        if let quoteIfLoaded { return quoteIfLoaded }
+        let made = (bubble: BubbleBackgroundView(), label: UILabel(), replies: UILabel())
+        // Messages' quote is one line, truncated (`replyBalloon…`).
+        made.label.numberOfLines = 1
+        made.label.lineBreakMode = .byTruncatingTail
+        made.label.layer.drawsAsynchronously = true
+        made.label.font = ConversationTheme.quoteFont
+        made.replies.font = ConversationTheme.quoteRepliesFont
+        made.replies.textColor = .systemBlue
+        // Bottom to top: the outline, its line, "N Replies"; all above the
+        // sender's name and below the avatar.
+        for view in [made.replies, made.label, made.bubble] as [UIView] {
+            view.isHidden = true
+            replyPinned.insertSubview(view, aboveSubview: senderLabel)
+        }
+        quoteIfLoaded = made
+        return made
+    }
+
+    var avatar: ConversationAvatarView {
+        if let avatarIfLoaded { return avatarIfLoaded }
+        let made = ConversationAvatarView()
+        made.isHidden = true
+        replyPinned.addSubview(made)
+        avatarIfLoaded = made
+        return made
+    }
+
+    var failedBadge: UIImageView {
+        if let failedBadgeIfLoaded { return failedBadgeIfLoaded }
+        let made = UIImageView(image: UIImage(systemName: "exclamationmark.circle.fill"))
+        made.tintColor = ConversationTheme.notDelivered
+        made.contentMode = .scaleAspectFit
+        made.isHidden = true
+        made.transform = shiftable.transform
+        contentView.insertSubview(made, belowSubview: timeLabel)
+        failedBadgeIfLoaded = made
+        return made
+    }
+
+    var replyIndicator: ReplySwipeIndicator {
+        if let replyIndicatorIfLoaded { return replyIndicatorIfLoaded }
+        let made = ReplySwipeIndicator()
         // Behind the bubble: the bubble slides off it.
-        contentView.insertSubview(replyIndicator, at: 0)
+        contentView.insertSubview(made, at: 0)
+        if cellLayout != nil { made.place(at: replyIndicatorCenter) }
+        replyIndicatorIfLoaded = made
+        return made
     }
 
     @available(*, unavailable)
@@ -170,7 +234,7 @@ final class MessageCell: UICollectionViewCell {
         imageRowID = nil
         timestampReveal = 0
         replyDrag = 0
-        replyIndicator.reset()
+        replyIndicatorIfLoaded?.reset()
         contentView.alpha = 1
         shiftable.alpha = 1
         shiftable.subviews.forEach { $0.alpha = 1 }
@@ -192,8 +256,8 @@ final class MessageCell: UICollectionViewCell {
                 configureContents(model: model, layout: layout, text: text)
                 layoutIfNeeded()
             }
-            for view in [bubble, quoteBubble, textLabel, emojiLabel, avatar, reactionBadge] as [UIView] {
-                view.layer.removeAllAnimations()
+            for view in [bubble, quoteIfLoaded?.bubble, textLabel, emojiLabel, avatarIfLoaded, reactionBadge] as [UIView?] {
+                view?.layer.removeAllAnimations()
             }
             return
         }
@@ -227,11 +291,13 @@ final class MessageCell: UICollectionViewCell {
             quoteLabel.text = quote.line
             quoteLabel.textColor = quote.isOutgoing ? ConversationTheme.quoteOutgoingText : ConversationTheme.quoteText
             quoteLabel.frame = quoteTextFrame
-        } else {
-            quoteBubble.isHidden = true
-            quoteLabel.isHidden = true
+        } else if let quoteIfLoaded {
+            quoteIfLoaded.bubble.isHidden = true
+            quoteIfLoaded.label.isHidden = true
         }
-        quoteRepliesLabel.isHidden = layout.quoteRepliesFrame == nil
+        if layout.quoteRepliesFrame != nil || quoteIfLoaded != nil {
+            quoteRepliesLabel.isHidden = layout.quoteRepliesFrame == nil
+        }
         if let frame = layout.quoteRepliesFrame, let count = model.replyQuote?.replyCount {
             quoteRepliesLabel.text = Self.repliesText(count)
             quoteRepliesLabel.frame = frame
@@ -283,10 +349,12 @@ final class MessageCell: UICollectionViewCell {
             emojiLabel.frame = MessageCellLayout.emojiGlyphFrame(in: frame)
         }
 
-        avatar.isHidden = layout.avatarFrame == nil
         if let frame = layout.avatarFrame {
+            avatar.isHidden = false
             avatar.frame = frame
             avatar.configure(initials: model.senderInitials, colorHex: nil)
+        } else {
+            avatarIfLoaded?.isHidden = true
         }
 
         if let anchor = layout.reactionAnchor {
@@ -367,13 +435,15 @@ final class MessageCell: UICollectionViewCell {
             UIView.performWithoutAnimation { footerLabel.setUntransformedFrame(frame) }
             footerLabel.textAlignment = model.isOutgoing ? .right : .left
         }
-        let badgeWasHidden = failedBadge.isHidden
-        failedBadge.isHidden = layout.failedBadgeFrame == nil
+        let badgeWasHidden = failedBadgeIfLoaded?.isHidden ?? true
         if let frame = layout.failedBadgeFrame {
+            failedBadge.isHidden = false
             // The badge is born at its place; only the bubble glides over to it.
             UIView.performWithoutAnimation { failedBadge.setUntransformedFrame(frame) }
+        } else {
+            failedBadgeIfLoaded?.isHidden = true
         }
-        if sameRow, badgeWasHidden, !failedBadge.isHidden {
+        if sameRow, badgeWasHidden, layout.failedBadgeFrame != nil {
             // A send failing on this row: the red badge pops in (under
             // Reduce Motion it only fades in, at its full size).
             let pop = CABasicAnimation(keyPath: "transform.scale")
@@ -427,7 +497,7 @@ final class MessageCell: UICollectionViewCell {
         placeShiftable()
         guard cellLayout != nil else { return }
         placeTimeLabel()
-        replyIndicator.place(at: replyIndicatorCenter)
+        replyIndicatorIfLoaded?.place(at: replyIndicatorCenter)
         applyShifts()
     }
 
@@ -529,7 +599,7 @@ final class MessageCell: UICollectionViewCell {
     /// sender name and avatar stay put, so nothing pops in when it lands.
     func setLiftedContentHidden(_ hidden: Bool) {
         let lifted = liftedContentFrame
-        for view in shiftable.subviews + replyPinned.subviews where view !== avatar && view !== senderLabel && view !== replyPinned {
+        for view in shiftable.subviews + replyPinned.subviews where view !== avatarIfLoaded && view !== senderLabel && view !== replyPinned {
             if hidden {
                 if view.frame.intersects(lifted) { view.alpha = 0 }
             } else {
@@ -569,7 +639,7 @@ final class MessageCell: UICollectionViewCell {
         let drawer = CGAffineTransform(translationX: -reveal, y: 0)
         footerLabel.transform = drawer
         audioViews?.expiry.transform = drawer
-        failedBadge.transform = shiftable.transform
+        failedBadgeIfLoaded?.transform = shiftable.transform
         // The time slides in from just past the edge, a little faster than
         // the bubbles, to 17 pt inside it; iOS 27 also fades it in.
         timeLabel.alpha = TimestampDrawerLabelGeometry.alpha(fraction: timestampReveal, fadesIn: Self.timestampFadesIn)

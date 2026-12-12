@@ -359,12 +359,15 @@ final class PollCardView: UIView {
 extension MessageCell {
     func configurePoll(model: MessageRowModel, layout: MessageCellLayout) {
         guard let pollModel = model.poll, let pollLayout = layout.poll else {
+            // A cell that never showed a poll has no poll views to hide.
+            guard hasPollViews else { return }
             pollCard.isHidden = true
             addChoiceButton.isHidden = true
             pollFailedLabel.isHidden = true
             return
         }
-        if pollCard.superview == nil {
+        if !hasPollViews {
+            hasPollViews = true
             shiftable.insertSubview(pollCard, belowSubview: reactionBadge)
             addChoiceButton.titleLabel?.font = PollStyle.stampFont
             addChoiceButton.setTitleColor(PollStyle.accent, for: .normal)

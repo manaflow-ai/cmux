@@ -8,12 +8,12 @@ extension MessageCell {
     func applyScaledFonts() {
         let t = ConversationTheme.self
         senderLabel.font = t.senderNameFont
-        quoteLabel.font = t.quoteFont
+        quoteIfLoaded?.label.font = t.quoteFont
         footerLabel.font = t.footerFont
         editedLabel.font = t.editedFont
         // "N Replies" is semibold like "Delivered" (simulator Messages 27.0).
         repliesLabel.font = t.footerFont
-        quoteRepliesLabel.font = t.quoteRepliesFont
+        quoteIfLoaded?.replies.font = t.quoteRepliesFont
         timeLabel.font = t.timestampDrawerFont
     }
 }
