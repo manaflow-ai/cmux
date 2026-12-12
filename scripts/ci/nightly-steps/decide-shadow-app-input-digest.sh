@@ -40,13 +40,15 @@ bounded() {
 }
 
 # The CI-side blobs (.github/, scripts/ci/: what the digest reads) of the given commits that this checkout lacks.
-# `rev-list --missing=print` lists missing objects without fetching them.
+# Check only the wanted blob OIDs with `git cat-file --batch-check` (O(CI blobs), ~50 ms) instead of
+# `git rev-list --objects --missing=print` which walks the entire commit history (~24-36 s on a full mirror).
 missing_ci_blobs() {
-  local want miss
+  local want
   want="$(for rev in "$@"; do git ls-tree -r "$rev" -- .github scripts/ci 2>/dev/null | awk '$2 == "blob" {print $3}'; done | sort -u)"
-  miss="$(git rev-list --objects --missing=print "$@" 2>/dev/null | sed -n 's/^?//p' | sort -u)"
-  [[ -n "$want" && -n "$miss" ]] || return 0
-  comm -12 <(printf '%s\n' "$want") <(printf '%s\n' "$miss")
+  [[ -n "$want" ]] || return 0
+  printf '%s\n' "$want" \
+    | GIT_NO_LAZY_FETCH=1 git cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null \
+    | awk '$2 == "missing" {print $1}'
 }
 
 if [[ -n "$head_sha" ]]; then
@@ -64,10 +66,20 @@ if [[ -n "$head_sha" ]]; then
     echo "shadow digest: fetching $(wc -l < <(printf '%s\n' "$blobs") | tr -d ' ') missing CI blobs in one go" >&2
     printf '%s\n' "$blobs" | bounded 40 git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --no-write-fetch-head --no-recurse-submodules --filter=blob:none origin --stdin >/dev/null 2>&1 || true
   fi
-  digest="$(bounded 60 python3 scripts/ci/app_input_digest.py --ref "$head_sha" 2>/dev/null)" || digest=unknown
-  [[ -n "$digest" ]] || digest=unknown
   if [[ -n "$published" ]]; then
-    published_digest="$(bounded 60 python3 scripts/ci/app_input_digest.py --ref "$published" 2>/dev/null)" || published_digest=
+    # Compute candidate and last-published digests concurrently under the shared budget.
+    work_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/shadow-digest.XXXXXX")"
+    trap 'rm -rf "$work_dir"' EXIT
+    (bounded 60 python3 scripts/ci/app_input_digest.py --ref "$head_sha" >"$work_dir/head" 2>/dev/null) &
+    pid_head=$!
+    (bounded 60 python3 scripts/ci/app_input_digest.py --ref "$published" >"$work_dir/pub" 2>/dev/null) &
+    pid_pub=$!
+    wait "$pid_head" && digest="$(cat "$work_dir/head")" || digest=unknown
+    [[ -n "$digest" ]] || digest=unknown
+    wait "$pid_pub" && published_digest="$(cat "$work_dir/pub")" || published_digest=
+  else
+    digest="$(bounded 60 python3 scripts/ci/app_input_digest.py --ref "$head_sha" 2>/dev/null)" || digest=unknown
+    [[ -n "$digest" ]] || digest=unknown
   fi
   if [[ "$digest" != unknown && -n "$published_digest" ]]; then
     if [[ "$digest" == "$published_digest" ]]; then reuse=true; else reuse=false; fi

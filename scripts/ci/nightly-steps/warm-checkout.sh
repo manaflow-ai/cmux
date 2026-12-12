@@ -213,7 +213,7 @@ fi
 git -c core.hooksPath=/dev/null checkout -q --force --detach "$BUILD_SHA"
 git update-ref refs/remotes/origin/nightly-warm-base "$BUILD_SHA"
 chmod -R u+w .build/go-path 2>/dev/null || true
-git clean -ffdxq -e /cmux-tui/target/ -e /Native/OptChat/optchat-chief/target/ -e /cmux-next-ios/rust/target/ -e /.publish-tooling/
+git clean -ffdxq -e /cmux-tui/target/ -e /Native/OptChat/optchat-chief/target/ -e /cmux-next-ios/rust/target/ -e /webviews/node_modules/ -e /.publish-tooling/
 git reset -q --hard "$BUILD_SHA"
 git submodule sync -q --recursive
 sm_root=${mirror%/*}/submodules

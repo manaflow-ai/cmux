@@ -87,6 +87,13 @@ PR_EVENTS = ("pull_request", "pull_request_target")
 
 # Workflows whose superseded pull request runs are deliberately not cancelled.
 ALLOWED = {
+    # Debounce runs supersede themselves and exit 0 (next_batch.py `superseded`); a cancel would read as a red run. cmux#5165
+    # cut this entry before cmux#76370 deleted the workflow, which turned this guard red on every cmux PR (2026-12-12).
+    # It stays while the file exists; the ALLOWED check below fails once cmux#76370 removes it.
+    "cmux-next-batch.yml": "debounce runs supersede themselves; the batch is never cancelled",
+    # A cancelled check run stays on the head beside the newer run's success, and the bot-approve gate and the land
+    # queue read it as a red (cmux#76115, cmux#76273); each run is a ~10 s read of its own event's title and body.
+    "private-names.yml": "a cancelled check run reads as a red to the approve gate and land queue; each run is ~10 s",
     # One image bake and boot per pull request (#65993): a newer push queues behind the running one, which is never
     # cancelled, so its always() cleanup deletes the staging VM and image it made.
     "cloud-vm-image-canary.yml": "a running bake is never cancelled, so its always() cleanup removes its staging VM and image",

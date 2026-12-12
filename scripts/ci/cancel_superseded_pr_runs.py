@@ -71,6 +71,10 @@ KEEP_PATHS = frozenset({
     # (cancel-in-progress: false), since a drill cancelled mid-move uploads nothing and leaves its machines behind.
     ".github/workflows/cloud-move-kill.yml",
     ".github/workflows/chat-open-perf-report.yml",
+    # Debounce runs end themselves (next_batch.py `superseded`); kept until cmux#76370 deletes the workflow.
+    ".github/workflows/cmux-next-batch.yml",
+    # A cancelled private-names check reads as a red to the approve gate and the land queue; each run is ~10 s.
+    ".github/workflows/private-names.yml",
 })
 
 
