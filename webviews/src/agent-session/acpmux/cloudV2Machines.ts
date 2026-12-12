@@ -14,6 +14,7 @@
 /// Off (no `cloud-v2` harness), every call goes to the app as before.
 import { CLOUD_SIZES } from "./cloudPlans";
 import { cloudV2ListSignedIn } from "./cloudV2";
+import { cloudV2Refused, cloudV2RefusedHold } from "./cloudV2Refused";
 import { isCloudChatFolder, isCloudMirrorFolder } from "./folderlessCloud";
 import type { CloudFolder } from "./sourcePickerModel";
 import { releaseFlagOn } from "../../experiments/releaseFlags";
@@ -211,6 +212,7 @@ export function cloudV2MachinesCall(
   let last: { at: number; rows: CloudV2MachineRow[] } | undefined;
   let running: Promise<CloudV2MachineRow[] | undefined> | undefined;
   let failed: number | undefined;
+  const refusedHold = cloudV2RefusedHold();
   /// The bridge's reason its last list could not be read; a signed-out account must not read as signed in.
   let listError: string | undefined;
   /// The sizes Cloud v2 offers, as a plan (`cloudV2Plan`), from the newest list that said them.
@@ -225,6 +227,8 @@ export function cloudV2MachinesCall(
     if (!fresh && last && now() - last.at < CLOUD_V2_MACHINES_FRESH_MS) return Promise.resolve(last.rows);
     if (running) return running;
     if (failed !== undefined && now() - failed < CLOUD_V2_MACHINES_RETRY_MS) return Promise.resolve(last?.rows);
+    if (refusedHold.held(now())) return Promise.resolve(last?.rows);
+    let refused = false;
     let heardRows: CloudV2MachineRow[] | undefined;
     const heard = (meta: unknown) => {
       const rows = cloudV2MachineRows(meta);
@@ -235,19 +239,25 @@ export function cloudV2MachinesCall(
       return true;
     };
     // True once the bridge was asked (it answered, or said nothing in its time); false when no ask could be made.
+    // A start the host refused is its answer, not a connection that is not up yet (cloudV2Refused.ts).
     const asked = (): Promise<boolean> =>
       port.told(heard).then(
         () => true,
-        () => false,
+        (error: unknown) => {
+          refused = cloudV2Refused(error);
+          return false;
+        },
       );
     const reading = (async () => {
       let reached = await asked();
       for (const ms of CLOUD_V2_MACHINES_UNASKED_MS) {
-        if (reached || heardRows) break;
+        if (reached || heardRows || refused) break;
         await wait(ms);
         reached = await asked();
       }
       running = undefined;
+      if (refused) refusedHold.refused(now());
+      else if (reached) refusedHold.let();
       // Only a bridge that was asked and said nothing holds the next reads back.
       failed = heardRows || !reached ? undefined : now();
       return heardRows ? keep(heardRows) : undefined;

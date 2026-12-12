@@ -11,6 +11,7 @@
 /// (cloudV2Moves.ts `cloud_environment`) and the control plane applies it.
 /// Off (no `cloud-v2` harness), and for every other method, each call goes to the host as before.
 import { postNative } from "./native";
+import { cloudV2Refused, cloudV2RefusedHold } from "./cloudV2Refused";
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
@@ -43,9 +44,12 @@ export function cloudV2CatalogOf(answer: unknown): CloudV2Catalog | undefined {
 export function cloudV2CatalogCall(port: CloudV2CatalogPort, host: Call, now: () => number = Date.now): Call {
   let last: { at: number; catalog: CloudV2Catalog } | undefined;
   let running: Promise<CloudV2Catalog | undefined> | undefined;
+  // A read the host refused holds the next ones back (cloudV2Refused.ts); any other end reads again at the next open.
+  const refusedHold = cloudV2RefusedHold();
   const read = (): Promise<CloudV2Catalog | undefined> => {
     if (last && now() - last.at < CLOUD_V2_CATALOG_FRESH_MS) return Promise.resolve(last.catalog);
     if (running) return running;
+    if (refusedHold.held(now())) return Promise.resolve(last?.catalog);
     const reading = new Promise<CloudV2Catalog | undefined>((resolve) => {
       const heard = (meta: unknown) => {
         const catalog = cloudV2CatalogOf({ _meta: meta });
@@ -59,7 +63,16 @@ export function cloudV2CatalogCall(port: CloudV2CatalogPort, host: Call, now: ()
         running = undefined;
         resolve(last?.catalog);
       };
-      port.told(heard).then(done, done);
+      port.told(heard).then(
+        () => {
+          refusedHold.let();
+          done();
+        },
+        (error: unknown) => {
+          if (cloudV2Refused(error)) refusedHold.refused(now());
+          done();
+        },
+      );
     });
     running = reading;
     return reading;
