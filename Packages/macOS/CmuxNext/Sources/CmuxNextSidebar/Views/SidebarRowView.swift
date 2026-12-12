@@ -53,6 +53,42 @@ class SidebarRowView: NSView {
         if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
         let corners = shownCorners
         if layer?.maskedCorners != corners { layer?.maskedCorners = corners }
+        paintAhead()
+    }
+
+    /// A row's `updateLayer()` paints its part views too: their inks and tints, by the row's content, its state and
+    /// the theme. AppKit lays a window out, then displays it, and only then does Core Animation display the layers,
+    /// which is where `updateLayer()` runs (and `viewWillDraw()`, sent from the layer's display, macOS 27.2). A view
+    /// invalidated there is invalidated after the window's own display pass: AppKit displays the window a second
+    /// time inside the transaction and walks every layer of the app to lay it out and display it
+    /// (`WindowDisplayPasses`; the walk was 464 of the main thread's 1,990 busy samples in a flick over 1,500
+    /// workspaces, 2026-12-07).
+    ///
+    /// So a row that asked for display paints here, in the window's layout pass, in its window and its theme: what
+    /// the paint invalidates is displayed by the window's own pass. The `updateLayer()` of the layers' display still
+    /// runs after it and must find every value set: a row sets a part's property only when it changed (`setTint`,
+    /// `setColor`; an image view is invalidated by every tint set on it, an equal one too). A row whose content
+    /// changes asks for layout and display together where the content is set (each row's `configure`), so a row
+    /// view that takes another row's content is laid out, and painted here, whether or not its frame changed. No
+    /// paint asks for the layout it runs in (the one layout a paint asks for is a waiting row's, when its glow
+    /// stops: `updateNeedsYouGlow`). A change that asks for display alone (a workspace row's focus ring or drop
+    /// fill: its own layer) paints in `updateLayer()` as before, and so does a theme repaint, which calls it
+    /// directly (`ThemeRepaint.settle`).
+    private func paintAhead() {
+        guard paintsAhead, window != nil, layer != nil else { return }
+        paintsAhead = false
+        SidebarPerfCounters.add(.rowPaintsAhead)
+        updateLayer()
+    }
+
+    /// The row asked for display since it last painted in `layout()`.
+    private var paintsAhead = false
+    override var needsDisplay: Bool {
+        get { super.needsDisplay }
+        set {
+            if newValue { paintsAhead = true }
+            super.needsDisplay = newValue
+        }
     }
 
     /// The fill's corner: the tab's at the density now. A row that draws no rounded fill (a section block) answers 0.

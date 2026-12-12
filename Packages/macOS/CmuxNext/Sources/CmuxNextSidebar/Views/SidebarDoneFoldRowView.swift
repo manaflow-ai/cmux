@@ -84,7 +84,7 @@ final class SidebarDoneFoldRowView: SidebarRowView, SidebarFoldRingView {
             layer?.borderColor = Palette.focusRing.cgColor
             layer?.borderWidth = isKeyboardFocused ? Metrics.dividerThickness * 1.5 : 0
             name.setColor(Palette.textSecondary)
-            chevron.contentTintColor = Palette.textSecondary
+            chevron.setTint(Palette.textSecondary)
         }
     }
 }
