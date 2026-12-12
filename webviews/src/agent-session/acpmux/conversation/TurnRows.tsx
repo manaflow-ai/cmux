@@ -90,6 +90,7 @@ import { useTurnWaterfall } from "./useTurnWaterfall";
 import { groupDisclosureKey, runDisclosureKey, runShape, thoughtIds, runLinks } from "./turnRowsModel";
 import { WithFacts } from "../chips/FactsHoverCard";
 import { Button } from "../../../ui/Button";
+import { releaseFlagOn } from "../../../experiments/releaseFlags";
 
 /// Parts of a closed line after a " · ", failures in the failure red (workedOutcome.ts).
 function WorkedParts({ parts }: { parts: readonly WorkedPart[] }) {
@@ -831,7 +832,8 @@ function TurnFailure({
   // The cmux model router refused the turn: no paid plan and no credits, or credits that do not cover
   // the call (accessOffer.ts; Leo 2026-10-26: "we offer them to add credits or add their own api key").
   // A paid plan lifts both, so Add Credits… leads as the card's one filled button.
-  const accessOffer = kind === "needs-credits" ? access : undefined;
+  // No Add Credits… while pricing is off by release flag: the card says why the turn was refused.
+  const accessOffer = kind === "needs-credits" && releaseFlagOn("pricingRelease") ? access : undefined;
   const accessLeads = accessOffer !== undefined;
   const accessButtons = accessOffer && (
     <Button bare type="button" className="cv-turn-auth-action cv-turn-error__primary" onClick={accessOffer.addCredits}>

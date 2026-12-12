@@ -2,7 +2,7 @@
 import Foundation
 import Testing
 
-/// The Machines rows as the app reads them (the hosts sidebar draws them).
+/// The Machines rows as the app reads them.
 @Suite struct MachineSectionLayoutTests {
     @Test func aRowsKindAndStateFollowItsLink() {
         #expect(MachineSectionRow(id: "local", name: "This Mac", isConnected: true, isLocal: true).kind == .local)

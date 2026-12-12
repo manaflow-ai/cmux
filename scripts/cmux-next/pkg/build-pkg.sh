@@ -17,6 +17,7 @@
 # arguments (--cmux-prewarm-launch, --cmux-prewarm-chromium): an older build would start for real on them.
 # Nothing here runs the bundle's code. Tools can be replaced for tests: PKGBUILD, PRODUCTBUILD, PLUTIL, XCRUN.
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKGBUILD="${PKGBUILD:-pkgbuild}"

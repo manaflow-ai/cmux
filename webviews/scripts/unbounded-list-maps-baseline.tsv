@@ -100,7 +100,6 @@ src/pages/home-channels/EmojiPicker.tsx	1
 src/pages/home-channels/HomeToolGroup.tsx	1
 src/pages/home-channels/RunCard.tsx	1
 src/pages/home-channels/ScheduledStrip.tsx	1
-src/pages/onboarding/AgentsStep.tsx	1
 src/pages/onboarding/ComputerUseStep.tsx	1
 src/pages/onboarding/ImportStep.tsx	1
 src/pages/onboarding/walkArms.tsx	2

@@ -95,8 +95,8 @@ pub(super) fn run_probe(args: &[String]) -> anyhow::Result<()> {
     let value = serde_json::json!({
         "app": "cmux-tui",
         "version": env!("CARGO_PKG_VERSION"),
-        "distribution_version": DISTRIBUTION_VERSION,
-        "npm_bootstrap_version": NPM_BOOTSTRAP_VERSION,
+        "distribution_version": distribution_version(),
+        "npm_bootstrap_version": npm_bootstrap_version(),
         "build_identity": crate::build_identity::identity(),
         // cx-3r9mt: what `remote update-need` orders builds by.
         "build_time": crate::build_identity::time(),

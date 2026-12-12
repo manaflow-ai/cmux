@@ -19,7 +19,7 @@ declare -A SKIP=(
 bounded() {
   if command -v timeout >/dev/null 2>&1; then timeout 600 "$@"
   elif command -v gtimeout >/dev/null 2>&1; then gtimeout 600 "$@"
-  else perl -e 'alarm shift; exec @ARGV or exit 127' 600 "$@"
+  else perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 600 "$@"
   fi
 }
 

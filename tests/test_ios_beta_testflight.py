@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# test-category: guard why=TestFlight notes stay tester-facing while release source tracking survives.
 """cmux β (com.cmux.app.beta, App Store Connect 6843544087), the public TestFlight beta: its RC workflows and rules.
 
 .github/workflows/ios-beta-testflight.yml cuts a release candidate for the team's internal group, and
@@ -52,6 +53,17 @@ def is_mint(step: dict) -> bool:
     return str(step.get("uses", "")).startswith("actions/create-github-app-token@")
 
 
+# The one environment a job that holds only the read-only cmux-bot mint may name (#75796, for
+# tests/test_supplychain_security.py, which wants every dispatchable job holding a credential in an environment).
+# ci-routing-agent has no protection rules, no reviewers and no secrets, so it gates nothing and adds nothing: the
+# guard still runs at once and still holds no secret but the read-only mint. Any other environment fails.
+ROUTING_ONLY = "${{ !contains(fromJSON('[\"pull_request\",\"merge_group\"]'), github.event_name) && 'ci-routing-agent' || '' }}"
+
+
+def holds_only_the_routing_environment(job: dict) -> bool:
+    return "environment" not in job or job["environment"] == ROUTING_ONLY
+
+
 def steps_text(job: dict) -> str:
     return "\n".join(str(step.get("run", "")) + str(step.get("with", "")) for step in job.get("steps", []))
 
@@ -89,7 +101,7 @@ class Workflows(unittest.TestCase):
             env = {k: v for step in guard["steps"] for k, v in (step.get("env") or {}).items()}
             self.assertEqual(env.get("ACTOR"), "${{ github.actor }}", path.name)
             self.assertEqual(env.get("TRIGGERING_ACTOR"), "${{ github.triggering_actor }}", path.name)
-            self.assertNotIn("environment", guard, f"{path.name}: the guard holds no secret")
+            self.assertTrue(holds_only_the_routing_environment(guard), f"{path.name}: the guard holds no secret")
 
     def test_the_build_reaches_only_the_team(self):
         doc = load(BUILD_WORKFLOW)
@@ -121,6 +133,14 @@ class Workflows(unittest.TestCase):
                 if "environment" not in job:
                     self.assertFalse(secret_steps, f"{path.name}:{name} reads a secret outside an environment")
                     continue
+                if not secret_steps and job["environment"] == ROUTING_ONLY:
+                    # Only the read-only mint (its permissions are all read: the quota test below), in an
+                    # environment that holds nothing: no secret to order the people check before.
+                    mints = [step for step in steps if is_mint(step)]
+                    for mint in mints:
+                        perms = {k: v for k, v in mint["with"].items() if k.startswith("permission-")}
+                        self.assertTrue(perms and set(perms.values()) == {"read"}, f"{path.name}:{name}: {perms}")
+                    continue
                 people = [i for i, step in enumerate(steps) if "ios_beta_testflight.py people" in str(step.get("run", ""))]
                 self.assertTrue(people, f"{path.name}:{name} never checks the people")
                 self.assertLess(people[0], secret_steps[0], f"{path.name}:{name} reads a secret before the people check")
@@ -144,7 +164,7 @@ class Workflows(unittest.TestCase):
                         self.assertFalse({"owner", "repositories"} & set(step["with"]), "this repository only")
                     if "ios_beta_testflight.py" not in str(step.get("run", "")):
                         continue
-                    if not any(f"ios_beta_testflight.py {cmd}" in step["run"] for cmd in ("guard", "people", "notes")):
+                    if not any(f"ios_beta_testflight.py {cmd}" in step["run"] for cmd in ("guard", "people", "notes", "stamp")):
                         self.assertNotIn("GH_TOKEN", step.get("env", {}), f"{path.name}:{name}:{step['name']}")
                         continue
                     self.assertEqual(step["env"]["GH_TOKEN"], "${{ steps.app.outputs.token }}", f"{path.name}:{name}")
@@ -616,7 +636,7 @@ class Quiet(unittest.TestCase):
 class Distribute(Quiet):
     def test_team_only_with_what_to_test_and_compliance(self):
         note = self.dir / "note.txt"
-        note.write_text(f"{b.lead('1.1.0', 1, SHA)}\n\nChanges.")
+        note.write_text("Terminal keeps its scroll position.")
         asc = FakeAsc()
         self.assertEqual(b.cmd_distribute(b.APP_ID, "20261206041500.1", note, b.TEAM_GROUP, asc=asc, sleep=lambda s: None), 0)
         self.assertIs(asc.compliance, False)
@@ -652,7 +672,8 @@ class Distribute(Quiet):
 
 
 class Promote(Quiet):
-    NOTE = f"{b.lead('1.1.0', 1, SHA)}\n\nChanges since the last cmux β build."
+    NOTE = "Terminal keeps its scroll position."
+    LEGACY_LEAD = f"cmux β 1.1.0 RC 1, feat-cmux-next {SHA[:12]}."
 
     def test_promotes_a_build_the_team_has(self):
         asc = FakeAsc(whats_new=self.NOTE)
@@ -662,12 +683,31 @@ class Promote(Quiet):
                                   ("POST", "/v1/betaAppReviewSubmissions")])
         self.assertEqual(asc.localization["attributes"]["whatsNew"], self.NOTE, "no text given: the note stays")
 
-    def test_new_text_keeps_the_first_line(self):
-        asc = FakeAsc(whats_new=self.NOTE)
+    def test_new_text_replaces_legacy_metadata_and_copy(self):
+        asc = FakeAsc(whats_new=f"{self.LEGACY_LEAD}\n\n{self.NOTE}")
         self.assertEqual(b.cmd_promote(b.APP_ID, "20261206041500.1", "Try the new terminal.", b.TEAM_GROUP,
                                        b.PUBLIC_GROUP, asc=asc), 0)
+        self.assertEqual(asc.localization["attributes"]["whatsNew"], "Try the new terminal.")
+
+    def test_promoting_an_older_build_removes_generated_metadata_without_new_copy(self):
+        current = f"{self.LEGACY_LEAD}\n\nChanges since the last cmux β build (ffffffffffff):\n\n{self.NOTE}"
+        asc = FakeAsc(whats_new=current)
+        self.assertEqual(b.cmd_promote(b.APP_ID, "20261206041500.1", None, b.TEAM_GROUP, b.PUBLIC_GROUP, asc=asc), 0)
         self.assertEqual(asc.localization["attributes"]["whatsNew"],
-                         f"{b.lead('1.1.0', 1, SHA)}\n\nTry the new terminal.")
+                         f"Changes since the last cmux β build:\n\n{self.NOTE}")
+
+    def test_plain_copy_and_user_written_hex_text_survive_promotion(self):
+        note = "Try reconnecting.\n\nReport an example such as abcdef012345 if it appears in your terminal."
+        asc = FakeAsc(whats_new=note)
+        self.assertEqual(b.cmd_promote(b.APP_ID, "20261206041500.1", None, b.TEAM_GROUP, b.PUBLIC_GROUP, asc=asc), 0)
+        self.assertEqual(asc.localization["attributes"]["whatsNew"], note)
+
+    def test_only_the_generated_intro_loses_its_baseline(self):
+        note = (f"{self.LEGACY_LEAD}\n\nNo app changes since the last cmux β build (ffffffffffff).\n\n"
+                "An example value (abcdef012345) remains part of these instructions.")
+        self.assertEqual(b.promoted_note(note, None),
+                         "No app changes since the last cmux β build.\n\n"
+                         "An example value (abcdef012345) remains part of these instructions.")
 
     def test_a_group_that_links_the_build_counts(self):
         asc = FakeAsc(team_all=False, linked=[{"id": "b1"}], whats_new=self.NOTE)
@@ -718,23 +758,126 @@ class Promote(Quiet):
 
 
 class Notes(unittest.TestCase):
-    def test_the_first_line_names_the_rc_and_the_commit_the_next_rc_starts_from(self):
-        first = b.lead("1.1.0", 2, SHA)
-        self.assertEqual(first, f"cmux β 1.1.0 RC 2, feat-cmux-next {SHA[:12]}.")
-        self.assertEqual(b.notes_lib.recorded_sha(first), SHA[:12])
+    def test_the_persons_copy_is_the_whole_note(self):
+        text = "Welcome to the cmux beta.\n\nTry reconnecting to your Mac."
+        self.assertEqual(b.compose("1.1.0", 2, SHA, f"  {text}\n"), text)
 
-    def test_a_persons_text_follows_the_first_line_within_the_limit(self):
-        note = b.compose("1.1.0", 1, SHA, "x" * 5000)
-        self.assertTrue(note.startswith(b.lead("1.1.0", 1, SHA) + "\n\n"))
+    def test_a_persons_text_stays_within_apples_character_limit(self):
+        note = b.compose("1.1.0", 1, SHA, "🖥️" * 5000)
+        self.assertTrue(note.startswith("🖥️"))
         self.assertLessEqual(b.notes_lib.ui_len(note), b.NOTE_LIMIT)
+        self.assertNotIn("RC", note)
+        self.assertNotIn(SHA[:12], note)
 
     def test_the_default_note_lists_changes_since_the_last_beta(self):
         commits = [{"oid": "c1", "subject": "Terminal keeps its scroll position (#1)", "files": ["cmux-next-ios/App/x.swift"]}]
         intro, groups = b.changes(SHA, "f" * 40, commits, {})
-        self.assertEqual(intro, "Changes since the last cmux β build (ffffffffffff):")
+        self.assertEqual(intro, "Changes since the last cmux β build:")
         self.assertTrue(groups)
+        note = b.compose("1.1.0", 2, SHA, None, intro, groups)
+        self.assertTrue(note.startswith(intro), note)
+        self.assertIn("Terminal keeps its scroll position", note)
+        for private in ("RC 2", "feat-cmux-next", SHA[:12], "ffffffffffff"):
+            self.assertNotIn(private, note)
         intro, _ = b.changes(SHA, None, commits, {})
         self.assertTrue(intro.startswith("The first cmux β build."))
+
+    def test_no_changes_and_first_build_do_not_expose_source_details(self):
+        for base, expected in (("f" * 40, "No app changes since the last cmux β build."),
+                               (None, "The first cmux β build.")):
+            with self.subTest(base=base):
+                intro, groups = b.changes(SHA, base, [], {})
+                self.assertEqual(b.compose("1.1.0", 2, SHA, None, intro, groups), expected)
+
+    def test_upload_fallback_is_user_copy_and_keeps_an_existing_note(self):
+        step = next(step for step in load(BUILD_WORKFLOW)["jobs"]["upload"]["steps"]
+                    if step.get("name") == "What to Test")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            env = dict(os.environ, RUNNER_TEMP=temp, VERSION="1.1.0", RC="2", SHA=SHA)
+            for existing in (None, "Try reconnecting to your Mac.\n"):
+                with self.subTest(existing=existing):
+                    if existing:
+                        (root / "notes/what-to-test.txt").write_text(existing)
+                    result = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    note = (root / "what-to-test.txt").read_text()
+                    self.assertTrue(note.strip())
+                    for private in ("RC 2", "feat-cmux-next", SHA[:12]):
+                        self.assertNotIn(private, note)
+                    if existing:
+                        self.assertEqual(note, existing)
+
+
+class SourceReceipts(unittest.TestCase):
+    NUMBER = "20261206041500.2"
+    LEGACY = f"cmux β 1.1.0 RC 2, feat-cmux-next {SHA[:12]}.\n\nTry reconnecting."
+
+    def asc_builds(self, note="Try reconnecting."):
+        return {"data": [{"id": "newest", "attributes": {"version": self.NUMBER},
+                          "relationships": {"betaBuildLocalizations": {"data": [{"id": "new-note"}]}}}],
+                "included": [{"id": "new-note", "type": "betaBuildLocalizations",
+                              "attributes": {"locale": "en-US", "whatsNew": note}}]}
+
+    def receipt_boundary(self, *, number=None, sha=SHA, present=True, jobs_by_run=None):
+        calls = []
+        job = {"name": f"Archive Beta configuration (unsigned, no secrets) | source {number or self.NUMBER} {sha}"}
+        jobs_by_run = jobs_by_run if jobs_by_run is not None else {23: [job] if present else []}
+
+        def api(path):
+            calls.append(path)
+            if path == (f"repos/{b.REPO}/actions/workflows/ios-beta-testflight.yml/runs"
+                        "?event=workflow_dispatch&branch=rc%2Fcnx-ios-builder&per_page=20"):
+                return {"workflow_runs": [{"id": run_id, "head_sha": "e" * 40} for run_id in jobs_by_run]}
+            for run_id, jobs in jobs_by_run.items():
+                if path == f"repos/{b.REPO}/actions/runs/{run_id}/jobs?filter=all&per_page=100":
+                    return {"jobs": jobs}
+            self.fail(f"unexpected request outside the beta builder's dispatched runs: {path}")
+
+        return api, calls
+
+    def test_exact_build_receipt_recovers_source_without_public_metadata(self):
+        api, calls = self.receipt_boundary()
+        self.assertEqual(b.newest_beta_ref(self.asc_builds(), api=api), SHA)
+        self.assertEqual(len(calls), 2, "read the build's archive job, not the builder branch's head SHA")
+
+    def test_mismatched_or_invalid_receipt_never_uses_another_source(self):
+        for change in ({"number": "20261206041500.1"}, {"number": self.NUMBER + "0"},
+                       {"sha": "not-a-commit"}, {"sha": SHA[:12]}):
+            with self.subTest(change=change):
+                api, _ = self.receipt_boundary(**change)
+                self.assertIsNone(b.newest_beta_ref(self.asc_builds(), api=api))
+
+    def test_a_newer_run_for_another_build_does_not_hide_the_processed_builds_source(self):
+        prefix = "Archive Beta configuration (unsigned, no secrets) | source"
+        api, calls = self.receipt_boundary(jobs_by_run={
+            24: [{"name": f"{prefix} 20261206050000.3 {'f' * 40}"}],
+            23: [{"name": f"{prefix} {self.NUMBER} {SHA}"}]})
+        self.assertEqual(b.newest_beta_ref(self.asc_builds(), api=api), SHA)
+        self.assertEqual(len(calls), 3)
+
+    def test_a_legacy_build_without_a_receipt_keeps_its_baseline(self):
+        api = mock.Mock()
+        self.assertEqual(b.newest_beta_ref(self.asc_builds(self.LEGACY), api=api), SHA[:12])
+        api.assert_not_called()
+
+    def test_no_receipt_or_legacy_metadata_has_no_baseline(self):
+        api, _ = self.receipt_boundary(present=False)
+        self.assertIsNone(b.newest_beta_ref(self.asc_builds(), api=api))
+
+    def test_a_nonfirst_builds_legacy_note_is_not_the_latest_builds_source(self):
+        data = self.asc_builds()
+        data["data"].append({"id": "old", "attributes": {"version": "20261206041500.1"},
+                             "relationships": {"betaBuildLocalizations": {"data": [{"id": "old-note"}]}}})
+        data["included"].append({"id": "old-note", "type": "betaBuildLocalizations",
+                                  "attributes": {"locale": "en-US", "whatsNew": self.LEGACY}})
+        api, _ = self.receipt_boundary(present=False)
+        self.assertIsNone(b.newest_beta_ref(data, api=api))
+
+    def test_no_asc_build_needs_no_github_lookup(self):
+        api = mock.Mock()
+        self.assertIsNone(b.newest_beta_ref({"data": []}, api=api))
+        api.assert_not_called()
 
 
 if __name__ == "__main__":

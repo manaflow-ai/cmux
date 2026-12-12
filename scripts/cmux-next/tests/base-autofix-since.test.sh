@@ -16,7 +16,9 @@ cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
 [[ "$1" == api ]] || exit 2
 path="$2"; filter="${4:-.}"
-[[ -n "${GH_FAIL:-}" ]] && { echo "HTTP 403" >&2; exit 1; }
+# Like the real gh on a refused call (run 48434772571, rate limit): the error body goes to stdout, untouched
+# by --jq, and gh exits 1.
+[[ -n "${GH_FAIL:-}" ]] && { printf '{\n\t"message": "API rate limit exceeded for installation.",\n\t"status": "403"\n}'; echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1; }
 case "$path" in
   */workflows/*/runs*) file="$FIXTURES/runs.json" ;;
   */artifacts*) file="$FIXTURES/artifacts.json" ;;
@@ -61,7 +63,8 @@ PY
 out="$(bash "$script" feat-cmux-next)"
 [[ "$out" == marked400 ]] || fail "an expired marker was passed over: '$out'"
 
-# 4. GitHub refuses: nothing printed, exit 0 (the caller runs every repair).
+# 4. GitHub refuses: nothing printed, exit 0 (the caller runs every repair). The refusal's JSON body
+# must not reach stdout: the workflow handed it to git as a commit ("fatal: invalid refspec '{'", run 48434772571).
 out="$(GH_FAIL=1 bash "$script" feat-cmux-next)" || fail "a refused read failed the step"
 [[ -z "$out" ]] || fail "a refused read printed '$out'"
 

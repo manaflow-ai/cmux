@@ -296,7 +296,7 @@ fn wrong_key_cannot_open_a_stream() {
 
 async fn websocket_server() -> (SocketAddr, String, JoinHandle<()>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    let auth = crate::server::peer_auth::PeerAuth::create(dir.path()).unwrap();
+    let auth = crate::peer_auth::PeerAuth::create(dir.path()).unwrap();
     let peer_token = std::fs::read_to_string(auth.path()).unwrap();
     let mut config = Config::default();
     config.store.mode = StoreMode::Memory;
@@ -326,7 +326,7 @@ async fn connect_ws(
     let mut request = "ws://localhost:4100/".into_client_request()?;
     request.headers_mut().insert("authorization", format!("Bearer {token}").parse()?);
     if let Some(peer_token) = peer_token {
-        request.headers_mut().insert(crate::server::peer_auth::HEADER, peer_token.trim().parse()?);
+        request.headers_mut().insert(crate::peer_auth::HEADER, peer_token.trim().parse()?);
     }
     Ok(tokio_tungstenite::client_async_with_config(
         request,
@@ -441,9 +441,7 @@ where
 {
     let mut request = "ws://localhost:4100/".into_client_request().unwrap();
     request.headers_mut().insert("authorization", format!("Bearer {TOKEN}").parse().unwrap());
-    request
-        .headers_mut()
-        .insert(crate::server::peer_auth::HEADER, "benchmark-peer-token".parse().unwrap());
+    request.headers_mut().insert(crate::peer_auth::HEADER, "benchmark-peer-token".parse().unwrap());
     let (mut ws, _) = tokio_tungstenite::client_async_with_config(
         request,
         stream,
@@ -479,7 +477,7 @@ fn loopback_throughput_and_shutdown() {
                         response: tokio_tungstenite::tungstenite::handshake::server::Response| {
                         let listener = request.headers().get("authorization").and_then(|v| v.to_str().ok())
                             .and_then(cmux_local_auth::bearer_token);
-                        let peer = request.headers().get(crate::server::peer_auth::HEADER).and_then(|v| v.to_str().ok());
+                        let peer = request.headers().get(crate::peer_auth::HEADER).and_then(|v| v.to_str().ok());
                         if cmux_local_auth::check_token(listener, TOKEN).is_ok()
                             && peer.is_some_and(|p| cmux_local_auth::tokens_match(p, "benchmark-peer-token")) {
                             Ok(response)

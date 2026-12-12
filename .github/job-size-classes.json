@@ -633,26 +633,6 @@
    "runs": 24,
    "wall_p50_s": 54
   },
-  ".github/workflows/ci-owned-pool-rescue.yml|Rescue a run stuck on a persistent pool": {
-   "class": "s",
-   "cores": 1.0,
-   "disk_gib": 7.05,
-   "mem_gib": 1.0,
-   "minutes": 1636,
-   "oom": 0,
-   "runs": 110,
-   "wall_p50_s": 83
-  },
-  ".github/workflows/ci-owned-pool-rescue.yml|Sweep runs on persistent pools": {
-   "class": "s",
-   "cores": 1.0,
-   "disk_gib": 2.82,
-   "mem_gib": 1.28,
-   "minutes": 5335,
-   "oom": 0,
-   "runs": 25,
-   "wall_p50_s": 18049
-  },
   ".github/workflows/ci-pr-superseded-cancel.yml|Cancel runs on older heads": {
    "class": "s",
    "cores": 1.0,
@@ -672,16 +652,6 @@
    "oom": 0,
    "runs": 18,
    "wall_p50_s": 100
-  },
-  ".github/workflows/ci-queue-janitor.yml|Sweep wasted macOS demand": {
-   "class": "s",
-   "cores": 1.0,
-   "disk_gib": 5.98,
-   "mem_gib": 1.0,
-   "minutes": 549,
-   "oom": 0,
-   "runs": 138,
-   "wall_p50_s": 185
   },
   ".github/workflows/ci-shed-superseded-runs.yml|Shed queued runs on superseded heads": {
    "class": "s",
@@ -1353,7 +1323,7 @@
    "runs": 56,
    "wall_p50_s": 197
   },
-  ".github/workflows/cloud-vm-image-roll.yml|qcow2-grant": {
+  ".github/workflows/cloud-vm-image-qcow2.yml|qcow2-grant": {
    "class": "s",
    "cores": 1.0,
    "disk_gib": 2.5,
@@ -3522,36 +3492,6 @@
    "oom": 4,
    "runs": 93,
    "wall_p50_s": 1551
-  },
-  ".github/workflows/cmux-tui-artifacts.yml|coalesce / coalesce": {
-   "class": "s",
-   "cores": 1.0,
-   "disk_gib": 7.4,
-   "mem_gib": 1.0,
-   "minutes": 105,
-   "oom": 0,
-   "runs": 67,
-   "wall_p50_s": 53
-  },
-  ".github/workflows/cmux-tui-artifacts.yml|coalesce-ended / mark this window's run failed": {
-   "class": "s",
-   "cores": 1.0,
-   "disk_gib": 3.18,
-   "mem_gib": 1.0,
-   "minutes": 81,
-   "oom": 0,
-   "runs": 66,
-   "wall_p50_s": 44
-  },
-  ".github/workflows/cmux-tui-artifacts.yml|coalesce-failed / mark this window's run failed": {
-   "class": "s",
-   "cores": 1.0,
-   "disk_gib": 3.72,
-   "mem_gib": 1.0,
-   "minutes": 14,
-   "oom": 0,
-   "runs": 11,
-   "wall_p50_s": 36
   },
   ".github/workflows/cmux-tui-artifacts.yml|drop this run's build artifacts": {
    "class": "s",

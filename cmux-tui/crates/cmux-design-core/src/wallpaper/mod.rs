@@ -13,6 +13,7 @@ pub mod art_fit;
 pub mod catalog;
 pub mod dynamic;
 pub mod glow;
+pub mod legibility;
 pub mod light;
 pub mod live;
 pub mod location;

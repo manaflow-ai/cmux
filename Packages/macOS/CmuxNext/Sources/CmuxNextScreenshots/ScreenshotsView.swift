@@ -1,5 +1,6 @@
 public import AppKit
 import CmuxNextCompat
+import CmuxNextDesign
 public import CmuxNextFileGrid
 public import CmuxNextFiles
 import Observation
@@ -14,7 +15,7 @@ public final class ScreenshotsView: NSView {
     public let model: ScreenshotsModel
     /// The grid (the shared file-grid core).
     public let grid: FileGridView
-    private let sourceMenu = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let sourceMenu = ThemedPopUpButton(frame: .zero, pullsDown: false)
     private let search = NSSearchField()
     private let count = NSTextField(labelWithString: "")
     private let saver: ScreenshotDropSaver

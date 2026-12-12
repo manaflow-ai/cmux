@@ -23,9 +23,9 @@
 //!   that finds the mark does the same.
 
 use super::outbox::Next;
-use crate::cli::send_relay::{self, Lookup, RelayMetadata};
 use crate::hub::Hub;
 use crate::hub::outbox::Delivery;
+use crate::send_relay::{self, Lookup, RelayMetadata};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -66,9 +66,9 @@ fn text_only(d: &Delivery) -> Option<String> {
 /// The kept relay listing beside the outbox's file (`ls_far.rs` `CACHE_FILE`, the acpmux home),
 /// else the acpmux home's.
 fn cache_path(hub: &Hub) -> std::path::PathBuf {
-    hub.outbox.dead_letters_path().map_or_else(crate::cli::ls_far::cache_file, |p| {
-        p.with_file_name(crate::cli::ls_far::CACHE_FILE)
-    })
+    hub.outbox
+        .dead_letters_path()
+        .map_or_else(crate::ls_far::cache_file, |p| p.with_file_name(crate::ls_far::CACHE_FILE))
 }
 
 /// Whether the relay lists `target`: its kept listing first, else a read within
@@ -153,8 +153,8 @@ pub(super) async fn hand_over(hub: &Arc<Hub>, d: &Delivery) -> Broker {
             clear(format!("the send relay refused it too (exit {}) {said}", done.status))
         }
         Ok(Err(e))
-            if e.downcast_ref::<crate::cli::errors::AppError>()
-                .is_some_and(|a| a.code == crate::cli::errors::Code::Timeout) =>
+            if e.downcast_ref::<crate::errors::AppError>()
+                .is_some_and(|a| a.code == crate::errors::Code::Timeout) =>
         {
             Broker::Maybe(format!(
                 "the hub lists no such session and the send relay, which lists it, did not \

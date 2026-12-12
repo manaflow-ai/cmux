@@ -60,6 +60,8 @@ python3 scripts/cmux-next/tests/test_check_package_dependency_lists.py
 [swift-duplicate-types]
 python3 -I scripts/cmux-next/check-swift-duplicate-types.py
 python3 -I scripts/cmux-next/tests/test_check_swift_duplicate_types.py
+# Why: 2026-12-06, five fix pull requests for the one #75699 base red (#75736 #75738 #75795 #75808 #75809)
+python3 -I tests/test_base_red_fix_dedup.py
 [tier-routing]
 python3 tests/test_cmux_next_route.py
 python3 tests/test_cmux_next_base_tier.py

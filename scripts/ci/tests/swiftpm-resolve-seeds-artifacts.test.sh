@@ -6,7 +6,7 @@
 # On the fleet workers SwiftPM's own NSURLSession download of an artifact that is not in its
 # cache traps (exit 133): macOS's single sign-on check (AppSSO) calls
 # xpc_connection_set_target_uid, an API misuse in the worker's process context
-# (2026-11-20, cmux-austin-mini-0, every CmuxNext swift test on a new FFI pin). A cached
+# (2026-11-20, a remote mini, every CmuxNext swift test on a new FFI pin). A cached
 # artifact needs no download and passes. This is a fresh worker with an empty cache and the
 # CCmuxAppFFI pin acbebf97: the fake `swift package resolve` traps (133) exactly when the
 # artifact is not cached, as SwiftPM did. No network, Xcode or real SwiftPM.

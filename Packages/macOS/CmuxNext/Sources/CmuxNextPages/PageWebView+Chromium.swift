@@ -242,7 +242,7 @@ extension PageWebView {
             }
         }
         page.resources = { [weak self] url, range in await self?.chromiumResource(url, range: range) ?? .notFound }
-        page.readyResources = { [weak self] url in self?.readyChromiumResource(url) }
+        answerAtOnce(on: page)
         // Every setup call goes out now, in order, in this turn, and the first document's load right
         // after them: the page runs DevTools calls in the order sent, so the load does not wait the
         // answers' round trip through the main thread (a warm chat open waited 279 ms there, between

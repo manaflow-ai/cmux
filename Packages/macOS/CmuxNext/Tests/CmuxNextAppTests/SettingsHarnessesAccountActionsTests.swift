@@ -40,7 +40,8 @@ import Testing
     ]}
     """.utf8)
 
-    private func make() async -> (harnesses: SettingsHarnesses, terminal: Terminal, calls: OSAllocatedUnfairLock<[Call]>,
+    private func make(refresh: Bool = true, openTerminalSucceeds: Bool = true,
+                      methodError: (@Sendable (AcpmuxHarnessMethod) -> AcpmuxRPCError?)? = nil) async -> (harnesses: SettingsHarnesses, terminal: Terminal, calls: OSAllocatedUnfairLock<[Call]>,
                                   reads: OSAllocatedUnfairLock<Int>, answers: Answers) {
         let directory = FileManager.default.temporaryDirectory.appending(path: "cn-account-actions-\(UUID().uuidString)")
         let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
@@ -57,6 +58,7 @@ import Testing
                 return Data(#"{"harnesses":[]}"#.utf8)
             },
             openTerminal: { line in
+                guard openTerminalSucceeds else { return false }
                 terminal.lines.append(line)
                 return true
             },
@@ -75,10 +77,11 @@ import Testing
                 if method != .accounts, method != .accountUsage {
                     calls.withLock { $0.append(Call(method: method.rawValue, params: flat)) }
                 }
+                if let error = methodError?(method) { throw error }
                 return method == .accounts ? Self.accountsReply : Data("{}".utf8)
             },
             userHome: URL(fileURLWithPath: "/Users/alex", isDirectory: true))
-        await harnesses.refresh()
+        if refresh { await harnesses.refresh() }
         return (harnesses, terminal, calls, reads, answers)
     }
 
@@ -219,5 +222,53 @@ import Testing
         }
         #expect(h.terminal.lines.isEmpty)
         #expect(h.calls.withLock { $0 }.isEmpty)
+    }
+
+    @Test func accountActionsSelfHealWhenAccountsAreUnloadedOrMissing() async throws {
+        let h = await make(refresh: false)
+        #expect(h.harnesses.accounts == nil)
+        _ = try await h.harnesses.run(["action": "accountRename", "account": "claude-2", "name": "Healed"], context: gesture())
+        #expect(h.calls.withLock { $0.last } == Call(method: "_acpmux/account/set", params: ["id": "claude-2", "name": "Healed"]))
+
+        h.harnesses.accounts = []
+        _ = try await h.harnesses.run(["action": "accountRemove", "account": "claude-key"], context: gesture())
+        #expect(h.calls.withLock { $0.last } == Call(method: "_acpmux/route/remove", params: ["id": "claude-key"]))
+
+        h.harnesses.accounts = nil
+        _ = try await h.harnesses.run(["action": "accountAdd", "family": "claude", "way": "key", "secret": "keychain:work"], context: gesture())
+        #expect(h.calls.withLock { $0.last } == Call(method: "_acpmux/route/add", params: [
+            "id": "claude-4", "name": "Claude 4", "kind": "direct-api-key", "families": "claude", "secret": "keychain:work",
+        ]))
+    }
+
+    @Test func removeTreatsRouteNotFoundAsIdempotentSuccessAndRefreshes() async throws {
+        let h = await make(methodError: { method in
+            method == .routeRemove ? AcpmuxRPCError(code: -32002, name: "route.not_found", message: "no route") : nil
+        })
+        let readsBefore = h.reads.withLock { $0 }
+        _ = try await h.harnesses.run(["action": "accountRemove", "account": "claude-2"], context: gesture())
+        #expect(h.reads.withLock { $0 } > readsBefore)
+    }
+
+    @Test func accountMutationRefreshesEvenWhenDaemonReturnsAnError() async {
+        let h = await make(methodError: { method in
+            method == .accountSet ? AcpmuxRPCError(code: -32000, message: "failed") : nil
+        })
+        let readsBefore = h.reads.withLock { $0 }
+        await #expect(throws: AcpmuxRPCError.self) {
+            _ = try await h.harnesses.run(["action": "accountRename", "account": "claude-2", "name": "Work"], context: gesture())
+        }
+        #expect(h.reads.withLock { $0 } > readsBefore)
+    }
+
+    @Test func accountAddRollsBackOrphanRouteWhenSignInFails() async {
+        let h = await make(openTerminalSucceeds: false)
+        let readsBefore = h.reads.withLock { $0 }
+        await #expect(throws: PageError.self) {
+            _ = try await h.harnesses.run(["action": "accountAdd", "family": "claude", "way": "new", "name": "Temp"], context: gesture())
+        }
+        #expect(h.calls.withLock { $0.map(\.method) } == ["_acpmux/route/add", "_acpmux/route/remove"])
+        #expect(h.calls.withLock { $0.last?.params } == ["id": "claude-4"])
+        #expect(h.reads.withLock { $0 } > readsBefore)
     }
 }

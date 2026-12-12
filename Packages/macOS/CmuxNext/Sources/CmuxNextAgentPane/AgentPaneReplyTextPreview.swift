@@ -88,8 +88,12 @@ extension AgentPaneModel {
     /// after it: a chat that turned remote while it ran gets none of this Mac's lines.
     func previewReplyPath(_ text: String) async -> [String: Any] {
         guard !chatIsElsewhere else { return AgentPaneReply.success(["remote": true]) }
-        let paths = replyPaths()
-        guard let resolved = paths.resolve(text) else { return Self.replyFailure(.pathInvalid) }
+        // Resolved off the main actor, with its canonical form (#79960).
+        let (paths, found) = await offMainReplyPaths { paths in
+            (paths, paths.resolve(text).map { (resolved: $0, canonical: AcpmuxPathPolicy.canonical($0.path)) })
+        }
+        guard let found else { return Self.replyFailure(.pathInvalid) }
+        let (resolved, canonical) = found
         switch resolved.place {
         case .denied: return Self.replyFailure(.pathDenied)
         case .missing: return Self.replyFailure(.pathInvalid)
@@ -98,7 +102,7 @@ extension AgentPaneModel {
             guard replyLinks.settings().outsideRoots == .open else { return Self.replyFailure(.pathOutsideRoots) }
         }
         let refusal: AgentPaneReplyError = resolved.place == .outside ? .pathOutsideRoots : .pathInvalid
-        guard let canonical = AcpmuxPathPolicy.canonical(resolved.path) else { return Self.replyFailure(refusal) }
+        guard let canonical else { return Self.replyFailure(refusal) }
         // A link may point a harmless name at a secret.
         guard !paths.isDenied(canonical) else { return Self.replyFailure(.pathDenied) }
         let inside = resolved.place == .root

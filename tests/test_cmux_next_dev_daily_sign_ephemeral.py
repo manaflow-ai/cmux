@@ -21,7 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_ci_fork_runner_routing import parse_expression  # noqa: E402
+from fork_runner_routing import parse_expression  # noqa: E402
 from test_nightly_trusted_routing import evaluate  # noqa: E402
 
 import yaml  # noqa: E402
@@ -35,7 +35,7 @@ REF = re.compile(r"\b(?:needs|vars|github|inputs)\.[A-Za-z0-9_.-]+")
 # What the pick writes: runner and alternate a Blacksmith label (nightly_sign_runner.place) or nothing; owned an owned
 # pin on the side lane's label, or nothing. A repository variable may hold the side lane's label.
 BLACKSMITH = ("blacksmith-6vcpu-macos-26", "blacksmith-12vcpu-macos-26", "")
-OWNED = ('["glaeda-side-std-xcode-26.6","glaeda-runner-cmux12-glaeda"]', "")
+OWNED = ('["glaeda-side-std-xcode-26.6","glaeda-runner-cmux72-glaeda"]', "")
 SHARED = ("glaeda-side-std-xcode-26.6", "")
 
 
@@ -63,7 +63,7 @@ class DevDailySignIsEphemeral(unittest.TestCase):
         rng = random.Random(20261105)
         for _ in range(500):
             context = {"github.repository_owner": "manaflow-ai", "github.run_attempt": rng.choice((1, 2, 3))}
-            for ref in set(REF.findall(route)):
+            for ref in sorted(set(REF.findall(route))):  # sorted: seeded draws, stable across hash salts
                 leaf = ref.rsplit(".", 1)[-1]
                 context.setdefault(ref, rng.choice(OWNED if leaf == "owned" else
                                                    BLACKSMITH if ref.startswith("needs.") else SHARED))

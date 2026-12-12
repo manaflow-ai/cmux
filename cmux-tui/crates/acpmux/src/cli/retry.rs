@@ -5,9 +5,9 @@
 //! `retry.nothing_failed` when the last turn did not fail. `--subagent` resumes that failed subagent
 //! instead (`hub/subagent_retry_manual.rs`): `retry.unknown_subagent` when the chat has none.
 
-use crate::cli::output::print_json;
-use crate::cli::resolve::control_id;
 use crate::daemon::connect;
+use crate::output::print_json;
+use crate::resolve::control_id;
 use crate::rpc::method;
 use anyhow::Result;
 use cmux_json::JsonSet as _;

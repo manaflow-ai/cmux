@@ -2,7 +2,6 @@
 //! session's folder reaches the agent with the file attached after the person's words, and the
 //! turn's `turn_result` carries the counters.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, StoreMode};

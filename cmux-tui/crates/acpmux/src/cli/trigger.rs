@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use zeroize::Zeroizing;
 
-use crate::cli::errors::{AppError, Code};
+use crate::errors::{AppError, Code};
 
 pub(crate) const RECORD_SCHEMA: &str = "cmux.trigger.record/1";
 pub(crate) const LIST_SCHEMA: &str = "cmux.trigger.list/1";
@@ -301,7 +301,7 @@ pub(crate) fn refusal(status: u16, body: &Value, origin: &str) -> anyhow::Error 
 /// The origin and the person's install token from config.json (module docs).
 async fn client(origin: Option<String>) -> Result<TriggerClient> {
     let text = std::fs::read_to_string(crate::config::Config::path()).unwrap_or_default();
-    let (config, relay) = crate::acpmux_mcp::artifacts::settings_from(&text);
+    let (config, relay) = crate::config::artifacts_settings_from(&text);
     let signed_out = || {
         anyhow::Error::new(AppError::new(
             Code::PermissionDenied,
@@ -442,7 +442,7 @@ pub async fn run(cmd: TriggerCmd, json_out: bool) -> Result<()> {
                 .map(|(id, read)| match read {
                     Ok(trigger) => record(&trigger),
                     Err(e) => json!({"schema": RECORD_SCHEMA, "id": id, "state": "unreadable",
-                        "error": crate::cli::errors::classify(&e).message}),
+                        "error": crate::errors::classify(&e).message}),
                 })
                 .collect();
             if json_out {

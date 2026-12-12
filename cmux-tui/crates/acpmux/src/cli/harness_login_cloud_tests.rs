@@ -1,5 +1,5 @@
 use super::*;
-use crate::cli::harness_login::auth_methods;
+use crate::harness_login::auth_methods;
 use serde_json::json;
 
 /// Gemini CLI's `initialize` auth methods, as its ACP mode lists them.

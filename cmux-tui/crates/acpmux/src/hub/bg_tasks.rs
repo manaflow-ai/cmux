@@ -31,13 +31,16 @@ const OUTPUT_MAX: u64 = 1 << 20;
 const OUTPUT_DEFAULT: u64 = 64 << 10;
 /// The tail each listed task shows.
 pub(super) const LIST_TAIL: u64 = 1 << 10;
+pub(super) use super::bg_notify::task_watch::{bg_gone, bg_wait_gone};
+
 /// How long a start waits for its runner's answer.
-const START_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+pub(super) const START_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Who a background task starts as: a workflow's stable id, or the Claude Code subagent
 /// (`{id, type}`, plain words) whose MCP call starts it.
 struct BgSpawn<'a> {
     fixed_id: Option<&'a str>,
+    timeout_seconds: Option<u64>,
     subagent: Option<Value>,
     /// The harness tool call that started it (`bg_run::Spec::tool_call_id`).
     tool_call_id: Option<String>,
@@ -148,8 +151,9 @@ impl Hub {
         subagent: Option<Value>,
         tool_call_id: Option<String>,
         class: crate::session_budget::TaskClass,
+        timeout_seconds: Option<u64>,
     ) -> Result<Value, RpcError> {
-        let spawn = BgSpawn { fixed_id: None, subagent, tool_call_id, class };
+        let spawn = BgSpawn { fixed_id: None, subagent, tool_call_id, class, timeout_seconds };
         self.bg_start_as(session, command, cwd, spawn, description, notify, result_line).await
     }
 
@@ -168,7 +172,13 @@ impl Hub {
         notify: bool,
         result_line: bool,
     ) -> Result<Value, RpcError> {
-        let spawn = BgSpawn { fixed_id, subagent, tool_call_id: None, class: Default::default() };
+        let spawn = BgSpawn {
+            fixed_id,
+            subagent,
+            tool_call_id: None,
+            class: Default::default(),
+            timeout_seconds: None,
+        };
         self.bg_start_as(session, command, cwd, spawn, description, notify, result_line).await
     }
 
@@ -182,10 +192,13 @@ impl Hub {
         notify: bool,
         result_line: bool,
     ) -> Result<Value, RpcError> {
-        let BgSpawn { fixed_id, subagent, tool_call_id, class } = spawn;
+        let BgSpawn { fixed_id, subagent, tool_call_id, class, timeout_seconds } = spawn;
         if command.trim().is_empty() {
             return Err(RpcError::invalid_params("command is empty"));
         }
+        let (command, timeout_seconds) =
+            bg_run::wait_command::prepare(command, fixed_id.is_some(), timeout_seconds)?;
+        let command = command.as_ref();
         // One start at a time: a purge's stop sees every task.
         let _one = self.bg_starts.lock().await;
         // A chat stopped before a restart is Closed with no closing flag: both count.
@@ -224,7 +237,7 @@ impl Hub {
         let mut env = self.bg_env(session, &meta).await?;
         let word = |key: &str| subagent.as_ref()?.get(key)?.as_str();
         if let (Some(kind), Some(sub)) = (word("type"), word("id")) {
-            env.insert(crate::cli::sender::SUBAGENT_ENV.to_owned(), format!("{kind}:{sub}"));
+            env.insert(crate::sender::SUBAGENT_ENV.to_owned(), format!("{kind}:{sub}"));
         }
         crate::home_fs::create_dirs(&dir).map_err(internal)?;
         let generation = bg_generation(&dir, true).map_err(internal)?;
@@ -265,6 +278,7 @@ impl Hub {
             env,
             segment,
             retain_all: fixed_id.is_some(),
+            timeout_seconds,
             generation,
             gate: false,
             description: description.map(|d| d.trim().to_owned()).filter(|d| !d.is_empty()),
@@ -323,17 +337,33 @@ impl Hub {
     /// Why: one coordinator chat on Leo's Mac had run 8,594 tasks (34,339 files in one folder);
     /// every list, look and relist after a start walked them all, and nothing ever removed one.
     pub(super) fn bg_prune_ended(&self, dir: &std::path::Path, now_ms: u64) -> usize {
+        let retention = BgRetention::read(&crate::config::home());
+        self.bg_prune_ended_with(dir, now_ms, retention)
+    }
+
+    /// [`Self::bg_prune_ended`] with the folder's [`BgRetention`]: past its count, and, when it
+    /// sets one, past its age.
+    pub(super) fn bg_prune_ended_with(
+        &self,
+        dir: &std::path::Path,
+        now_ms: u64,
+        retention: BgRetention,
+    ) -> usize {
         let folder = self.bg_records(dir);
         let mut ended: Vec<_> =
             folder.tasks.iter().filter(|t| t.record.ended_at.is_some()).collect();
-        if ended.len() <= BG_KEEP_ENDED + BG_PRUNE_SLACK {
+        let aged = |t: &&Arc<super::bg_folder::BgTask>| retention.aged(t.record.ended_at, now_ms);
+        if ended.len() <= retention.keep + BG_PRUNE_SLACK && !ended.iter().any(aged) {
             return 0;
         }
         // Newest last: by end, then start.
         ended.sort_by_key(|t| (t.record.ended_at, t.record.started_at));
-        let past = ended.len() - BG_KEEP_ENDED;
+        let past = ended.len().saturating_sub(retention.keep);
         let mut removed = 0;
-        for task in ended.iter().take(past) {
+        for (n, task) in ended.iter().enumerate() {
+            if n >= past && !aged(task) {
+                continue;
+            }
             let id = &task.record.id;
             let told = !task.record.notify || bg_run::notified_path(dir, id).exists();
             let old =
@@ -663,6 +693,8 @@ impl Hub {
 
     /// `_acpmux/bg/stop`: asks the task's runner to stop it (SIGTERM to the task's group, SIGKILL
     /// to the group after the grace) and waits until the runner is gone, at most [`STOP_WAIT`].
+    ///
+    /// [`STOP_WAIT`]: super::bg_notify::task_watch::STOP_WAIT
     pub async fn bg_stop(&self, session: &Session, id: &str) -> Result<Value, RpcError> {
         self.bg_stop_as(session, id, &BgScope::Every).await
     }
@@ -728,6 +760,8 @@ impl Hub {
     /// goes fails the purge, so the chat stays (stopped) rather than leave its tasks to a later
     /// chat of this id. It holds the start lock, so a start in flight is either seen here or sees
     /// the chat closing.
+    ///
+    /// [`STOP_WAIT`]: super::bg_notify::task_watch::STOP_WAIT
     pub(super) async fn bg_purge(&self, session: &Session) -> Result<(), RpcError> {
         let _one = self.bg_starts.lock().await;
         let dir = self.bg_dir(session);
@@ -851,6 +885,67 @@ pub(super) const BG_PRUNE_SLACK: usize = 100;
 /// An ended task stays at least this long (an hour) after its end, whatever the count.
 pub(super) const BG_PRUNE_AFTER_MS: u64 = 60 * 60 * 1000;
 
+/// What a chat's folder keeps of its ended tasks (`Hub::bg_prune_ended`): the newest `keep`,
+/// and, when `max_age_ms` is set, none that ended longer ago than that (never under
+/// [`BG_PRUNE_AFTER_MS`]). The default is the shipped bound: [`BG_KEEP_ENDED`], no age.
+///
+/// Why: on Leo's Mac 151,235 files in 197 chat folders (the largest 40,491) kept the daemon's
+/// folder looks busy, and a chat that ran a few hundred tasks a day kept every day of them.
+/// Leo, 2026-12-07: "we can trial it without changing what gets shipped out to users". So a
+/// tighter bound is read from `<ACPMUX_HOME>/bg-retention.json` (`{"keepEnded": N,
+/// "maxAgeHours": H}`, either optional) on our machines first; without that file nothing
+/// changes. It is read at each prune, so a trial needs no restart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct BgRetention {
+    pub(super) keep: usize,
+    pub(super) max_age_ms: Option<u64>,
+}
+
+impl Default for BgRetention {
+    fn default() -> Self {
+        Self { keep: BG_KEEP_ENDED, max_age_ms: None }
+    }
+}
+
+impl BgRetention {
+    pub(super) const FILE: &'static str = "bg-retention.json";
+
+    /// The home's retention file, or the default when it is missing or unreadable (a bad file
+    /// never prunes more than the shipped bound would).
+    pub(super) fn read(home: &std::path::Path) -> Self {
+        std::fs::read(home.join(Self::FILE))
+            .ok()
+            .and_then(|bytes| Self::parse(&bytes))
+            .unwrap_or_default()
+    }
+
+    pub(super) fn parse(bytes: &[u8]) -> Option<Self> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct File {
+            keep_ended: Option<usize>,
+            max_age_hours: Option<f64>,
+        }
+        let file: File = serde_json::from_slice(bytes).ok()?;
+        let max_age_ms = match file.max_age_hours {
+            Some(h) if h.is_finite() && h > 0.0 => {
+                Some(((h * 3_600_000.0) as u64).max(BG_PRUNE_AFTER_MS))
+            }
+            Some(_) => return None,
+            None => None,
+        };
+        Some(Self { keep: file.keep_ended.unwrap_or(BG_KEEP_ENDED), max_age_ms })
+    }
+
+    /// Whether a task that ended at `ended_at` is past the age this keeps.
+    fn aged(&self, ended_at: Option<u64>, now_ms: u64) -> bool {
+        match (self.max_age_ms, ended_at) {
+            (Some(age), Some(end)) => now_ms.saturating_sub(end) >= age,
+            _ => false,
+        }
+    }
+}
+
 fn unix_ms_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -903,43 +998,6 @@ fn bg_cleared(dir: &std::path::Path) -> Result<(), RpcError> {
             dir.display()
         ))),
     }
-}
-
-/// How long a stop waits for the task's runner to exit: its two graces and 10 s.
-const STOP_WAIT: std::time::Duration =
-    std::time::Duration::from_secs(bg_run::GRACE.as_secs() * 2 + START_WAIT.as_secs());
-/// How often that wait looks at the lock.
-const STOP_LOOK: std::time::Duration = std::time::Duration::from_millis(50);
-
-/// Whether the task's runner is surely gone: its lock is free or missing. A lock that cannot be
-/// probed proves nothing, so it never counts. Counts and lists ask the folder's look instead
-/// (`BgTask::gone`, `bg_folder.rs`), which keeps the answer; a stop's wait and a sweep ask here.
-pub(super) fn bg_gone(dir: &std::path::Path, id: &str) -> bool {
-    #[cfg(unix)]
-    {
-        matches!(
-            crate::agent_host::liveness_of(&bg_run::lock_path(dir, id)),
-            crate::agent_host::Liveness::Dead
-        )
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (dir, id);
-        true
-    }
-}
-
-/// Waits until the task's runner exited (nothing holds its lock), at most [`STOP_WAIT`]: a
-/// non-blocking look every [`STOP_LOOK`], so no thread or descriptor outlives the wait.
-pub(super) async fn bg_wait_gone(dir: &std::path::Path, id: &str) -> bool {
-    let deadline = tokio::time::Instant::now() + STOP_WAIT;
-    while !bg_gone(dir, id) {
-        if tokio::time::Instant::now() >= deadline {
-            return false;
-        }
-        tokio::time::sleep(STOP_LOOK).await;
-    }
-    true
 }
 
 /// Workflow results are collected after the runner releases its liveness lock. Decode once:

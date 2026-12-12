@@ -399,10 +399,11 @@ pub use usage_limits::{merge_usage_limits, usage_limit_reached};
 /// Longest failure text a failed subagent's end carries, in characters.
 const MAX_FAILURE_CHARS: usize = 600;
 
-/// Most failed subagents remembered for a resume (`failed_agents`); the oldest goes first. A
-/// resume of one forgotten still streams under its own session (`subagent_route.rs`); only its
-/// `running` again is not said.
-const MAX_FAILED_AGENTS: usize = 64;
+/// Most ended subagents remembered for a resume (`ended_agents`), and most resumes of agents this
+/// harness never started remembered until their first line (`unplaced_resumes`); the oldest goes
+/// first. A resume of one forgotten still streams under its own session (`subagent_route.rs`);
+/// only its `running` again is not said.
+const MAX_ENDED_AGENTS: usize = 64;
 
 /// The internal ACP request that stops one of Claude Code's background
 /// tasks (`hub/processes.rs`), `{sessionId, taskId}`: Claude Code's
@@ -673,7 +674,7 @@ pub struct Translator {
     /// Harness magic `dedupe` (dedupe.rs).
     dedupe: Arc<dedupe::Dedupe>,
     /// Harness magic `continue` (`hub/stop_condition.rs`): this turn's stops.
-    stop_continue: Mutex<crate::hub::stop_condition::Continuation>,
+    stop_continue: Mutex<crate::stop_continue::Continuation>,
     /// Harness magic `pathRules` (path_rules.rs).
     path_rules: Arc<path_rules::PathRules>,
     /// Harness magic `dirRules` (dir_rules.rs).
@@ -689,6 +690,11 @@ pub struct Translator {
     pub(crate) stop_condition: AtomicBool,
     /// Present only when this launch included cmux's local session plugin.
     pub(crate) plugin_hook_home: std::sync::OnceLock<std::path::PathBuf>,
+    /// The person's hook providers this chat registered at `initialize` (`hook_providers.rs`).
+    pub(crate) hook_providers: std::sync::OnceLock<Arc<Vec<crate::hook_providers::Provider>>>,
+    /// The env the harness was started with, over the daemon's: what Claude Code would expand a
+    /// provider's `${VAR}` header from.
+    pub(crate) hook_env: std::sync::OnceLock<Vec<(String, String)>>,
     mode: Mutex<String>,
     model: Mutex<String>,
     effort: Mutex<String>,
@@ -775,9 +781,19 @@ pub struct Translator {
     /// Claude's task ids of running subagents -> their Agent tool call
     /// (`task_updated` names only the task).
     subagent_tasks: Mutex<HashMap<String, String>>,
-    /// Subagents that ended failed, oldest first: the agent id SendMessage resumes each by, its
-    /// Agent call and its session, so a resume reports that subagent running again.
-    failed_agents: Mutex<std::collections::VecDeque<(String, String, String)>>,
+    /// Plain agents that ended (completed, failed or stopped), oldest first: the agent id
+    /// SendMessage resumes each by, its Agent call and its session, so a resume reports that
+    /// subagent running again. Not only failed ones: a coordinator continues a helper that
+    /// finished ("Good work. Next, ...") as often as one that failed, and a continued helper
+    /// nobody counted read as no work below the chat, so the idle pass hibernated the harness
+    /// 15 s after its turn ended and killed the helper (a coordinator's helper, 2026-12-09:
+    /// 7 restarts in 8 h, each right after a SendMessage continue, `hub/idle.rs`).
+    ended_agents: Mutex<std::collections::VecDeque<(String, String, String)>>,
+    /// SendMessage resumes of agents this harness never started (one a harness before it ran,
+    /// continued after a restart): agent id -> the SendMessage call. Its `task_started` names only
+    /// that call; its first line names its Agent call (`parent_tool_use_id`), and then it is
+    /// tracked and reported running as a background subagent under that call's session.
+    unplaced_resumes: Mutex<std::collections::VecDeque<String>>,
     /// Running Workflow tool calls (`workflows.rs`): each run's transcript
     /// dir once its launch named it, and what was last sent of its agents.
     workflows: Mutex<HashMap<String, workflows::WorkflowRun>>,
@@ -916,6 +932,8 @@ impl Translator {
             session_id: Mutex::new(None),
             acp_session_id,
             plugin_hook_home: Default::default(),
+            hook_providers: Default::default(),
+            hook_env: Default::default(),
             stop_condition: AtomicBool::new(false),
             mode: Mutex::new(mode.to_owned()),
             model: Mutex::new(model_id(model)),
@@ -948,7 +966,8 @@ impl Translator {
             subagents: Mutex::new(HashMap::new()),
             background_subagents: Mutex::new(HashSet::new()),
             subagent_tasks: Mutex::new(HashMap::new()),
-            failed_agents: Mutex::new(Default::default()),
+            ended_agents: Mutex::new(Default::default()),
+            unplaced_resumes: Mutex::new(Default::default()),
             workflows: Mutex::new(HashMap::new()),
             background_shells: Mutex::new(HashMap::new()),
             context_window: AtomicU64::new(0),

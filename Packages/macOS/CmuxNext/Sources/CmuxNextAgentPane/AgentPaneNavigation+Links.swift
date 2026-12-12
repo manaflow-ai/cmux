@@ -14,7 +14,10 @@ extension AgentPaneSource {
             let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? url.path
             return path.isEmpty ? "/" : path
         }
-        return path(url) == path(root)
+        let target = path(url), base = path(root)
+        // The unified webviews dev server (`CMUX_NEXT_AGENT_PANE_DEV_URL=http://127.0.0.1:<port>/`)
+        // redirects its root index page to `/agent-pane/` for the agent pane (`webviews/dev-server/plugins.ts`).
+        return target == base || (base == "/" && (target == "/agent-pane/" || target == "/agent-pane/index.html"))
     }
 }
 

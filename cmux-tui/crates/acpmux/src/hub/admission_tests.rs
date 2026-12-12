@@ -9,6 +9,7 @@ fn the_waiting_note_says_a_machine_is_being_added() {
         force: false,
         can_force: false,
         person: true,
+        chief: false,
         name: None,
         who: "test",
         local: false,
@@ -38,7 +39,7 @@ fn the_waiting_note_says_a_machine_is_being_added() {
 /// resident filler is room a real start takes.
 #[tokio::test]
 async fn a_hibernated_session_does_not_count_toward_the_cap() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -396,6 +397,7 @@ fn agent_ask(person: bool, force: bool) -> Ask<'static> {
         force,
         can_force: true,
         person,
+        chief: false,
         name: None,
         who: "test",
         local: true,
@@ -421,6 +423,38 @@ fn an_over_cap_saturated_host_holds_a_create_no_person_asked_for() {
     assert!(!holds_saturated(true, true, &agent_ask(true, false), false));
     assert!(!holds_saturated(true, true, &agent_ask(false, true), false));
     assert!(!holds_saturated(true, true, &agent_ask(false, false), true));
+}
+
+/// Leo, 2026-12-09: "i dont think the chief should be limited like this. it should be granted an
+/// exception". Past the cap with the host saturated and the hold on, the Chief's own session is
+/// admitted (and logged as exempt); an ordinary agent's create is still refused.
+#[test]
+fn the_chief_is_admitted_at_cap_and_saturated_and_an_ordinary_session_is_still_refused() {
+    let chief = Ask { chief: true, caller: None, ..agent_ask(false, false) };
+    assert!(!holds_saturated(true, true, &chief, false), "the Chief is never held");
+    assert!(chief_exempt(true, true, &chief, false), "and its admission is logged as exempt");
+    let ordinary = agent_ask(false, false);
+    assert!(holds_saturated(true, true, &ordinary, false), "an ordinary create is still refused");
+    assert!(!chief_exempt(true, true, &ordinary, false));
+    // Nothing to log where the hold would not have refused anyway.
+    assert!(!chief_exempt(false, true, &chief, false), "hold off");
+    assert!(!chief_exempt(true, false, &chief, false), "host calm");
+    assert!(!chief_exempt(true, true, &chief, true), "moved to a peer");
+}
+
+/// The Chief's own session declares `cmux.chief` in its create's tags (optchat-chief
+/// `session_meta`); its children and every other create do not, and a blank home is no Chief.
+#[test]
+fn only_a_create_tagged_as_the_chiefs_own_session_asks_as_the_chief() {
+    let chief =
+        json!({"_meta": {"acpmux": {"tags": {"cmux.chief": "home", "cmux.chief.role": "turn"}}}});
+    assert!(chief_asked(&chief));
+    let child =
+        json!({"_meta": {"acpmux": {"tags": {"mux.parent": "home", "priority": "interactive"}}}});
+    assert!(!chief_asked(&child));
+    assert!(!chief_asked(&json!({"_meta": {"acpmux": {"tags": {"cmux.chief": "  "}}}})));
+    assert!(!chief_asked(&json!({"_meta": {"acpmux": {}}})));
+    assert!(!chief_asked(&json!({})));
 }
 
 /// The hold is off unless the registry or the environment turns it on; `0` wins over both.
@@ -462,6 +496,19 @@ fn a_hosts_own_record_turns_the_saturated_hold_on() {
     });
     assert!(!saturated_hold_on(Some(&fleet_on), Some("quiet"), none));
     assert!(saturated_hold_on(Some(&fleet_on), Some("other"), none));
+}
+
+/// Only the saturated hold's refusal is queued for a slot; any other refusal is final.
+#[test]
+fn only_the_saturated_refusal_waits_for_a_slot() {
+    let over = OverCap { live: 32, max: 16, machine: "m".into(), ..Default::default() };
+    let held = saturated_refusal(&over, "saturated:cpu", None, false);
+    assert!(is_slot_refusal(&held));
+    let note = slot_note(&held);
+    assert_eq!(note["queued"], json!(true));
+    assert_eq!(note["live"], json!(32));
+    assert_eq!(note["maxLanes"], json!(16));
+    assert!(!is_slot_refusal(&RpcError::internal("x".to_string())));
 }
 
 /// The refusal names the host, its count, why it is saturated and where to start instead.

@@ -153,6 +153,25 @@ fn end_of<I: Clock>(start: I, bound: Duration) -> I {
     start.checked_add(bound).unwrap_or_else(|| start + FAR)
 }
 
+/// The share of a credential's life after which it is renewed, beside the held one: 2/3
+/// (durability section 4.2, RFD 0082 path 14). One rule for every ticket and token: relay
+/// registration (`cmux-remote` relay.rs), Connect tickets (acpmux `hub_carrier_tickets.rs`, the
+/// Cloud dial's `carrier/answer.rs`) and the install token (`cmux-cloud-config` signin.rs). The
+/// last third is the window a failed renewal is retried in while the held one still serves.
+pub const RENEW_AT_LIFE: (u32, u32) = (2, 3);
+
+/// How long after its life began a credential living `life` is renewed ([`RENEW_AT_LIFE`]).
+pub fn renew_after(life: Duration) -> Duration {
+    let (numerator, denominator) = RENEW_AT_LIFE;
+    life * numerator / denominator
+}
+
+/// The instant a credential whose life began at `start` and lasts `life` is renewed, on a
+/// monotonic clock so a skewed wall clock does not move it.
+pub fn renew_point<I: Clock>(start: I, life: Duration) -> I {
+    start + renew_after(life)
+}
+
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

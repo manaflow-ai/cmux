@@ -6,9 +6,9 @@
 // the order they were sent, each once acpmux took the one before. A refused one comes back to the
 // composer with every prompt behind it, so nothing is lost and nothing goes out of order.
 import type { ComposerAttachment } from "./attachments";
-import { attachedImages, sentRowContent } from "./direct";
+import { attachedImages, queuedInlineParts, sentRowContent } from "./direct";
 import type { SendGesture } from "./heldPrompt";
-import { carryInline, inlinePlainText } from "./inlinePrompt";
+import { carryInline, inlinePlainText, inlinePrompt } from "./inlinePrompt";
 import type { AcpmuxRow, AcpmuxSnapshot, QueuedPrompt } from "./model";
 
 /// `at`: when it was sent (Date.now()). `sentIn`: the chat shown when it was sent (`StartingPlace`).
@@ -36,11 +36,13 @@ export type StartingPlace = { chat?: string; visit: number };
 /// its UUID until the chat took it (#41016).
 export function startingQueueEntry(row: Pick<StartingSend, "id" | "text" | "attachments">): QueuedPrompt {
   const images = attachedImages(row.attachments);
+  const inlineParts = queuedInlineParts(row.attachments, inlinePrompt(row.text, row.attachments)?.parts);
   return {
     id: row.id,
     prompt: inlinePlainText(row.text, row.attachments),
     sending: true,
     ...(images.length ? { images } : {}),
+    ...(inlineParts?.length ? { inlineParts } : {}),
   };
 }
 /// `lost`: an edit saved while the prompt was going, which comes back only once it went.

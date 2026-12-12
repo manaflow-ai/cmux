@@ -1,5 +1,26 @@
 use super::*;
 
+/// Every separate-launch control the daemon accepts must be available to MCP callers.
+#[test]
+fn start_session_exposes_each_separate_launch_option() {
+    let tools = tools();
+    let start = tools
+        .as_array()
+        .and_then(|tools| tools.iter().find(|tool| tool["name"] == "start_session"))
+        .expect("start_session");
+    let required = start["inputSchema"]["required"].as_array().expect("required fields");
+    for (field, kind) in [
+        ("harness", "string"),
+        ("model", "string"),
+        ("effort", "string"),
+        ("cwd", "string"),
+        ("worktree", "boolean"),
+    ] {
+        assert_eq!(start["inputSchema"]["properties"][field]["type"], kind, "{field}");
+        assert!(!required.contains(&json!(field)), "{field} must remain optional");
+    }
+}
+
 /// What the tools promise about where the user sees a sub-session:
 /// listed under the parent chat in the chat list, and its own chat only once
 /// it is opened, so the text names how to open it.

@@ -6,6 +6,7 @@ import type { HeadingTarget } from "../markdown/links";
 import "../markdown/styles.css";
 import { Button } from "../../ui/Button";
 import type { ActiveFileState } from "./store";
+import { motionMode } from "../../ui/motion/motionMode";
 
 export interface ReadingPrefs {
   font: "sans" | "serif" | "mono";
@@ -350,7 +351,9 @@ export function MarkdownFilePane({
     const target = nodes?.[index] as HTMLElement | undefined;
     if (target && scrollEl) {
       const delta = target.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
-      scrollEl.scrollTo({ top: Math.max(0, scrollEl.scrollTop + delta - 24), behavior: "smooth" });
+      // Reduce Motion or motion off: the jump lands at once.
+      const behavior = motionMode(scrollEl.ownerDocument, scrollEl) === "full" ? "smooth" : "auto";
+      scrollEl.scrollTo({ top: Math.max(0, scrollEl.scrollTop + delta - 24), behavior });
     }
   }, []);
 

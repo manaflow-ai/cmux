@@ -385,12 +385,6 @@
   --ui-switch-w: calc(var(--ds-control-icon) * 1.8);
 }
 
-/* An off switch shows a light knob on a grey track, as the system switch and Aside's do; the dark
-   surface knob sank into the track. The on switch keeps the shared accent track and knob. */
-:root[data-settings-look="refined"] .settings .ui-switch:not([data-checked]) .ui-switch-thumb {
-  background: light-dark(var(--polish-base), color-mix(in srgb, var(--polish-ink) 90%, var(--polish-base)));
-}
-
 /* The glass cards (Chief) are their group's container already: match the standard card fill, border,
    and radius so they inherit the same surface as every other Settings card while keeping opaque
    fallbacks under Reduce Transparency. */
@@ -785,7 +779,15 @@
 }
 
 :root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"] .settings {
-  --look-card-fill: color-mix(in srgb, var(--polish-ink) 4.5%, transparent);
+  /* Over a picture in a light theme the card lays the theme background under its rows
+     (--cmux-picture-card-lift, WindowBackdrop.cardLift: 0.6, else 0), so the picture's colours stay
+     behind the cards (Leo, 2026-12-11: "the lighter mode tint causes the colouring to dominate the
+     background to much"). At 0 it is the faint ink film it always was. */
+  --look-card-fill: color-mix(
+    in srgb,
+    var(--cmux-surface-solid, Canvas) calc(var(--cmux-picture-card-lift, 0) * 100%),
+    color-mix(in srgb, var(--polish-ink) 4.5%, transparent)
+  );
   --look-control-fill: color-mix(in srgb, var(--polish-ink) 9.5%, transparent);
   --look-control-fill-hover: color-mix(in srgb, var(--polish-ink) 14%, transparent);
 }
@@ -1245,63 +1247,74 @@
   background: transparent;
 }
 
-/* macOS Tahoe pill toggle switch (measured: 44x20 track, 26x16 pill thumb, 2px inset, hsl(212.3 96.7% 52.2%) / #dfebff) */
+/* macOS Tahoe pill toggle switch (measured: 44x20 track, 26x16 pill thumb, 2px inset, hsl(212.3 96.7% 52.2%) / #dfebff).
+   The on track and knob are the shared switch's fade-in layers (ui/controls.css: ::before, ::after), so
+   the toggle stays one composited motion; only their colours are the look's. */
 :root[data-settings-look="refined"] .settings .ui-switch {
   --ui-switch-w: 44px;
   --ui-switch-h: 20px;
   --ui-switch-inset: 2px;
+  --ui-switch-duration: var(--cmux-motion-standard);
+  --ui-switch-ease: var(--look-ease-switch);
   border-radius: var(--ds-radius-full, 999px);
   background: var(--look-bg-1);
-}
-
-:root[data-settings-look="refined"] .settings .ui-switch {
   box-shadow: var(--look-shadow-2);
 }
 
-:root[data-settings-look="refined"] .settings .ui-switch .ui-switch-thumb {
-  inset-inline-start: var(--ui-switch-inset);
-  inset-inline-end: var(--look-px-16);
-  width: auto;
-  height: var(--look-px-16);
-  translate: none;
-  border-radius: var(--ds-radius-full, 999px);
-  background: var(--look-bg-3);
-  transition:
-    inset-inline-start var(--cmux-motion-standard) var(--look-ease-switch),
-    inset-inline-end var(--cmux-motion-standard) var(--look-ease-switch),
-    background-color var(--cmux-motion-micro) var(--cmux-ease-out);
-}
-
-:root[data-settings-look="refined"] .settings .ui-switch .ui-switch-thumb {
-  box-shadow: var(--look-thumb-shadow);
-}
-
-:root[data-settings-look="refined"] .settings .ui-switch:not([data-checked]):active .ui-switch-thumb {
-  /* pressed-state: allow Tahoe switch thumb elongates strictly inward from the pinned left edge */
-  inset-inline-end: var(--look-px-14);
-  transition:
-    inset-inline-end var(--cmux-motion-micro) var(--look-ease),
-    background-color var(--cmux-motion-micro) var(--cmux-ease-out);
-}
-
-:root[data-settings-look="refined"] .settings .ui-switch[data-checked] {
+:root[data-settings-look="refined"] .settings .ui-switch::before {
   background: var(--look-bg-4);
   box-shadow: var(--look-shadow-5);
 }
 
-:root[data-settings-look="refined"] .settings .ui-switch[data-checked] .ui-switch-thumb {
-  inset-inline-start: var(--look-px-16);
-  inset-inline-end: var(--ui-switch-inset);
-  translate: none;
+/* An off switch shows a light knob on a grey track, as the system switch and Aside's do; the dark
+   surface knob sank into the track. The on knob is the look's pale blue (its ::after). */
+:root[data-settings-look="refined"] .settings .ui-switch .ui-switch-thumb {
+  width: 26px;
+  height: var(--look-px-16);
+  border-radius: var(--ds-radius-full, 999px);
+  background: light-dark(var(--polish-base), color-mix(in srgb, var(--polish-ink) 90%, var(--polish-base)));
+  box-shadow: var(--look-thumb-shadow);
+  transition:
+    translate var(--ui-switch-duration) var(--ui-switch-ease),
+    scale var(--ui-switch-duration) var(--ui-switch-ease);
+}
+
+:root[data-settings-look="refined"] .settings .ui-switch .ui-switch-thumb::after {
   background: var(--look-bg-6);
 }
 
+:root[data-settings-look="refined"] .settings .ui-switch[data-checked] .ui-switch-thumb {
+  translate: 14px 0;
+}
+
+/* The Tahoe thumb elongates while pressed, from 26 to 28 px strictly inward, its outer edge pinned
+   (the left one off, the right one on; Lucas, #74274): a scale with a 1 px shift toward the middle,
+   not a width or an inset, so the press stays on the compositor too. */
+:root[data-settings-look="refined"] .settings .ui-switch:active .ui-switch-thumb {
+  /* pressed-state: allow Tahoe switch thumb elongates while pressed */
+  translate: 1px 0;
+  /* pressed-state: allow Tahoe switch thumb elongates while pressed */
+  scale: calc(28 / 26) 1;
+}
+
 :root[data-settings-look="refined"] .settings .ui-switch[data-checked]:active .ui-switch-thumb {
-  /* pressed-state: allow Tahoe switch thumb elongates strictly inward to the left while right edge stays pinned */
-  inset-inline-start: var(--look-px-14);
-  transition:
-    inset-inline-start var(--cmux-motion-micro) var(--look-ease),
-    background-color var(--cmux-motion-micro) var(--cmux-ease-out);
+  /* pressed-state: allow Tahoe switch thumb shifts to stay inset while elongated */
+  translate: 13px 0;
+}
+
+/* Right to left the thumb starts at the right, so it slides and shifts the other way. */
+:root[data-settings-look="refined"] .settings .ui-switch:dir(rtl)[data-checked] .ui-switch-thumb {
+  translate: -14px 0;
+}
+
+:root[data-settings-look="refined"] .settings .ui-switch:dir(rtl):active .ui-switch-thumb {
+  /* pressed-state: allow Tahoe switch thumb elongates while pressed */
+  translate: -1px 0;
+}
+
+:root[data-settings-look="refined"] .settings .ui-switch:dir(rtl)[data-checked]:active .ui-switch-thumb {
+  /* pressed-state: allow Tahoe switch thumb shifts to stay inset while elongated */
+  translate: -13px 0;
 }
 
 /* Refined sliders closer to the Lab (4px track, 15px crisp elevated thumb) */
@@ -3885,6 +3898,518 @@
   block-size: 12px;
 }
 
+/* Settings > Models: Collapsible Provider Stacks & inline multi-method account drawer */
+:root[data-settings-look="refined"] .settings .models-stack {
+  display: block;
+}
+
+:root[data-settings-look="refined"] .settings .models-connections > .models-stack:not(:first-child) {
+  border-top: 1px solid var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-parent.row {
+  padding: var(--ds-space-3) var(--look-row-pad-x);
+  background-image: none;
+  box-shadow: none;
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-parent .models-provider-mark {
+  inline-size: 20px;
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-parent .row-main {
+  gap: var(--row-main-gap);
+  min-block-size: var(--ds-control-row);
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-parent .row-control {
+  gap: var(--ds-space-2);
+  margin-inline-start: auto;
+  padding: 0;
+}
+
+:root[data-settings-look="refined"] .settings .models-title-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: nowrap;
+  gap: var(--look-px-5);
+  min-width: 0;
+  overflow: hidden;
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-parent .row-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-parent .row-title {
+  flex: 0 0 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-count,
+:root[data-settings-look="refined"] .settings .models-stack-role {
+  flex: none;
+  font-size: var(--text-detail);
+  font-weight: var(--weight-regular);
+  color: var(--polish-placeholder);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Inline collapsed summary stays on the single header line so collapse/expand never shifts the row. */
+:root[data-settings-look="refined"] .settings .models-stack-summary {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--ds-space-2);
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-detail);
+  font-weight: var(--weight-regular);
+  color: var(--polish-placeholder);
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-summary-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-warn {
+  flex: none;
+  color: var(--warning);
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-add-btn.ui-btn {
+  gap: var(--ds-space-1);
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-add-btn.ui-btn:hover:not(:disabled) {
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-add-btn .icon {
+  inline-size: var(--ds-icon-12, 12px);
+  block-size: var(--ds-icon-12, 12px);
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-chevron {
+  display: grid;
+  place-items: center;
+  inline-size: 16px;
+  block-size: 16px;
+  color: var(--polish-placeholder);
+  transition:
+    transform var(--cmux-motion-micro) var(--look-ease),
+    color var(--cmux-motion-micro) var(--look-ease);
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-chevron > .icon {
+  inline-size: 13px;
+  block-size: 13px;
+}
+
+:root[data-settings-look="refined"] .settings .models-stack[data-open] .models-stack-chevron {
+  transform: rotate(90deg);
+  color: var(--polish-muted);
+}
+
+/* Child content starts at 16 + 20 + 12 = 48 px, plumb with the parent provider title. No guide line:
+   the indent alone ties the accounts to their provider. */
+:root[data-settings-look="refined"] .settings .models-stack-children {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--look-row-pad-x) var(--ds-space-2) calc(var(--look-row-pad-x) + 20px + var(--row-main-gap));
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-children > .models-stack-child.row {
+  padding: var(--ds-space-3) 0;
+  min-block-size: 56px;
+  background-image: none;
+  box-shadow: none;
+  border-top: 1px solid color-mix(in srgb, var(--look-line) 75%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-children > .models-stack-child.row:first-child {
+  border-top: 0;
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-child .row-label {
+  max-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-child .models-row-meta {
+  gap: var(--ds-space-2);
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-default-btn.ui-btn {
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-default-btn.ui-btn:hover:not(:disabled) {
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-add-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  align-self: flex-start;
+  padding: var(--ds-space-2) 0 var(--ds-space-1);
+  border: 0;
+  background: transparent;
+  color: var(--polish-muted);
+  font: inherit;
+  font-size: var(--text-detail);
+  cursor: pointer;
+  transition: color var(--cmux-motion-micro) var(--look-ease);
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-add-link:hover:not(:disabled) {
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-add-link > .icon {
+  inline-size: 13px;
+  block-size: 13px;
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-error {
+  padding-block: var(--ds-space-1);
+}
+
+/* Monochrome 4 px 5-hour usage bar on stack child rows */
+:root[data-settings-look="refined"] .settings .models-usage {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  flex: none;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-track {
+  display: inline-block;
+  inline-size: 46px;
+  block-size: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--polish-ink) 11%, transparent);
+  overflow: hidden;
+  flex: none;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-fill {
+  display: block;
+  block-size: 100%;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--polish-ink) 68%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-fill[data-high] {
+  background: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-pct {
+  font-size: var(--text-detail);
+  color: var(--polish-muted);
+  font-variant-numeric: tabular-nums;
+  min-inline-size: 28px;
+  text-align: end;
+}
+
+/* Compact 24 px bar pulled -3 px vertically matches the 18 px title line so Edit label never shifts the row. */
+:root[data-settings-look="refined"] .settings .models-inline-rename {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  max-inline-size: 360px;
+  block-size: 24px;
+  margin-block: -3px;
+}
+
+:root[data-settings-look="refined"] .settings .models-inline-rename .field {
+  flex: 1;
+  min-inline-size: 0;
+  block-size: 24px;
+  min-block-size: 24px;
+  padding-block: 0;
+}
+
+:root[data-settings-look="refined"] .settings .models-inline-rename .ui-btn {
+  block-size: 24px;
+  min-block-size: 24px;
+  padding-block: 0;
+}
+
+/* Multi-method inline add drawer inside expanded provider stack (aligned inside vertical guide) */
+:root[data-settings-look="refined"] .settings .models-stack-children > .models-inline-add {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-3) 0 var(--ds-space-2);
+  border-top: 1px solid color-mix(in srgb, var(--look-line) 75%, transparent);
+  background: transparent;
+}
+
+:root[data-settings-look="refined"] .settings .models-stack-children > .models-inline-add:first-child {
+  border-top: 0;
+}
+
+:root[data-settings-look="refined"] .models-dialog .models-inline-add-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-3);
+  padding: 0;
+  border-top: 0;
+  background: transparent;
+}
+
+:root[data-settings-look="refined"] .models-dialog .models-inline-label-field {
+  max-inline-size: none;
+}
+
+:root[data-settings-look="refined"] .models-dialog .models-method-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ds-space-2);
+}
+
+:root[data-settings-look="refined"] .models-dialog .models-method-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border: 1px solid var(--look-control-line);
+  border-radius: var(--ds-radius-control);
+  background: var(--look-control-fill);
+  color: color-mix(in srgb, var(--polish-ink) 86%, transparent);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  min-width: 0;
+  transition:
+    background-color var(--cmux-motion-micro) var(--look-ease),
+    border-color var(--cmux-motion-micro) var(--look-ease),
+    color var(--cmux-motion-micro) var(--look-ease);
+}
+
+:root[data-settings-look="refined"] .models-dialog .models-method-card:hover:not(:disabled) {
+  background: var(--look-control-fill-hover);
+  border-color: color-mix(in srgb, var(--polish-ink) 22%, transparent);
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .models-dialog .models-method-card:active:not(:disabled) {
+  background: var(--look-control-fill-hover);
+}
+
+:root[data-settings-look="refined"] .models-dialog .models-method-card:focus-visible {
+  outline: none;
+  border-color: var(--polish-focus);
+}
+
+:root[data-settings-look="refined"] .models-dialog .models-method-card[aria-pressed="true"] {
+  background: var(--look-bg-75);
+  border-color: transparent;
+  color: var(--look-ink-76);
+}
+
+:root[data-settings-look="refined"] .models-dialog .models-method-card[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--look-bg-77);
+  border-color: transparent;
+  color: var(--look-ink-76);
+}
+
+:root[data-settings-look="refined"] .models-dialog .models-method-card-top {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  font-size: var(--text-control);
+  font-weight: var(--look-weight-medium);
+}
+
+:root[data-settings-look="refined"] .models-dialog .models-method-card-top > .icon {
+  inline-size: 13px;
+  block-size: 13px;
+  flex: none;
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .models-dialog .models-method-card[aria-pressed="true"] .models-method-card-top > .icon {
+  color: var(--look-ink-76);
+}
+
+:root[data-settings-look="refined"] .models-dialog .models-method-card-desc {
+  font-size: var(--text-caption);
+  color: var(--polish-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .models-dialog .models-method-card[aria-pressed="true"] .models-method-card-desc {
+  color: color-mix(in srgb, var(--look-ink-76) 64%, transparent);
+}
+
+:root[data-settings-look="refined"] .models-dialog .models-inline-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ds-space-2);
+}
+
+:root[data-settings-look="refined"] .settings .models-inline-add-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+}
+
+:root[data-settings-look="refined"] .settings .models-inline-add-title {
+  font-size: var(--text-body);
+  font-weight: var(--look-weight-medium);
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .models-inline-label-field {
+  max-inline-size: 320px;
+}
+
+:root[data-settings-look="refined"] .settings .models-method-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: var(--ds-space-2);
+}
+
+:root[data-settings-look="refined"] .settings .models-method-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border: 1px solid var(--look-control-line);
+  border-radius: var(--ds-radius-control);
+  background: var(--look-control-fill);
+  color: color-mix(in srgb, var(--polish-ink) 86%, transparent);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  min-width: 0;
+  transition:
+    background-color var(--cmux-motion-micro) var(--look-ease),
+    border-color var(--cmux-motion-micro) var(--look-ease),
+    color var(--cmux-motion-micro) var(--look-ease);
+}
+
+:root[data-settings-look="refined"] .settings .models-method-card:hover:not(:disabled) {
+  background: var(--look-control-fill-hover);
+  border-color: color-mix(in srgb, var(--polish-ink) 22%, transparent);
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .models-method-card:active:not(:disabled) {
+  background: var(--look-control-fill-hover);
+}
+
+:root[data-settings-look="refined"] .settings .models-method-card:focus-visible {
+  outline: none;
+  border-color: var(--polish-focus);
+}
+
+:root[data-settings-look="refined"] .settings .models-method-card[aria-pressed="true"] {
+  background: var(--look-bg-75);
+  border-color: transparent;
+  color: var(--look-ink-76);
+}
+
+:root[data-settings-look="refined"] .settings .models-method-card[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--look-bg-77);
+  border-color: transparent;
+  color: var(--look-ink-76);
+}
+
+:root[data-settings-look="refined"] .settings .models-method-card-top {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  font-size: var(--text-control);
+  font-weight: var(--look-weight-medium);
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .models-method-card-top > .icon {
+  inline-size: 13px;
+  block-size: 13px;
+  flex: none;
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .settings .models-method-card[aria-pressed="true"] .models-method-card-top > .icon {
+  color: var(--look-ink-76);
+}
+
+:root[data-settings-look="refined"] .settings .models-method-card-desc {
+  font-size: var(--text-caption);
+  color: var(--polish-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .models-method-card[aria-pressed="true"] .models-method-card-desc {
+  color: color-mix(in srgb, var(--look-ink-76) 64%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .models-inline-add-body .models-form {
+  margin-top: 0;
+}
+
+:root[data-settings-look="refined"] .settings .models-inline-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ds-space-2);
+}
+
+:root[data-settings-look="refined"] .settings .models-stack .ui-btn[data-variant="solid"]:not([data-danger]),
+:root[data-settings-look="refined"] .settings .models-inline-add .ui-btn[data-variant="solid"]:not([data-danger]),
+:root[data-settings-look="refined"] .models-dialog .models-inline-actions .ui-btn[data-variant="solid"]:not([data-danger]) {
+  background: var(--look-bg-75);
+  border: 1px solid transparent;
+  color: var(--look-ink-76);
+}
+
+:root[data-settings-look="refined"] .settings .models-stack .ui-btn[data-variant="solid"]:not([data-danger]):hover:not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings .models-inline-add .ui-btn[data-variant="solid"]:not([data-danger]):hover:not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .models-dialog .models-inline-actions .ui-btn[data-variant="solid"]:not([data-danger]):hover:not(:disabled, [data-disabled]) {
+  background: var(--look-bg-77);
+}
+
+:root[data-settings-look="refined"] .settings .models-stack .ui-btn[data-variant="solid"]:is(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings .models-inline-add .ui-btn[data-variant="solid"]:is(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .models-dialog .models-inline-actions .ui-btn[data-variant="solid"]:is(:disabled, [data-disabled]) {
+  opacity: 0.4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-settings-look="refined"] .settings .models-stack-parent.row,
+  :root[data-settings-look="refined"] .settings .models-stack-chevron,
+  :root[data-settings-look="refined"] .settings .models-stack-add-link,
+  :root[data-settings-look="refined"] .settings .models-method-card,
+  :root[data-settings-look="refined"] .models-dialog .models-method-card {
+    transition: none;
+  }
+}
+
 /* Chief > Chiefs card (ChiefsCard.tsx): matches Models & Cloud cards, clipped corners, aligned circular + row. */
 :root[data-settings-look="refined"] .settings .chiefs-rows .chiefs-row {
   transition: background var(--cmux-motion-micro) var(--look-ease);
@@ -4080,7 +4605,7 @@
 }
 
 :root[data-settings-look="refined"] .ui-popup.models-picker .models-picker-scroll.models-picker-columns {
-  grid-template-columns: 13.75rem minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   column-gap: var(--look-px-10);
 }
 
@@ -4209,6 +4734,11 @@
   padding-inline-end: var(--look-px-34);
   padding-block-end: var(--look-px-14);
   border-block-end: 1px solid var(--look-line);
+}
+
+:root[data-settings-look="refined"] .models-dialog:has([data-connection-remove]) .models-dialog-heading {
+  padding-block-end: 0;
+  border-block-end: 0;
 }
 
 :root[data-settings-look="refined"] .models-dialog .models-dialog-heading:has(> .models-provider-mark) {
@@ -4399,6 +4929,10 @@
   border-block-start: 0;
 }
 
+:root[data-settings-look="refined"] .models-dialog [data-connection-remove] .models-footer-buttons {
+  margin-block-start: 0;
+}
+
 :root[data-settings-look="refined"] .models-dialog .models-footer-buttons .ui-dialog-button.ui-btn {
   height: 32px;
   min-height: 32px;
@@ -4445,6 +4979,30 @@
   .models-footer-buttons
   .ui-dialog-button.ui-btn[data-variant="solid"]:not([data-danger]):hover:not(:disabled) {
   background: var(--look-bg-77);
+}
+
+:root[data-settings-look="refined"]
+  .models-dialog
+  .models-footer-buttons
+  .ui-dialog-button.ui-btn[data-variant="solid"][data-danger] {
+  background: #dc2626; /* colour-allow: refined settings look palette */
+  border: 1px solid transparent;
+  color: #ffffff; /* colour-allow: refined settings look palette */
+}
+
+:root[data-settings-look="refined"]
+  .models-dialog
+  .models-footer-buttons
+  .ui-dialog-button.ui-btn[data-variant="solid"][data-danger]:hover:not(:disabled) {
+  background: light-dark(#b91c1c, #ef4444); /* colour-allow: refined settings look palette */
+}
+
+:root[data-settings-look="refined"]
+  .models-dialog
+  .models-footer-buttons
+  .ui-dialog-button.ui-btn[data-variant="solid"][data-danger]
+  kbd {
+  color: rgba(255, 255, 255, 0.72); /* colour-allow: refined settings look palette */
 }
 
 :root[data-settings-look="refined"]
@@ -4688,4 +5246,86 @@
 :root[data-settings-look="refined"][data-reduce-motion] .settings .section[data-spotlight] .group > .rows,
 :root[data-settings-look="refined"][data-reduce-motion] .settings .section[data-spotlight] [data-card] {
   transition: none;
+}
+
+/* Settings > Models: an account row's plan usage (AccountUsageLine.tsx): the 5-hour window and the
+   week side by side before the row's menu, in fixed 148 px slots so the bars line up down the list.
+   Each slot is a label line (name and time to reset, share used at the end) over a 4 px bar.
+   Amber from 80% used, red from 90%. */
+:root[data-settings-look="refined"] .settings .models-usage-cells {
+  display: grid;
+  grid-template-columns: 148px 148px;
+  column-gap: var(--ds-space-4);
+  flex: none;
+  margin-inline-end: var(--ds-space-2);
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  font-size: var(--text-caption);
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--polish-placeholder);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-value {
+  flex: none;
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-bar {
+  display: block;
+  block-size: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--polish-ink) 10%, transparent);
+  overflow: hidden;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-bar-fill {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--polish-ink) 55%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-cell[data-tone="warn"] .models-usage-value {
+  color: var(--warning);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-cell[data-tone="warn"] .models-usage-bar-fill {
+  background: var(--warning);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-cell[data-tone="critical"] .models-usage-value {
+  color: var(--danger);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-cell[data-tone="critical"] .models-usage-bar-fill {
+  background: var(--danger);
+}
+
+/* An account's plan on its own line under its name; "Out of usage" in red takes its place. */
+:root[data-settings-look="refined"] .settings .models-row-plan {
+  color: var(--polish-placeholder);
+}
+
+:root[data-settings-look="refined"] .settings .models-row-plan[data-out] {
+  color: var(--danger);
 }

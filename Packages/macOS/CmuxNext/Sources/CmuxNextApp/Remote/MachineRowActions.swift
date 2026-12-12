@@ -7,8 +7,8 @@ public import CmuxNextServer
 
 extension AcpmuxPersonLine: JoinedDialLine {}
 
-/// The machine rows' actions: New Workspace on a joined Mac over the hub (the hosts sidebar's
-/// `openJoined`), and a joined machine's Check, Rotate Credential and Revoke… in the registry.
+/// The machine rows' actions: New Workspace on a joined Mac over the hub, and a joined machine's
+/// Check, Rotate Credential and Revoke… in the registry.
 @MainActor enum MachineRowActions {
     /// New Workspace on a joined Mac reached through the hub alone, over the app's acpmux, servers and registry.
     /// `newWorkspace` replaces its New Workspace (`cmux file open --machine` opens a page there instead).

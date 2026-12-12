@@ -9,8 +9,11 @@ File has unexpected size ... Mirror sync in progress?": a rerun a minute later w
     (unexpected size, Hash Sum mismatch, ...), updates and installs again; any other failure stays red at once.
   * a line in .github/ that runs `apt-get update` must carry Acquire::Retries, or be in LEGACY below.
 
-LEGACY counts the bare `apt-get update` lines that predate this ratchet, per file. A file may not gain one; a
-file that loses one must lower its number here (the test says so), so the list only shrinks.
+LEGACY counts the bare `apt-get update` lines that predate this ratchet, per file: a ceiling. A file may not gain
+one. A file that loses one prints a warning naming the entry to lower, and does not fail: this file is cmux-infra's
+copy, so a cmux pull request that removes a bare line cannot lower its entry in the same change, and an infra change
+that lowers it first turns cmux's base red until that pull request merges (cmux#75162 was refused for removing one).
+Lower the entry here once the cmux change has merged.
 """
 
 from __future__ import annotations
@@ -77,24 +80,53 @@ def bare_update_lines(path: Path) -> int:
     return count
 
 
+def ratchet(root: Path, legacy: dict[str, int]) -> tuple[list[str], list[str]]:
+    """(problems, stale): a file over its LEGACY ceiling is a problem; one under it is only stale."""
+    files = sorted((root / ".github" / "workflows").glob("*.yml")) + sorted((root / ".github" / "actions").glob("*/action.yml"))
+    problems, stale = [], []
+    for path in files:
+        rel = path.relative_to(root).as_posix()
+        found, allowed = bare_update_lines(path), legacy.get(rel, 0)
+        if found > allowed:
+            problems.append(f"{rel}: {found} bare `apt-get update` (allowed {allowed}); use `bash scripts/ci/apt-retry.sh -y PKG...` "
+                            "after a checkout, else add `-o Acquire::Retries=3` and retry the step's update+install")
+        elif found < allowed:
+            stale.append(f"{rel}: {found} bare `apt-get update` left, LEGACY says {allowed}; lower it in cmux-infra "
+                         "(cmux/tests/test_ci_workflow_apt_mirror_sync.py) once this change has merged")
+    return problems, stale
+
+
 class WorkflowRatchet(unittest.TestCase):
     def test_no_new_bare_apt_get_update(self) -> None:
-        files = sorted((ROOT / ".github" / "workflows").glob("*.yml")) + sorted((ROOT / ".github" / "actions").glob("*/action.yml"))
-        problems = []
-        for path in files:
-            rel = path.relative_to(ROOT).as_posix()
-            found, allowed = bare_update_lines(path), LEGACY.get(rel, 0)
-            if found > allowed:
-                problems.append(f"{rel}: {found} bare `apt-get update` (allowed {allowed}); use `bash scripts/ci/apt-retry.sh -y PKG...` "
-                                "after a checkout, else add `-o Acquire::Retries=3` and retry the step's update+install")
-            elif found < allowed:
-                problems.append(f"{rel}: {found} bare `apt-get update` left, LEGACY says {allowed}; lower it (or delete the entry)")
+        problems, stale = ratchet(ROOT, LEGACY)
+        for line in stale:
+            print(f"::warning title=apt ratchet entry to lower::{line}")
         self.assertEqual(problems, [], "\n" + "\n".join(problems))
+
+    def test_a_file_under_its_ceiling_warns_and_one_over_it_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".github" / "workflows").mkdir(parents=True)
+            (root / ".github" / "workflows" / "fixed.yml").write_text("run: apt-get update -o Acquire::Retries=3\n", encoding="utf-8")
+            (root / ".github" / "workflows" / "added.yml").write_text("run: apt-get update\n", encoding="utf-8")
+            problems, stale = ratchet(root, {".github/workflows/fixed.yml": 1})
+            self.assertEqual([p.split(":")[0] for p in problems], [".github/workflows/added.yml"])
+            self.assertEqual([p.split(":")[0] for p in stale], [".github/workflows/fixed.yml"])
+            problems, stale = ratchet(root, {".github/workflows/fixed.yml": 1, ".github/workflows/added.yml": 1})
+            self.assertEqual(problems, [])
 
     def test_the_swift_linux_installs_use_the_retrying_script(self) -> None:
         text = (ROOT / ".github" / "workflows" / "swift-linux-packages.yml").read_text(encoding="utf-8")
         self.assertNotIn("apt-get update", text)
         self.assertIn("scripts/ci/apt-retry.sh", text)
+
+    def test_ensure_swift_updates_only_through_the_retrying_script(self) -> None:
+        # Its own bounded `apt-get update` loop never moved off a stalled archive: 5 of 9 mobile-core-linux runs on
+        # feat-cmux-next failed "could not install libcurl4-openssl-dev" in 255 s with no apt line (2026-12-09).
+        text = (ROOT / "scripts" / "ci" / "ensure-swift.sh").read_text(encoding="utf-8")
+        code = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+        self.assertFalse([line for line in code if "apt-get update" in line], "ensure-swift.sh runs its own apt-get update")
+        self.assertTrue(any('apt-retry.sh"' in line for line in code), "ensure-swift.sh does not call apt-retry.sh")
 
 
 def write_stub(directory: Path, name: str, body: str) -> None:
@@ -129,11 +161,45 @@ exit 0
             write_stub(stubs, "sudo", 'shift; exec "$@"\n')
             write_stub(stubs, "id", 'echo 0\n')
             write_stub(stubs, "sleep", "exit 0\n")
+            write_stub(stubs, "dpkg-query", "exit 1\n")  # nothing installed: never the host's own packages
             write_stub(stubs, "dpkg", "exit 0\n")  # never the host's own dpkg
             env = {**os.environ, "PATH": f"{stubs}:/usr/bin:/bin", "APT_RETRY_PAUSE_S": "0"}
             result = subprocess.run(["bash", str(SCRIPT), "-y", "python3"], env=env, text=True,
-                                    capture_output=True, check=False)
+                                    capture_output=True, check=False, stdin=subprocess.DEVNULL)
             return result.returncode, int(state.read_text()), installs.read_text()
+
+    def run_rootless(self, installed: bool, *args: str) -> tuple[int, str, str]:
+        """2026-12-09: the owned elastic runners have no passwordless sudo. Returns (exit, apt-get calls, stderr)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stubs = Path(tmp) / "bin"
+            stubs.mkdir()
+            calls = Path(tmp) / "calls"
+            calls.write_text("", encoding="utf-8")
+            write_stub(stubs, "apt-get", f'echo "$*" >> {calls}\n')
+            write_stub(stubs, "sudo", 'echo "sudo: a password is required" >&2; exit 1\n')
+            write_stub(stubs, "id", '[ "$1" = -u ] && echo 1000 || echo runner\n')
+            write_stub(stubs, "sleep", "exit 0\n")
+            write_stub(stubs, "dpkg", "exit 0\n")
+            write_stub(stubs, "dpkg-query", 'printf "ii "\n' if installed else "exit 1\n")
+            env = {**os.environ, "PATH": f"{stubs}:/usr/bin:/bin", "APT_RETRY_PAUSE_S": "0"}
+            result = subprocess.run(["bash", str(SCRIPT), *args], env=env, text=True, capture_output=True,
+                                    check=False, stdin=subprocess.DEVNULL)
+            return result.returncode, calls.read_text(), result.stderr
+
+    def test_installed_packages_need_no_root(self) -> None:
+        code, calls, err = self.run_rootless(True, "-y", "-qq", "--no-install-recommends", "python3", "zlib1g-dev")
+        self.assertEqual((code, calls), (0, ""), err)
+        self.assertNotIn("password", err)
+
+    def test_a_missing_package_without_root_fails_once_naming_the_runner(self) -> None:
+        code, calls, err = self.run_rootless(False, "-y", "python3")
+        self.assertEqual((code, calls), (1, ""), err)
+        self.assertIn("no passwordless sudo", err)
+        self.assertEqual(err.count("password is required"), 0, err)
+
+    def test_a_version_pin_is_never_taken_as_installed(self) -> None:
+        code, _, err = self.run_rootless(True, "-y", "python3=3.12.3-0ubuntu1")
+        self.assertEqual(code, 1, err)
 
     def test_clean_run_updates_and_installs_once(self) -> None:
         rc, updates, installs = self.run_script([])
@@ -180,6 +246,7 @@ exit 0
 """)
             write_stub(stubs, "id", "echo 0\n")
             write_stub(stubs, "sleep", "exit 0\n")
+            write_stub(stubs, "dpkg-query", "exit 1\n")  # nothing installed: never the host's own packages
             write_stub(stubs, "dpkg", "exit 0\n")
             env = {**os.environ, "PATH": f"{stubs}:/usr/bin:/bin", "APT_RETRY_PAUSE_S": "0", "APT_RETRY_UPDATE_S": "2",
                    "APT_RETRY_SOURCES_DIR": str(apt), "APT_RETRY_MIRRORS": mirrors}
@@ -251,6 +318,7 @@ fi
 exit 0
 """)
             # dpkg --configure -a finishes the pending run, except the first FAILURES times (cut by its own deadline).
+            write_stub(stubs, "dpkg-query", "exit 1\n")  # nothing installed: never the host's own packages
             write_stub(stubs, "dpkg", f"""
 echo "$*" >> {configures}
 (( $(wc -l < {configures}) <= {configure_failures} )) && exit 124
@@ -297,7 +365,8 @@ exit 0
 
 class PreCheckoutGitInstall(unittest.TestCase):
     """ios-link-ffi-linux.yml installs git before its checkout, so not through apt-retry.sh: its own loop finishes a
-    dpkg run its 40 s bound cut before the retry, and every bound in the loop fits the step's timeout-minutes."""
+    dpkg run its 40 s bound cut before the retry, and every bound in the loop fits the step's timeout-minutes.
+    Since #77235 the job runs on plain cmux-linux, not as root in a container, so each call goes through `sudo -n`."""
 
     def test_the_retry_finishes_dpkg_and_both_tries_fit_the_step(self) -> None:
         text = (ROOT / ".github" / "workflows" / "ios-link-ffi-linux.yml").read_text(encoding="utf-8")
@@ -306,9 +375,9 @@ class PreCheckoutGitInstall(unittest.TestCase):
         for step in steps:
             loop = next(line for line in step.splitlines() if "for try in" in line)
             tries = len(re.search(r"for try in ([\d ]+);", loop).group(1).split())
-            configure = re.search(r"timeout (\d+) dpkg --configure -a", loop)
+            configure = re.search(r"timeout (\d+) (?:sudo -n )?dpkg --configure -a", loop)
             self.assertIsNotNone(configure, f"a retry must finish a dpkg run the bound cut, bounded: {loop}")
-            per_try = sum(int(n) for n in re.findall(r"timeout (\d+) apt-get", loop))
+            per_try = sum(int(n) for n in re.findall(r"timeout (\d+) (?:sudo -n )?apt-get", loop))
             between = int(configure.group(1)) + sum(int(n) for n in re.findall(r"\bsleep (\d+)", loop))
             budget = int(re.search(r"timeout-minutes: (\d+)", step).group(1)) * 60
             worst = tries * per_try + (tries - 1) * between

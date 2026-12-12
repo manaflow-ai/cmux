@@ -128,6 +128,11 @@ impl Hub {
         self.start_settings_watch();
         // And each attached session's HEAD, so its branch stays live (`git_watch.rs`).
         self.start_git_watch();
+        // And each account's sign-in files, so one made in a terminal reaches the composer
+        // (`server/account_sign_in/watch.rs`).
+        if tokio::runtime::Handle::try_current().is_ok() {
+            crate::server::start_account_watch(self);
+        }
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             tracing::warn!("harness watch: no async runtime");
             return;
@@ -232,6 +237,57 @@ impl Hub {
         *last = Some(payload.clone());
         let _ = self.harness_watch.changes.send(payload);
         true
+    }
+
+    /// Sends an account's change (`account_lifecycle::Change`) to the watchers, as
+    /// `_acpmux/accounts_changed` to the local ones that hear it (`server/harness_admin.rs`).
+    pub(crate) fn send_accounts_note(&self, change: &crate::account_lifecycle::Change) {
+        let payload = serde_json::json!({ crate::account_lifecycle::NOTE: change });
+        let _ = self.harness_watch.changes.send(payload);
+    }
+
+    /// Records what a turn of `session` said of its account's sign-in, off the turn's path:
+    /// `failure` (`recovery::auth_kind`, the error text) marks it `expired`, none (a turn that
+    /// worked) clears that. The account is the chat's bound route, else its family's own login;
+    /// only Codex and Claude logins have one.
+    pub(crate) fn note_account_auth(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        failure: Option<(String, String)>,
+    ) {
+        let hub = self.clone();
+        let session = session.clone();
+        self.scope.spawn_until_cancelled("account-auth-note", async move {
+            let harness = session.read_meta(|m| m.harness.clone());
+            let Some(family) = hub.config.read().await.family(&harness) else { return };
+            let builtin = match family.as_str() {
+                "codex" => crate::routes::CODEX_LOGIN_ROUTE_ID,
+                "claude" => crate::account_lifecycle::CLAUDE_LOGIN_ID,
+                _ => return,
+            };
+            let route = match hub.session_auth(Some(&session), None, false).await {
+                Ok(auth) => auth.route_id,
+                Err(_) => return,
+            };
+            let account = route.unwrap_or_else(|| builtin.to_owned());
+            let registry = crate::account_lifecycle::Registry::global();
+            let event = match failure {
+                Some((reason, message)) => {
+                    crate::account_lifecycle::Event::AuthRejected { reason, message }
+                }
+                None if registry
+                    .mark(&account)
+                    .is_some_and(|m| m.state == crate::account_lifecycle::State::Expired) =>
+                {
+                    crate::account_lifecycle::Event::AuthWorked
+                }
+                None => return,
+            };
+            let now = crate::account_lifecycle::now_ms();
+            if let Ok(change) = registry.record(&account, &family, event, true, now) {
+                hub.send_accounts_note(&change);
+            }
+        });
     }
 
     /// Sends one `_acpmux/harnesses_changed` payload to the watchers.

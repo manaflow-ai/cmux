@@ -76,7 +76,7 @@ run it again before deciding there is no machine.
   one line what the reason said and what the plan adds (the `paid-plans`
   skill has the prices), give the `url` as a link, and say nothing is charged
   until they pay there. On a `billing.live_off` or `billing_unavailable`
-  error give https://cmux.com/pricing instead; on `flow: portal` say the page
+  error give https://cmux.com/next/pricing instead; on `flow: portal` say the page
   switches their current plan. When they say they paid, check
   `cmux --json billing status` and run the create once more. Do not mention
   plans when Cloud works.

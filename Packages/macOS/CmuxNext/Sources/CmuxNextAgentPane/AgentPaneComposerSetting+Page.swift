@@ -1,4 +1,5 @@
 import CmuxNextCompat
+import CmuxNextDesign
 public import CmuxNextSettings
 
 /// `agentPane.showContextUsage`, `agentPane.composerRing`, `agentPane.showDictation`, `agentPane.spellChecking`,
@@ -35,7 +36,11 @@ extension AgentPaneComposerSetting {
         value["harnessPlacement"] = .string(AgentPaneTunables.harnessPlacement.value.rawValue)
         value["modelMenu"] = .string(AgentPaneTunables.modelMenu.value.rawValue)
         value["harnessSwitch"] = .bool(AgentPaneTunables.harnessSwitchInStartedChat.value)
-        value["cloudEnvironments"] = .bool(AgentPaneCloudEnvironmentsFlag.current.enabled)
+        // Cloud and Environments' server release gate closes both the Environment chip
+        // and a stored "start new chats in Cloud": a closed gate starts every new chat on this Mac.
+        let cloudOpen = AgentPaneCloudEnvironmentsFlag.cloudReleased
+        value["cloudEnvironments"] = .bool(AgentPaneCloudEnvironmentsFlag.current.enabled && cloudOpen)
+        if !cloudOpen, value["newChatsIn"]?.stringValue == "cloud" { value["newChatsIn"] = .string("local") }
         return .object(value)
     }
 

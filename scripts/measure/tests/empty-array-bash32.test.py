@@ -83,4 +83,5 @@ found += [p for path in sorted((REPO / ".github" / "workflows").glob("*.yml")) f
 for line in found:
     print(line)
 print(f"{'FAIL' if found else 'ok'}: {len(found)} bare expansion(s) of an array that starts empty")
-sys.exit(1 if found else 0)
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    sys.exit(1 if found else 0)

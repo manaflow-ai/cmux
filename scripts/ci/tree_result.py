@@ -15,9 +15,14 @@ earlier run's, for the same input tree.
 
 - A record is saved only by a run whose tested steps all passed (the save step runs on success()).
 - The key covers the job's inputs only. What is not an input (the runner image, a service the test reads at run
-  time) is the same as for affected_jobs.py routing: a push to feat-cmux-next runs every job with no reuse.
+  time) is the same as for affected_jobs.py routing. A push to a base branch reuses only where the caller opts in
+  (`reuse-on-push`, backend.yml's api-workerd shards and `test`, whose keys are checked closed by
+  scripts/ci/reuse_inputs_closed.py); every other job on a push still runs.
 - GitHub scopes the cache: a pull request reads the records its base branch saved and its own, never another pull
-  request's.
+  request's; a push to a branch reads only that branch's records and the default branch's, which only runs of the
+  repository's own branches write. A pull request cannot write a record a push reads.
+- And `said` refuses, on a run that is not a pull request, any record a pull request wrote, so a change of the
+  cache store (one without GitHub's ref scoping) cannot let a pull request's green stand in for a push.
 
 Test: tests/test_ci_tree_result.py.
 """
@@ -47,8 +52,9 @@ def mark(directory: Path, job: str, key: str, env: dict[str, str]) -> dict:
     return record
 
 
-def said(directory: Path, job: str, key: str) -> tuple[bool, str]:
-    """(whether the restored record is a green result of JOB for KEY, the line that says so)."""
+def said(directory: Path, job: str, key: str, event: str = "") -> tuple[bool, str]:
+    """(whether the restored record is a green result of JOB for KEY, the line that says so). EVENT is this run's
+    event: a run that is not a pull request takes no record a pull request wrote."""
     try:
         record = json.loads((directory / RECORD).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -56,6 +62,8 @@ def said(directory: Path, job: str, key: str) -> tuple[bool, str]:
     if not isinstance(record, dict) or record.get("job") != job or record.get("key") != key \
             or record.get("conclusion") != "success":
         return False, f"the record is not a green result of {job} for this input tree: the job runs"
+    if event and not event.startswith("pull_request") and str(record.get("event", "")).startswith("pull_request"):
+        return False, f"the record was written by a pull request run and this is a {event} run: the job runs"
     return True, (f"Same input tree as {record.get('commit', '')[:12] or 'an earlier commit'} "
                   f"({record.get('event') or 'a run'} on {record.get('ref') or '?'}, {record.get('at', '')}), "
                   f"green in {record.get('run', '')}: {job} reuses that result for input tree {key[:16]}.")
@@ -71,8 +79,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "mark":
         mark(args.dir, args.job, args.key, dict(os.environ))
         return 0
-    ok, line = said(args.dir, args.job, args.key)
+    ok, line = said(args.dir, args.job, args.key, os.environ.get("GITHUB_EVENT_NAME", ""))
     print(line)
+    if ok:  # on the run's page, not only in the log: which run this job's green is
+        print(f"::notice title={args.job} reused from an earlier run::{line}")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as out:

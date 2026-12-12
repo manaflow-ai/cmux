@@ -11,6 +11,10 @@ follow-up job that never holds the feed.
       Writes each file to <prefix><name>, write-once, all at once (one thread
       per file), then reads each back from R2 and checks its size and SHA-256
       against the local file's, and checks the public base serves it at that size.
+  download-batch --dmg F --signature F --feed F [--feed ...] [--delta F ...]
+      After the DMG write and signature verification, overlaps optional delta
+      uploads with DMG verification. Rewrites the feeds only once both required
+      assets verify and only keeps this build's verified deltas.
   signature --feed F [--feed ...] --name N --out PATH
       Writes PATH: the EdDSA signature and length the enclosure named N carries
       in the feeds (every feed that names N must agree), as JSON. Uploaded beside the DMG as <N>.signature.json, it outlives
@@ -20,7 +24,13 @@ follow-up job that never holds the feed.
       Points every enclosure <github-prefix><N> in F at <public-base>/<N>.
       --if-public rewrites only names the public base serves at the enclosure's
       length (the delta republish, which may carry older GitHub-only builds).
-  write-feed --feed F [--same-build [--expected-feed SNAPSHOT]]
+  write-feed --feed F (--pack-pins PINS [...] | --no-pack-pins) | --same-build [--expected-feed SNAPSHOT]
+      A new build's feed is written only after every pack its app pins answers
+      on the public base at the pinned size: --pack-pins names the build's
+      language-packs.json and tools/tool-packs.json (the app downloads those
+      packs on first use; 2026-12-10, build 4848082832201 went live with none
+      of them published and no phone could reach a Mac on it). --no-pack-pins
+      says the build pins none. One of the two is required for a new build.
       Replaces <prefix><basename F> only while the live feed's newest build is
       below this feed's newest build, with If-Match on the bytes it read, so two
       runs never move the feed back (a lost race re-reads and decides again).
@@ -55,10 +65,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from typing import Callable
 import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 UPLOADER = HERE / "upload-r2-object.py"
@@ -119,6 +132,59 @@ def public_length(url: str, attempts: int = 5) -> int | None:
     return None
 
 
+class PackPinsError(RuntimeError):
+    """A pin file is unreadable, or a pinned pack is not public: the feed must not name the build."""
+
+
+def pinned_packs(pins: list[Path]) -> list[tuple[str, int]]:
+    """Every (url, size) a pin file names: language-packs.json "packs" and tool-packs.json "tools"."""
+    found: dict[str, int] = {}
+
+    def walk(node: object, where: str) -> None:
+        if isinstance(node, dict):
+            if "url" in node:
+                url, size = node.get("url"), node.get("size")
+                if not isinstance(url, str) or not url.startswith("https://") or type(size) is not int or size <= 0:
+                    raise PackPinsError(f"{where}: a pinned pack needs an https url and a positive size, got {node!r}")
+                if found.setdefault(url, size) != size:
+                    raise PackPinsError(f"{where}: {url} is pinned at two sizes")
+                return
+            for value in node.values():
+                walk(value, where)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value, where)
+
+    for path in pins:
+        try:
+            walk(json.loads(path.read_text(encoding="utf-8")), str(path))
+        except (OSError, ValueError) as error:
+            raise PackPinsError(f"{path}: cannot read the pack pins: {error}") from error
+    return sorted(found.items())
+
+
+def require_published_packs(pins: list[Path]) -> None:
+    """Refuses the feed write unless the public base serves every pinned pack at its pinned size.
+
+    The app's bundle pins each pack by URL and downloads it on first use, so a feed that names a
+    build whose packs are not public hands every updater a build that cannot start those parts.
+    """
+    packs = pinned_packs(pins)
+    if not packs:
+        print("pack pins: none pinned; nothing to check before the feed write")
+        return
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(packs))) as pool:
+        served = list(pool.map(lambda pack: public_length(pack[0]), packs))
+    missing = [f"{url} (pinned {size} bytes, public base serves {'nothing' if got is None else got})"
+               for (url, size), got in zip(packs, served) if got != size]
+    if missing:
+        raise PackPinsError(
+            f"refusing the feed write: {len(missing)} of {len(packs)} pinned packs are not published. Publish them "
+            "first (scripts/cmux-next/publish-language-packs.sh language-packs), then write the feed:\n  "
+            + "\n  ".join(missing))
+    print(f"pack pins: the public base serves all {len(packs)} pinned packs; the feed may name this build")
+
+
 def file_sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -149,7 +215,7 @@ def verification_retry_delay() -> float:
     return float(os.environ.get("CMUX_R2_VERIFICATION_RETRY_DELAY", "5"))
 
 
-def upload_one(path: Path) -> str:
+def write_upload(path: Path) -> tuple[str, float, float]:
     key = env("NIGHTLY_NEXT_R2_PREFIX") + path.name
     guard_key(key)
     started = time.monotonic()
@@ -159,7 +225,10 @@ def upload_one(path: Path) -> str:
     elif path.suffix == ".txt":
         content_type = "text/plain; charset=utf-8"
     subprocess.run(uploader_args(path, key, IMMUTABLE_CACHE, content_type) + ["--write-once"], check=True)
-    written_at = time.monotonic()
+    return key, started, time.monotonic()
+
+
+def verify_upload(path: Path, key: str, started: float, written_at: float) -> str:
     size, sha256 = path.stat().st_size, file_sha256(path)
     hashed_at = time.monotonic()
     url = public_base() + path.name
@@ -197,6 +266,10 @@ def upload_one(path: Path) -> str:
     raise AssertionError("verification loop exhausted")
 
 
+def upload_one(path: Path) -> str:
+    return verify_upload(path, *write_upload(path))
+
+
 def upload(files: list[Path]) -> int:
     missing = [str(f) for f in files if not f.is_file()]
     if missing:
@@ -214,6 +287,61 @@ def upload(files: list[Path]) -> int:
         print("\n".join(failed), file=sys.stderr)
         return 1
     print(f"{len(files)} files on R2 in {time.monotonic() - started:.1f} s")
+    return 0
+
+
+def report_upload(future: concurrent.futures.Future[str], path: Path, *, optional: bool = False) -> bool:
+    try:
+        print(future.result(), flush=True)
+    except Exception as error:
+        prefix = "::warning::" if optional else ""
+        print(f"{prefix}{path.name}: {error}", file=sys.stderr)
+        return False
+    return True
+
+
+def upload_download_batch(dmg: Path, signature_file: Path, deltas: list[Path], feeds: list[Path]) -> int:
+    from nightly_next_delta_check import prune
+
+    missing = [str(path) for path in (dmg, signature_file) if not path.is_file()]
+    if missing:
+        raise SystemExit(f"missing: {', '.join(missing)}")
+    workers = max(2, len(deltas))
+    # The old batches used two workers for required assets and one per delta.
+    # Give the DMG its full share of upload bandwidth until its write completes.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        signature = pool.submit(upload_one, signature_file)
+        dmg_write = pool.submit(write_upload, dmg)
+        try:
+            written = dmg_write.result()
+        except Exception as error:
+            print(f"{dmg.name}: {error}", file=sys.stderr)
+            report_upload(signature, signature_file)
+            return 1
+        dmg_proof = pool.submit(verify_upload, dmg, *written)
+        if not report_upload(signature, signature_file):
+            report_upload(dmg_proof, dmg)
+            return 1
+        pending = {pool.submit(upload_one, path): path for path in deltas}
+        if not report_upload(dmg_proof, dmg):
+            for future in pending:
+                future.cancel()
+            return 1
+        verified_deltas = {pending[future].name for future in concurrent.futures.as_completed(pending)
+                           if report_upload(future, pending[future], optional=True)}
+
+    # HEAD alone cannot prove a same-size immutable object matches the local delta.
+    # Keep carried deltas under their existing public-URL policy.
+    delta_prefix = dmg.stem + "-"
+    def verified_or_carried(name: str) -> bool:
+        return not name.startswith(delta_prefix) or name in verified_deltas
+
+    for feed in feeds:
+        if rewrite(feed, {dmg.name}, False):
+            return 1
+        rewrite(feed, set(), True, keep=verified_or_carried)
+        kept, dropped = prune(feed, public_base(), keep=verified_or_carried)
+        print(f"{feed.name}: kept {len(kept)} deltas, dropped {len(dropped)}")
     return 0
 
 
@@ -238,7 +366,7 @@ def canonical_pq_message(name: str, length: int, sha256_hex: str, signed_at: int
 
 def _openssl_supports_mldsa87(binary: str) -> bool:
     try:
-        probe = subprocess.run(
+        probe = run_bounded(
             [binary, "list", "-signature-algorithms"],
             capture_output=True,
             text=True,
@@ -288,7 +416,7 @@ def sign_mldsa87(message: bytes, key_pem: str, openssl_bin: str | None = None) -
             key_path = Path(key_pem)
             if not key_path.is_file():
                 raise RuntimeError("ML-DSA-87 signing key file not found (or inline PEM missing '-----BEGIN ' header)")
-        proc = subprocess.run(
+        proc = run_bounded(
             [openssl, "pkeyutl", "-sign", "-rawin", "-inkey", str(key_path), "-in", str(msg_path), "-out", str(sig_path)],
             capture_output=True,
             text=True,
@@ -382,7 +510,8 @@ def signature(
     return 0
 
 
-def rewrite(feed: Path, names: set[str], if_public: bool) -> int:
+def rewrite(feed: Path, names: set[str], if_public: bool, *,
+            keep: Callable[[str], bool] | None = None) -> int:
     text = feed.read_text(encoding="utf-8")
     base = public_base()
     lengths = {}
@@ -402,7 +531,7 @@ def rewrite(feed: Path, names: set[str], if_public: bool) -> int:
         name = url[len(GITHUB_PREFIX):]
         if "/" in name or not name.startswith("cmux-nightly-next-macos-"):
             return match.group(0)
-        if names and name not in names:
+        if (names and name not in names) or (keep is not None and not keep(name)):
             return match.group(0)
         if if_public:
             served = public_length(base + name, attempts=1)
@@ -543,12 +672,12 @@ def mirror_source_order(live_source: str, candidate_source: str) -> bool | None:
             continue
         git = ["git", "--git-dir", str(mirror)]
         try:
-            held = all(subprocess.run(git + ["cat-file", "-e", f"{sha}^{{commit}}"], check=False,
+            held = all(run_bounded(git + ["cat-file", "-e", f"{sha}^{{commit}}"], check=False,
                                       capture_output=True, timeout=30).returncode == 0
                        for sha in (live_source, candidate_source))
             if not held:
                 continue
-            ancestry = subprocess.run(git + ["merge-base", "--is-ancestor", live_source, candidate_source],
+            ancestry = run_bounded(git + ["merge-base", "--is-ancestor", live_source, candidate_source],
                                       check=False, capture_output=True, timeout=60)
         except (OSError, subprocess.TimeoutExpired):
             continue
@@ -583,6 +712,35 @@ def source_order(live_source: str, candidate_source: str) -> bool:
     if status not in {"ahead", "identical", "behind", "diverged"}:
         raise RuntimeError(f"GitHub compare returned unknown status {status!r}")
     return status in {"ahead", "identical"}
+
+
+def superseded(live_source: str | None, candidate_source: str | None) -> bool:
+    """Whether the live feed already serves the candidate's source or a descendant of it.
+
+    Such a refusal is not a failure: a newer publication won the feed and this run has nothing left to do, so the
+    job ends with a notice, not red (Leo, 2026-12-10: "the same-or-older feed refusal should end neutral, not red").
+    A diverged or unreadable order stays a refusal. Run 48542727643: the feed served 7543f5568d, 11 commits ahead of
+    the candidate 6062c241e2, and nightly-next-one failed with "Nothing published".
+    """
+    if not live_source or not candidate_source:
+        return False
+    live_source, candidate_source = live_source.lower(), candidate_source.lower()
+    if live_source == candidate_source:
+        return True
+    try:
+        return source_order(candidate_source, live_source)
+    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+        print(f"could not read whether live source {live_source} descends from {candidate_source}: {error}")
+        return False
+
+
+def refusal_lines(live_source: str | None) -> str:
+    """A refusal's outputs. The live source rides along so the upload step can ask, once for every feed, whether
+    the live feed already serves this source or a newer one (superseded): write_feed itself adds no read."""
+    lines = "feed_written=false\npublication_refused=true\n"
+    if live_source and re.fullmatch(r"[0-9a-f]{40}", live_source.lower()):
+        lines += f"publication_live_source={live_source.lower()}\n"
+    return lines
 
 
 def signed_notes_source(build: int) -> str | None:
@@ -817,6 +975,37 @@ def add_publication_history(candidate: bytes, live: bytes | None, same_build: bo
     return bind_feed_prefixes(clean.replace(b"</channel>", ET.tostring(history, encoding="utf-8") + b"</channel>", 1))
 
 
+def previous_nightly_dmg(feed: Path, build: int, dmg_prefix: str) -> tuple[str, str] | None:
+    """Read the predecessor from the appcast saved by the successful feed write."""
+    try:
+        root = ET.parse(feed).getroot()
+    except (OSError, ET.ParseError):
+        return None
+    history = root.find(f"channel/{{{CMUX_NS}}}publicationHistory")
+    if history is None or history.get("schemaVersion") != "1":
+        return None
+    entries = history.findall(f"{{{CMUX_NS}}}publication")
+    if len(entries) < 2 or entries[0].get("build") != str(build):
+        return None
+    previous = entries[1].attrib
+    if not publication_receipt_valid(previous) or int(previous["build"]) >= build:
+        return None
+    url = f'{public_base()}{dmg_prefix}-{previous["build"]}.dmg'
+    if previous["enclosure"] != url:
+        return None
+
+    lengths = set()
+    for item in root.findall("channel/item"):
+        enclosure = item.find("enclosure")
+        if (enclosure is None or enclosure.get("url") != url
+                or item.findtext(f"{{{SPARKLE_NS}}}version", "").strip() != previous["build"]):
+            continue
+        length = enclosure.get("length", "")
+        if re.fullmatch(r"[1-9][0-9]*", length):
+            lengths.add(length)
+    return url, next(iter(lengths)) if len(lengths) == 1 else ""
+
+
 def _uploader_module():
     spec = importlib.util.spec_from_file_location("upload_r2_object", UPLOADER)
     module = importlib.util.module_from_spec(spec)
@@ -841,9 +1030,13 @@ def read_live(key: str) -> bytes | None:
 
 
 def write_feed(feed: Path, github_output: str | None, same_build: bool = False, attempts: int = 5,
-               source_sha: str | None = None, expected_feed: Path | None = None) -> int:
+               source_sha: str | None = None, expected_feed: Path | None = None,
+               pack_pins: list[Path] | None = None) -> int:
     key = env("NIGHTLY_NEXT_R2_PREFIX") + feed.name
     guard_key(key)
+    if pack_pins is not None and not same_build:
+        # Before any read or write: the feed never names a build whose pinned packs are not public.
+        require_published_packs(pack_pins)
     original = bind_feed_prefixes(feed.read_bytes())
     if source_sha:
         original = add_source(original, source_sha.lower())
@@ -877,7 +1070,7 @@ def write_feed(feed: Path, github_output: str | None, same_build: bool = False, 
                       "left as it is")
                 if github_output:
                     with open(github_output, "a", encoding="utf-8") as out:
-                        out.write("feed_written=false\npublication_refused=true\n")
+                        out.write(refusal_lines(None if same_build else item_source(live, theirs)))
                 return 0
             if source_sha and not same_build:
                 live_source = item_source(live, theirs)
@@ -889,10 +1082,11 @@ def write_feed(feed: Path, github_output: str | None, same_build: bool = False, 
                         "notes head or compiled-source receipt; refusing an unsafe overwrite"
                     )
                 if not source_order(live_source, source_sha.lower()):
-                    print(f"{feed.name}: live source {live_source} is newer than candidate source {source_sha}; left it as is")
+                    print(f"{feed.name}: live source {live_source} does not precede candidate source {source_sha}; "
+                          "left it as is")
                     if github_output:
                         with open(github_output, "a", encoding="utf-8") as out:
-                            out.write("feed_written=false\npublication_refused=true\n")
+                            out.write(refusal_lines(live_source))
                     return 0
             mode = ["--replace-sha256", hashlib.sha256(live).hexdigest(), "--conflict-exit-code", str(CONFLICT)]
             merged = keep_earlier_builds(original, live)
@@ -937,6 +1131,11 @@ def main(argv: list[str]) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     up = sub.add_parser("upload")
     up.add_argument("--file", action="append", type=Path, required=True)
+    batch = sub.add_parser("download-batch")
+    batch.add_argument("--dmg", type=Path, required=True)
+    batch.add_argument("--signature", type=Path, required=True)
+    batch.add_argument("--delta", action="append", type=Path, default=[])
+    batch.add_argument("--feed", action="append", type=Path, required=True)
     sg = sub.add_parser("signature")
     sg.add_argument("--feed", action="append", type=Path, required=True)
     sg.add_argument("--name", required=True)
@@ -956,9 +1155,31 @@ def main(argv: list[str]) -> int:
     wf.add_argument("--same-build", action="store_true")
     wf.add_argument("--expected-feed", type=Path, help="snapshot used to prepare a same-build revision")
     wf.add_argument("--source-sha", help="full source commit for this feed's newest item")
+    wf.add_argument("--pack-pins", action="append", type=Path, default=[],
+                    help="the build's language-packs.json or tool-packs.json; every pack must be public first")
+    wf.add_argument("--no-pack-pins", action="store_true", help="this build's app pins no downloadable pack")
+    previous = sub.add_parser("previous-nightly-dmg")
+    previous.add_argument("--feed", type=Path, required=True)
+    previous.add_argument("--build", type=int, required=True)
+    previous.add_argument("--dmg-prefix", required=True)
+    ss = sub.add_parser("superseded", help="exit 0 when every live source is the candidate or a descendant of it")
+    ss.add_argument("--live", action="append", required=True)
+    ss.add_argument("--source-sha", required=True)
     args = parser.parse_args(argv)
+    if args.command == "previous-nightly-dmg":
+        baseline = previous_nightly_dmg(args.feed, args.build, args.dmg_prefix)
+        if baseline is not None:
+            print(*baseline)
+        return 0
+    if args.command == "superseded":
+        stale = all(superseded(live, args.source_sha) for live in args.live)
+        print("every refusal is this source or a newer one already live: nothing to publish" if stale
+              else "a refusal is not a newer live source: the refusal stands")
+        return 0 if stale else 1
     if args.command == "upload":
         return upload(args.file)
+    if args.command == "download-batch":
+        return upload_download_batch(args.dmg, args.signature, args.delta, args.feed)
     if args.command == "signature":
         return signature(
             args.feed,
@@ -979,8 +1200,19 @@ def main(argv: list[str]) -> int:
                      "item's source); a feed item without cmux:sourceCommit strands every commit reader")
     if args.expected_feed is not None and not args.same_build:
         parser.error("--expected-feed requires --same-build")
-    return write_feed(args.feed, args.github_output, args.same_build, source_sha=args.source_sha,
-                      expected_feed=args.expected_feed)
+    if args.pack_pins and args.no_pack_pins:
+        parser.error("--pack-pins and --no-pack-pins contradict each other")
+    if not args.same_build and not args.pack_pins and not args.no_pack_pins:
+        parser.error("write-feed for a new build needs --pack-pins FILE (language-packs.json, tools/tool-packs.json: "
+                     "each pinned pack must answer on the public base before the feed names the build) or "
+                     "--no-pack-pins (the app pins none)")
+    try:
+        return write_feed(args.feed, args.github_output, args.same_build, source_sha=args.source_sha,
+                          expected_feed=args.expected_feed,
+                          pack_pins=None if args.same_build else list(args.pack_pins))
+    except PackPinsError as error:
+        print(f"::error title=nightly-next feed::{error}".replace("\n", "%0A"), file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

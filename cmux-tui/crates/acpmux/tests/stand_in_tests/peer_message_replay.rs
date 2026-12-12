@@ -3,8 +3,6 @@
 //! The receiving peer must preserve both journal copies and redact sender hosts.
 #![cfg(unix)]
 
-use crate::daemon_env;
-
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
 use acpmux::rpc::Message;

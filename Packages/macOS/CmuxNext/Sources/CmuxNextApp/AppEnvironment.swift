@@ -25,7 +25,6 @@ struct AppEnvironment: Sendable {
     /// The immersive onboarding opens at launch: a DEBUG `--immersive-onboarding`, or this channel's first launch of
     /// cmux 2.0 (``openFirstLaunchOnboarding(screenReader:defaults:)``).
     var immersiveOnboarding = false
-    var immersiveOnboardingDevBar = false
     /// DEBUG-only auth capture fixture. This composes isolated, offline auth
     /// dependencies for fleet captures; it is never enabled in release builds.
     let authCaptureFixture: Bool
@@ -114,23 +113,22 @@ struct AppEnvironment: Sendable {
         #endif
     }
 
-    static func current(_ environment: [String: String] = ProcessInfo.processInfo.environment, arguments: [String] = ProcessInfo.processInfo.arguments, openFiles: OpenFileLimit.Change? = nil) -> AppEnvironment {
+    static func current(_ environment: [String: String] = ProcessInfo.processInfo.environment, arguments: [String] = ProcessInfo.processInfo.arguments, openFiles: OpenFileLimit.Change? = nil, launch: LaunchIdentity? = nil) -> AppEnvironment {
         let noActivate = environment["CMUX_NEXT_NO_ACTIVATE"] == "1"
 #if DEBUG
         let showcase = environment["CMUX_NEXT_SHOWCASE"] == "1" || arguments.contains("--showcase")
         let authCaptureFixture = environment["CMUX_NEXT_AUTH_CAPTURE_FIXTURE"] == "1" || arguments.contains("--auth-capture-fixture")
         let immersiveOnboarding = environment["CMUX_NEXT_IMMERSIVE_ONBOARDING"] == "1" || arguments.contains("--immersive-onboarding")
-        let immersiveOnboardingDevBar = environment["CMUX_NEXT_IMMERSIVE_ONBOARDING_DEV"] == "1" || arguments.contains("--immersive-onboarding-dev")
 #else
         let (showcase, authCaptureFixture) = (false, false)
-        let (immersiveOnboarding, immersiveOnboardingDevBar) = (false, false)
+        let immersiveOnboarding = false
 #endif
-        let launch = LaunchIdentity.current()
+        let launch = launch ?? LaunchIdentity.current()
         return AppEnvironment(
             launch: launch,
             noActivate: noActivate,
             showcase: showcase, launchSteps: OnboardingWindowPresenter.LaunchSteps(environment: environment, arguments: arguments, showcase: showcase),
-            immersiveOnboarding: immersiveOnboarding, immersiveOnboardingDevBar: immersiveOnboardingDevBar,
+            immersiveOnboarding: immersiveOnboarding,
             authCaptureFixture: authCaptureFixture,
             captureShellHome: captureShellHome(environment),
             testWindow: TestWindowPlacement.parse(environment, noActivate: noActivate),
@@ -144,9 +142,9 @@ struct AppEnvironment: Sendable {
 
     /// cmux 2.0's onboarding at this channel's first launch of it (``FirstLaunchOnboarding``): the immersive walk
     /// opens at launch, before the classic migration. Read after ``relaunchBehind`` and ``secondCopy`` are set.
-    mutating func openFirstLaunchOnboarding(screenReader: Bool, defaults: UserDefaults = .standard) {
-        let shipping: Set<BuildIdentity.Kind> = [.release, .rc, .staging, .nightly]
-        let isShipping = shipping.contains(launch.build.kind) && !launch.build.needsBuildSpace
+    mutating func openFirstLaunchOnboarding(screenReader: Bool, defaults: UserDefaults = .standard,
+                                            isDebugBuild: Bool = Self.isDebugCompile) {
+        let isShipping = FirstLaunchOnboarding.isShippingChannel(launch.build, isDebugBuild: isDebugBuild)
         let facts = FirstLaunchOnboarding.Facts(
             finished: FirstLaunchOnboarding(defaults: defaults).isFinished, shipping: isShipping, steps: launchSteps,
             noActivate: noActivate, testWindow: testWindow != nil || captureShellHome != nil || authCaptureFixture || showcase,

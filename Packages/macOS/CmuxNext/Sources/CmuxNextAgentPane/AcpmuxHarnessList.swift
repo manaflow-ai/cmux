@@ -15,6 +15,11 @@ public nonisolated struct AcpmuxHarnessRow: Sendable, Equatable {
     /// Why it cannot start, when acpmux knows (a failed launcher or model probe).
     public var problem: String?
 
+    /// cmux's Cloud bridge (`cloud-v2`, the harness a Cloud chat runs through on this Mac): no agent a person
+    /// sets up, so no agent list shows it (Leo, of a row named "Cloud v2": "why is it called cloud v2?").
+    /// Cloud shows as cmux Cloud in its own place.
+    public var isCloudBridge: Bool { id.lowercased() == AgentCloudToolCommand.harness }
+
     public init(id: String, name: String? = nil, kind: String, source: String, problem: String? = nil) {
         self.id = id
         self.name = name

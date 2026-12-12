@@ -103,7 +103,7 @@ of them, so a display queue, capture, or verdict can never delay the feed.
      queues for a busy runner. A runner taken (or gone) between the pick and
      the job's start still leaves the gate queued; publication is independent
      of that queue.
-   - The owned-pool rescue (`scripts/ci/owned_pool_rescue.py`) watches only
+   - cmux main's owned-pool rescue watches only
      `build-nightly-app` in a nightly run. The gate waiting for a runner never
      gets the run cancelled, which would kill its notarization.
 2. `visual-gate-nightly` (the owned Mac) runs these steps in order:
@@ -251,5 +251,5 @@ covers:
 - `capture_states.py` against a fake app and an unreadable bundle;
 - the `nightly.yml` wiring.
 
-`tests/test_ci_owned_pool_rescue.py` covers the rescue never cancelling a
+cmux main's owned-pool rescue tests cover the rescue never cancelling a
 nightly run for the gate.

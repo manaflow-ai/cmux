@@ -14,7 +14,7 @@
 //! machine works for sessions with no agent signed in on it.
 
 use crate::cli::host_steps::{Step, StepResult, StepState};
-use crate::cli::hosts::{self, DAEMON_BIN, REMOTE_HOME, Remote};
+use crate::hosts::{self, DAEMON_BIN, REMOTE_HOME, Remote};
 use anyhow::{Result, anyhow, bail};
 use cmux_json::JsonGet as _;
 use cmux_process::{Command, Stdio};

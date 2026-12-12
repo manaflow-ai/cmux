@@ -1,6 +1,5 @@
 //! Disabled provider switches in settings are not evidence of a Claude sign-in.
 
-use crate::daemon_env;
 // Reads settings files only; starts no process.
 
 use acpmux::claude_auth;

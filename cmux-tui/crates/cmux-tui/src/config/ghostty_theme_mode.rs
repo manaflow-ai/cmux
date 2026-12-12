@@ -19,6 +19,26 @@ impl GhosttyThemeMode {
     }
 }
 
+/// Fast system dark-mode check for offline CLI rendering (`cmux welcome`):
+/// honors `AppleInterfaceStyle` on every platform, reads macOS user defaults
+/// directly via CoreFoundation without spawning a subprocess, and defaults to
+/// dark elsewhere so it never blocks on desktop portals.
+pub(crate) fn is_dark_appearance() -> bool {
+    if let Some(mode) =
+        std::env::var_os("AppleInterfaceStyle").as_deref().and_then(GhosttyThemeMode::parse)
+    {
+        return mode == GhosttyThemeMode::Dark;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos_appearance_theme_mode() == Some(GhosttyThemeMode::Dark)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
 pub(super) fn system_ghostty_theme_mode(deadline_at: Option<Instant>) -> GhosttyThemeMode {
     system_ghostty_theme_mode_with_platform(|| platform_appearance_theme_mode(deadline_at))
 }

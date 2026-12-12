@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextPages
 import CoreGraphics
 import Darwin
 import QuartzCore
@@ -133,6 +134,9 @@ public final class OpticalScalerRegistry {
                 }
             }
         }
+        if clamped > 0.001, let content = window.contentView {
+            PageWebView.syncChromiumVisibility(in: content)
+        }
     }
 
     /// Immediately places `window` (and all attached `childWindows`) optically at `visualRect`
@@ -251,6 +255,9 @@ public final class OpticalScalerRegistry {
                 contentLayer.transform = CATransform3DIdentity
                 CATransaction.commit()
             }
+            if let content = win.contentView {
+                PageWebView.syncChromiumVisibility(in: content)
+            }
         }
     }
 }
@@ -322,6 +329,9 @@ public final class RealWindowOpticalScaler: NSObject {
         trackedVisualRect = visualRect
         if let alpha {
             trackedAlpha = max(0, min(1, alpha))
+        }
+        if let effective = trackedAlpha, effective > 0.001, let content = window.contentView {
+            PageWebView.syncChromiumVisibility(in: content)
         }
         registry.setActiveState(window: window, visualRect: visualRect, alpha: trackedAlpha)
         registry.apply(window: window, visualRect: visualRect, treeAlpha: trackedAlpha)
@@ -601,12 +611,22 @@ public final class RealWindowOpticalScaler: NSObject {
 
         if rawT >= 1.0 {
             let done = onAlphaComplete
+            let finalRect = alphaEndRect
+            let finalAlpha = alphaEnd
             alphaDisplayLink?.invalidate()
             alphaDisplayLink = nil
             alphaAnimWindow = nil
             alphaStartRect = nil
             alphaEndRect = nil
             onAlphaComplete = nil
+            if finalAlpha > 0.001, let content = window.contentView {
+                PageWebView.syncChromiumVisibility(in: content)
+                if let finalRect {
+                    registry.apply(window: window, visualRect: finalRect, treeAlpha: finalAlpha)
+                } else {
+                    registry.setTreeAlpha(finalAlpha, window: window)
+                }
+            }
             done?()
         }
     }

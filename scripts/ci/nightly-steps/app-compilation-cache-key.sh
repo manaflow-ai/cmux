@@ -11,9 +11,9 @@ set -euo pipefail
 # unchanged.
 identity="$(xcodebuild -version)"
 case "${RUNNER_NAME:-}" in
-  *-glaeda | *-glaeda-[0-9]*)
+  *-glaeda | *-glaeda-*)
     identity="$identity"$'\n'"owned-workspace:$GITHUB_WORKSPACE"
-    if [ "${CACHE_KEY_TRACK}" = nightly-next ]; then identity="$identity"$'\n'"track:nightly-next"; fi
+    if [ "${CACHE_KEY_TRACK}" = nightly-next ] || [ "${CACHE_KEY_TRACK}" = rc ]; then identity="$identity"$'\n'"track:nightly-next"; fi
     ;;
 esac
 echo "toolchain=$(printf '%s\n' "$identity" | shasum -a 256 | awk '{print $1}')" >> "$GITHUB_OUTPUT"

@@ -15,7 +15,7 @@ Two passes, one check:
    the cmux-tui tests among them), is a list the maintainers keep outside this repository. A
    maintainer's machine reads it with `gh` (cached for a day) and runs it over the tree; it prints
    where a name sits, never the name. Anywhere the list cannot be read (a contributor's machine, a
-   CI job with no token) this pass is skipped and says so: the pull request's `private-names`
+   GitHub Actions job, which never fetches it) this pass is skipped and says so: the pull request's `private-names`
    check reads the same list.
 
 Runs in the `cmux-next checks` job and the pre-push gate (scripts/cmux-next/prepush-gate.py).
@@ -119,6 +119,11 @@ def private_checker(now: float | None = None, fetch=None) -> str | None:
 
 
 def fetch_checker() -> str | None:
+    # A GitHub Actions job's token reads only this repository, so the fetch always fails there, caches
+    # nothing and would run again on every call, each one spent from the repository's shared REST budget
+    # (234 calls in one cmux-next guards job, run 48869178671). The pull request's private-names check reads it.
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return None
     try:
         done = subprocess.run(["gh", "api", CHECKER_API, "-H", "Accept: application/vnd.github.raw"],
                               capture_output=True, text=True, timeout=CHECKER_FETCH_S, check=False)

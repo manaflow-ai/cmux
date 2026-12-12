@@ -12,14 +12,14 @@ extension ImmersiveOnboardingHostImpl {
             guard let self else { return }
             var resolvedTabID: String?
             for _ in 0..<25 {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, !self.isClosingForExit else { return }
                 if let tabID = self.adapter.findBrowserTabID(forSurface: surface) {
                     resolvedTabID = tabID
                     break
                 }
                 await OnboardingClock.pause(milliseconds: 100)
             }
-            guard !Task.isCancelled, let tabID = resolvedTabID else { return }
+            guard !Task.isCancelled, !self.isClosingForExit, let tabID = resolvedTabID else { return }
             self.tourBrowserTabID = tabID
             if startChoreography {
                 self.startBrowserCursorChoreography(targetTabID: tabID, onClick: onClick, onCompleted: onCompleted)
@@ -39,14 +39,14 @@ extension ImmersiveOnboardingHostImpl {
             await OnboardingClock.pause(milliseconds: 220)
             var themeDarkCenter: (x: Double, y: Double)?
             for _ in 0..<45 {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, !self.isClosingForExit else { return }
                 if let pt = await self.queryElementCenter("themeDark", in: targetTabID) {
                     themeDarkCenter = pt
                     break
                 }
                 await OnboardingClock.pause(milliseconds: 50)
             }
-            guard !Task.isCancelled, let darkBtn = themeDarkCenter else { return }
+            guard !Task.isCancelled, !self.isClosingForExit, let darkBtn = themeDarkCenter else { return }
             await self.runPageStep("window.__cuReset && window.__cuReset();", in: targetTabID)
 
             let vp = await self.queryViewportSize(in: targetTabID) ?? (w: 560, h: 360)
@@ -104,20 +104,33 @@ extension ImmersiveOnboardingHostImpl {
             if let rowFocus = await self.queryElementCenter("rowFocus", in: targetTabID) {
                 let targetPt = (x: rowFocus.x, y: min(rowFocus.y, vp.h - 36))
                 self.sendCursorStep(action: "move", target: targetTabID, x: targetPt.x, y: targetPt.y)
-                await OnboardingClock.pause(milliseconds: 380)
+                await OnboardingClock.pause(milliseconds: 230)
                 guard !Task.isCancelled else { return }
 
                 onClick?()
                 self.sendCursorStep(action: "click", target: targetTabID, x: targetPt.x, y: targetPt.y)
                 await self.runPageStep("window.__cuToggleFocus && window.__cuToggleFocus();", in: targetTabID)
-                await OnboardingClock.pause(milliseconds: 400)
+                await OnboardingClock.pause(milliseconds: 180)
+                guard !Task.isCancelled else { return }
+            }
+
+            if let rowMotion = await self.queryElementCenter("rowMotion", in: targetTabID) {
+                let targetPt = (x: rowMotion.x, y: min(rowMotion.y, vp.h - 36))
+                self.sendCursorStep(action: "move", target: targetTabID, x: targetPt.x, y: targetPt.y)
+                await OnboardingClock.pause(milliseconds: 200)
+                guard !Task.isCancelled else { return }
+
+                onClick?()
+                self.sendCursorStep(action: "click", target: targetTabID, x: targetPt.x, y: targetPt.y)
+                await self.runPageStep("window.__cuToggleMotion && window.__cuToggleMotion();", in: targetTabID)
+                await OnboardingClock.pause(milliseconds: 250)
                 guard !Task.isCancelled else { return }
             }
 
             if let verify = await self.queryElementCenter("verifyBtn", in: targetTabID) {
                 let targetPt = (x: verify.x, y: min(verify.y, vp.h - 24))
                 self.sendCursorStep(action: "move", target: targetTabID, x: targetPt.x, y: targetPt.y)
-                await OnboardingClock.pause(milliseconds: 420)
+                await OnboardingClock.pause(milliseconds: 440)
                 guard !Task.isCancelled else { return }
 
                 onClick?()

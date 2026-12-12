@@ -107,6 +107,8 @@ public nonisolated struct AgentPaneNewTab: Codable, Sendable, Equatable {
     public var startAs: AgentChatStartPick?
     /// true: parked New Tab spare (`NewTabSparePool`); `#nt-boot` stays hidden until adopted.
     public var parked: Bool?
+    /// true: one-time post-onboarding inline agent setup rows below the New Tab composer.
+    public var postOnboardingAgents: Bool?
 
     public init(kind: AgentPaneTabKind, hotkeys: [AgentPaneTabKind: String] = [:], cwd: String? = nil,
                 location: String? = nil, omnibar: AgentPaneOmnibar = AgentPaneOmnibar(), projects: [String] = [],
@@ -136,7 +138,7 @@ extension AgentPaneNewTab {
     /// The page with the New Tab clock over its composer (`tabs.newTabClock.*`); nil draws none.
     public func showingClock(_ clock: AgentPaneNewTabClock?) -> AgentPaneNewTab { var page = self; page.clock = clock; return page }
     /// Marks this context as a parked `NewTabSparePool` spare so `#nt-boot` stays hidden while parked.
-    public func parkedSpare() -> AgentPaneNewTab { var page = self; page.parked = true; return page }
+    public func parkedSpare() -> AgentPaneNewTab { var page = self; page.parked = true; page.postOnboardingAgents = nil; return page }
 
     /// The page with the clock `setting` asks for (`tabs.newTabClock.*`); nil (off, the default) draws none.
     public func showingClock(_ setting: NewTabClockSetting?) -> AgentPaneNewTab {

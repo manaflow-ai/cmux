@@ -346,6 +346,26 @@ class IosLiveBuildSlots(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("waiting for a build slot", r.stderr)
 
+    def test_a_build_quiet_past_the_silence_limit_is_stopped_with_a_named_stop(self) -> None:
+        """2026-12-12: an ios-live pair xcodebuild sat 18.7 h with a quiet log. The slot wrapper supervises
+        its build, and a build whose watched log is quiet for IOS_LIVE_SILENCE_S fails the leg (exit 124)."""
+        (self.out / "release").touch()
+        tdir = self.start(1)
+        self.done(tdir)
+        (self.out / "release").unlink()  # the fake tool now waits for ever and writes nothing to run.log
+        env = dict(self.env, PATH=f"{tdir / 'bin'}{os.pathsep}{self.env['PATH']}", FAKE_KEY="quiet",
+                   IOS_LIVE_SILENCE_S="1")
+        t0 = time.time()
+        r = subprocess.run(["xcodebuild", "-scheme", "X", "build"], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 124, r.stderr)
+        self.assertIn("ios-live: STOPPED", r.stderr)
+        self.assertIn("silence watchdog", r.stderr)
+        self.assertLess(time.time() - t0, 25)
+        # A build that ends by itself is left alone and its exit code comes back.
+        (self.out / "release").touch()
+        r = subprocess.run(["cargo", "build"], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def phone_slot(self) -> tuple[Path, dict]:
         """Slot 1 taken by agent-1 and up at the scratch commit, with the pinned xcodegen in place (phone-build needs
         both); the env to run phone-build in."""

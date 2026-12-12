@@ -282,6 +282,11 @@ extension AgentPaneRequest {
                 var pick = AgentPaneRememberedPick(agent: "")
                 pick.dismissesHarnessHint = true
                 self = .rememberNewTab(pick)
+            } else if params?["postOnboardingAgents"] as? String == "dismissed" {
+                // Post-onboarding one-time agent list consumed or dismissed on New Tab.
+                var pick = AgentPaneRememberedPick(agent: "")
+                pick.dismissesPostOnboardingAgents = true
+                self = .rememberNewTab(pick)
             } else {
                 self = .unsupported(method)
             }

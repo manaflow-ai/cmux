@@ -37,8 +37,11 @@ Metrics per turn (ms unless noted; `cold`/`warm` label):
   daemon_cpu_s     acpmux: the daemon's CPU seconds over both turns (shared with every other chat on the Mac)
 
 Output: a Markdown table (median and p90 per arm and metric), one `CLAUDE-VS-ACPMUX {json}` line (every sample;
-`scripts/bench/benches/claude_vs_acpmux.py` ingests it) and, with `--guard`, exit 1 when a guarded p50 is over its
-limit (GUARDS below).
+`scripts/bench/benches/claude_vs_acpmux.py` ingests it). Failed or incomplete cells always exit 1; `--guard` also
+fails when a guarded p50 is over its limit (GUARDS below).
+
+Fleet: use `scripts/measure/claude-vs-acpmux.sh` at a commit already merged into main or feat-cmux-next;
+the controller's reviewed measurement entry points are shell scripts. The Python CLI stays available locally.
 
   python3 scripts/measure/claude-vs-acpmux.py --runs 5
   python3 scripts/measure/claude-vs-acpmux.py --arms mcp --mcp-runs 8 --guard
@@ -51,14 +54,18 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import glob
+import hashlib
 import json
+import math
 import os
 import pty
+import plistlib
 import re
 import select
 import shutil
 import socket
 import statistics
+import struct
 import subprocess
 import sys
 import tempfile
@@ -78,6 +85,69 @@ GUARDS = {
     ("acpmux", "warm", "tool_rt_over_stdio"): 150,
 }
 LINE = "CLAUDE-VS-ACPMUX"
+
+
+def file_identity(command: str) -> dict:
+    """Identify the executable bytes, including launchers, without starting a session."""
+    path = Path(shutil.which(command) or command).expanduser().resolve(strict=True)
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    identity = {"path": str(path), "sha256": digest.hexdigest()}
+    for parent in path.parents:
+        if parent.suffix == ".app":
+            with (parent / "Contents/Info.plist").open("rb") as stream:
+                info = plistlib.load(stream)
+            identity["bundle"] = {key: info.get(key) for key in (
+                "CFBundleIdentifier", "CFBundleShortVersionString", "CFBundleVersion")}
+            break
+    return identity
+
+
+def socket_identity(path: str) -> dict:
+    """Bind an app receipt to the process actually serving its local control socket."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+        peer.settimeout(10)
+        peer.connect(path)
+        if sys.platform == "darwin":
+            pid = peer.getsockopt(0, 2)  # SOL_LOCAL, LOCAL_PEERPID (Darwin sys/un.h)
+        elif hasattr(socket, "SO_PEERCRED"):
+            pid, _, _ = struct.unpack("3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        else:
+            raise RuntimeError("this platform cannot identify the app socket's peer")
+    command = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True,
+                             check=True, timeout=10).stdout.strip()
+    if sys.platform.startswith("linux"):
+        command = os.readlink(f"/proc/{pid}/exe")
+    return {"socket": str(Path(path).resolve()), "pid": pid, **file_identity(command)}
+
+
+def completeness_errors(rows: list[dict], arms: list[str], runs: int, mcp_runs: int) -> list[str]:
+    """Every requested arm/run/turn needs its completion and first-output marks."""
+    errors = []
+    for arm in arms:
+        for run in range(1, (mcp_runs if arms == ["mcp"] else runs) + 1):
+            if arm == "mcp" and run > mcp_runs:
+                continue
+            for turn in (("cold",) if arm == "mcp" else ("cold", "warm")):
+                cell = [row for row in rows if (row.get("arm"), row.get("run"), row.get("turn")) ==
+                        (arm, run, turn)]
+                label = f"run {run} {arm} {turn}"
+                if len(cell) != 1:
+                    errors.append(f"{label}: expected one cell, got {len(cell)}")
+                    continue
+                required = ("initialize", "first_list") if arm == "mcp" else (
+                    "total", "first_tool", "first_block" if arm == "tui" else "first_token")
+                for metric in required:
+                    value = cell[0].get(metric)
+                    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                        errors.append(f"{label}: missing or invalid {metric}")
+    return errors
+
+
+def harness_model(a) -> str:
+    return f"{a.harness.split('/', 1)[0]}/{a.model}"
 
 
 def now() -> float:
@@ -216,6 +286,8 @@ class Turn:
                                                  for c in content):
                 self.mark("tool_result", at)
         elif kind == "result":
+            if e.get("is_error"):
+                raise RuntimeError(f"Claude turn failed: {e.get('result') or e.get('subtype') or 'unknown error'}")
             self.mark("result", at)
             return True
         return False
@@ -244,6 +316,22 @@ class Turn:
 
 # ---- arms --------------------------------------------------------------------------------------------------------
 
+def stop_child(proc):
+    """Reap only the child this arm launched, including failed provider turns."""
+    try:
+        proc.stdin.close()
+    except OSError:
+        pass
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=5)
+    finally:
+        proc.stdout.close()
+
+
 def arm_stdio(a, run: int) -> list[dict]:
     cmd = [a.claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
            "--include-partial-messages", "--model", a.model, "--effort", a.effort, "--dangerously-skip-permissions"]
@@ -255,37 +343,38 @@ def arm_stdio(a, run: int) -> list[dict]:
         proc.stdin.write(json.dumps(obj) + "\n")
         proc.stdin.flush()
 
-    write({"type": "control_request", "request_id": "init-1", "request": {"subtype": "initialize"}})
-    ready = None
-    for line in proc.stdout:
-        if '"control_response"' in line:
-            ready = now()
-            break
-    rows = []
-    with Sampler([proc.pid]) as sampler:
-        for label, text in (("cold", PROMPT), ("warm", WARM_PROMPT)):
-            turn = Turn(now())
-            write({"type": "user", "uuid": str(uuid.uuid4()),
-                   "message": {"role": "user", "content": [{"type": "text", "text": text}]}})
-            for line in proc.stdout:
-                try:
-                    e = json.loads(line)
-                except ValueError:
-                    continue
-                if e.get("type") == "control_request":  # nothing to gate here: allow
-                    write({"type": "control_response", "response": {"subtype": "success",
-                                                                    "request_id": e.get("request_id"),
-                                                                    "response": {}}})
-                if turn.feed(e, now()):
-                    break
-            row = turn.metrics()
-            if label == "cold":
-                row["spawn"] = round((ready - t0) * 1000) if ready else None
-            rows.append({"arm": "stdio", "turn": label, "run": run, **row})
-    rows[-1].update(sampler.result())
-    proc.stdin.close()
-    proc.terminate()
-    return rows
+    try:
+        write({"type": "control_request", "request_id": "init-1", "request": {"subtype": "initialize"}})
+        ready = None
+        for line in proc.stdout:
+            if '"control_response"' in line:
+                ready = now()
+                break
+        rows = []
+        with Sampler([proc.pid]) as sampler:
+            for label, text in (("cold", PROMPT), ("warm", WARM_PROMPT)):
+                turn = Turn(now())
+                write({"type": "user", "uuid": str(uuid.uuid4()),
+                       "message": {"role": "user", "content": [{"type": "text", "text": text}]}})
+                for line in proc.stdout:
+                    try:
+                        e = json.loads(line)
+                    except ValueError:
+                        continue
+                    if e.get("type") == "control_request":  # nothing to gate here: allow
+                        write({"type": "control_response", "response": {"subtype": "success",
+                                                                        "request_id": e.get("request_id"),
+                                                                        "response": {}}})
+                    if turn.feed(e, now()):
+                        break
+                row = turn.metrics()
+                if label == "cold":
+                    row["spawn"] = round((ready - t0) * 1000) if ready else None
+                rows.append({"arm": "stdio", "turn": label, "run": run, **row})
+        rows[-1].update(sampler.result())
+        return rows
+    finally:
+        stop_child(proc)
 
 
 def _events(acpmux_home: Path, sid: str) -> list[dict]:
@@ -325,7 +414,13 @@ def _acp_turns(events: list[dict]) -> list[Turn]:
             turn.feed(msg, at)
         elif kind == "turn_end":
             turn.mark("result", at)
-    return turns
+        elif kind == "turn_error":
+            raise RuntimeError(f"daemon turn failed: {msg.get('error') or msg}")
+        elif kind == "turn_result":
+            if msg.get("status") != "completed":
+                raise RuntimeError(f"daemon turn did not complete successfully: {msg}")
+            turn.mark("confirmed", at)
+    return [turn for turn in turns if "confirmed" in turn.m]
 
 
 def _daemon_pid(home: Path) -> int | None:
@@ -354,9 +449,9 @@ def arm_acpmux(a, run: int, env_extra: dict | None = None) -> list[dict]:
     name = f"bench-acpmux-{os.getpid()}-{run}-{int(now())}"
     home = Path(a.acpmux_home)
     t0 = now()
-    made = subprocess.run([a.acpmux_bin, "new", "-m", a.harness, "-e", a.effort, "--cwd", a.cwd, "--policy",
+    made = subprocess.run([a.acpmux_bin, "new", "-m", harness_model(a), "-e", a.effort, "--cwd", a.cwd, "--policy",
                            "approve-all", "--no-parent", "-d", "--json", "-n", name, "--tag", "priority=interactive",
-                           "--tag", "bench=claude-vs-acpmux"], capture_output=True, text=True, env=env)
+                           "--tag", "bench=claude-vs-acpmux"], capture_output=True, text=True, env=env, check=True)
     spawn = round((now() - t0) * 1000)
     try:
         sid = json.loads(made.stdout)["sessionId"]
@@ -372,7 +467,7 @@ def arm_acpmux(a, run: int, env_extra: dict | None = None) -> list[dict]:
         with Sampler(harness_pids) as sampler, daemon:
             for text in (PROMPT, WARM_PROMPT):
                 subprocess.run([a.acpmux_bin, "send", "--wait", "-q", name, text], capture_output=True, env=env,
-                               timeout=600)
+                               timeout=600, check=True)
         turns = _acp_turns(_events(home, sid))
         rows = []
         for label, turn in zip(("cold", "warm"), turns):
@@ -507,7 +602,12 @@ class App:
                     break
                 buf += chunk
         reply = json.loads(buf or b"{}")
-        return reply.get("result", reply)
+        result = reply.get("result", reply)
+        if reply.get("error") or (isinstance(result, dict) and result.get("error")):
+            raise RuntimeError(f"{method} failed: {reply.get('error') or result['error']}")
+        if "result" not in reply:
+            raise RuntimeError(f"{method} returned no result")
+        return result
 
 
 def arm_gui(a, run: int) -> list[dict]:
@@ -516,51 +616,89 @@ def arm_gui(a, run: int) -> list[dict]:
     app = App(a.app_socket)
     pane = a.pane
     t0 = now()
+    previous = app.rpc("debug.agent_pane", {"action": "chat_state", "pane": pane}, 10) or {}
+    previous_sid = previous.get("sessionId")
     app.rpc("debug.agent_pane", {"action": "new_chat", "pane": pane, "harness": a.harness, "cwd": a.cwd}, 60)
-    rows = []
+    deadline = now() + 60
     sid = None
+    while now() < deadline:
+        state = app.rpc("debug.agent_pane", {"action": "chat_state", "pane": pane}, 10) or {}
+        candidate = state.get("sessionId")
+        if candidate and candidate != previous_sid:
+            sid = candidate
+            break
+        time.sleep(0.05)
+    if not sid:
+        raise RuntimeError("gui did not confirm a fresh session after new_chat")
+    selected = app.rpc("debug.agent_pane", {"action": "set_model", "pane": pane, "model": a.model, "effort": a.effort}, 60)
+    if not isinstance(selected, dict) or selected.get("model") != a.model or selected.get("effort") != a.effort:
+        raise RuntimeError(f"gui did not confirm model and effort: {selected}")
+    daemon = app.rpc("agent.acpmux", {}, 10)
+    if not isinstance(daemon, dict) or not daemon.get("home") or not daemon.get("socket_path"):
+        raise RuntimeError(f"gui did not identify its daemon: {daemon}")
+    daemon_identity = socket_identity(daemon["socket_path"])
+    rows = []
     for label, text in (("cold", PROMPT), ("warm", WARM_PROMPT)):
+        def count(selector, text_only=False):
+            result = app.rpc("debug.agent_pane", {"action": "query", "pane": pane, "selector": selector}, 10)
+            elements = result.get("elements") if isinstance(result, dict) else None
+            if not isinstance(elements, list):
+                raise RuntimeError(f"gui query returned no elements: {result}")
+            return sum(1 for element in elements if not text_only or element.get("text", "").strip())
+        baseline_tool, baseline_text = count(a.tool_selector), count(a.text_selector, text_only=True)
         sent = now()
         app.rpc("debug.agent_pane", {"action": "send_prompt", "pane": pane, "text": text}, 60)
         marks = {}
         deadline = now() + 600
         while now() < deadline:
+            if count(a.tool_selector) > baseline_tool and "first_tool" not in marks:
+                marks["first_tool"] = now()
+            if count(a.text_selector, text_only=True) > baseline_text and "first_token" not in marks:
+                marks["first_token"] = now()
             state = app.rpc("debug.agent_pane", {"action": "chat_state", "pane": pane}, 10) or {}
-            sid = sid or state.get("sessionId")
+            if state.get("sessionId") != sid:
+                raise RuntimeError("gui session changed during measurement")
             if sid and "spawn" not in marks and label == "cold":
                 marks["spawn"] = now()
-            seen = app.rpc("debug.agent_pane", {"action": "query", "pane": pane, "selector": a.tool_selector}, 10)
-            if seen and (seen.get("count") or seen.get("found")) and "first_tool" not in marks:
-                marks["first_tool"] = now()
-            said = app.rpc("debug.agent_pane", {"action": "query", "pane": pane, "selector": a.text_selector}, 10)
-            n = (said or {}).get("count") or 0
-            if n > (1 if label == "warm" else 0) and "first_token" not in marks:
-                marks["first_token"] = now()
-            if state.get("status") in ("ready", "idle") and "first_token" in marks and now() - sent > 1:
+            if state.get("isWorking") is False and "first_token" in marks and now() - sent > 1:
                 marks["total"] = now()
                 break
             time.sleep(0.02)
-        row = {"arm": "gui", "turn": label, "run": run}
+        row = {"arm": "gui", "turn": label, "run": run, "session_id": sid, "model": a.model, "effort": a.effort,
+               "daemon_identity": daemon_identity}
         for k in ("first_tool", "first_token", "total"):
             row[k] = round((marks[k] - sent) * 1000) if k in marks else None
         if label == "cold" and "spawn" in marks:
             row["spawn"] = round((marks["spawn"] - t0) * 1000)
         rows.append(row)
-    if sid and a.acpmux_home:  # the daemon's stamps for the same turns: what the page added on top
-        for row, turn in zip(rows, _acp_turns(_events(Path(a.acpmux_home), sid))):
-            m = turn.metrics()
-            row["start_wait"] = m.get("start_wait")
-            row["daemon_first_token"] = m.get("first_token")
+    turns = _acp_turns(_events(Path(daemon["home"]), sid))
+    if len(turns) != len(rows):
+        raise RuntimeError(f"gui session {sid}: expected {len(rows)} successful terminal receipts, got {len(turns)}")
+    for row, turn in zip(rows, turns):  # this app's daemon stamps: what the page added on top
+        m = turn.metrics()
+        row["start_wait"] = m.get("start_wait")
+        row["daemon_first_token"] = m.get("first_token")
     return rows
+
+
+def mcp_response(stream, request_id: int) -> dict:
+    for line in stream:
+        reply = json.loads(line)
+        if reply.get("id") == request_id:
+            if "error" in reply or "result" not in reply:
+                raise RuntimeError(f"MCP request {request_id} failed: {reply}")
+            return reply
+    raise RuntimeError(f"MCP request {request_id} ended without a response")
 
 
 def arm_mcp(a, run: int) -> list[dict]:
     """A new chat's `cmux mcp serve`, started as acpmux's gateway starts it, to its first `tools/list` answer."""
     env = clean_env()
     name = f"bench-mcp-{os.getpid()}-{run}-{int(now())}"
-    made = subprocess.run([a.acpmux_bin, "new", "-m", a.harness, "-e", a.effort, "--cwd", a.cwd, "--policy",
+    made = subprocess.run([a.acpmux_bin, "new", "-m", harness_model(a), "-e", a.effort, "--cwd", a.cwd, "--policy",
                            "approve-all", "--no-parent", "-d", "--json", "-n", name,
-                           "--tag", "bench=claude-vs-acpmux"], capture_output=True, text=True, env=env)
+                           "--tag", "bench=claude-vs-acpmux"], capture_output=True, text=True, env=env, check=True)
+    proc = None
     try:
         sid = json.loads(made.stdout)["sessionId"]
         launch = json.loads((Path(a.acpmux_home) / "run" / "mcp" / f"{sid}.gateway.json").read_text())["launch"]
@@ -575,17 +713,18 @@ def arm_mcp(a, run: int) -> list[dict]:
             "protocolVersion": "2025-06-18", "capabilities": {},
             "clientInfo": {"name": "claude-code", "version": "bench"}}}) + "\n")
         proc.stdin.flush()
-        proc.stdout.readline()
+        mcp_response(proc.stdout, 1)
         t1 = now()
         proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
         proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}) + "\n")
         proc.stdin.flush()
-        proc.stdout.readline()
+        mcp_response(proc.stdout, 2)
         t2 = now()
-        proc.terminate()
         return [{"arm": "mcp", "turn": "cold", "run": run, "initialize": round((t1 - t0) * 1000),
                  "first_list": round((t2 - t1) * 1000)}]
     finally:
+        if proc is not None:
+            stop_child(proc)
         subprocess.run([a.acpmux_bin, "archive", name], capture_output=True, env=env)
 
 
@@ -646,8 +785,8 @@ def main() -> int:
     p.add_argument("--acpmux-home", default=os.environ.get("ACPMUX_HOME") or str(Path.home() / ".acpmux"))
     p.add_argument("--app-socket", help="gui arm: the app's control socket")
     p.add_argument("--pane", default="focused", help="gui arm: the pane to open chats in")
-    p.add_argument("--tool-selector", default="[data-tool-call-id], .acpmux-tool-call")
-    p.add_argument("--text-selector", default="[data-role=assistant] .markdown, .acpmux-agent-message")
+    p.add_argument("--tool-selector", default="[data-tool-id]")
+    p.add_argument("--text-selector", default=".cv-reply:not(:empty)")
     p.add_argument("--b-acpmux-bin", help="acpmux_b arm: the other build's acpmux")
     p.add_argument("--b-acpmux-home", help="acpmux_b arm: that daemon's ACPMUX_HOME (its socket is acpmux.sock there)")
     p.add_argument("--mcp-command", help="mcp arm: this `cmux` binary in place of the one the gateway would start "
@@ -655,9 +794,35 @@ def main() -> int:
     p.add_argument("--guard", action="store_true", help="exit 1 when a guarded p50 is over its limit")
     p.add_argument("--json", help="write every row here too")
     a = p.parse_args()
-    a.cwd = a.cwd or tempfile.mkdtemp(prefix="claude-vs-acpmux-")
     arms = [x for x in a.arms.split(",") if x]
+    if not arms or len(set(arms)) != len(arms) or any(arm not in ARMS for arm in arms):
+        p.error("--arms must name unique supported arms: " + ",".join(ARMS))
+    if a.runs < 1 or a.mcp_runs < 1:
+        p.error("--runs and --mcp-runs must be positive")
+    a.cwd = a.cwd or tempfile.mkdtemp(prefix="claude-vs-acpmux-")
     rows, errors = [], []
+    identities = {}
+    commands = {}
+    if set(arms) & {"stdio", "tui"}:
+        commands["claude"] = a.claude
+    if set(arms) & {"acpmux", "gui", "mcp", "acpmux_b"}:
+        commands["acpmux"] = a.acpmux_bin
+    if "acpmux_b" in arms:
+        commands["acpmux_b"] = a.b_acpmux_bin
+    if "mcp" in arms and a.mcp_command:
+        commands["mcp"] = a.mcp_command
+    for name, command in commands.items():
+        try:
+            identities[name] = file_identity(command)
+        except (OSError, TypeError, ValueError) as exc:
+            identities[name] = {"error": str(exc)}
+            errors.append(f"{name} identity failed: {exc}")
+    if "gui" in arms:
+        try:
+            identities["app"] = socket_identity(a.app_socket)
+        except (OSError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            identities["app"] = {"error": str(exc)}
+            errors.append(f"app identity failed: {exc}")
     for run in range(1, (a.mcp_runs if arms == ["mcp"] else a.runs) + 1):
         for arm in arms:
             if arm == "mcp" and run > a.mcp_runs:
@@ -671,17 +836,29 @@ def main() -> int:
             except Exception as e:  # one failed run is reported, the rest still count
                 errors.append(f"run {run} {arm}: {e}")
                 print(f"# run {run} {arm} failed: {e}", file=sys.stderr, flush=True)
+    errors.extend(completeness_errors(rows, arms, a.runs, a.mcp_runs))
     summary = summarize(rows)
     print(table(summary, arms))
     env = {"model": a.model, "effort": a.effort, "harness": a.harness, "cwd": a.cwd, "host": socket.gethostname(),
-           "load": os.getloadavg()[0], "prompt": PROMPT}
-    print(f"{LINE} " + json.dumps({"bench": "claude-vs-acpmux", "rows": rows, "errors": errors, "env": env}))
+           "load": os.getloadavg()[0], "prompt": PROMPT, "identities": identities}
+    try:
+        source = subprocess.run(["git", "-C", str(Path(__file__).resolve().parents[2]), "rev-parse", "HEAD"],
+                                capture_output=True, text=True, check=True, timeout=10)
+        env["source_sha"] = source.stdout.strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        env["source_error"] = str(exc)
+        errors.append(f"source identity failed: {exc}")
+    report = {"bench": "claude-vs-acpmux", "rows": rows, "errors": errors, "env": env,
+              "complete": not errors, "requested": {"arms": arms, "runs": a.runs, "mcp_runs": a.mcp_runs}}
+    print(f"{LINE} " + json.dumps(report))
     if a.json:
-        Path(a.json).write_text(json.dumps({"rows": rows, "errors": errors, "env": env}, indent=1))
+        Path(a.json).write_text(json.dumps(report, indent=1))
+    for error in errors:
+        print(f"MEASUREMENT FAILED: {error}", file=sys.stderr)
     failed = guard(summary) if a.guard else []
     for f in failed:
         print(f"GUARD FAILED: {f}", file=sys.stderr)
-    return 1 if failed else 0
+    return 1 if errors or failed else 0
 
 
 if __name__ == "__main__":

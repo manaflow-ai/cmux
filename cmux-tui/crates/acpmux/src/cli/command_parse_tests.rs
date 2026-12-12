@@ -69,7 +69,7 @@ mod deadline_defaults_tests {
 /// purpose, carried as `_meta.acpmux.fanoutOk`; off unless asked.
 mod fanout_ok_tests {
     use crate::cli::command::{Cli, Command};
-    use crate::cli::output::PromptId;
+    use crate::output::PromptId;
     use clap::Parser;
 
     fn parsed(args: &[&str]) -> bool {

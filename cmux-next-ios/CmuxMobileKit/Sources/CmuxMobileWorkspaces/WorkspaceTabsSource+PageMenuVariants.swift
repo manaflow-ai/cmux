@@ -10,7 +10,7 @@ import UIKit
 /// 2026-12-06: "since we have a top drawer menu this native menu has most of its actions
 /// duplicated"). Each prototype keeps every row reachable: the drawer, a card's long-press menu and
 /// the command palette are unchanged, and a page menu opened with no drawer beside it (horizontal
-/// tabs off) stays whole.
+/// tabs off) stays whole. The drawer itself lists about half of the tab's rows (`drawerMenu(for:)`).
 public enum PageMenuVariant: String, CaseIterable, Sendable {
     /// Today's menu: the drawer's rows.
     case full
@@ -55,11 +55,15 @@ extension WorkspaceTabsSource {
         }
     }
 
-    /// The tab's menu where it opens: beside the drawer the page menu is the switch's prototype;
-    /// the drawer itself, and a page menu with no drawer beside it, list every row.
+    /// The tab's menu where it opens: the drawer lists its own rows (`drawerMenu(for:)`); beside
+    /// the drawer the page menu is the switch's prototype (today's: the drawer's rows); a page menu
+    /// with no drawer beside it lists every row.
     public func pageMenu(for kit: TabsKitTab, from surface: TabsKitMenuSurface) -> [[TabsKitMenuItem]] {
-        guard case .pageMenu(besideDrawer: true) = surface else { return pageMenu(for: kit) }
-        return pageMenu(for: kit, variant: .current())
+        switch surface {
+        case .tabDrawer: drawerMenu(for: kit)
+        case .pageMenu(besideDrawer: true): pageMenu(for: kit, variant: .current())
+        case .pageMenu(besideDrawer: false): pageMenu(for: kit)
+        }
     }
 
     /// D: the ≡ opens the tab's drawer (a tab the Mac listed; the screen sharing tab keeps its menu).
@@ -67,10 +71,11 @@ extension WorkspaceTabsSource {
         PageMenuVariant.current() == .drawer && workspaceTab(kit.id) != nil
     }
 
-    /// The page menu as `variant` builds it for `kit` (D's is the drawer's, every row).
+    /// The page menu as `variant` builds it for `kit`: today's and D's are the drawer's rows; the
+    /// prototypes are made of every row of the tab.
     func pageMenu(for kit: TabsKitTab, variant: PageMenuVariant) -> [[TabsKitMenuItem]] {
+        guard variant != .full, variant != .drawer, let tab = workspaceTab(kit.id) else { return drawerMenu(for: kit) }
         let full = pageMenu(for: kit)
-        guard variant != .full, variant != .drawer, let tab = workspaceTab(kit.id) else { return full }
         var rows: [String: TabsKitMenuItem] = [:]
         for item in full.flatMap({ $0 }) where rows[item.id] == nil { rows[item.id] = item }
         if let share = shareItem(tab) { rows[share.id] = share }
@@ -78,7 +83,7 @@ extension WorkspaceTabsSource {
         let ends = [Self.stopAgentItemID, Self.closeTabItemID].compactMap { rows[$0] }
         switch variant {
         case .full, .drawer:
-            return full
+            return drawerMenu(for: kit)
         case .page:
             return [tools, ends].filter { !$0.isEmpty }
         case .submenu:

@@ -51,6 +51,44 @@ fn contents(log: &[(String, Value)]) -> BTreeMap<String, Value> {
     out
 }
 
+/// A call's increments past [`DELTA_BUDGET`] are left out of what is stored, noted; its content,
+/// a held snapshot's stub, and the next call's budget are untouched.
+#[test]
+fn increments_past_the_budget_are_left_out_and_noted() {
+    let piece = "o".repeat(1000);
+    let delta = |id: &str, content: Option<&str>| {
+        let mut u = json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "_meta": {"terminal_output_delta": {"data": piece}}});
+        if let Some(text) = content {
+            u["content"] = json!([{"type": "content", "content": {"type": "text", "text": text}}]);
+        }
+        update(u)
+    };
+    let mut deferral = Deferral::default();
+    let _ = deferral.keep("in", "tool_call", &start("c"), 0, true);
+    let fits = DELTA_BUDGET / 1000;
+    for _ in 0..fits {
+        assert_eq!(deferral.trim_delta("tool_call_update", &delta("c", None), None), None);
+    }
+    let past = deferral.trim_delta("tool_call_update", &delta("c", Some("out")), None).unwrap();
+    assert!(past.pointer("/params/update/_meta/terminal_output_delta").is_none());
+    assert_eq!(past.pointer("/params/update/_meta/acpmux/droppedOutputDelta"), Some(&json!(1000)));
+    assert_eq!(content(&past), content(&delta("c", Some("out"))));
+    // A stub keeps its note of the held content beside the new one.
+    let stub = without_content(&delta("c", Some("out"))).unwrap();
+    let trimmed =
+        deferral.trim_delta("tool_call_update", &delta("c", Some("out")), Some(stub)).unwrap();
+    assert!(trimmed.pointer("/params/update/_meta/acpmux/droppedOutputDelta").is_some());
+    assert!(trimmed.pointer("/params/update/content").is_none());
+    assert!(
+        trimmed
+            .pointer(&format!("/params/update/_meta/acpmux/{}", super::super::superseded::NOTE))
+            .is_some()
+    );
+    // The id's next start is a new call with a new budget.
+    let _ = deferral.keep("in", "tool_call", &start("c"), 1, true);
+    assert_eq!(deferral.trim_delta("tool_call_update", &delta("c", None), None), None);
+}
+
 #[test]
 fn a_running_commands_snapshots_are_stubbed_and_its_newest_stored_before_the_answer() {
     let records = vec![

@@ -31,7 +31,8 @@ import Testing
     @Test func theHostListsDescribeEveryMenu() async throws {
         let (route, _, home) = try await Self.route()
         defer { try? FileManager.default.removeItem(at: home) }
-        #expect(route.hostJSON["show_customize_item"] == true)
+        // Customize Menu… is off until the person turns it on (QuietChromeDefaultsTests).
+        #expect(route.hostJSON["show_customize_item"] == false)
         let workspace = try #require(Self.menu(route, "workspaceRow"))
         #expect(workspace["title"] == "Workspace")
         #expect(workspace["customized"] == false)
@@ -60,8 +61,8 @@ import Testing
         // Saving the generated arrangement is Reset.
         _ = try await route.call(ContextMenusPageProvider.prefix + "set", params: ["menu": "workspaceRow", "layout": generated], context: Self.click)
         #expect(registry.contextMenuLayouts[.workspaceRow] == nil)
-        _ = try await route.call(ContextMenusPageProvider.prefix + "show_item", params: ["show": false], context: Self.click)
-        #expect(route.hostJSON["show_customize_item"] == false)
+        _ = try await route.call(ContextMenusPageProvider.prefix + "show_item", params: ["show": true], context: Self.click)
+        #expect(route.hostJSON["show_customize_item"] == true)
     }
 
     /// A row's icon is `symbol/<name>` on the Settings page: the page serves that prefix (a 404

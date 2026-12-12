@@ -23,6 +23,53 @@ impl std::fmt::Display for OpError {
 
 impl std::error::Error for OpError {}
 
+/// What one call of an op can cost the thread that makes it (RFD 0226, "Determination", sections 1 and 2):
+/// the app's main thread calls `constant` ops inline, calls `derived` ops once per change behind a cache, and
+/// never calls `blocking` ops. Each op declares its class once, in its area's [`Op`] table; an op without one
+/// does not build. The Swift side reads the same table through `ops.classes`
+/// (`HomeRulesOpCostTests` checks the calls the app makes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Cost {
+    /// Pure and fixed-size: a call costs the same whatever the app holds (a key, a flag, a name).
+    Constant,
+    /// Pure and input-sized: a call walks a list, a page or a document the request carries, so the main
+    /// thread makes it once per change and keeps the answer.
+    Derived,
+    /// May wait on a lock, a file, the Keychain or the network: only off the main thread (`async`,
+    /// `nonisolated` in Swift).
+    Blocking,
+}
+
+impl Cost {
+    /// The class's name as `ops.classes` and the Swift table write it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Cost::Constant => "constant",
+            Cost::Derived => "derived",
+            Cost::Blocking => "blocking",
+        }
+    }
+}
+
+/// One op of an area's table: its name (without the area) and its [`Cost`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Op {
+    /// The op's name inside its area (`sections` of `inbox.sections`).
+    pub name: &'static str,
+    /// What a call costs the caller's thread.
+    pub cost: Cost,
+}
+
+/// An [`Op`] table row.
+pub const fn op(name: &'static str, cost: Cost) -> Op {
+    Op { name, cost }
+}
+
+/// Whether `table` has an op named `name`.
+pub fn has(table: &[Op], name: &str) -> bool {
+    table.iter().any(|op| op.name == name)
+}
+
 /// The areas, in the order `ops.list` reports them.
 pub const AREAS: &[&str] = &[
     "inbox",
@@ -56,31 +103,54 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
     }
 }
 
+/// The ops of the area `ops` itself.
+pub const OPS: &[Op] = &[op("list", Cost::Constant), op("classes", Cost::Constant)];
+
+/// An area's op table.
+fn area_table(area: &str) -> &'static [Op] {
+    match area {
+        "ops" => OPS,
+        "inbox" => crate::inbox::OPS,
+        "compose" => crate::compose::OPS,
+        "chief_home" => crate::chief_home::OPS,
+        "chief_brain" => crate::chief_brain::OPS,
+        "chief_settings" => crate::chief_settings::OPS,
+        "cloud" => crate::cloud::OPS,
+        "dock" => crate::dock::OPS,
+        "welcome" => crate::welcome::OPS,
+        "mapping" => crate::mapping::OPS,
+        _ => &[],
+    }
+}
+
+/// Every op, `AREA.NAME` with its [`Cost`], sorted within its area (`ops` first, then [`AREAS`]).
+pub fn op_classes() -> Vec<(String, Cost)> {
+    let mut all = Vec::new();
+    for area in std::iter::once(&"ops").chain(AREAS) {
+        let mut own: Vec<Op> = area_table(area).to_vec();
+        own.sort_unstable_by_key(|op| op.name);
+        all.extend(own.into_iter().map(|op| (format!("{area}.{}", op.name), op.cost)));
+    }
+    all
+}
+
 /// Every op name, `AREA.NAME`, sorted within its area.
 pub fn op_names() -> Vec<String> {
-    let mut names = vec!["ops.list".to_owned()];
-    for area in AREAS {
-        let mut own: Vec<&str> = match *area {
-            "inbox" => crate::inbox::OPS.to_vec(),
-            "compose" => crate::compose::OPS.to_vec(),
-            "chief_home" => crate::chief_home::OPS.to_vec(),
-            "chief_brain" => crate::chief_brain::OPS.to_vec(),
-            "chief_settings" => crate::chief_settings::OPS.to_vec(),
-            "cloud" => crate::cloud::OPS.to_vec(),
-            "dock" => crate::dock::OPS.to_vec(),
-            "welcome" => crate::welcome::OPS.to_vec(),
-            "mapping" => crate::mapping::OPS.to_vec(),
-            _ => Vec::new(),
-        };
-        own.sort_unstable();
-        names.extend(own.into_iter().map(|name| format!("{area}.{name}")));
-    }
-    names
+    op_classes().into_iter().map(|(name, _)| name).collect()
+}
+
+/// The [`Cost`] of the op `op` (`AREA.NAME`), or `None` for an op no table lists.
+pub fn cost_of(op: &str) -> Option<Cost> {
+    let (area, name) = op.split_once('.')?;
+    area_table(area).iter().find(|row| row.name == name).map(|row| row.cost)
 }
 
 fn ops_call(name: &str) -> Result<Value, OpError> {
     match name {
         "list" => Ok(Value::from(op_names())),
+        "classes" => Ok(Value::Object(
+            op_classes().into_iter().map(|(name, cost)| (name, Value::from(cost.name()))).collect(),
+        )),
         _ => Err(OpError::Unknown),
     }
 }

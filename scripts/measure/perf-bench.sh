@@ -224,7 +224,7 @@ if [ "$suite" = xbench ] && [ "$transcriptfling" != off ]; then
   # Report only, under its own bound: a failed run leaves the section saying so, never the step red.
   (cd webviews && { [ -d node_modules ] || bun install --frozen-lockfile >/dev/null; } &&
     ROWS=3000 TRANSCRIPT_ROWS=3000 TRANSCRIPT_FLING_OUT="$PWD/../$out/transcript-fling.jsonl" \
-      perl -e 'alarm shift; exec @ARGV' 900 bun bench/transcript-fling.bench.ts) \
+      perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 900 bun bench/transcript-fling.bench.ts) \
     || echo "PERF-BENCH-TRANSCRIPTFLING run exit $?"
   [ -f "$out/transcript-fling.jsonl" ] && switch_json="$switch_json --transcriptfling $out/transcript-fling.jsonl"
 fi

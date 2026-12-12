@@ -27,8 +27,8 @@ REGISTRY = ROOT / "docs/superseded.toml"
 MOVE_SWIFT = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudMove.swift"
 AGENT_CLI = "cmux-tui/crates/cmux-tui/src/link/agent_cli.rs"
 NEW_PATHS = [
-    "cloud-ts/packages/client/src/move.ts",
-    "cloud-ts/docs/move-and-host-calls.md",
+    "cloud-ts/apps/cmux-bridge/src/cli-moves.ts",
+    "cloud-ts/apps/cmux-bridge/src/moves.ts",
     "cmux-tui/crates/cmux-tui/src/link/sync_cli/project.rs",
     "cmux-tui/crates/cmux-cloud-start-core/src/spare_setup.rs",
     "cmux-tui/crates/cmux-tui/src/link/sync_cli/estimate.rs",
@@ -103,7 +103,7 @@ class SupersededPaths(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("move-to-cloud-agent-transfer", result.stdout)
         self.assertIn("new code inside", result.stdout)
-        self.assertIn("cloud-ts/packages/client/src/move.ts", result.stdout)
+        self.assertIn("cloud-ts/apps/cmux-bridge/src/cli-moves.ts", result.stdout)
 
     def test_naming_the_entry_passes_beside_the_code_in_a_commit_or_in_the_body(self):
         self.repo.append(AGENT_CLI, "fn fix() {} // superseded-ok: move-to-cloud-agent-transfer fix while #1 lands\n")

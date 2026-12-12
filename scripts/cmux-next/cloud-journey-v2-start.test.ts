@@ -50,6 +50,16 @@ describe("a v2 start calls as the install's minted token", () => {
 });
 
 describe("the journey's start goes through the v2 standby claim first", () => {
+  test("prewarm asks for the selected size", async () => {
+    const requests: unknown[] = [];
+    const call: V2Call = async (_method, _route, body) => {
+      requests.push(body);
+      return { status: 200, body: { state: "ready", machineId: "m_standby" } };
+    };
+    await v2Prewarm(call, { agent: "claude", size: "lg", waitMs: 30_000 });
+    expect(requests).toEqual([{ agent: "claude", size: "lg" }]);
+  });
+
   test("a v2 claim is tried first: prewarm, then the thread start, and no v1 machine create", async () => {
     const { call, calls } = fakeApi();
     const v1 = async () => call("POST", "/v1/ops", { op: "cloud.machine.create" });

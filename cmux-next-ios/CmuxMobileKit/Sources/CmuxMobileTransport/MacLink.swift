@@ -88,6 +88,10 @@ public protocol MacLink: AnyObject, Sendable {
     /// keystrokes and their replies, which then never wait behind bulk
     /// output. A link without one opens an ordinary channel.
     func openInputChannel(service: String, args: [String: String]) async throws -> any LinkChannel
+    /// Whether ``openInputChannel(service:args:)`` reaches the same Mac on a lane of this link's own
+    /// (the real link). A link without one (a mock, a preview) says no, and what would use a lane
+    /// stays on the channels it has: the Workspaces list reads its pages on its bound channel.
+    var hasInputLane: Bool { get }
     func ping() async throws -> UInt32
     /// Whether the link is alive within `timeout`: the round trip on the pong,
     /// nil when other frames from the Mac came first (the pong trails a busy
@@ -274,6 +278,7 @@ extension MacLink {
     public var connectedPath: LinkPathKind? { nil }
     public var peerScope: String { "" }
     public var receivedAgo: Duration? { nil }
+    public var hasInputLane: Bool { false }
     public var trafficAgo: Duration? { nil }
 
     /// A link that only pings: the pong or nothing.

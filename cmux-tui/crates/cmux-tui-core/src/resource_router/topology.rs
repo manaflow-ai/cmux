@@ -3,6 +3,8 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
+use crate::panic_free::JsonFields;
+
 use super::{
     ParsedResourceRequest, expected_revision, find_snapshot, mutation_result, optional_string,
     required_string, required_u64, resource_operation_error, validation_error,
@@ -81,7 +83,8 @@ pub(super) fn dispatch(
             get_resource(mux, &request.selectors, ResourceTarget::Screen, "screens")
         }
         ResourceOperation::ScreenLayoutExport => {
-            Ok(get_resource(mux, &request.selectors, ResourceTarget::Screen, "screens")?["layout"]
+            Ok(get_resource(mux, &request.selectors, ResourceTarget::Screen, "screens")?
+                .field("layout")
                 .clone())
         }
         ResourceOperation::PaneList => {
@@ -143,7 +146,8 @@ fn list_resources(
         _ => public_session_snapshot(mux)?,
     };
     let path_index = SnapshotPathIndex::new(&snapshot);
-    let values = snapshot[collection]
+    let values = snapshot
+        .field(collection)
         .as_array()
         .ok_or_else(|| malformed_collection(operation, collection))?
         .iter()
@@ -161,8 +165,7 @@ fn malformed_collection(operation: &str, collection: &str) -> ResourceError {
     )
 }
 
-/// Where each screen, pane and tab of a snapshot is, made one time for a
-/// list's filter.
+/// Where each screen, pane and tab of a snapshot is, made one time for a list's filter.
 pub(super) struct SnapshotPathIndex<'a> {
     workspace_by_screen: HashMap<&'a str, &'a str>,
     screen_by_pane: HashMap<&'a str, &'a str>,
@@ -442,8 +445,8 @@ fn snapshot_mutation_result(
     result_field: &str,
 ) -> Result<Value, ResourceError> {
     let id = result_id(&commit.result, operation, result_field)?;
-    let value = commit.result["public_value"].clone();
-    if !value.is_object() || value["id"].as_str() != Some(id) {
+    let value = commit.result.field("public_value").clone();
+    if !value.is_object() || value.field("id").as_str() != Some(id) {
         return Err(ResourceError::operation_failed(
             operation,
             "topology commit omitted its exact public result",
@@ -504,6 +507,7 @@ mod tests {
             selectors,
             fields: fields.as_object().unwrap().clone(),
             actor: crate::Actor::local_user(),
+            phone_lane: None,
         }
     }
 

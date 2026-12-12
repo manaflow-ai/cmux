@@ -49,16 +49,16 @@ import { RESUME_NOTE_DELAY_MS, useAfterDelay } from "./afterDelay";
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./icons/Icon";
 import { QueuedImages } from "./QueuedImages";
-import type { QueuedVideo } from "./queuedImagesModel";
+import { queuedFileAttachments, queuedTiles, type QueuedVideo } from "./queuedImagesModel";
 import { framesNoteVideo } from "./composer/videoPrompt";
 import type { AcpmuxSnapshot, QueueEdit } from "./model";
 import { resumePausedQueue } from "./queuePause";
-import type { ComposerAttachment } from "./attachments";
+import { withoutAttachedFileNotes, type ComposerAttachment } from "./attachments";
 import { usePaneLanguage, type Translate } from "./i18n";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
 import { KeyHint } from "../../ui/KeyHint";
 
-import { lacksImageBytes, ownQueue, queuedAttachments } from "./conversation/queuedMessages";
+import { lacksImageBytes, ownQueue, queuedPromptRestore } from "./conversation/queuedMessages";
 import { setQueueing, useQueueing } from "./queueing";
 import { AuthorChip } from "./multiplayer/Faces";
 import { pickedSkillsOf, withSkillDollars, withoutSkillDollars, type SlashCommand } from "./slashCommands";
@@ -265,6 +265,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   onLeave,
   onList,
   readImage,
+  readLocalDraft,
+  onRestoreUnavailable,
   onSideChat,
   commands,
   handle,
@@ -314,6 +316,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   onList?(list: HTMLOListElement | null): void;
   /// Reads a queued prompt's image by acpmux id as a data URL (`_acpmux/attachment`).
   readImage?(id: string): Promise<string | undefined>;
+  /// The pane still owns the complete draft while it waits for trust or an agent start.
+  readLocalDraft?(id: string): { text: string; attachments: ComposerAttachment[] } | undefined;
+  onRestoreUnavailable?(message: string): void;
   /// Opens a side chat asking this prompt (as `/btw`) and withdraws it; false when it already started. Absent where no side chat opens.
   onSideChat?(id: string, prompt: string): Promise<boolean>;
   /// The chat's commands: queued prompts read Codex skills `/name`; an edit saves them as `/$name` (slashCommands.ts), including skills added in the edit.
@@ -847,6 +852,22 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       },
     }));
   };
+  // Use the original draft when the pane still holds it. For a daemon-owned
+  // row, a missing attachment must leave the entire prompt queued.
+  const restoreEntry = async (entry: QueuedEntry) => {
+    const local = readLocalDraft?.(entry.id);
+    if (local) return local;
+    try {
+      const restored = await queuedPromptRestore(entry, readImage);
+      if (restored.unavailable !== undefined) {
+        if (mounted.current) onRestoreUnavailable?.(t("attachment.unavailable", { name: restored.unavailable }));
+        return undefined;
+      }
+      return lacksImageBytes(restored.attachments) ? undefined : restored;
+    } catch {
+      return undefined;
+    }
+  };
   const cancelEdit =
     onCancelEdit &&
     (async (entry: QueuedEntry) => {
@@ -854,22 +875,28 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       // editor), so the row is taken back after the answer.
       if (savesPending.current.has(entry.id)) return;
       const began = saveGeneration.current.get(entry.id);
-      const attachments = await queuedAttachments(entry.images, readImage);
-      // An unreadable image would be lost with the row: it stays queued.
-      if (lacksImageBytes(attachments)) return;
+      const restored = await restoreEntry(entry);
+      if (!restored || !mounted.current) return;
       // After images are read the row may be a teammate's or gone: then nothing leaves the queue.
       const now = drawnRows.current.find((row) => row.id === entry.id);
       // A Save begun while images were read changed the row or its editor: don't act on the old text.
       if (!now || theirs(now) || saveGeneration.current.get(entry.id) !== began) return;
       // The un-pop: words return to the composer from where the row draws them (unpopMorph.ts).
       noteUnpopOrigin(rowOf(list.current, entry.id));
-      await act(entry.id, () => onCancelEdit(entry.id, entry.prompt, attachments));
+      await act(entry.id, () => onCancelEdit(entry.id, restored.text, restored.attachments));
     });
-  // A side chat takes only text, so a prompt with images stays queued.
+  const hasAttachments = (entry: QueuedEntry) => {
+    const videos = promptVideos(entry);
+    return (
+      queuedTiles(entry.images ?? [], videos, entry.inlineParts).length > 0 ||
+      queuedFileAttachments(entry.inlineParts, videos, entry.images).length > 0
+    );
+  };
+  // A side chat takes only text, so a prompt with images or file attachments stays queued.
   const sideChat =
     onSideChat &&
     ((entry: QueuedEntry) =>
-      entry.images?.length || entry.held ? undefined : () => act(entry.id, () => onSideChat(entry.id, entry.prompt)));
+      hasAttachments(entry) || entry.held ? undefined : () => act(entry.id, () => onSideChat(entry.id, entry.prompt)));
   // A prompt sent now stays until acpmux takes it: an agent that steers dequeues it once the turn
   // reads it (`dequeued`); otherwise the turn stops and it runs next (`steer`, decided on the agent's
   // `steering`). Hiding it as leaving showed nothing until it ran (live run 2026-10-14). An acpmux
@@ -906,24 +933,27 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           const loaded = await Promise.all(
             targets.map(async (entry) => {
               try {
-                return { entry, attachments: await queuedAttachments(entry.images, readImage) };
+                const restored = await restoreEntry(entry);
+                return restored ? { entry, text: restored.text, attachments: restored.attachments } : undefined;
               } catch {
                 return undefined;
               }
             }),
           );
           if (!mounted.current) return;
-          const ready = loaded.filter((item): item is { entry: QueuedEntry; attachments: ComposerAttachment[] } => {
-            if (!item || lacksImageBytes(item.attachments)) return false;
-            const { entry } = item;
-            const now = drawnRows.current.find((row) => row.id === entry.id);
-            return Boolean(
-              now &&
-              !theirs(now) &&
-              !leavingNow.current.has(entry.id) &&
-              saveGeneration.current.get(entry.id) === began.get(entry.id),
-            );
-          });
+          const ready = loaded.filter(
+            (item): item is { entry: QueuedEntry; text: string; attachments: ComposerAttachment[] } => {
+              if (!item) return false;
+              const { entry } = item;
+              const now = drawnRows.current.find((row) => row.id === entry.id);
+              return Boolean(
+                now &&
+                !theirs(now) &&
+                !leavingNow.current.has(entry.id) &&
+                saveGeneration.current.get(entry.id) === began.get(entry.id),
+              );
+            },
+          );
           if (ready.length === 0) return;
           // Pick the last visible row in the DOM as the unpop origin (folded queues hide tail rows).
           let origin: HTMLElement | undefined;
@@ -948,7 +978,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           if (onPullAll) {
             try {
               const removed = await onPullAll(
-                ready.map(({ entry, attachments }) => ({ id: entry.id, text: entry.prompt, attachments })),
+                ready.map(({ entry, text, attachments }) => ({ id: entry.id, text, attachments })),
               );
               restoreIds(ready.filter((_, index) => !removed[index]).map(({ entry }) => entry.id));
             } catch {
@@ -958,9 +988,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           }
           if (onRemove && restoreAll) {
             const outcomes = await Promise.all(
-              ready.map(async ({ entry, attachments }) => {
+              ready.map(async ({ entry, text, attachments }) => {
                 try {
-                  return (await onRemove(entry.id)) ? { entry, attachments } : undefined;
+                  return (await onRemove(entry.id)) ? { entry, text, attachments } : undefined;
                 } catch {
                   return undefined;
                 }
@@ -969,7 +999,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             const failed: string[] = [];
             const pulled: Array<{ text: string; attachments: ComposerAttachment[] }> = [];
             outcomes.forEach((outcome, index) => {
-              if (outcome) pulled.push({ text: outcome.entry.prompt, attachments: outcome.attachments });
+              if (outcome) pulled.push({ text: outcome.text, attachments: outcome.attachments });
               else failed.push(ready[index]!.entry.id);
             });
             restoreIds(failed);
@@ -977,10 +1007,10 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             return;
           }
           if (onCancelEdit) {
-            for (const { entry, attachments } of [...ready].reverse()) {
+            for (const { entry, text, attachments } of [...ready].reverse()) {
               if (!mounted.current) return;
               try {
-                const done = await onCancelEdit(entry.id, entry.prompt, attachments);
+                const done = await onCancelEdit(entry.id, text, attachments);
                 if (!done) restoreIds([entry.id]);
               } catch {
                 restoreIds([entry.id]);
@@ -1052,7 +1082,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     const next = withRequest(entry.prompt, withSkillDollars(text.trim(), skills, pickedSkillsOf(entry.prompt, skills)));
     // Text alone keeps every image; a removed image sends the rest.
     const removed = kept.length < images.length;
-    if (!next || (next === entry.prompt && !removed) || !onChange) return;
+    const keepsMedia =
+      kept.length > 0 ||
+      queuedTiles([], undefined, entry.inlineParts).length > 0 ||
+      queuedFileAttachments(entry.inlineParts).length > 0;
+    if ((!next && !keepsMedia) || (next === entry.prompt && !removed) || !onChange) return;
     const edit: QueueEdit = removed
       ? { op: "update", text: next, images: kept.map((image) => image.id) }
       : { op: "update", text: next };
@@ -1313,7 +1347,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           initial={
             draft.current?.id === entry.id
               ? draft.current.text
-              : withoutSkillDollars(withoutAnnotationsBlock(entry.prompt), skills)
+              : withoutSkillDollars(withoutAttachedFileNotes(withoutAnnotationsBlock(entry.prompt)), skills)
           }
           onInput={(text) => (draft.current = { id: entry.id, original: entry.prompt, text })}
           onDone={(text) => (text === undefined ? cancel(index) : save(entry, text))}
@@ -1347,16 +1381,20 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                 )}
               </>
             ) : (
-              <QueuedPromptWords prompt={withoutAnnotationsBlock(entry.prompt)} skills={skills} />
+              <QueuedPromptWords
+                prompt={withoutAttachedFileNotes(withoutAnnotationsBlock(entry.prompt))}
+                skills={skills}
+              />
             )}
           </span>
         </button>
       )}
       {editing !== entry.id && actions(entry)}
-      {/* Under the text, in its column. */}
+      {/* Under the text, in its column (or on row 1 when the queued follow-up has no text). */}
       <QueuedImages
         videos={promptVideos(entry)}
         images={entry.images ?? []}
+        inlineParts={entry.inlineParts}
         dropped={editing === entry.id ? dropped : undefined}
         t={t}
         read={readImage}
@@ -1462,6 +1500,15 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           <li
             className="acpmux-queued"
             data-reveal-host=""
+            data-media-only={
+              editing !== entry.id &&
+              !entry.author &&
+              !entry.retry &&
+              !withoutAttachedFileNotes(withoutAnnotationsBlock(entry.prompt)).trim() &&
+              hasAttachments(entry)
+                ? ""
+                : undefined
+            }
             key={entry.id}
             data-prompt-id={entry.id}
             aria-keyshortcuts={

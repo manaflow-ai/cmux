@@ -4,12 +4,12 @@
 //! step whose dependency did not pass is `skip`. One JSON line per step as
 //! it finishes, then `{"report":{...}}`. Without `fix` nothing changes.
 
-use crate::cli::errors::{AppError, Code};
-use crate::cli::host_peering::{self, PeerTarget};
 use crate::cli::host_steps::{REASON_NOT_THIS_PROGRAM, Report, Step, StepResult, StepState};
-use crate::cli::hosts::{self, DAEMON_BIN, Remote, SshRemote};
 use crate::client::Client;
+use crate::errors::{AppError, Code};
 use crate::harness_health::channel::quote as shell_quote;
+use crate::host_peering::{self, PeerTarget};
+use crate::hosts::{self, DAEMON_BIN, Remote, SshRemote};
 use anyhow::Result;
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
@@ -348,7 +348,7 @@ fn fail(step: Step, detail: impl Into<String>, fix: impl Into<String>) -> StepRe
 
 /// Why `ssh -o BatchMode=yes HOST true` failed, from its stderr.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SshFailure {
+pub(crate) enum SshFailure {
     NoRoute,
     SshOff,
     KeyRejected,
@@ -361,7 +361,7 @@ pub(super) enum SshFailure {
 }
 
 impl SshFailure {
-    pub(super) fn of(stderr: &str) -> Self {
+    pub(crate) fn of(stderr: &str) -> Self {
         let s = stderr.to_ascii_lowercase();
         let any = |needles: &[&str]| needles.iter().any(|n| s.contains(n));
         // ssh prints the host key warning before anything else it reports.
@@ -399,7 +399,7 @@ impl SshFailure {
         }
     }
 
-    pub(super) fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::NoRoute => "no route to the host",
             Self::SshOff => "ssh is off (connection refused)",
@@ -535,7 +535,7 @@ const PROBE_BINS: &str = r#"seen=; for b in "$(command -v acpmux 2>/dev/null)" ~
 /// starts there runs in (`linux_sandbox::bwrap::probe`'s flags): `ok`,
 /// `broken` (installed, but too old or user namespaces are off), `missing`,
 /// or `n/a` off Linux.
-const PROBE_BWRAP: &str = super::host_sandbox::PROBE;
+const PROBE_BWRAP: &str = crate::cli::host_sandbox::PROBE;
 
 /// [`PROBE_BWRAP`], [`PROBE_BINS`], then the remote daemon config.
 fn probe_script() -> String {

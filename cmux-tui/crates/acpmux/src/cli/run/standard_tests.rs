@@ -35,7 +35,7 @@ fn an_answer_runs_where_it_says_and_an_old_one_here() {
     let placed = json!({"sessionId": "s1", "peer": "far", "_meta": {"acpmux": {
         "placedOn": "far", "placement": {"version": 1, "reason": "over-cap"}}}});
     assert_eq!(super::placed_on(&placed).as_deref(), Some("far"));
-    assert_eq!(crate::cli::resolve::routed_id(&placed).unwrap(), "far/s1");
+    assert_eq!(crate::resolve::routed_id(&placed).unwrap(), "far/s1");
 }
 
 #[test]

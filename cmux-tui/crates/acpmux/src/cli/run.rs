@@ -2,12 +2,12 @@
 
 use crate::cli::command::*;
 use crate::cli::host_budget::{host_pressure_line, warn_host_pressure};
-use crate::cli::output::*;
 use crate::cli::session_folder::new_session_cwd;
 use crate::cli::{errors, orchestrate};
 use crate::client::Client;
 use crate::config::{Config, home};
 use crate::daemon::connect;
+use crate::output::*;
 use crate::rpc::method;
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
@@ -49,7 +49,7 @@ pub(crate) async fn run_client(cmd: Command, json_out: bool, suppress_reads: boo
 }
 
 pub(crate) async fn resolve_id(client: &Client, key: &str) -> Result<String> {
-    crate::cli::resolve::routed_id(&session_info(client, key, true).await?)
+    crate::resolve::routed_id(&session_info(client, key, true).await?)
 }
 
 /// Resolve the name and read its record in one request. Identity-only callers can use the
@@ -69,8 +69,8 @@ pub(crate) async fn session_info(client: &Client, key: &str, row_will_do: bool) 
         Ok(v) => Ok(v),
         // A row `ls` lists from the send relay (`send_relay.rs`) is no session here: the refusal
         // says what reaches it and carries its row.
-        Err(e) if crate::cli::send_relay::no_such_session(&e) => {
-            use crate::cli::send_relay::{Lookup, listed_refusal, listed_row, unknown_refusal};
+        Err(e) if crate::send_relay::no_such_session(&e) => {
+            use crate::send_relay::{Lookup, listed_refusal, listed_row, unknown_refusal};
             Err(match listed_row(&key).await {
                 Lookup::Listed(row) => listed_refusal(&key, row).into(),
                 Lookup::NotListed => e,
@@ -150,7 +150,7 @@ mod tests {
             let client = Client::connect(&socket).await.unwrap();
             let error = resolve_id(&client, "peer/name").await.unwrap_err();
             server.await.unwrap();
-            assert_eq!(crate::cli::send_relay::no_such_session(&error), should_relay, "{error}");
+            assert_eq!(crate::send_relay::no_such_session(&error), should_relay, "{error}");
         }
     }
 }

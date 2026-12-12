@@ -7,9 +7,9 @@ import AppKit
 struct HomeChiefOnboardingInk { // theme-fixed: the lab's measured iMessage page, scoped to Meet Chief
     var page, card, raised, separator, separatorStrong, inset, insetStrong, hover, selection, ring, track, field, fieldBorder: NSColor
     var text, secondary, tertiary, switchOff, switchOn, monogramTop, monogramBottom: NSColor
-    /// The Free tag's fill and text (`--cmux-free-bg`, `--cmux-free-text`), and the radio's blue (`--cmux-blue`).
-    var freeFill, freeText, blue: NSColor
-    /// The Particle-1 notice's fill, border, icon and text (`--cmux-warn-*`).
+    /// The radio's blue (`--cmux-blue`).
+    var blue: NSColor
+    /// A warning's fill, border, icon and text (`--cmux-warn-*`).
     var warnFill, warnBorder, warnIcon, warnText: NSColor
     /// The dark set.
     var isDark: Bool
@@ -29,7 +29,7 @@ struct HomeChiefOnboardingInk { // theme-fixed: the lab's measured iMessage page
         track: black(0.32), field: black(0.28), fieldBorder: white(0.13),
         text: rgb(0xF5F5F7), secondary: rgb(0xA1A1A6), tertiary: rgb(0x75757B), switchOff: white(0.17), switchOn: rgb(0x34C759),
         monogramTop: rgb(0x8D909B), monogramBottom: rgb(0x686B75),
-        freeFill: NSColor(srgbRed: 48 / 255, green: 209 / 255, blue: 88 / 255, alpha: 0.15), freeText: rgb(0x56DF78), blue: rgb(0x0A84FF), // colour-allow: the Meet Chief lab's measured Messages palette
+        blue: rgb(0x0A84FF),
         warnFill: NSColor(srgbRed: 1, green: 159 / 255, blue: 10 / 255, alpha: 0.09), // colour-allow: the Meet Chief lab's measured Messages palette
         warnBorder: NSColor(srgbRed: 1, green: 159 / 255, blue: 10 / 255, alpha: 0.24), warnIcon: rgb(0xFFB340), warnText: rgb(0xD1D1D6), // colour-allow: the Meet Chief lab's measured Messages palette
         isDark: true)
@@ -41,7 +41,7 @@ struct HomeChiefOnboardingInk { // theme-fixed: the lab's measured iMessage page
         track: black(0.07), field: rgb(0xFFFFFF), fieldBorder: black(0.15),
         text: rgb(0x141416), secondary: rgb(0x5C5C62), tertiary: rgb(0x86868B), switchOff: black(0.16), switchOn: rgb(0x34C759),
         monogramTop: rgb(0xA9ADB9), monogramBottom: rgb(0x868A97),
-        freeFill: NSColor(srgbRed: 36 / 255, green: 138 / 255, blue: 61 / 255, alpha: 0.11), freeText: rgb(0x1B7A34), blue: rgb(0x007AFF), // colour-allow: the Meet Chief lab's measured Messages palette
+        blue: rgb(0x007AFF),
         warnFill: NSColor(srgbRed: 1, green: 149 / 255, blue: 0, alpha: 0.09), // colour-allow: the Meet Chief lab's measured Messages palette
         warnBorder: NSColor(srgbRed: 204 / 255, green: 112 / 255, blue: 0, alpha: 0.24), warnIcon: rgb(0xC46B00), warnText: rgb(0x45454B), // colour-allow: the Meet Chief lab's measured Messages palette
         isDark: false)

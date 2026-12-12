@@ -29,6 +29,9 @@ codex="$(command -v codex || true)"
 # codex=VERSION runs that release (an older Codex: the pool must stay off and the chat keep its own).
 if [ "$pinned" = 1 ] || [ -z "$codex" ] || ! "$codex" app-server --help 2>/dev/null | grep -q 'unix://'; then
   scratch="$(mktemp -d)"
+  trap 'rm -rf -- "$scratch"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   npm install --silent --prefix "$scratch" "@openai/codex@$codex_version" >/dev/null
   codex="$scratch/node_modules/.bin/codex"
 fi

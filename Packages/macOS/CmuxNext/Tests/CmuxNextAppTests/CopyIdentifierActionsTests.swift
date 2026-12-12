@@ -78,21 +78,30 @@ struct CopyIdentifierActionsTests {
         #expect(f.copied.text == "workspace_id=\(Self.workspaceID)\npane_id=\(Self.paneID)\nsurface_id=\(Self.tabID)")
     }
 
-    /// Classic's places: the workspace row menu (Copy Workspace ID, Copy Workspace Link), the pane
-    /// and tab menus (Copy Pane ID), the terminal's right-click menu (Copy IDs).
-    @Test func theMenusOfferThemWhereClassicDoes() {
+    /// The menu redesign (a6787f360cb, #76346) replaced the menus' Copy ID rows with one contextual Copy Link
+    /// each: the workspace row offers Copy Workspace Link, the pane Copy Pane Link, the tab Copy Tab Link, and
+    /// the terminal's right-click none. The ID copies stay palette and CLI commands, trimmed (`pointerMenuTrim`).
+    @Test func theMenusOfferCopyLinksAndTheIDCopiesAreTrimmed() throws {
         let f = Self.fixture()
         let registry = f.services.registry
         let row = Self.runs(registry.makeContextMenu(for: .workspaceRow, target: ActionTargetRef(kind: .workspace, id: f.workspace.id)))
-        #expect(row.contains("palette.copyWorkspaceID"))
         #expect(row.contains("palette.copyWorkspaceLink"))
+        #expect(!row.contains("palette.copyWorkspaceID"))
         let pane = Self.runs(registry.makeContextMenu(for: .pane, target: ActionTargetRef(kind: .pane, id: f.pane.id)))
-        #expect(pane.contains("palette.copyPaneID"))
+        #expect(pane.contains("palette.copyPaneLink"))
+        #expect(!pane.contains("palette.copyPaneID"))
         let tab = Self.runs(PaneController.tabMenu(f.tab.id, tab: f.tab, keepsTab: false, sameKind: .terminal, registry: registry))
-        #expect(tab.contains("palette.copyPaneID"))
-        #expect(tab.contains("palette.copyIdentifiers"))
+        #expect(tab.contains("palette.copySurfaceLink"))
+        #expect(!tab.contains("palette.copyPaneID"))
+        #expect(!tab.contains("palette.copyIdentifiers"))
         let terminal = Self.runs(registry.makeContextMenu(for: .terminalSelection, target: ActionTargetRef(kind: .tab, id: f.tab.id)))
-        #expect(terminal.contains("palette.copyIdentifiers"))
-        #expect(terminal.contains("palette.copySurfaceLink"))
+        #expect(!terminal.contains("palette.copyIdentifiers"))
+        #expect(!terminal.contains("palette.copySurfaceLink"))
+        for id: ActionID in ["palette.copyWorkspaceID", "palette.copyPaneID", "palette.copySurfaceID", "palette.copyIdentifiers"] {
+            let descriptor = try #require(ActionCatalog.all.first { $0.id == id })
+            #expect(descriptor.surfacePlan.contextMenus.isEmpty, "\(id)")
+            #expect(descriptor.surfacePlan.contextMenuExemption == .pointerMenuTrim, "\(id)")
+            #expect(descriptor.surfacePlan.palette.isOffered, "\(id)")
+        }
     }
 }

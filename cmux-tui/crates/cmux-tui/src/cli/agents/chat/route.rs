@@ -1,0 +1,191 @@
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use crate::cli::mcp::{self, CallFailure, FailureKind};
+use crate::cli::{GlobalArgs, app, chief_target, wire};
+
+use super::{
+    Chat, acp, not_run, session_snapshot, session_workspace_keys, shown_in_session, workspace_key,
+};
+
+/// Pins the GUI, its ACP backend, and the terminal daemon used for scope and placement.
+pub(in crate::cli::agents) struct ChatRoute {
+    pub(in crate::cli::agents) global: GlobalArgs,
+    pub(in crate::cli::agents) acpmux: Option<PathBuf>,
+}
+
+pub(in crate::cli::agents) enum ChatTarget {
+    ExistingChat,
+    NewChat { in_existing_workspace: bool },
+}
+
+impl ChatRoute {
+    pub(in crate::cli::agents) fn resolve(
+        global: &GlobalArgs,
+        target: ChatTarget,
+    ) -> Result<Self, CallFailure> {
+        let mut route = Self { global: global.clone(), acpmux: None };
+        let daemon = wire::resolve_socket_with_origin(global);
+        let chief_owner_fallback = global.app_socket.is_none()
+            && global.socket.is_none()
+            && global.session.is_none()
+            && matches!(&daemon, Ok((path, false))
+                if std::env::var_os(chief_target::OWNER_KEY)
+                    .is_some_and(|owner| Path::new(&owner) == path));
+        // Existing chats in Chief's owner daemon stay reachable while the app links are
+        // unpublished. New chats can use the live app as soon as its control socket answers.
+        if chief_owner_fallback && matches!(target, ChatTarget::ExistingChat) {
+            return Ok(route);
+        }
+        let Ok(socket) = app::socket_path(global) else { return Ok(route) };
+        route.global.app_socket = Some(socket);
+        // An explicit app choice overrides the terminal's inherited daemon. Check
+        // both routes when the caller also passed --socket or --session.
+        let daemon_named = global.session.is_some()
+            || global.socket.is_some()
+            || (global.app_socket.is_none()
+                && !chief_owner_fallback
+                && matches!(&daemon, Ok((_, false))));
+        let app_only = global.app_socket.is_some() && !daemon_named;
+        let needs_daemon = match target {
+            ChatTarget::ExistingChat => true,
+            ChatTarget::NewChat { in_existing_workspace } => in_existing_workspace,
+        };
+        let answer = match mcp::agent_app(
+            &route.global,
+            "agent.acpmux",
+            json!({"include_daemon": needs_daemon || daemon_named}),
+            app::READ_TIMEOUT,
+            None,
+        ) {
+            Ok(answer) => answer,
+            // A named daemon remains reachable when the app is stopped or restarting.
+            Err(error)
+                if error.get("code").and_then(Value::as_str) == Some("app.unreachable")
+                    && daemon_named
+                    && error.get("retryable").and_then(Value::as_bool) == Some(true) =>
+            {
+                return Ok(route);
+            }
+            Err(error)
+                if app_only
+                    || (global.app_socket.is_some()
+                        && matches!(
+                            error.get("code").and_then(Value::as_str),
+                            Some("app.transport" | "app.unreachable")
+                        )) =>
+            {
+                return Err(CallFailure {
+                    kind: FailureKind::NotRun,
+                    error,
+                    idempotency_key: None,
+                });
+            }
+            Err(_) => return Ok(route),
+        };
+        let reported_acpmux = acpmux_path(&answer);
+        if app_only && !reported_acpmux.as_ref().is_some_and(|path| path.is_absolute()) {
+            return Err(CallFailure::local(
+                FailureKind::NotRun,
+                "app.no_acpmux",
+                "the selected cmux app did not report its acpmux socket",
+            ));
+        }
+        route.acpmux = reported_acpmux.filter(|path| !same_socket(&acp::own_socket(), path));
+        let no_daemon = || {
+            CallFailure::local(
+                FailureKind::NotRun,
+                "socket.no_daemon",
+                "the selected cmux app has no connected local daemon",
+            )
+        };
+        if let Some(value) = answer.get("daemon_socket_path") {
+            let path = value
+                .as_str()
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .ok_or_else(no_daemon)?;
+            if daemon_named {
+                let (named, _) = daemon.map_err(|error| CallFailure {
+                    kind: FailureKind::NotRun,
+                    error: wire::resolve_failure(&error),
+                    idempotency_key: None,
+                })?;
+                if !same_socket(&named, &path) {
+                    return Err(not_run(
+                        "socket.app_daemon_mismatch",
+                        "the named daemon belongs to a different session than the selected cmux app",
+                        json!({"daemon_socket_path": named, "app_daemon_socket_path": path}),
+                    ));
+                }
+            }
+            // Check the app-derived endpoint before a targeted start can create a chat.
+            cmux_tui_core::server::verify_session_socket_directory(&path).map_err(|error| {
+                not_run("socket.invalid", error.to_string(), json!({"daemon_socket_path": path}))
+            })?;
+            route.global.paired_daemon_socket = Some(path);
+        } else if app_only && needs_daemon {
+            return Err(no_daemon());
+        }
+        Ok(route)
+    }
+}
+
+/// One socket can be named two ways (`/tmp` and `/private/tmp`, a relative path).
+fn same_socket(left: &Path, right: &Path) -> bool {
+    left == right
+        || matches!(
+            (std::fs::canonicalize(left), std::fs::canonicalize(right)),
+            (Ok(left), Ok(right)) if left == right
+        )
+}
+
+fn acpmux_path(answer: &Value) -> Option<PathBuf> {
+    answer.get("socket_path")?.as_str().filter(|path| !path.is_empty()).map(PathBuf::from)
+}
+
+/// The socket of the acpmux the cmux app's own chats use (`agent.acpmux`), when the app
+/// answers and it is not the one `cmux acp` reaches from here; None otherwise.
+pub(in crate::cli) fn app_acpmux(global: &GlobalArgs) -> Option<PathBuf> {
+    let answer = mcp::agent_app(global, "agent.acpmux", json!({}), app::READ_TIMEOUT, None).ok()?;
+    acpmux_path(&answer).filter(|path| !same_socket(&acp::own_socket(), path))
+}
+
+pub(super) fn scoped_chat_on(route: &ChatRoute, target: &str) -> Result<Chat, CallFailure> {
+    let global = &route.global;
+    let not_found = |error: String| {
+        not_run(
+            "selector.not_found",
+            format!("no agent chat matches {target:?}: {error}"),
+            json!({"scope": "chat", "selector": target}),
+        )
+    };
+    let ((chat, info), app) = if global.paired_daemon_socket.is_some() {
+        (acp::lookup(target, route.acpmux.as_deref()).map_err(not_found)?, route.acpmux.clone())
+    } else {
+        match acp::lookup(target, None) {
+            Ok(found) => (found, None),
+            Err(error) => {
+                let Some(app) = &route.acpmux else { return Err(not_found(error)) };
+                (acp::lookup(target, Some(app)).map_err(not_found)?, Some(app.clone()))
+            }
+        }
+    };
+    let workspace =
+        info.pointer("/sessionEnv/CMUX_WORKSPACE_ID").and_then(Value::as_str).map(workspace_key);
+    let snapshot = session_snapshot(global)?;
+    let in_workspace =
+        workspace.as_ref().is_some_and(|key| session_workspace_keys(&snapshot).contains(key));
+    // A chat that came here by a move (Bring Back Local, `cmux link agent move`) runs with no
+    // workspace in its env: the move's guard clears the env it brought (`transfer_guard.rs`), and
+    // the app shows it in a workspace it opened for it. Its tab there puts it in this session.
+    if !in_workspace && !shown_in_session(global, &snapshot, &chat) {
+        return Err(not_run(
+            "chat.out_of_scope",
+            format!("chat {chat} does not run in a workspace of this cmux session"),
+            json!({"scope": "chat", "selector": target, "chat": chat}),
+        ));
+    }
+    Ok(Chat { id: chat, app })
+}

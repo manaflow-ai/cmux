@@ -11,7 +11,6 @@
 //! `user_message` and `queued` records as UTF-16 ranges of the text, so the chat folds each
 //! into a "Pasted text" chip.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, StoreMode};

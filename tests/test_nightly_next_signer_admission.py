@@ -68,6 +68,40 @@ class ReservationTests(unittest.TestCase):
         other.acquire(SECOND, wait=0, terminal=active)
         self.assertEqual(other.read()[1], SECOND)
 
+    def test_exit_if_building_ends_a_duplicate_at_once_instead_of_waiting(self):
+        self.acquire(FIRST)
+        active = Mock(return_value=False)
+        with self.assertRaises(admission.Duplicate):
+            self.reservation.acquire(
+                SECOND, wait=21600, terminal=active, clock=lambda: self.now, sleep=self.sleep,
+                exit_if_building=True,
+            )
+        self.assertEqual(self.now, 0)
+        self.assertEqual(self.sleeps, [])
+        self.assertEqual(active.call_args_list, [call(FIRST)])
+        self.assertEqual(self.reservation.read()[1], FIRST)
+
+    def test_exit_if_building_still_takes_over_a_finished_owner(self):
+        self.acquire(FIRST)
+        finished = Mock(return_value=True)
+        self.reservation.acquire(
+            SECOND, wait=21600, terminal=finished, clock=lambda: self.now, sleep=self.sleep,
+            exit_if_building=True,
+        )
+        self.assertEqual(self.reservation.read()[1], SECOND)
+        self.assertEqual(self.sleeps, [])
+
+    def test_exit_if_building_waits_while_the_owner_status_is_unknown(self):
+        self.acquire(FIRST)
+        unknown = Mock(return_value=None)
+        with self.assertRaisesRegex(admission.AdmissionError, "Could not verify") as raised:
+            self.reservation.acquire(
+                SECOND, wait=30, terminal=unknown, clock=lambda: self.now, sleep=self.sleep,
+                exit_if_building=True,
+            )
+        self.assertNotIsInstance(raised.exception, admission.Duplicate)
+        self.assertEqual(self.reservation.read()[1], FIRST)
+
     def test_contender_can_take_over_released_key_without_status_read(self):
         self.acquire(FIRST)
 
@@ -210,6 +244,33 @@ class GitHubTests(unittest.TestCase):
             api.return_value = [{"jobs": jobs}]
             with self.assertRaises(admission.AdmissionError):
                 admission.exact_status(REPO, API, SIGNER, read_api=api)
+
+
+class GithubJsonPagingTests(unittest.TestCase):
+    # `gh api --paginate` is one unbounded call the gh quota wrapper refuses (tests/test_gh_pages.py):
+    # the jobs list is read one bounded page per call and stops at the first short page.
+    def run_pages(self, sizes):
+        calls = []
+
+        def fake_run(args, **_kwargs):
+            calls.append(args)
+            jobs = [{"id": i} for i in range(sizes[len(calls) - 1])]
+            return Mock(stdout=json.dumps({"total_count": 0, "jobs": jobs}).encode())
+
+        with patch.dict(admission.os.environ, {"GH_TOKEN": "t"}), patch.object(admission.subprocess, "run", fake_run):
+            pages = admission.github_json(f"{REPO}/actions/runs/1/attempts/1/jobs?per_page=100", paginate=True)
+        return calls, pages
+
+    def test_pages_are_read_one_bounded_call_each_without_the_paginate_flag(self):
+        calls, pages = self.run_pages([100, 7])
+        self.assertEqual([len(page["jobs"]) for page in pages], [100, 7])
+        self.assertEqual([args[-1] for args in calls], [f"{REPO}/actions/runs/1/attempts/1/jobs?per_page=100&page={n}"
+                                                       for n in (1, 2)])
+        self.assertFalse(any("--paginate" in args for args in calls))
+
+    def test_a_list_past_the_page_cap_is_an_error_not_a_short_answer(self):
+        with self.assertRaises(admission.AdmissionError):
+            self.run_pages([100] * (admission.PUBLIC_MAX_JOB_PAGES + 1))
 
 
 class KeyTests(unittest.TestCase):

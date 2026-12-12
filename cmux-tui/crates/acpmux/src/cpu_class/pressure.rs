@@ -368,3 +368,13 @@ mod imp {
 mod imp {
     pub(super) fn run() {}
 }
+
+/// Wakes the hub's CPU class loop (`hub/cpu_pressure.rs`) before its next tick: a turn the person
+/// waits on just started.
+pub(crate) static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// A turn the person waits on started: its harness leaves background class now, not within a
+/// tick.
+pub(crate) fn wake() {
+    WAKE.notify_one();
+}

@@ -57,4 +57,4 @@ moves.
 
 | Part | Exists | Where | Next |
 | --- | --- | --- | --- |
-| Journey tests | `first-user-journey-web.yml`, `first-user-journey-ios.yml`, `cloud-journey-teammate.yml`, `cloud-journey-prod.yml`, `cloud-journey-pr.yml`, `cloud-composer-journey.yml`, `auto-journey.yml` | `.github/workflows/` | Report each one's latest result next to this page. |
+| Journey tests | `first-user-journey-web.yml`, `first-user-journey-ios.yml`, `cloud-journey-teammate.yml`, `cloud-journey-prod.yml`, `cloud-journey-pr.yml`, `cloud-composer-journey.yml` | `.github/workflows/` | Report each one's latest result next to this page. |

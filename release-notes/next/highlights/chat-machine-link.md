@@ -1,6 +1,6 @@
 title: A chat on another machine says when its link drops
 category: improved
-docs: https://cmux.com/docs/next/remote
+docs: https://cmux.com/next/docs/remote
 gallery: agent-pane.machine-link/named-reconnecting
 before: agent-pane.machine-link/before
 

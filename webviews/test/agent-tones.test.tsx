@@ -11,8 +11,10 @@ import {
   agentTone,
   agentTones,
   hashTone,
+  pinAgentTone,
   resetAgentTones,
 } from "../src/agent-session/acpmux/subagents/agentTones";
+import { sessionAdoption } from "../src/agent-session/acpmux/newtab/adoption";
 import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
 
 const agent = (id: string, startedAt: number) =>
@@ -83,5 +85,38 @@ describe("agent tones", () => {
   test("ids spread over every tone", () => {
     const tones = new Set(Array.from({ length: 200 }, (_, index) => hashTone(`toolu_${index}`)));
     expect([...tones].sort((a, b) => a - b)).toEqual(Array.from({ length: AGENT_TONES }, (_, tone) => tone));
+  });
+
+  test("pinAgentTone preserves the parent chat's tone across siblings in a fresh page", () => {
+    const id = CLASHING[2]!;
+    const pinnedTone = (hashTone(id) + 2) % AGENT_TONES;
+    pinAgentTone(id, pinnedTone);
+    expect(agentTone(id)).toBe(pinnedTone);
+    // Even with more than AGENT_TONES siblings starting earlier, the pinned agent keeps the parent's color.
+    const many = [...Array.from({ length: 12 }, (_, index) => agent(`earlier_${index}`, index)), agent(id, 999)];
+    const tones = agentTones(many);
+    expect(tones.get(id)).toBe(pinnedTone);
+    expect(agentTone(id)).toBe(pinnedTone);
+    // Invalid tones are ignored.
+    pinAgentTone(id, -1);
+    pinAgentTone(id, AGENT_TONES);
+    pinAgentTone(id, 1.5);
+    expect(agentTone(id)).toBe(pinnedTone);
+  });
+
+  test("sessionAdoption parses valid subagentTone and drops invalid values", () => {
+    expect(sessionAdoption({ sessionId: "s-1", revealTurn: "subagent:a1", subagentTone: 3 })).toEqual({
+      sessionId: "s-1",
+      revealTurn: "subagent:a1",
+      subagentTone: 3,
+    });
+    expect(sessionAdoption({ sessionId: "s-1", revealTurn: "subagent:a1", subagentTone: 99 })).toEqual({
+      sessionId: "s-1",
+      revealTurn: "subagent:a1",
+    });
+    expect(sessionAdoption({ sessionId: "s-1", revealTurn: "subagent:a1", subagentTone: "3" })).toEqual({
+      sessionId: "s-1",
+      revealTurn: "subagent:a1",
+    });
   });
 });

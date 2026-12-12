@@ -10,6 +10,7 @@ import type {
   PromptDeliveryHop,
 } from "../model";
 import {
+  attachmentBlocks,
   attachmentSource,
   promptBlocks,
   promptText,
@@ -219,6 +220,42 @@ export function recordImages(msg: any): QueuedPromptImage[] {
   }));
 }
 
+/// The inline parts of a prompt queued by this pane before acpmux echoes its `queued` record:
+/// inline-placed prompts already have `inlineParts`, and strip-mode prompts still carry their
+/// non-image attachments (linked images, files, PDFs, audio, videos) so the queued row draws them
+/// instead of a blank strip.
+export function queuedInlineParts(
+  attachments: readonly ComposerAttachment[],
+  inlineParts?: PromptContentPart[],
+): PromptContentPart[] | undefined {
+  if (inlineParts?.length) return inlineParts;
+  if (!attachments.length) return undefined;
+  const parts: PromptContentPart[] = [];
+  for (const attachment of attachments) {
+    if (attachment.kind === "image" || attachment.kind === "pasted") continue;
+    const kind = attachment.kind === "link" || attachment.kind === "text" ? "file" : attachment.kind;
+    const text = attachment.kind === "text" ? promptText("", [attachment]) : undefined;
+    const blocks = text ? [{ type: "text" as const, text }] : attachmentBlocks(attachment);
+    const first = blocks[0];
+    if (!first) continue;
+    parts.push({
+      kind,
+      attachmentId: attachment.id,
+      name: attachment.name,
+      ...(attachment.mimeType ? { mimeType: attachment.mimeType } : {}),
+      ...(attachment.size > 0 ? { size: attachment.size } : {}),
+      ...(text ? { text } : {}),
+      ...(attachment.pageCount ? { pageCount: attachment.pageCount } : {}),
+      ...("uri" in first ? { uri: first.uri } : {}),
+      ...(attachment.video
+        ? { video: attachment.video, width: attachment.video.width, height: attachment.video.height }
+        : {}),
+      ...(attachment.source ? { source: attachment.source } : {}),
+    } as PromptContentPart);
+  }
+  return parts.length ? parts : undefined;
+}
+
 /// The images of a prompt this pane sends, from the composer's attachments: its queue row shows
 /// them from the send on, before acpmux names them.
 export function attachedImages(attachments: readonly ComposerAttachment[]): QueuedPromptImage[] {
@@ -231,6 +268,7 @@ export function attachedImages(attachments: readonly ComposerAttachment[]): Queu
     return [
       {
         id: attachment.id,
+        attachmentId: attachment.id,
         mimeType: attachment.mimeType,
         name: attachment.name,
         src,

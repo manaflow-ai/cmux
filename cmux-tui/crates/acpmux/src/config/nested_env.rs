@@ -145,10 +145,37 @@ pub fn daemon_start_scrub(
         .collect()
 }
 
-/// Whether `key` belongs to the daemon starter's turn or session alone: the
-/// prompt-cache switches (`is_prompt_cache_key`) and `TURN_SCOPED_ENV`.
+/// The `GIT_*` settings a person exports for every git they run (how it reaches a remote, its
+/// pager, its certificates): kept. Every other `GIT_*` is one process's git context.
+const PERSON_GIT_ENV: [&str; 8] = [
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_SSH_VARIANT",
+    "GIT_TERMINAL_PROMPT",
+    "GIT_PAGER",
+    "GIT_SSL_CAINFO",
+    "GIT_SSL_CAPATH",
+    "GIT_ASKPASS",
+];
+
+/// Whether `key` is one process's git context: what git sets for the hook or alias it runs
+/// (`GIT_INDEX_FILE`, `GIT_DIR`, `GIT_PREFIX`, `GIT_EXEC_PATH`), a test's sandbox
+/// (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_COUNT`/`KEY_n`/`VALUE_n`, `GIT_CONFIG_PARAMETERS`,
+/// `GIT_AUTHOR_*`, `GIT_COMMITTER_*`), or a git wrapper's recursion marks (`LANE_GIT_GUARD_*`).
+/// 2026-12-10: a commit's prepare-commit-msg hook asked `acpmux info` while the daemon was
+/// down; that call started the daemon with the hook's env, and every chat it resumed got
+/// `GIT_INDEX_FILE=.git/index` (each git in a linked worktree failed "index file open failed:
+/// Not a directory"), the caller's deleted `GIT_CONFIG_GLOBAL` and its test author.
+pub fn is_git_process_key(key: &str) -> bool {
+    let git = key.starts_with("GIT_") && !PERSON_GIT_ENV.contains(&key);
+    git || key.starts_with("LANE_GIT_GUARD_")
+}
+
+/// Whether `key` belongs to the daemon starter's turn, session or process alone: the
+/// prompt-cache switches (`is_prompt_cache_key`), `TURN_SCOPED_ENV` and the starter's git
+/// context (`is_git_process_key`).
 pub fn is_caller_scoped_key(key: &str) -> bool {
-    is_prompt_cache_key(key) || TURN_SCOPED_ENV.contains(&key)
+    is_prompt_cache_key(key) || TURN_SCOPED_ENV.contains(&key) || is_git_process_key(key)
 }
 
 /// The caller-scoped keys in this process's own environment

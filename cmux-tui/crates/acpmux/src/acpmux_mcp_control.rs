@@ -14,8 +14,8 @@
 //! it would refuse the CLI and can do nothing that CLI cannot.
 
 use super::{arg, error_result, ok, refusal};
-use crate::cli::output::{last_replies, turn_reply};
 use crate::client::Client;
+use crate::output::{last_replies, turn_reply};
 use crate::rpc::method;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -185,7 +185,7 @@ async fn cancel(daemon: &Arc<Client>, session: &str, args: &Value) -> Value {
     let Some(name) = arg(args, "name") else {
         return error_result("name is required".to_owned());
     };
-    let id = match crate::cli::resolve::control_id(daemon, name).await {
+    let id = match crate::resolve::control_id(daemon, name).await {
         Ok(id) => id,
         Err(e) => return refusal(e),
     };

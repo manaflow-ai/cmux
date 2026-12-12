@@ -175,8 +175,8 @@ pub(crate) async fn wait(
                 client.request(method::MUX_SEND_STATUS, json!({"deliveryId": delivery})).await
             && let Some(why) = delivery_failed(&status)
         {
-            return Err(crate::cli::errors::AppError::new(
-                crate::cli::errors::Code::Runtime,
+            return Err(crate::errors::AppError::new(
+                crate::errors::Code::Runtime,
                 "delivery_failed",
                 format!("the prompt to {id} went through the mesh hub and failed: {why}"),
             )
@@ -192,8 +192,8 @@ pub(crate) async fn wait(
                 not_found = 0;
                 seq = info.get("stateSeq").and_then(Value::as_u64);
                 if let Some(why) = far_turn_failure(&info, prompt) {
-                    return Err(crate::cli::errors::AppError::new(
-                        crate::cli::errors::Code::Runtime,
+                    return Err(crate::errors::AppError::new(
+                        crate::errors::Code::Runtime,
                         "turn_failed",
                         format!("the turn on {id} failed: {why}"),
                     )
@@ -205,7 +205,7 @@ pub(crate) async fn wait(
                 }
             }
             Err(e) => {
-                let passes = crate::cli::errors::classify(&e).retryable
+                let passes = crate::errors::classify(&e).retryable
                     || (not_found_error(&e) && {
                         not_found += 1;
                         not_found <= NOT_FOUND_PASSES
@@ -221,7 +221,7 @@ pub(crate) async fn wait(
         loop {
             match turn_reply(client, id, &turn).await {
                 Ok(reply) => return Ok(reply.unwrap_or_default()),
-                Err(e) if tries < 3 && crate::cli::errors::classify(&e).retryable => {
+                Err(e) if tries < 3 && crate::errors::classify(&e).retryable => {
                     tries += 1;
                     tokio::time::sleep(step(tries)).await;
                 }

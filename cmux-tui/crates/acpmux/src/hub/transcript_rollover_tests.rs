@@ -182,3 +182,71 @@ fn a_continuation_of_a_big_transcript_reads_only_its_tail() {
     eprintln!("continuation of {} MiB took {took:?}", c.from_bytes >> 20);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn a_process_on_another_id_is_adopted_and_the_same_or_a_foreign_one_is_not() {
+    // The `claude` wrapper forked the resume: the process runs on NEW, the chat recorded SID.
+    assert_eq!(
+        adoption(Some("claude"), Some(SID), Some(NEW)),
+        Some((SID.to_owned(), NEW.to_owned()))
+    );
+    assert_eq!(adoption(None, Some(SID), Some(NEW)), Some((SID.to_owned(), NEW.to_owned())));
+    assert_eq!(adoption(Some("claude"), Some(SID), Some(SID)), None);
+    assert_eq!(adoption(Some("claude"), Some(SID), None), None);
+    assert_eq!(adoption(Some("claude"), None, Some(NEW)), None);
+    assert_eq!(adoption(Some("non-claude"), Some(SID), Some(NEW)), None);
+    assert_eq!(adoption(Some("claude"), Some(SID), Some("../elsewhere")), None);
+}
+
+#[test]
+fn a_start_continues_a_transcript_at_or_past_the_bound_and_resumes_one_below_it() {
+    let d = dir("start");
+    let f =
+        write(&d, &[prompt("p0", "first"), boundary("b1"), summary("s1"), prompt("p2", "last")]);
+    let len = std::fs::metadata(&f).unwrap().len();
+    // Below the bound: resumed as it is, nothing written.
+    assert!(continuation_at_start(&f, len, len + 1, NEW).is_none());
+    assert!(!d.join(format!("{NEW}.jsonl")).exists());
+    // At the bound: continued from its last compaction under the new id.
+    let c = continuation_at_start(&f, len, len, NEW).unwrap().unwrap();
+    let uuids: Vec<String> =
+        records(&c.path).iter().map(|r| r["uuid"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(uuids, ["b1", "s1", "p2"]);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_start_past_the_bound_with_a_call_open_resumes_the_original() {
+    let d = dir("start-open");
+    let f = write(&d, &[boundary("b1"), summary("s1"), call("a1", "t1")]);
+    let len = std::fs::metadata(&f).unwrap().len();
+    assert!(continuation_at_start(&f, len, 1, NEW).unwrap().is_err());
+    assert!(!d.join(format!("{NEW}.jsonl")).exists());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_rollover_lookup_cannot_be_reused_for_another_transcript_source() {
+    let before: crate::store::SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": "s", "name": "s",
+        "harness": "claude", "cwd": "/tmp", "status": "idle",
+        "createdAt": 1, "updatedAt": 1,
+        "agentSessionId": SID, "agentSessionFamily": "claude"
+    }))
+    .unwrap();
+    let mut now = before.clone();
+    assert!(same_rollover_source(&before, &now));
+    now.name = "renamed".into();
+    assert!(same_rollover_source(&before, &now));
+    now.agent_session_id = Some(NEW.into());
+    assert!(!same_rollover_source(&before, &now));
+    now = before.clone();
+    now.harness = "claude-other-account".into();
+    assert!(!same_rollover_source(&before, &now));
+    now = before.clone();
+    now.chat_store = Some(PathBuf::from("/tmp/other-store"));
+    assert!(!same_rollover_source(&before, &now));
+    now = before.clone();
+    now.credential_connection = Some("other-account".into());
+    assert!(!same_rollover_source(&before, &now));
+}

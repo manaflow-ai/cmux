@@ -23,8 +23,8 @@ use cmux_json::JsonGet as _;
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
-use crate::cli::errors::{AppError, Code};
-use crate::cli::output::print_json;
+use crate::errors::{AppError, Code};
+use crate::output::print_json;
 use crate::vault::pull::{self, Failure, Outcome};
 use crate::vault::store::{OsStore, SecretStore};
 
@@ -349,7 +349,7 @@ pub fn status_json(
 /// `machine vault status`.
 pub async fn status_cmd(json_out: bool) -> Result<()> {
     let home = crate::config::home();
-    let joined = crate::cli::cloud_join::machine_credential()
+    let joined = crate::cloud_join::machine_credential()
         .ok()
         .flatten()
         .is_some_and(|record| !record.revoked);

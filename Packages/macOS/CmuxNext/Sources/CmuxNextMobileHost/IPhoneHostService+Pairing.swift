@@ -261,7 +261,7 @@ extension IPhoneHostService {
 
     /// The iPhone apps named `dev.cmux.mobile.<name>` that carry no cloud build space, so their Mac is NIGHTLY, RC or
     /// release (the space with none): the Production configuration (`prod`, project.yml), the shared Demo build (`demo`,
-    /// demo-build.sh) and cmux Dev (`dev`, try.sh, which shows the person's real data). These names are reserved tags
+    /// demo-build.sh) and cmux Dev (`dev`, the untagged app of the NIGHTLY attach and live code, which shows the person's real data). These names are reserved tags
     /// (CMUX_ATTACH_RESERVED_TAGS), so no tagged dev build has them. The quiet ask still holds them from the prompt, but the
     /// person's setting pairs them on a Mac with no dev tag, as before 2026-11-24.
     static let buildSpacelessPhones: Set<String> = ["prod", "demo", "dev"]

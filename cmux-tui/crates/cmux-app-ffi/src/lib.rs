@@ -72,6 +72,9 @@
 //! (cmux-screen-stream, include/cmux_screen_stream.h).
 //! `agent_client` is the no-I/O agent list client (acpmux-client,
 //! include/acpmux_client.h); the app owns and drives its byte connection.
+//! `launch_draft` is a bare launch's held message box: sends held until the
+//! Chief is named, the draft hand-off and the quit save (cmux-launch-draft,
+//! include/cmux_launch_draft.h).
 //! `updater` is the macOS app updater's decisions, as JSON ops (the install
 //! gate over Sparkle's flow first; include/cmux_updater.h).
 
@@ -111,6 +114,7 @@ pub use cmux_daemon_launch_core::ffi as daemon_launch;
 pub use cmux_design_core::ffi as design;
 pub use cmux_health_core::ffi as health;
 pub use cmux_keymap::ffi as keymap;
+pub use cmux_launch_draft::ffi as launch_draft;
 pub use cmux_launch_image::ffi as launch_image;
 pub use cmux_launch_record;
 pub use cmux_launch_shell::ffi as launch_shell;

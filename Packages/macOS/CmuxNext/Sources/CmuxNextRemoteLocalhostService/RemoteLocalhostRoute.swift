@@ -1,5 +1,5 @@
 public import CmuxNextBrowser
-import CmuxNextRemoteLocalhost
+public import CmuxNextRemoteLocalhost
 public import Foundation
 
 /// Which localhost a browser tab sees (plans/cmux-next/remote-localhost.md).
@@ -41,6 +41,25 @@ public enum RemoteLocalhostStorePlan: Equatable {
             return url.map(BrowserNavigationGuard.isCloudDesktop) == true ? .blank : .profile(.exceptCloudDesktop)
         }
         return url.flatMap(LoopbackHost.init(url:))?.isLoopback == true ? .derived : .profile(.noLoopback)
+    }
+
+    /// Which store a Cloud browser tab at `url` uses under `cloudEgress`
+    /// (https://github.com/manaflow-ai/cmux/issues/77330, remote-localhost.md section 2.1).
+    ///
+    /// Local-egress pages (`.automatic` non-loopback and `.local`) use the user's local cmux browser
+    /// profile store (`machineStore == nil`) so sites like `github.com` carry local cookies directly
+    /// from this Mac without ever copying or exposing them to the Cloud VM or its derived store.
+    /// Cloud-egress pages (`.automatic` loopback and `.cloud`) stay isolated in the machine's derived
+    /// store behind `RemoteLocalhostProxy`.
+    public static func plan(cloudEgress: CloudBrowserEgress, url: URL?) -> RemoteLocalhostStorePlan {
+        switch cloudEgress {
+        case .automatic:
+            url.flatMap(LoopbackHost.init(url:))?.isLoopback == true ? .derived : .profile(.noLoopback)
+        case .cloud:
+            .derived
+        case .local:
+            url.map(BrowserNavigationGuard.isCloudDesktop) == true ? .blank : .profile(.exceptCloudDesktop)
+        }
     }
 }
 

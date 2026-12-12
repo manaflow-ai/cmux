@@ -4,9 +4,9 @@
 //! (`_acpmux/inbox_thread`). The MCP tool `inbox_read` reads the same, as text from
 //! [`describe`].
 
-use crate::cli::output::print_json;
 use crate::cli::run::resolve_id;
 use crate::client::Client;
+use crate::output::print_json;
 use crate::rpc::method;
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -196,9 +196,11 @@ pub fn describe(reply: &Value) -> String {
         }
         for m in messages {
             text.push_str(&format!(
-                "\n\n[{}] from {}, promptId {}:\n{}",
+                "\n\n[{}] from {}{}{}, promptId {}:\n{}",
                 s(&m["kind"]),
                 s(&m["from"]),
+                sender_link(m, "agent_link"),
+                sender_link(m, "tab_link"),
                 s(&m["promptId"]),
                 s(&m["text"])
             ));
@@ -206,6 +208,11 @@ pub fn describe(reply: &Value) -> String {
         return text;
     }
     format!("Sent into thread {} (promptId {}).", s(&reply["threadId"]), s(&reply["promptId"]))
+}
+
+/// A thread can have several senders. Show the address beside its own message.
+fn sender_link(message: &Value, key: &str) -> String {
+    message["sender"][key].as_str().map(|link| format!(" {link}")).unwrap_or_default()
 }
 
 #[cfg(all(test, acpmux_tests_cli))]

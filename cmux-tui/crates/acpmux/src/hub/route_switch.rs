@@ -478,6 +478,12 @@ impl Hub {
             .transpose()
             .map_err(|e| route_error(&e))?;
         if let Some(found) = &found {
+            if found.file.disabled {
+                return Err(route_error(&routes::RouteError::BadParams(format!(
+                    "{} is turned off: turn it on before switching to it",
+                    found.id
+                ))));
+            }
             found.check_local_harness(profile.as_ref()).map_err(|e| route_error(&e))?;
         }
         if let (Some(found), Some(profile)) = (&found, &profile) {

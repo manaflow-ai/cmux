@@ -1,6 +1,6 @@
 title: A sent prompt pops in where it lands
 category: improved
-docs: https://cmux.com/docs/next/agents
+docs: https://cmux.com/next/docs/agents
 gallery: agent-pane.send-pop/claude
 before: agent-pane.send-pop/none
 

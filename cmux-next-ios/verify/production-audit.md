@@ -115,7 +115,7 @@ Owners:
 | major | Starting chats | The phone cannot start an agent chat: hostd refuses `cwd` and `agent-session-start`. | `verify/e2e-live.md:45,116-122`; `CK/CmuxMobileLive/LiveCoordinator.swift:524-552` | A policy decision, then wiring. | unowned |
 | major | Checkpoints | Listing and restoring checkpoints always throw live, but the menu item is always shown. | `CK/CmuxMobileLive/AcpmuxHub.swift:265-271`; `CK/CmuxMobileAgentChat/AgentChatScreen.swift:705`; `CK/CmuxMobileWorkspaces/WorkspaceTabsSource.swift:278` | A link method, or hide the item. | unowned |
 | major | Plan mode | The toggle hard-codes `"plan"`/`"default"`, so Codex mode names fail. It is shown even when `modes` is empty. | `CK/CmuxMobileAgentChat/ChatComposer.swift:167-169` | Use the advertised modes. | unowned |
-| major | @mention | Search covers only files seen in the transcript, not the project. | `CK/CmuxMobileAgentChat/ChatComposer.swift:364-366` | Project file search over the `file` channel. | unowned |
+| — | @mention | Removed 2026-12-10: the composer has no `@` file list; `@` is plain text. | — | — | closed |
 | major | Silent drops | Prompts are dropped when the link is gone, after the composer has already cleared. Answers to a question missing from the map are dropped and the card stays pending. | `CK/CmuxMobileLive/AcpmuxHub.swift:216,231` | Throw, and keep the draft. | unowned |
 | major | Feed replies | The reply is shown locally first. If the tab isn't found the handler returns silently, and errors land in the chat store, not the Feed. | `CK/CmuxMobileFeed/FeedCell.swift:276-281`; `CK/CmuxMobileFeed/FeedScreen.swift:85-88` | Optimistic state with a failure state. | unowned |
 | major | Feed refresh | Pull-to-refresh only sleeps 600 ms. | `CK/CmuxMobileFeed/FeedScreen.swift:73` | Re-sync, or remove it. | unowned |
@@ -164,7 +164,7 @@ Owners:
 | --- | --- | --- | --- | --- |
 | major | Browser streaming | Covered above. | `CK/CmuxMobileWorkspaces/BrowserTab.swift:7-9` | browserstream |
 | major | Search tab (SPEC 13) | The tab bar has 4 tabs, with no Search. | `CK/CmuxMobileShell/RootView.swift:392-403` | unowned |
-| major | File browser, whole-tree diff, @mention project search, checkpoint restore, chat attachments, video | Covered above. | see rows above | unowned |
+| major | File browser, whole-tree diff, checkpoint restore, chat attachments, video | Covered above. | see rows above | unowned |
 | major | Plan approve / keep planning (SPEC 6.7) | There are no plan action buttons. | SPEC 6.7 vs `CK/CmuxMobileAgentChat` | unowned |
 | minor | Terminal (SPEC 10.3-10.4) | No key bar customization, terminal camera, full-screen joystick, or long-press selection. | SPEC 10 vs `CK/CmuxMobileTerminal` | termlive |
 | major | Push, Live Activities, background refresh | Covered above. | see rows above | unowned |

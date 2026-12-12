@@ -37,6 +37,7 @@ elif build is not None and on_path > build:
     failures.append("browser-fuzz.sh puts the pinned bun on PATH after the build")
 for failure in failures:
     print(f"FAIL {failure}")
-if failures:
-    sys.exit(1)
-print("ok browser-fuzz.sh builds with the pinned bun")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        sys.exit(1)
+    print("ok browser-fuzz.sh builds with the pinned bun")

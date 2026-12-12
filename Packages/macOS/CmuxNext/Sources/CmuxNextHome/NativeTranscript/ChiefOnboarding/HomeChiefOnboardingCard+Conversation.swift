@@ -65,12 +65,11 @@ extension HomeChiefOnboardingCard {
         }
     }
 
-    /// The model as the answer names it: Particle-1's "Non-ZDR", else the popup's title ("Opus 5.5"). Only a
+    /// The model as the answer names it: the popup's title ("Opus 5.5"). Only a
     /// "Default (Opus 5.5)" item (a pinned FFI older than the standing rows) is cut to "Opus 5.5", so a model
     /// named "Opus (1M context)" keeps its name.
     static func shortModel(_ engine: HomeChiefOnboardingEngine?) -> String {
         guard let engine else { return "" }
-        if engine.harness == HomeChiefOnboardingEngine.particle { return HomeChiefOnboardingStrings.particleModel }
         let title = engine.modelTitle
         if engine.model == nil, let open = title.firstIndex(of: "("), title.hasSuffix(")") {
             let inner = title[title.index(after: open)..<title.index(before: title.endIndex)]
@@ -82,7 +81,7 @@ extension HomeChiefOnboardingCard {
     // MARK: Typed answers
 
     /// A message typed in the box while the card shows, as the step's answer: on meet it goes on; on the harness
-    /// step a harness's name picks it and goes on (anything else asks again); on customize it is Chief's new name.
+    /// step a harness's name picks it and goes on once it is set up (anything else asks again); on customize it is Chief's new name.
     /// Returns whether the card took it (always, while it shows: nothing typed here goes to the Chief).
     func takeAnswer(_ text: String) -> Bool {
         guard let state else { return false }
@@ -99,7 +98,8 @@ extension HomeChiefOnboardingCard {
             }
             replies[.harness] = typed
             if id != state.engine?.harness { onAction(.harness(id)) }
-            onAction(.next)
+            // A harness not set up stays on this step with its setup rows, as Continue waits for it.
+            if state.engine?.isReady(id) != false { onAction(.next) }
         case .customize:
             let name = Self.name(from: typed)
             guard !name.isEmpty else { return true }
@@ -110,12 +110,12 @@ extension HomeChiefOnboardingCard {
         return true
     }
 
-    /// The offered harness a typed answer names ("codex", "use particle", "Gemini"), nil for none. Whole
-    /// words only: "feel free" or "octopus" names no harness, so no answer picks Particle-1 by chance.
+    /// The offered harness a typed answer names ("codex", "use opencode", "Gemini"), nil for none. Whole
+    /// words only: "octopus" or "open the code" names no harness, so no answer picks one by chance.
     static func harness(named text: String) -> String? {
         let words = Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
         let names: [(id: String, words: [String])] = [
-            (HomeChiefOnboardingEngine.particle, ["particle"]),
+            (HomeChiefOnboardingEngine.opencode, ["opencode"]),
             (HomeChiefOnboardingEngine.antigravity, ["antigravity", "agy", "gemini", "google"]),
             (ChiefBackend.codex.id, ["codex", "openai", "gpt"]),
             (ChiefBackend.claude.id, ["claude", "anthropic", "opus", "sonnet"]),

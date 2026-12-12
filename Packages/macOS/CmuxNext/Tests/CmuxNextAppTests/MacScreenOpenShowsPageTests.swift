@@ -48,7 +48,7 @@ struct MacScreenOpenShowsPageTests {
             try await PasswordManagerRouteTests.until({ controller.state.workspaceID == home.id }, report: {
                 "workspace \(String(describing: controller.state.workspaceID)), page \(String(describing: controller.state.page))"
             })
-            try #require(services.home.dock.isClassic && services.sidebarLayout.document.hidesHome && !controller.holdsVisiblePageTab,
+            try #require(services.home.dock.isClassic && !controller.holdsVisiblePageTab,
                          "Home does not stand for the hidden home workspace here")
 
             services.openMacScreen(in: nil)

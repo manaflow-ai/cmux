@@ -10,11 +10,18 @@ twice in one step of cmux-next-size-budget.yml at 08:45Z on 2026-11-25; every he
 10:26Z then failed pr-router, 300 runs in two hours, and helpers merged past it). Nothing linted feat-cmux-next pull
 requests: ci-guards.yml's "Lint every workflow" runs in the CI guard group, which those skip unless labeled full-ci.
 
-This runs actionlint (shellcheck and pyflakes off: a few seconds, and the findings are the ones that stop a run
-starting or misread an expression) over every workflow at HEAD and at BASE (a copy of BASE's .github/), and fails on
+This runs actionlint (shellcheck and pyflakes off; the findings are the ones that stop a run starting or misread an
+expression) over the workflows the change can reach, at HEAD and at BASE (a copy of BASE's .github/), and fails on
 each finding HEAD has more of than BASE, matched by file, kind and message with line and column numbers dropped, so a
 finding already on the base, or one that moved, never fails the change. `runner-label` findings are not compared: the
 pool labels (cmux-linux) live in expressions and repository variables actionlint cannot read.
+
+The workflows the change can reach (`scope`): each workflow file it adds, changes or deletes, and each workflow that
+calls one of those (`uses: ./.github/workflows/NAME`, whose inputs and secrets actionlint checks against the callee).
+A change to .github/actionlint.yaml or a local action under .github/actions/ reaches every workflow, and so does
+--all. Over all 348 workflows (9 MB) each tree took 45-65 s, 95 s for the pair on a 4-vCPU runner and past the
+pr-router step's 2 minutes on a 2-vCPU one (cmux#78407's ready-to-land router run, 2026-12-09 16:32Z): the route job
+failed there, so nothing posted cmux/land-tier and the land queue waited on it. A change to three workflows lints four.
 
 Exit 0: no new finding. 1: a new finding (each printed as a GitHub error annotation). 2: actionlint could not run.
 """
@@ -35,11 +42,59 @@ IGNORED_KINDS = frozenset({"runner-label"})
 POSITION = re.compile(r"\bline:?\s*\d+(,\s*col:?\s*\d+)?|\bcol(umn)?:?\s*\d+", re.IGNORECASE)
 
 
-def findings(actionlint: str, tree: Path) -> list[dict]:
-    """actionlint's findings for every workflow under TREE/.github/workflows (an empty list when it found none)."""
+WORKFLOWS = ".github/workflows/"
+# A change to one of these reaches every workflow: the lint's own configuration and the local actions steps call.
+EVERY_WORKFLOW = (".github/actionlint.yaml", ".github/actionlint.yml", ".github/actions/")
+
+
+def is_workflow(path: str) -> bool:
+    return path.startswith(WORKFLOWS) and "/" not in path[len(WORKFLOWS):] and path.endswith((".yml", ".yaml"))
+
+
+def scope(changed: list[str], trees: list[Path]) -> list[str] | None:
+    """The workflow paths CHANGED can reach in TREES (sorted), or None for every workflow.
+
+    A changed workflow, and every workflow in any of TREES that calls one (`./.github/workflows/NAME`)."""
+    if any(path.startswith(EVERY_WORKFLOW) for path in changed):
+        return None
+    reached = {path for path in changed if is_workflow(path)}
+    if not reached:
+        return []
+    callees = tuple(f"./{path}" for path in reached)
+    for tree in trees:
+        folder = tree / WORKFLOWS
+        if not folder.is_dir():
+            continue
+        for file in folder.iterdir():
+            rel = f"{WORKFLOWS}{file.name}"
+            if rel in reached or not is_workflow(rel):
+                continue
+            try:
+                text = file.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if any(callee in text for callee in callees):
+                reached.add(rel)
+    return sorted(reached)
+
+
+def changed_paths(base: str) -> list[str]:
+    """The paths under .github/ that differ between BASE and the checkout's HEAD."""
+    return subprocess.run(["git", "diff", "--name-only", "--no-renames", base, "HEAD", "--", ".github"], cwd=ROOT,
+                          capture_output=True, text=True, check=True).stdout.split()
+
+
+def findings(actionlint: str, tree: Path, files: list[str] | None = None) -> list[dict]:
+    """actionlint's findings for FILES under TREE (default: every workflow under TREE/.github/workflows); an empty
+    list when it found none. A file of FILES that TREE lacks (added or deleted by the change) is left out."""
     if not (tree / ".github" / "workflows").is_dir():
         return []
-    proc = subprocess.run([actionlint, "-shellcheck=", "-pyflakes=", "-format", "{{json .}}"], cwd=tree,
+    args = []
+    if files is not None:
+        args = [path for path in files if (tree / path).is_file()]
+        if not args:
+            return []
+    proc = subprocess.run([actionlint, "-shellcheck=", "-pyflakes=", "-format", "{{json .}}", *args], cwd=tree,
                           capture_output=True, text=True, timeout=300, check=False)
     # 0: none; 1: findings; anything else is actionlint failing to run.
     if proc.returncode not in (0, 1):
@@ -89,16 +144,24 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--actionlint", required=True, help="the actionlint binary")
     parser.add_argument("--base", default="HEAD^1", help="the revision to compare with (default HEAD^1)")
+    parser.add_argument("--all", action="store_true", help="lint every workflow, not only those the change reaches")
     args = parser.parse_args(argv)
     try:
-        head = findings(args.actionlint, ROOT)
         with tempfile.TemporaryDirectory(prefix="workflow-start-lint-") as tmp:
-            base = findings(args.actionlint, Path(tmp)) if base_tree(args.base, Path(tmp)) else []
+            has_base = base_tree(args.base, Path(tmp))
+            files = None if args.all else scope(changed_paths(args.base), [ROOT, Path(tmp)])
+            if files == []:
+                print(f"workflow_start_lint: no workflow, local action or lint config changed since {args.base}")
+                return 0
+            head = findings(args.actionlint, ROOT, files)
+            base = findings(args.actionlint, Path(tmp), files) if has_base else []
     except (RuntimeError, subprocess.SubprocessError, OSError, json.JSONDecodeError) as err:
         print(f"workflow_start_lint: could not lint: {err}", file=sys.stderr)
         return 2
     added = new_findings(head, base)
-    print(f"workflow_start_lint: {len(head)} finding(s) at HEAD, {len(base)} at {args.base}, {len(added)} new")
+    linted = "every workflow" if files is None else f"{len(files)} workflow(s) the change reaches"
+    print(f"workflow_start_lint: {linted}; {len(head)} finding(s) at HEAD, {len(base)} at {args.base}, "
+          f"{len(added)} new")
     for finding in added:
         print(annotate(finding))
         print(f"{finding.get('filepath')}:{finding.get('line')}:{finding.get('column')}: {finding.get('message')} "

@@ -117,9 +117,9 @@ pub fn of_send(
     walk: impl FnOnce() -> Chain,
 ) -> (Option<String>, Option<Value>) {
     let on_purpose =
-        named.is_some() || env(crate::cli::sender::FROM_ENV).is_some_and(|v| !v.trim().is_empty());
+        named.is_some() || env(crate::sender_env::FROM_ENV).is_some_and(|v| !v.trim().is_empty());
     let claim = if on_purpose { None } else { detect(env, walk) };
-    (named.or_else(|| crate::cli::sender::implicit(env, host)), claim)
+    (named.or_else(|| crate::sender::implicit(env, host)), claim)
 }
 
 /// [`of_this_process`] over `env`, with `walk` read only when needed.
@@ -137,7 +137,7 @@ pub fn detect(
 /// In an acpmux session, whose caller token proves where a send came from.
 fn in_session(env: &impl Fn(&str) -> Option<String>) -> bool {
     let set = |key: &str| env(key).is_some_and(|v| !v.trim().is_empty());
-    set("ACPMUX_SESSION_ID") && set(crate::hub::person::CALLER_TOKEN_ENV)
+    set("ACPMUX_SESSION_ID") && set(crate::person_tokens::CALLER_TOKEN_ENV)
 }
 
 /// Claude Code's or Codex's markers. With both (a Codex run from a Claude shell inherits

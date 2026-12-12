@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::crash_forward::Forwarder;
-use crate::version_report::DISTRIBUTION_VERSION;
+use crate::version_report::distribution_version;
 
 /// The first alert threshold.
 const DEFAULT_THRESHOLD_BYTES: u64 = 4 << 30;
@@ -79,7 +79,7 @@ pub(super) fn record(
         "memory_bytes": memory_bytes,
         "threshold_bytes": threshold,
         "uptime_seconds": uptime.as_secs(),
-        "version": DISTRIBUTION_VERSION,
+        "version": distribution_version(),
         "build_identity": build_identity(),
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,

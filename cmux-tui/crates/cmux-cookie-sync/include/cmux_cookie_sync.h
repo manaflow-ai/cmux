@@ -18,7 +18,7 @@
 /*
  Bumped on any change to a type, a function, the config or a report.
  */
-#define CMUX_COOKIE_SYNC_ABI_VERSION 1
+#define CMUX_COOKIE_SYNC_ABI_VERSION 2
 
 /*
  A running cookie sync.
@@ -86,5 +86,28 @@ bool cmux_cookie_sync_commit(const CmuxCookieSync *sync,
  `sync` is null or a live handle, not used afterwards.
  */
 void cmux_cookie_sync_free(CmuxCookieSync *sync);
+
+/*
+ For each cookie of `candidates` (JSON `[{"host", "name", "path",
+ "created"}]`: a source cookie about to be written, `host` its `host_key`,
+ `created` its `creation_utc` in Chromium microseconds since 1601), whether
+ the cmux profile's `Cookies` database at `target` (a UTF-8 path) holds the
+ same unpartitioned cookie created later: then it is not written, so a sync
+ never puts an older source value over one set in cmux. Writes 1 (held
+ newer) or 0 per candidate into `held`, in order, and returns the count; -1
+ on invalid input, `held_len` not the count, or an unreadable database (the
+ app writes nothing then). A database not there holds nothing.
+
+ # Safety
+
+ `target` and `candidates` with their lengths are readable; `held` is
+ writable for `held_len` bytes.
+ */
+int64_t cmux_cookie_sync_held_newer(const uint8_t *target_ptr,
+                                    size_t target_len,
+                                    const uint8_t *candidates_ptr,
+                                    size_t candidates_len,
+                                    uint8_t *held,
+                                    size_t held_len);
 
 #endif  /* CMUX_COOKIE_SYNC_H */

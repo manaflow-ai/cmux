@@ -32,7 +32,7 @@ fn same_home(env: Option<&std::path::Path>, account: Option<&std::path::Path>) -
 
 /// This account's home folder from the account database (`getpwuid_r`), not from `$HOME`.
 #[cfg(unix)]
-fn account_home() -> Option<std::path::PathBuf> {
+pub(crate) fn account_home() -> Option<std::path::PathBuf> {
     use std::os::unix::ffi::OsStrExt;
     let mut size = 4096;
     loop {
@@ -59,7 +59,7 @@ fn account_home() -> Option<std::path::PathBuf> {
 }
 
 #[cfg(not(unix))]
-fn account_home() -> Option<std::path::PathBuf> {
+pub(crate) fn account_home() -> Option<std::path::PathBuf> {
     None
 }
 

@@ -2,8 +2,6 @@
 //! No installed agent, registry, user configuration or real package manager runs.
 #![cfg(unix)]
 
-use crate::daemon_env;
-
 use acpmux::harness_health::channel::{Channel, Install, UpdatePlan, detect, update_plan};
 use acpmux::harness_health::{HarnessHealth, HealthService, Settings};
 use serde_json::json;

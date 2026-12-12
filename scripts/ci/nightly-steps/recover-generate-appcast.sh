@@ -5,6 +5,7 @@
 # The step's notes, moved from nightly.yml:
 # A recovered build is new to the feed: Dev first, as in build-sign-notarize-nightly.
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 SPARKLE_PRIVATE_KEY="$(./scripts/ci/nightly-sparkle-key.sh)"
 export SPARKLE_PRIVATE_KEY
 SPARKLE_MINIMUM_SYSTEM_VERSION="$(python3 scripts/ci/appcast_minimum_system_version.py floor "$RECOVERED_APP")"

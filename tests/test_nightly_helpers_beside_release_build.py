@@ -61,6 +61,12 @@ WEB_DOWNLOAD = "Download the web bundles built beside the app (cmux-next)"
 WEB_BUILD = "Build the web bundles (cmux-next)"
 RELEASE = "Build nightly app (Release)"
 BUNDLE = "Bundle the OptChat Chief and the iPhone host"
+# "Shadow: compare with the golden Release compile", the one step allowed between RELEASE and BUNDLE.
+GOLDEN_SHADOW = "golden-shadow"
+# "Mint the golden shadow's read token", the one step allowed between PUBLISH_CHECK and RELEASE.
+GOLDEN_SHADOW_TOKEN_POOL = "golden-shadow-token-pool"
+GOLDEN_SHADOW_TOKEN_MINT = "golden-shadow-token-mint"
+GOLDEN_SHADOW_TOKEN = "golden-shadow-token"
 NOTICES_DOWNLOAD = "Download the third-party notices generated beside the app (cmux-next)"
 NOTICES = "Generate third-party notices (cmux-next)"
 STOP = "Stop the helper builds still running"
@@ -68,6 +74,9 @@ CEF = "Fetch the Chromium engine"
 CEF_JOIN = "Finish fetching the Chromium engine"
 ACPMUX_START = "Start building in-tree acpmux for the compilation cache"
 ACPMUX_JOIN = "Finish building in-tree acpmux for the compilation cache"
+FAST_TUI_START = "Start building fast arm64 cmux-tui client"
+FAST_TUI_JOIN = "Finish building fast arm64 cmux-tui client"
+FAST_TUI_BUNDLE = "Bundle the fast cmux-tui client"
 # The only step allowed between the engine join and the Release build: it ends the
 # run before the compile once a job publish needs has failed.
 PUBLISH_CHECK = "Stop when the run can no longer publish (before the compile)"
@@ -127,7 +136,15 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertEqual(self.index(WEB_BUILD) + 1, self.index(CEF_JOIN))
         self.assertEqual(self.index(CEF_JOIN) + 1, self.index(ACPMUX_JOIN))
         self.assertEqual(self.index(ACPMUX_JOIN) + 1, self.index(PUBLISH_CHECK))
-        self.assertEqual(self.index(PUBLISH_CHECK) + 1, self.index(RELEASE))
+        # Only the golden shadow's read-token mint may sit between them (continue-on-error): it is minted before the
+        # Release build so nothing stands between that build and the bundle step.
+        between = self.app["steps"][self.index(PUBLISH_CHECK) + 1:self.index(RELEASE)]
+        self.assertIn([s.get("id") for s in between],
+                      ([], [GOLDEN_SHADOW_TOKEN],
+                       [GOLDEN_SHADOW_TOKEN_POOL, GOLDEN_SHADOW_TOKEN_MINT, GOLDEN_SHADOW_TOKEN]))
+        for mint in between:
+            if mint.get("id") in (GOLDEN_SHADOW_TOKEN_POOL, GOLDEN_SHADOW_TOKEN_MINT):
+                self.assertIs(mint.get("continue-on-error"), True)
         run = self.step(WEB_BUILD)["run"]
         self.assertIn("nightly_inputs.py install-web", run)
         self.assertIn("scripts/cmux-next/build-web-bundles.sh --force", run)
@@ -138,11 +155,11 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertLess(self.index("Wait through GitHub API rate limits in this job's gh calls"), self.index(CEF))
         fetch = self.step(CEF)
         self.assertIn("inputs.nightly_next_unsigned_run == ''", fetch["if"])
-        run = fetch["run"]
+        run = (ROOT / "scripts/ci/nightly-steps/app-fetch-chromium-engine.sh").read_text()
         self.assertIn('background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" chromium-engine --', run)
         command = run[run.index("chromium-engine --"):]
-        for script in ("ensure-cef.sh --optional\n", "ensure-cef.sh --optional --arch x86_64",
-                       "ensure-remote-browser-host.sh --optional"):
+        for script in ("scripts/cmux-next/ensure-cef.sh --optional", "scripts/cmux-next/ensure-cef.sh --optional \"$@\"",
+                       "scripts/cmux-next/ensure-remote-browser-host.sh --optional"):
             self.assertIn(script, command)
         self.assertIn("set -e", command)
         join = self.step(CEF_JOIN)
@@ -161,11 +178,17 @@ class WorkflowStructureTests(unittest.TestCase):
             work = Path(tmp)
             (work / "scripts/cmux-next").mkdir(parents=True)
             (work / "scripts/ci").mkdir(parents=True)
+            (work / "scripts/ci/nightly-steps").mkdir(parents=True)
             (work / "scripts/ci/background_build.py").write_bytes(BACKGROUND.read_bytes())
+            helper = work / "scripts/ci/nightly-steps/app-fetch-chromium-engine.sh"
+            helper.write_bytes((ROOT / "scripts/ci/nightly-steps/app-fetch-chromium-engine.sh").read_bytes())
+            helper.chmod(0o755)
             for script in ("ensure-cef.sh", "ensure-remote-browser-host.sh"):
                 stub = work / "scripts/cmux-next" / script
                 status = 1 if script == failing else 0
-                stub.write_text(f'#!/bin/bash\necho "{script} $*" >> "$RUNNER_TEMP/calls"\nexit {status}\n')
+                stub.write_text(
+                    f'#!/bin/bash\necho "{script} $*" >> "$RUNNER_TEMP/calls"\n'
+                    f'[[ "{script}" == ensure-cef.sh ]] && echo fetched\nexit {status}\n')
                 stub.chmod(0o755)
             # The step seeds its job's CEF cache from the host root cef-cache-root.sh prints, then hands the
             # job root on through GITHUB_ENV: the real script, an empty home and no fleet cache.
@@ -173,10 +196,11 @@ class WorkflowStructureTests(unittest.TestCase):
             root_script.write_bytes((ROOT / "scripts/cmux-next/cef-cache-root.sh").read_bytes())
             root_script.chmod(0o755)
             env = {**os.environ, "RUNNER_TEMP": str(work / "temp"), "GITHUB_ENV": str(work / "github_env"),
-                   "HOME": str(work / "home"), "CMUX_CEF_FLEET_CACHE_PARENT": str(work / "no-fleet-cache")}
+                   "HOME": str(work / "home"), "CMUX_CEF_FLEET_CACHE_PARENT": str(work / "no-fleet-cache"),
+                   "CMUX_CEF_RETRY_UNIT": "0", "CMUX_CEF_R2_ACCESS_KEY_ID": "fixture"}
             (work / "temp").mkdir()
             started = subprocess.run(["bash", "-e", "-c", self.step(CEF)["run"]], cwd=work, env=env,
-                                     capture_output=True, text=True)
+                                     capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(started.returncode, 0, started.stderr)
             join = subprocess.run(["bash", "-e", "-c", self.step(CEF_JOIN)["run"]], cwd=work, env=env,
                                   capture_output=True, text=True, timeout=60)
@@ -202,10 +226,18 @@ class WorkflowStructureTests(unittest.TestCase):
             with self.subTest(name=name):
                 step = self.step(name)
                 self.assertIn("inputs.nightly_next_unsigned_run == ''", step["if"])
-                run = step["run"]
+                # Documentation can name a helper without executing it.
+                run = "\n".join(line for line in step["run"].splitlines()
+                                if not line.lstrip().startswith("#"))
                 self.assertIn("background_build.py start", run)
-                command = run[run.index("background_build.py start"):]
-                self.assertIn(script, command.split("\n", 2)[1], "the build script runs only inside the start command")
+                before, command = run.split("background_build.py start", 1)
+                start_line = command.split("\n", 2)[1]
+                if '"${build[@]}"' in start_line:
+                    self.assertTrue(any(line.lstrip().startswith("build=(") and script in line
+                                        for line in before.splitlines()),
+                                    "the build array carries the build script")
+                else:
+                    self.assertIn(script, start_line, "the build script runs only inside the start command")
                 self.assertEqual(run.count(script), 1)
                 # Set for xcodebuild, these would make its phase require a binary still building.
                 self.assertNotIn(f"CMUX_NEXT_{env}_BIN=", run.replace(f"CMUX_NEXT_{env}_PENDING_BIN=", ""))
@@ -223,8 +255,38 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertIn('background_build.py start --state "$state" acpmux', script)
         self.assertIn('background_build.py join --state "$state" acpmux', script)
 
+    def test_fast_tui_build_starts_before_swift_setup_and_joins_before_bundling(self):
+        self.assertLess(self.index(FAST_TUI_START), self.index("Cache Swift packages"))
+        self.assertLess(self.index(FAST_TUI_START), self.index(WEB_BUILD))
+        self.assertLess(self.index(FAST_TUI_START), self.index(RELEASE))
+        self.assertLess(self.index(RELEASE), self.index(FAST_TUI_JOIN))
+        self.assertLess(self.index(FAST_TUI_JOIN), self.index(FAST_TUI_BUNDLE))
+        self.assertEqual(self.step(FAST_TUI_START)["if"], self.step(FAST_TUI_JOIN)["if"])
+        self.assertIn("app-build-fast-cmux-tui.sh start", self.step(FAST_TUI_START)["run"])
+        self.assertIn("app-build-fast-cmux-tui.sh join", self.step(FAST_TUI_JOIN)["run"])
+        script = (ROOT / "scripts/ci/nightly-steps/app-build-fast-cmux-tui.sh").read_text()
+        self.assertIn('background_build.py start --state "$state" fast-cmux-tui', script)
+        self.assertIn('background_build.py join --state "$state" fast-cmux-tui', script)
+        self.assertIn('target_dir="$state/fast-cmux-tui-target"', script)
+        self.assertIn('export CARGO_TARGET_DIR="$target_dir" CMUX_TUI_FAST_TARGET_DIR="$target_dir"', script)
+        self.assertIn('binary="$target_dir/aarch64-apple-darwin/release/cmux-tui"', script)
+
+    def test_fast_tui_bundle_records_the_local_build_commit(self):
+        bundle = self.step(FAST_TUI_BUNDLE)
+        self.assertEqual(bundle["env"]["CMUX_TUI_BUILD_COMMIT"],
+                         "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}")
+        run = (ROOT / "scripts/ci/nightly-steps/app-bundle-fast-cmux-tui-client.sh").read_text()
+        self.assertIn('target_dir="${CMUX_TUI_FAST_TARGET_DIR:-$GITHUB_WORKSPACE/cmux-tui/target}"', run)
+        self.assertIn('local_client="$target_dir/aarch64-apple-darwin/release/cmux-tui"', run)
+        self.assertIn("write-cmux-tui-version.sh", run)
+
     def test_helpers_are_joined_and_bundled_right_after_the_release_build(self):
-        self.assertEqual(self.index(RELEASE) + 1, self.index(BUNDLE))
+        # Only the golden shadow may sit between them: a measurement (continue-on-error) that compares the
+        # unbundled app, so it runs before the bundle step.
+        between = self.app["steps"][self.index(RELEASE) + 1:self.index(BUNDLE)]
+        self.assertIn([s.get("id") for s in between], ([], [GOLDEN_SHADOW]))
+        for shadow in between:
+            self.assertIs(shadow.get("continue-on-error"), True)
         run = self.step(BUNDLE)["run"]
         for helper, script, require in (("optchat-chief", "bundle-optchat-chief.sh", "CMUX_NEXT_REQUIRE_OPTCHAT_CHIEF=1"),
                                         ("mobile-host", "bundle-mobile-host.sh", "CMUX_NEXT_REQUIRE_MOBILE_HOST=1"),
@@ -391,10 +453,10 @@ class NightlyInputsTests(unittest.TestCase):
 
     def test_no_hand_off_exits_3_so_the_step_builds_here(self):
         result = subprocess.run([sys.executable, str(INPUTS), "install-web", str(self.handoff)],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
         result = subprocess.run([sys.executable, str(INPUTS), "install-notices", str(self.handoff)],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
 
     def test_notices_are_taken_only_from_this_commit(self):
@@ -438,7 +500,7 @@ class MobileHostFallbackTests(unittest.TestCase):
     def fallback(self, appcast):
         env = {**os.environ, "RUNNER_TEMP": str(self.base),
                "CMUX_MOBILE_HOST_FALLBACK_APPCAST": appcast}
-        return subprocess.run(["bash", str(FALLBACK), "arm64", str(self.out)], env=env, capture_output=True, text=True)
+        return subprocess.run(["bash", str(FALLBACK), "arm64", str(self.out)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_no_published_dmg_fails(self):
         appcast = self.base / "appcast.xml"

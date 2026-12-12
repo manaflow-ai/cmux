@@ -3367,8 +3367,6 @@
 * blob cmux-tui/crates/acpmux/src/single_shot_list_tests.rs
 * blob cmux-tui/crates/acpmux/src/slow_notice.rs
 * blob cmux-tui/crates/acpmux/src/source_scan_smoke.rs
-* blob cmux-tui/crates/acpmux/src/sr2_cost_labels.rs
-* blob cmux-tui/crates/acpmux/src/sr2_priority.rs
 * blob cmux-tui/crates/acpmux/src/ssh_config_hosts.rs
 * blob cmux-tui/crates/acpmux/src/ssh_forward.rs
 * blob cmux-tui/crates/acpmux/src/ssh_forward_owners.rs
@@ -3388,8 +3386,6 @@
 * blob cmux-tui/crates/acpmux/src/subagents_opencode.rs
 * blob cmux-tui/crates/acpmux/src/subagents_recent.rs
 * blob cmux-tui/crates/acpmux/src/subagents_recent_tests.rs
-* blob cmux-tui/crates/acpmux/src/subrouter_priority.rs
-* blob cmux-tui/crates/acpmux/src/subrouter_session.rs
 * blob cmux-tui/crates/acpmux/src/subsession_mcp.rs
 * blob cmux-tui/crates/acpmux/src/subsession_settings.rs
 * blob cmux-tui/crates/acpmux/src/subsession_worktree.rs
@@ -5669,6 +5665,7 @@
 * blob webviews/scripts/pages/gen-design-scale.mjs
 * blob webviews/scripts/pages/gen-feature-tips.mjs
 * blob webviews/scripts/pages/gen-strings.mjs
+* tree cmux-tui/crates/acpmux/src
 * tree webviews/src/agent-session/acpmux/Localizable.xcstrings.d
 * blob webviews/src/agent-session/acpmux/generated/strings.json
 * blob webviews/src/browser-chrome/page-info/Localizable.xcstrings

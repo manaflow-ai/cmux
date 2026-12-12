@@ -1,0 +1,23 @@
+{
+ "description": "One push to nightly-next of a commit newer than the feed: it builds, signs and publishes.",
+ "runs": [
+  {
+   "id": "push",
+   "event": "push",
+   "sha": "2222222222222222222222222222222222222222",
+   "at": 0
+  }
+ ],
+ "expect": {
+  "runs": {
+   "push": {
+    "conclusion": "success",
+    "published": true,
+    "jobs": {
+     "nightly-next-one": "success",
+     "decide": "success"
+    }
+   }
+  }
+ }
+}

@@ -179,7 +179,7 @@ pub enum DaemonCmd {
     /// user systemd unit on Linux (the files `host setup` writes on an ssh host).
     Service {
         #[command(subcommand)]
-        action: crate::cli::daemon_service::ServiceAction,
+        action: crate::daemon_service::ServiceAction,
     },
     /// Stop the daemon. Hosted agents keep running for the next daemon to
     /// adopt (a restart or an update); pooled hosts end. `--end-agents` ends

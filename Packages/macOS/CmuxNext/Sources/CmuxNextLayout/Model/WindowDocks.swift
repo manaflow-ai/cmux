@@ -76,14 +76,14 @@ public nonisolated struct WindowDocks: Hashable, Sendable {
     /// sidebar. Returns that displaced workspace.
     @discardableResult
     public mutating func dock(_ workspace: String, at edge: DockEdge, mode: DockMode = .docked,
-                       extentPermille: Int = WindowDocks.defaultExtentPermille) -> String? {
+                       extentPermille: Int = WindowDocks.defaultExtentPermille, hidden: Bool = false) -> String? {
         let displaced = dock(at: edge).flatMap { $0.workspace == workspace ? nil : $0.workspace }
         // The workspace keeps its own tab-bar mode when it moves to another edge.
         let hidesTabBar = all.first { $0.workspace == workspace }?.hidesTabBar ?? false
         all.removeAll { $0.edge == edge || $0.workspace == workspace }
         all.append(Dock(edge: edge, workspace: workspace, mode: mode,
                         extentPermille: min(max(extentPermille, Self.extentRange.lowerBound), Self.extentRange.upperBound),
-                        hidden: false, hidesTabBar: hidesTabBar))
+                        hidden: hidden, hidesTabBar: hidesTabBar))
         all.sort { Self.order($0.edge) < Self.order($1.edge) }
         return displaced
     }
@@ -93,6 +93,16 @@ public nonisolated struct WindowDocks: Hashable, Sendable {
         let before = all.count
         all.removeAll { $0.workspace == workspace }
         return all.count != before
+    }
+
+    /// Changes just the width of the workspace whose divider was pressed.
+    public mutating func resizeRight(_ workspace: String, extent: Int) -> Bool {
+        guard let index = all.firstIndex(where: { $0.edge == .right && $0.workspace == workspace && !$0.hidden && $0.mode == .docked }) else { return false }
+        let maximum = visible.contains { $0.edge == .left } ? 400 : 500
+        let width = min(max(extent, Self.extentRange.lowerBound), maximum)
+        guard all[index].extentPermille != width else { return false }
+        all[index].extentPermille = width
+        return true
     }
 
     /// Hides or shows the dock at `edge`.

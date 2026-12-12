@@ -2,6 +2,9 @@
 //! re-exports them): the subagent mark acpmux's Bash hook sets, the word it may carry, and the
 //! Japanese locale check.
 
+/// Names the sender of every `acpmux send` run with it set and no `--from`.
+pub const FROM_ENV: &str = "ACPMUX_FROM";
+
 /// Set by acpmux's Bash hook (`bg_hook.rs` [`crate::bg_hook::subagent_mark`]) on a command a
 /// Claude Code subagent runs that may run the acpmux CLI (`bg_hook::may_run_acpmux`: not only one
 /// that names acpmux; a wrapper, an alias or another path too): `TYPE:ID`, from the hook input's `agent_type` and

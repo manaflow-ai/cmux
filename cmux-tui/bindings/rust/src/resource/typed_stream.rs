@@ -785,7 +785,19 @@ fn decode_resource_change(value: Value) -> Result<ResourceChange> {
     match kind.as_str() {
         "upsert" => {
             let sequence = take_u32(&mut object, "sequence")?;
-            let resource = ResourceKind::parse(&take_required_string(&mut object, "resource")?)?;
+            let resource_name = take_required_string(&mut object, "resource")?;
+            let resource = match ResourceKind::parse(&resource_name) {
+                Ok(resource) => resource,
+                Err(_) => {
+                    // A newer daemon may add a resource collection. Preserve
+                    // the complete change so the caller can ignore it while
+                    // still applying the other changes in this delta.
+                    return Ok(ResourceChange::Unknown {
+                        kind: format!("{kind}:{resource_name}"),
+                        raw: Document(raw),
+                    });
+                }
+            };
             let id = parse_resource_id(resource, &take_required_string(&mut object, "id")?)?;
             let value = take_required(&mut object, "value")?;
             if value.get("id").and_then(Value::as_str) != Some(id.as_str()) {
@@ -799,7 +811,19 @@ fn decode_resource_change(value: Value) -> Result<ResourceChange> {
         }
         "delete" => {
             let sequence = take_u32(&mut object, "sequence")?;
-            let resource = ResourceKind::parse(&take_required_string(&mut object, "resource")?)?;
+            let resource_name = take_required_string(&mut object, "resource")?;
+            let resource = match ResourceKind::parse(&resource_name) {
+                Ok(resource) => resource,
+                Err(_) => {
+                    // A newer daemon may add a resource collection. Preserve
+                    // the complete change so the caller can ignore it while
+                    // still applying the other changes in this delta.
+                    return Ok(ResourceChange::Unknown {
+                        kind: format!("{kind}:{resource_name}"),
+                        raw: Document(raw),
+                    });
+                }
+            };
             let id = parse_resource_id(resource, &take_required_string(&mut object, "id")?)?;
             finish(object, "resource delete")?;
             Ok(ResourceChange::Delete { sequence, resource, id })

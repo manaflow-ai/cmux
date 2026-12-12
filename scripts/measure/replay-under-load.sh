@@ -121,6 +121,15 @@ cd "$root/webviews" || exit 1
 # The pages' generated/strings.json files are gitignored and written only by the install's best-effort postinstall,
 # so a kept node_modules (the timer's every run after the first) builds without them. Write them every run.
 bun scripts/pages/gen-strings.mjs >"$work/strings.log" 2>&1 || { tail -20 "$work/strings.log" >&2; exit 1; }
+# The bench launches what the tests launch (webviews/bench/browsers.ts, since #70812): the pinned chrome-headless-shell
+# at CMUX_CHROME_HEADLESS_SHELL, else the system Chrome. A fresh Linux pool worker has neither, so the perf-vm-replay
+# fleet job failed at launch ("Chromium distribution 'chrome' is not found at /opt/google/chrome/chrome") and
+# published no number. Fetch them here and export the shell's path, as scripts/ci/web-bisect-probe.sh does.
+if [ -z "$darwin" ] && [ -z "${CMUX_CHROME_HEADLESS_SHELL:-}" ]; then
+  chrome_out="$(bash ../scripts/ci/ensure-system-chrome.sh 2>"$work/chrome.log")" || { tail -20 "$work/chrome.log" >&2; exit 1; }
+  shell_line="$(printf '%s\n' "$chrome_out" | grep '^CMUX_CHROME_HEADLESS_SHELL=' | tail -1 || true)"
+  [ -n "$shell_line" ] && export CMUX_CHROME_HEADLESS_SHELL="${shell_line#CMUX_CHROME_HEADLESS_SHELL=}"
+fi
 
 # The class the load runs in (--load-qos); empty for default.
 load_wrap=()

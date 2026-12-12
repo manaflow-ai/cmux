@@ -35,7 +35,17 @@ impl Hub {
                 .or_else(|| self.resolve_former_here(rest))
                 .unwrap_or(found);
         }
-        found
+        // A session that named an answering session and runs no turn (nobody reads its inbox),
+        // or a name such a session had before it was deleted: its answering session
+        // (`reply_to.rs`).
+        let answerer = match &found {
+            Err(e) if e.code == RpcError::not_found("").code => self.answerer_for_name(key),
+            Ok(s) if s.read_meta(|m| crate::reply_to::is_resting(m.status.as_str())) => {
+                self.answerer_of(s)
+            }
+            _ => None,
+        };
+        answerer.map_or(found, Ok)
     }
 
     /// [`Self::resolve`] for a caller that is told why it failed: a key no session here or on a

@@ -40,7 +40,7 @@ jobs:
     if: >-
       ${{ github.repository == 'manaflow-ai/cmux' && github.event.pull_request.head.repo.full_name == github.repository
       && !github.event.pull_request.draft }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     # The dispatch waits out a spent installation rate limit for up to MOTION_FRAMES_RESET_WAIT_S, so 20.
     timeout-minutes: 20
     permissions:

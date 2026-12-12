@@ -119,8 +119,11 @@ struct AcpmuxChatRowsBench {
         let pooledSmall = Self.p95(rounds.flatMap(\.small))
         let pooledGod = Self.p95(rounds.flatMap(\.god))
         let pooledRatio = Double(pooledGod) / Double(max(pooledSmall, 1))
-        #expect(pooledRatio > 1.2)
-        #expect(abs(Self.medianRoundRatio(rounds) - 1.0033147410358565) < 0.000_000_001)
+        let medianRatio = Self.medianRoundRatio(rounds)
+        // Repeated round p95s preserve the round ratios, not the original sample distribution.
+        #expect(abs(pooledRatio - Double(253_417) / Double(217_708)) < 0.000_000_001)
+        #expect(abs(medianRatio - Double(81_917) / Double(78_041)) < 0.000_000_001)
+        #expect(pooledRatio > medianRatio)
     }
 
     @Test("every counted round over the bound fails the bound")

@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// Whether the app is in front, and how long it has been, on one monotonic clock.
 ///

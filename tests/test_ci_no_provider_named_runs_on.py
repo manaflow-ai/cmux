@@ -87,7 +87,7 @@ class NoProviderNamedRunsOn(unittest.TestCase):
         for text in (
             "jobs:\n  a:\n    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}\n",
             "jobs:\n  a:\n    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-need-gate' }}  # was cmux-gcp-gate-jit-x64\n",
-            "jobs:\n  a:\n    runs-on: cmux-linux\n    steps:\n      - run: echo gcp-agent-lane-2 ovh-1\n",
+            "jobs:\n  a:\n    runs-on: cmux-linux\n    steps:\n      - run: echo gcp-lane-vm ovh-host\n",
         ):
             with self.subTest(text=text):
                 self.assertEqual(provider_named(text), [])

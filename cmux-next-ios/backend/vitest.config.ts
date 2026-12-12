@@ -52,6 +52,9 @@ export default defineConfig({
           TEAM_HUB_RETIRE_RETRY_MS: "0",
           // test/mac-standby.test.ts: a wake the helper never answers comes back `sent` after this, not 8 s.
           STANDBY_WAKE_WAIT_MS: "1500",
+          // The suite's presence tests expect a closed Mac socket announced at once; test/offline-grace.test.ts
+          // turns the grace on for its own hubs (`setOfflineGraceForTest`).
+          OFFLINE_GRACE_MS: "0",
           // test/link-relay.test.ts: a small per-user relay budget, so its cap shows within a few MiB.
           LINK_RELAY_USER_MIB_PER_MIN: "2",
           // A fake server key for the primary (dev) project: team creation runs its real Stack requests,

@@ -16,8 +16,10 @@ root=$(git rev-parse --show-toplevel) || exit 2
 cd "$root/cmux-tui" || exit 2
 pkgs=(-p cmux-tui -p cmux-relay -p cmux-browser-host)
 cargo metadata --no-deps --format-version 1 2>/dev/null | grep -q '"name":"acpmux-standalone"' && pkgs+=(-p acpmux-standalone)
-out=${TMPDIR:-/tmp}/stamp-rebuild-units.$$
-mkdir -p "$out"
+out=$(mktemp -d "${TMPDIR:-/tmp}/stamp-rebuild-units.XXXXXX") || exit 2
+trap 'rm -rf -- "$out"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 echo "host=$(hostname) $(uname -sm) cpus=$(getconf _NPROCESSORS_ONLN) RUSTC_WRAPPER=${RUSTC_WRAPPER:-none} packages=${pkgs[*]}"
 run() {
   local stamp=$1 t0 rc

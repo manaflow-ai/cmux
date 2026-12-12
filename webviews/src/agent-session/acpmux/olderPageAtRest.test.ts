@@ -30,8 +30,8 @@ const drain = async () => {
 async function openChat() {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  /// Every older read the daemon got (`beforeSeq`, not the prompt index), with its byte cap.
-  const reads: { maxBytes: number; limit: number }[] = [];
+  /// Each older read, including both cursor bounds when finishing a cut turn.
+  const reads: { beforeSeq: number; afterSeq?: number; maxBytes: number; limit: number }[] = [];
   class Host extends MockAcpmuxSocket {
     constructor() {
       super(() => Promise.resolve());
@@ -41,7 +41,12 @@ async function openChat() {
       const answer = hooks.answer.bind(this);
       hooks.answer = async (method, params) => {
         if (method === "_acpmux/events" && params.beforeSeq !== undefined && params.promptIndex !== true)
-          reads.push({ maxBytes: Number(params.maxBytes), limit: Number(params.limit) });
+          reads.push({
+            beforeSeq: Number(params.beforeSeq),
+            afterSeq: typeof params.afterSeq === "number" ? params.afterSeq : undefined,
+            maxBytes: Number(params.maxBytes),
+            limit: Number(params.limit),
+          });
         return answer(method, params);
       };
     }
@@ -68,7 +73,10 @@ test("an older ask at rest reads one short page and none ahead", async () => {
   try {
     await client.loadOlder(undefined, false, false);
     await drain();
-    expect(reads).toEqual([{ maxBytes: 256 * 1024, limit: 400 }]);
+    expect(reads).toHaveLength(1);
+    expect(reads[0]?.afterSeq).toBeUndefined();
+    expect(reads[0]?.maxBytes).toBe(256 * 1024);
+    expect(reads[0]?.limit).toBe(400);
   } finally {
     client.close();
   }
@@ -79,14 +87,26 @@ test("an older ask while the reader scrolls up reads the big page and pages ahea
   try {
     await client.loadOlder(undefined, false, true);
     await drain();
-    expect(reads[0]).toEqual({ maxBytes: 1024 * 1024, limit: 2000 });
-    // The pages read ahead (OLDER_AHEAD_PAGES) answer the reader's next asks from memory.
-    expect(reads.length).toBeGreaterThan(1);
+    const pages = reads.filter((read) => read.afterSeq === undefined);
+    expect(pages[0]?.maxBytes).toBe(2 * 1024 * 1024);
+    expect(pages[0]?.limit).toBe(4000);
+    expect(pages.length).toBeGreaterThan(1);
     const asked = reads.length;
     await client.loadOlder(undefined, false, true);
     await drain();
-    // The next ask took the page read ahead for it: the reads after it are the next chain's, not its own.
-    expect(reads.length - asked).toBeLessThanOrEqual(4);
+    const next = reads.slice(asked);
+    // Completing a cut turn has its own budget and is bounded to the same prompt throughout.
+    const cutTurn = next.filter((read) => read.afterSeq !== undefined);
+    expect(cutTurn.length).toBeLessThanOrEqual(8);
+    const cutAfter = cutTurn[0]?.afterSeq;
+    if (cutAfter !== undefined) {
+      expect(cutTurn.every((read) => read.afterSeq === cutAfter && read.beforeSeq > cutAfter)).toBe(true);
+    }
+    // Ordinary reads reuse the cached pages and extend their chain by at most four new pages.
+    const nextPages = next.filter((read) => read.afterSeq === undefined);
+    expect(nextPages.length).toBeLessThanOrEqual(4);
+    const previousCursors = new Set(pages.map((read) => read.beforeSeq));
+    expect(nextPages.filter((read) => previousCursors.has(read.beforeSeq))).toEqual([]);
   } finally {
     client.close();
   }

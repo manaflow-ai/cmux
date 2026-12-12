@@ -16,6 +16,7 @@ import { CLOUD_SIZES } from "./cloudPlans";
 import { cloudV2ListSignedIn } from "./cloudV2";
 import { isCloudChatFolder, isCloudMirrorFolder } from "./folderlessCloud";
 import type { CloudFolder } from "./sourcePickerModel";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
@@ -58,6 +59,8 @@ export function cloudV2MachineRows(meta: unknown): CloudV2MachineRow[] | undefin
   const cloud = (meta as Record<string, unknown> | null | undefined)?.["cmux.cloud"];
   const list = (cloud as { machines?: { machines?: unknown } } | undefined)?.machines?.machines;
   if (!Array.isArray(list)) return undefined;
+  // cmux Cloud off by release flag: the bridge's list reads as empty.
+  if (!releaseFlagOn("cloudRelease")) return [];
   const rows: CloudV2MachineRow[] = [];
   for (const raw of list) {
     const { id, name, stage, size, folders, last } = (raw ?? {}) as Record<string, unknown>;

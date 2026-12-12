@@ -321,6 +321,9 @@ extension AgentPaneModel {
         let requestedSessionId: String? = switch action {
         case .runCommand(_, _, let sessionId), .openUrl(_, let sessionId): sessionId
         }
+        // Spend the pane click before checking provenance, so a refused request cannot leave it
+        // available to authorize a later render action after hooks or chat context change.
+        let hasAnswerClick = transport.gestures.consumeAnswerClick()
         guard renderActionsAllowed(for: requestedSessionId) else {
             return AgentPaneReply.failure(code: "render_action.refused", message: "Generated UI actions are only available in local chats.")
         }
@@ -329,7 +332,7 @@ extension AgentPaneModel {
         }
         // Require a real click by the person inside this pane before presenting any native sheet,
         // preventing zero-click onload/setTimeout dialog spam from untrusted generated HTML.
-        guard transport.gestures.consumeAnswerClick() else {
+        guard hasAnswerClick else {
             return AgentPaneReply.failure(code: "render_action.gesture_required", message: "Click the control in the generated UI to run this action.")
         }
         modalHost.renderActionInFlight = true

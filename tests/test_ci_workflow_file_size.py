@@ -13,7 +13,8 @@ docs/ci/<workflow>-workflow-notes/<date>-<slug>.md, one file per note so two pul
 add to one line (scripts/ci/entry_logs.py), and leave a `# Why: docs/ci/<workflow>-workflow-notes/<file>`
 line; or move a job or a long script out of the file. It also names the largest inline `run:` blocks
 and comment runs in that file, by line and bytes, so the split is a real one (the biggest piece) and
-not whichever few lines the author happened to touch.
+not whichever few lines the author happened to touch. Before the hard guard trips, warn when a
+workflow has at most 10,000 bytes left, even if it got there one small PR at a time.
 """
 from __future__ import annotations
 
@@ -30,6 +31,7 @@ LIMIT = 512_000
 # changes before the 2026-11-10 refusal added 286, 900 and 2,300 bytes), so the guard is red for many
 # changes before GitHub refuses the file. 8,192 was one large change away from the limit.
 MARGIN = 32_000
+WARN_HEADROOM = 10_000
 
 
 RUN_BLOCK = re.compile(r"^(\s*)(?:- )?run: *(?:&[\w-]+ +)?[|>][-+]?\s*$")
@@ -81,10 +83,36 @@ def oversized(paths: list[Path], limit: int = LIMIT, margin: int = MARGIN) -> li
     return findings
 
 
+def headroom_warnings(paths: list[Path], limit: int = LIMIT, margin: int = MARGIN,
+                      warn_headroom: int = WARN_HEADROOM) -> list[str]:
+    """Warn before the existing hard guard; it already reports files over budget."""
+    budget = limit - margin
+    findings = []
+    for path in sorted(paths):
+        remaining = budget - path.stat().st_size
+        if not 0 <= remaining <= warn_headroom:
+            continue
+        rel = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+        pieces = largest_pieces(path.read_text(encoding="utf-8", errors="replace"))
+        candidates = "".join(f" {rel}:{ln} {kind}, {n:,} bytes;" for ln, kind, n in pieces).rstrip(";")
+        findings.append(
+            f"{rel}: {remaining:,} bytes left before the {budget:,}-byte workflow guard."
+            + (f" Largest extraction candidates:{candidates}." if candidates else "")
+        )
+    return findings
+
+
+def warning_command(message: str) -> str:
+    # A workflow filename is checkout content, not a trusted Actions command.
+    return "::warning::" + message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
 class WorkflowFileSize(unittest.TestCase):
     def test_every_workflow_is_under_the_limit_with_room(self) -> None:
         paths = [*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")]
         self.assertTrue(paths)
+        for message in headroom_warnings(paths):
+            print(warning_command(message))
         findings = oversized(paths)
         self.assertEqual(findings, [], "\n" + "\n".join(findings))
 
@@ -102,6 +130,29 @@ class WorkflowFileSize(unittest.TestCase):
         self.assertIn("near.yml: 480,001 bytes, within 32,000 bytes of the limit", findings[0])
         self.assertIn("over.yml: 512,001 bytes, over the limit", findings[1])
         self.assertIn("docs/ci/over-workflow-notes/", findings[1])
+
+    def test_headroom_warning_catches_small_growth_at_budget_boundaries(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            safe = root / "safe.yml"
+            threshold = root / "threshold.yaml"
+            full = root / "full.yml"
+            over = root / "over.yml"
+            # The multibyte comment proves that the warning uses file bytes, not characters.
+            comment = "# é\n" * 4
+            prefix = comment.encode("utf-8")
+            for path, size in ((safe, 79), (threshold, 80), (full, 90), (over, 91)):
+                path.write_bytes(prefix + b"#" * (size - len(prefix)))
+            warnings = headroom_warnings([safe, threshold, full, over], 100, 10, 10)
+            self.assertEqual(len(warnings), 2)
+            self.assertIn("full.yml: 0 bytes left", warnings[0])
+            self.assertIn("threshold.yaml: 10 bytes left", warnings[1])
+            self.assertIn("threshold.yaml:1 comment, 80 bytes", warnings[1])
+            self.assertEqual(len(oversized([safe, threshold, full, over], 100, 10)), 1)
+
+    def test_warning_commands_escape_checkout_text(self) -> None:
+        self.assertEqual(warning_command("a%\r\nb"), "::warning::a%25%0D%0Ab")
 
     def test_the_largest_run_block_and_comment_are_named_first(self) -> None:
         text = ("on: push\n# a\n# b\n# c\n# d\njobs:\n  j:\n    steps:\n"

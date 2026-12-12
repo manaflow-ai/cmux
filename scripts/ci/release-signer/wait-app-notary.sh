@@ -14,6 +14,7 @@
 # CMUX_SIGNER (the signer binary, from install.sh). The key exists only in a mktemp -d
 # directory (umask 077) that the EXIT trap removes.
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 [[ $# -eq 1 ]] || { echo "usage: $0 <submission-id>" >&2; exit 2; }
 ID="$1"

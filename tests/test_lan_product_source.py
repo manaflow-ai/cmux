@@ -39,7 +39,7 @@ json.dump({"argv": sys.argv[1:], "env": dict(os.environ)}, open(log, "w"))
 verb, sha, dest = sys.argv[1:4]
 payload = open(os.path.join(os.path.dirname(sys.argv[0]), "payload"), "rb").read()
 if mode == "hit":
-    open(dest, "wb").write(payload); print(json.dumps({"peer": "cmux13s-mac-mini", "source": "lan"})); sys.exit(0)
+    open(dest, "wb").write(payload); print(json.dumps({"peer": "cmux73s", "source": "lan"})); sys.exit(0)
 if mode == "wrong-bytes":
     open(dest, "wb").write(payload + b"tampered"); sys.exit(0)
 if mode == "hardlinked":  # keeps a second name for the file it hands over
@@ -106,7 +106,7 @@ class LanProductSourceTests(unittest.TestCase):
             entries[path] = value
         return entries
 
-    def eligible(self, entries, runner="cmux12s-mac-mini-glaeda-2", euid=501, writable=False):
+    def eligible(self, entries, runner="cmux72s-glaeda-2", euid=501, writable=False):
         def fake_lstat(path):
             key = os.fspath(path)
             if key not in entries:
@@ -177,7 +177,7 @@ class LanProductSourceTests(unittest.TestCase):
     def test_a_verified_lan_hit_lands_in_the_canonical_layout(self):
         result = self.fetch()
         self.assertTrue(result["hit"], result)
-        self.assertEqual((result["source"], result["lan_peer"]), ("lan", "cmux13s-mac-mini"))
+        self.assertEqual((result["source"], result["lan_peer"]), ("lan", "cmux73s"))
         self.assertEqual(result["bytes_transferred"], len(self.payload))
         self.assertEqual((self.destination / cache.ARCHIVE_NAME).read_bytes(), self.payload)
         seen = self.seen()
@@ -297,7 +297,7 @@ class LanSourceClassTests(unittest.TestCase):
                    "EXPECTED_SHA256": "inner", "CMUX_PRODUCT_CONTRACT": "c", "CMUX_PRODUCT_SOURCE_REVISION": "r",
                    "CMUX_PRODUCT_PRODUCER_RUN_ID": "1", "CMUX_PRODUCT_PRODUCER_RUN_ATTEMPT": "1",
                    "CMUX_PEER_PRODUCT_HIT": "true", "CMUX_PEER_PRODUCT_SOURCE": "lan"}
-            result = subprocess.run(["bash", "-c", prefix + "exit 0\n"], env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", "-c", prefix + "exit 0\n"], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         record = json.loads(next(line.split(" ", 1)[1] for line in result.stdout.splitlines()
                                  if line.startswith("CMUX_TEST_PRODUCT_RESTORE ")))
         self.assertEqual((record["route"], record["peer_source"]), ("lan", "lan"))

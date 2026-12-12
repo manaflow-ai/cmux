@@ -55,6 +55,13 @@ env:
   PR_NUMBER: ${{ github.event.pull_request.number || '' }}
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-web-perf
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   measure:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.suite != 'stress' }}
     name: Linux Chromium measurement
@@ -62,6 +69,7 @@ jobs:
     timeout-minutes: 40
     outputs:
       harness_status: ${{ steps.measure.outputs.harness_status }}
+    needs: ci-infra-overlay
     steps:
       - name: Checkout exact PR head
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -79,6 +87,12 @@ jobs:
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
           git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -102,6 +116,12 @@ jobs:
             /.node-version*
             /.gitmodules
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .build/node-pin/scripts/ci
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -207,7 +227,7 @@ jobs:
     # A fresh cloud runner is a trust boundary. Do not route this job onto a
     # persistent worker where candidate processes or tools could survive: linux_4
     # is the pool of ephemeral Blacksmith sizes kept for exactly that.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: validates head output with base code; tests/test_web_perf_validation_boundary.py keeps it off any runner the measuring job may have touched
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: validates head output with base code; tests/test_web_perf_validation_boundary.py keeps it off any runner the measuring job may have touched
     timeout-minutes: 10
     permissions:
       contents: read
@@ -278,9 +298,11 @@ jobs:
   # Exclusive-fleet A/B stress measurement; command and artifact contract unchanged.
   stress-measure:
     if: github.event_name == 'workflow_dispatch' && inputs.suite == 'stress' && github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     timeout-minutes: 300
-    permissions: {}
+    permissions:
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     steps:
       # No checkout: the gateway runner takes only thin cmux-ci clients. The bench Mac checks each sha out itself.
       - name: stress at base and head on the bench Mac

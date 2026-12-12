@@ -308,8 +308,15 @@ await requireBrowserLane("composer-attach-no-jump.test.ts", async () => {
     for (const frame of shown) {
       // Never somewhere else in between.
       expect(close(frame.tile!, last.tile!)).toBe(true);
-      // Never above the row the attachments sit in.
-      if (frame.row) expect(frame.tile!.y).toBeGreaterThanOrEqual(frame.row.y - 1);
+      // A shape-aware tile can be taller than the existing tile. When they share a line, the
+      // inline chips are bottom-aligned. A wrapped tile starts below the existing row, never above it.
+      if (frame.row) {
+        const tileBottom = frame.tile!.y + frame.tile!.height;
+        const rowBottom = frame.row.y + frame.row.height;
+        const sharesRow = frame.tile!.y < rowBottom - 1 && frame.row.y < tileBottom - 1;
+        if (sharesRow) expect(Math.abs(tileBottom - rowBottom)).toBeLessThanOrEqual(1);
+        else expect(frame.tile!.y).toBeGreaterThanOrEqual(rowBottom - 1);
+      }
     }
     // Every tile, in every frame, is in the text (the inline view draws no strip), and the one
     // already there keeps its place and size: in the composer (which grows upward from its bottom
@@ -355,8 +362,11 @@ await requireBrowserLane("composer-attach-no-jump.test.ts", async () => {
       const last = frames.at(-1)!.tiles;
       const fresh = last.find((each) => each.fresh)!;
       const old = last.find((each) => !each.fresh)!;
-      // Beside the attachment, on its line: the 48 px tile fit in the 60 px left.
-      expect(Math.abs(fresh.rect.y - old.rect.y)).toBeLessThanOrEqual(1);
+      // Beside the attachment, on its line: the 48 px tile fits in the 60 px left and
+      // bottom-aligns with the shorter rendered tile.
+      const freshBottom = fresh.rect.y + fresh.rect.height;
+      const oldBottom = old.rect.y + old.rect.height;
+      expect(Math.abs(freshBottom - oldBottom)).toBeLessThanOrEqual(1);
     });
 
     test(`${engine}: a tall image pasted beside an attachment takes its final slot from its first frame`, async () => {

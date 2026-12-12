@@ -249,8 +249,11 @@ impl Mux {
                     current: screen.layout_revision,
                 });
             }
-            cmux_layout_reducer::apply(&layout_invariants::project(state), &op)
-                .map_err(|reject| RowsError::from_reject(reject, column))?;
+            cmux_layout_reducer::apply_mut(
+                &mut layout_invariants::project_for(state, &op.kind),
+                &op,
+            )
+            .map_err(|reject| RowsError::from_reject(reject, column))?;
             let rows = &screen.layout_columns[index].rows;
             let unchanged = rows.iter().all(|row| heights.contains(&(row.id, row.height)));
             Ok::<_, RowsError>(unchanged.then_some(screen.id))

@@ -20,7 +20,7 @@ const SOURCE = /\.(?:[cm]?[jt]sx?)$/;
 export type PerfLintFinding = { file: string; line: number; rule: string; message: string };
 
 type Report = {
-  diagnostics?: { filename: string; code?: string; message: string; labels?: { span?: { line?: number } }[] }[];
+  diagnostics?: { filename?: string; code?: string; message: string; labels?: { span?: { line?: number } }[] }[];
 };
 
 /** The findings in `vp lint --format json` output, with paths relative to webviews/. */
@@ -33,8 +33,12 @@ export function perfLintFindings(output: string): PerfLintFinding[] {
   } catch {
     return [];
   }
-  return (report.diagnostics ?? []).map((d) => ({
-    file: path.relative(ROOT, path.resolve(ROOT, d.filename)),
+  // A diagnostic can come without a filename (a file a checkout removed between the save and the lint):
+  // path.resolve threw on it inside the lint shell's data handler and took the whole dev server down
+  // (a mass checkout on a warm DEV slot, 2026-12-10). It never throws here: this lint only warns.
+  if (!Array.isArray(report?.diagnostics)) return [];
+  return report.diagnostics.map((d) => ({
+    file: typeof d.filename === "string" ? path.relative(ROOT, path.resolve(ROOT, d.filename)) : "(no file)",
     line: d.labels?.[0]?.span?.line ?? 0,
     // `cmux-perf(layout-thrash-in-loop)` is the rule `cmux-perf/layout-thrash-in-loop`.
     rule: d.code?.replace(/^([\w-]+)\(([^)]+)\)$/, "$1/$2") ?? "parse",

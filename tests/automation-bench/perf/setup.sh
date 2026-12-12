@@ -13,7 +13,8 @@ mkdir -p "$deps/browser-use" "$deps/playwright-mcp" "$deps/stagehand"
 npm_bin="$(command -v npm)"
 uv_bin="$(command -v uv || true)"
 if [[ -z "$uv_bin" ]]; then
-  python3 -m venv "$deps/uv-venv"
+  # From python3's real file: a venv made through a linked python3 cannot find its standard library.
+  "$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$(command -v python3)")" -m venv "$deps/uv-venv"
   "$deps/uv-venv/bin/pip" install -q uv
   uv_bin="$deps/uv-venv/bin/uv"
 fi

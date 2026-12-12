@@ -1,15 +1,16 @@
 //! Customize… opens customize-by-asking without a terminal (Leo: "how can i try out the
-//! customizations right now?"): one action for the palette, the app menu and a shortcut.
+//! customizations right now?"): one action for the palette and a shortcut. Its `main_menu`
+//! placement stays, but the cmux menu leaves it out (`PALETTE_ONLY` in main_menu_bar.rs).
 use cmux_action_catalog::{Decision, KEYBOARD, MENU, PALETTE, find, strings};
 
 #[test]
-fn customize_is_in_the_palette_and_the_app_menu_beside_settings() {
+fn customize_is_in_the_palette_with_an_app_menu_placement() {
     let action = find("customize.open").expect("the Customize… action");
     assert_eq!(action.title.en, "Customize…");
     assert_eq!(action.surfaces & (PALETTE | KEYBOARD | MENU), PALETTE | KEYBOARD | MENU);
     assert_eq!(action.surface_plan.palette, Decision::Offered);
     assert_eq!(action.main_menu, Some("app"));
-    // Same menu and category as Settings…, so the app menu draws them with no separator between.
+    // Same menu and category as Settings…, should the app menu show it again.
     let settings = find("openSettings").expect("Settings…");
     assert_eq!(action.main_menu, settings.main_menu);
     assert_eq!(action.category, settings.category);

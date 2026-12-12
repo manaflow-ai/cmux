@@ -2,7 +2,6 @@
 //! and each chat's brand, and a watcher gets one numbered delta per change,
 //! never the list again. Every store is a synthetic fixture in a temp home.
 
-use crate::daemon_env;
 // This process starts no agent.
 
 use acpmux::chats::ChatSources;

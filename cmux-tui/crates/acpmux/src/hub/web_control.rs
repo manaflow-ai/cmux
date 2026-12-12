@@ -242,7 +242,8 @@ impl Hub {
                             }
                         }
                     }
-                    ModeWrite::ConfigOptions(v) => {
+                    ModeWrite::ConfigOptions(mut v) => {
+                        super::muse_effort::options(&m, &mut v);
                         // A harness that reports its model in both `configOptions` and `models`
                         // (Antigravity, Codex) may silently change its running model in a
                         // `config_option_update` or a `set_config_option` reply for another
@@ -354,6 +355,11 @@ impl Hub {
     ) -> Result<(), RpcError> {
         self.web_control_check(session, control, device)?;
         self.full_access_hold(&session.meta(), control, device)?;
+        // A steer the phone served as the app sent, queued or sent at its turn's start, is the
+        // app's only while that phone's Full access holds, as its queued prompt is.
+        if let Some(e) = self.phone_as_app_ended(control, device) {
+            return Err(e);
+        }
         if control != Control::Web {
             return Ok(());
         }
@@ -664,7 +670,7 @@ impl Hub {
     /// reads as a turn of its own, after the person turned the phone's Full access off or removed
     /// the phone is refused (`remote.full_access_ended`), never run as the Mac app. The phone may
     /// send it again under the rules it has now. A credential the Mac app issued the phone since
-    /// is the same phone ([`crate::pairing::Pairing::current_phone`]).
+    /// is the same phone, for its last 4096 ([`crate::pairing::Pairing::current_phone`]).
     pub(crate) fn phone_as_app_ended(
         &self,
         control: Control,
@@ -675,11 +681,8 @@ impl Hub {
             return None;
         }
         Some(
-            RpcError::new(
-                -32000,
-                "this phone's Full access ended after it sent this (turned off on the Mac, or the phone was removed); send it again",
-            )
-            .with_data(json!({"reason": "remote.full_access_ended"})),
+            RpcError::new(-32000, super::remote_floor::phone_sender::refusal(device))
+                .with_data(json!({"reason": "remote.full_access_ended"})),
         )
     }
 

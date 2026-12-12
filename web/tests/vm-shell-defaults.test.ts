@@ -148,7 +148,11 @@ describe("lazy nvm (nvm-lazy.sh)", () => {
     // A fake nvm.sh that records it was loaded.
     writeFileSync(path.join(nvmDir, "nvm.sh"), 'NVM_LOADED=1\nnvm() { echo "real nvm $*"; }\n');
     const profile = path.join(shellDir, "nvm-lazy.sh");
-    const r = await sh(`. ${JSON.stringify(profile)}; printf '%s|%s|' "$(node)" "\${NVM_LOADED:-0}"; nvm ls; printf '|%s' "\${NVM_LOADED:-0}"`, { NVM_DIR: nvmDir, PATH: "/usr/bin:/bin" });
+    const emptyBin = path.join(work, "empty-bin");
+    mkdirSync(emptyBin, { recursive: true });
+    const bashBin = (await runChild("bash", ["-c", "command -v bash"])).stdout.trim() || "/bin/bash";
+    // Reset PATH inside the shell too in case a host bash startup prepends /usr/local/bin (where node may live).
+    const r = await sh(`export PATH=${JSON.stringify(emptyBin)}; . ${JSON.stringify(profile)}; printf '%s|%s|' "$(node)" "\${NVM_LOADED:-0}"; nvm ls; printf '|%s' "\${NVM_LOADED:-0}"`, { NVM_DIR: nvmDir, PATH: emptyBin }, bashBin);
     expect(r.out).toBe("v24.1.0|0|real nvm ls\n|1");
   });
 });

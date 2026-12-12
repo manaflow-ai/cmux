@@ -14,7 +14,7 @@ public struct SidebarDocDrag {
     private var sectionOf: (SectionID) -> String?
     /// What a drop of these items may do beside each row (`drag_begin`).
     public var begin: ([String]) -> [String: SidebarDocAcceptance]
-    /// The drop: one move, one undo step.
+    /// The drop: one change, one undo step (`SidebarDocStore.drop`).
     public var drop: ([String], SidebarDocTarget) -> Void
     /// The adopt ref (`session_id`, `workspace_id`, `workspace_key`) of a workspace the document does not place yet.
     public var adoptRef: (WorkspaceID) -> [String: String]?

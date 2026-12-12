@@ -44,10 +44,18 @@ class UnstartableRunTests(unittest.TestCase):
         self.assertEqual((rerun_commits, problems, reruns), ([], [], []))
         self.assertIn("started no jobs", out)
 
-    def test_a_run_with_jobs_is_still_rerun_and_a_refusal_still_fails(self):
-        (rerun_commits, problems), reruns, _ = self.run_sweep(started_no_jobs=lambda run_id: False)
+    def test_a_run_with_jobs_is_still_rerun_and_a_refusal_only_warns(self):
+        # A refused re-run no longer fails the sweep: its red run was itself re-run (48756431360, 48757528473).
+        (rerun_commits, problems), reruns, out = self.run_sweep(started_no_jobs=lambda run_id: False)
         self.assertEqual(reruns, [RUN["id"]])
-        self.assertEqual(problems, [f"could not re-run run {RUN['id']} of {REV[:12]}"])
+        self.assertEqual(problems, [])
+        self.assertIn(f"could not re-run run {RUN['id']} of {REV[:12]}", out)
+
+    def test_a_run_that_failed_the_same_way_twice_is_not_rerun(self):
+        (rerun_commits, problems), reruns, out = self.run_sweep(started_no_jobs=lambda run_id: False,
+                                                                same_failure=lambda run: "SAME_SIGNATURE_TWICE")
+        self.assertEqual((reruns, problems), ([], []))
+        self.assertIn("SAME_SIGNATURE_TWICE", out)
 
     def test_main_reads_a_runs_jobs_once_for_both_checks(self):
         calls: list[tuple[str, ...]] = []

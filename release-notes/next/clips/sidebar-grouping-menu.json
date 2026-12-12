@@ -1,0 +1,26 @@
+{
+  "caption": "Right-click the workspace sidebar to find Group beside the other list controls.",
+  "settings": {
+    "sidebar": { "side": "left" }
+  },
+  "menus": true,
+  "steps": [
+    {
+      "title": "Set the window frame",
+      "rpc": { "method": "debug.window_frame", "params": { "frame": [80, 80, 1200, 800] } },
+      "wait": 1
+    },
+    {
+      "title": "Open the workspace sidebar menu",
+      "rpc": { "method": "debug.mouse", "params": { "action": "click", "button": "right", "x": 120, "y": 230 } },
+      "wait": 2,
+      "clip": true
+    },
+    {
+      "title": "Show the Group submenu entry",
+      "wait": 1,
+      "clip": true
+    }
+  ],
+  "crop": [0.03, 0.25, 0.46, 0.67]
+}

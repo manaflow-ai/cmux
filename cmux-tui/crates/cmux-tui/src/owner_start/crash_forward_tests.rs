@@ -246,7 +246,7 @@ fn an_acpmux_panic_line_is_tagged_as_the_app_tags_it() {
         event["message"]["formatted"],
         "acpmux daemon panic at acpmux/src/daemon.rs:9: boom"
     );
-    assert_eq!(event["release"], format!("cmux-tui@{DISTRIBUTION_VERSION}"));
+    assert_eq!(event["release"], format!("cmux-tui@{}", distribution_version()));
     // A debug test trigger's line never goes.
     let test_line = json!({"message": "boom", "location": "a.rs:1", "test": true});
     assert_eq!(event_for(&test_line.to_string(), &Source::ACPMUX, None), None);

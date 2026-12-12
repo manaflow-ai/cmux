@@ -1,7 +1,8 @@
 import { memo, useId, useRef, type ComponentProps, type ReactNode, type Ref, useState } from "react";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { useRowState, useStore, type RowState } from "../context";
-import { labsGateOf } from "../labsGates";
+import { labsGateOf, releaseGateOf } from "../labsGates";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 import { Editor } from "../editors/Editor";
 import { editorFace } from "../editors/editorFaceKind";
 import { MenuFace, SwitchFace } from "../editors/EditorFace";
@@ -16,7 +17,8 @@ import { locale, t, text } from "../strings";
 import { isExperimentalRow, useBetaChips } from "../betaChips";
 import { PHASE1_CONDITIONAL, PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
 import { BetaChip } from "./BetaChip";
-import { CLOUD_USE_MY_GITHUB_LOGIN_KEY, CloudGitHubLoginRowBody, useLocalGitHubAccountName } from "./CloudGitHubRows";
+import { CloudGitHubLoginRowBody } from "./CloudGitHubRows";
+import { CLOUD_USE_MY_GITHUB_LOGIN_KEY, useLocalGitHubAccountName } from "./cloudGitHubSync";
 import { Highlight } from "./Highlight";
 import { asksConsent, ConsentPrompt } from "./ConsentPrompt";
 import { FontPreview } from "./FontPreview";
@@ -174,7 +176,11 @@ const SettingRowBody = memo(function SettingRowBody({
 export const SettingRow = memo(function SettingRow(props: ComponentProps<typeof SettingRowBody>) {
   const gate = labsGateOf(props.row.key);
   const flag = useRowState(gate ?? props.row.key);
+  // A row behind a release flag (cmux Cloud's) is hidden the same way while the flag is off.
+  const release = releaseGateOf(props.row.key);
+  const released = useReleaseFlag(release ?? "cloudRelease");
   if (gate && flag.value !== true) return null;
+  if (release && !released) return null;
   return <SettingRowBody {...props} />;
 });
 

@@ -421,8 +421,8 @@ fn arguments(data: &seccomp_data) -> Result<(i32, u64, i32, u32)> {
     }
     #[cfg(target_arch = "x86_64")]
     {
-        const SYS_OPEN: c_long = libc::SYS_open;
-        const SYS_CREAT: c_long = libc::SYS_creat;
+        const SYS_OPEN: c_long = SYS_open;
+        const SYS_CREAT: c_long = SYS_creat;
         match data.nr as c_long {
             n if n == SYS_OPEN => return Ok((AT_FDCWD, a[0], a[1] as i32, a[2] as u32)),
             n if n == SYS_CREAT => {

@@ -4,9 +4,9 @@
 //! `maxRunning` through `_acpmux/subsession/limits`, which takes the person (the app) or a
 //! session above it in its family; a session never raises its own.
 
-use crate::cli::output::print_json;
 use crate::cli::run::resolve_id;
 use crate::client::Client;
+use crate::output::print_json;
 use crate::rpc::method;
 use anyhow::Result;
 use serde_json::{Value, json};

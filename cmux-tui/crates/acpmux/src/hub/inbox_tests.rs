@@ -2575,3 +2575,30 @@ fn notices_refused_in_a_row_back_off_to_an_hour() {
     inbox.refusals = u32::MAX;
     assert_eq!(admit::refused_retry_at(&inbox), 1_000 + admit::REFUSED_RETRY_MAX_MS);
 }
+
+/// A notice its agent answers `unknown session` (the agent lost the chat's conversation) is not
+/// answered: its messages wait again on the refused backoff. Any other error still answers them.
+#[tokio::test]
+async fn a_notice_the_agent_lost_its_conversation_for_waits_again() {
+    for (error, lost) in [
+        (RpcError::new(-32602, "unknown session 01a25234-3441"), true),
+        (RpcError::internal("the agent died"), false),
+    ] {
+        let (hub, session) = hub_with_chat(if lost { "lost-conv" } else { "died-conv" });
+        let notice = "inbox-notice-lost";
+        {
+            let mut inbox = session.inbox();
+            let mut it = item("p1", "t", "other", PromptClass::Result, now_ms(), "please review");
+            it.noticed = true;
+            inbox.items.push(it);
+            inbox.written.push(notice.to_owned());
+        }
+        assert_eq!(agent_lost_conversation(&Err(error.clone())), lost);
+        hub.notice_done(&session, notice, &["p1".to_owned()], Err(error));
+        let inbox = session.inbox();
+        let p1 = inbox.items.iter().find(|i| i.prompt_id == "p1").expect("kept");
+        assert_eq!(p1.answered.is_none(), lost, "lost: {lost}");
+        assert_eq!(!p1.noticed, lost, "lost: {lost}");
+        assert_eq!(inbox.refusals, u32::from(lost));
+    }
+}

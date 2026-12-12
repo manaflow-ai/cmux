@@ -14,7 +14,7 @@ const WAIT: Duration = Duration::from_secs(20);
 /// A hub on the stand-in agent with one open chat, its store in memory.
 async fn chat() -> (Arc<Hub>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;
@@ -134,7 +134,7 @@ async fn a_message_that_waited_for_the_machine_wakes_the_idle_chat() {
     let (hub, s) = delegated().await;
     let (held, accepted) = send_with(&hub, &s, "s-other", "p-fresh", json!({}));
     let accepted = tokio::time::timeout(WAIT, accepted).await.unwrap().unwrap();
-    assert_eq!(accepted[crate::cli::output::HELD_IN_INBOX], true, "{accepted}");
+    assert_eq!(accepted[crate::rpc::HELD_IN_INBOX], true, "{accepted}");
     assert!(!hub.work_coming(&s.id), "a held message brings no turn");
 
     // After, by the link: a peer's outbox sent it again once the machine was back
@@ -145,7 +145,7 @@ async fn a_message_that_waited_for_the_machine_wakes_the_idle_chat() {
     let (again, accepted) = send_with(&hub, &s, "s-other", "p-resent", resent);
     let accepted = tokio::time::timeout(WAIT, accepted).await.unwrap().unwrap();
     assert_eq!(accepted["inbox"], true, "{accepted}");
-    assert!(accepted.get(crate::cli::output::HELD_IN_INBOX).is_none(), "{accepted}");
+    assert!(accepted.get(crate::rpc::HELD_IN_INBOX).is_none(), "{accepted}");
     // Neither caller reads the reply, so each send ends once delivered (`inbox.rs`); the turn
     // that carries them is read from the chat.
     let done = tokio::time::timeout(WAIT, again).await.unwrap().unwrap().unwrap();
@@ -164,7 +164,7 @@ async fn a_message_that_waited_for_the_machine_wakes_the_idle_chat() {
     let (sent, accepted) = send_with(&hub, &s, "s-other", "p-carried", carried);
     let accepted = tokio::time::timeout(WAIT, accepted).await.unwrap().unwrap();
     assert_eq!(accepted["inbox"], true, "{accepted}");
-    assert!(accepted.get(crate::cli::output::HELD_IN_INBOX).is_none(), "{accepted}");
+    assert!(accepted.get(crate::rpc::HELD_IN_INBOX).is_none(), "{accepted}");
     let done = tokio::time::timeout(WAIT, sent).await.unwrap().unwrap().unwrap();
     assert_eq!(done["_meta"]["acpmux"]["status"], "delivered", "{done}");
     tokio::time::timeout(WAIT, turn_ran(hub.clone(), s.clone(), before))
@@ -176,7 +176,7 @@ async fn a_message_that_waited_for_the_machine_wakes_the_idle_chat() {
         "by": "lane-gh", "machine": "vm-1", "session": "s-other"}});
     let (held, accepted) = send_with(&hub, &s, "s-other", "p-broker", broker);
     let accepted = tokio::time::timeout(WAIT, accepted).await.unwrap().unwrap();
-    assert_eq!(accepted[crate::cli::output::HELD_IN_INBOX], true, "{accepted}");
+    assert_eq!(accepted[crate::rpc::HELD_IN_INBOX], true, "{accepted}");
     held.abort();
 }
 
@@ -244,7 +244,7 @@ async fn a_waiting_send_that_cannot_wake_an_idle_chat_is_refused_at_once() {
     let (held, accepted) = send(&hub, &s, "s-other", "p-y", "fyi", PromptClass::Result, false);
     let accepted = tokio::time::timeout(WAIT, accepted).await.unwrap().unwrap();
     assert_eq!(accepted["inbox"], true, "{accepted}");
-    assert_eq!(accepted[crate::cli::output::HELD_IN_INBOX], true, "{accepted}");
+    assert_eq!(accepted[crate::rpc::HELD_IN_INBOX], true, "{accepted}");
     assert!(!hub.work_coming(&s.id), "a held message brings no turn");
     held.abort();
 
@@ -262,7 +262,7 @@ async fn a_waiting_send_that_cannot_wake_an_idle_chat_is_refused_at_once() {
         },
     );
     let accepted = tokio::time::timeout(WAIT, accepted).await.unwrap().unwrap();
-    assert!(accepted.get(crate::cli::output::HELD_IN_INBOX).is_none(), "{accepted}");
+    assert!(accepted.get(crate::rpc::HELD_IN_INBOX).is_none(), "{accepted}");
     let answered = tokio::time::timeout(WAIT, question).await.unwrap().unwrap().unwrap();
     assert_eq!(answered["stopReason"], "end_turn", "{answered}");
     let settled = async {
@@ -293,7 +293,7 @@ async fn a_waiting_fyi_is_refused_while_a_continuation_may_fire() {
     let (held, accepted) = send(&hub, &s, "s-other", "p-r", "done", PromptClass::Result, true);
     let accepted = tokio::time::timeout(WAIT, accepted).await.unwrap().unwrap();
     assert_eq!(accepted["inbox"], true, "{accepted}");
-    assert!(accepted.get(crate::cli::output::HELD_IN_INBOX).is_none(), "{accepted}");
+    assert!(accepted.get(crate::rpc::HELD_IN_INBOX).is_none(), "{accepted}");
     held.abort();
     hub.set_ending_for_test(&s, None);
 }

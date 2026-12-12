@@ -29,9 +29,8 @@ use std::time::Duration;
 use anyhow::{Result, anyhow, bail};
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, BufReader};
 
-use super::harness::wire::{TempFolder, Wire};
+use crate::cli::harness::wire::{TempFolder, Wire};
 use crate::config::profiles;
 use crate::config::{Config, HarnessKind, HarnessProfile};
 
@@ -163,13 +162,8 @@ async fn start(id: &str, profile: &HarnessProfile, timeout: Duration) -> Result<
     let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         bail!("no stdio pipes");
     };
-    let wire = Wire {
-        stdin,
-        lines: BufReader::new(stdout).lines(),
-        next: 1,
-        reply: String::new(),
-        noise: 0,
-    };
+    // A Codex app-server profile signs in through the codex CLI (`codex_bridge`), never here.
+    let wire = Wire::new(stdin, stdout, None).await.map_err(|e| anyhow!(e))?;
     let mut started = Started { child, wire, folder, init: Value::Null };
     let init = json!({
         "protocolVersion": 1,
@@ -431,6 +425,21 @@ pub async fn login(
             };
         }
         _ => bail!("{}", not_acp(id, profile).unwrap_or_default()),
+    }
+    if method.is_none()
+        && let Some(argv) = crate::registry::copilot_login_argv(id, &profile.argv)
+    {
+        let code = terminal(&argv, &resolved(profile)?.env)?;
+        if code != 0 {
+            bail!("Copilot login stopped before it finished (exit {code})");
+        }
+        // Reconnect to the actual profile. An exit code alone cannot tell us
+        // whether a fresh ACP chat can use the login.
+        let mut started = start(id, profile, timeout).await?;
+        if let Err(reason) = session_new(&mut started, timeout).await? {
+            bail!("{id}: still not signed in after Copilot login: {reason}");
+        }
+        return Ok(format!("{id}: signed in"));
     }
     if codex_bridge(profile) {
         if let Some(m) = method {

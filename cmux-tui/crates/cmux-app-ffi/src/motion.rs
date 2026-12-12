@@ -6,6 +6,8 @@
 //! physics and the rules live once, in cmux-motion. Every function is pure
 //! (no globals, no allocation) and never panics on any input.
 
+use cmux_design_core::wallpaper::legibility;
+use cmux_design_core::wallpaper::light::Rgb as LegibilityRgb;
 use cmux_motion::{
     AnimationSwitches, LIGHT_DOMINANT_COUNT, LightField, MotionFade, MotionKind, MotionPolicy,
     MotionSpeed, MotionSpring, MotionTween, SpringParameters, TabStripGeometry, TweenCurve,
@@ -13,7 +15,7 @@ use cmux_motion::{
 };
 
 /// Bumped on any change to a type or function in the header.
-const ABI_VERSION: u32 = 8;
+const ABI_VERSION: u32 = 9;
 
 /// `SpringParameters`.
 #[repr(C)]
@@ -481,6 +483,116 @@ pub unsafe extern "C" fn cmux_motion_light_field(
     };
     // SAFETY: `out` is non-null and writable per the contract.
     unsafe { out.write(field.into()) };
+    true
+}
+
+/// A picture's legibility stats (cmux-design-core `wallpaper::legibility::PictureStats`): its 2nd-percentile and
+/// darkest straight sRGB colors after a 3 by 3 blur, and its busyness, 0 to 1.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CmuxPictureLegibility {
+    pub reference: [f64; 3],
+    pub darkest: [f64; 3],
+    pub busyness: f64,
+}
+
+/// A light theme's surface and inks, straight sRGB 0..=1.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CmuxLegibilityInks {
+    pub surface: [f64; 3],
+    pub primary: [f64; 3],
+    pub secondary: [f64; 3],
+    pub tertiary: [f64; 3],
+}
+
+/// The automatic veil (cmux-design-core `wallpaper::legibility::Veil`): the window's wash over the picture and a
+/// card's lift over the window, both alphas of the theme background.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CmuxLegibilityVeil {
+    pub wash: f64,
+    pub card_lift: f64,
+}
+
+fn legibility_rgb(c: [f64; 3]) -> LegibilityRgb {
+    LegibilityRgb { red: c[0], green: c[1], blue: c[2] }
+}
+
+fn legibility_triple(c: LegibilityRgb) -> [f64; 3] {
+    [c.red, c.green, c.blue]
+}
+
+/// The legibility stats of a small RGBA8 picture with premultiplied alpha (rows top first, `bytes_per_row` apart,
+/// `len` bytes in all), read once when the picture loads or rotates in. False for a null pointer, an empty, too
+/// large (over 128 by 128) or fully transparent picture, or a buffer shorter than its size.
+///
+/// # Safety
+/// `pixels` is null or points to `len` readable bytes; `out` is null or points to a writable
+/// `CmuxPictureLegibility`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_motion_picture_legibility(
+    pixels: *const u8,
+    len: usize,
+    width: u32,
+    height: u32,
+    bytes_per_row: u32,
+    out: *mut CmuxPictureLegibility,
+) -> bool {
+    if pixels.is_null() || out.is_null() {
+        return false;
+    }
+    // SAFETY: non-null and `len` readable bytes per the contract above.
+    let bytes = unsafe { std::slice::from_raw_parts(pixels, len) };
+    let Some(stats) =
+        legibility::read(bytes, width as usize, height as usize, bytes_per_row as usize)
+    else {
+        return false;
+    };
+    let value = CmuxPictureLegibility {
+        reference: legibility_triple(stats.reference),
+        darkest: legibility_triple(stats.darkest),
+        busyness: stats.busyness,
+    };
+    // SAFETY: `out` is non-null and writable per the contract.
+    unsafe { out.write(value) };
+    true
+}
+
+/// The automatic veil for a light theme's `inks` over a picture with `stats`; `fixed_wash` is the theme's own
+/// wash (`ThemeTokens.wallpaperTintOpacity`), the most the automatic wash gives. False for a null pointer.
+///
+/// # Safety
+/// `inks` and `stats` are null or point to readable values; `out` is null or points to a writable
+/// `CmuxLegibilityVeil`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_motion_legibility_veil(
+    inks: *const CmuxLegibilityInks,
+    stats: *const CmuxPictureLegibility,
+    fixed_wash: f64,
+    out: *mut CmuxLegibilityVeil,
+) -> bool {
+    if inks.is_null() || stats.is_null() || out.is_null() || !fixed_wash.is_finite() {
+        return false;
+    }
+    // SAFETY: non-null and readable per the contract.
+    let (i, s) = unsafe { (*inks, *stats) };
+    let veil = legibility::veil(
+        &legibility::Inks {
+            surface: legibility_rgb(i.surface),
+            primary: legibility_rgb(i.primary),
+            secondary: legibility_rgb(i.secondary),
+            tertiary: legibility_rgb(i.tertiary),
+        },
+        &legibility::PictureStats {
+            reference: legibility_rgb(s.reference),
+            darkest: legibility_rgb(s.darkest),
+            busyness: s.busyness,
+        },
+        fixed_wash,
+    );
+    // SAFETY: `out` is non-null and writable per the contract.
+    unsafe { out.write(CmuxLegibilityVeil { wash: veil.wash, card_lift: veil.card_lift }) };
     true
 }
 

@@ -3,7 +3,7 @@
 # SDKROOT to the macOS SDK of the Xcode whose swiftc it uses, and fails loud
 # when `swift test` says the toolchain and SDK differ or no test ran.
 #
-# 2026-10-07 on cmux-lawrence-2: with DEVELOPER_DIR=Xcode_26.6, the
+# 2026-10-07 on lead-mac-2: with DEVELOPER_DIR=Xcode_26.6, the
 # /usr/bin/python3 shim that starts hung_test_watchdog.py exported
 # SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk (Swift 6.4) to
 # `swift test`, so every suite failed with "this SDK is not supported by the

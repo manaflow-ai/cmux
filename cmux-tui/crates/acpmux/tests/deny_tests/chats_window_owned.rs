@@ -2,7 +2,6 @@
 //! when the client closes its last window and when the connection closes, so no task outlives
 //! what it serves. Its own test binary: the task count is process-wide.
 
-use crate::daemon_env;
 // This process starts no agent.
 
 use acpmux::chats::ChatSources;

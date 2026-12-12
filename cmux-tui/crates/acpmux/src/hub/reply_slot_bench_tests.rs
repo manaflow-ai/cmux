@@ -105,12 +105,12 @@ fn scan_last(hub: &Hub, id: &str) -> Vec<String> {
         let older: Vec<Value> =
             page.events.iter().map(|e| serde_json::to_value(e).unwrap()).collect();
         events.splice(0..0, older);
-        if !page.has_more || events.len() >= 5000 || crate::cli::last_reply::replies(&events, 1).1 {
+        if !page.has_more || events.len() >= 5000 || crate::last_reply::replies(&events, 1).1 {
             break;
         }
         ask = ask.saturating_mul(4);
     }
-    crate::cli::last_reply::replies(&events, 1).0
+    crate::last_reply::replies(&events, 1).0
 }
 
 fn median(mut runs: Vec<Duration>) -> Duration {

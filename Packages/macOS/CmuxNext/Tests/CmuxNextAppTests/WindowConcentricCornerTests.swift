@@ -6,6 +6,7 @@ import CmuxNextSettings
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-07, on a shot of the window's top-right corner: "we are not concentric with macos
@@ -17,7 +18,7 @@ import Testing
 /// the card's radius is the window's less the inset, and the inset is the same on both sides of the
 /// corner. The 8 pt main pane 6 pt inside the 16 pt window (concentric: 10 pt) left a gap that widened
 /// toward the corner, and its top sat 4 pt down against 6 pt at the side.
-@MainActor @Suite(.serialized, .closesItsWindows) struct WindowConcentricCornerTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct WindowConcentricCornerTests {
     private func load(radius: Double? = nil) {
         var layout: [String: JSONValue] = [:]
         if let radius { layout["paneCornerRadius"] = .number(radius) }

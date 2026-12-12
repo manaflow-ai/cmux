@@ -187,12 +187,13 @@ fn protocol_window_verdict(ident: &Value, protocol: u64) -> Option<Verdict> {
 /// The refusal for a version skew, naming the exact update command of the
 /// side that is too old (plans/cmux-next/tui-tester-rollout.md #4).
 fn skew_refusal(ident: &Value, protocol: u64, client_too_old: bool) -> String {
-    use crate::version_report::{DISTRIBUTION_VERSION, InstallChannel};
+    use crate::version_report::{InstallChannel, distribution_version};
     use cmux_tui_core::release::update_hint_for;
     let server = ident.get("version").and_then(Value::as_str).unwrap_or("unknown");
+    let ours = distribution_version();
     if client_too_old {
         format!(
-            "this cmux ({DISTRIBUTION_VERSION}) is too old for the cmux-tui server ({server}, protocol {protocol}). To fix it, {}",
+            "this cmux ({ours}) is too old for the cmux-tui server ({server}, protocol {protocol}). To fix it, {}",
             InstallChannel::current().update_hint()
         )
     } else {
@@ -204,7 +205,7 @@ fn skew_refusal(ident: &Value, protocol: u64, client_too_old: bool) -> String {
             None => update_hint_for(ident.get("install").and_then(Value::as_str)),
         };
         format!(
-            "the cmux-tui server ({server}, protocol {protocol}) is older than this cmux ({DISTRIBUTION_VERSION}, protocol {SUPPORTED_PROTOCOL_VERSION}). To fix it, {hint}, then restart the server"
+            "the cmux-tui server ({server}, protocol {protocol}) is older than this cmux ({ours}, protocol {SUPPORTED_PROTOCOL_VERSION}). To fix it, {hint}, then restart the server"
         )
     }
 }

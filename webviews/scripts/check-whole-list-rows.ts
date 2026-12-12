@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { fileURLToPath } from "node:url";
+import { shrinkVerdict } from "./ratchet-shrink.mjs";
 
 /**
  * Whole-list row ratchet: a row reads its own entry, never the whole list. A row component that takes
@@ -308,7 +309,7 @@ if (import.meta.main) {
     );
     console.error(shrank.join("\n"));
   }
-  if (grew.length || shrank.length) process.exitCode = 1;
+  if (grew.length || shrinkVerdict("check-whole-list-rows", shrank)) process.exitCode = 1;
   else
     console.log(`Whole-list row reads checked (${[...counts.values()].reduce((a, b) => a + b, 0)} on the baseline).`);
 }

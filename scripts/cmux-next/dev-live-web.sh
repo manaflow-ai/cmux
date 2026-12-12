@@ -38,6 +38,10 @@ tree="$(cd "$tree" && pwd -P)"
 key="$(printf '%s' "$tree" | shasum | cut -c1-12)"
 state="${CMUX_DEV_LIVE_WEB_STATE_DIR:-$HOME/Library/Caches/cmux-next/dev-live-web}/$key"
 mkdir -p "$state"
+# web-bundle-key.py is the build's source-of-truth for every web input, including uncommitted
+# files and the catalogs that gen-strings.mjs turns into ignored generated sources. Keep one key per
+# running server so a later DEV start cannot silently reuse a server from an older checkout state.
+source_key_file="$state/source.key"
 # web-overlay.sh's own folders, kept apart from `cmux live`'s (its state, its web-dev.json, its overlay).
 export CMUX_WEB_SLOT_STATE_DIR="$state/slot"
 export CMUX_NEXT_CONFIG_FILE="$state/config/cmux-next.json"
@@ -48,6 +52,10 @@ export CMUX_WEB_OVERLAY_APP="$state/no-app"
 export CMUX_VITE_TRANSFORM_CACHE="${CMUX_VITE_TRANSFORM_CACHE:-$HOME/Library/Caches/cmux-next/web-slot/transforms}"
 
 answers() { curl -fsS -o /dev/null --max-time 3 "http://127.0.0.1:$1/agent-pane/index.html" 2>/dev/null; }
+
+source_key() {
+  python3 "$tree/scripts/cmux-next/web-bundle-key.py" "$tree" --source
+}
 
 # Whether the server web-overlay.sh started for this tree still runs on port $1.
 ours() {
@@ -92,15 +100,22 @@ case "$cmd" in
       sleep 1
     done
     trap 'rmdir "$lock" 2>/dev/null || true' EXIT
-    if ours "$port" && answers "$port"; then
+    current_source_key="$(source_key)"
+    recorded_source_key="$(cat "$source_key_file" 2>/dev/null || true)"
+    if ours "$port" && answers "$port" && [[ "$recorded_source_key" == "$current_source_key" ]]; then
       echo "dev-live-web: http://127.0.0.1:$port/ from $tree (already running)"
     else
+      if ours "$port" && answers "$port"; then
+        echo "dev-live-web: web sources changed; restarting the dev server"
+        "$tree/scripts/cmux-next/web-overlay.sh" server off >/dev/null 2>&1 || true
+      fi
       if ! "$tree/scripts/cmux-next/web-overlay.sh" server --local --worktree "$tree" --port "$port" >"$state/start.log" 2>&1; then
         echo "dev-live-web: the dev server did not start (log: $state/start.log)" >&2
         tail -n 5 "$state/start.log" >&2 || true
         exit 1
       fi
       echo "dev-live-web: http://127.0.0.1:$port/ from $tree (log: $CMUX_WEB_SLOT_STATE_DIR/dev-server.log)"
+      printf '%s\n' "$current_source_key" >"$source_key_file"
     fi
     echo "http://127.0.0.1:$port/"
     ;;
@@ -111,6 +126,7 @@ case "$cmd" in
     ;;
   stop)
     "$tree/scripts/cmux-next/web-overlay.sh" server off >/dev/null 2>&1 || true
+    rm -f "$source_key_file"
     echo "dev-live-web: stopped the dev server of $tree"
     ;;
   status)

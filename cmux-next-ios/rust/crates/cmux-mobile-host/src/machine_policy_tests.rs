@@ -812,6 +812,21 @@ fn phone_sizing_commands_pass_and_client_info_is_marked_remote() {
     assert_eq!(sent["id"], "c1");
 }
 
+/// T45: a machine never declares a phone's lane (`phone-lane-v1`): the daemon would name its
+/// device to acpmux as a phone's on each link for its agent verbs. Its other capabilities go on.
+#[test]
+fn a_machines_client_info_never_declares_a_phones_lane() {
+    let line = br#"{"cmd":"set-client-info","id":"c1","capabilities":["phone-lane-v1","agent-session-attach-v1","phone-lane-v1"]}"#;
+    let Verdict::Rewrite(sent) = policy().evaluate(line) else { panic!("not rewritten") };
+    let sent: Value = serde_json::from_slice(&sent).unwrap();
+    assert_eq!(sent["capabilities"], serde_json::json!(["agent-session-attach-v1"]));
+    assert_eq!(sent["device_id"], "machine-1");
+    let line = br#"{"cmd":"set-client-info","id":"c2","capabilities":["phone-lane-v1"]}"#;
+    let Verdict::Rewrite(sent) = policy().evaluate(line) else { panic!("not rewritten") };
+    let sent: Value = serde_json::from_slice(&sent).unwrap();
+    assert_eq!(sent["capabilities"], serde_json::json!([]));
+}
+
 /// A relay sub-view's identity from a machine never names a user or a
 /// device (review 2 finding 1): the daemon gives it its own key.
 #[test]

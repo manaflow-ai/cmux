@@ -59,7 +59,7 @@ xcodebuild "$action" -scheme CmuxMobileKit-Package -destination "id=$udid,arch=a
 xcb=$!
 ( sleep "$bound"
   if kill -0 "$xcb" 2>/dev/null; then
-    echo "::error::xcodebuild test (iOS simulator) still running after ${bound}s: interrupted; the report below names the tests that never finished"
+    ( trap '' PIPE; echo "::error::xcodebuild test (iOS simulator) still running after ${bound}s: interrupted; the report below names the tests that never finished" ) || true
     kill -INT "$xcb" 2>/dev/null || true
     sleep 60
     kill -KILL "$xcb" 2>/dev/null || true

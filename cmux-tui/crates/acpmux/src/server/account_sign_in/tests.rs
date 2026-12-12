@@ -257,16 +257,96 @@ fn signed(id: &str, family: &str, email: Option<&str>, default: bool) -> Value {
 #[test]
 fn readiness_names_every_family_in_order() {
     let families: Vec<&str> = READINESS_FAMILIES.iter().map(|(f, _)| *f).collect();
-    assert_eq!(families, ["github", "codex", "claude"]);
+    assert_eq!(families, ["github", "codex", "claude", "antigravity", "opencode"]);
     assert!(METHODS.contains(&method::MUX_ACCOUNT_READINESS));
+    let names = |p: Value| readiness_families(&p).into_iter().map(|(f, _)| f).collect::<Vec<_>>();
+    // The first-run Agents step asks with no families and gets its three, as before.
+    assert_eq!(names(json!({})), ["github", "codex", "claude"]);
+    // Meet Chief asks for its four, answered in the table's order; an unknown name is skipped.
+    assert_eq!(
+        names(json!({"families": ["opencode", "claude", "nope", "codex", "antigravity"]})),
+        ["codex", "claude", "antigravity", "opencode"]
+    );
+    assert!(names(json!({"families": []})).is_empty());
+}
+
+#[test]
+fn every_family_names_its_sign_in_ways_best_first() {
+    assert_eq!(ways("github"), ["device"]);
+    // Codex: the browser first, as an organization often turns its device codes off.
+    assert_eq!(ways("codex"), ["browser", "device", "key"]);
+    assert_eq!(ways("claude"), ["browser", "token", "key"]);
+    assert_eq!(ways("antigravity"), ["browser", "key"]);
+    assert_eq!(ways("opencode"), ["key"]);
+    assert!(ways("muse").is_empty());
+    for (family, _) in READINESS_FAMILIES {
+        assert!(!ways(family).is_empty(), "{family}");
+    }
+}
+
+#[test]
+fn a_one_login_agent_is_decided_by_its_own_store_not_the_rows() {
+    // Antigravity and OpenCode list no accounts: a signed-in row of theirs (there are none
+    // today) never makes them ready, and their store verdict does.
+    let stray = [signed("antigravity", "antigravity", Some("a@example.com"), true)];
+    for family in ["antigravity", "opencode"] {
+        let w = ways(family);
+        assert_eq!(
+            provider(family, false, Some(true), &stray),
+            json!({"family": family, "state": "notInstalled", "ways": w})
+        );
+        assert_eq!(
+            provider(family, true, Some(false), &stray),
+            json!({"family": family, "state": "signInRequired", "ways": w})
+        );
+        assert_eq!(
+            provider(family, true, Some(true), &[]),
+            json!({"family": family, "state": "ready", "ways": w})
+        );
+    }
+    assert!(
+        one_login(Agent::Antigravity) && one_login(Agent::OpenCode) && one_login(Agent::Github)
+    );
+    assert!(!one_login(Agent::Codex) && !one_login(Agent::Claude));
+    assert_eq!(agent_of("antigravity"), Some(Agent::Antigravity));
+    assert_eq!(agent_of("opencode"), Some(Agent::OpenCode));
+    assert_eq!(agent_of("gemini"), None);
+}
+
+/// Antigravity's start, as `sign_in {family: "antigravity"}` runs it: its own Google page, a
+/// code to paste at finish, and that page's hosts for the app to close the tab on.
+#[cfg(unix)]
+#[tokio::test]
+async fn antigravity_starts_its_own_google_sign_in() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = dir("agy");
+    let program = root.join("agy");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\necho 'Open https://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=s1 to sign in'\nread code\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let m = Machine { root: root.clone(), home: root.clone() };
+    let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
+    cli.env.insert("HOME".into(), root.display().to_string());
+    let started =
+        login::start_in_flow(&m, &cli, Agent::Antigravity, None, None, login::Flow::Default)
+            .await
+            .expect("started");
+    assert!(started.needs_code);
+    assert!(started.url.starts_with("https://accounts.google.com/"), "{}", started.url);
+    assert!(!login::parse::page_hosts(Agent::Antigravity, &started.url).is_empty());
+    assert!(cancel(&started.login_id));
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn a_family_without_its_cli_is_not_installed_whatever_it_lists() {
     let rows = [signed("codex-2", "codex", Some("a@example.com"), true)];
     assert_eq!(
-        provider("codex", false, &rows),
-        json!({"family": "codex", "state": "notInstalled"})
+        provider("codex", false, None, &rows),
+        json!({"family": "codex", "state": "notInstalled", "ways": ways("codex")})
     );
 }
 
@@ -277,9 +357,9 @@ fn a_family_with_no_signed_in_account_needs_a_sign_in() {
     let mut off = signed("claude-3", "claude", None, false);
     off["enabled"] = json!(false);
     let other = signed("codex-2", "codex", None, true);
-    let want = json!({"family": "claude", "state": "signInRequired"});
-    assert_eq!(provider("claude", true, &[out, off, other]), want);
-    assert_eq!(provider("claude", true, &[]), want);
+    let want = json!({"family": "claude", "state": "signInRequired", "ways": ways("claude")});
+    assert_eq!(provider("claude", true, None, &[out, off, other]), want);
+    assert_eq!(provider("claude", true, None, &[]), want);
 }
 
 #[test]
@@ -289,14 +369,15 @@ fn ready_names_the_default_signed_in_account_else_the_first() {
         signed("codex-2", "codex", Some("work@example.com"), true),
     ];
     assert_eq!(
-        provider("codex", true, &rows),
-        json!({"family": "codex", "state": "ready", "account": "codex-2",
+        provider("codex", true, None, &rows),
+        json!({"family": "codex", "state": "ready", "ways": ways("codex"), "account": "codex-2",
             "label": "work@example.com"})
     );
     let first = [signed("codex", "codex", None, false), signed("codex-2", "codex", None, false)];
     assert_eq!(
-        provider("codex", true, &first),
-        json!({"family": "codex", "state": "ready", "account": "codex", "label": "codex name"})
+        provider("codex", true, None, &first),
+        json!({"family": "codex", "state": "ready", "ways": ways("codex"), "account": "codex",
+            "label": "codex name"})
     );
 }
 
@@ -306,11 +387,226 @@ fn a_github_row_is_ready_by_its_login_and_says_nothing_else() {
         GhAccount { login: "alice".into(), active: false, signed_in: true },
         GhAccount { login: "bob".into(), active: true, signed_in: true },
     ]);
-    let got = provider("github", true, &gh);
+    let got = provider("github", true, None, &gh);
     assert_eq!(
         got,
-        json!({"family": "github", "state": "ready", "account": "github:bob", "label": "bob"})
+        json!({"family": "github", "state": "ready", "ways": ways("github"), "account": "github:bob",
+            "label": "bob"})
     );
     let text = got.to_string().to_ascii_lowercase();
     assert!(!text.contains("token") && !text.contains("code"));
+}
+
+#[test]
+fn duplicate_email_account_matches_normalized_signed_in_rows_in_same_family() {
+    let mut signed_out = signed("claude-out", "claude", Some("same@cmux.dev"), false);
+    signed_out["signedIn"] = json!(false);
+    let rows = [
+        signed("claude-login", "claude", Some("Alice@Example.com"), true),
+        signed("codex-login", "codex", Some("bob@example.com"), true),
+        signed_out,
+    ];
+    assert_eq!(
+        duplicate_email_account("claude", Some("  alice@example.com "), None, &rows).as_deref(),
+        Some("claude-login")
+    );
+    assert_eq!(duplicate_email_account("claude", Some("bob@example.com"), None, &rows), None);
+    assert_eq!(duplicate_email_account("claude", Some("same@cmux.dev"), None, &rows), None);
+    assert_eq!(duplicate_email_account("claude", Some("   "), None, &rows), None);
+}
+
+#[test]
+fn duplicate_email_account_keeps_an_org_account_of_one_email() {
+    let mut plus = signed("codex-login", "codex", Some("alice@example.com"), true);
+    plus["plan"] = json!("plus");
+    let rows = [plus];
+    assert_eq!(
+        duplicate_email_account("codex", Some("alice@example.com"), Some("Plus"), &rows).as_deref(),
+        Some("codex-login")
+    );
+    assert_eq!(
+        duplicate_email_account("codex", Some("alice@example.com"), Some("pro"), &rows).as_deref(),
+        Some("codex-login")
+    );
+    assert_eq!(
+        duplicate_email_account("codex", Some("alice@example.com"), Some("team"), &rows),
+        None
+    );
+    assert_eq!(
+        duplicate_email_account("codex", Some("alice@example.com"), None, &rows).as_deref(),
+        Some("codex-login")
+    );
+}
+
+#[test]
+fn reserved_id_prevents_concurrent_collision_and_releases_on_drop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let accounts = [row("claude-login", "claude", "Claude Code login")];
+    let (id1, _, guard1) = ReservedId::reserve_new("claude", &accounts, None, tmp.path());
+    assert!(adding(&id1));
+    let (id2, _, guard2) = ReservedId::reserve_new("claude", &accounts, None, tmp.path());
+    assert_ne!(id1, id2);
+    assert!(adding(&id2));
+    drop(guard1);
+    assert!(!adding(&id1));
+    let (id3, _, guard3) = ReservedId::reserve_new("claude", &accounts, None, tmp.path());
+    assert_eq!(id3, id1);
+    drop(guard2);
+    drop(guard3);
+}
+
+#[test]
+fn drop_home_keeps_macos_claude_home_with_oauth_account() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("claude-2");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join(".claude.json"),
+        r#"{"oauthAccount":{"emailAddress":"dev@cmux.dev"}}"#,
+    )
+    .unwrap();
+    drop_home(Agent::Claude, &home, true);
+    assert!(home.is_dir(), "home with macOS .claude.json oauthAccount must not be deleted");
+}
+
+#[test]
+fn fallback_default_ranks_subscriptions_ahead_of_api_keys_skips_unusable_and_clears_global() {
+    let root = tempfile::tempdir().unwrap();
+    let routes_dir = root.path().join("routes");
+    let state = root.path().join("state");
+    std::fs::create_dir_all(&routes_dir).unwrap();
+    std::fs::create_dir_all(&state).unwrap();
+
+    // Non-app-server codex harness causes ChatgptPlan set_default_binding to fail with
+    // ChatgptAppServerRequired, exercising candidate iteration onto the next usable subscription.
+    let mut config: crate::config::Config = serde_json::from_value(json!({
+        "store": {"mode": "memory"},
+        "harnesses": {"codex-acp": {"argv": ["codex-acp"], "family": "codex"}},
+    }))
+    .unwrap();
+    config.path = Some(state.join("config.json"));
+    config.profile_sources = crate::config::ProfileSources::none();
+    config.profile_sources.cmux_json = Some(root.path().join("cmux.json"));
+
+    let sub_home = root.path().join("codex-sub");
+    std::fs::create_dir_all(&sub_home).unwrap();
+    std::fs::write(sub_home.join("auth.json"), r#"{"tokens":{"id_token":"tok"}}"#).unwrap();
+
+    let old_home = root.path().join("codex-old");
+    std::fs::create_dir_all(&old_home).unwrap();
+    routes::add(
+        Some(&routes_dir),
+        "codex-old",
+        &routes::file_from_json(&json!({
+            "kind": "direct-subscription",
+            "families": ["codex"],
+            "accountHome": old_home.display().to_string(),
+        }))
+        .unwrap(),
+        false,
+    )
+    .unwrap();
+
+    // Add an API key (id sorts alphabetically before subscription!), a ChatgptPlan that cannot
+    // bind on codex-acp, and a signed-in DirectSubscription.
+    routes::add(
+        Some(&routes_dir),
+        "a-api-key",
+        &routes::file_from_json(&json!({
+            "kind": "direct-api-key",
+            "families": ["codex"],
+            "secret": "env:FIXTURE_OPENAI_KEY",
+        }))
+        .unwrap(),
+        false,
+    )
+    .unwrap();
+    routes::add(
+        Some(&routes_dir),
+        "b-chatgpt",
+        &routes::file_from_json(&json!({
+            "kind": "chatgpt-plan",
+            "families": ["codex"],
+        }))
+        .unwrap(),
+        false,
+    )
+    .unwrap();
+    crate::chatgpt::store::write(
+        &state,
+        "b-chatgpt",
+        &crate::chatgpt::store::Record {
+            client_id: crate::chatgpt::CODEX_CLIENT_ID.into(),
+            sub: "sub-1".into(),
+            refresh_token: "rt-1".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    routes::add(
+        Some(&routes_dir),
+        "z-codex-sub",
+        &routes::file_from_json(&json!({
+            "kind": "direct-subscription",
+            "families": ["codex"],
+            "accountHome": sub_home.display().to_string(),
+        }))
+        .unwrap(),
+        false,
+    )
+    .unwrap();
+
+    // Point global binding at codex-old (and disable built-in codex-login so host ~/.codex does
+    // not interfere with the deterministic candidate order).
+    let mut builtin_codex =
+        routes::find(Some(&routes_dir), routes::CODEX_LOGIN_ROUTE_ID).unwrap().file;
+    builtin_codex.disabled = true;
+    routes::add(Some(&routes_dir), routes::CODEX_LOGIN_ROUTE_ID, &builtin_codex, true).unwrap();
+    routes::set_binding(&state, "global", Some("codex-old")).unwrap();
+
+    fallback_default_in_config(&config, "codex", "codex-old", false);
+    let after = routes::bindings(&state);
+    assert_eq!(after.global, None, "global binding pointing at signed-out route must be cleared");
+    assert_eq!(
+        after.families.get("codex").map(String::as_str),
+        Some("z-codex-sub"),
+        "subscription must outrank API key and skip unbindable chatgpt-plan"
+    );
+}
+
+#[test]
+fn codex_signs_in_with_chatgpt_in_the_browser_unless_on_a_cloud_image() {
+    use crate::agent_login::Flow;
+    // A person's own computer: the browser, also when nothing asked (Settings, picker, onboarding).
+    assert_eq!(sign_in_flow(None, false), Flow::Browser);
+    assert_eq!(sign_in_flow(Some("browser"), false), Flow::Browser);
+    // The device code only when asked, or on a Cloud image with no browser of its own.
+    assert_eq!(sign_in_flow(Some("device"), false), Flow::Default);
+    assert_eq!(sign_in_flow(None, true), Flow::Default);
+    assert_eq!(sign_in_flow(Some("browser"), true), Flow::Browser);
+}
+
+/// cmux#79890: Codex with no signed-in account (no `auth.json`) but a working route of its own
+/// (the sr2 wrapper, a `model_provider` with its credential) is ready, so Chief and first run
+/// do not ask for a ChatGPT sign-in. A signed-in account or a missing CLI is answered as before.
+#[test]
+fn codex_with_a_working_route_is_ready_without_an_account() {
+    let route = "`codex` runs Codex through the `sr2` gateway, which routes it";
+    let mut out = signed("codex-login", "codex", None, true);
+    out["signedIn"] = json!(false);
+    assert_eq!(
+        routed(provider("codex", true, None, &[out.clone()]), Some(route)),
+        json!({"family": "codex", "state": "ready", "ways": ways("codex"), "route": route})
+    );
+    assert_eq!(
+        routed(provider("codex", true, None, &[out]), None),
+        json!({"family": "codex", "state": "signInRequired", "ways": ways("codex")})
+    );
+    assert_eq!(
+        routed(provider("codex", false, None, &[]), Some(route)),
+        json!({"family": "codex", "state": "notInstalled", "ways": ways("codex")})
+    );
+    let rows = [signed("codex-2", "codex", Some("work@example.com"), true)];
+    let signed_in = provider("codex", true, None, &rows);
+    assert_eq!(routed(signed_in.clone(), Some(route)), signed_in);
 }

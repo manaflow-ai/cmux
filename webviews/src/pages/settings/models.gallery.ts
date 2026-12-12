@@ -2,7 +2,7 @@
 import { settingsPageEntry, type PageFixtureStep, type SettingsPageVariant } from "../../gallery/format";
 import { GALLERY_NOW } from "../../gallery/clock";
 import { chatgptDeviceError, mockChatGPTDevice, mockModels } from "./mockModels";
-import type { AccountsState, ModelsState } from "./ops";
+import type { AccountsState, ModelsState, ProviderAccount } from "./ops";
 import { ACCOUNT_LISTS } from "../shared/signIn/galleryFixtures";
 
 const click = (selector: string): PageFixtureStep => ({ selector, action: "click" });
@@ -37,6 +37,34 @@ const custom = [
   input('[data-models-endpoint-form] input[type="url"]', "https://inference.example.com/v1"),
   input(secret, "example-key"),
 ];
+// Plan usage on each account row: the 5-hour window and the week, with the time until each resets.
+const nowSeconds = Math.floor(GALLERY_NOW / 1000);
+const usageAccount = (
+  id: string,
+  family: string,
+  name: string,
+  plan: string,
+  session: number,
+  weekly: number,
+): ProviderAccount => ({
+  id,
+  family,
+  name,
+  home: null,
+  shadowOf: null,
+  signedIn: true,
+  plan,
+  email: "alex@example.com",
+  enabled: true,
+  builtin: true,
+  usage: {
+    plan,
+    windows: [
+      { id: "session", usedPercent: session, resetsAt: nowSeconds + 84 * 60, windowMins: 300 },
+      { id: "weekly", usedPercent: weekly, resetsAt: nowSeconds + 21 * 3600 + 54 * 60, windowMins: 10080 },
+    ],
+  },
+});
 // A host that signs in in place: it lists the sign-in accounts (the rest of Settings > Accounts is
 // not on this page).
 const signInHost: AccountsState = {
@@ -116,6 +144,21 @@ export default settingsPageEntry({
       steps: [click('[data-menu="connection-openrouter-key"]'), click('[data-value="edit"]'), wait(secret)],
     },
     "mac-logins": { ...page, models: mockModels.macLogins },
+    usage: {
+      ...page,
+      models: mockModels.macOnly,
+      harnesses: {
+        loading: false,
+        problem: null,
+        harnesses: [],
+        accounts: [
+          usageAccount("codex-login", "codex", "ChatGPT (Codex CLI login)", "pro", 51, 14),
+          usageAccount("claude-login", "claude", "Claude Code login", "max", 82, 37),
+        ],
+      },
+      note: "Each account's plan and its 5-hour and weekly usage, with the time until each resets; amber from 80%.",
+      steps: [shown],
+    },
     "chatgpt-pending": variant(
       mockModels.chatgptPending,
       "Continue with ChatGPT pressed: waiting on the browser, with Cancel.",
