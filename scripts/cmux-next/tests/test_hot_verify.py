@@ -652,7 +652,10 @@ class PlanTest(unittest.TestCase):
             self.assertTrue(planned["needs_build"])
             self.assertIn("Rust the app links (FFI)", planned["build"])
             self.assertEqual(hv.plan(bare, "pr:9", None, tip)["layers"], ["rust"])
-            self.assertTrue((Path(os.environ["CMUX_HOT_VERIFY_CACHE"]) / "rules" / tip / hv.ROUTE).is_file())
+            cached = list((hv.cache_dir() / "rules").glob(f"{tip}-*"))
+            self.assertEqual(len(cached), 1)
+            self.assertTrue((cached[0] / hv.ROUTE).is_file())
+            self.assertTrue(hv.same_store(cached[0], bare))
         finally:
             h.ROOT = root
 
@@ -3205,7 +3208,8 @@ class IsolatedHarnessTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             state = root / "steps.json"
-            state.write_text(json.dumps({"fakeHarness": {"id": "claude"}, "steps": []}))
+            state.write_text(json.dumps({"fakeHarness": {"id": "claude"}, "steps": [],
+                                         "tunables": {"sidebar.bottomControls": "accountRow"}}))
             side = SimpleNamespace(dir=lambda: root, app=lambda: root / "copy.app",
                                    env=lambda: {"CMUX_NEXT_CONFIG_FILE": str(root / "config.json")})
             spec = {"id": "claude"}
@@ -3218,6 +3222,9 @@ class IsolatedHarnessTest(unittest.TestCase):
                 self.assertNotIn("ACPMUX_SOCKET", env)
                 self.assertNotIn("XDG_CONFIG_HOME", env)
                 self.assertTrue(Path(env["HOME"]).is_relative_to(capture))
+                # The steps file's tunables reach the kit (cmux#79251's accountRow look shot the default without).
+                self.assertEqual(kw["tunables"], {"sidebar.bottomControls": "accountRow"})
+                env["CMUX_NEXT_DEBUG_TUNABLES_FILE"] = str(capture / "debug-tunables.json")
                 files = kw["fake_dir"]
                 self.assertEqual((files / "fake_agent.py").read_text(), "agent at head\n")
                 self.assertEqual((files / "data.json").read_text(), "data at head\n")
@@ -3242,6 +3249,9 @@ class IsolatedHarnessTest(unittest.TestCase):
             self.assertIn("HOME=" + env["HOME"], args)
             self.assertIn("CFFIXED_USER_HOME=" + env["HOME"], args)
             self.assertIn("ACPMUX_SOCKET=" + env["ACPMUX_SOCKET"], args)
+            self.assertIn("CMUX_NEXT_DEBUG_TUNABLES_FILE=" + env["CMUX_NEXT_DEBUG_TUNABLES_FILE"], args)
+            self.assertNotIn("CMUX_NEXT_DEBUG_TUNABLES_FILE", " ".join(hv.kit_launch_args(
+                {k: v for k, v in env.items() if k != "CMUX_NEXT_DEBUG_TUNABLES_FILE"})))
             prepared.finish.assert_not_called()
             with unittest.mock.patch.object(hv, "git", side_effect=git), \
                     unittest.mock.patch.object(hv.shutil, "copyfile", side_effect=OSError("config unavailable")):
