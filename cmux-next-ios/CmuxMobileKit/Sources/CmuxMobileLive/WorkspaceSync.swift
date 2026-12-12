@@ -297,6 +297,11 @@ public final class WorkspaceSync {
     /// on from there (`WholeListResume`). Kept across lines (a rebind, a new link); a read of another
     /// Mac does not use it.
     @ObservationIgnored var listResume: WholeListResume?
+    /// The rows of the last list that went live for this Mac, with their place in its changes
+    /// (`WorkspaceProjection.cursor`): what a new channel's catch-up is merged into. Kept past a
+    /// line that went and past a bind that failed (its own projection holds nothing), so the bind
+    /// after a cut one still asks only what changed.
+    @ObservationIgnored private var listedRows: WorkspaceProjection?
     /// The link the bound channel came on, and what its setup declared the phone as: the list's own
     /// channel (`WorkspaceListLane`) opens on the same link and declares the same.
     @ObservationIgnored private weak var listLink: (any MacLink)?
@@ -588,7 +593,8 @@ public final class WorkspaceSync {
         initializing = true
         // The rows the line before left, when they are this Mac's: a setup that asked what changed
         // past their cursor merges its answer into them (below).
-        let before: WorkspaceProjection? = self.macID == macID ? projection : nil
+        let before: WorkspaceProjection? = self.macID == macID ? listedRows : nil
+        if self.macID != macID { listedRows = nil }
         projection = WorkspaceProjection()
         let projection = projection
         activity = [:]
@@ -752,6 +758,7 @@ public final class WorkspaceSync {
                 await closeFailedClient(client)
                 return
             }
+            listedRows = projection
             Self.noteCursor(cursorNow, macID: macID)
             // Setup subscribed before its list. Replay every setup event;
             // reply arrival is not a watermark for the captured snapshot.
@@ -1617,6 +1624,7 @@ public final class WorkspaceSync {
                         if reloadArrangement { arrangementSequence = arrangementCoveredThrough }
                         discardBeforeSnapshot()
                         lastError = nil
+                        listedRows = projection
                         Self.noteCursor(cursorNow, macID: macID)
                         if let next {
                             dropPendingPublication()
@@ -1641,6 +1649,7 @@ public final class WorkspaceSync {
                     dropPendingPublication()
                     tree = next
                     lastError = nil
+                    listedRows = projection
                     Self.noteCursor(cursorNow, macID: macID)
                     onTree?(next)
                     runs.finish()

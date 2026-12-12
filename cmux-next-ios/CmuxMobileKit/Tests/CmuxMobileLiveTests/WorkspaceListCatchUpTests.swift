@@ -128,6 +128,35 @@ import Testing
         await sync.unbind()
     }
 
+    /// A channel that died before its setup answered (a cut bind: 2 of the 7 new channels on
+    /// 2026-12-11) holds no rows. The channel after it still asks what changed since the last list
+    /// that went live, and reads no page.
+    @Test func aChannelAfterACutBindStillAsksOnlyWhatChanged() async throws {
+        let mac = CatchUpMac(workspaces: 200)
+        let first = CatchUpChannel(mac)
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        let link = MockMacLink()
+        await sync.bind(first, macID: "catch-up-cut-bind", owner: link)
+        _ = try await sync.listNow()
+        let pagesBefore = mac.pageRequests
+        first.finish()
+
+        let dead = CatchUpChannel(mac)
+        dead.finish()
+        await sync.bind(dead, macID: "catch-up-cut-bind", owner: link)
+        mac.rename(8, "renamed while away")
+
+        let third = CatchUpChannel(mac)
+        defer { third.finish() }
+        await sync.bind(third, macID: "catch-up-cut-bind", owner: link)
+        let tree = try await sync.listNow()
+        #expect(third.setupAskedSince)
+        #expect(mac.pageRequests == pagesBefore, "the channel after a cut bind read the list as pages again")
+        #expect(tree.workspaces.map(\.id) == mac.keysInOrder)
+        #expect(tree.workspaces.first { $0.id == CatchUpMac.key(8) }?.name == "renamed while away")
+        await sync.unbind()
+    }
+
     /// A Mac that restarted (another daemon run) cannot answer the place the phone holds: it says so
     /// in a few bytes, and the list is read whole, once. The lists after it are catch-ups again.
     @Test func aMacThatRestartedIsReadWholeOnce() async throws {
@@ -274,7 +303,7 @@ final class CatchUpMac: @unchecked Sendable {
 
     @discardableResult
     func add(_ name: String, noted: Bool = true) -> Int {
-        lock.withLock {
+        lock.withLock { () -> Int in
             let id = nextID
             nextID += 1
             order.append(id)
@@ -323,7 +352,7 @@ final class CatchUpMac: @unchecked Sendable {
 
     /// `list-workspaces` with `params`: the reply's `data`.
     func list(_ params: [String: Any]) -> [String: Any] {
-        lock.withLock {
+        lock.withLock { () -> [String: Any] in
             var data: [String: Any] = ["registry_id": "cu-registry", "generation": "cu-gen", "workspace_revision": revision,
                                        "pane_revision": 1, "terminal_revision": 1]
             if let since = params["since"] as? [String: Any] {
@@ -345,12 +374,16 @@ final class CatchUpMac: @unchecked Sendable {
                 data["epoch"] = epoch
                 data["seq"] = seq
             } else if let id = params["snapshot"] as? String {
-                guard let held = snapshots[id] else { return ["snapshot_expired": true, "workspaces": [] as [Any], "total": 0] }
+                guard let held = snapshots[id] else {
+                    let expired: [String: Any] = ["snapshot_expired": true, "workspaces": [] as [Any], "total": 0]
+                    return expired
+                }
                 rows = held
                 data["snapshot"] = id
             }
             let end = min(rows.count, after + limit)
-            data["workspaces"] = after < end ? rows[after..<end].map(row) : []
+            let cut: [[String: Any]] = after < end ? rows[after..<end].map { self.row($0) } : []
+            data["workspaces"] = cut
             data["total"] = rows.count
             data["page_tree_revision"] = "cu-\(revision)"
             if end < rows.count { data["next"] = end }
@@ -402,6 +435,8 @@ final class CatchUpChannel: LinkChannel, @unchecked Sendable {
     var setupAskedSince: Bool { lock.withLock { firstListSince } }
 
     func send(_ data: Data) async throws {
+        // A closed channel reaches no Mac.
+        if lock.withLock({ closed }) { throw LinkError(code: "closed", message: "channel closed") }
         for line in data.split(separator: 0x0A) {
             guard let request = try JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
                   let id = request["id"] as? String else { continue }
