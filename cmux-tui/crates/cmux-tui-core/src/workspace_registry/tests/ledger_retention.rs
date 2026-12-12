@@ -1,4 +1,6 @@
 use super::*;
+use std::time::Duration;
+
 use crate::workspace_registry::mutation_ledger_retention::{
     MUTATION_LEDGERS, scan_mutation_ledgers,
 };
@@ -205,4 +207,44 @@ fn one_incremental_vacuum_step_returns_up_to_256_free_pages() {
     let kept = u64::try_from(after).unwrap() + 1;
     assert!(!registry.incremental_journal_vacuum(kept).unwrap());
     assert_eq!(pragma_count(&registry, "freelist_count"), after);
+}
+
+/// The maintenance tick holds the registry for its vacuum step, and on a
+/// registry with millions of free pages each page the step returns costs a
+/// walk of the free list: a 256-page step held the registry for seconds and
+/// every request waited behind it. A step with a time budget stops returning
+/// pages once the budget is spent (after one page, so it always moves), keeps
+/// the pages it returned, and says work remains.
+#[test]
+fn a_vacuum_step_with_a_spent_budget_returns_one_page_and_keeps_it() {
+    let root = temp_root("incremental-vacuum-budget");
+    let registry = WorkspaceRegistry::open(&root, "incremental-vacuum-budget").unwrap();
+    fill_ledger(&registry, "projection_mutations", 400, 8 * 1024);
+    registry.connection.get().execute("DELETE FROM projection_mutations", []).unwrap();
+    let before = pragma_count(&registry, "freelist_count");
+    let pages_before = pragma_count(&registry, "page_count");
+    assert!(before > 300, "the test needs more than 256 free pages, got {before}");
+
+    let more = registry.incremental_journal_vacuum_within(0, Duration::ZERO).unwrap();
+
+    let after = pragma_count(&registry, "freelist_count");
+    assert_eq!(before - after, 1, "a spent budget returns one page ({before} -> {after})");
+    assert_eq!(
+        pragma_count(&registry, "page_count"),
+        pages_before - 1,
+        "the returned page left the file: the step committed what it did"
+    );
+    assert!(more, "pages are left over the reserve, so a later step is due");
+
+    // A budget the step cannot spend returns the whole step, as before.
+    registry.incremental_journal_vacuum_within(0, Duration::from_secs(60)).unwrap();
+    assert_eq!(after - pragma_count(&registry, "freelist_count"), 256);
+
+    // A reserve the free pages are under: nothing is returned, budget or not.
+    let left = pragma_count(&registry, "freelist_count");
+    let kept = u64::try_from(left).unwrap() + 1;
+    assert!(!registry.incremental_journal_vacuum_within(kept, Duration::ZERO).unwrap());
+    assert_eq!(pragma_count(&registry, "freelist_count"), left);
+    drop(registry);
+    fs::remove_dir_all(root).unwrap();
 }
