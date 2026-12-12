@@ -71,6 +71,9 @@ def test_it_signs_with_the_nightly_profile_and_keychain_group():
     assert "needs.decide.outputs.profile_channel == 'NIGHTLY' && secrets.APPLE_NIGHTLY_PROVISIONING_PROFILE_BASE64" in step
     embed = (ROOT / "scripts/ci/nightly-steps/embed-provisioning-profile.sh").read_text()
     assert 'if [ "$APP_ID" != "7WLXT3NR37.${CHANNEL_BUNDLE_ID}" ]; then' in embed
+    assert 'install -m 0644 "$TMP_PROFILE" "$PROFILE_PATH"' in embed
+    release = (ROOT / ".github/workflows/release.yml").read_text()
+    assert 'install -m 0644 "$TMP_PROFILE" "$PROFILE_PATH"' in release
     # The packaging scripts sign and check the nightly channel with these entitlements.
     notarize = (ROOT / "scripts/ci/notarize-nightly-dmg.sh").read_text()
     assert 'CHANNEL="${CMUX_CHANNEL:-nightly}"' in notarize

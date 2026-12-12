@@ -70,7 +70,8 @@ open(sys.argv[1], "wb").write(out)'
   printf '#!/usr/bin/env bash\necho "%s"\n' "$TMP/cache" > "$TMP/scripts/cef-cache-root.sh"
   cat > "$TMP/scripts/build-cef-shim.sh" <<STUB
 #!/usr/bin/env bash
-mkdir -p "$TMP/shim"; : > "$TMP/shim/libcmux_cef_shim.dylib"; : > "$TMP/shim/cmux-cef-helper"; printf k > "$TMP/shim/.build-key"
+mkdir -p "$TMP/shim"; : > "$TMP/shim/libcmux_cef_shim.dylib"; : > "$TMP/shim/cmux-cef-helper"
+: > "$TMP/shim/cmux-chromium-host"; printf k > "$TMP/shim/.build-key"
 echo "$TMP/shim"
 STUB
   chmod +x "$TMP/scripts/"*.sh
@@ -79,9 +80,28 @@ STUB
   for swiftshader in libvk_swiftshader.dylib vk_swiftshader_icd.json libvulkan.dylib libvulkan.1.dylib; do
     printf 'swiftshader\n' > "$fw/Libraries/$swiftshader"
   done
-  out=$(env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" ARCHS=arm64 TARGET_BUILD_DIR="$TMP/build" WRAPPER_NAME=app.app \
-    PRODUCT_NAME=app PRODUCT_BUNDLE_IDENTIFIER=test.app DERIVED_FILE_DIR="$TMP/derived" CMUX_NEXT_SKIP_UBLOCK=1 \
-    /bin/bash "$TMP/scripts/embed-cef.sh" 2>&1) || { printf 'embed-cef.sh failed:\n%s\n' "$out" >&2; exit 1; }
+  embed_fixture() {
+    out=$(env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" ARCHS=arm64 TARGET_BUILD_DIR="$TMP/build" WRAPPER_NAME=app.app \
+      PRODUCT_NAME=app PRODUCT_BUNDLE_IDENTIFIER=test.app DERIVED_FILE_DIR="$TMP/derived" CMUX_NEXT_SKIP_UBLOCK=1 \
+      CONFIGURATION=Debug /bin/bash "$TMP/scripts/embed-cef.sh" 2>&1) || { printf 'embed-cef.sh failed:\n%s\n' "$out" >&2; exit 1; }
+  }
+  check_plist_modes() {
+    /usr/bin/python3 - "$TMP/build/app.app/Contents/Frameworks" <<'PY'
+from pathlib import Path
+from stat import S_IMODE
+import sys
+
+for suffix in ("Helper", "Helper (GPU)", "Helper (Renderer)", "Helper (Plugin)", "Helper (Alerts)", "Chromium Host"):
+    plist = Path(sys.argv[1]) / f"app {suffix}.app" / "Contents/Info.plist"
+    mode = S_IMODE(plist.stat().st_mode)
+    assert mode == 0o644, f"{plist}: expected 0644, got {mode:04o}"
+PY
+  }
+  embed_fixture
+  check_plist_modes
+  chmod 0600 "$TMP/build/app.app/Contents/Frameworks/"*.app/Contents/Info.plist
+  embed_fixture
+  check_plist_modes
   lib="$TMP/build/app.app/Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Libraries/libcef_sandbox.dylib"
   pak="$TMP/build/app.app/Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Resources/resources.pak"
   shader_cache="$TMP/build/app.app/Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Resources/gpu_shader_cache.bin"
