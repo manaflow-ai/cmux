@@ -1,41 +1,41 @@
 use super::*;
 
-fn mac(load: f64, idle_s: u64) -> Host {
+fn mac(cpu: f64, idle_s: u64) -> Host {
     Host {
         interactive: true,
         user_idle: Some(Duration::from_secs(idle_s)),
-        load1: Some(load),
+        cpu_pct: Some(cpu),
         cpus: 15,
     }
 }
 
-/// Leo's Mac when the cache started its 4.37M-object fill (2026-12-10): load 38.5 on 15 cores,
+/// Leo's Mac when the cache started its 4.37M-object fill (2026-12-10): every core busy,
 /// last input 0 s ago. No heavy work starts.
 #[test]
 fn a_loaded_mac_in_use_starts_no_heavy_work() {
-    let why = mac(38.5, 0).quiet().unwrap_err();
-    assert!(why.contains("load 38.5 on 15 cores"), "{why}");
+    let why = mac(97.0, 0).quiet().unwrap_err();
+    assert!(why.contains("CPU 97% busy on 15 cores"), "{why}");
 }
 
 #[test]
 fn a_mac_in_use_waits_even_when_its_load_is_low() {
-    let why = mac(1.0, 30).quiet().unwrap_err();
+    let why = mac(5.0, 30).quiet().unwrap_err();
     assert!(why.contains("in use"), "{why}");
 }
 
 #[test]
 fn a_mac_left_alone_and_quiet_may_fill() {
-    assert_eq!(mac(3.0, 11 * 60).quiet(), Ok(()));
+    assert_eq!(mac(20.0, 11 * 60).quiet(), Ok(()));
 }
 
 #[test]
 fn a_mac_left_alone_but_loaded_still_waits() {
-    assert!(mac(8.0, 3600).quiet().is_err());
+    assert!(mac(80.0, 3600).quiet().is_err());
 }
 
 #[test]
 fn a_server_is_never_gated_and_writes_bitmaps() {
-    let busy_linux = Host { interactive: false, user_idle: None, load1: Some(99.0), cpus: 4 };
+    let busy_linux = Host { interactive: false, user_idle: None, cpu_pct: Some(99.0), cpus: 4 };
     assert_eq!(busy_linux.quiet(), Ok(()));
     assert!(busy_linux.bitmaps());
     assert!(!mac(0.0, 3600).bitmaps());
@@ -53,6 +53,5 @@ fn hid_idle_time_parses_from_ioreg() {
 async fn this_host_reads() {
     let host = Host::now().await;
     assert!(host.cpus >= 1);
-    assert!(host.load1.is_some());
     assert_eq!(host.interactive, cfg!(target_os = "macos"));
 }

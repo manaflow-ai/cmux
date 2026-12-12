@@ -9,7 +9,7 @@
 //! over all of it. The top cause of load and fseventsd churn there.
 //!
 //! So on macOS that work starts only on a quiet host: no keyboard or mouse input for
-//! `USER_IDLE` and a 1-minute load average under `LOAD_PER_CORE` per core. Everything else
+//! `USER_IDLE` and the CPU under `QUIET_CPU_PCT` busy (a percent, never a load average). Everything else
 //! (a filled mirror's incremental fetch, a clone's own keep, a geometric roll-up of small packs)
 //! runs as before. Linux hosts (Cloud machines, CI runners) serve nobody at a keyboard and are
 //! not gated.
@@ -18,8 +18,8 @@ use std::time::Duration;
 
 /// How long the person must not have touched keyboard or mouse.
 pub const USER_IDLE: Duration = Duration::from_secs(10 * 60);
-/// The 1-minute load average per core below which the host counts as quiet.
-pub const LOAD_PER_CORE: f64 = 0.5;
+/// CPU busy % (user + system) below which the host counts as quiet.
+pub const QUIET_CPU_PCT: f64 = 50.0;
 
 /// What the host looks like now.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,13 +28,14 @@ pub struct Host {
     pub interactive: bool,
     /// Time since the last keyboard or mouse input, when known.
     pub user_idle: Option<Duration>,
-    pub load1: Option<f64>,
+    /// CPU busy %, when read.
+    pub cpu_pct: Option<f64>,
     pub cpus: usize,
 }
 
 impl Host {
     /// A host with no one at it: the server's view, every heavy step allowed.
-    pub const SERVER: Host = Host { interactive: false, user_idle: None, load1: None, cpus: 1 };
+    pub const SERVER: Host = Host { interactive: false, user_idle: None, cpu_pct: None, cpus: 1 };
 
     /// Reads this host.
     pub async fn now() -> Host {
@@ -42,7 +43,7 @@ impl Host {
         Host {
             interactive,
             user_idle: if interactive { user_idle().await } else { None },
-            load1: load1(),
+            cpu_pct: if interactive { cpu_pct().await } else { None },
             cpus: std::thread::available_parallelism().map_or(1, std::num::NonZero::get),
         }
     }
@@ -52,14 +53,13 @@ impl Host {
         if !self.interactive {
             return Ok(());
         }
-        if let Some(load) = self.load1 {
-            let limit = self.cpus as f64 * LOAD_PER_CORE;
-            if load >= limit {
-                return Err(format!(
-                    "load {load:.1} on {} cores (quiet below {limit:.1})",
-                    self.cpus
-                ));
-            }
+        if let Some(cpu) = self.cpu_pct
+            && cpu >= QUIET_CPU_PCT
+        {
+            return Err(format!(
+                "CPU {cpu:.0}% busy on {} cores (quiet below {QUIET_CPU_PCT:.0}%)",
+                self.cpus
+            ));
         }
         if let Some(idle) = self.user_idle
             && idle < USER_IDLE
@@ -81,11 +81,12 @@ impl Host {
     }
 }
 
-fn load1() -> Option<f64> {
-    let mut avg = [0f64; 3];
-    // SAFETY: `avg` has room for the 3 samples asked for.
-    let n = unsafe { libc::getloadavg(avg.as_mut_ptr(), 3) };
-    (n >= 1).then_some(avg[0])
+/// macOS CPU busy %: `top -l 2 -n 0 -s 1` (its second sample covers the last second).
+async fn cpu_pct() -> Option<f64> {
+    let mut cmd = cmux_process::Command::new("/usr/bin/top");
+    cmd.args(["-l", "2", "-n", "0", "-s", "1"]).stdin(cmux_process::Stdio::null());
+    let ran = crate::mirror::run(cmd, None, Duration::from_secs(8)).await.ok()?;
+    ran.success.then(|| crate::cpu::parse_top_cpu(&String::from_utf8_lossy(&ran.stdout))).flatten()
 }
 
 /// macOS's time since the last input event (`IOHIDSystem`'s `HIDIdleTime`, in ns).
