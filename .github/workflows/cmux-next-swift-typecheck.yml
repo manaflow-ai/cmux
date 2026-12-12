@@ -44,7 +44,9 @@ jobs:
           (github.event_name == 'workflow_dispatch' ||
            (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) }}
     # The fork branch is never taken (the job's if needs manaflow-ai); it gives a fork run a hosted path (tests/test_ci_fork_runner_routing.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone gateway)
+    # A thin cmux-ci client on the packed controller slot, as cmux-next-head-compile's compile-fleet: mac-gateway has one
+    # online runner, and land-judge's capacity replay of this PR put its p95 wait at 3642 s (backlog 0 -> 12).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     timeout-minutes: 30
     env:
       SHA: ${{ github.event.pull_request.head.sha || inputs.ref }}
