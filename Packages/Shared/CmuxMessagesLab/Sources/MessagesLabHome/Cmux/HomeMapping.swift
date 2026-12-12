@@ -175,7 +175,7 @@ enum HomeMapping {
                                                                    markdown: markdown, links: links, videos: videos)
                 shown = lead + [card]
             }
-            else { shown = self.parts(p, media: media, progress: item.attachmentProgress, markdown: markdown, links: links, videos: videos) }
+            else { shown = self.parts(p, media: media, progress: item.attachmentProgress, markdown: markdown, links: links, videos: videos, cards: cards) }
             parts += shown
             owners += Array(repeating: i, count: shown.count)
         }
@@ -236,21 +236,21 @@ enum HomeMapping {
     /// pane's ``HomeWebVideos``); with none, its Load Video card. One part either way, so the rows are the same.
     static func parts(_ p: MessagePart, media: Media = { _ in nil }, progress: [String: Double] = [:], markdown: Bool = false,
                       links: Links = { _ in nil }, videos: HomeWebVideos? = nil, splitsVideos: Bool = true,
-                      startsVideoLoads: Bool = true) -> [Part] {
+                      startsVideoLoads: Bool = true, cards: HomeChiefCardContext = HomeChiefCardContext()) -> [Part] {
         // A work part shows its preview; its session id is no text (`WorkRef.shownText`).
         if case .work(let work) = p, work.shownText == nil { return [] }
         // An agent's Markdown only: a person's own text shows as typed, as its local send did (no split).
         if splitsVideos, markdown, case .text(let whole, let mentions) = p, mentions.isEmpty,
            let split = videoParts(whole, videos: videos, starts: startsVideoLoads,
-                                  { parts(.text($0), media: media, progress: progress, markdown: markdown, links: links, splitsVideos: false) }) {
+                                  { parts(.text($0), media: media, progress: progress, markdown: markdown, links: links, splitsVideos: false, cards: cards) }) {
             return split
         }
         // An agent's pipe tables are cards of their own (HomeTableRowProvider), between its text.
         func tabled(_ piece: String) -> [Part] {
-            if markdown, let split = tableParts(piece, media: media, { textParts(.text($0), media: media, progress: progress, markdown: markdown, links: links) }) {
+            if markdown, let split = tableParts(piece, media: media, { textParts(.text($0), media: media, progress: progress, markdown: markdown, links: links, cards: cards) }) {
                 return split
             }
-            return textParts(.text(piece), media: media, progress: progress, markdown: markdown, links: links)
+            return textParts(.text(piece), media: media, progress: progress, markdown: markdown, links: links, cards: cards)
         }
         // Its pictures alone on a line (the Chief's screenshots) are picture bubbles, between its text.
         func text(_ piece: String) -> [Part] {
@@ -264,7 +264,7 @@ enum HomeMapping {
         if case .text(let whole, let mentions) = p, mentions.isEmpty, markdown {
             return text(whole)
         }
-        return textParts(p, media: media, progress: progress, markdown: markdown, links: links)
+        return textParts(p, media: media, progress: progress, markdown: markdown, links: links, cards: cards)
     }
 
     /// `text` cut at its pipe tables: the text pieces by `textParts`, each table a table or plan card.
@@ -452,10 +452,11 @@ enum HomeMapping {
     }
 
     /// One HomeStore part as MessagesLab parts, without diagrams (`parts`).
-    private static func textParts(_ p: MessagePart, media: Media, progress: [String: Double], markdown: Bool, links: Links) -> [Part] {
+    private static func textParts(_ p: MessagePart, media: Media, progress: [String: Double], markdown: Bool, links: Links,
+                                  cards: HomeChiefCardContext = HomeChiefCardContext()) -> [Part] {
         guard case .text(let text, let mentions) = p, mentions.isEmpty,
               !(markdown && (text.contains("```") || text.contains("~~~"))) else {
-            return [part(p, media: media, progress: progress, markdown: markdown, links: links)]
+            return [part(p, media: media, progress: progress, markdown: markdown, links: links, cards: cards)]
         }
         // A person's reply that starts with a quote (Reply to Selection, ReplyQuote): the quote shows
         // quietly at the top of the first text bubble, the reply below it.
@@ -517,7 +518,7 @@ enum HomeMapping {
     /// `markdown`: an agent's text part shows its Markdown styled (HomeMarkdown).
     /// A part with mentions keeps its text as written (mention offsets index it).
     static func part(_ p: MessagePart, media: Media = { _ in nil }, progress: [String: Double] = [:], markdown: Bool = false,
-                     links: Links = { _ in nil }) -> Part {
+                     links: Links = { _ in nil }, cards: HomeChiefCardContext = HomeChiefCardContext()) -> Part {
         switch p {
         case .text(let text, let mentions) where markdown && mentions.isEmpty:
             let (shown, runs) = HomeMarkdown.render(text, chips: HomeLinkChip.showsInTranscript)
@@ -537,6 +538,8 @@ enum HomeMapping {
             return .attachment(attachment(ref, picture: media(ref.hash), progress: progress.value(for: ref.hash))) // // crash program: dictionary read
         case .location(let place):
             return .location(latitude: place.latitude, longitude: place.longitude, title: place.label, subtitle: nil)
+        case .card(let card):
+            return HomeChiefCardRowProvider.part(card, media: media, context: cards)
         case .work, .approval, .question:
             // Agent session, approval and question cards are not MessagesLab rows
             // yet: their text. The question card moves to the custom-row seam.

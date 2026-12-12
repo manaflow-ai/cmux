@@ -16,9 +16,13 @@ public struct ChiefSecureStore: Sendable {
     private let keychain: LoginKeychain
 
     public init() {
-        self.init(updateItem: { LoginKeychain().withoutUI { SecItemUpdate($0 as CFDictionary, $1 as CFDictionary) } },
-                  addItem: { LoginKeychain().withoutUI { SecItemAdd($0 as CFDictionary, nil) } },
-                  deleteItem: { LoginKeychain().withoutUI { SecItemDelete($0 as CFDictionary) } }, keychain: LoginKeychain())
+        self.init(updateItem: { query, attributes in
+                      LoginKeychain().withoutUI { SecItemUpdate(query as CFDictionary, attributes as CFDictionary) }
+                  }, addItem: { attributes in
+                      LoginKeychain().withoutUI { SecItemAdd(attributes as CFDictionary, nil) }
+                  }, deleteItem: { query in
+                      LoginKeychain().withoutUI { SecItemDelete(query as CFDictionary) }
+                  }, keychain: LoginKeychain())
     }
 
     /// Mutation boundary for deterministic Keychain failure tests; production uses Security.
