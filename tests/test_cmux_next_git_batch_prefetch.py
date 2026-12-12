@@ -38,7 +38,11 @@ def load(name: str, path: Path):
     return module
 
 
-git_fixture_env = load("git_fixture_env", HERE / "git_fixture_env.py")  # importing it disables auto maintenance
+# tests/git_fixture_env.py stays a private copy, never in sys.modules: registered, it would make every other test's
+# copy a second module object of one file (tests/test_script_module_loads.py).
+_gfe_spec = importlib.util.spec_from_file_location("git_fixture_env", HERE / "git_fixture_env.py")
+git_fixture_env = importlib.util.module_from_spec(_gfe_spec)
+_gfe_spec.loader.exec_module(git_fixture_env)  # importing it disables auto maintenance
 git_batch = load("git_batch", REPO / "scripts" / "cmux-next" / "git_batch.py")
 
 FILES = {f"dir{i % 3}/file{i}.txt": f"contents {i}\n" for i in range(12)}
