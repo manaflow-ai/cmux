@@ -35,9 +35,14 @@ env:
 jobs:
   request:
     if: github.repository == 'manaflow-ai/cmux'
+    # It reads CMUX_BOT_APP_KEY, so it names an environment (tests/test_supplychain_security.py), as cmux-tui-artifacts.yml's
+    # pool-key jobs do: ci-routing-agent has no branch policy or secrets, and deployment: false records no deployment.
+    environment:
+      name: ci-routing-agent
+      deployment: false
     # RFD 0021 route by need: attempt 1 takes the nightly's reserved label (no PR job may ask for it), a rerun cmux-linux.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-xl' || github.event_name != 'pull_request' && 'cmux-need-secret-nightly' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    # Thirty minutes (it watches main's promote run, which can wait for the nightly control runner), and its gh calls wait at most four of them for a rate limit (env below).
+    # Thirty minutes (it waits for nightly-next's ref to move after the promote dispatch), and its gh calls wait at most four of them for a rate limit (env below).
     # 6,152 request jobs from 2026-11-11 to 2026-11-19 (controller timing records): p50 57 s,
     # p95 83 s, p99 125 s; 12 ran past 10 minutes, every one a hung checkout fetch (up to
     # 3,880 s) or the promotion waiting through a spent rate limit. The 75-minute bound let one
@@ -80,15 +85,24 @@ jobs:
             scripts/ci/nightly_next_train_dispatch.py
             .gitmodules
           sparse-checkout-cone-mode: false
-
-      # A tick refused "API rate limit exceeded for installation" lost its promotion
-      # (2026-10-26, run 40325957281, while /rate_limit showed thousands of calls left).
-      # scripts/ci/gh_budget_wait.sh puts a gh first on PATH that waits instead: until the
-      # reset when a budget reads exhausted, else 60, 120, 240, then 300 s, at most
-      # GH_BUDGET_WAIT_MAX_SECONDS (the job's env) in all, each wait logged. The first refusal also logs GitHub's message and the
-      # token's /rate_limit headers then, to name the limiter.
       - name: Wait through GitHub API rate limits in this job's gh calls
-        run: bash .tick-tooling/scripts/ci/gh_budget_wait.sh --install --job-minutes 10
+        run: bash .tick-tooling/scripts/ci/gh_budget_wait.sh --install --job-minutes 30
+
+      # The tick's GitHub calls (tip read, run reads, the promote dispatch, the ref checks) go on the cmux-bot
+      # App's own rate budget, not github.token's: the repository's installation budget is shared by every
+      # workflow, and when it is spent the dispatch is refused for up to an hour, longer than this job's wait
+      # (run 48020022455, 2026-12-08 08:29Z: "API rate limit exceeded for installation" after 240 s). github.token
+      # is the fallback when the App is not configured or its mint fails.
+      - name: Mint the cmux-bot token for the tick's GitHub calls
+        id: cmux-bot-token
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: write
+          permission-contents: read
 
       # The release train (nightly-next-train.yml, docs/ci/nightly-next-train.md).
       # on: the train replaces the promotion below (a train commit is not on
@@ -100,7 +114,7 @@ jobs:
       - name: Start the nightly-next train
         if: vars.NIGHTLY_NEXT_TRAIN == 'on'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.cmux-bot-token.outputs.token || github.token }}
           MODE: drive
         run: |
           set -euo pipefail
@@ -121,9 +135,10 @@ jobs:
 
       - name: Ask for a nightly of the tip, unless one is running
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.cmux-bot-token.outputs.token || github.token }}
           REQUESTED_SHA: ${{ inputs.sha }}
           HOLD_WHOLE_RUN: ${{ vars.NIGHTLY_NEXT_TICK_HOLD_WHOLE_RUN }}
+          PROMOTE_WAIT_SECONDS: "1200"
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
@@ -149,17 +164,40 @@ jobs:
               exit 0
             fi
           fi
-          started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          gh workflow run nightly.yml --repo "$repo" --ref main -f promote_nightly_next_sha="$sha"
-          echo "asked main's nightly.yml to move nightly-next to $sha"
-          # The promote run's verdict is this tick's verdict: a refusal fails here.
-          id=""
-          for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
-            id="$(gh run list --repo "$repo" -w nightly.yml -e workflow_dispatch -b main --limit 10 --json databaseId,createdAt -q "[.[] | select(.createdAt >= \"$started\")] | sort_by(.createdAt) | .[0].databaseId // empty")"
-            [[ -n "$id" ]] && break
-            sleep 5
+          gh workflow run nightly.yml --repo "$repo" --ref main -f promote_nightly_next_sha="tick:$sha"
+          echo "asked main's nightly.yml to move nightly-next to $sha (tick request)"
+          # The promote run's result is observable without spending the shared REST budget: it writes
+          # nightly-next, so read that ref over authenticated git until it reaches the requested commit.
+          # A failed or refused promotion leaves the ref unchanged and fails this tick at the bound.
+          [[ "$PROMOTE_WAIT_SECONDS" =~ ^[0-9]+$ ]] || {
+            echo "::error title=nightly-next tick::invalid promotion wait: $PROMOTE_WAIT_SECONDS"
+            exit 1
+          }
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          remote="https://github.com/$repo.git"
+          with_auth=(env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth")
+          deadline=$((SECONDS + PROMOTE_WAIT_SECONDS))
+          while :; do
+            refs="$("${with_auth[@]}" git ls-remote "$remote" refs/heads/nightly-next refs/golden/compile 2>/dev/null)" || refs=""
+            current="$(awk '$2 == "refs/heads/nightly-next" { print $1 }' <<<"$refs")"
+            golden="$(awk '$2 == "refs/golden/compile" { print $1 }' <<<"$refs")"
+            if [[ "$current" == "$sha" ]]; then
+              echo "nightly-next is at $sha; its push run builds and publishes it"
+              exit 0
+            fi
+            # RFD 0021 (fallback on tree miss): when the tip has no green golden compile yet, the promoter
+            # moves nightly-next to refs/golden/compile, the newest commit known to compile, or skips when it
+            # is already there. Either is the promoter's answer, not a failed tick; a later tick asks again
+            # once the tip compiles (run 48049297481 waited 1200 s for a tip the promoter had fallen back from).
+            if [[ -n "$golden" && "$current" == "$golden" ]]; then
+              echo "::notice title=nightly-next tick::nightly-next is at refs/golden/compile $golden, the newest commit known to compile; $sha waits for its golden compile"
+              exit 0
+            fi
+            if (( SECONDS >= deadline )); then
+              echo "::error title=nightly-next tick::nightly-next did not reach $sha within ${PROMOTE_WAIT_SECONDS}s (current: ${current:-unreadable})"
+              exit 1
+            fi
+            sleep 20
           done
-          [[ -n "$id" ]] || { echo "::error title=nightly-next tick::the promote dispatch for $sha started no run"; exit 1; }
-          echo "promote run: https://github.com/$repo/actions/runs/$id"
-          gh run watch "$id" --repo "$repo" --exit-status --interval 20 || { echo "::error title=nightly-next tick::the promote run $id for $sha failed or was refused"; exit 1; }
-          echo "nightly-next is at $sha; its push run builds and publishes it"

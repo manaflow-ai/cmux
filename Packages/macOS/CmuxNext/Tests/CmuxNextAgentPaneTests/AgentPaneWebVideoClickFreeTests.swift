@@ -1,3 +1,4 @@
+import CmuxEgress
 @testable import CmuxNextAgentPane
 import CmuxNextRemoteFetch
 import CmuxNextSettings
@@ -184,6 +185,18 @@ struct AgentPaneWebVideoClickFreeTests {
         let other = Self.web("mp4")
         #expect(Self.src(await Self.ask(always, "media.load", ["src": other, "auto": true])) != nil)
         #expect(always.media.hosts == [nil])
+    }
+
+    /// The agent pane's host follows the one rule the Chief pane follows too (CmuxEgress `WebMedia`,
+    /// schemas/web-media/policy.json, WebMediaPolicyTests): the same caps, sources and container sniff, and it
+    /// serves exactly the extensions that rule names.
+    @Test func theHostFollowsTheSharedWebMediaRule() {
+        #expect(AgentPaneSafeFetch.clickFreeMediaSources == WebMedia.clickFreeSources)
+        #expect(AgentPaneSafeFetch.maximumAutoMediaBytes == WebMedia.autoMaximumBytes)
+        #expect(AgentPaneSafeFetch.maximumMediaBytes == WebMedia.maximumBytes)
+        #expect(Set(AgentPaneMediaGrants.types.keys) == Set(WebMedia.videoExtensions + WebMedia.audioExtensions))
+        let clip = "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74162/before-after.mp4"
+        #expect(AgentPaneSafeFetch.clickFreeMediaHops(clip) == WebMedia.clickFreeHops(clip))
     }
 
     /// A load with no click is capped at ``AgentPaneSafeFetch/maximumAutoMediaBytes`` (a larger file

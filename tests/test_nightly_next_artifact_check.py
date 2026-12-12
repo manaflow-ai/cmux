@@ -27,10 +27,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
-spec = importlib.util.spec_from_file_location("nightly_next_artifact_check",
-                                              ROOT / "scripts" / "ci" / "nightly_next_artifact_check.py")
-check = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(check)
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import nightly_next_artifact_check as check  # noqa: E402
 
 # RFC 8032 section 7.1, TEST 2: a one-byte message (0x72), its key and signature.
 PUBLIC = base64.b64encode(bytes.fromhex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")).decode()

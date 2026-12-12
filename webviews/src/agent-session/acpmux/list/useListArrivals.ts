@@ -4,7 +4,7 @@
 
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ChatOpen, type ChatRows, drawnKey, openChat } from "../conversation/openBreakpoint";
-import { holdUntilSettled } from "../conversation/unsettledHeights";
+import { holdUntilSettled, unsettledHeights } from "../conversation/unsettledHeights";
 import type { AcpmuxRow } from "../model";
 import { HOLD_SETTLE_MS } from "../summary/heldWhileScrolling";
 import { fadeInOpenedChat } from "../transcript/openFade";
@@ -159,7 +159,9 @@ function useColdOpenFade(
       onColdOpenShown?.(coldOpen);
     };
     // A switch under the chat switch motion is drawn by its own play: no fade, and no hold.
-    if (shownBefore || bySwitch.current) show();
+    // On revisited chats or kept-tail opens, still hold briefly if unmeasured parts (diagrams,
+    // math, unsized images) are settling so they never pop in and jump after reveal.
+    if (bySwitch.current || (shownBefore && unsettledHeights() === 0)) show();
     else openHold.current = holdUntilSettled(scroller.current, show);
   }, [scroller, coldOpen, shown, onColdOpenShown, opened, bySwitch]);
 }

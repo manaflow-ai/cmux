@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextDesign
 
 /// A tile lifted in edit mode: the order the area shows while it moves, and where the pointer
 /// holds it.
@@ -9,8 +8,6 @@ struct AppWidgetDrag {
     /// The pointer's offset from the tile's origin.
     let grab: CGSize
     var moved = false
-    /// The trackpad tick each time the other tiles make way (`DragReorderHaptics`).
-    var haptics = DragReorderHaptics<Int>()
 }
 
 /// Edit mode's gestures on the widget area: drag to arrange, the tile menu (resize, remove), and
@@ -23,8 +20,6 @@ extension AppWidgetAreaView {
                              grab: CGSize(width: point.x - view.frame.minX, height: point.y - view.frame.minY))
         // Above the others without leaving the view tree (which would restart its feeds).
         view.layer?.zPosition = 1
-        // The lift's own slot: quiet.
-        drag?.haptics.update(area.tiles.firstIndex { $0.instance == instance })
     }
 
     public override func mouseDragged(with event: NSEvent) {
@@ -40,7 +35,6 @@ extension AppWidgetAreaView {
         let frames = grid.layout(others.map(\.size), width: bounds.width).frames
         let index = grid.dropIndex(at: CGPoint(x: view.frame.midX, y: view.frame.midY), in: frames)
         others.insert(tile, at: index)
-        current.haptics.update(index)
         let reordered = others.map(\.instance) != current.order.map(\.instance)
         current.order = others
         drag = current

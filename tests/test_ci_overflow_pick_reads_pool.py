@@ -123,7 +123,6 @@ PICKS: dict[str, int] = {
     "iroh-v2.yml": 2,
     "machine-vault-e2e.yml": 1,
     "macos-cross-parity.yml": 1,
-    "merge-group-policy-checks.yml": 2,
     "pr-checks.yml": 4,
     "pr-red-checks-comment.yml": 1,
     "presence.yml": 2,

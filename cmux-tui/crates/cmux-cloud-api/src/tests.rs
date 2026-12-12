@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use super::fork_runs::fork_children;
 use super::http::{base_url, vm_error};
 use super::owner::{
-    clone_token, github_app_state, github_repo_list, handoff_turn, harness_login_copy,
-    is_full_name, is_handoff_id, is_installation_token,
+    clone_token, github_app_state, github_repo_list, handoff_turn, is_full_name, is_handoff_id,
+    is_installation_token,
 };
 use super::*;
 
@@ -725,25 +725,6 @@ fn a_handoff_opens_only_for_a_session_and_machine_id() {
     );
     assert_eq!(go(&bad_machine), Err(Failure::Transport("not a Cloud machine id".into())));
     assert!(seen.lock().unwrap().is_empty());
-}
-
-#[test]
-fn the_harness_login_copy_switch_decodes_plain_or_wrapped_and_caps_its_ttl() {
-    assert_eq!(
-        harness_login_copy(&json!({ "enabled": true, "ttlSeconds": 120 })).unwrap(),
-        json!({ "enabled": true, "ttlSeconds": 120 })
-    );
-    assert_eq!(
-        harness_login_copy(&json!({ "ok": true, "value": { "enabled": false, "ttlSeconds": 60 } }))
-            .unwrap(),
-        json!({ "enabled": false, "ttlSeconds": 60 })
-    );
-    // A ttl longer than five minutes is cut to five: the switch always takes effect within that.
-    assert_eq!(
-        harness_login_copy(&json!({ "enabled": true, "ttlSeconds": 86400 })).unwrap()["ttlSeconds"],
-        300
-    );
-    assert!(harness_login_copy(&json!({ "enabled": "yes" })).is_err());
 }
 
 #[test]
@@ -1796,10 +1777,6 @@ fn a_chat_grant_call_is_refused_before_any_request_on_stack_or_a_bad_id() {
     }
     assert!(seen.lock().unwrap().is_empty());
 }
-
-// MARK: Auto mode's store, as the owner (auto_sessions.rs)
-
-mod auto_sessions;
 
 // MARK: turn checkpoints ("back to before this turn")
 

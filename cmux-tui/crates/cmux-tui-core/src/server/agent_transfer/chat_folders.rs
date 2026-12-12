@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 
 use crate::mux::Mux;
 use crate::panic_free::JsonFields;
-use crate::server::agent_session_attach::agent_session_link::AcpmuxLink;
+use crate::server::agent_session_attach::agent_session_link::{AcpmuxLink, NotMac, mac_rules};
 use crate::server::agent_transfer::MuxAgentTransferExt;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::remote_relay::gate::COMMAND_PARAMS;
@@ -53,13 +53,17 @@ pub(crate) enum Refusal {
     NotAFolder,
     TooMany,
     Acpmux(String),
+    /// acpmux does not serve the phone's lane as the Mac app ([`mac_rules`]): `not_trusted` while
+    /// it is held to the Web's rules or removed, else `unavailable` with its reason.
+    Lane(NotMac),
 }
 
 impl Refusal {
     fn code(&self) -> &'static str {
         match self {
             Self::NotTrusted => "chat_folder.not_trusted",
-            Self::Unavailable => "chat_folder.unavailable",
+            Self::Lane(lane) if lane.refused() => "chat_folder.not_trusted",
+            Self::Unavailable | Self::Lane(_) => "chat_folder.unavailable",
             Self::BadRequest => "chat_folder.bad_request",
             Self::NotAFolder => "chat_folder.not_a_folder",
             Self::TooMany => "chat_folder.too_many",
@@ -70,6 +74,8 @@ impl Refusal {
     fn message(&self) -> String {
         match self {
             Self::NotTrusted => "chat folders are added by trusted local clients only".into(),
+            Self::Lane(lane) if lane.refused() => Self::NotTrusted.message(),
+            Self::Lane(lane) => lane.message().into(),
             Self::Unavailable => {
                 "chat folders are added on a Cloud machine with acpmux only".into()
             }
@@ -164,6 +170,11 @@ pub(super) fn try_handle(
     if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
         return Some(reply(writer, id, Err(Refusal::NotTrusted)));
     }
+    // A phone's lane acpmux does not serve as the Mac app adds no folder on the unix socket's own
+    // link, and says why.
+    if let Err(lane) = mac_rules(mux, client) {
+        return Some(reply(writer, id, Err(Refusal::Lane(lane))));
+    }
     if !mux.on_cloud_host() {
         return Some(reply(writer, id, Err(Refusal::Unavailable)));
     }
@@ -234,13 +245,16 @@ fn run(socket: &Path, add: &Add) -> Result<Value, Refusal> {
 fn reply(writer: &MessageWriter, id: Option<Value>, result: Result<Value, Refusal>) -> bool {
     let (data, error, code) = match result {
         Ok(data) => (Some(data), None, None),
-        Err(refusal) => (None, Some(refusal.message()), Some(refusal.code())),
+        Err(refusal) => {
+            let data = if let Refusal::Lane(lane) = &refusal { lane.data() } else { None };
+            (data, Some(refusal.message()), Some(refusal.code()))
+        }
     };
     send_response_with_details(
         writer,
         Response {
             id,
-            ok: data.is_some(),
+            ok: error.is_none(),
             data,
             error,
             error_code: code.map(str::to_owned),

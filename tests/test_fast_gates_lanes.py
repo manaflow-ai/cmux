@@ -7,6 +7,7 @@ wall time and the order.
 """
 from __future__ import annotations
 
+import os
 import importlib.util
 import sys
 import tempfile
@@ -15,20 +16,29 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("cmux_next_fast_gates", ROOT / "scripts/ci/cmux_next_fast_gates.py")
-fast_gates = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(fast_gates)
+sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/cmux_next_fast_gates.py")))
+import cmux_next_fast_gates as fast_gates  # by name: one module object per file (tests/test_script_module_loads.py)
 
 
-def sleeper(seconds: float, marker: Path | None = None, wait_for: Path | None = None) -> list[str]:
-    """A gate that sleeps, optionally fails unless WAIT_FOR exists, then writes MARKER."""
+def sleeper(seconds: float, marker: Path | None = None, wait_for: Path | None = None,
+            span: Path | None = None) -> list[str]:
+    """A gate that sleeps, optionally fails unless WAIT_FOR exists, then writes MARKER. With SPAN it writes its
+    start and end on the system's monotonic clock (one clock for every process on the host) there."""
     code = "import sys, time, pathlib\n"
+    code += "started = time.monotonic()\n"
     code += f"time.sleep({seconds})\n"
+    if span is not None:
+        code += f"pathlib.Path({str(span)!r}).write_text(f'{{started}} {{time.monotonic()}}')\n"
     if wait_for is not None:
         code += f"sys.exit(0 if pathlib.Path({str(wait_for)!r}).exists() else 7)\n"
     if marker is not None:
         code += f"pathlib.Path({str(marker)!r}).write_text('done')\n"
     return [sys.executable, "-c", code]
+
+
+def read_span(path: Path) -> tuple[float, float]:
+    start, end = path.read_text().split()
+    return float(start), float(end)
 
 
 class GateLanes(unittest.TestCase):
@@ -47,9 +57,8 @@ class GateLanes(unittest.TestCase):
 
     def test_every_check_left_to_web_lint_is_a_webviews_check_web_lint_runs(self) -> None:
         import json  # noqa: PLC0415
-        spec = importlib.util.spec_from_file_location("fgwc", ROOT / "scripts/ci/fast_gate_webviews_checks.py")
-        checks = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(checks)
+        sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/fast_gate_webviews_checks.py")))
+        import fast_gate_webviews_checks as checks  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
 
         pieces = json.loads((ROOT / "webviews/package.json")
                             .read_text())["scripts"]["check:pieces"]
@@ -65,21 +74,29 @@ class GateLanes(unittest.TestCase):
                          [["crash-class rules"], ["webviews checks"]])
 
     def test_lanes_overlap_and_a_lane_runs_in_order(self) -> None:
+        # Each gate's own start and end, not the batch's wall time: on a busy runner three Python starts once took
+        # 1.507 s against a 1.5 s bound (#75986's pr pipeline / linux, 2026-12-06), though the lanes overlapped.
+        # Each sleep is 1.5 s, so the two lanes overlap unless one Python start lags the other by over 1.5 s.
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             lint_done = work / "lint.done"
+            spans = {name: work / f"{name}.span" for name in ("web lint", "crash-class rules", "webviews checks")}
             lanes = fast_gates.gate_lanes([
-                ("web lint", sleeper(0.6, marker=lint_done)),
-                ("crash-class rules", sleeper(1.0)),
-                ("webviews checks", sleeper(0.1, wait_for=lint_done)),
+                ("web lint", sleeper(1.5, marker=lint_done, span=spans["web lint"])),
+                ("crash-class rules", sleeper(1.5, span=spans["crash-class rules"])),
+                ("webviews checks", sleeper(0.1, wait_for=lint_done, span=spans["webviews checks"])),
             ])
-            started = time.monotonic()
             results = fast_gates.run_gate_batch(lanes, work, None, work / "logs")
-            wall = time.monotonic() - started
-        self.assertEqual({name: result[0] for name, result in results.items()},
-                         {"web lint": 0, "crash-class rules": 0, "webviews checks": 0})
-        # Side by side: about max(1.0, 0.6 + 0.1), not the 1.7 s sum.
-        self.assertLess(wall, 1.5, wall)
+            # The exit codes first: a gate that never ran fails here, by name, not as a missing span file.
+            self.assertEqual({name: result[0] for name, result in results.items()},
+                             {"web lint": 0, "crash-class rules": 0, "webviews checks": 0})
+            lint, crash, webviews = (read_span(spans[name])
+                                     for name in ("web lint", "crash-class rules", "webviews checks"))
+        # Side by side: crash-class rules runs while web lint does (one batch, not the sum of two).
+        self.assertLess(crash[0], lint[1])
+        self.assertLess(lint[0], crash[1])
+        # In order within a lane: webviews checks starts after web lint ended.
+        self.assertGreaterEqual(webviews[0], lint[1])
 
     def test_deadline_stops_running_gates_and_skips_the_rest_of_a_lane(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

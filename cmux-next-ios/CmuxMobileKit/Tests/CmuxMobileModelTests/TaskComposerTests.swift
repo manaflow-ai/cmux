@@ -52,16 +52,6 @@ import Testing
         #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == .noMac)
     }
 
-    /// I37 (2026-12-03): the New Task button shows on every root page; with no agent it opens
-    /// and says why (``TaskStartBlocker/noAgentSetUp``), never vanishes.
-    @Test func theNewTaskButtonNeverHidesForNoAgents() throws {
-        let button = NoRawTimeoutCopyTests.sources.appendingPathComponent("CmuxMobileWorkspaces/NewTaskFloatingButton.swift")
-        let text = try String(contentsOf: button, encoding: .utf8)
-        #expect(text.contains("private var shows: Bool { atRoot }"))
-        #expect(!text.contains("taskMacs.isEmpty"))
-        #expect(text.contains(".environment(\\.cmuxMobileFloatingBottomRoom, NewTaskFloatingButton.room)"))
-    }
-
     /// T45 (Aziz: "Everything should be allowed by default."): the home folder is a task folder
     /// too; a project folder is only the default a plain start picks.
     @Test func homeIsATaskFolderTooAndAProjectFolderIsOnlyTheDefault() {

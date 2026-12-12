@@ -4,6 +4,20 @@ use super::*;
 const CLAUDE_TLS_UNVERIFIED: &str = "API Error: Unable to connect to API: SSL certificate verification failed (UNABLE_TO_VERIFY_LEAF_SIGNATURE). The certificates the server sent don't lead to a trusted authority. If the server leaves out an intermediate certificate, which browsers fetch by themselves, whoever runs it must have it send its full chain. If it is a TLS-inspecting corporate proxy or a gateway signed by a private CA, set NODE_EXTRA_CA_CERTS to that CA bundle, or add it to the system certificate store · see https://code.claude.com/docs/en/network-config";
 
 #[test]
+fn a_resume_id_in_use_is_retried_never_final() {
+    for m in [
+        "API Error: 409 resume id in use",
+        "API Error: 409 resume id in use (model sent to the API: claude-sonnet-5-5)",
+    ] {
+        assert!(is_resume_id_in_use(m), "{m}");
+        assert_eq!(transient_cause(m), Some("transport"), "{m}");
+        assert_eq!(resume_cause(m, m), Some("transport"), "{m}");
+    }
+    assert!(!is_resume_id_in_use("API Error: 409 conflict"));
+    assert_eq!(transient_cause("API Error: 409 conflict"), None);
+}
+
+#[test]
 fn a_refused_connection_is_told_from_other_dropped_connections() {
     for m in [
         "API Error: Connection refused (ECONNREFUSED)",

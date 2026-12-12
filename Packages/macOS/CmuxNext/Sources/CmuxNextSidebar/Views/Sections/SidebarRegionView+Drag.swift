@@ -83,7 +83,7 @@ extension SidebarRegionView {
         reorder = SidebarRegionDrag(subject: subject, lift: lift, grab: CGPoint(x: point.x - frame.minX, y: point.y - frame.minY),
                                     followsBothAxes: both, hidden: hidden)
         reorderSections = content.sections
-        reorder?.haptics.update(Self.hapticSlot(content.sections))
+        if case .item = subject { reorder?.haptics.update(Self.hapticSlot(content.sections)) }
     }
 
     /// The order a region drag's tick reads: each section's id, then its item ids, in place.
@@ -128,7 +128,7 @@ extension SidebarRegionView {
         let probe = CGPoint(x: drag.followsBothAxes ? card.midX : point.x, y: card.midY)
         guard let moved = SidebarRegionReorder.move(drag.subject, at: probe, display: layoutResult, sections: sections) else { return }
         reorderSections = moved
-        drag.haptics.update(Self.hapticSlot(moved))
+        if case .item = drag.subject { drag.haptics.update(Self.hapticSlot(moved)) }
         relayout(animated: true)
     }
 

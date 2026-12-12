@@ -581,8 +581,8 @@ struct TerminalKeyResizeFrameTests {
     }
 
     /// Commits for one display refresh of wall-clock time (1/120 s): a person's drag moves at most once per refresh, and
-    /// the hold for a program's redraw is bounded in refreshes (``TerminalFramePresenter/resizeHoldTicks``), so a stepped
-    /// drag frame takes a refresh of time, not one commit.
+    /// a terminal's grid goes to its PTY at most once per refresh (``TerminalGridReportCoalescer``), so a stepped drag
+    /// frame takes a refresh of time, not one commit.
     static func refreshOfTime() async {
         let until = ContinuousClock.now.advanced(by: .microseconds(8_333))
         repeat { await commit() } while ContinuousClock.now < until

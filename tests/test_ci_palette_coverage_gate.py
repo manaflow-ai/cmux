@@ -41,7 +41,7 @@ class OnThisTree(unittest.TestCase):
         if head.returncode != 0:
             self.skipTest("no git checkout")
         got = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/ci/palette_coverage_gate.py"),
-                              "--base", head.stdout.strip(), "--repo", str(ROOT)], capture_output=True, text=True)
+                              "--base", head.stdout.strip(), "--repo", str(ROOT)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         # Against itself nothing is added, so it passes whatever the count is.
         self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
 

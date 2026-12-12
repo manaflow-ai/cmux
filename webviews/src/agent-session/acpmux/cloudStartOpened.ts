@@ -27,7 +27,7 @@ export function cloudStartOpened(
   now: number = Date.now(),
 ): CloudStartProgress | undefined {
   if (current?.key !== key || current.state !== "starting") return current;
-  const { ask: _ask, signingIn: _signingIn, stalled: _stalled, ...rest } = current;
+  const { signingIn: _signingIn, stalled: _stalled, ...rest } = current;
   return { ...rest, opened: true, advancedAt: now };
 }
 

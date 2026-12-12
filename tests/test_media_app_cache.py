@@ -275,7 +275,7 @@ class WorkflowWiringTest(unittest.TestCase):
         env = dict(os.environ, BASE_APP=str(tmp / "app"), GITHUB_OUTPUT=str(out), RUNNER_TEMP=str(tmp),
                    GITHUB_WORKSPACE=str(tmp / "no-checkout"), TOUR_TAG="ci-media-slot0", RUNNER_NAME="r")
         result = subprocess.run(["bash", "-c", self.steps["Build the base app"]["run"]], env=env,
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(out.read_text(), f"base_app={tmp / 'app'}\n")
         self.assertNotIn("artifact=", out.read_text(), "a reused app was packed again")
@@ -311,7 +311,7 @@ echo "$4=/built/$2" >> "$GITHUB_OUTPUT"
                    GITHUB_REPOSITORY="manaflow-ai/cmux", TOUR_TAG="ci-media-slot0", RUNNER_NAME="r",
                    MEDIA_TOUR_CI=str(ci), MEDIA_APP_RECIPE=RECIPE, MERGE_BASE=SHA, HEAD_SHA="b" * 40,
                    HOME=str(tmp), **extra)
-        result = subprocess.run(["bash", "-c", self.steps[name]["run"]], env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", self.steps[name]["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return (out.read_text() if out.exists() else ""), (tmp / "calls").read_text()
 

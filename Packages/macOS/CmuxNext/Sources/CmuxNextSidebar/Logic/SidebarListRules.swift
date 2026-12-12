@@ -18,8 +18,12 @@ nonisolated struct ListRule: Encodable, Hashable, Sendable {
 nonisolated struct ListReply: Decodable, Sendable { var drawn: [ListEntry]?, unfolds: Bool?, entry: Int?, atEnd: Bool?, path: [String]? }
 
 nonisolated struct ListWorkspace: Encodable, Hashable, Sendable {
-    var id: String, done: Bool, archived: Bool, needsYou: Bool
-    init(_ w: SidebarWorkspace) { (id, done, archived, needsYou) = (w.id.rawValue, w.taskStatus == .done, w.isArchived, w.agentChip == .needsYou) }
+    /// `pinned`: pinned inside its group (`isPinnedInGroup`); no fold and no "Show N more" hides it.
+    var id: String, done: Bool, archived: Bool, needsYou: Bool, pinned: Bool
+    init(_ w: SidebarWorkspace) {
+        (id, done, archived, needsYou) = (w.id.rawValue, w.taskStatus == .done, w.isArchived, w.agentChip == .needsYou)
+        pinned = w.isPinnedInGroup
+    }
 }
 
 /// `SidebarLayoutOptions` for one list's folds (`list`); `parents`: send the session tree's lineage (`dragUnfolds`).

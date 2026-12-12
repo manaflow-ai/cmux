@@ -231,13 +231,23 @@ fn an_old_backdrop_id_the_list_lacks_asks_the_app_s_catalog() {
     assert_eq!(value("schema.effective", json!({"key": key, "root": number})), json!("none"));
 }
 
-/// AgentPaneDisplaySettingTests: the minimap's old switch.
+/// AgentPaneDisplaySettingTests: the minimap's old switch and the removed Full Map.
 #[test]
-fn the_minimap_s_old_switch_reads_as_full_or_the_default() {
+fn the_minimap_s_old_switch_and_full_map_read_as_the_rail_or_the_default() {
     let on = json!({"agentPane": {"display": {"minimap": true}}});
     assert_eq!(
         value("schema.effective", json!({"key": "agentPane.display.minimap", "root": on})),
-        json!("full")
+        json!("compact")
+    );
+    let full = json!({"agentPane": {"display": {"minimap": "full"}}});
+    assert_eq!(
+        value("schema.effective", json!({"key": "agentPane.display.minimap", "root": full})),
+        json!("compact")
+    );
+    let chosen_off = json!({"agentPane": {"display": {"minimap": "off"}}});
+    assert_eq!(
+        value("schema.effective", json!({"key": "agentPane.display.minimap", "root": chosen_off})),
+        json!("off")
     );
     let off = json!({"agentPane": {"display": {"minimap": false}}});
     assert_eq!(

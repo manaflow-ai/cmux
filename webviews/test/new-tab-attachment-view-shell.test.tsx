@@ -160,7 +160,7 @@ test("a file dropped in shell mode waits in the strip: the command holds no atta
   expect(asked.length).toBe(0);
 });
 
-test("the both view reads as the strip: a draft's attachment shows once, in the strip", async () => {
+test("the both view reads as the inline view: a draft's attachment shows once, in the text", async () => {
   const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
   setComposerSettings({ attachmentView: "both" });
   try {
@@ -170,10 +170,11 @@ test("the both view reads as the strip: a draft's attachment shows once, in the 
     const handle = field.acpmuxMarkdownField!;
     await act(async () => handle.focus());
     await dropZip();
-    await until(() => stripChips() === 1);
-    // The text keeps the attachment's mark, but its chip is not drawn there: one place only.
-    expect(host.querySelector("[data-attachment-view]")?.getAttribute("data-attachment-view")).toBe("strip");
-    expect(stripChips()).toBe(1);
+    await until(() => inlineChips(field) === 1);
+    // One place only: inline in the text, none in the strip.
+    expect(host.querySelector("[data-attachment-view]")?.getAttribute("data-attachment-view")).toBe("inline");
+    expect(inlineChips(field)).toBe(1);
+    expect(stripChips()).toBe(0);
   } finally {
     setComposerSettings({ attachmentView: "inline" });
   }

@@ -224,6 +224,10 @@ uint8_t cmux_sidebar_base_y(double display_y, uint8_t has_gap, double gap_y, dou
  *                                             -> OK with *reply (the delta: the handle's own bytes until the next
  *                                             call on it) and *next_token | REFUSED | STALE
  *   cmux_sidebar_layout_resize(token, position, height) -> OK with *next_token | REFUSED | STALE
+ *
+ * An insert or remove that carries `keycaps` (whether the session tree's keycaps are shown) is answered a delta with
+ * one more part at its end: the rows above the change whose node indices moved (sidebar_layout_state.rs). Without
+ * it the delta is as before, and under a session tree the change is REFUSED.
  */
 #define CMUX_SIDEBAR_LAYOUT_REFUSED 1
 #define CMUX_SIDEBAR_LAYOUT_STALE 2
@@ -1233,6 +1237,10 @@ int32_t cmux_shown_resize_dock_width(const CmuxShownResizeDock *docks, size_t co
                                      double gap, double minimum_width, CmuxShownResizeBounds *out);
 /* the move and the two width pairs to try, first to second; the caller keeps the first that places right */
 int32_t cmux_shown_resize_trade(const CmuxShownResizeTrade *input, CmuxShownResizeTradeAnswer *out);
+/* the same on a strip with outer_gap at each of its two ends (none under the Shell style); input->gap is the one
+   between two columns, and cmux_shown_resize_trade is this with outer_gap == input->gap */
+int32_t cmux_shown_resize_trade_with_outer_gap(const CmuxShownResizeTrade *input, double outer_gap,
+                                               CmuxShownResizeTradeAnswer *out);
 /* writes every row's height (out_count == input->count) */
 int32_t cmux_shown_resize_row_heights(const CmuxShownResizeRows *input, int64_t *out, size_t out_count);
 

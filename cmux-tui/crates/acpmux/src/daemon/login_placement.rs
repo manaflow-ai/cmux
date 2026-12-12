@@ -166,8 +166,8 @@ pub(crate) fn ended_login_line(ended: &serde_json::Value) -> Option<String> {
     Some(format!(
         "keychain: unreadable: this daemon runs in a macOS login that ended (session {daemon}; \
          {now}), so its agents cannot read the login keychain or \
-         your preferences. Fix: quit and reopen cmux, or `acpmux daemon shutdown --end-agents` in a \
-         terminal (the agents run in the ended login too)"
+         your preferences. Fix: quit and reopen cmux, or `acpmux daemon restart` in a terminal \
+         (sessions are kept: it starts in the login at the screen and cut turns continue)"
     ))
 }
 
@@ -192,9 +192,8 @@ pub(crate) fn keychain_line(in_login_session: Option<bool>, own_home: bool) -> O
         Some(false) => Some(
             "keychain: unreadable from sessions: this daemon runs outside the login session \
              (started over ssh), so gh, codex, claude and git credential helpers cannot read the \
-             login keychain. Fix: with someone logged in at the screen, `acpmux daemon shutdown \
-             --end-agents` (agents keep the session they started in), then run any acpmux \
-             command (it starts the daemon in the login session)"
+             login keychain. Fix: with someone logged in at the screen, `acpmux daemon restart` (it \
+             starts in the login session; sessions are kept and cut turns continue)"
                 .into(),
         ),
     }
@@ -223,6 +222,24 @@ pub(crate) fn placement(
     }
 }
 
+/// Whether a restart of this daemon must exit and start again rather than exec in place
+/// (`daemon/handoff.rs`): the same pid stays in the same login, so a daemon whose macOS login
+/// ended (`ended`), or that an ssh login started while a GUI login exists (`in_login_session`
+/// false, the person's own home, `gui_login`), would come back where its agents cannot read the
+/// login keychain, DNS or the directory service. Its exit keeps the agent hosts; the restarting
+/// command starts the next daemon in the login at the screen ([`placement`]), which ends the
+/// hosts left in the other login at adoption (`hub/login_hosts.rs`) and continues every turn they
+/// cut (`hub/restart_resume.rs`). Leo, 2026-12-07: "acpmux should be ultra-conducive to
+/// pause/resume; we own that layer."
+pub(crate) fn restart_leaves_login(
+    ended: bool,
+    in_login_session: Option<bool>,
+    own_home: bool,
+    gui_login: bool,
+) -> bool {
+    ended || (in_login_session == Some(false) && own_home && gui_login)
+}
+
 /// Whether `home` is the person's own acpmux home (`default`, or a per-build home under it).
 /// Both are resolved first (`..`, links): a home that leads elsewhere is not the person's own.
 /// Either one unreadable: not.
@@ -239,8 +256,7 @@ pub(crate) fn no_gui_login_warning() -> String {
         "acpmux: {NO_GUI_LOGIN}: no one is logged in at this Mac's screen, so the daemon starts \
          in this ssh session and its agents cannot read the login keychain (gh, codex, claude \
          and git credential helpers fail). Fix: log in at the screen, then `acpmux daemon \
-         shutdown --end-agents` (agents keep the session they started in) and run any acpmux \
-         command"
+         restart` (it starts in the login session; sessions are kept and cut turns continue)"
     )
 }
 

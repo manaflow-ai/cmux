@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from runs_on_labels import pool_members  # noqa: E402
 
-from test_ci_fork_runner_routing import parse_expression  # noqa: E402
+from fork_runner_routing import parse_expression  # noqa: E402
 import workflow_jobs  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -224,7 +224,7 @@ def _pin_variable_combinations():
 
 
 def test_pin_pushes_never_share_the_side_lane_or_the_promotion_daemon_pool() -> None:
-    # 2026-10-21 (claude-sr2): every merged pull request pushes a
+    # 2026-10-21 (the internal-router lane): every merged pull request pushes a
     # cmux-tui-pin-* branch, and its daemon tests flooded the pull request side
     # lane; on the feat-cmux-next promotion's daemon pool (CI_NEXT_DAEMON_POOL,
     # else CI_NEXT_PROMOTE_POOL) they stall nightly-next. Whatever the
@@ -286,5 +286,15 @@ def main() -> int:
     return 1 if failures else 0
 
 
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    import unittest
+
+    unittest.main()

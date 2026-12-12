@@ -79,6 +79,8 @@ on:
       - "**/notices/**"
       - "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md"
       - "cmux-tui/README.md"
+      - "cmux-next-ios/FlowSuite/README.md"
+      - "cmux-next-ios/verify/public-beta.md"
       - "cmux-tui/spec/**"
       - "cmux-tui/docs/**"
       - "cmux-tui/bindings/**"
@@ -163,6 +165,17 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    # Leo, 2026-12-10 11:17Z: "Keep up the workflow simplification and optimization and consolidation". Every job that
+    # reads the overlay runs only on workflow_dispatch (`advisory`), so a pull request run fetched and uploaded an artifact nothing read
+    # (a hosted job per event, plus its skipped twin). Gated on the consumers' own condition.
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: pr-checks
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   advisory:
     name: PR checks (advisory)
     # Only the dispatched run works: the event's own run (a pull_request or docs-only-fallback.yml's call) is skipped,
@@ -175,11 +188,12 @@ jobs:
     # Blacksmith, any other run the CI_TRUSTED_RUNNER selector (as the old ui-review and swift-logic jobs), never
     # RUNNER_POOLS (its x64 pools lead with persistent machines). Not cmux-need-gate-control: on 2026-11-21 that
     # label queued 1,860 jobs and this job waited on it 10+ min (cmux-next.yml's control jobs left it the same day).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: trusted pull-request-write token
     timeout-minutes: 15
     permissions:
       contents: read
       pull-requests: write
+    needs: ci-infra-overlay
     steps:
       # The pull request this dispatched run reports on, read once (its own event is the dispatch on the base tip).
       # Every later step reads these outputs where it read the pull_request event. A head that moved on since the
@@ -261,8 +275,11 @@ jobs:
           git -C "$repo" remote add origin "$REMOTE"
           # Commits and trees only, back far enough to find where the previous head
           # last met the base; the merge and the diffs below fetch only the blobs they read.
+          # An open PR GitHub left with no refs/pull/N/head (5 of 9097 on 2026-12-09) is fetched by its head commit.
+          pr_src="refs/pull/$PR/head"
+          timeout 60 git -C "$repo" ls-remote --exit-code -q origin "$pr_src" > /dev/null 2>&1 || pr_src="$AFTER"
           timeout 150 git -C "$repo" fetch --no-recurse-submodules -q --no-tags --filter=blob:none --shallow-since="4 days ago" origin \
-            "+refs/pull/$PR/head:refs/remotes/pr/head" "+refs/heads/$BASE_REF:refs/remotes/origin/base" \
+            "+$pr_src:refs/remotes/pr/head" "+refs/heads/$BASE_REF:refs/remotes/origin/base" \
             || decide false "Could not fetch the head and $BASE_REF: every check runs."
           [ "$(git -C "$repo" rev-parse refs/remotes/pr/head)" = "$AFTER" ] || decide false "The branch moved past $AFTER: every check runs."
           # The new head's parents: the previous head, then a commit on the base.
@@ -398,10 +415,20 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
           sparse-checkout: |
+            scripts/ci/fleet_config.py
             ci/steps.toml
             ci/steps.d/
-            ci/test-reads.txt
-            ci/shell-guard-reads.txt
+            scripts/ci/python_tests_reading_changes.py
+            scripts/ci/shell_guards_reading_changes.py
+            scripts/ci/focused_tests.py
+            tests/**/*.py
+            tests/**/*.sh
+            tests/**/*.bash
+            tests/test-execution.d/
+            scripts/tests/test_*.py
+            scripts/**/*.sh
+            scripts/**/*.bash
+            .github/workflows/ci-guards.yml
             scripts/ci/ci_steps.py
             scripts/ci/pr_status.py
             scripts/ci/pr_size.py
@@ -426,6 +453,14 @@ jobs:
             docs/benches/relevance-map.toml
             docs/benches/templates/
             .gitmodules
+            scripts/ci/app_ffi_pin.py
+            scripts/ci/cargo_affected.py
+            scripts/ci/cmux_next_route.py
+            scripts/ci/gh_expressions.py
+            scripts/ci/run_python_test_lane.py
+            scripts/ci/select_package_tests.py
+            scripts/ci/test_execution_registry.py
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
 
       # The paths the description lints read, from the event's merge commit and its first parent (the base),
@@ -492,6 +527,15 @@ jobs:
           key: swift-logic-facts-${{ hashFiles('scripts/cmux-next/arch_counts.py', 'scripts/cmux-next/swift-logic-lines.py') }}-pr${{ steps.ev.outputs.number }}
           restore-keys: swift-logic-facts-${{ hashFiles('scripts/cmux-next/arch_counts.py', 'scripts/cmux-next/swift-logic-lines.py') }}-
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.pick.outputs.steps != ''"
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # The picked steps of the step table, at once. Each one's failure or timeout is a warning annotation and
       # the runner exits 0; the step is continue-on-error as well, for a runner that cannot start.
       - name: Run the advisory steps

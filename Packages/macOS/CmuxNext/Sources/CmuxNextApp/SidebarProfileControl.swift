@@ -28,15 +28,21 @@ import Observation
         // The first value now, so the window's first frame draws the avatar at its size, never the account glyph it
         // replaced a turn later (the relaunch bench's `SidebarAvatarView shown` in every window). The window's shown
         // workspace stands in for the sidebar's active one, which the selection pass sets later in this turn.
-        let first = Self.avatar(profile: avatar(workspace: model.activeWorkspaceID?.rawValue ?? state?.workspaceID), account: account)
-        if model.profileAvatar != first { model.profileAvatar = first }
+        let first = shown(workspace: model.activeWorkspaceID?.rawValue ?? state?.workspaceID)
+        AccountAvatarImages.shared.load(first.picture)
+        if model.profileAvatar != first.avatar { model.profileAvatar = first.avatar }
         // task-owner: ends with the model (the window's sidebar); event-driven (Observation)
         Task { [weak model] in
-            for await avatar in ObservationStream({ [weak model] in Self.avatar(profile: control.avatar(workspace: model?.activeWorkspaceID?.rawValue), account: control.account) }) {
+            for await shown in ObservationStream({ [weak model] in control.shown(workspace: model?.activeWorkspaceID?.rawValue) }) {
                 guard let model else { return }
-                if model.profileAvatar != avatar { model.profileAvatar = avatar }
+                AccountAvatarImages.shared.load(shown.picture) // the fetch starts here, outside the tracked read
+                if model.profileAvatar != shown.avatar { model.profileAvatar = shown.avatar }
             }
         }
+    }
+
+    func shown(workspace: String?) -> (avatar: SidebarAvatar, picture: String?) {
+        (Self.avatar(profile: avatar(workspace: workspace), account: SidebarAccount(services.cloud.auth)), services.cloud.auth.user?.profileImageURL)
     }
 
     func avatar(workspace: String?) -> SidebarAvatar {
@@ -51,16 +57,10 @@ import Observation
         account?.avatar ?? profile
     }
 
-    /// The signed-in user, starting their picture's fetch.
-    private var account: SidebarAccount? {
-        AccountAvatarImages.shared.load(services.cloud.auth.user?.profileImageURL)
-        return SidebarAccount(services.cloud.auth)
-    }
-
     func menu(workspace: String?) -> NSMenu {
         let avatar = avatar(workspace: workspace)
         let menu = ProfileMenuBuilder(registry: services.registry).make(profile: ProfileMenuProfile(name: avatar.name), avatar: avatar.image(diameter: Double(Metrics.smallIconSize)))
-        SidebarAccount.addRows(to: menu, account: account, registry: services.registry, backend: services.cloud.configuration.backendLabel, accountFirst: services.settings?.snapshot.sidebarSections.profileMenuStyle == .account)
+        SidebarAccount.addRows(to: menu, account: SidebarAccount(services.cloud.auth), registry: services.registry, backend: services.cloud.configuration.backendLabel, accountFirst: services.settings?.snapshot.sidebarSections.profileMenuStyle == .account)
         return menu
     }
 }

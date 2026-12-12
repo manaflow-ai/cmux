@@ -45,12 +45,31 @@ export function useRailPlacement(
   /// Whether a short gutter shortens the resting ticks or only the room beside them
   /// (restTick.experiment.ts), read once per pane.
   const [restTickArm] = useState(() => experimentArm(threadMinimapRestTick));
-  const [placement, setPlacement] = useState(() => ({
-    ...railPlacement(paneWidth),
-    reserve: 0,
-    gutterArm,
-    restTickArm,
-  }));
+  const [placement, setPlacement] = useState(() => {
+    const column = chatColumnOf(display, scale);
+    const own = transcriptColumn(columnWidth, column);
+    const inset =
+      side === "right" && chatMinimap
+        ? transcriptColumn(columnWidth, column, minimapReserve(columnWidth)).insetEnd
+        : own.inset;
+    const reserve = railEdgeReserve(side, chatMinimap, inset);
+    return {
+      ...railPlacement(
+        paneWidth,
+        inset - reserve,
+        {
+          min: gutterArm === "tight" ? RAIL_SPACE[1] : RAIL_SPACE[2],
+          max: RAIL_SPACE[4],
+          compact: RAIL_SPACE[3],
+          ...(gutterArm === "tight" ? { narrowest: RAIL_SPACE[3] } : {}),
+        },
+        restTickArm === "inset-first",
+      ),
+      reserve,
+      gutterArm,
+      restTickArm,
+    };
+  });
   // The layout effect places the rail before paint when the scroller is already attached. On a mount
   // the child effect runs before the ancestor scroller's ref is set, so the passive effect, which
   // runs after every ref is attached, measures again and subscribes to the shell's layout event.

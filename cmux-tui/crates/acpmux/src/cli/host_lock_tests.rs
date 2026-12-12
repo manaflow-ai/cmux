@@ -5,7 +5,7 @@
 //! home and socket `acpmux.service` sets ([`SERVICE_ENV`]), quoted or not.
 
 use super::*;
-use crate::cli::hosts::{LockLost, lock_to_install, lock_updates, run};
+use crate::hosts::{LockLost, lock_to_install, lock_updates, run};
 use std::process::Command;
 
 #[test]

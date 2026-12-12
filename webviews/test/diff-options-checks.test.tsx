@@ -77,7 +77,18 @@ test("a checked view option names what is shown", async () => {
       />,
     ),
   );
-  const checked = [...document.querySelectorAll('[role="menuitemcheckbox"][aria-checked="true"]')].map(
+  // Display checkboxes are grouped under the Display submenu, not flat at top level.
+  const topLevelLabels = [...document.querySelectorAll('#options-menu > [role^="menuitem"]')].map(
+    (row) => row.querySelector(".menu-label")?.textContent,
+  );
+  expect(topLevelLabels).not.toContain("Show line numbers");
+  expect(topLevelLabels).not.toContain("Show backgrounds");
+
+  const displayTrigger = document.querySelector<HTMLButtonElement>('[data-option="display"]');
+  expect(displayTrigger).not.toBeNull();
+  await act(async () => displayTrigger!.click());
+
+  const checked = [...document.querySelectorAll('.options-submenu [role="menuitemcheckbox"][aria-checked="true"]')].map(
     (row) => row.querySelector(".menu-label")?.textContent,
   );
   expect(checked).toContain("Show line numbers");

@@ -31,40 +31,83 @@ public enum WorkspaceSlot: Hashable, Sendable {
     /// one closed while it was made (right below the selected row, else where that row was, else its group's end).
     indirect case first([WorkspaceSlot])
 
-    /// The drop position that puts `moving` at this slot of `section` in
-    /// `sections`, counted after `moving`'s own rows are removed
-    /// (`DropPosition`). Nil when the anchor or group is not listed there.
+    /// The drop position that puts `moving` at this slot in `sections`, counted after `moving`'s own rows are
+    /// removed (`DropPosition`); `section` is the moving workspaces' own list (their machine's). One rule, whichever
+    /// rows the caller holds (the rows a create's stand-in draws over list a pinned group under its machine; the
+    /// sidebar model lists it in Pinned):
+    /// - a place inside a group resolves in the section that lists that group: `section`, else Pinned or a custom
+    ///   section (``bands(for:in:)``: only a group this machine's workspaces may join, never another machine's
+    ///   list). Looked up in `section` alone, a group pinned on the sidebar document was never found: its `top`
+    ///   slot fell back to the list's loose rows, and New Workspace in Group made the workspace outside the group;
+    /// - a loose place resolves in `section` only (loose in Pinned, the workspace would be pinned).
+    /// Nil when the anchor or group is not listed.
     public func position(moving: Set<String>, section: SectionID, in sections: [SidebarRowSection]) -> DropPosition? {
-        guard let listed = sections.first(where: { $0.id == section }) else { return nil }
+        switch self {
+        case .first(let slots):
+            return slots.lazy.compactMap { $0.position(moving: moving, section: section, in: sections) }.first
+        case .at(let position):
+            return position.section == section ? position : nil
+        case .gap(let gap):
+            if gap.section == section { return gap.position(moving: moving, in: sections) }
+            // Captured in another machine's list: no place. Captured in Pinned or a custom section: its group's.
+            if case .machine = gap.section { return nil }
+            return gap.group == nil ? nil : gap.position(moving: moving, in: Self.bands(for: section, in: sections))
+        case .top, .bottom, .above, .below, .endOfGroup:
+            let own = sections.first { $0.id == section }
+            if let inside = own.flatMap({ inGroup(of: $0, moving) }) { return inside }
+            return Self.bands(for: section, in: sections).lazy.compactMap { inGroup(of: $0, moving) }.first
+                ?? own.flatMap { loose(in: $0, moving) }
+        }
+    }
+
+    /// Pinned and the custom sections of `sections`, each with only the groups a workspace of `section`'s machine
+    /// may join. A group holds one machine's workspaces (the sidebar document refuses any other, "Workspaces stay
+    /// on their machine"), so a group that holds another machine's is no place, and neither is that machine's list.
+    static func bands(for section: SectionID, in sections: [SidebarRowSection]) -> [SidebarRowSection] {
+        guard case let .machine(machine) = section else { return [] }
+        return sections.compactMap { listed in
+            if case .machine = listed.id { return nil }
+            var band = listed
+            band.nodes = listed.nodes.filter { $0.group?.workspaces.allSatisfy { $0.machineID == machine } == true }
+            return band.nodes.isEmpty ? nil : band
+        }
+    }
+
+    /// This slot's place inside a group that `listed` lists; nil when it names no group there.
+    private func inGroup(of listed: SidebarRowSection, _ moving: Set<String>) -> DropPosition? {
+        switch self {
+        case .top(let anchor?), .bottom(let anchor?):
+            return Self.group(containing: anchor, in: listed.nodes).map {
+                DropPosition(section: listed.id, group: $0.id, index: isTop ? 0 : Self.members($0, moving).count)
+            }
+        case .above(let anchor), .below(let anchor):
+            guard let group = Self.group(containing: anchor, in: listed.nodes),
+                  let index = Self.members(group, moving).firstIndex(of: anchor) else { return nil }
+            return DropPosition(section: listed.id, group: group.id, index: index + (isBelow ? 1 : 0))
+        case .endOfGroup(let group):
+            return listed.nodes.lazy.compactMap(\.group).first { $0.id == group }.map {
+                DropPosition(section: listed.id, group: group, index: Self.members($0, moving).count)
+            }
+        case .top(nil), .bottom(nil), .at, .gap, .first:
+            return nil
+        }
+    }
+
+    /// This slot's place among the loose rows of `listed`, the moving workspaces' own list.
+    private func loose(in listed: SidebarRowSection, _ moving: Set<String>) -> DropPosition? {
         let nodes = listed.nodes.filter { node in
             if case let .workspace(workspace) = node { return !moving.contains(workspace.id.rawValue) }
             return true
         }
         switch self {
-        case .top(let anchor?), .bottom(let anchor?):
-            if let group = Self.group(containing: anchor, in: nodes) {
-                return DropPosition(section: section, group: group.id, index: isTop ? 0 : Self.members(group, moving).count)
-            }
-            return Self.loose(isTop, nodes: nodes, section: section)
-        case .top(nil), .bottom(nil):
-            return Self.loose(isTop, nodes: nodes, section: section)
+        case .top, .bottom:
+            return Self.loose(isTop, nodes: nodes, section: listed.id)
         case .above(let anchor), .below(let anchor):
-            let offset = if case .below = self { 1 } else { 0 }
-            if let group = Self.group(containing: anchor, in: nodes) {
-                guard let index = Self.members(group, moving).firstIndex(of: anchor) else { return nil }
-                return DropPosition(section: section, group: group.id, index: index + offset)
-            }
+            // An anchor inside a group names no loose place (its group's members did not list it: it is moving).
             guard let index = nodes.firstIndex(where: { $0.workspaceID == anchor }) else { return nil }
-            return DropPosition(section: section, index: index + offset)
-        case .at(let position):
-            return position.section == section ? position : nil
-        case .gap(let gap):
-            return gap.section == section ? gap.position(moving: moving, in: sections) : nil
-        case .endOfGroup(let group):
-            guard let node = nodes.lazy.compactMap(\.group).first(where: { $0.id == group }) else { return nil }
-            return DropPosition(section: section, group: group, index: Self.members(node, moving).count)
-        case .first(let slots):
-            return slots.lazy.compactMap { $0.position(moving: moving, section: section, in: sections) }.first
+            return DropPosition(section: listed.id, index: index + (isBelow ? 1 : 0))
+        case .endOfGroup, .at, .gap, .first:
+            return nil
         }
     }
 
@@ -144,6 +187,11 @@ public enum WorkspaceSlot: Hashable, Sendable {
 
     private var isTop: Bool {
         if case .top = self { return true }
+        return false
+    }
+
+    private var isBelow: Bool {
+        if case .below = self { return true }
         return false
     }
 

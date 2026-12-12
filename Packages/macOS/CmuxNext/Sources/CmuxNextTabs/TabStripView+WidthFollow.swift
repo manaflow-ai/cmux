@@ -105,6 +105,8 @@ extension TabStripView {
             }
             framedCells = FramedCells(basis: basis, trailing: trailing, count: cells.count)
         }
+        // Keep Connected Tab Sheet's cutout and rim locked to the moved tab cells on every width/clip update.
+        updateCornerFlush(tabY: basis.tabTop, tabHeight: basis.tabHeight)
         let buttonWidth = metrics.newTabButtonWidth
         let buttonX = tabsClip.frame.minX + min(trailing - mapping.offset(isPinned: false), viewportWidth) + newTabLeadingGap
         let buttonHeight = NewTabButtonView.frameHeight

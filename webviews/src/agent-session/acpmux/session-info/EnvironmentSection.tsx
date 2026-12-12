@@ -49,6 +49,7 @@ import {
 } from "../hybrid/SessionInfoCloud";
 import type { MachinePlaceLook } from "../hybrid/machinePlace";
 import type { HybridLook } from "../hybrid/hybridModel";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 /// Something the chat was granted (App.tsx `accessGrants`): its label, and how Revoke takes it back.
 export type AccessGrant = {
   id: string;
@@ -202,7 +203,9 @@ export function EnvironmentSection({
   const addRepositoryButton = useRef<HTMLButtonElement>(null);
   const pending = useRef(false);
   const cloudSession = machine.kind === "cloud" ? summary?.sessionId : undefined;
-  const canUseCloudRepositories = Boolean(cloudSession && cloudRepositoryAvailable);
+  // The Cloud chat's environment and repositories are cmux Cloud's: none while it is off by release flag.
+  const cloudOn = useReleaseFlag("cloudRelease");
+  const canUseCloudRepositories = Boolean(cloudSession && cloudRepositoryAvailable && cloudOn);
   // The machine row picks the chat's place (Local, AutoCloud, Cloud) when the app offers AutoCloud's
   // choices; its name stays, and the choice stands where the kind word was.
   const machinePlace = machineMoves && cloud?.modes?.length ? cloud : undefined;

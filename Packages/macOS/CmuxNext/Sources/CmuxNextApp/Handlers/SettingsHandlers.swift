@@ -156,10 +156,9 @@ enum SettingsHandlers {
         let url = GhosttyRuntime.editableConfigPath().map { URL(fileURLWithPath: $0) }
             ?? base.appending(path: "ghostty/config")
         try createIfMissing(url, contents: "")
-        // With no window to open it in, the system open is the only way; a refusal by the editor
-        // already showed its reason, so it is not tried again.
-        guard let pane = context.services.windows.active?.focusedPane else { return try context.open(url) }
-        context.services.linkOpener.openFile(url, from: pane, asText: true)
+        // With no window to open it in (or a top page covering the panes), the system open is the only way.
+        guard let window = context.services.windows.active, window.shownTopPage == nil, let pane = window.focusedPane else { return try context.open(url) }
+        context.services.linkOpener.openFile(url, from: pane, asText: true, besideChat: true)
     }
 
     private static func openCreatingIfMissing(_ url: URL, contents: String, _ context: AppActionContext) throws {

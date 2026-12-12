@@ -45,6 +45,8 @@ final class BrowserDownloadList {
     private var origins: [ObjectIdentifier: String] = [:]
     /// Agent waits on these downloads (`browser.page.download.wait`).
     @ObservationIgnored let waits = BrowserDownloadWaits()
+    /// What each tab's Downloads button shows, kept as the list changes: toolbars never read the list or its bytes.
+    @ObservationIgnored let toolbar = BrowserToolbarDownloadsSummary()
 
     /// Adds `item` (from tab `key`); `notice` shows a line over that tab.
     /// With `keep` false (an incognito tab) it is never written down.
@@ -60,6 +62,7 @@ final class BrowserDownloadList {
         waits.started(item, tab: key)
         item.onFinish { [weak self] item in
             if case .blocked = item.status, let site = item.blockedSite { self?.latestBlocked = (site, key) }
+            if let self { toolbar.update(items: items, tabs: origins.values) } // not drawn running before the notice shows
             self?.finished(item, notice: notice)
         }
     }
@@ -79,25 +82,7 @@ final class BrowserDownloadList {
     /// nothing from the page sees no button), and is drawn active while any
     /// download runs, so a running one stays reachable from every tab. The
     /// menu it opens still lists every download, kept ones included.
-    func toolbarSummary(forTab key: String) -> BrowserToolbarDownloads {
-        let running = items.filter { $0.status == .inProgress }
-        return BrowserToolbarDownloads(count: items.filter { origins[ObjectIdentifier($0)] == key }.count,
-                                       inProgress: !running.isEmpty, progress: Self.progress(of: running))
-    }
-
-    /// The running downloads' bytes over their sizes, in whole percent
-    /// steps (so the toolbar redraws at most 100 times per download); nil
-    /// when none runs or one has no known size.
-    static func progress(of running: [BrowserDownload]) -> Double? {
-        guard !running.isEmpty else { return nil }
-        var received: Int64 = 0, total: Int64 = 0
-        for item in running {
-            guard let size = item.totalBytes, size > 0 else { return nil }
-            received += min(item.receivedBytes, size)
-            total += size
-        }
-        return (Double(received) / Double(total) * 100).rounded(.down) / 100
-    }
+    func toolbarSummary(forTab key: String) -> BrowserToolbarDownloads { toolbar.summary(forTab: key) }
 
     /// Forgets the origins of rows no longer listed (dropped past `limit`,
     /// cleared, retried).
@@ -105,6 +90,7 @@ final class BrowserDownloadList {
         let listed = Set(items.map(ObjectIdentifier.init))
         if origins.keys.contains(where: { !listed.contains($0) }) { origins = origins.filter { listed.contains($0.key) } }
         waits.keep(only: listed)
+        toolbar.update(items: items, tabs: origins.values)
     }
 
     /// Retry in the Downloads menu: starts `item` again; the new download
@@ -135,6 +121,7 @@ final class BrowserDownloadList {
         restored = true
         items = kept + items
         if items.count > Self.limit { items.removeFirst(items.count - Self.limit) }
+        pruneOrigins()
         save()
     }
 

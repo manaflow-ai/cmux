@@ -11,6 +11,7 @@ package final class SignInBrowserRouting {
     private let localhost: RemoteLocalhostService?
     private let offTheRecord: OffTheRecordProfiles
     package private(set) lazy var callbackProfile = offTheRecord.begin()
+    var queuedReroutes: [String: (url: URL?, closesImmediately: Bool)] = [:]
 
     package init(localhost: RemoteLocalhostService?, offTheRecord: OffTheRecordProfiles) {
         self.localhost = localhost
@@ -36,6 +37,26 @@ package final class SignInBrowserRouting {
         blank.restoreState = nil
         blank.navigationGuard = .noLoopback
         return blank
+    }
+
+    /// What ``configuration(for:base:configure:)`` answers, when that needs nothing asynchronous: for a Chromium page
+    /// made in the turn that asks for it (a hibernated tab shown again). A tab with no record, or a cache nothing
+    /// routes (`routes` false), keeps `base`, as there. A daemon's tab of this Mac that is no sign-in approval tab, is bound to
+    /// no machine and is not proxied takes its profile's own store with the route's navigation guard. Nil: only the
+    /// asynchronous route can say (a proxy to start, a machine's store, a sign-in callback), and nothing was claimed.
+    /// `restoring` is the caller's closed-history step (`configure`'s first), run last so a nil leaves the history
+    /// for the asynchronous route's page.
+    package func configurationNow(for tab: TabModel?, base: BrowserTabConfiguration, routes: Bool, proxied: ProxiedBrowserTabs,
+                                  restoring: (TabModel, BrowserTabConfiguration) -> BrowserTabConfiguration) -> BrowserTabConfiguration? {
+        guard let tab, routes else { return base }
+        let url = base.initialURL
+        guard let localhost, !ProvisionalTab.isProvisional(surface: tab.surface), !localhost.isSignInApprovalTab(tab.id), localhost.boundMachine(ofTab: tab.id) == nil,
+              proxied.plan(for: tab.id, url: url, base: base) == .notProxied,
+              case .thisMac = localhost.route(for: tab, engine: .cef, url: url),
+              case .profile(let navigationGuard) = localhost.storePlan(for: tab, url: url) else { return nil }
+        var configuration = restoring(tab, base)
+        configuration.navigationGuard = navigationGuard
+        return configuration
     }
 
     package func replace(for key: String, url: URL?, tabExists: @MainActor () -> Bool,

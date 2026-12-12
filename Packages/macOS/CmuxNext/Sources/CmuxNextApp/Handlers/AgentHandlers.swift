@@ -28,12 +28,12 @@ import Observation
 /// Launch Claude/Codex Teams run `AgentTeamsLaunch`. Computer Use
 /// focus/stop are typed-unavailable.
 enum AgentHandlers {
-    /// Point at Element (#24707, ask-5077a4ec48): the menus that place it (the agent chat page's, and the native
-    /// tab, pane, workspace row and sidebar item menus) leave it out while Debug Settings' UI pointer inspector
-    /// (`AgentPaneTunables.pointerInspector`, on by default) is turned off (InspectElementScopeTests).
+    /// Point at Element (#24707, ask-5077a4ec48): the menus that place it (the chat page's; native tab, pane, workspace
+    /// row, sidebar item) offer it only with Settings > Developer's `developerTools.pointAtElement` on (off by default,
+    /// Leo 2026-12-10) and Debug Settings' UI pointer inspector on (PointerInspectorMenuGateTests). Palette, keys, CLI keep it.
     static func gatePointerInspectorMenuRows(in registry: ActionRegistry) {
         ActionTargetVisibility.hide("agentPane.togglePointerInspector", in: registry) { _ in
-            !AgentPaneTunables.pointerInspector.value
+            !AgentPaneTunables.pointerInspector.value || !DesignSettings.shared.pointAtElementInMenus
         }
     }
 
@@ -168,10 +168,10 @@ enum AgentHandlers {
             _ = registry.perform("palette.newAgentChat", invocation: invocation)
             return .done
         })
-        registry.bindEffect("palette.newCloudChat", effect: { invocation in  // New Agent Chat's tab; its seed picks Cloud, carrying a page's `handoff` token
-            let handoff = invocation["handoff"]?.stringValue; if invocation.target == nil, invocation.allowsViewChange, openChatWorkspace(invocation, context: context, seed: .picksCloud(after: context.scope(invocation).pane?.agentSeedFromSelectedTab(), handoff: handoff), cloud: true) { return .done } // a person's own: a workspace of its own (cmux#45947)
-            withAgentPane(invocation, context: context, seed: .picksCloud(handoff: handoff)) { $0.openAgentTab(seed: .picksCloud(after: $0.agentSeedFromSelectedTab(), handoff: handoff)) }
-            return .done })
+        registry.bindEffect("palette.newCloudChat", effect: { invocation in
+            openLocalChat(invocation, context: context)
+            return .done
+        })
         registry.bindAgentPaneSessionInfo { invocation in
             focusedAgentView(.toggleSessionInfo, context, invocation)?.toggleSessionInfo()
         }

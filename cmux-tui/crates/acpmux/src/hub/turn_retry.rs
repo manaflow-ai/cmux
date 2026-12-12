@@ -136,7 +136,7 @@ fn attempt_of(text: &str) -> Option<(u64, u64)> {
 
 /// An HTTP status anywhere in Codex's `codexErrorInfo` (`{"responseStreamDisconnected":
 /// {"httpStatusCode": 502}}`).
-fn http_status(info: &Value) -> Option<u64> {
+pub(super) fn http_status(info: &Value) -> Option<u64> {
     match info {
         Value::Object(map) => map
             .iter()
@@ -328,6 +328,7 @@ impl Hub {
                     && let (Some(child), Some(sid)) =
                         (child, session.read_meta(|m| m.agent_session_id.clone()))
                 {
+                    super::cut_cause::set(&session, super::cut_cause::api_error(why));
                     let _ = child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
                 }
             })
@@ -395,8 +396,6 @@ impl Hub {
     /// `session`'s harness retries its turn's model request (module docs): logs `turn_retrying`
     /// and marks the turn silent, so its model's next sign logs `turn_heard`.
     pub(super) fn turn_retrying(&self, session: &Session, mut retry: Value) {
-        // Counted on a traced prompt's first_token span (`send_trace.rs`), turn or not.
-        crate::send_trace::retried(&session.id, &retry);
         let Some(turn) = session.turn() else { return };
         // Held while it logs, as `watch_silent_turn` does, so a sign the tap counts meanwhile
         // finds the retry to end.

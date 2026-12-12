@@ -24,7 +24,7 @@ PREFIX="$4"
 mkdir -p "$OUT_DIR"
 
 python3 - "$APPCAST" "$ARCHIVES_DIR" "$OUT_DIR" "$PREFIX" <<'EOF'
-import os, re, sys, urllib.parse
+import os, re, shutil, sys, urllib.parse
 appcast, archives, out_dir, prefix = sys.argv[1:5]
 xml = open(appcast, encoding="utf-8").read()
 renamed = 0
@@ -41,7 +41,8 @@ for name in sorted(os.listdir(archives)):
         print(f"error: appcast does not reference delta {name!r}", file=sys.stderr)
         sys.exit(1)
     xml = xml.replace(encoded, new_name).replace(name, new_name)
-    os.replace(os.path.join(archives, name), os.path.join(out_dir, new_name))
+    # shutil.move, not os.replace: the archives dir is a mktemp under TMPDIR, often another volume than out_dir.
+    shutil.move(os.path.join(archives, name), os.path.join(out_dir, new_name))
     print(f"delta {name} -> {new_name}")
     renamed += 1
 open(appcast, "w", encoding="utf-8").write(xml)

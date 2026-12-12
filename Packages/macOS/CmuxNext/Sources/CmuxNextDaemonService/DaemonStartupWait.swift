@@ -85,11 +85,19 @@ public final class DaemonStartupWait {
         }
     }
 
-    /// Performs a held run for the person the way a sign-in resumes one
-    /// (``CloudSignInRecovery/resume(_:_:in:)``): a reason that still holds once cmux is ready is shown.
+    /// Performs a held run for the person once cmux is ready; a reason that still holds is shown.
     private func replay(_ id: ActionID, _ invocation: ActionInvocation) {
         guard let registry else { return }
-        CloudSignInRecovery.resume(id, invocation, in: registry)
+        if let reason = registry.unavailableReason(for: id) {
+            registry.refuse(reason)
+            return
+        }
+        if invocation.target == nil, registry.descriptor(for: id)?.paletteTarget != nil,
+           let collect = registry.argumentCollector {
+            collect(id, invocation)
+            return
+        }
+        registry.perform(id, invocation: invocation)
     }
 
     /// Keeps `run` until the wait for `reason` ends; false (nothing kept) when `reason` does not wait,

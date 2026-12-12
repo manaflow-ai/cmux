@@ -130,17 +130,31 @@ public final class RemoteLocalhostProxy: Sendable {
     /// Open connections, capped so a flood cannot exhaust descriptors.
     static let maxConnections = 256
 
-    /// The endpoint a direct destination connects to. Tests map a name to
-    /// this Mac's loopback to stand in for DNS rebinding.
-    let directHost: @Sendable (String) -> NWEndpoint.Host
+    /// Resolves a direct destination to numeric IP endpoints before any TCP handshake opens
+    /// (`DirectAddressResolver`); tests inject a resolver for DNS rebinding.
+    let resolveDirect: @Sendable (String, UInt16) async -> [NWEndpoint.Host]
 
     public convenience init(secret: String = ProxyCredential.randomToken(bytes: 32)) {
-        self.init(secret: secret, directHost: { NWEndpoint.Host($0) })
+        let resolver = DirectAddressResolver()
+        self.init(secret: secret, directResolver: { await resolver.resolve(host: $0, port: $1) })
     }
 
-    init(secret: String = ProxyCredential.randomToken(bytes: 32), directHost: @escaping @Sendable (String) -> NWEndpoint.Host) {
+    convenience init(secret: String = ProxyCredential.randomToken(bytes: 32), directHost: @escaping @Sendable (String) -> NWEndpoint.Host) {
+        let resolver = DirectAddressResolver()
+        self.init(secret: secret, directResolver: { host, port in
+            switch directHost(host) {
+            case .ipv4(let v4): [.ipv4(v4)]
+            case .ipv6(let v6): [.ipv6(v6)]
+            case .name(let mapped, _): await resolver.resolve(host: mapped, port: port)
+            @unknown default: []
+            }
+        })
+    }
+
+    init(secret: String = ProxyCredential.randomToken(bytes: 32),
+         directResolver: @escaping @Sendable (String, UInt16) async -> [NWEndpoint.Host]) {
         self.secret = secret
-        self.directHost = directHost
+        self.resolveDirect = directResolver
     }
 
     /// The listening port once `start` returned.
@@ -320,6 +334,26 @@ public final class RemoteLocalhostProxy: Sendable {
         }
         for connection in open { connection.cancel() }
         if !open.isEmpty { note("dropped \(open.count) connections of \(machine) for a route change") }
+        return open.count
+    }
+
+    /// Closes `machine`'s listener, removes its route and ends every open browser connection on it.
+    /// Used when a Cloud browser switches to a different store key (`CloudBrowserEgress`), so the old
+    /// store's listener cannot keep serving Service Workers or stray contexts under the old route.
+    @discardableResult
+    public func closeListener(for machine: String) -> Int {
+        let (listener, open): (NWListener?, [NWConnection]) = state.withLock { state in
+            guard let entry = state.machineListeners.removeValue(forKey: machine) else { return (nil, []) }
+            state.routesByPort.removeValue(forKey: entry.port)
+            state.routeVersions.removeValue(forKey: machine)
+            let connections = state.live[entry.port].map { Array($0.values) } ?? []
+            return (entry.listener, connections)
+        }
+        listener?.cancel()
+        for connection in open { connection.cancel() }
+        if listener != nil {
+            note("closed listener of \(machine) (\(open.count) connections dropped) for a store switch")
+        }
         return open.count
     }
 

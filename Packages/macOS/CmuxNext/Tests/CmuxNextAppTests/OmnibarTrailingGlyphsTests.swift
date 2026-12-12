@@ -89,29 +89,26 @@ import Testing
         return Glyphs(star: off, starOn: on, puzzle: try ink(puzzle), more: try ink(more))
     }
 
-    /// The 45%-ink density table sets explicit box sides per density for the star, Extensions puzzle, More and Annotate.
+    /// The 45%-ink density table sets explicit box sides per density for the star and Extensions puzzle; More keeps Chrome's `OverflowButton.paneGlyphSize`.
     @Test(arguments: [
-        (DensityPreset.ultraCompact, CGFloat(11.0), CGFloat(18.5), CGFloat(19.0)),
-        (.compact, 12.5, 21.0, 22.0),
-        (.cozy, 13.5, 22.5, 23.5),
-        (.comfortable, 14.5, 24.0, 25.0),
-        (.spacious, 16.0, 26.5, 28.0),
+        (DensityPreset.ultraCompact, CGFloat(11.0), CGFloat(18.5), CGFloat(21.0)),
+        (.compact, 12.5, 21.0, 23.5),
+        (.cozy, 13.5, 22.5, 25.0),
+        (.comfortable, 14.5, 24.0, 27.0),
+        (.spacious, 16.0, 26.5, 29.5),
     ])
     func theTrailingGlyphsFollowTheDensityTable(preset: DensityPreset, targetInk: CGFloat, toolbarBox: CGFloat, starBox: CGFloat) throws {
         DensityTokens.$scoped.withValue(preset.tokens) {
             #expect(OmnibarStyle.extensionsIconSize == toolbarBox, "\(preset): puzzle box is \(OmnibarStyle.extensionsIconSize), want \(toolbarBox)")
-            #expect(OmnibarStyle.moreIconSize == toolbarBox, "\(preset): more box is \(String(describing: OmnibarStyle.moreIconSize)), want \(toolbarBox)")
             #expect(OmnibarStyle.starIconSize == starBox, "\(preset): star box is \(OmnibarStyle.starIconSize), want \(starBox)")
         }
         let glyphs = try Self.glyphs(preset)
         let starHeight = CGFloat(glyphs.star.rows.count) / 2
         let starOnHeight = CGFloat(glyphs.starOn.rows.count) / 2
         let puzzleHeight = CGFloat(glyphs.puzzle.rows.count) / 2
-        let moreHeight = CGFloat(glyphs.more.rows.count) / 2
         #expect(abs(starHeight - targetInk) <= 1, "\(preset): star ink is \(starHeight) pt, want \(targetInk)")
         #expect(abs(starOnHeight - targetInk) <= 1, "\(preset): filled star ink is \(starOnHeight) pt, want \(targetInk)")
         #expect(abs(puzzleHeight - targetInk) <= 1.5, "\(preset): puzzle ink is \(puzzleHeight) pt, want \(targetInk)")
-        #expect(abs(moreHeight - targetInk) <= 1.5, "\(preset): more ink is \(moreHeight) pt, want \(targetInk)")
     }
 
     /// Trailing glyphs grow monotonically from Ultra-compact through Spacious.

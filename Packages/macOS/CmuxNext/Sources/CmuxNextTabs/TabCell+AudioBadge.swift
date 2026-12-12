@@ -43,6 +43,14 @@ extension TabCell {
         guard let icon = audioLayer else { return }
         let name: IconName = item.audio == .muted ? .browserTabMuted : .browserTabAudio
         icon.contentsScale = scale
+        if let site = activeSiteChrome {
+            let tint = isAudioHovered || isAudioPressed ? site.ink : site.ink.withAlphaComponent(0.72)
+            icon.contents = TabPackIconCache.shared.image(name: name, tint: tint, size: Self.audioIconSize, scale: scale)
+            let hoverAlpha: CGFloat = isAudioPressed ? 0.16 : (isAudioHovered ? 0.10 : 0)
+            audioBackgroundLayer?.backgroundColor = hoverAlpha > 0
+                ? site.ink.withAlphaComponent(hoverAlpha).cgColor : nil
+            return
+        }
         let tint = isAudioHovered || isAudioPressed ? Palette.textPrimary : Palette.textSecondary
         icon.contents = TabPackIconCache.shared.image(name: name, tint: tint, size: Self.audioIconSize, scale: scale)
         audioBackgroundLayer?.backgroundColor = ChromeHover.fillColor(.init(hovering: isAudioHovered, pressed: isAudioPressed))?.cgColor

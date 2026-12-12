@@ -36,9 +36,8 @@ use cmux_tui_core::platform::transport;
 use cmux_tui_core::resource::ResourceOperation;
 use serde_json::{Map, Value, json};
 
-use super::super::command::CommandPlan;
 use super::super::resolve::{self, Failure, SocketRoute};
-use super::super::{GlobalArgs, Surface, UsageError, wire};
+use super::super::{GlobalArgs, UsageError, wire};
 
 /// The exit code of a wait whose timeout passed, as timeout(1) has it.
 pub(super) const TIMEOUT_EXIT: i32 = 124;
@@ -165,59 +164,15 @@ pub(in crate::cli) fn duration(text: &str) -> Result<Duration, UsageError> {
 
 fn wait(global: &GlobalArgs, selector: &str, until: Until, timeout: Option<Duration>) -> i32 {
     let words = ["terminal".to_owned(), selector.to_owned(), "show".to_owned()];
-    let mut plan = match super::super::command::parse(&words, Surface::current()) {
-        Ok(CommandPlan::Protocol(plan)) => *plan,
-        Ok(_) => {
-            return super::super::app::failure(
-                "usage.invalid",
-                "cmux: terminal wait is a daemon request",
-                global.output,
-                2,
-            );
-        }
-        Err(error) => {
-            return super::super::app::failure(
-                "usage.invalid",
-                &format!("cmux: {error}"),
-                global.output,
-                2,
-            );
-        }
-    };
-    if let Err(error) = resolve::apply_global_route(global, &mut plan) {
-        eprintln!("cmux: {error}");
-        return 2;
-    }
-    let (socket, derived) = match wire::resolve_socket_or_report(global) {
-        Ok(resolved) => resolved,
-        Err(code) => return code,
-    };
-    let deadline = timeout.and_then(|timeout| Instant::now().checked_add(timeout));
-    let held = cmux_tui_core::server::connect_session_socket(&socket, derived)
-        .map_err(|error| Failure::Local {
-            error: json!({
-                "code": "socket.unreachable",
-                "message": wire::connect_failure(&socket, &error),
-                "details": {"socket": socket.display().to_string()},
-                "retryable": false,
-            }),
-            exit: 3,
-        })
-        .and_then(|stream| {
-            let _ = stream.set_read_timeout(Some(ANSWER_TIMEOUT));
-            let mut reader = BufReader::new(stream);
-            let route = SocketRoute::new(&socket, derived, global);
-            // `terminal current wait` waits on the caller's own terminal.
-            let caller_route = wire::routes_to_caller_session(global);
-            resolve::apply(&mut reader, &mut plan, caller_route, &route)?;
-            let params = plan.params.as_object().cloned().ok_or_else(|| {
-                Failure::Transport("cmux: request params are not an object".into())
-            })?;
-            hold(&mut reader, &route, &params, until, deadline, timeout)
-        });
-    match held {
-        Ok(record) => wire::print_result(global, &plan, record),
-        Err(failure) => failure.report(global.output),
+    match super::with_wait(
+        global,
+        &words,
+        super::WaitScope::Terminal,
+        timeout,
+        |reader, route, params, deadline| hold(reader, route, &params, until, deadline, timeout),
+    ) {
+        Ok((plan, record)) => wire::print_result(global, &plan, record),
+        Err(code) => code,
     }
 }
 

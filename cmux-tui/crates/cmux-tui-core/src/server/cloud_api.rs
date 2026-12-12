@@ -351,17 +351,7 @@ mod calls {
         key: Zeroizing<Vec<u8>>,
     ) -> Result<Value, ResourceError> {
         let result = if request.call.starts_with("runs.") {
-            // The daemon's own sandboxed Runs (cloud_runs.rs): whose Run it is comes from the app's
-            // signed-in account, never from this call; its credential is not used. Offloaded to
-            // Tokio's blocking pool so long synchronous runs never block async HTTP tasks.
-            let mux = Arc::clone(mux);
-            let call = request.call.clone();
-            let args = request.args.clone();
-            tokio::task::spawn_blocking(move || {
-                super::super::cloud_runs::engine(&mux).perform(&call, &args)
-            })
-            .await
-            .unwrap_or_else(|e| Err(Failure::Transport(e.to_string())))
+            Err(Failure::Transport("cloud.runs.* is retired".to_owned()))
         } else {
             cmux_cloud_api::perform(request, key).await
         };

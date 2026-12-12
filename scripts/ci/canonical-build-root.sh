@@ -45,6 +45,17 @@ if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] \
   && [ ! -x "$glaeda_helper" ] \
   && [ "${CMUX_CI_CANONICAL_ROOT:-$default_root}" = "$default_root" ]; then
   runner_key="$(printf '%s' "$RUNNER_NAME" | tr -c 'A-Za-z0-9_.-' '_')"
+  # The CI v2 asker's one-job runners (<mac>-cv2-<stamp>-<hex>) get a new name every job, so a root keyed on the
+  # name was new every job: every compile there started cold, no seed was ever adoptable, and one Mac Studio held 50
+  # dead roots (20 GiB) on 2026-12-10. The asker runs each job in a reused workspace slot, JOBS/ws-<k>, that one
+  # running job holds at a time (hq sched-mac-asker.py workspace_dir); key the root on that slot instead.
+  case "$RUNNER_NAME" in
+    *-cv2-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-*)
+      if [[ "${GITHUB_WORKSPACE:-$PWD}" =~ /jobs/(ws-[0-9]+)/ ]]; then
+        runner_key="$(printf '%s' "${RUNNER_NAME%%-cv2-*}" | tr -c 'A-Za-z0-9_.-' '_')-cv2-${BASH_REMATCH[1]}"
+      fi
+      ;;
+  esac
   root="$default_root-$runner_key"
 elif [ -n "${CMUX_CI_CANONICAL_ROOT:-}" ]; then
   root="$CMUX_CI_CANONICAL_ROOT"

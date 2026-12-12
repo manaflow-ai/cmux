@@ -43,6 +43,8 @@ public final class AgentPriorityChats {
     public let stores: [AgentLaneStore]
     /// Set by the App once its machines exist (the app's chats outlive no window).
     public var machines: Machines
+    /// The sessions open tabs show, by session (the Priority view's `isOpened`); the App gives it its tabs.
+    public let openedSessions = AgentOpenedSessions()
     private let ranking = AgentPriorityRanking()
     /// `_acpmux/archive` for a session on the acpmux socket at the first argument.
     private let archiveRequest: @Sendable (_ socketPath: String, _ sessionId: String) async throws -> Void

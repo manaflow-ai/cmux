@@ -202,8 +202,10 @@ impl AcpBackground {
                     "startedAt": open.started_at,
                     "stoppable": false,
                 });
-                if let Some(description) = &open.description {
-                    extra["description"] = json!(description);
+                if let (Some(description), Some(fields)) =
+                    (&open.description, extra.as_object_mut())
+                {
+                    fields.insert("description".into(), json!(description));
                 }
                 task_update(id, "running", extra)
             })

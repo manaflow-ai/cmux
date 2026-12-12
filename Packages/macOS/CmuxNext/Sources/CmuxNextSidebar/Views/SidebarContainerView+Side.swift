@@ -32,7 +32,8 @@ extension SidebarContainerView {
     /// The resize band for the current tokens: the pane dividers' hit width, at least
     /// ``SidebarResizeBand/minimumWidth``.
     var resizeBand: SidebarResizeBand {
-        SidebarResizeBand(width: max(Metrics.dividerHitWidth, SidebarResizeBand.minimumWidth), gutter: max(0, Metrics.mainPaneGutter - paneReach))
+        let gutter = CornerFlush.current.sidebarGap ?? Metrics.mainPaneGutter
+        return SidebarResizeBand(width: max(Metrics.dividerHitWidth, SidebarResizeBand.minimumWidth), gutter: max(0, gutter - paneReach))
     }
 
     /// The resize band in window coordinates; nil while the handle is hidden or out of a window.

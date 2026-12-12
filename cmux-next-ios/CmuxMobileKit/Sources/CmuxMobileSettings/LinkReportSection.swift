@@ -46,7 +46,8 @@ struct LinkReportSection: View {
     }
 }
 
-/// One Mac's rows: path, round trip, keystroke echo and the candidate pair.
+/// One Mac's rows: path, round trip, keystroke echo, the candidate pair, and what the link measured
+/// under load, after a network change, in its checks, uploads and loss repair.
 private struct LinkReportRows: View {
     let macName: String
     let report: MacLinkReport
@@ -79,6 +80,35 @@ private struct LinkReportRows: View {
         }
         row(String(localized: "mobile.link.row.candidates", defaultValue: "Candidates", bundle: .module)) {
             Text(verbatim: [report.transportTitle, report.candidates].compactMap(\.self).joined(separator: " · "))
+        }
+        proofRows
+    }
+
+    /// What a transport change should move (``MacLinkReport/Proof``), each row only once the link has
+    /// measured it: a link that never moved, uploaded or needed repair shows none of those rows.
+    @ViewBuilder
+    private var proofRows: some View {
+        let proof = report.proof
+        timed(String(localized: "mobile.link.row.inputRoundTrip", defaultValue: "Input round trip", bundle: .module), proof.inputRoundTrip)
+        timed(String(localized: "mobile.link.row.busyRoundTrip", defaultValue: "Round trip under load", bundle: .module), proof.busyRoundTrip)
+        timed(String(localized: "mobile.link.row.afterChange", defaultValue: "After a network change", bundle: .module), proof.afterPathChange)
+        told(String(localized: "mobile.link.row.checks", defaultValue: "Link checks", bundle: .module), proof.checksLine)
+        told(String(localized: "mobile.link.row.heldUpload", defaultValue: "Upload when backed up", bundle: .module), proof.heldUploadLine)
+        told(String(localized: "mobile.link.row.peak", defaultValue: "Peak rate", bundle: .module), proof.peakLine)
+        told(String(localized: "mobile.link.row.repair", defaultValue: "Loss repair", bundle: .module), proof.repairLine)
+    }
+
+    @ViewBuilder
+    private func timed(_ title: String, _ timing: MacLinkReport.Proof.Timing) -> some View {
+        if timing.samples > 0 {
+            row(title) { measured(timing.millis, median: timing.p50Millis) }
+        }
+    }
+
+    @ViewBuilder
+    private func told(_ title: String, _ value: String?) -> some View {
+        if let value {
+            row(title) { Text(verbatim: value) }
         }
     }
 

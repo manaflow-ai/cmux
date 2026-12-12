@@ -159,6 +159,27 @@ assert [e["name"] for e in receipt["entries"]] == ["ok"], receipt
 assert receipt["builds"] == [], receipt
 PY
 
+# The receipt names the Swift build's warm start (cache.arm), so restored seeds, an owned Mac's retained slot
+# and cold runs can be compared: the owned slot's verdict comes from owned_spm_scratch.py's warm-start file.
+mkdir -p "$tmp/runner-temp"
+printf '%s\n' '{"schema": "cmux-warm-start/v1", "run_id": "77", "source": "spm_scratch", "state": "warm", "bytes": 5, "reason": "kept"}' \
+  > "$tmp/runner-temp/glaeda-warm-start.json"
+arm_of() {
+  # Empty, not inherited: this test also runs inside a fast-tier job whose own cache variables are set.
+  RUNNER_TEMP="$tmp/runner-temp" GITHUB_RUN_ID="$1" CMUX_FAST_SWIFT_CACHE_KEY="$2" CMUX_FAST_CACHE_MATCHED_KEY="$3" \
+    CMUX_FAST_SWIFT_CACHE_HIT= CMUX_FAST_CARGO_CACHE_KEY= CMUX_FAST_CARGO_CACHE_HIT= run --kind script --receipt "$tmp/arm-receipt.json"
+  python3 -I -c 'import json, sys; c = json.load(open(sys.argv[1]))["cache"]; print(c["arm"], (c.get("warm_start") or {}).get("state", "-"))' "$tmp/arm-receipt.json"
+}
+for want in "77||:retained warm" "77|k|k-seed:restored warm" "78|k|:cold -" "78||:unknown -"; do
+  args="${want%%:*}"; IFS='|' read -r run_id key matched < <(printf '%s\n' "$args")
+  got="$(arm_of "$run_id" "$key" "$matched")"
+  if [ "$got" != "${want#*:}" ]; then
+    echo "FAIL: receipt arm for run=$run_id key=$key matched=$matched: got '$got', want '${want#*:}'" >&2
+    exit 1
+  fi
+done
+echo "PASS: the receipt names the warm-start arm (restored, retained, cold) and ignores another run's slot verdict"
+
 # A filter that matches no test is a failure, never a vacuous pass: a renamed
 # test must not silently leave the tier. A fake cargo and swift on PATH print
 # what the real ones print for an empty match.

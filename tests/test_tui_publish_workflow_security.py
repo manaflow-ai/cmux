@@ -402,6 +402,10 @@ def test_tree_request_keys_each_revision_in_its_blobless_sparse_checkout() -> No
         (source / "cmux-tui").mkdir()
         (source / "scripts" / "ci" / "cmux_tui_tree_key.py").write_text(
             (ROOT / "scripts" / "ci" / "cmux_tui_tree_key.py").read_text())
+        # The key script imports its sibling ci_process_tree (the ci-infra overlay's copy; #81465 adds it to the
+        # sparse sets), so the fixture's scripts/ci carries it as every real checkout does.
+        (source / "scripts" / "ci" / "ci_process_tree.py").write_text(
+            (ROOT / "scripts" / "ci" / "ci_process_tree.py").read_text())
         (source / "scripts" / "cmux-next" / "build-layout-reducer-ffi.sh").write_text("#!/bin/sh\n")
         (source / "cmux-tui" / "Cargo.toml").write_text("[workspace]\n")
         inputs = source / "scripts" / "cmux-next" / "cmux-tui-tree-inputs.txt"
@@ -467,9 +471,7 @@ def test_feat_push_concurrency_cannot_drop_an_unpublished_tree_key() -> None:
     preflight = workflow_job(artifacts, "tree-preflight")
     # A blob:none tree fetch: the checkout is a partial clone and the key reads trees and one blob.
     assert "fetch --no-tags --no-recurse-submodules --filter=blob:none --depth=1" in preflight
-    assert "current_key" in preflight
-    assert '"$current_key" == "$key"' in preflight
-    assert "retaining publication for superseded tree" in preflight
+    assert "--trunk-tip-only" not in preflight
     assert "deterministic owner" in preflight
     # cx-73f2: the controller's tree-claim authority elects atomically; the
     # run-list election is only its fallback.
@@ -1234,6 +1236,14 @@ def test_windows_unit_tests_build_without_fat_lto() -> None:
     assert "CARGO_PROFILE_RELEASE_LTO" not in build.get("env", {})
 
 
+def test_package_workflow_packs_delta_only_for_its_r2_save() -> None:
+    steps = _package_workflow_document()["jobs"]["build"]["steps"]
+    pack = next(step for step in steps if step.get("id") == "r2-cargo-ws-pack")
+    save = next(step for step in steps if step.get("name") == "Save the workspace delta to R2")
+    # Packing and saving have the same branch and event requirements.
+    assert pack["if"].replace("steps.r2-cargo-ws-apply.outcome", "steps.r2-cargo-ws-pack.outcome") == save["if"]
+
+
 def test_package_workflow_uses_no_shared_build_cache() -> None:
     # Chief decision 2026-10-12 (#13742): the push-only Windows cargo cache was removed. A
     # pull_request_target job runs pull request code in the base branch's cache scope and gets a
@@ -1273,9 +1283,12 @@ def test_package_workflow_uses_no_shared_build_cache() -> None:
     assert "secrets." not in str(restore.get("env", {}))
     assert "AWS_ACCESS_KEY_ID" not in restore.get("env", {})
     assert "AWS_SECRET_ACCESS_KEY" not in restore.get("env", {})
-    assert save.get("if") == (
-        "${{ success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' }}"
-    )
+    # Only a trusted feat-cmux-next push saves; the stored-build-result gate may only narrow that further.
+    trusted = "success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push'"
+    assert save.get("if") in (
+        f"${{{{ {trusted} }}}}",
+        f"${{{{ steps.stored.outputs.hit != 'true' && ({trusted}) }}}}",
+    ), save.get("if")
     assert save["env"]["AWS_ACCESS_KEY_ID"] == "${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}"
     assert save["env"]["AWS_SECRET_ACCESS_KEY"] == "${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}"
 
@@ -1504,9 +1517,9 @@ def test_npm_builder_accepts_relay_release_candidate_versions() -> None:
 def _evaluate_concurrency_group(template: str, context: dict[str, object]) -> str:
     """Renders a group string with `${{ ... }}` expressions (cmux-tui-artifacts.yml).
 
-    Supports what that expression uses: dotted github.* lookups, string
-    literals, ==, &&, || and format(). GitHub's && and || return operands like
-    Python's and/or, and a missing property is null (falsy).
+    Supports what that expression uses: dotted github.* and inputs.* lookups, string
+    literals, ==, &&, ||, startsWith() and format(). GitHub's && and || return operands like
+    Python's and/or, and a missing property (an input a push does not have) is null (falsy).
     """
     def lookup(match: re.Match[str]) -> str:
         value: object = context
@@ -1515,10 +1528,12 @@ def _evaluate_concurrency_group(template: str, context: dict[str, object]) -> st
         return repr(value)
 
     def evaluate(match: re.Match[str]) -> str:
-        python = re.sub(r"\bgithub(?:\.[A-Za-z_]+)+", lookup, match.group(1))
+        python = re.sub(r"\b(?:github|inputs)(?:\.[A-Za-z_]+)+", lookup, match.group(1))
         python = python.replace("&&", " and ").replace("||", " or ")
+        python = python.replace("startsWith(", "_starts(")
         python = re.sub(r"format\('([^']*)',", r"_format('\1',", python)
-        return str(eval(python, {"_format": lambda text, *args: text.format(*args)}))  # noqa: S307 - test-only, fixed input
+        return str(eval(python, {"_format": lambda text, *args: text.format(*args),  # noqa: S307 - test-only
+                                 "_starts": lambda text, prefix: str(text).startswith(prefix)}))
 
     return gh_expressions.EXPRESSION.sub(evaluate, template)
 
@@ -1542,7 +1557,7 @@ def _evaluate_branch_expression(template: str, context: dict[str, object]) -> st
     def evaluate(match: re.Match[str]) -> str:
         python = match.group(1).replace("needs.tree-preflight.outputs.key", "github.key")
         python = python.replace("needs.tree-owner-wait.outputs.takeover", "github.takeover")
-        python = re.sub(r"\bgithub(?:\.(?:[A-Za-z_]+|\*))+", lookup, python)
+        python = re.sub(r"\b(?:github|inputs)(?:\.(?:[A-Za-z_]+|\*))+", lookup, python)
         python = python.replace("&&", " and ").replace("||", " or ")
         python = re.sub(r"!(?!=)", " not ", python)
         python = python.replace("startsWith(", "_starts(").replace("contains(", "_contains(")
@@ -1568,7 +1583,7 @@ def test_branch_push_build_cancels_only_its_own_branch_older_build() -> None:
     def render(template: str, event_name: str, ref: str, run_id: str = "7") -> str:
         return _evaluate_branch_expression(
             template, {"github": {"event_name": event_name, "ref": ref, "run_id": run_id, "key": "k" * 12,
-                                "repository": "manaflow-ai/cmux"}}
+                                "run_attempt": 1, "repository": "manaflow-ai/cmux"}}
         )
 
     # DISPATCH_SUPERSEDED: a dispatch on such a branch (the hot verify rust look's tree request) shares the
@@ -1586,21 +1601,16 @@ def test_branch_push_build_cancels_only_its_own_branch_older_build() -> None:
     assert render(concurrency["group"], "push", "refs/heads/fix/a") != render(concurrency["group"], "push", "refs/heads/fix/b")
     kept = ["refs/heads/main", "refs/heads/feat-cmux-next", "refs/heads/nightly-next", "refs/heads/release-next",
             "refs/heads/feat-cmux-next-ios", "refs/heads/next-batch/1", "refs/heads/rc/1.2", "refs/heads/cmux-tui-pin-aa"]
-    # A first-attempt trunk push shares the feat-push group, a daemon-capabilities change too:
-    # #67968 reverted #66889's own-tree group for that file.
-    def render_push(commits: list[dict[str, list[str]]], attempt: int = 1) -> str:
-        return _evaluate_branch_expression(concurrency["group"], {"github": {
-            "event_name": "push", "ref": "refs/heads/feat-cmux-next", "run_id": "7", "run_attempt": attempt,
-            "key": "k" * 12, "repository": "manaflow-ai/cmux", "event": {"commits": commits}}})
-    plain = [{"modified": ["README.md"], "added": []}]
-    capabilities = "plans/cmux-next/daemon-capabilities.json"
-    assert render_push(plain) == "cmux-tui-build-feat-push"
-    assert render_push(plain, 2) == "cmux-tui-build-" + "k" * 12 + "-7"
-    assert render_push([{"modified": [capabilities], "added": []}]) == "cmux-tui-build-feat-push"
-    assert render_push(plain + [{"modified": [], "added": [capabilities]}]) == "cmux-tui-build-feat-push"
-    for event_name, ref in [(event, ref) for ref in kept for event in ("push", "workflow_dispatch")]:
-        assert render(concurrency["group"], event_name, ref) == "cmux-tui-build-" + "k" * 12 + "-7", (event_name, ref)
-        assert render(concurrency["cancel-in-progress"], event_name, ref) == "False", (event_name, ref)
+    # Coalescing serializes feat-cmux-next builds before the two platform jobs.
+    # Each platform keeps its own per-run group through pushes and dispatches.
+    for name, prefix in (("build", "cmux-tui-build-"), ("build-linux", "cmux-tui-build-linux-")):
+        platform = jobs[name]["concurrency"]
+        for event_name in ("push", "workflow_dispatch"):
+            for ref in kept:
+                for run_id in ("7", "8"):
+                    expected_group = f"{prefix}{'k' * 12}-{run_id}"
+                    assert render(platform["group"], event_name, ref, run_id) == expected_group, (name, event_name, ref)
+                assert render(platform["cancel-in-progress"], event_name, ref) == "False", (name, event_name, ref)
     # The jobs that write R2 never share a group across runs and are never cancelled by one.
     for name in ("publish-tree", "build-darwin-fallback"):
         assert jobs[name]["concurrency"]["cancel-in-progress"] == "false", name
@@ -1617,42 +1627,11 @@ def test_branch_push_build_cancels_only_its_own_branch_older_build() -> None:
     assert "concurrency" not in jobs["publish"] or jobs["publish"]["concurrency"]["cancel-in-progress"] == "false"
     assert document["concurrency"]["cancel-in-progress"] == "false"
 
-    # FEAT_BUILD_COALESCED: a feat-cmux-next push's first attempt (not a takeover) shares one build group that
-    # nothing cancels, so GitHub keeps one running and one pending and a newer push replaces the pending one.
-    # A re-run, a takeover, a dispatch and every other trunk ref keep the per-run group.
-    def feat(template: str, event_name: str = "push", ref: str = "refs/heads/feat-cmux-next", attempt: int = 1,
-             takeover: str = "", run_id: str = "7") -> str:
-        return _evaluate_branch_expression(
-            template, {"github": {"event_name": event_name, "ref": ref, "run_id": run_id, "key": "k" * 12,
-                                "run_attempt": attempt, "takeover": takeover, "repository": "manaflow-ai/cmux"}}
-        )
-
-    # SPLIT_PAIR_STARVED: only the darwin `build` shares the feat-push group; build-linux keeps one group per
-    # run, so a newer window can never replace one leg of the pair publish needs while the other runs.
-    linux = jobs["build-linux"]["concurrency"]
-    assert feat(linux["group"]) == "cmux-tui-build-linux-" + "k" * 12 + "-7"
-    assert feat(linux["group"], run_id="8") != feat(linux["group"])
-    assert feat(linux["cancel-in-progress"]) == "False"
-    for name, prefix in (("build", "cmux-tui-build-"), ("build-linux", "cmux-tui-build-linux-")):
-        group = jobs[name]["concurrency"]["group"]
-        if name == "build":
-            assert feat(group) == prefix + "feat-push", name
-            assert feat(group, run_id="8") == feat(group), name
-        assert feat(jobs[name]["concurrency"]["cancel-in-progress"]) == "False", name
-        assert feat(group, attempt=2) == prefix + "k" * 12 + "-7", name
-        assert feat(group, takeover="true") == prefix + "k" * 12 + "-7", name
-        assert feat(group, event_name="workflow_dispatch") == prefix + "k" * 12 + "-7", name
-        for ref in kept:
-            if ref != "refs/heads/feat-cmux-next":
-                assert feat(group, ref=ref) == prefix + "k" * 12 + "-7", (name, ref)
-    # A replaced pending feat-cmux-next build plans no macOS fallback once the branch has moved.
-    assert feat(plan_env := next(s for s in jobs["darwin-fallback-plan"]["steps"]
-                                 if s.get("id") == "plan")["env"]["BRANCH_PUSH"]) == "1"
-    assert feat(plan_env, attempt=2) == "" and feat(plan_env, takeover="true") == ""
-    assert "tree-owner-wait" in jobs["darwin-fallback-plan"]["needs"]
     # A build a newer push cancelled plans no macOS fallback once the branch has moved;
     # a timeout's cancel (FALLBACK_AFTER_TIMEOUT) and a failed head read still plan one.
-    plan = next(s for s in jobs["darwin-fallback-plan"]["steps"] if s.get("id") == "plan")
+    fallback = jobs["darwin-fallback-plan"]
+    assert "tree-owner-wait" in fallback["needs"]
+    plan = next(s for s in fallback["steps"] if s.get("id") == "plan")
     assert render(plan["env"]["BRANCH_PUSH"], "push", "refs/heads/fix/a") == "1"
     assert render(plan["env"]["BRANCH_PUSH"], "workflow_dispatch", "refs/heads/lane/c") == "1"
     for ref in kept:
@@ -1661,38 +1640,19 @@ def test_branch_push_build_cancels_only_its_own_branch_older_build() -> None:
     assert '"$BUILD_RESULT" == cancelled && -n "${BRANCH_PUSH:-}"' in plan["run"]
     assert '"$head" =~ ^[0-9a-f]{40}$ && "$head" != "$GITHUB_SHA"' in plan["run"]
     assert jobs["darwin-fallback-plan"]["permissions"]["contents"] == "read"
-    # The rule is the push-gate's: the same branches are superseded there and here. A
-    # feat-cmux-next-* push takes the gate too, for its branch-inputs step only (#62047): the
-    # superseded check never supersedes it (cmux_tui_superseded_push.TRUNK_PREFIXES), and its
-    # build keeps the per-run group nothing cancels.
-    gate = jobs["push-gate"]["if"]
-    for ref in kept + ["refs/heads/fix/a"]:
-        cancels = render(concurrency["cancel-in-progress"], "push", ref) == "True"
-        inputs_only = ref.startswith("refs/heads/feat-cmux-next-")
-        assert (render(gate, "push", ref) == "True") == (cancels or inputs_only), ref
-        assert not (inputs_only and cancels), ref
 
 
-def test_daemon_gate_tests_only_the_newest_published_feat_tree() -> None:
-    # 2026-10-21: 26 feat-cmux-next daemon-test jobs queued for 2 h, one per
-    # key, and nightly-next did not move. When the job gets a Mac, attempt 1 of
-    # a feat-cmux-next push skips its tests if the branch head has a different
-    # key whose tree is published (the head's run tests that one). A rerun and
-    # any read failure test as before, and the skip reuses the superseded
-    # output, so publish-tree-tested acts on no key.
-    daemon = workflow_job(workflow("cmux-tui-artifacts.yml"), "cmux-next-daemon-tests")
-    assert 'if [[ "$REF" == refs/heads/feat-cmux-next && "$RUN_ATTEMPT" == 1 ]]' in daemon
-    # #62625: every workflow git fetch skips submodule pins.
-    assert "git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin refs/heads/feat-cmux-next" in daemon
-    assert 'scripts/cmux-next/pin-cmux-tui.sh key --rev FETCH_HEAD' in daemon
-    assert '"$head_sha" != "$SHA"' in daemon and '"$head_key" != "$KEY"' in daemon
-    assert "https://files.cmux.com/cmux-tui/tree/$head_key/completion.json" in daemon
-    assert 'echo "stale=true" >> "$GITHUB_OUTPUT"' in daemon
-    assert "superseded: ${{ steps.current.outputs.stale }}" in daemon
-    assert "key: ${{ steps.key.outputs.key }}" in daemon
-    assert "if: steps.current.outputs.stale != 'true'" in daemon
-    # No branch-wide group: an older push arriving late must never replace the head's job.
-    assert "feat-cmux-next-gate" not in daemon
+def test_daemon_gate_keeps_testing_its_feat_tree_after_head_moves() -> None:
+    artifacts = yaml.load(workflow("cmux-tui-artifacts.yml"), Loader=yaml.BaseLoader)
+    daemon = artifacts["jobs"]["cmux-next-daemon-tests"]
+    steps = {step["id"]: step for step in daemon["steps"] if "id" in step}
+    current = steps["current"]["run"]
+    assert "scripts/ci/cmux_tui_superseded_push.py" in current
+    assert "--trunk-tip-only" not in current
+    assert "completion.json" not in current
+    assert daemon["outputs"]["superseded"] == "${{ steps.current.outputs.stale }}"
+    assert daemon["outputs"]["key"] == "${{ steps.key.outputs.key }}"
+    assert steps["key"]["if"] == "steps.current.outputs.stale != 'true'"
 
 
 def test_cmux_tui_artifacts_never_drops_a_feat_cmux_next_push() -> None:
@@ -1755,19 +1715,12 @@ def test_cmux_next_daemon_tests_take_linux_and_the_mac_shadow_never_the_promote_
     assert daemon_cells == [
         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
         "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || "
-        "github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-secret-nightly' || "
+        "github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || "
         "'cmux-linux' }}"
     ], daemon_cells
     assert "CI_OVERFLOW_LINUX" not in daemon_cells[0], daemon_cells
     assert "PROMOTE" not in daemon_cells[0], daemon_cells
     assert "cmux-next-daemon-macos-shadow" not in jobs
-    shadow_doc = yaml.load(workflow("cmux-next-daemon-macos-shadow.yml"), Loader=yaml.BaseLoader)
-    shadow_cells = workflow_jobs.runs_on_cells(shadow_doc["jobs"]["cmux-next-daemon-macos-shadow"])
-    assert shadow_cells, "cmux-next-daemon-macos-shadow: runs-on reads a matrix value nothing resolves, or is missing"
-    shadow = "\n".join(shadow_cells)
-    assert "MACOS_RUNNER_PR" not in shadow and "inputs.macos_runner" not in shadow
-    assert "vars.MACOS_RUNNER_26" not in shadow, shadow
-    assert "fromJSON(vars.RUNNER_POOLS).macos_15" in shadow, shadow
 
 
 def test_tree_publish_and_nightly_promotion_do_not_wait_for_daemon_tests() -> None:
@@ -1955,7 +1908,9 @@ def test_adopted_manifest_check_requires_what_publish_requires():
 
     def artifact_args(text: str, step: str) -> list[str]:
         body = text.split(f"- name: {step}", 1)[1].split("\n      - ", 1)[0]
-        call = body.split("--manifest-file assets/cmux-tui/manifest.json", 1)[1].split("--artifact-directory", 1)[0]
+        # publish names its RC manifest through $manifest_file (#80541); the adopted one is always manifest.json.
+        call = re.split(r'--manifest-file "?assets/cmux-tui/(?:manifest\.json|\$manifest_file)"?', body, maxsplit=1)[1]
+        call = call.split("--artifact-directory", 1)[0]
         return re.findall(r"--(?:require|forbid)-artifact [\w.-]+", call)
 
     published = artifact_args(workflow_job(artifacts, "publish"), "Verify Unix manifests before upload")
@@ -2020,7 +1975,8 @@ def test_deferring_run_gets_its_commit_manifest_without_a_build():
     assert "needs.tree-owner-wait.outputs.takeover != 'true'" in adopt_job
     assert "scripts/ci/adopt_cmux_tui_commit.py" in adopt_job
     # Attested by this run (installers check the commit), the publisher's attestation checked first.
-    assert "attestations: write" in adopt_job and "actions/attest-build-provenance@" in adopt_job
+    # Signed offline (#81129: no attestations API write can rate-limit the manifest away).
+    assert "attestations: write" in adopt_job and "node scripts/ci/attest-offline/sign.mjs" in adopt_job
     assert '--source-digest "$source"' in adopt_job
     assert "--expected-commit \"$GITHUB_SHA\"" in adopt_job
     # Binaries first, manifest last, all write-once; no new secret beyond the R2 ones publish uses.

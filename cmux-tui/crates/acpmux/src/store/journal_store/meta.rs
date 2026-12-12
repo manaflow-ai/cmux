@@ -1015,8 +1015,22 @@ impl Inner {
     /// folder is gone (removed: never made again, [module docs](self)) or replaced, or when its
     /// `session.json` moved on without the journal (F1 of the review of #35483).
     pub(super) fn apply_metas(&self, metas: BTreeMap<String, Replayed>) -> Result<()> {
+        let journal = self.journal.journal_id();
         for (chat, replayed) in metas {
             let dir = self.local.dir(&chat);
+            // Its `session.json` holds this image or a newer one already (the checkpoint wrote it
+            // after this record): nothing to do. Asked first, from the file's two journal keys,
+            // and not after rebuilding the image, parsing it and reading its parts file: a clean
+            // restart of a 525-chat home replays every chat's metadata record, and that work per
+            // chat was 54 ms of its store open idle and 660 ms under load (#67999).
+            if folder_id(&dir).ok().flatten() == Some(replayed.folder)
+                && matches!(
+                    session_file(&dir, journal),
+                    Ok(SessionFile::Journaled(lsn)) if lsn >= replayed.lsn
+                )
+            {
+                continue;
+            }
             let image = match &replayed.image {
                 Image::Whole(image) => image.clone(),
                 Image::Chain { base, patches } => {

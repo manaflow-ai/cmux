@@ -232,7 +232,8 @@ public final class DaemonService {
             do {
                 launcher = try DaemonLauncher.forApp(build: launch.build,
                                                 terminalEnvironment: terminalEnvironment,
-                                                daemonEnvironment: Self.firstPartyAppsEnvironment, webSocketPageOrigins: Self.pageOrigins,
+                                                daemonEnvironment: Self.daemonEnvironment(build: launch.build),
+                                                webSocketPageOrigins: Self.pageOrigins,
                                                 health: health)
             } catch {
                 noteStartupFailure((error as? DaemonError) ?? .launchFailed(String(describing: error)), retries: false)

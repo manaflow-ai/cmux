@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import Observation
 
 /// The one path every sidebar surface draws a page favicon through (a workspace row's icon, a band item, the hover
@@ -31,8 +32,9 @@ import Observation
     }
 
     private var entries: [ObjectIdentifier: Entry] = [:]
-    /// An observation of `sidebar.faviconStyle` is registered and has not fired yet.
-    private var watchesStyle = false
+    /// The one registration of `sidebar.faviconStyle`: armed again by the drawing after it fired, cancelled when the
+    /// renditions are released with their view.
+    private var styleTracking: CancellableTracking.Held?
 
     /// - Parameter capacity: images kept before the cache starts over.
     init(capacity: Int = 4) {
@@ -86,17 +88,12 @@ import Observation
     }
 
     private func watchStyle() {
-        guard !watchesStyle else { return }
-        watchesStyle = true
-        withObservationTracking {
+        if let styleTracking, !styleTracking.registration.isEnded { return }
+        styleTracking = CancellableTracking.track {
             _ = SidebarFaviconStyle.tunable.value
         } onChange: { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                self.watchesStyle = false
-                self.onStyleChange?()
-            }
-        }
+            Task { @MainActor in self?.onStyleChange?() }
+        }.registration.held
     }
 
     private static func context(pixels: Int) -> CGContext? {

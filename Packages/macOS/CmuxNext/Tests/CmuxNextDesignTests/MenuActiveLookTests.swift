@@ -67,4 +67,47 @@ import Testing
         defer { panel.closeAfterTest() }
         #expect(!scope.keepsActiveLook(panel))
     }
+
+    /// Regression: `NativePopupHost.show(..., makeKey: false)` (a hover-opened `GlassMenu` submenu)
+    /// must attach the owner window's `ActiveLookScope` before layout/orderFront so the submenu does
+    /// not draw in inactive grey frost until hovered/made key.
+    @Test(.enabled("needs a display") { !NSScreen.screens.isEmpty })
+    func nativePopupHostNonKeyShowAttachesInheritedActiveLookImmediately() throws {
+        guard #available(macOS 26.0, *), Glass.isLiquidGlassAvailable else { return }
+        _ = NSApplication.shared
+        let scope = ActiveLookScope()
+        let window = appWindow(scope)
+        window.setFrame(NSRect(x: 200, y: 200, width: 500, height: 400), display: false)
+        window.orderFrontRegardless()
+        defer { window.closeAfterTest() }
+        try #require(window.screen != nil)
+
+        let panel = NativePopupPanel(identifier: "cmux.test.submenu-active-look")
+        let surface = Glass.makeMenuPanel(content: NSView())
+        surface.materialOverride = .liquidGlass
+        panel.adoptPopupStyle(card: surface)
+        let host = NativePopupHost(panel: panel)
+        host.closesPanelWhenHidden = true
+        defer { host.closePanel() }
+
+        let anchor = window.convertToScreen(NSRect(x: 320, y: 260, width: 120, height: 28))
+        let placed = host.show(size: CGSize(width: 180, height: 140), anchor: anchor, in: window,
+                               preferred: .below, makeKey: false, sideBySide: true)
+        try #require(placed != nil)
+        #expect(scope.keepsActiveLook(panel),
+                "a non-key NativePopupHost panel (submenu) must inherit ActiveLookScope immediately on show")
+
+        // Re-showing the same panel (with a size change) under an unscoped owner detaches the previous scope cleanly.
+        let unscoped = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 500, height: 400), styleMask: [],
+                                backing: .buffered, defer: true)
+        unscoped.isReleasedWhenClosed = false
+        unscoped.contentView = NSView()
+        unscoped.orderFrontRegardless()
+        defer { unscoped.closeAfterTest() }
+        let moved = host.show(size: CGSize(width: 220, height: 160), anchor: anchor, in: unscoped,
+                              preferred: .below, makeKey: false, sideBySide: true)
+        try #require(moved != nil)
+        #expect(!scope.keepsActiveLook(panel),
+                "re-showing a reused popup panel under an unscoped owner must detach the previous ActiveLookScope")
+    }
 }

@@ -65,6 +65,9 @@ pub struct OwnerRecord {
 }
 
 /// The owners in the order given, and what is known of each.
+/// Round-trip slack (ms) added to twice the best owner's before a healthy owner counts as slower.
+const RTT_BAND_MS: u64 = 25;
+
 #[derive(Debug)]
 pub struct Owners {
     records: Mutex<Vec<OwnerRecord>>,
@@ -103,13 +106,25 @@ impl Owners {
     }
 
     /// The owners a connection tries, in turn: healthy, then unchecked, then down, each group
-    /// in the order given.
+    /// in the order given. Among the healthy, the fastest ones come first: an owner whose last
+    /// round trip is within twice the best's (plus [`RTT_BAND_MS`]) keeps the given order, a
+    /// slower one goes behind them. Leo: a carrier sent 99 of 100 calls to the first owner at
+    /// 643 ms while a healthy second owner answered in 76 ms.
     pub fn order(&self) -> Vec<String> {
         let records = self.lock();
+        let best =
+            records.iter().filter(|r| r.healthy == Some(true)).filter_map(|r| r.rtt_ms).min();
         let rank = |r: &OwnerRecord| match r.healthy {
-            Some(true) => 0,
-            None => 1,
-            Some(false) => 2,
+            Some(true) => match (best, r.rtt_ms) {
+                (Some(best), Some(rtt))
+                    if rtt > best.saturating_mul(2).saturating_add(RTT_BAND_MS) =>
+                {
+                    1
+                }
+                _ => 0,
+            },
+            None => 2,
+            Some(false) => 3,
         };
         let mut ranked: Vec<(usize, &OwnerRecord)> = records.iter().map(|r| (rank(r), r)).collect();
         ranked.sort_by_key(|(rank, _)| *rank);
@@ -307,6 +322,11 @@ pub async fn check(owner: &str, daemon: &Path) -> Result<Duration, String> {
             Ok(())
         } else {
             let why = answer.get("error").and_then(Value::as_str).unwrap_or("not ok");
+            // A `busy:` answer is the carrier's own refusal of this ping (its caller budget), read back
+            // as the broker's word: the broker answered through the pipe, so it is up.
+            if why.starts_with("busy:") {
+                return Ok(());
+            }
             Err(format!("the broker answered the ping: {why}"))
         }
     };
@@ -325,6 +345,7 @@ fn bind(socket: &Path) -> Result<UnixListener> {
     }
     match std::fs::symlink_metadata(socket) {
         Ok(meta) if meta.file_type().is_socket() => {
+            // bounded: this is a local AF_UNIX probe used only to distinguish a live listener from a stale inode.
             if std::os::unix::net::UnixStream::connect(socket).is_ok() {
                 return Err(anyhow!("{} is already served", socket.display()));
             }
@@ -335,6 +356,169 @@ fn bind(socket: &Path) -> Result<UnixListener> {
         Err(_) => {}
     }
     UnixListener::bind(socket).with_context(|| format!("listen at {}", socket.display()))
+}
+
+// Broker fallback: a lane machine whose carrier answers but whose inbound ssh does not has no
+// way left for the broker's `ssh -R` forward, and every client there dials
+// `~/.cache/lane-gh/broker.sock`. The daemon watches that socket and, once it has had no listener
+// for two reads in a row, serves it itself over the carrier the machine dials out on, the same
+// way the held forward does. It never takes a socket that accepts, flips no route default
+// (`ssh -R` stays first: its prepare step's `rm -f` of the socket makes the daemon yield), and
+// gates nothing on the progress ping: a dead socket is worse than an unchecked one (a ping can
+// time out while calls through the same socket answer in about 0.2 s).
+
+/// How often the fallback reads the broker socket.
+pub const FALLBACK_EVERY: Duration = Duration::from_secs(30);
+/// Reads in a row with no listener before the fallback takes the socket.
+pub const FALLBACK_DEAD_READS: u32 = 2;
+/// How often a served socket's path is read for the `ssh -R` forward taking it back.
+pub const FALLBACK_YIELD_EVERY: Duration = Duration::from_secs(2);
+
+/// `~/.cache/lane-gh/broker.sock`, the `ssh -R` socket every broker client on a lane machine dials.
+pub fn broker_socket_path() -> PathBuf {
+    held_socket_path().with_file_name("broker.sock")
+}
+
+/// What one read of a broker socket found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SocketRead {
+    /// Something accepts there: never touched.
+    Listening,
+    /// No file, or a socket no one listens on (ENOENT, ECONNREFUSED).
+    Dead,
+    /// Anything else (not a socket, no permission): left alone, and the count starts over.
+    Other,
+}
+
+pub fn read_socket(socket: &Path) -> SocketRead {
+    use std::os::unix::fs::FileTypeExt;
+    match std::fs::symlink_metadata(socket) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => SocketRead::Dead,
+        Err(_) => SocketRead::Other,
+        Ok(meta) if !meta.file_type().is_socket() => SocketRead::Other,
+        // bounded: this local AF_UNIX probe only checks whether the broker forward accepts.
+        Ok(_) => match std::os::unix::net::UnixStream::connect(socket) {
+            Ok(_) => SocketRead::Listening,
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => SocketRead::Dead,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => SocketRead::Dead,
+            Err(_) => SocketRead::Other,
+        },
+    }
+}
+
+/// The socket file's identity (device, inode), so a rebind by another process reads as gone.
+fn socket_id(socket: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(socket).ok().map(|m| (m.dev(), m.ino()))
+}
+
+/// Whether this machine is a lane-gh broker client (`lane-vm-bootstrap` made
+/// `~/.cache/lane-gh/`): a person's Mac or a Cloud machine never runs the fallback.
+pub fn is_broker_client(socket: &Path) -> bool {
+    socket.parent().is_some_and(Path::is_dir)
+}
+
+/// The fallback's owners: `laneGhCarrier` when set, else what `advertised` returns (the peers
+/// whose Register ticket names the `lane-gh-broker` service, freshest link first).
+pub fn fallback_owners(
+    configured: Option<&[String]>,
+    advertised: &dyn Fn() -> Vec<String>,
+) -> Vec<String> {
+    match configured {
+        Some(owners) if !owners.is_empty() => owners.to_vec(),
+        _ => advertised(),
+    }
+}
+
+/// Watch `socket` and serve it over the carrier while no one else does (module note above),
+/// until `scope` ends. `owners` is read each time the socket is taken.
+pub async fn fallback(
+    socket: PathBuf,
+    owners: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
+    daemon: PathBuf,
+    records: Option<PathBuf>,
+    every: Duration,
+    yield_every: Duration,
+) {
+    let mut dead = 0u32;
+    loop {
+        match read_socket(&socket) {
+            SocketRead::Dead => dead += 1,
+            SocketRead::Listening | SocketRead::Other => dead = 0,
+        }
+        if dead >= FALLBACK_DEAD_READS {
+            let names = owners();
+            if names.is_empty() {
+                tracing::debug!(
+                    "lane-gh fallback: {} is dead and no owner is known",
+                    socket.display()
+                );
+            } else if let Err(e) =
+                serve_until_yield(&socket, &names, &daemon, records.clone(), yield_every).await
+            {
+                tracing::warn!("lane-gh fallback: {e:#}");
+            } else {
+                dead = 0;
+            }
+        }
+        tokio::time::sleep(every).await;
+    }
+}
+
+/// Bind `socket` and carry its connections to `owners` until the path no longer names the
+/// socket bound here (the `ssh -R` forward's `rm -f` and rebind).
+async fn serve_until_yield(
+    socket: &Path,
+    owners: &[String],
+    daemon: &Path,
+    records: Option<PathBuf>,
+    yield_every: Duration,
+) -> Result<()> {
+    let listener = bind(socket)?;
+    let ours = socket_id(socket).context("read the socket just bound")?;
+    let owners = Arc::new(Owners::new(owners, records));
+    tracing::info!(
+        "lane-gh fallback: {} had no listener; serving it over the carrier to {}",
+        socket.display(),
+        owners.order().join(", then ")
+    );
+    let gone = async {
+        loop {
+            tokio::time::sleep(yield_every).await;
+            if socket_id(socket) != Some(ours) {
+                return;
+            }
+        }
+    };
+    tokio::select! {
+        r = serve(listener, owners, daemon.to_path_buf()) => r?,
+        () = gone => {}
+    }
+    tracing::info!("lane-gh fallback: {} was taken back; watching it again", socket.display());
+    Ok(())
+}
+
+/// Start the fallback on a lane-gh broker client, once per daemon, unless `laneGhFallback` is
+/// `false`. False when it does not run.
+pub fn start_fallback(
+    scope: &cmux_scope::Scope,
+    enabled: Option<bool>,
+    owners: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
+) -> bool {
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let socket = broker_socket_path();
+    if enabled == Some(false) || !is_broker_client(&socket) {
+        return false;
+    }
+    if STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return false;
+    }
+    let daemon = crate::config::socket_path();
+    let records = Some(records_file(&socket));
+    scope.spawn_until_cancelled("lane-gh broker fallback", async move {
+        fallback(socket, owners, daemon, records, FALLBACK_EVERY, FALLBACK_YIELD_EVERY).await;
+    });
+    true
 }
 
 /// The most of a connection's first bytes sent as a pipe's `early` bytes
@@ -459,6 +643,10 @@ async fn first_bytes(client: &mut UnixStream) -> Vec<u8> {
 /// whose stream starts with `early`, sent with the request so the daemon puts them behind the
 /// stream's OPEN.
 pub(crate) async fn open_pipe(owner: &str, daemon: &Path, early: &[u8]) -> Result<UnixStream> {
+    if let Some(path) = direct_owner(owner) {
+        return open_direct(path, early).await;
+    }
+    // bounded: every caller wraps this local daemon connect in HEALTH_BOUND or OPEN_BOUND.
     let mut stream = UnixStream::connect(daemon)
         .await
         .with_context(|| format!("this machine's daemon at {}", daemon.display()))
@@ -482,6 +670,29 @@ pub(crate) async fn open_pipe(owner: &str, daemon: &Path, early: &[u8]) -> Resul
         let message = error.get("message").and_then(Value::as_str).unwrap_or("refused");
         let reason = error.pointer("/data/reason").and_then(Value::as_str).unwrap_or("");
         return Err(anyhow!("{owner}'s lane-gh broker: {message} ({reason})").context(Unsent));
+    }
+    Ok(stream)
+}
+
+/// An owner named by an absolute socket path: a socket on this machine that reaches the broker
+/// itself, such as the home broker's `ssh -R` forward. Leo, 2026-12-10: "if ssh is up then ok they
+/// can communicate" and "we shouldnt need tailnet policiy for these". A Mac whose tailnet port to
+/// its home broker is closed by policy still takes the broker's inbound ssh, so the broker's
+/// `ssh -R` socket is one more owner here, checked, ranked by round trip and failed over like the
+/// carrier's; over ssh the round trip measured below the relay's on every Mac tried.
+pub(crate) fn direct_owner(owner: &str) -> Option<&Path> {
+    owner.starts_with('/').then(|| Path::new(owner))
+}
+
+/// A direct owner's stream, its `early` bytes sent. Nothing listening (the ssh session ended) is
+/// [`Unsent`]: no byte reached a broker, so the next owner gets the call.
+async fn open_direct(path: &Path, early: &[u8]) -> Result<UnixStream> {
+    let mut stream = UnixStream::connect(path)
+        .await
+        .with_context(|| format!("the direct broker socket {}", path.display()))
+        .context(Unsent)?;
+    if !early.is_empty() {
+        stream.write_all(early).await?;
     }
     Ok(stream)
 }

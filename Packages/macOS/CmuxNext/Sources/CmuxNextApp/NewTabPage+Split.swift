@@ -29,8 +29,7 @@ extension NewTabPage {
 
     /// What a person's Split Right or Split Down from `source`'s chat starts its New Tab page as
     /// (``AgentChatStartPick``): the agent and model its page last sent (`chat.startPick`), else the agent its
-    /// daemon record names. A Mac tab that shows a Cloud chat in place (CloudFrontedChats) reads that chat's
-    /// page and starts on Cloud, as the chat did; a page on another machine starts its chat there, so it
+    /// daemon record names. A page on another machine starts its chat there, so it
     /// names no place. nil when `source` shows no chat (the page starts on the remembered last pick, as Cmd-N).
     static func startAs(from source: PaneController?) -> AgentChatStartPick? {
         guard let source, let (key, tab) = currentTab(in: source) else { return nil }
@@ -38,16 +37,9 @@ extension NewTabPage {
         let recorded = services.agentTabs.isAgentTab(key, machine: source.daemon.machineID)
         guard recorded || tab?.agentSession != nil, !(recorded && services.agentTabs.isNewTabPage(key, machine: source.daemon.machineID)) else { return nil }
         let resolvedKey = tab?.id ?? key
-        let front = services.agentTabs.frontedChats.front(of: services.agentTabs.frontedChats.current(AgentTabKey(machine: source.daemon.machineID, key: resolvedKey)))
-        var pick = AgentChatStartPicks.shared.pick(for: front?.key ?? resolvedKey) ?? (front == nil && resolvedKey != key ? AgentChatStartPicks.shared.pick(for: key) : nil)
-        // Before its page said: the agent the chat's own tab names (a Cloud chat's tab on its machine).
-        let shown = front.flatMap { services.locateTab($0.key, onMachine: $0.machine)?.0 } ?? tab
-        if pick == nil, let harness = shown?.agentSession?.harness, !harness.isEmpty { pick = AgentChatStartPick(harness: harness) }
-        if front != nil {
-            var cloud = pick ?? AgentChatStartPick()
-            (cloud.place, cloud.peer) = (.cloud, nil)
-            pick = cloud
-        } else if !source.daemon.isLocal {
+        var pick = AgentChatStartPicks.shared.pick(for: resolvedKey) ?? (resolvedKey != key ? AgentChatStartPicks.shared.pick(for: key) : nil)
+        if pick == nil, let harness = tab?.agentSession?.harness, !harness.isEmpty { pick = AgentChatStartPick(harness: harness) }
+        if !source.daemon.isLocal {
             pick?.place = nil
             pick?.peer = nil
             pick?.effort = nil
@@ -79,7 +71,7 @@ extension NewTabPage {
         // The page moves to the new pane: its choices act in the pane that shows it now.
         // A split from a Cloud tab (a Cloud chat, or a machine terminal or machine browser of one): the page's Terminal
         // and Browser picks open on that machine, in the page's pane, as a New Tab page opened there does (cmux#57249).
-        let cloud = CloudFrontedChats.cloudChat(shownBy: source.selectedTab, services: services)
+        let cloud = CloudChatFocus.cloudChat(shownBy: source.selectedTab, services: services)
         var handler = Self.handler(services, cwd: cwd) { [weak services] key, request in
             guard let services, let pane = Self.hosting(key, services, onMachine: machineID) else { return }
             if let cloud, Self.opensOnCloud(request, chat: cloud, in: pane, services: services, close: closingPage(key, in: pane)) { return }
@@ -139,7 +131,7 @@ extension NewTabPage {
         let services = source.services, machineID = source.daemon.machineID, content = source.workspace, previous = content?.pendingCreate
         let work: ActionWork = Task { @MainActor [weak source] in
             _ = await previous?.value
-            guard !Task.isCancelled, source != nil, await LayoutSizingCoordinator.waitUntil(timeout: .seconds(15), owner: "NewTabPage.moveToSplit", { source == nil || services.locateTab(key, onMachine: machineID) != nil }),
+            guard !Task.isCancelled, source != nil, await LayoutSizingCoordinator.waitUntil(timeout: .seconds(15), owner: "NewTabPage.moveToSplit", { source == nil || services.locateTab(key, onMachine: machineID) != nil }), // timeout: split relocation yields if the source tab never appears
                   source != nil, case let (tab, pane)? = services.locateTab(key, onMachine: machineID) else {
                 services.keyRouter.newTabInputCoordinator.endIncoming(keys, pageMade: false); return nil
             }

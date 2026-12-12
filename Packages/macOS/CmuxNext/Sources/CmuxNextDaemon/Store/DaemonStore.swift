@@ -87,6 +87,8 @@ public final class DaemonStore: StateResourceQueries {
     @ObservationIgnored public private(set) var tabLookupsWoken = 0
     /// Tabs a pending close only hides while the daemon's read decides (``holdTabs(_:)``); the live tree still lists them.
     @ObservationIgnored var heldTabIDs: Set<String> = []
+    /// The last records of the tabs closed lately, and the reopens that show one (``ClosedTabLook``).
+    @ObservationIgnored var closedLooks = ClosedTabLooks()
     public let session = SessionStateStore()
     /// Recent notifications, newest last (bounded).
     public internal(set) var notifications: [DaemonNotification] = []
@@ -117,17 +119,12 @@ public final class DaemonStore: StateResourceQueries {
     public internal(set) var confirmedTransactions: [ClientTransactionID] = []
     /// Called once per echoed transaction id, on the main actor.
     @ObservationIgnored public var onTransactionConfirmed: ((ClientTransactionID) -> Void)?
-    /// `whenApplied` callbacks waiting for their transaction's echo.
-    @ObservationIgnored var appliedWaiters: [AppliedWaiter] = []
+    /// `whenApplied` callbacks waiting for their transaction's echo, and the echoes that confirm nothing yet (``AppliedWaits``).
+    @ObservationIgnored var appliedWaits = AppliedWaits()
     /// ``whenLoaded(_:)`` work waiting for the first live snapshot.
     @ObservationIgnored var loadedWaiters: [@MainActor () -> Void] = []
     /// A disconnect was applied: every waiter runs at the next flush.
     @ObservationIgnored var drainAppliedWaiters = false
-    struct AppliedWaiter {
-        var transaction: ClientTransactionID
-        var sequence: UInt64?
-        var body: @MainActor () -> Void
-    }
     /// Called on the main actor, synchronously, once the set of loaded
     /// workspaces changed (one joined or left, or a provisional one was
     /// confirmed): right after the event batch, snapshot, or intent that
@@ -151,8 +148,11 @@ public final class DaemonStore: StateResourceQueries {
     /// build (status ticks apply batches several hundred times a second).
     @ObservationIgnored var listGeneration: UInt64 = 0
     @ObservationIgnored var checkedListGeneration: UInt64?
-    /// Workspaces `recomputeSidebar` walked (tests: its work per flattening is one walk of the list, not one per group).
+    /// Workspaces the sidebar flattening read (tests): each one for a whole flattening, the changed one and the neighbors that place it for a splice.
     @ObservationIgnored public internal(set) var sidebarWorkspaceVisits = 0
+    /// Workspaces the workspace-set check read (tests: none for one that joins or leaves), and the flattening's unpublished splices.
+    @ObservationIgnored public internal(set) var workspaceSetVisits = 0
+    @ObservationIgnored var sidebarSplices = SidebarSplices()
     /// Nesting of batch applies; the hook runs when the outermost ends.
     @ObservationIgnored var applyDepth = 0
     @ObservationIgnored let updateCycles = UpdateCycleDetector(owner: "DaemonStore.apply")
@@ -161,6 +161,9 @@ public final class DaemonStore: StateResourceQueries {
 
     /// O(1) lookups kept in step with the records (StoreIndex.swift).
     @ObservationIgnored var index = StoreIndex()
+    /// Number of surface-index reads, retained for the lookup regression harness.
+    @ObservationIgnored public internal(set) var surfaceLookupReads = 0
+    public func resetSurfaceLookupReads() { surfaceLookupReads = 0 }
     var tabsBySurface: [SurfaceID: TabModel] { index.tabsBySurface }
     var panesByHandle: [PaneID: PaneModel] { index.panesByHandle }
     var screensByHandle: [ScreenID: ScreenModel] { index.screensByHandle }
@@ -277,7 +280,9 @@ public final class DaemonStore: StateResourceQueries {
         }
     }
 
-    public init() {}
+    public init() {
+        index.ownerStoreID = ObjectIdentifier(self)
+    }
 
     // MARK: Lookup (O(1))
 
@@ -285,7 +290,10 @@ public final class DaemonStore: StateResourceQueries {
     public func workspace(handle: WorkspaceHandle) -> WorkspaceModel? { index.workspacesByHandle[handle] }
     public func screen(_ handle: ScreenID) -> ScreenModel? { index.screensByHandle[handle] }
     public func pane(_ handle: PaneID) -> PaneModel? { index.panesByHandle[handle] }
-    public func tab(surface: SurfaceID) -> TabModel? { index.tabsBySurface[surface] }
+    public func tab(surface: SurfaceID) -> TabModel? {
+        surfaceLookupReads &+= 1
+        return index.tabsBySurface[surface]
+    }
     /// The tabs that show acpmux session `session` (agent chat tabs), from the index in O(those tabs):
     /// a turn end reads them, never every tab. Reads no observed state (a hot path, like `tab(surface:)`).
     public func tabs(agentSession session: String) -> [TabModel] { index.tabs(agentSession: session) }
@@ -426,8 +434,8 @@ public final class DaemonStore: StateResourceQueries {
         guard !isLoaded else { return }
         withOverlayLifted {
             applyTree(tree)
-            // A launch snapshot is not the live tree: the first live one applies in full.
-            snapshotMemo.reset()
+            // The records equal this tree: the memo the first live tree of the same daemon is diffed against.
+            recordLaunchMemo(tree)
             isProvisional = true
             // Launch snapshot tabs are restored tabs (pages made from them reload).
             restoredTabIDs = currentTabIDs
@@ -593,44 +601,6 @@ public final class DaemonStore: StateResourceQueries {
             index.pruneTabWaits(liveTabs: index.tabsByID.count)
         }
         if index.takePaneListChange() { paneListRevision &+= 1 }
-    }
-
-    /// Runs `onWorkspaceListChanged` when the workspace set differs from
-    /// the last one reported (outside a batch, once loaded). Order is not
-    /// membership: a move or a group change leaves the set as it was.
-    func workspaceListMayHaveChanged() {
-        // Tracked without a hook too: a hook installed later runs for the next change, not for
-        // a set its installer (`reconcileMembership`) has just read.
-        guard applyDepth == 0, isLoaded else { return }
-        guard checkedListGeneration != listGeneration else { return }
-        checkedListGeneration = listGeneration
-        if let notified = notifiedWorkspaceList, notified.count == workspaces.count,
-           workspaces.allSatisfy({ notified.contains($0.listID) }) { return }
-        let list = Set(workspaces.map(\.listID))
-        guard list != notifiedWorkspaceList else { return }
-        notifiedWorkspaceList = list
-        workspaceSetRevision &+= 1
-        onWorkspaceListChanged?()
-    }
-
-    /// One walk of the list (O(workspaces + groups)), not one per group with a scan of the groups per workspace.
-    func recomputeSidebar() {
-        listGeneration &+= 1
-        let known = Set(groups.lazy.map(\.id))
-        var ungrouped: [WorkspaceModel] = [], grouped: [WorkspaceGroupID: [WorkspaceModel]] = [:]
-        for workspace in workspaces {
-            sidebarWorkspaceVisits &+= 1
-            if let id = workspace.group, known.contains(id) { grouped[id, default: []].append(workspace) } else { ungrouped.append(workspace) }
-        }
-        var sections = [SidebarSection(group: nil, workspaces: ungrouped)]
-        for group in groups.sorted(by: { $0.index < $1.index }) {
-            sections.append(SidebarSection(group: group, workspaces: grouped[group.id] ?? []))
-        }
-        let unchanged = sections.count == sidebarSections.count && zip(sections, sidebarSections).allSatisfy { new, old in
-            new.group === old.group && new.workspaces.count == old.workspaces.count
-                && zip(new.workspaces, old.workspaces).allSatisfy { $0 === $1 }
-        }
-        if !unchanged { sidebarSections = sections }
     }
 
     /// The workspace ids in sidebar order, then any the sections miss. The flattening lists each workspace once

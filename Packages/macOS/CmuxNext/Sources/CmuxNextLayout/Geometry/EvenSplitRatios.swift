@@ -56,7 +56,7 @@ public nonisolated enum EvenSplitRatios {
     public static func changes(equalizing top: SplitNode, extent: CGFloat, style: LayoutStyle) -> [SplitRatioChange] {
         guard case let .split(_, axis, _, _, _) = top else { return [] }
         let cells = chainCells(top, axis: axis)
-        let divider = style.dividerThickness
+        let divider = style.dividerThickness(for: axis)
         let content = extent - divider * CGFloat(cells.count - 1)
         let minimums = cells.map { SplitGeometry.minimumSize(of: $0, style: style).extent(along: axis) }
         guard content > 0, minimums.reduce(0, +) <= content + 0.5 else { return changes(equalizing: top, axis: axis) }

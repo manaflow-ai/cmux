@@ -1,3 +1,4 @@
+public import CmuxNextActions
 public import CmuxNextDaemon
 
 /// The daemon writes that change tab group membership, one path for every entrypoint: the
@@ -18,6 +19,56 @@ public struct TabGroupWrites: Sendable {
     public let usesStateResources: Bool
     /// The pane the writes act in (surface commands only).
     public let paneHandle: PaneID
+
+    /// Default color order for a new tab group when none is specified: blue first so the group reads
+    /// clearly in the tab bar, then high-contrast non-grey colors so adjacent groups stay distinct.
+    public static let defaultNewGroupColorOrder: [String] = ["blue", "orange", "purple", "green", "pink", "cyan", "red", "yellow"]
+
+    /// Least-used wire color in ``defaultNewGroupColorOrder`` among `existing` (blue first on a tie).
+    public static func defaultNewGroupColor(existing: [String?]) -> String {
+        var counts: [String: Int] = [:]
+        for raw in existing {
+            if let raw, defaultNewGroupColorOrder.contains(raw) { counts[raw, default: 0] += 1 }
+        }
+        return defaultNewGroupColorOrder.min { counts[$0, default: 0] < counts[$1, default: 0] } ?? "blue"
+    }
+
+    /// Least-used default wire color for a new group in `pane`.
+    @MainActor public static func defaultNewGroupColor(in pane: PaneModel) -> String {
+        defaultNewGroupColor(existing: pane.tabGroups.map(\.color))
+    }
+
+    /// Whether a `tabGroup.create` invocation should pop open the group editor bubble after creation.
+    /// Interactive user runs without an explicit name open the editor; scripted/CLI/named runs stay quiet.
+    public static func opensEditorOnCreate(invocation: ActionInvocation, name: String?) -> Bool {
+        invocation.isPersonsOwnRun && (name?.isEmpty ?? true)
+    }
+
+    /// Creates a tab group of `tabs` in `pane` through `daemon`, picking a non-grey default color when
+    /// `invocation` specifies none and calling `onOpenEditor` once created for interactive unnamed runs.
+    @MainActor public static func create(_ tabs: [TabModel], in pane: PaneModel, invocation: ActionInvocation, daemon: DaemonService,
+                                         onFailure: @escaping @MainActor () -> Void,
+                                         onOpenEditor: @escaping @MainActor (TabGroupID) -> Void) {
+        let name = invocation["name"]?.stringValue
+        let color = invocation["color"]?.stringValue ?? defaultNewGroupColor(in: pane)
+        let opensEditor = opensEditorOnCreate(invocation: invocation, name: name)
+        let surfaces = Set(tabs.map(\.surface))
+        let writes = TabGroupWrites(pane: pane, daemon: daemon)
+        Task {
+            let result = await daemon.request("create-tab-group", writes.createReturningID(tabs, name: name, color: color))
+            guard let created = result else {
+                onFailure()
+                return
+            }
+            guard opensEditor, let groupID = created ?? pane.tabs.first(where: { surfaces.contains($0.surface) })?.tabGroup else { return }
+            onOpenEditor(groupID)
+        }
+    }
+
+    /// A saved tab group in `store` matching `id` by saved id or open group id.
+    @MainActor public static func savedGroup(id: String, in store: DaemonStore) -> SavedTabGroupModel? {
+        store.savedTabGroups.first { $0.id.rawValue == id || $0.openGroup?.rawValue == id }
+    }
 
     /// The open groups `tab` can join: every group of its machine's `store` but its own. Add Tab
     /// to Group… lists them; with none it says why, instead of asking for a group from an empty list.
@@ -86,14 +137,29 @@ public struct TabGroupWrites: Sendable {
     ///   - color: The group's color token.
     /// - Returns: The request that creates the group.
     public func create(_ tabs: [TabModel], name: String?, color: String) -> Body {
+        let work = createReturningID(tabs, name: name, color: color)
+        return { connection, transaction in
+            _ = try await work(connection, transaction)
+        }
+    }
+
+    /// A new group of `tabs` (pinned tabs left out by the caller), returning the daemon id of the created group.
+    ///
+    /// - Parameters:
+    ///   - tabs: The tabs, in display order.
+    ///   - name: The group's name; nil leaves it unnamed.
+    ///   - color: The group's color token.
+    /// - Returns: The request that creates the group and resolves its id.
+    public func createReturningID(_ tabs: [TabModel], name: String?, color: String)
+        -> @Sendable (DaemonConnection, ClientTransactionID) async throws -> TabGroupID? {
         let surfaces = tabs.map(\.surface), resources = tabs.compactMap(\.resourceID)
         let state = usesStateResources && resources.count == surfaces.count && !resources.isEmpty, handle = paneHandle
         return { connection, transaction in
             if state {
-                _ = try await connection.state.createTabGroup(tabs: resources, name: name, color: color)
-                return
+                let created = try await connection.state.createTabGroup(tabs: resources, name: name, color: color)
+                return TabGroupID(rawValue: created.id)
             }
-            _ = try await connection.createTabGroup(in: handle, tabs: surfaces, name: name, color: color, transaction: transaction)
+            return try await connection.createTabGroup(in: handle, tabs: surfaces, name: name, color: color, transaction: transaction).groupID
         }
     }
 

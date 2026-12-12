@@ -276,7 +276,7 @@ rustup component list --installed
 # (optchat-chief, screen) runs under it through RUSTUP_TOOLCHAIN
 # (use_pinned_toolchain). Without it the cargo-clippy and cargo-fmt proxies there
 # fell back to the step RUSTUP_HOME's default, which differs by host
-# (2026-10-29, step 7a7dfb66 on aws-m4pro-3: a minimal `stable` with no
+# (2026-10-29, step 7a7dfb66 on a cloud Mac: a minimal `stable` with no
 # clippy or rustfmt; clippy and fmt failed in 0 s).
 pinned_toolchain="${active_toolchain%% *}"
 use_pinned_toolchain() { export RUSTUP_TOOLCHAIN="$pinned_toolchain"; }
@@ -623,7 +623,7 @@ pty_watch_stop() { # START
   echo "$pty_note"
 }
 # Leaked processes (cx-leo45). Fixtures leave daemons that call setsid, so they
-# leave every process group; on aws-m4pro-7 (job abdb2569, 2026-10-15) about
+# leave every process group; on a cloud Mac (job abdb2569, 2026-10-15) about
 # 238 PTYs were still held by daemons of earlier tests when the run reached
 # open_file_limit, which then failed alone at terminal 273 ("PTY capacity
 # exhausted"). The fixtures must end their own daemons; until they do, the step
@@ -857,7 +857,7 @@ doc_tests() {
   env "$run_marker" cargo "${args[@]}"
 }
 # A warm target (a fleet warm slot, an rbx lane's /w/target) keeps every
-# artifact of every commit it built: cargo never deletes one. On aws-m4pro-9
+# artifact of every commit it built: cargo never deletes one. On one cloud Mac
 # (2026-10-17) debug/deps held 491,261 files (a fresh build: about 26,800), and
 # every test process spent about 14 s in SecCodeCopySelf (cmux_link's
 # own-code check), which scans the executable's folder: tests of 0.2 s took
@@ -1003,7 +1003,15 @@ channel_daemon_tests() {
   local members status=0
   read -r -a members < <(printf '%s\n' "$(../scripts/ci/cmux-next-daemon-test-packages.sh)")
   ((${#members[@]})) || { echo "error: cmux-next-daemon-test-packages.sh printed nothing" >&2; return 3; }
-  cargo test "${members[@]}" --locked cmux_next_ 2>&1 | tee "$channel_out/daemon-tests.txt" || status=$?
+  # acpmux refuses a state directory with an ancestor owned by another user (config.rs
+  # validate_private_state_ancestors). On a worker that is not root, steps/<id> is the worker's and the step
+  # user cannot own it, so the step's own TMPDIR failed persisted_format_tests and scorecard_replay_tests with
+  # "state path ancestor owned by another user": 12 of 24 channel rolls red on 2026-12-08 and the marker stood
+  # still. A mktemp under /tmp (root, sticky) has only trusted ancestors.
+  local tests_tmp
+  tests_tmp="$(mktemp -d /tmp/channel-tests.XXXXXX)" || return 3
+  TMPDIR="$tests_tmp" cargo test "${members[@]}" --locked cmux_next_ 2>&1 | tee "$channel_out/daemon-tests.txt" || status=$?
+  rm -rf "$tests_tmp"
   return "$status"
 }
 channel_build_acpmux() {

@@ -18,8 +18,8 @@ fn the_rfd_table_routes_each_size_over_each_uplink() {
 }
 
 #[test]
-fn a_minute_of_sending_is_the_edge_and_33_mb_fits_the_slow_uplink() {
-    assert_eq!(choose(33 * MB, 10, SLOW), Route::WholeSnapshot);
+fn a_minute_of_sending_is_the_edge_and_32_mb_fits_the_slow_uplink() {
+    assert_eq!(choose(32 * MB, 10, SLOW), Route::WholeSnapshot);
     assert_eq!(choose(60 * SLOW, 10, SLOW), Route::ListingFirstSnapshotBehind);
     assert_eq!(choose(60 * SLOW - 1, 10, SLOW), Route::WholeSnapshot);
     assert_eq!(choose(1_700 * MB, 10, FAST), Route::WholeSnapshot);
@@ -35,7 +35,7 @@ fn the_size_and_file_limits_send_listing_only() {
 
 #[test]
 fn a_zero_rate_uses_the_conservative_default() {
-    assert_eq!(choose(33 * MB, 10, 0), Route::WholeSnapshot);
+    assert_eq!(choose(32 * MB, 10, 0), Route::WholeSnapshot);
     assert_eq!(choose(102 * MB, 10, 0), Route::ListingFirstSnapshotBehind);
 }
 

@@ -180,10 +180,9 @@ UNWIRED: set[str] = {
     # its map or a covered workflow changes. Exit: as below.
     "tests/test_ci_receipt.py",
     "tests/test_same_tree_reuse.py",
-    # Both are lane = "manual" in tests/test-execution.toml, kept manual under the 2026-10-23 no-new-CI rule
-    # (lifted 2026-11-18). Each reads a workflow only as data (a fixture nightly.yml; cmux-next.yml for stamp
-    # readers). Exit: wire it here when its toml entry moves to a CI lane.
-    "tests/test_cmux_next_guardrails.py",
+    # lane = "manual" in tests/test-execution.toml, kept manual under the 2026-10-23 no-new-CI rule
+    # (lifted 2026-11-18). It reads a workflow only as data (cmux-next.yml for stamp readers). Exit: wire it
+    # here when its toml entry moves to a CI lane. (tests/test_cmux_next_guardrails.py is wired now.)
     "tests/test_settings_stamp_not_committed.py",
     # lane = "manual" for the same rule. It runs tree-preflight's inspect step with fakes and asserts
     # wall-clock bounds of its fallback owner election; run it by hand when that step changes.
@@ -225,10 +224,6 @@ UNWIRED: set[str] = {
     # nightly-next-one, that the next notes start from the live feed, and the tick wake; run it by hand after
     # changing nightly.yml's concurrency, nightly-next-one or wake-nightly-next-tick.
     "tests/test_nightly_next_push_slot_at_build.py",
-    # lane = "manual" for the same rule. It checks the single nightly-next loop: one push group held through the
-    # GitHub release, the rest of the tail dispatched, and the retry at the newest head; run it by hand after
-    # changing decide, retry-nightly-next or dispatch-published-in.
-    "tests/test_nightly_next_single_loop.py",
     # lane = "manual" for the same rule. It checks that retry-nightly-next's third failure in a row comments on the
     # nightly-next-feed-stale issue (nightly_next_retry_exhausted.py) and that the job may write issues; run it by hand
     # after changing retry-ask-push-group.sh, that script or the job's permissions.
@@ -239,9 +234,6 @@ UNWIRED: set[str] = {
     # lane = "manual" for the same rule. It checks that the nightly deltas are built without the Sparkle key, off
     # the whole-Mac hold; run it by hand after changing build-nightly-deltas, generate-nightly-deltas or their scripts.
     "tests/test_nightly_deltas_keyless_prebuild.py",
-    # lane = "manual" for the same rule. It checks that build-nightly-deltas waits for a quiet nightly-next loop
-    # before the keyed job asks for the signer Mac; run it by hand after changing the yield script or the delta jobs.
-    "tests/test_nightly_deltas_yield.py",
     # lane = "manual" for the same rule. It checks that the nightly-next delta republish ships the deltas R2 serves past
     # one failed upload and fails red when the live feed's newest item offers none; run it by hand after changing
     # nightly_next_delta_check.py or republish-deltas-upload-next-appcasts.sh.

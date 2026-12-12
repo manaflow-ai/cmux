@@ -55,6 +55,16 @@ import Testing
         #expect(NavigationPath(chiefConversation: "conv-infra", feed: feed).count == 1)
     }
 
+    @Test func theDemosMacChiefRowIsTheConversationItsMockChiefOpens() {
+        // New Message's demo seeds the Mac's rows before or after its mock Chief opens. Either way the
+        // Chief row is the mock's own conversation, so it stays the main Chief once the session has its id.
+        let feed = MacHomeFeed()
+        feed.seedNewMessageRows(macID: "mac-1")
+        #expect(feed.macChiefID == ChiefMockBackend.conversationID)
+        #expect(feed.rows?.contains { $0.id == ChiefMockBackend.conversationID && $0.kind == .chief } == true)
+        #expect(NavigationPath(chiefConversation: ChiefMockBackend.conversationID, feed: feed).isEmpty)
+    }
+
     // MARK: The top toast
 
     @Test func theToastSaysOneThingMostPressingFirst() {
@@ -72,6 +82,16 @@ import Testing
         #expect(ChiefNotice.make(link: false, noMac: false, unavailable: nil, retrying: false, canRetry: true) == nil)
     }
 
+    // MARK: The header on the bar's row
+
+    @Test func theHeaderSitsOnTheNavigationBarsRow() {
+        // iPhone 17 Pro: the status bar ends at 62, the bar at 116: the header rises a bar's height.
+        #expect(ChiefConversationContainer.barLift(shownTop: 116, windowTop: 62) == 54)
+        // No bar (hidden): it stays.
+        #expect(ChiefConversationContainer.barLift(shownTop: 62, windowTop: 62) == 0)
+        #expect(ChiefConversationContainer.barLift(shownTop: 20, windowTop: 62) == 0)
+    }
+
     // MARK: The message box over the tab bar
 
     @Test func theRootsMessageBoxRestsAboveTheTabBar() {
@@ -79,13 +99,39 @@ import Testing
         #expect(ConversationViewController.restingFieldDrop == 6)
         // iPhone 16e, measured on the fleet: the bar's top 83 pt over the bottom and a safe area of 83
         // (the field sat 2 pt into the bar): its 6 pt drop and the 8 pt gap.
-        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 844, barTop: 761, safeBottom: 83) == 14)
+        let bar = CGRect(x: 0, y: 761, width: 390, height: 83)
+        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 844, barFrame: bar, safeBottom: 83) == 14)
         // A safe area 4 pt short of the bar: those too.
-        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 844, barTop: 761, safeBottom: 79) == 18)
+        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 844, barFrame: bar, safeBottom: 79) == 18)
         // A safe area that already clears the bar: nothing more.
-        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 844, barTop: 761, safeBottom: 100) == 0)
+        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 844, barFrame: bar, safeBottom: 100) == 0)
         // The bar moved off the bottom (hidden): nothing.
-        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 844, barTop: 844, safeBottom: 34) == 0)
+        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 844, barFrame: bar.offsetBy(dx: 0, dy: 83), safeBottom: 34) == 0)
+        // Sliding off (half way): measured from its top, as before.
+        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 844, barFrame: bar.offsetBy(dx: 0, dy: 40), safeBottom: 34) == 23)
+        // iPhone 17 Pro Max: the same bar along a taller, wider bottom.
+        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 956, barFrame: CGRect(x: 0, y: 873, width: 440, height: 83),
+                                                       safeBottom: 83) == 14)
+    }
+
+    /// Only a bar along the bottom edge lifts the message box. iPhone Duo's displays put the tabs
+    /// in a side bar, and a wide display may put them in a bar across the top: taken for a bottom
+    /// bar, the window's whole height went into the bottom safe area, and the message box sat
+    /// above the window's top edge (cover display, 466 x 678 pt: a side bar from the top, an
+    /// inset of 692, the keyboard guide at -14).
+    @Test func onlyABarAlongTheBottomLiftsTheMessageBox() {
+        // A side bar from the window's top down its trailing edge.
+        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 678, barFrame: CGRect(x: 394, y: 0, width: 72, height: 678),
+                                                       safeBottom: 0) == 0)
+        // A side bar along the leading edge, inside the safe area.
+        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 678, barFrame: CGRect(x: 0, y: 59, width: 72, height: 585),
+                                                       safeBottom: 34) == 0)
+        // A bar across the top of a wide display.
+        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 830, barFrame: CGRect(x: 0, y: 24, width: 1190, height: 50),
+                                                       safeBottom: 20) == 0)
+        // A bar along the bottom of the same display still lifts it: its height less the safe area, the drop and the gap.
+        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 830, barFrame: CGRect(x: 0, y: 760, width: 1190, height: 70),
+                                                       safeBottom: 20) == 64)
     }
 
     // MARK: The header

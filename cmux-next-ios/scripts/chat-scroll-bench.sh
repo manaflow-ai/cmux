@@ -26,8 +26,8 @@
 #                    Security refuses plain http to a 100.64.0.0/10 tailnet address. The sampler's own work is in
 #                    the numbers, so compare runs made the same way.
 #   --env KEY=VALUE  one more launch environment line (CMUX_MOBILE_CHAT_BENCH_SPEED=8000,
-#                    CMUX_MOBILE_CHAT_BENCH_EDGE_S=45, CMUX_MOBILE_CHAT_BENCH_PASSES=idle,stream,
-#                    CMUX_MOBILE_STRESS_MOCK_SPEED=1)
+#                    CMUX_MOBILE_CHAT_BENCH_EDGE_S=45, CMUX_MOBILE_CHAT_BENCH_PASSES=topwait,idle,stream,
+#                    CMUX_MOBILE_STRESS_MOCK_SPEED=1, CMUX_MOBILE_STRESS_PAGE_MS=3000: older pages 3 s late)
 #
 # Needs a slot: `scripts/ios-live/ios-live lease take 120` first (the script extends the lease while it waits).
 # Output: the CHATBENCH lines on stdout, and artifacts/chat-bench/<UTC time>.json (the app's whole report),

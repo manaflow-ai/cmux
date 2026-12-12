@@ -21,6 +21,8 @@
 //!   An `acp.trust.set`
 //!   for a peer's session names the peer's folder: it goes on to that peer
 //!   unchanged, and the peer's own guard checks the folder there.
+//! - The owner's phone and peer daemon: an `acp.trust.set` that trusts `/`, a folder above home,
+//!   or home without `homeConfirmed`, is refused (`home_rule.rs`); the Web keeps the roots refusal.
 //! - A session method acpmux does not handle itself is not passed to the
 //!   harness (`requests.rs` catch-all), so no harness extension method can
 //!   take caller params that spawn or read. LocalApp may pass
@@ -86,6 +88,7 @@
 //! The unix socket keeps today's behavior. The owner's phone with Full access on is held to the
 //! app's rules, not the Web's, and names what the unix socket names (`owner_phone_app.rs`, T45).
 
+use super::mux_meta;
 use crate::no_panic::JsonExt;
 use crate::rpc::{RpcError, method};
 use serde_json::Value;
@@ -98,7 +101,11 @@ mod cancel_owner;
 mod chat_folder;
 pub(crate) use chat_folder::CHAT_FOLDER_REASON;
 use chat_folder::{ChatFolderFault, chat_folder_fault, repair_writable};
+mod folder_path;
+use folder_path::canonical_dir;
+pub(crate) use folder_path::fs_spelling;
 pub(super) mod hint;
+mod home_rule;
 pub(super) mod owner_phone_app;
 mod peer_folder;
 pub(super) use hint::POLICY_REFUSED;
@@ -189,7 +196,7 @@ pub(super) fn full_access_device(
 
 /// The paired machine that sent this request, or None: the connection presented that machine's
 /// own `client` or `phone` credential (`ConnAuth::Device`) and the request is held to the Web's
-/// rules, or it is a phone served as the app's pane (`pairing.rs` `origin_of`). What a prompt
+/// rules, or it is a phone served as the app's pane (`origin_of`, `lane_phone`). What a prompt
 /// carries to its dispatch (`PromptOptions::full_access_device`), where each rule reads the store
 /// again: its Full-access setting (`Hub::full_access_hold`) and whether it is the owner's own
 /// phone (D13, `Hub::local_claude_refusal`). It grants nothing by itself.
@@ -207,10 +214,10 @@ pub(super) fn full_access_device(
 pub(super) fn sending_device(conn: &super::Conn, params: &Value) -> Option<String> {
     let web = control_of(conn.origin, conn.auth, params) == crate::hub::Control::Web;
     if conn.auth == super::ConnAuth::Device && (web || conn.origin == super::Origin::LocalApp) {
-        return conn.device.clone();
+        return conn.transport.lane_device().or_else(|| conn.device.clone());
     }
     if !web {
-        return None;
+        return owner_phone_app::lane_phone(conn);
     }
     // The owner's own phone through this machine's cmux-tui (Cloud mobile or the Mac relay):
     // only the unix socket, which controls every chat here already (`pairing::CLOUD_MOBILE_OWNER`).
@@ -289,6 +296,7 @@ pub(super) async fn owner_phone_changed(
         .get("epoch")
         .and_then(Value::as_u64)
         .ok_or_else(|| RpcError::invalid_params("epoch is required"))?;
+    owner_phone_app::end_claims(hub, params, full, epoch);
     let narrowed = hub.pairing.unvouch(&conn.id, Some(device), full, epoch);
     let held_again = if narrowed { hub.hold_policies_again().await } else { 0 };
     Ok(serde_json::json!({"held_again": held_again}))
@@ -305,9 +313,9 @@ pub(crate) async fn tell_peers_owner_phone_changed(
     hub: &std::sync::Arc<crate::hub::Hub>,
     device: &str,
     full: Option<bool>,
+    name: Option<&str>,
 ) {
-    let params =
-        serde_json::json!({"device": device, "fullAccess": full, "epoch": crate::store::now_ms()});
+    let params = owner_phone_app::notice(hub, device, full, name);
     let peers = hub.connected_peers();
     let links: Vec<u64> = peers.iter().map(|p| p.link_epoch()).collect();
     let sent = futures::future::join_all(
@@ -372,23 +380,33 @@ pub(super) const OWNER_PHONE: &str = "ownerPhone";
 /// which drops any client's own claim) that it comes from the owner's own phone, by this daemon's
 /// pairing store (`Pairing::own_phone`, `Pairing::full_access`), so the peer controls a Claude
 /// chat it started for that phone as this daemon does (D13, `Hub::local_claude_refusal`). The
-/// phone served as the app's pane goes `via: app` without it, as the app does (T45). Leo,
-/// 2026-11-15, from his iPhone: "im still hitting the \"Only the cmux app on this Mac can
-/// control a Claude chat started on this mac...\" when i try to type from iphone".
+/// phone served as the app's pane goes `via: app` with only its claim (`owner_phone_app::claim`,
+/// T45). Leo, 2026-11-15, from his iPhone: "im still hitting the \"Only the cmux app on this Mac
+/// can control a Claude chat started on this mac...\" when i try to type from iphone".
 pub(super) fn attest_owner_phone(
     hub: &crate::hub::Hub,
     conn: &super::Conn,
     params: &Value,
     forwarded: &mut Value,
 ) {
+    owner_phone_app::claim(hub, conn, forwarded);
     let web = control_of(conn.origin, conn.auth, params) == crate::hub::Control::Web;
-    let Some(device) = sending_device(conn, params).filter(|d| web && hub.pairing.own_phone(d))
-    else {
-        return;
-    };
+    let Some(device) = sending_device(conn, params).filter(|_| web) else { return };
     // The clock before the setting: a claim read before a narrowing is older than it.
     let epoch = crate::store::now_ms();
-    let full = hub.pairing.full_access(&device);
+    // A phone paired here is claimed only on its own live credential (`Pairing::phone_credential`):
+    // a replaced one is closing, and the peers were told it ended (`pairing.rs` `issue`).
+    let special = device == crate::pairing::CLOUD_MOBILE_OWNER
+        || device.starts_with(crate::pairing::VOUCHED_PHONE_PREFIX);
+    let full = if special {
+        if !hub.pairing.own_phone(&device) {
+            return;
+        }
+        hub.pairing.full_access(&device)
+    } else {
+        let Some(full) = hub.pairing.phone_credential(&device) else { return };
+        full
+    };
     crate::hub::merge_mux_meta(
         forwarded,
         serde_json::json!({OWNER_PHONE: {"device": device, "fullAccess": full, "epoch": epoch}}),
@@ -440,9 +458,9 @@ pub(super) fn mark_forwarded_with_person(
     // takes it from this link and stamps the provenance itself. A client's own `personVerified`
     // is never passed on: only this daemon says it, of a connection that proved the person.
     if let Some(mux) = forwarded.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut) {
-        mux.remove("provenance");
-        mux.remove(PERSON_PROVEN);
-        mux.remove(OWNER_PHONE);
+        for key in ["provenance", PERSON_PROVEN, OWNER_PHONE, owner_phone_app::APP_PHONE] {
+            mux.remove(key);
+        }
     }
     if person_verified {
         crate::hub::merge_mux_meta(forwarded, serde_json::json!({PERSON_PROVEN: true}));
@@ -640,7 +658,9 @@ async fn check_inner(
     // caller's are still checked here, against this machine's roots, whatever chat they name.
     let named_peer = super::peer_forward::trust_peer(m, params)?.is_some();
     let peers_folder = (m == method::ACP_TRUST_SET
-        && (named_peer || names_a_peers_session(hub, params)))
+        && (named_peer
+            || names_a_peers_session(hub, params)
+            || super::peer_forward::moved_trust_session(hub, params)))
         || (m == method::MUX_SET_DIRECTORIES && !web && names_a_peers_session(hub, params));
     if peers_folder
         && let Some(cwd) = params.get("cwd").filter(|v| !v.is_null())
@@ -648,7 +668,17 @@ async fn check_inner(
     {
         return Err(folder_refused("cwd"));
     }
+    // A start from the local pane with an explicit peer reaches that peer's guard with
+    // the selector removed. Keep the path spelling for that daemon to resolve.
+    let app_peer_start = m == method::SESSION_NEW
+        && origin == super::Origin::LocalApp
+        && auth == super::ConnAuth::LocalApp
+        && session_new_peer(params).is_some();
+    if app_peer_start {
+        check_peer_start_folders(params)?;
+    }
     let folders = !peers_folder
+        && !app_peer_start
         && matches!(
             m,
             method::SESSION_NEW
@@ -689,6 +719,10 @@ async fn check_inner(
                 None => return Err(cwd_refused(cwd).await),
             };
             if let Some(canonical) = canonical {
+                // A trust answer meets the Mac's home folder rule before the roots (`home_rule.rs`).
+                if m == method::ACP_TRUST_SET && home_rule::before_roots(origin, auth, params) {
+                    home_rule::check(hub, origin, auth, params, &canonical).await?;
+                }
                 // The owner's own daemon asking for itself (no Web client or paired device
                 // behind it) may also start in a git checkout outside the roots, or in a
                 // folder of its home its chooser picked (`owner_home_folder`).
@@ -850,12 +884,14 @@ fn names_a_peers_session(hub: &crate::hub::Hub, params: &Value) -> bool {
 }
 
 /// The folder an `acp.trust.set` from a connection that is not the unix socket records on this
-/// daemon: one `check` made canonical (inside a root for a Web or Peer connection), or none.
-/// `check` passes a peer's folder on unchecked for the peer to judge; if that peer's session is
-/// gone before the forward, the set lands here and is refused rather than recorded unchecked.
+/// daemon: one `check` made canonical (inside a root for a Web or Peer connection, and within the
+/// home folder rule), or none. `check` passes a peer's folder on unchecked for the peer to judge;
+/// if that peer's session is gone before the forward, the set lands here and is refused rather
+/// than recorded unchecked.
 pub(super) async fn local_trust_folder(
     hub: &std::sync::Arc<crate::hub::Hub>,
     origin: super::Origin,
+    auth: super::ConnAuth,
     params: &Value,
 ) -> Result<(), RpcError> {
     let Some(cwd) = params.get("cwd").filter(|v| !v.is_null()) else { return Ok(()) };
@@ -863,6 +899,7 @@ pub(super) async fn local_trust_folder(
     if canonical_dir(cwd).await.as_deref() != Some(cwd) {
         return Err(folder_refused("cwd"));
     }
+    home_rule::check(hub, origin, auth, params, cwd).await?;
     if origin.web_class()
         && !web_roots(hub).await.iter().any(|root| Path::new(cwd).starts_with(root))
     {
@@ -1373,6 +1410,28 @@ fn non_empty(v: Option<&Value>) -> bool {
     }
 }
 
+/// A nonempty peer selector routes a new session to another daemon.
+pub(super) fn session_new_peer(params: &Value) -> Option<&str> {
+    mux_meta(params).and_then(|m| m.get("peer")).and_then(Value::as_str).filter(|p| !p.is_empty())
+}
+
+fn check_peer_start_folders(params: &Value) -> Result<(), RpcError> {
+    let absolute_path = |value: &Value| {
+        value.as_str().is_some_and(|s| Path::new(s).is_absolute() && !s.contains('\0'))
+    };
+    if let Some(cwd) = params.get("cwd").filter(|v| !v.is_null())
+        && !absolute_path(cwd)
+    {
+        return Err(folder_refused("cwd"));
+    }
+    if let Some(dirs) = params.get("additionalDirectories").filter(|v| !v.is_null())
+        && !dirs.as_array().is_some_and(|dirs| dirs.iter().all(absolute_path))
+    {
+        return Err(folder_refused("additionalDirectories"));
+    }
+    Ok(())
+}
+
 fn folder_refused(field: &str) -> RpcError {
     RpcError::invalid_params(format!(
         "{field} is refused: from a WebSocket connection it must be an absolute path to an existing directory"
@@ -1521,50 +1580,6 @@ async fn web_roots(hub: &std::sync::Arc<crate::hub::Hub>) -> Vec<std::path::Path
     raw.sort();
     raw.dedup();
     guarded_roots(raw).await
-}
-
-/// `path` resolved (symlinks, `..`) and spelled as the filesystem stores it:
-/// on macOS, F_GETPATH gives the stored case and Unicode form of every
-/// component, so a case-different or differently normalized spelling of a
-/// path compares equal to its root. Elsewhere `realpath` already returns
-/// the stored names.
-pub(crate) async fn fs_spelling(path: &str) -> Option<std::path::PathBuf> {
-    let canonical = tokio::fs::canonicalize(path).await.ok()?;
-    #[cfg(target_os = "macos")]
-    if let Some(stored) = stored_path(&canonical) {
-        return Some(stored);
-    }
-    Some(canonical)
-}
-
-#[cfg(target_os = "macos")]
-fn stored_path(path: &Path) -> Option<std::path::PathBuf> {
-    use std::os::fd::AsRawFd;
-    use std::os::unix::ffi::OsStringExt;
-    let file = std::fs::File::open(path).ok()?;
-    let mut buf = vec![0u8; libc::PATH_MAX as usize];
-    // SAFETY: F_GETPATH writes at most PATH_MAX bytes into `buf`, which holds
-    // PATH_MAX bytes, for a descriptor this function owns.
-    let r = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) };
-    if r == -1 {
-        return None;
-    }
-    let end = buf.iter().position(|&b| b == 0)?;
-    buf.truncate(end);
-    Some(std::path::PathBuf::from(std::ffi::OsString::from_vec(buf)))
-}
-
-/// The canonical form of `path` when it is absolute and names a directory.
-async fn canonical_dir(path: &str) -> Option<String> {
-    if !Path::new(path).is_absolute() {
-        return None;
-    }
-    let canonical = fs_spelling(path).await?;
-    tokio::fs::metadata(&canonical)
-        .await
-        .ok()?
-        .is_dir()
-        .then(|| canonical.to_string_lossy().into_owned())
 }
 
 #[cfg(all(test, acpmux_tests_server))]

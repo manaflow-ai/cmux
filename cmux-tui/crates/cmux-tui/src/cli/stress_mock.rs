@@ -5,7 +5,7 @@
 //! ```text
 //! cmux dev stress-mock seed   --tag TAG [--count 500] [--groups 8] [--mock PATH] [--speed 1]
 //!                             [--approval-timeout 120] [--seed N] [--terminals 0] [--browsers 0]
-//!                             [--json]
+//!                             [--pool] [--json]
 //! cmux dev stress-mock run    --tag TAG [--rate 2] [--active 80] [--seconds N]
 //! cmux dev stress-mock status --tag TAG [--json]
 //! cmux dev stress-mock clear  --tag TAG [--json]
@@ -26,11 +26,25 @@
 //! Codex back. The made state is in
 //! `<ACPMUX_HOME>/stress-mock/state.json`.
 //!
+//! `seed --pool` sets `CMUX_MOCK_CODEX_POOL=1` in the mock's profiles, so the mock offers
+//! `app-server --listen unix://PATH` and acpmux runs the chats through its Codex pool (one shared
+//! mock server for up to 32 chats, a relay per chat) instead of a mock process per chat. acpmux's
+//! daemon asks the mock for its help with its own environment, not the profile's, so the tagged
+//! app must be started with `CMUX_MOCK_CODEX_POOL=1` too; `status` counts the shared servers
+//! listening (`poolServers`), which is 0 when the daemon was not told. Without `--pool` nothing
+//! changes: an app-server per chat.
+//!
+//! `run` ends with a summary: `turns` that ended (by how in `ends`: completed, failed by the
+//! harness, cut by an approval nobody answered, `approval_timeouts`), prompts acpmux refused
+//! (`failed`, the first of them with their error text in `failures`), and `carried_over`, the
+//! chats an earlier `run` left mid-turn, which get no prompt until that turn ends.
+//!
 //! Only a tagged DEV build is a target (`--tag`): NIGHTLY, release, RC and an untagged DEV build are
 //! refused, and so is `/tmp/cmux-debug.sock`. Every socket is derived from the tag, never from the
 //! caller's environment, so a command typed in another cmux's terminal cannot reach that cmux.
 
 mod plan;
+mod tally;
 mod target;
 
 use std::path::{Path, PathBuf};
@@ -49,6 +63,8 @@ use target::Target;
 const USAGE: &str = "usage: cmux dev stress-mock seed|run|status|clear --tag TAG [options]
   seed    --count N (500) --groups N (8) --mock PATH --speed X (1) --approval-timeout S (120) --seed N (1)
           --terminals N (0) --browsers N (0): busy terminals and live pages beside the chats
+          --pool: the chats share mock servers through acpmux's Codex pool (start the app with
+          CMUX_MOCK_CODEX_POOL=1 too)
   run     --rate TURNS_PER_SECOND (2) --active N (80) --seconds N (until Ctrl-C)
   status, clear
   every command takes --json";
@@ -83,6 +99,7 @@ struct Options {
     seconds: Option<u64>,
     terminals: usize,
     browsers: usize,
+    pool: bool,
     json: bool,
 }
 
@@ -106,12 +123,17 @@ impl Options {
             seconds: None,
             terminals: 0,
             browsers: 0,
+            pool: false,
             json: false,
         };
         let mut it = flags.iter();
         while let Some(flag) = it.next() {
             if flag == "--json" {
                 o.json = true;
+                continue;
+            }
+            if flag == "--pool" {
+                o.pool = true;
                 continue;
             }
             let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
@@ -204,6 +226,9 @@ fn run(o: &Options) -> i32 {
 struct State {
     tag: String,
     mock: String,
+    /// Whether the seed asked for acpmux's Codex pool (`--pool`).
+    #[serde(default)]
+    pool: bool,
     seats: Vec<Seat>,
     /// The terminals and pages beside the chats.
     #[serde(default)]
@@ -317,7 +342,7 @@ fn not_the_mock(list: &Value, mock: &Path) -> Vec<String> {
 async fn seed(o: &Options, target: &Target) -> Result<Value, String> {
     no_model_beside_turns(&acpmux::hub::harness_magic_on_now())?;
     let mock = target::mock_binary(o.mock.as_deref())?;
-    let profile = target.write_profile(&mock, o.speed, o.approval_timeout)?;
+    let profile = target.write_profile(&mock, o.speed, o.approval_timeout, o.pool)?;
     let client = connect(target).await?;
     client
         .request(acpmux::rpc::method::MUX_RELOAD_CONFIG, json!({}))
@@ -329,6 +354,7 @@ async fn seed(o: &Options, target: &Target) -> Result<Value, String> {
     let mut state = load_state(target);
     state.tag.clone_from(&target.tag);
     state.mock = mock.to_string_lossy().into_owned();
+    state.pool = o.pool;
     let wanted = plan::seats(o.count, o.groups, o.seed);
     for seat in wanted {
         if !state.seats.iter().any(|s| s.key == seat.key) {
@@ -417,7 +443,7 @@ async fn seed(o: &Options, target: &Target) -> Result<Value, String> {
     Ok(json!({"ok": true, "say": say, "chats": live, "terminals": terminals, "pages": pages,
               "made": made.load(Ordering::SeqCst) + extras_made,
               "failed": failures.len(), "firstFailure": failures.first(), "profile": profile,
-              "mock": mock, "state": target.state_file()}))
+              "mock": mock, "pool": o.pool, "state": target.state_file()}))
 }
 
 /// One chat on the mock harness and its background workspace; the chat's session id.
@@ -437,13 +463,13 @@ async fn open_seat(
         .request(acpmux::rpc::method::SESSION_NEW, params)
         .await
         .map_err(|e| format!("{}: session/new: {e:#}", seat.name))?;
-    let session = created["sessionId"].as_str().unwrap_or_default().to_owned();
+    let session = created.get("sessionId").and_then(Value::as_str).unwrap_or_default().to_owned();
     if session.is_empty() {
         return Err(format!("{}: acpmux answered no session: {created}", seat.name));
     }
     let mut args = json!({"session": session, "key": seat.key, "name": seat.name});
-    if let Some(group) = &seat.group {
-        args["group"] = json!(group);
+    if let (Some(group), Some(fields)) = (&seat.group, args.as_object_mut()) {
+        fields.insert("group".to_owned(), json!(group));
     }
     let global =
         GlobalArgs { app_socket: Some(target.app_socket.clone()), ..GlobalArgs::default() };
@@ -557,7 +583,12 @@ fn open_extra(target: &Target, extra: &Extra) -> Result<String, String> {
 // ------------------------------------------------------------------ run
 
 async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
-    let sessions = seated_sessions(&load_state(target));
+    let seated = load_state(target);
+    let sessions = seated_sessions(&seated);
+    // Each chat's workspace name, beside its session: what a refused start is listed under.
+    let names: Arc<Vec<String>> = Arc::new(
+        seated.seats.iter().filter(|s| s.session.is_some()).map(|s| s.name.clone()).collect(),
+    );
     if sessions.is_empty() {
         return Err(format!("no mock chats yet: cmux dev stress-mock seed --tag {}", target.tag));
     }
@@ -572,6 +603,8 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
         Arc::new(AtomicUsize::new(0)),
         Arc::new(AtomicUsize::new(0)),
     );
+    let failures = Arc::new(std::sync::Mutex::new(tally::Failures::default()));
+    let ends = Arc::new(std::sync::Mutex::new(tally::Ends::default()));
     let stop = Arc::new(AtomicBool::new(false));
     // Owns the stop watcher and every turn; closed when the run ends.
     let scope = cmux_scope::Scope::new("stress-mock");
@@ -582,6 +615,19 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
             signalled.await;
             stop.store(true, Ordering::SeqCst);
         });
+    }
+    // Asked after the stop signals are listened for, so a stop during the list still lands.
+    // The chats an earlier run left mid-turn (most wait on an approval nobody answers): they get
+    // no prompt until acpmux lists them idle again, and do not count against `--active`.
+    let mut held = match link.live(&|| false).await {
+        Some(client) => mid_turn_now(&client, &sessions).await,
+        None => vec![false; sessions.len()],
+    };
+    let carried_over = held.iter().filter(|h| **h).count();
+    if carried_over > 0 {
+        eprintln!(
+            "stress-mock: {carried_over} chats are mid-turn from an earlier run; they get no prompt until that turn ends"
+        );
     }
     let mut rng = Rng::new(o.seed ^ 0x5eed);
     let began = Instant::now();
@@ -619,7 +665,11 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
         let pick = {
             let mut b = busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let running = b.iter().filter(|x| **x).count();
-            let open = plan::closed_or_busy(&b, &listed);
+            let open: Vec<bool> = plan::closed_or_busy(&b, &listed)
+                .into_iter()
+                .zip(held.iter().chain(std::iter::repeat(&false)))
+                .map(|(closed, held)| closed || *held)
+                .collect();
             let pick = if running < o.active { plan::pick_idle(&mut rng, &open) } else { None };
             if let Some(slot) = pick.and_then(|i| b.get_mut(i)) {
                 *slot = true;
@@ -630,12 +680,30 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
             let text = plan::prompt(&mut rng);
             let (busy, started, ended, failed, lost) =
                 (busy.clone(), started.clone(), ended.clone(), failed.clone(), lost.clone());
+            let (failures, ends, names) = (failures.clone(), ends.clone(), names.clone());
+            let turn_client = client.clone();
             scope.spawn_named("stress-mock-turn", async move {
-                let turn = one_turn(&client, &session, &text).await;
+                let turn = one_turn(&turn_client, &session, &text).await;
                 started.fetch_add(1, Ordering::SeqCst);
                 match turn {
-                    Turn::Ended => ended.fetch_add(1, Ordering::SeqCst),
-                    Turn::Refused => failed.fetch_add(1, Ordering::SeqCst),
+                    Turn::Ended(end) => {
+                        ends.lock().unwrap_or_else(std::sync::PoisonError::into_inner).count(end);
+                        ended.fetch_add(1, Ordering::SeqCst)
+                    }
+                    Turn::Refused(error) => {
+                        let chat = names.get(i).map_or("", String::as_str);
+                        let say = failures
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .record(chat, &session, &error, began.elapsed().as_secs_f64());
+                        if say {
+                            eprintln!(
+                                "stress-mock: {chat} failed to start: {}",
+                                tally::bounded(&error)
+                            );
+                        }
+                        failed.fetch_add(1, Ordering::SeqCst)
+                    }
                     Turn::Cut => lost.fetch_add(1, Ordering::SeqCst),
                 };
                 if let Some(slot) =
@@ -659,12 +727,23 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
                 .iter()
                 .filter(|x| **x)
                 .count();
+            // The chats held back are asked about again: one list, only while any is held.
+            if held.contains(&true) {
+                held = mid_turn_now(&client, &sessions)
+                    .await
+                    .into_iter()
+                    .zip(&held)
+                    .map(|(now, was)| now && *was)
+                    .collect();
+            }
             eprintln!(
-                "stress-mock: {:.0} s: {running} running, {} turns done, {} failed to start, {} cut off by a relaunch",
+                "stress-mock: {:.0} s: {running} running, {} turns done ({} cut by an unanswered approval), {} failed to start, {} cut off by a relaunch, {} still mid-turn from before",
                 began.elapsed().as_secs_f64(),
                 ended.load(Ordering::SeqCst),
+                ends.lock().unwrap_or_else(std::sync::PoisonError::into_inner).approval_timeouts,
                 failed.load(Ordering::SeqCst),
-                lost.load(Ordering::SeqCst)
+                lost.load(Ordering::SeqCst),
+                held.iter().filter(|h| **h).count()
             );
         }
     }
@@ -674,20 +753,32 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
     }
     let reconnects = link.reconnects.load(Ordering::SeqCst);
     let say = format!(
-        "stress-mock: stopped after {:.0} s: {} turns done, {} failed to start, {} cut off by a relaunch, {reconnects} reconnects",
+        "stress-mock: stopped after {:.0} s: {} turns done ({} cut by an unanswered approval), {} failed to start, {} cut off by a relaunch, {reconnects} reconnects",
         began.elapsed().as_secs_f64(),
         ended.load(Ordering::SeqCst),
+        ends.lock().unwrap_or_else(std::sync::PoisonError::into_inner).approval_timeouts,
         failed.load(Ordering::SeqCst),
         lost.load(Ordering::SeqCst)
     );
-    Ok(json!({
-        "ok": true,
-        "say": say,
-        "turns": ended.load(Ordering::SeqCst),
-        "failed": failed.load(Ordering::SeqCst),
-        "cut": lost.load(Ordering::SeqCst),
-        "reconnects": reconnects,
-    }))
+    let failures = failures.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let ends = ends.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    Ok(tally::summary(
+        say,
+        [ended.load(Ordering::SeqCst), failed.load(Ordering::SeqCst), lost.load(Ordering::SeqCst)],
+        reconnects,
+        &failures,
+        &ends,
+        carried_over,
+    ))
+}
+
+/// Which of `sessions` acpmux lists as mid-turn now (one `_acpmux/sessions` list). When the
+/// list cannot be read none is: the run goes on as if every chat were idle, as it always did.
+async fn mid_turn_now(client: &acpmux::client::Client, sessions: &[String]) -> Vec<bool> {
+    match acpmux::deliver::sessions(client).await {
+        Ok(rows) => tally::mid_turn(sessions, &rows),
+        Err(_) => vec![false; sessions.len()],
+    }
 }
 
 /// The DEV app's acpmux for `run`. A new DEV build replaces and relaunches the app (its daemon
@@ -772,10 +863,10 @@ fn stop_signal() -> impl std::future::Future<Output = ()> {
 /// How one turn went.
 #[derive(Debug, PartialEq, Eq)]
 enum Turn {
-    /// Sent, started and ended.
-    Ended,
-    /// acpmux refused the prompt.
-    Refused,
+    /// Sent, started and ended; how.
+    Ended(tally::End),
+    /// acpmux refused the prompt; why.
+    Refused(String),
     /// The connection closed under it (the app was relaunched): its end was not seen.
     Cut,
 }
@@ -783,8 +874,10 @@ enum Turn {
 /// Sends `text` to `session` and waits until its turn ends (or 10 minutes pass).
 async fn one_turn(client: &Arc<acpmux::client::Client>, session: &str, text: &str) -> Turn {
     let id = uuid::Uuid::new_v4().to_string();
-    if acpmux::deliver::deliver(client.clone(), session, text, &id, false, None).await.is_err() {
-        return if client.is_closed() { Turn::Cut } else { Turn::Refused };
+    if let Err(error) =
+        acpmux::deliver::deliver(client.clone(), session, text, &id, false, None).await
+    {
+        return if client.is_closed() { Turn::Cut } else { Turn::Refused(format!("{error:#}")) };
     }
     // Wait for the turn to start, then to end: "ready" alone would answer at once for a chat whose
     // prompt is still queued.
@@ -795,8 +888,21 @@ async fn one_turn(client: &Arc<acpmux::client::Client>, session: &str, text: &st
         )
     };
     let _ = wait(json!(["running", "closed"]), 30_000).await;
-    let _ = wait(json!(["ready", "closed"]), 600_000).await;
-    if client.is_closed() { Turn::Cut } else { Turn::Ended }
+    // An approval the mock asks for is answered by nobody here: the chat waits on it until the
+    // mock's own timeout ends the turn. Seeing that wait is what tells such an end from another.
+    let first =
+        wait(json!(["ready", "closed", "permission"]), 600_000).await.unwrap_or(Value::Null);
+    let asked = tally::waits_on_approval(&first);
+    // The chat's row once it is ready again names its last turn.
+    let last = if asked {
+        wait(json!(["ready", "closed"]), 600_000).await.unwrap_or(Value::Null)
+    } else {
+        first
+    };
+    if client.is_closed() {
+        return Turn::Cut;
+    }
+    Turn::Ended(tally::end_of(&last, &id, asked))
 }
 
 // ------------------------------------------------------------------ status, clear
@@ -807,15 +913,21 @@ fn status(target: &Target) -> Result<Value, String> {
     let groups: std::collections::BTreeSet<&str> =
         state.seats.iter().filter_map(|s| s.group.as_deref()).collect();
     let (terminals, pages) = extra_counts(&state.extras);
+    let pool_servers = target.pool_servers();
     let say = format!(
-        "stress-mock: cmux DEV {}: {live} mock chats, {terminals} terminals and {pages} pages in {} groups; mock {}; acpmux {}",
+        "stress-mock: cmux DEV {}: {live} mock chats, {terminals} terminals and {pages} pages in {} groups; mock {}{}; acpmux {}",
         target.tag,
         groups.len(),
         if state.mock.is_empty() { "-" } else { &state.mock },
+        if state.pool {
+            format!(" through acpmux's Codex pool ({pool_servers} shared servers listening)")
+        } else {
+            String::new()
+        },
         target.acpmux_socket.display()
     );
     Ok(json!({"ok": true, "say": say, "chats": live, "terminals": terminals, "pages": pages,
-              "groups": groups, "mock": state.mock,
+              "groups": groups, "mock": state.mock, "pool": state.pool, "poolServers": pool_servers,
               "acpmux": target.acpmux_socket, "app": target.app_socket, "state": target.state_file()}))
 }
 

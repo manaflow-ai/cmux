@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// A pane that only moves in its window (a column or row scroll, a split, the sidebar's slide, a pane
@@ -10,7 +11,7 @@ import Testing
 /// moved down leaves the line for its own centering, and a lower strip moved up onto the top row takes
 /// the line, with no resize; the pane's toolbar follows its strip both ways. On the top row the strip
 /// sits where the card's top puts it, the pill keeps equal gaps (#38054) and the line is the pill's.
-@MainActor @Suite(.closesItsWindows, .serialized) struct TopRowMovementTests {
+@MainActor @Suite(.designSettingsHeld, .closesItsWindows, .serialized) struct TopRowMovementTests {
     // Comfortable by default. The line tests use Compact, whose card drops to reach the lights' line: there the strip's own
     // centering and the top row's differ, so a stale layout shows (at Comfortable the card stays at the rim and they agree).
     // The lights' line (#38054): the card moves to bring the pills to it. The default line is now the
@@ -153,24 +154,6 @@ import Testing
                     #expect(pill.maxY <= strip.maxY && pill.minY >= strip.minY, "\(preset): the pill stays inside its strip")
                 }
             }
-        }
-    }
-
-    /// Floating panes (review of #38079): each pane is its own card the gutter and a pane padding down, so
-    /// its top-row pills keep their strip's own centering, and the line the controls read is their center.
-    @Test func floatingPanesCenterTheirPillsInTheirOwnCards() throws {
-        let design = DesignSettings.shared, style = design.chromeStyle
-        design.chromeStyle = .floating
-        defer { design.chromeStyle = style }
-        try with(density: .compact) {
-            let f = fixture(topRow: true)
-            defer { f.window.closeAfterTest() }
-            try #require(Metrics.floatingPanes)
-            move(f, by: -(Metrics.mainPaneGutter + Metrics.panePadding))
-            try #require(WindowTitlebar.isInTopRow(f.strip))
-            #expect(try pillTop(f) == centered(f), "the pill keeps its strip's own centering in its card")
-            let line = try #require(WindowTitlebar.topRowLine(in: f.window))
-            #expect(abs(try pillCenterFromTop(f) - line.centerY) <= 0.5, "the controls' line is the pill's center")
         }
     }
 

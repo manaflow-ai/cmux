@@ -1,0 +1,11 @@
+{
+  "app": "iphone",
+  "caption": "On iPhone, a video attached in Chief shows its length, goes to Chief with its first frame and plays in the chat.",
+  "launch_args": ["-cmux-mobile-demo", "chief-videos-tour"],
+  "steps": [
+    {"title": "Chief opens and a sample video is made", "wait": 7},
+    {"title": "The video is attached, made ready and sent, and Chief answers", "wait": 7, "clip": true},
+    {"title": "The video plays from the conversation", "wait": 5}
+  ],
+  "crop": [0, 0.3, 1, 0.7]
+}

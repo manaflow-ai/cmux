@@ -13,7 +13,7 @@ import Testing
     @Test func turnResultNamesItsSeq() throws {
         let result = try json(#"{"seq":41,"dir":"mux","kind":"turn_result","msg":{"status":"completed","turnId":"t7"}}"#)
         let events = records.map(result)
-        guard case .turnResult("t7", .completed, nil, _)? = events.first else { Issue.record("no result"); return }
+        guard case .turnResult("t7", .completed, nil, _, _)? = events.first else { Issue.record("no result"); return }
         #expect(events.last == .turnSeq(turnId: "t7", seq: 41))
     }
 

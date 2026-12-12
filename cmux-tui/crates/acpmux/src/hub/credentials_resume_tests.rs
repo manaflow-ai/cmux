@@ -13,7 +13,7 @@ use std::time::Duration;
 const TOKEN: &str = "sk-ant-oat01-resume-token-value";
 
 fn hub_at(root: &Path) -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg = serde_json::from_value::<Config>(json!({
         "harnesses": {"claude-fake": {"argv": ["python3", fake], "family": "claude"}},
         "defaultHarness": "claude-fake"

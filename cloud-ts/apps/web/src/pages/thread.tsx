@@ -205,15 +205,14 @@ export function usageText(u: Usage | null | undefined): string {
 function GithubCard({ thread }: { thread: ThreadInfo }) {
   const st = useResource(`github.thread.${thread.id}`, () => github.threadStatus(thread.id), 30_000);
   const act = useAction();
-  const [tok, setTok] = useState("");
   const d = st.data;
-  if (!d || (!d.needs && d.githubLogin !== "carried" && !d.loginRejected)) return null;
+  if (!d || (!d.needs && d.githubLogin !== "carried")) return null;
   const reload = () => invalidate(`github.thread.${thread.id}`);
   if (d.githubLogin === "carried") {
     return (
       <div className="gh-card">
         <span className="small">
-          This thread is opted in to proxy {d.repo} through your GitHub login{d.githubUser ? ` (${d.githubUser})` : ""}. Scoped to this repository only — no token is stored on the Cloud VM.
+          This thread is opted in to proxy {d.repo} through your Mac GitHub login{d.githubUser ? ` (${d.githubUser})` : ""}. Scoped to this repository only — your token never leaves your Mac.
         </span>
         <button
           type="button"
@@ -232,13 +231,11 @@ function GithubCard({ thread }: { thread: ThreadInfo }) {
   return (
     <div className="gh-card" role="group" aria-label="GitHub access">
       <div className="small">
-        {d.loginRejected
-          ? "GitHub refused the login you provided. "
-          : d.needs === "not_connected"
-            ? `Your team has not connected the cmux GitHub App, so the agent cannot push to ${d.repo} or read it if it is private.`
-            : d.needs === "not_configured"
-              ? "GitHub App is not set up on this server."
-              : `The connected cmux GitHub App cannot reach ${d.repo}.`}
+        {d.needs === "not_connected"
+          ? `Your team has not connected the cmux GitHub App, so the agent cannot push to ${d.repo} or read it if it is private.`
+          : d.needs === "not_configured"
+            ? "GitHub App is not set up on this server."
+            : `The connected cmux GitHub App cannot reach ${d.repo}.`}
       </div>
       {d.needs !== "not_configured" && (
         <div className="gh-card-primary">
@@ -251,31 +248,8 @@ function GithubCard({ thread }: { thread: ThreadInfo }) {
         </div>
       )}
       <div className="small muted">
-        Or opt in to proxy only {d.repo} with your own GitHub login for this thread (not shared by default; no token is stored on the Cloud VM):
+        Or enable the opt-in repo-scoped Mac GitHub proxy (<code>cloud.useMyGitHubLogin</code>) in cmux Settings on your Mac — your GitHub token never leaves your Mac.
       </div>
-      <form
-        className="toolbar"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (await act.run(() => github.carryLogin(thread.id, tok.trim()))) {
-            setTok("");
-            reload();
-          }
-        }}
-      >
-        <input
-          className="input sm grow"
-          type="password"
-          autoComplete="off"
-          placeholder="GitHub token (opt-in, repo-scoped proxy for this thread; never stored on the VM)"
-          value={tok}
-          onChange={(e) => setTok(e.target.value)}
-          aria-label="GitHub token"
-        />
-        <button type="submit" className="btn sm" disabled={act.pending || !tok.trim()}>
-          Use my GitHub login
-        </button>
-      </form>
       <ErrorNote>{act.error}</ErrorNote>
     </div>
   );

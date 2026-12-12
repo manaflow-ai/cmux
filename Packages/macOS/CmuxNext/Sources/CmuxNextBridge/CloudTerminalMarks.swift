@@ -21,7 +21,7 @@ public final class CloudTerminalMarks {
 
     /// The terminal on `surface` is a Cloud machine's shell, opened from `chat` (nil: not known).
     public func mark(_ surface: SurfaceID, chat: Chat? = nil) {
-        surfaces.insert(surface)
+        if !surfaces.contains(surface) { surfaces.insert(surface) } // a mark already there wakes no strip item
         if let chat { terminalChats[surface] = chat }
     }
 

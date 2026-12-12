@@ -1,0 +1,173 @@
+//! Part of `Hub`, under `cancel.rs`. An Antigravity chat's Stop stops only its main agent.
+//!
+//! Leo, 2026-12-10: "gemini agy: acpmux send and stop stops subagents. we can just stop the main
+//! one instead of stopping subagents".
+//!
+//! `agy acp` answers ACP `session/cancel` with `ForceStopCascadeTree`: the chat's conversation and
+//! every subagent under it are cancelled, their background tasks killed. Its log says so, one line
+//! per conversation: "Cancel requested for cascade <id> (kill_background_tasks=true)". So a Stop,
+//! a Send now (which stops the running turn) and acpmux's own end of a turn it reads as stalled
+//! (`stalled_turn.rs`: agy waiting on its subagents sends nothing), each meant for the main
+//! agent's turn, also ended every subagent it had started (a probe with a real agy: a subagent's heartbeat file
+//! stopped growing at the cancel).
+//!
+//! The language server inside the same `agy` process also takes `CancelCascadeInvocation` for one
+//! conversation, with `killBackgroundTasks: false`: the main agent's step ends, and its subagents
+//! and background commands run on and report back to it (same probe: the heartbeat kept growing,
+//! and the next prompt was answered). So an Antigravity chat's interrupt goes there first
+//! ([`Hub::cancel_main_only`]). The language server's loopback HTTP port is the one agy wrote in
+//! its own log for the agent's process (`<store>/log/acp-server-<time>-<pid>.log`, "Language
+//! server listening on random port at N for HTTP"); no process is inspected. Only when that call
+//! is not answered 200 (an `agy` without it, a hosted agent with no pid here, no log) does the
+//! agent get `session/cancel`, as before.
+//!
+//! agy can leave the stopped prompt open while its subagents run; the Stop's escalation then ends
+//! acpmux's turn itself and keeps the process (`cancel.rs`, `stop_escalated` step `spared`, reason
+//! `main_only`), so the subagents are never ended by a restart either. agy answers the old prompt
+//! when the next one arrives.
+
+use super::*;
+use std::io::Read as _;
+use std::path::Path;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+/// The language server's call that cancels one conversation, not its tree.
+const CANCEL_ONE: &str = "/exa.language_server_pb.LanguageServerService/CancelCascadeInvocation";
+
+/// The whole main-only cancel, log read included: past it the agent gets `session/cancel`.
+// timeout: past it the Stop falls back to ACP session/cancel, as before.
+const MAIN_ONLY_BUDGET: Duration = Duration::from_secs(3);
+
+/// How much of agy's log is read for the port: it is written in the log's first lines.
+const LOG_HEAD: u64 = 256 * 1024;
+
+impl Hub {
+    /// For an Antigravity chat's agent: cancel only its main conversation `sid`, sparing its
+    /// subagents and background commands. True when agy took it; false for any other harness, and
+    /// when it could not be reached, so the caller sends `session/cancel` as before.
+    /// No `self`: the stalled-turn end calls it from a task it spawned (`stalled_turn.rs`).
+    pub(in crate::hub) async fn cancel_main_only(
+        session: &Session,
+        child: &ChildAgent,
+        sid: &str,
+    ) -> bool {
+        if child.translator.is_some() || !Self::may_stop_main_only(session) {
+            return false;
+        }
+        let Some(pid) = child.pid else { return false };
+        let logs = agy_logs();
+        match tokio::time::timeout(MAIN_ONLY_BUDGET, cancel_one(logs, pid, sid)).await {
+            Ok(Ok(port)) => {
+                tracing::info!(session = %session.id, port, "antigravity: stopped the main agent only; its subagents run on");
+                true
+            }
+            Ok(Err(why)) => {
+                tracing::info!(session = %session.id, why, "antigravity: no main-only stop; sending session/cancel");
+                false
+            }
+            Err(_) => {
+                tracing::info!(session = %session.id, "antigravity: the main-only stop did not answer; sending session/cancel");
+                false
+            }
+        }
+    }
+}
+
+impl Hub {
+    /// Whether `session` is an Antigravity chat, whose interrupt may stop only its main agent
+    /// ([`Hub::cancel_main_only`]).
+    pub(in crate::hub) fn may_stop_main_only(session: &Session) -> bool {
+        session.read_meta(super::super::stream::is_antigravity_meta)
+    }
+}
+
+/// Where agy writes its logs: `<store>/log` (a test names its own folder).
+fn agy_logs() -> std::path::PathBuf {
+    #[cfg(test)]
+    if let Some(dir) = AGY_LOGS_FOR_TEST.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        return dir;
+    }
+    crate::adopt::HarnessHomes::from_env().antigravity.join("log")
+}
+
+/// The log folder a test's stand-in agy writes to, in place of the person's store.
+// test-hook-allow: holds no hook; a path every test that sets it sets to the same per-process folder (get_or_insert), and none clears it
+#[cfg(test)]
+pub(in crate::hub) static AGY_LOGS_FOR_TEST: std::sync::Mutex<Option<std::path::PathBuf>> =
+    std::sync::Mutex::new(None);
+
+/// `CancelCascadeInvocation` for conversation `cascade` on the language server of agy process
+/// `pid`, whose log is in `logs`; the port that took it.
+async fn cancel_one(logs: std::path::PathBuf, pid: u32, cascade: &str) -> Result<u16, String> {
+    let port = tokio::task::spawn_blocking(move || http_port(&logs, pid))
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| format!("no language server port in agy's log for process {pid}"))?;
+    let body = json!({"cascadeId": cascade, "killBackgroundTasks": false}).to_string();
+    match post(port, &body).await {
+        Ok(true) => Ok(port),
+        Ok(false) => Err(format!("port {port} refused the cancel")),
+        Err(e) => Err(format!("port {port}: {e}")),
+    }
+}
+
+/// The HTTP port in the newest `acp-server-<time>-<pid>.log` in `logs`.
+fn http_port(logs: &Path, pid: u32) -> Option<u16> {
+    let suffix = format!("-{pid}.log");
+    let newest = std::fs::read_dir(logs)
+        .ok()?
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.starts_with("acp-server-") && name.ends_with(&suffix))
+        .max()?;
+    let mut head = Vec::new();
+    std::fs::File::open(logs.join(newest)).ok()?.take(LOG_HEAD).read_to_end(&mut head).ok()?;
+    port_in_log(&String::from_utf8_lossy(&head))
+}
+
+/// The last port a "listening on random port at N for HTTP" line of agy's log names.
+fn port_in_log(text: &str) -> Option<u16> {
+    text.lines()
+        .filter_map(|line| {
+            let (_, rest) = line.split_once("listening on random port at ")?;
+            rest.trim_end().strip_suffix(" for HTTP")?.trim().parse().ok()
+        })
+        .last()
+}
+
+/// Whether a Connect JSON POST of `body` to [`CANCEL_ONE`] on `127.0.0.1:port` is answered 200.
+async fn post(port: u16, body: &str) -> std::io::Result<bool> {
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
+    let request = format!(
+        "POST {CANCEL_ONE} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\n\
+         Connect-Protocol-Version: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await?;
+    let mut head = Vec::with_capacity(64);
+    let mut buf = [0u8; 256];
+    while !head.contains(&b'\n') && head.len() < 1_024 {
+        let n = stream.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        head.extend_from_slice(&buf[..n]);
+    }
+    Ok(answered_ok(&head))
+}
+
+/// Whether an HTTP answer's status line says 200.
+fn answered_ok(head: &[u8]) -> bool {
+    let line = head.split(|&b| b == b'\n').next().unwrap_or_default();
+    let mut words = line.split(|&b| b == b' ');
+    words.next().is_some_and(|v| v.starts_with(b"HTTP/")) && words.next() == Some(b"200".as_slice())
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "antigravity_stop_tests.rs"]
+mod tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "antigravity_stop_hub_tests.rs"]
+mod hub_tests;

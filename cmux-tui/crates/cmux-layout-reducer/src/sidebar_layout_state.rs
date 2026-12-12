@@ -24,6 +24,13 @@
 //! parent index (-1: none), then the inserted rows as one run. The caller replaces `removed` rows at `at` with the
 //! inserted ones, moves every row after them by dy, gives the `renumbered` rows right after the inserted ones their
 //! indices, and sets the header row's count and fold flag.
+//!
+//! An insert or a removal that says whether the session tree's keycaps are shown (`keycaps`) is answered a delta
+//! with one more part after the inserted rows: `u32` earlier, then per row `u32` its position (after the change),
+//! `u32` sibling index and `i32` parent index. Those are the rows above the change whose node indices moved with it:
+//! under the session tree a sub-session draws right under its parent, so a later node's row can stand above. A
+//! caller that does not say gets the delta without that part, and under a session tree a refusal: it could not
+//! follow those rows.
 
 use crate::sidebar_layout_bytes::{self as bytes, Reader};
 use crate::sidebar_layout_engine::{
@@ -89,6 +96,9 @@ pub struct InsertOp {
     pub pending: Vec<usize>,
     #[serde(default)]
     pub active: Option<String>,
+    /// Whether the session tree's keycaps are shown. Not said: no splice under a session tree, and no earlier part.
+    #[serde(default)]
+    pub keycaps: Option<bool>,
 }
 
 /// The loose workspace row of `node` taken out; `section` as the removal left it.
@@ -100,6 +110,9 @@ pub struct RemoveOp {
     pub workspace: Workspace,
     #[serde(default)]
     pub active: Option<String>,
+    /// As [`InsertOp::keycaps`].
+    #[serde(default)]
+    pub keycaps: Option<bool>,
 }
 
 /// `group` folded or opened; `section` lists the group and the groups under it (what `fold` reads of it).
@@ -204,20 +217,26 @@ impl LayoutState {
             return Outcome::Stale;
         };
         let Ok(op) = serde_json::from_slice::<Op>(request) else { return Outcome::Invalid };
+        // Whether the caller reads the earlier rows' part (it said what the rule needs to move them).
+        let mut follows_earlier = false;
         let spliced = match op {
             Op::Insert(op) => {
                 config.options.active_workspace_id = op.active.clone();
+                follows_earlier = op.keycaps.is_some();
                 insert(layout, &op, config)
             }
             Op::Remove(op) => {
                 config.options.active_workspace_id = op.active.clone();
+                follows_earlier = op.keycaps.is_some();
+                let (shell, o) = (op.section.shell(), &config.options);
                 remove_loose_from(
                     layout,
-                    &op.section.shell(),
+                    &shell,
                     op.node,
                     &op.workspace,
                     &config.metrics,
-                    &config.options,
+                    o,
+                    op.keycaps,
                 )
             }
             Op::Fold(op) => {
@@ -234,6 +253,9 @@ impl LayoutState {
         };
         let Some(spliced) = spliced else { return Outcome::Refused };
         write_delta(&mut self.reply, layout, &spliced);
+        if follows_earlier {
+            write_earlier(&mut self.reply, layout, &spliced);
+        }
         self.advance();
         Outcome::Applied
     }
@@ -265,15 +287,8 @@ fn insert(layout: &mut IndexedLayout, op: &InsertOp, config: &Config) -> Option<
         Some(before) if before < shell.nodes => Some(sent(before)?),
         _ => None,
     };
-    insert_loose_between(
-        layout,
-        &shell,
-        &op.workspace,
-        next,
-        previous,
-        &config.metrics,
-        &config.options,
-    )
+    let (m, o) = (&config.metrics, &config.options);
+    insert_loose_between(layout, &shell, op.node, &op.workspace, next, previous, m, o, op.keycaps)
 }
 
 fn position(at: Option<usize>) -> i32 {
@@ -303,6 +318,21 @@ fn write_delta(out: &mut Vec<u8>, layout: &IndexedLayout, spliced: &Spliced) {
     bytes::put_rows(out, l.rows.iter().skip(spliced.at).take(spliced.inserted));
 }
 
+/// The delta's last part: the rows above the change whose node indices it moved.
+fn write_earlier(out: &mut Vec<u8>, layout: &IndexedLayout, spliced: &Spliced) {
+    let rows = &layout.layout().rows;
+    let earlier = spliced.earlier.iter().filter_map(|&at| rows.get(at).map(|row| (at, row)));
+    bytes::put_u32(out, bytes::count(earlier.clone().count()));
+    for (at, row) in earlier {
+        bytes::put_u32(out, bytes::count(at));
+        bytes::put_u32(out, bytes::count(row.sibling_index));
+        bytes::put_i32(out, position(row.parent_index));
+    }
+}
+
 #[cfg(test)]
 #[path = "sidebar_layout_state_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "sidebar_layout_state_tree_tests.rs"]
+mod tree_tests;

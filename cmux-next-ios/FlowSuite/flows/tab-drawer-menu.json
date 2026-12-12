@@ -1,0 +1,28 @@
+{
+  "id": "tab-drawer-menu",
+  "title": "The tab's menu (the drawer out of its chip) holds about half of the tab's actions with its look, bar and order unchanged, every row of it does what it says for agent, terminal and browser tabs in light and dark, and the rows it left out are still in the command palette",
+  "source": [
+    "aziz:2026-12-05-tab-drawer-cleanup"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/TabDrawerMenuTests"
+  ],
+  "ui": [
+    "TabDrawerUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabDrawer.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/TabDrawerLayout.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsKitTab.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+Menus.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+Palette.swift",
+    "cmux-next-ios/UITests/TabDrawerUITests.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsDataSource.swift"
+  ],
+  "swift": [
+    {
+      "package": "Packages/iOS/CmuxTabsKit",
+      "filter": "TabDrawerLayoutTests"
+    }
+  ]
+}

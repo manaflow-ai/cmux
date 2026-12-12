@@ -14,8 +14,8 @@
 //! `ACPMUX_GH_WRITE_LEAK_WORDS` names (say, the caller's own machine names); a title or body naming one, or a
 //! readable agent link, is refused unless `--private` says the repo is private.
 
-use crate::cli::output::print_json;
 use crate::daemon::connect;
+use crate::output::print_json;
 use crate::rpc::method;
 use anyhow::{Result, bail};
 use serde_json::{Map, Value, json};
@@ -103,7 +103,7 @@ pub async fn run(args: GhWriteArgs, json_out: bool) -> Result<()> {
     }
     let _ = std::io::stdout().flush();
     if code != 0 {
-        crate::cli::errors::exit_code(i32::try_from(code).unwrap_or(1));
+        crate::errors::exit_code(i32::try_from(code).unwrap_or(1));
     }
     Ok(())
 }

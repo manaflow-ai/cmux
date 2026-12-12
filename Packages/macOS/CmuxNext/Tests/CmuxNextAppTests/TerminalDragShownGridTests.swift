@@ -6,9 +6,9 @@ import CmuxNextTestSupport
 import Testing
 
 /// During a divider drag each terminal's program gets new grids while the divider moves (cmux-ad m29), and after the
-/// release's landing its newest grid is its view's. Since RESIZE P0 12 (m55, "terminals: zero lag") a drag's grid goes
-/// with the size asked of Ghostty and the presenter holds that size's frame for the program's redraw
-/// (`TerminalResizeProgramHoldTests`); before, the grid waited until its size showed, so the program redrew a refresh late.
+/// release's landing its newest grid is its view's. Since RESIZE P0 12 a drag's grid goes with the size asked of
+/// Ghostty; before, the grid waited until its size showed, so the program redrew a refresh late. That size's frame
+/// shows as soon as Ghostty drew it, whatever the program does (`TerminalResizeFullScreenProgramTests`).
 ///
 /// S4's rig on a display (`TerminalKeyResizeFrameTests.PaneScreen`, its daemon announcing each grid); a drag of the split's
 /// divider 6 pt left per frame for 40 frames, paced 12 ms apart in real time (the coalescer's windows close as in a

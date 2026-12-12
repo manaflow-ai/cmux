@@ -79,10 +79,22 @@ public struct LayoutSizingBatch {
         }
     }
 
-    static func finishSync(previous: [LayoutScreen], newScreens: [LayoutScreen], landed: Set<PaneID>, in model: LayoutModel) {
+    /// The shown closes that left the daemon's tree in `newScreens`, and those of them whose command
+    /// carried `close_sizing` (`PaneCloseHold.sizedByDaemon`), read before the snapshot resolves the holds.
+    static func landedCloses(_ closes: [PaneID: PaneCloseHold], in newScreens: [LayoutScreen]) -> (all: Set<PaneID>, sizedByDaemon: Set<PaneID>) {
+        let landed = Set(closes.keys.filter { pane in !newScreens.contains { $0.contains(pane) } })
+        return (landed, landed.filter { closes[$0]?.sizedByDaemon != false })
+    }
+
+    static func finishSync(previous: [LayoutScreen], newScreens: [LayoutScreen], landed: Set<PaneID>,
+                           sizedByDaemon: Set<PaneID>, in model: LayoutModel) {
         // Keep fenced fallback close-sizing active for un-shown external closes (shell exit / Ctrl+D / CLI);
         // shown UI closes are in `landed` (ignored) and daemon-equalized closes emit 0 ratio/width changes.
-        model.applyCloseSizing(from: previous, to: newScreens, landed: landed)
+        // An atomic-close daemon sizes only closes whose command carries `close_sizing`: a pane a tab move
+        // emptied lands unsized (33/66 after a 3-pane merge, #77094), so it is sized here like an un-shown close.
+        // Without atomic close sizing every shown close is in `landed`: `noteLandedCloses` sized it.
+        let skipped = model.atomicCloseSizing ? sizedByDaemon : landed
+        model.applyCloseSizing(from: previous, to: newScreens, landed: skipped)
         if !model.atomicCloseSizing { model.flushLandedCloseSizes() }
     }
 }

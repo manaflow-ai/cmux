@@ -192,6 +192,49 @@ await requireBrowserLane("composer-shift-enter-every-state.test.ts", async () =>
             await page.close();
           });
 
+        test("after pasting an HTML table, exits the table onto a new line below it", async () => {
+          const page = await newChat(engine);
+          await page.evaluate((editorSelector) => {
+            const target = document.querySelector<HTMLElement>(editorSelector)!;
+            const data = new DataTransfer();
+            data.setData(
+              "text/html",
+              "<table><thead><tr><th>Name</th><th>Role</th></tr></thead><tbody><tr><td>Ada</td><td>Engineer</td></tr></tbody></table>",
+            );
+            data.setData("text/plain", "Name\tRole\nAda\tEngineer");
+            target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+          }, COMPOSER_EDITOR);
+          await page.locator(`${COMPOSER_EDITOR} table`).waitFor({ timeout: 5_000 });
+          const pasted = await read(page);
+          expect(pasted.text).toBe("Name\nRole\nAda\nEngineer");
+          // Caret sits at the end of the last table cell right after paste: key exits below the table.
+          await addsLine(page, key, pasted.text.length);
+          await page.keyboard.type("follow up", { delay: 5 });
+          expect((await read(page)).text).toBe("Name\nRole\nAda\nEngineer\nfollow up");
+          // A second press on the line below the table adds another blank line normally.
+          await addsLine(page, key, "Name\nRole\nAda\nEngineer\nfollow up".length);
+          // From a header cell when a non-empty paragraph follows, inserts a blank line below the table.
+          await page.locator(`${COMPOSER_EDITOR} th`).first().click();
+          await page.keyboard.press(key);
+          await page.keyboard.type("between", { delay: 5 });
+          const between = await read(page);
+          expect(between.text).toBe("Name\nRole\nAda\nEngineer\nbetween\nfollow up\n");
+          expect(between.sent).toBe(0);
+          await page.close();
+        });
+
+        test("in a table that already has an empty line below it, moves into that line", async () => {
+          const page = await newChat(engine);
+          await draft(page, "| Name | Role |\n| --- | --- |\n| Ada | Engineer |\n\n");
+          await page.locator(`${COMPOSER_EDITOR} td`).first().click();
+          await page.keyboard.press(key);
+          await page.keyboard.type("below", { delay: 5 });
+          const after = await read(page);
+          expect(after.text).toBe("Name\nRole\nAda\nEngineer\nbelow");
+          expect(after.sent).toBe(0);
+          await page.close();
+        });
+
         test("while a composition the field never saw end is still open", async () => {
           const page = await newChat(engine);
           await page.keyboard.type(">", { delay: 5 });

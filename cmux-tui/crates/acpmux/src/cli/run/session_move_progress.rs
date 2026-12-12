@@ -16,7 +16,7 @@ static SENDING: Mutex<Option<(&'static str, u64, u64)>> = Mutex::new(None);
 
 /// `what` (`the folder's files`) of `total` bytes is about to go to the target.
 pub(super) fn begin(what: &'static str, total: u64) {
-    let base = crate::cli::hosts::STDIN_SENT.load(Relaxed);
+    let base = crate::hosts::STDIN_SENT.load(Relaxed);
     *SENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some((what, total, base));
 }
 
@@ -29,7 +29,7 @@ pub(super) fn end() {
 pub(super) fn suffix() -> String {
     let sending = *SENDING.lock().unwrap_or_else(|e| e.into_inner());
     sending.map_or_else(String::new, |(what, total, base)| {
-        let done = crate::cli::hosts::STDIN_SENT.load(Relaxed).saturating_sub(base).min(total);
+        let done = crate::hosts::STDIN_SENT.load(Relaxed).saturating_sub(base).min(total);
         text(what, done, total)
     })
 }
@@ -66,9 +66,9 @@ mod tests {
     #[test]
     fn a_send_shows_until_it_ends() {
         begin("the files", 1_000_000);
-        crate::cli::hosts::STDIN_SENT.fetch_add(500_000, Relaxed);
+        crate::hosts::STDIN_SENT.fetch_add(500_000, Relaxed);
         assert_eq!(suffix(), ", sending the files 0.5 of 1.0 MB (50%)");
-        crate::cli::hosts::STDIN_SENT.fetch_add(900_000, Relaxed);
+        crate::hosts::STDIN_SENT.fetch_add(900_000, Relaxed);
         assert!(suffix().ends_with("1.0 of 1.0 MB (100%)"), "never past its total: {}", suffix());
         end();
         assert_eq!(suffix(), "");

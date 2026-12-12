@@ -849,7 +849,7 @@ KEEP = {"_diag": 7 * 86400, "_work/_temp": 86400}
 OUTPUT_KEEP_S = 3 * 86400
 KEEP_OUTPUTS = 5  # newest *-testflight build folders; older ones beyond these go too (3-day rule aside)
 # The pre-rename build root (cnx -> cmux-mobile, 2026-10-20). Nothing reads it any more, but its
-# cargo target, xcframeworks and SwiftPM checkouts stayed on disk (cmux23 fell to 39.9 GiB free
+# cargo target, xcframeworks and SwiftPM checkouts stayed on disk (the builder mini fell to 39.9 GiB free
 # on 2026-10-22 and refused every archive job).
 LEGACY_ROOTS = (HOME / "cnx-ios-builds",)
 # Below this, an idle builder also trims its caches: failed builds' .work (source and DerivedData),
@@ -907,7 +907,7 @@ def _by_age(folder: Path, suffix: str = "") -> list[Path]:
 
 
 # Any of these means a build may be using the caches. `Runner.Worker` is matched anywhere: after a
-# self-update the runner starts it from `bin.<version>/`, not `bin/`, and cmux23 has no other runner.
+# self-update the runner starts it from `bin.<version>/`, not `bin/`, and the builder mini has no other runner.
 BUSY_PATTERNS = ("Runner.Worker", "testflight-build.sh", "build-xcframework.sh")
 
 

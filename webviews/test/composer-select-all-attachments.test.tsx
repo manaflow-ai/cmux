@@ -43,10 +43,10 @@ let dom: JSDOM;
 let root: Root | undefined;
 let host: HTMLElement;
 
-// The inline view: Select All, Copy and Cut carry the attachments with the text there. The strip
-// view (the default) keeps them apart from the text (composer-strip-view-keys.test.tsx).
+// The inline view (the default): Select All, Copy and Cut carry the attachments with the text there.
+// The strip view keeps them apart from the text (composer-strip-view-keys.test.tsx).
 beforeEach(() => setComposerSettings({ attachmentView: "inline" }));
-afterEach(() => setComposerSettings({ attachmentView: "strip" }));
+afterEach(() => setComposerSettings({ attachmentView: "inline" }));
 
 beforeAll(() => {
   dom = new JSDOM("<!doctype html><div id=root></div>", {

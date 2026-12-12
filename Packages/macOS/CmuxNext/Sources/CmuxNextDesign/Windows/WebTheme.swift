@@ -180,6 +180,10 @@ public nonisolated struct WebTheme: Equatable, Sendable {
             // find pill): the popup surface, mostly opaque, at the least alpha that keeps primary
             // and secondary text 4.5:1 over any backdrop, and its rim.
             "--cmux-card-tint": Self.css(cardMaterial.tint),
+            // A light theme over a picture: how much of the theme background a settled card lays under
+            // its rows (``WindowBackdrop/cardLift(_:)``), 0 elsewhere. The Settings page mixes its card
+            // fill by it, so the picture's colours stay behind the cards (Leo, 2026-12-11).
+            "--cmux-picture-card-lift": String(format: "%.3f", WindowBackdrop.current(tokens, reduceTransparency: reduceTransparency).cardLift(tokens)),
             "--cmux-card-rim": Borders.drawsLines ? Self.css(cardMaterial.rim) : "transparent",
             // A menu's veil (``GlassMenuMaterial/webClear(for:)``) as the share a web menu's own glass lets through:
             // glass.css lays the menu tint at 100% - (100% - its level tint) × this, so a web menu is as much denser
@@ -208,7 +212,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
             // color (`appearance.surfaces.sidebar`), else the separate chrome shade
             // (`appearance.sidebarSurface` separate), else none: by default the sidebar is the
             // window's own color, parted only by its line (`SidebarSurface.same`).
-            "--cmux-sidebar-surface": Self.sidebarSurface(tokens, backgrounds: backgrounds, windowTint: windowTint),
+            "--cmux-sidebar-surface": Self.sidebarSurface(tokens, reduceTransparency: reduceTransparency, backgrounds: backgrounds, windowTint: windowTint),
             "--cmux-hover": Self.css(tokens.hoverFill),
             // A pressed row's fill (`Palette.pressedFill`, `PopupRowView`'s press), so a web menu row
             // pressed is the native one's.
@@ -233,8 +237,8 @@ public nonisolated struct WebTheme: Equatable, Sendable {
             .merging(SidebarRowTokens.current.card.cssVariables(pageZoom: DesignSettings.shared.uiScale)) { own, _ in own }
             // The sidebar's workspace row (height, corner, inset): Settings rows match it.
             .merging(SidebarRowTokens.current.rowCSSVariables(pageZoom: DesignSettings.shared.uiScale)) { own, _ in own }
-            // Every button's corner, the tab's (Metrics.buttonCornerRadius): `--ds-radius-control` reads it.
-            .merging(["--cmux-button-radius": SidebarCardMetrics.px(Metrics.buttonCornerRadius / max(DesignSettings.shared.uiScale, 0.01))]) { own, _ in own }
+            // Control corner radii and Shell / Connected Tab Sheet in-card chat header clearance (`WebTheme+ShellChrome.swift`).
+            .merging(Self.chromeControlVariables) { own, _ in own }
             // The menu and popover look a theme file sets (`appearance.menu.*`, `appearance.popover.*`) as the
             // pages' look tokens (`--menu-*`, webviews/src/ui/README.md "Menu tokens a look sets", and
             // `--popover-*`): only the keys that are set, so an unset one leaves each page's own value.
@@ -256,7 +260,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
         slots = DesignSettings.shared.themeSlots
         fontSmoothing = Self.pageSmoothing(DesignSettings.shared.fontSmoothing, native: .chrome)
         wallpaperLight = BackdropImageStore.shared.light.pageStyle != nil
-        experiments = DesignSettings.shared.experiments
+        experiments = DesignSettings.shared.pageExperiments
         appFont = Self.appFontStack(DesignSettings.shared.appFont)
     }
 
@@ -332,8 +336,8 @@ public nonisolated struct WebTheme: Equatable, Sendable {
         style.id = 'cmux-theme';
         // ui.animations.web off (or the master switch off): every CSS transition and animation of
         // the page ends at once, so a page needs no code of its own to work with no motion.
-        var still = 'html[data-cmux-motion="off"]';
-        style.textContent = 'html{background:var(--cmux-surface-background) !important}' +
+        var still = 'html[data-cmux-motion="off"]', fill = 'var(--cmux-surface-background)';
+        style.textContent = 'html{background:' + (window.cmuxSeeThroughPage ? 'linear-gradient(' + fill + ',' + fill + ')' : fill) + ' !important}' +
           'body{background:transparent !important}' +
           still + ' *,' + still + ' *::before,' + still + ' *::after,' + still +
           '{transition-duration:0s !important;transition-delay:0s !important;animation-duration:0s !important;' +
@@ -444,12 +448,14 @@ public nonisolated struct WebTheme: Equatable, Sendable {
           pendingPayload = null; // a theme applied since wins over one still waiting for the root
           ensureStyle();
           var first = window.cmuxTheme.current === null;
+          var instant = first || document.hidden || root.hasAttribute('data-cmux-page-hidden');
           var space = payload.transition && payload.transition.space;
           var names = [];
           for (var key in payload.variables) if (register(key, payload.variables[key])) names.push(key);
-          // The first theme of a page shows at once (no fade in from transparent): the values
+          // The first theme of a page and updates while hidden show at once (no fade in from
+          // transparent, and no frozen mid-transition color in a hidden WKWebView): the values
           // land with no transition, a style read commits them, then the transition turns on.
-          if (first) setTransition(null, names);
+          if (instant) setTransition(null, names);
           for (var name in payload.variables) {
             var value = registered[name] ? colorValue(payload.variables[name], space) : payload.variables[name];
             // Only the variables that changed: an unchanged one restyles nothing.
@@ -465,7 +471,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
               root.style.removeProperty(old);
             }
           }
-          if (first && names.length) getComputedStyle(root).getPropertyValue(names[0]);
+          if (instant && names.length) getComputedStyle(root).getPropertyValue(names[0]);
           setTransition(payload.transition, names);
           root.style.colorScheme = payload.colorScheme;
           if (payload.scrollers) root.setAttribute('data-scrollers', payload.scrollers);
@@ -502,7 +508,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
           for (var filled in decorations) root.setAttribute('data-cmux-decoration-' + filled, decorations[filled]);
           window.cmuxTheme.current = payload;
           window.dispatchEvent(new CustomEvent('cmux-theme', { detail: payload }));
-          if (!first) settled(payload);
+          if (!instant) settled(payload);
         },
         // The wallpaper still the page's glass lenses (GlassBackdropFeed): each push carries only
         // what changed, merged over the last state, then `cmux-backdrop` tells the page.
@@ -560,15 +566,25 @@ public nonisolated struct WebTheme: Equatable, Sendable {
     /// (`Palette.folderTabFill`'s test, in this scope's light or dark).
     @MainActor
     static func drawsFolderTabs(_ tokens: ThemeTokens) -> Bool {
-        CornerFlush.current.isOn && Metrics.mainPaneChromeShade(isDark: tokens.isDark, tokens: tokens) >= Metrics.folderTabMinimumShade
+        // In Shell and Connected Tab Sheet, Settings sits inside its own rounded content card with a
+        // unified surface (`sidebarSurface == "transparent"`), so it uses pill selection rather than folder cutouts.
+        guard !CornerFlush.isShellActive else { return false }
+        return CornerFlush.current.isOn && Metrics.mainPaneChromeShade(isDark: tokens.isDark, tokens: tokens) >= Metrics.folderTabMinimumShade
     }
 
     @MainActor
-    static func sidebarSurface(_ tokens: ThemeTokens, backgrounds: SurfaceBackgrounds, windowTint: Double) -> String {
+    static func sidebarSurface(_ tokens: ThemeTokens, reduceTransparency: Bool = false,
+                               backgrounds: SurfaceBackgrounds, windowTint: Double) -> String {
         if let fill = backgrounds.fill(for: .sidebar, tokens: tokens, windowTint: windowTint) { return css(fill) }
-        let shade = Metrics.mainPaneChromeShade(isDark: tokens.isDark, tokens: tokens)
-        // Black, or Subtle Tone's ink (`Metrics.drawsInkFrame`), as the native shade draws it.
-        let ink = Metrics.drawsInkFrame ? tokens.textPrimary : ThemeRGB(red: 0, green: 0, blue: 0, alpha: 1)
+        // In Shell and Connected Tab Sheet, Settings sits inside its own rounded content card; keep its sidebar
+        // on the card's surface instead of painting a second nested slab inside the card.
+        if CornerFlush.isShellActive { return "transparent" }
+        let isFrosted = !WindowBackdrop.current(tokens, reduceTransparency: reduceTransparency).panesPaintBackground && !reduceTransparency
+        let shade = Metrics.mainPaneChromeShade(isDark: tokens.isDark, tokens: tokens, frosted: isFrosted)
+        // Match MainPaneChromeShadeView / Metrics.chromeFrameInk: black recess over dark wallpapers or when
+        // drawsInkFrame is off, otherwise Subtle Tone's theme ink.
+        let ink = (Metrics.drawsInkFrame && !(isFrosted && tokens.isDark))
+            ? tokens.textPrimary : ThemeRGB(red: 0, green: 0, blue: 0, alpha: 1)
         return shade > 0 ? css(ink.withAlpha(Double(shade))) : "transparent"
     }
 
@@ -592,7 +608,9 @@ public nonisolated struct WebTheme: Equatable, Sendable {
     public static var pushInputs: [String] {
         let design = DesignSettings.shared
         return [Borders.current.mode.rawValue, design.fontSmoothing.rawValue, design.appFont ?? "", "\(design.liquidGlass)", "\(design.previousGlass)", "\(design.menuLook)", "\(ChromeTunables.dividerStrength.value)", design.effectiveTitleAreaTone.rawValue,
-                "\(design.titleAreaContrast)", "\(Metrics.mainPaneChromeShade(isDark: false))", "\(Metrics.mainPaneChromeShade(isDark: true))"]
+                "\(design.titleAreaContrast)", CornerFlush.current.rawValue, TabLayoutStyle.current.rawValue,
+                "\(Metrics.mainPaneChromeShade(isDark: false, frosted: false))", "\(Metrics.mainPaneChromeShade(isDark: true, frosted: false))",
+                "\(Metrics.mainPaneChromeShade(isDark: false, frosted: true))", "\(Metrics.mainPaneChromeShade(isDark: true, frosted: true))"]
     }
 
     /// The glass secondary ink's share of the text as a color-mix percentage (``GlassMenuMaterial/webSecondaryInk(for:)``).

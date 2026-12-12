@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::version_report::{DISTRIBUTION_VERSION, InstallChannel};
+use crate::version_report::{InstallChannel, distribution_version};
 
 /// The cmux-next app's Sentry project (`CrashReporter.dsn`, manaflow/cmuxterm-macos).
 const DSN: &str = "https://ecba1ec90ecaee02a102fba931b6d2b3@o4507547940749312.ingest.us.sentry.io/4510796264636416";
@@ -62,8 +62,9 @@ impl Dsn {
 
     fn auth_header(&self) -> String {
         format!(
-            "Sentry sentry_version=7, sentry_key={}, sentry_client=cmux-tui/{DISTRIBUTION_VERSION}",
-            self.public_key
+            "Sentry sentry_version=7, sentry_key={}, sentry_client=cmux-tui/{}",
+            self.public_key,
+            distribution_version()
         )
     }
 }
@@ -209,7 +210,7 @@ pub(super) fn event_for(line: &str, source: &Source, home: Option<&str>) -> Opti
     }
     let version = text("version")
         .filter(|_| source.line_version_is_release)
-        .unwrap_or_else(|| DISTRIBUTION_VERSION.to_string());
+        .unwrap_or_else(|| distribution_version().to_string());
     let at_ms = record.get("at_ms").and_then(Value::as_u64).unwrap_or_default();
     if record.get("kind").and_then(Value::as_str) == Some("client-hang") {
         // A UI-loop hang of the interactive client (ui_watchdog): a warning, one issue per
@@ -445,7 +446,7 @@ pub(super) fn start(logs: Vec<PathBuf>) -> Option<Forwarder> {
         channel: executable.as_deref().map_or(InstallChannel::Other, InstallChannel::detect),
         managed_forced: &managed.forced,
         settings: settings.as_ref(),
-        release_build: test_dsn.is_some() || crate::version_report::RELEASE_STAMPED,
+        release_build: test_dsn.is_some() || crate::version_report::release_stamped(),
         env: &env,
     });
     if let Consent::Off(reason) = decision {

@@ -184,12 +184,12 @@ test("showing the page again reads the usage again", async () => {
 const plan: NonNullable<CloudUsage["plan"]> = {
   plan_id: "next_plus",
   kind: "monthly",
-  included_minutes: 90_000,
-  released_minutes: 22_500,
+  included_minutes: 9_000,
+  released_minutes: 2_250,
   next_release_at: Date.UTC(2026, 10, 8),
-  used_minutes: 93_600,
+  used_minutes: 12_600,
   remaining_minutes: 0,
-  percent: 104,
+  percent: 140,
   overage_minutes: 3_600,
   overage_usd: 1.2,
   overage_vcpu_hour_usd: 0.02,
@@ -201,11 +201,11 @@ test("the allowance reads the server's minutes and drops what it cannot show", (
   expect(usageAllowance({ ...usage, plan: null })).toBeUndefined();
   expect(usageAllowance({ ...usage, plan })).toEqual({
     kind: "monthly",
-    included: 90_000,
-    released: 22_500,
-    used: 93_600,
+    included: 9_000,
+    released: 2_250,
+    used: 12_600,
     remaining: 0,
-    percent: 104,
+    percent: 140,
     overageMinutes: 3_600,
     overageUsd: 1.2,
     nextReleaseAt: Date.UTC(2026, 10, 8),
@@ -236,8 +236,8 @@ test("with the switch on, This month shows the plan's minutes, the release and t
     const { store, unsubscribe } = await open(provider);
     const html = panel(store);
     expect(html).toContain("cloud-month-allowance");
-    expect(html).toContain("of 90,000 min");
-    expect(html).toContain("22,500 min released so far");
+    expect(html).toContain("of 9,000 min");
+    expect(html).toContain("2,250 min released so far");
     expect(html).toContain("3,600 min past the plan");
     expect(html).not.toContain("Pass ends");
     // Every placeholder is filled; none reaches the screen.

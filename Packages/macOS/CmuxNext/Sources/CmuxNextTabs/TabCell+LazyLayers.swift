@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextIcons
 import QuartzCore
 
 // Layers a tab needs only sometimes, created on first need and removed when
@@ -35,57 +36,49 @@ extension TabCell {
         themeScope.perform { badgeLayer.backgroundColor = badgeColor?.cgColor }
     }
 
-    func makeCloseLayers() -> (background: CALayer, glyph: CAShapeLayer) {
+    func makeCloseLayers() -> (background: CALayer, glyph: CALayer) {
         if let closeBackgroundLayer, let closeGlyphLayer { return (closeBackgroundLayer, closeGlyphLayer) }
         let background = CALayer()
         background.cornerCurve = .continuous
-        background.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()] // Helium: no fade
-        let glyph = CAShapeLayer()
+        background.actions = Self.noActions
+        let glyph = CALayer()
         glyph.actions = Self.noActions
-        glyph.fillColor = nil
-        glyph.lineWidth = Metrics.space1 * 0.65
-        glyph.lineCap = .round
+        glyph.contentsGravity = .resizeAspect
         glyph.contentsScale = scale
         layer.insertSublayer(background, above: titleLayer)
         layer.insertSublayer(glyph, above: background)
         closeBackgroundLayer = background
         closeGlyphLayer = glyph
-        applyCloseColors()
+        applyCloseColors(animated: false)
         return (background, glyph)
     }
 
-    func applyCloseColors() {
+    func applyCloseColors(animated: Bool = false) {
         guard let closeBackgroundLayer, let closeGlyphLayer else { return }
-        if metrics.closeColors.isSet { return TabCloseThemeColors(cell: self).apply() } // the theme's close colors (`appearance.tabClose.*`)
+        if metrics.closeColors.isSet { return TabCloseThemeColors(cell: self).apply(animated: animated) } // the theme's close colors (`appearance.tabClose.*`)
         themeScope.perform {
-            // Helium (Chromium's tab_close_button.cc): the x is the title's color, hovered or not; the hover fill is the tab's most-contrasting ink, black or white, at 16 % (pressed 14 %), shown at once.
-            closeGlyphLayer.strokeColor = (isSelected ? Palette.textPrimary : Palette.textSecondary).cgColor
+            // Match the sidebar workspace row's close button (`SidebarIconButton.rowClose` + `ChromeHover`):
+            // icon-pack `.actionClose` tinted secondary at rest and primary on hover/press, over the shared
+            // `ChromeHover` fill (`Palette.hoverFill` / `Palette.pressedFill`).
+            let tint = isCloseHovered || isClosePressed ? Palette.textPrimary : Palette.textSecondary
+            closeGlyphTint = tint
+            closeGlyphLayer.removeAnimation(forKey: ColorTransition.layerKey)
+            closeGlyphLayer.mask = nil
+            closeGlyphLayer.backgroundColor = nil
+            closeGlyphLayer.contentsScale = scale
+            closeGlyphLayer.contents = TabPackIconCache.shared.image(name: .actionClose, tint: tint, size: metrics.closeGlyphSize, scale: scale)
             // The `disc` treatment draws the fill while the x stands in for the status, so it reads as a button there.
             let disc = metrics.hoverCloseSwap == .disc && visibility.closeReplacesStatus
-            let percent = BrowserChromeTuning.value(.closeHoverOpacity) - (isClosePressed ? 2 : 0)
-            closeBackgroundLayer.backgroundColor = isCloseHovered || disc || isClosePressed
-                ? Self.closeHoverInk(dark: themeScope.tokens.isDark).withAlphaComponent(max(0, percent) / 100).cgColor : nil
+            let fill = ChromeHover.fillColor(.init(hovering: isCloseHovered || disc, pressed: isClosePressed))
+            ChromeHover.paint(closeBackgroundLayer, fill, animated: animated, pressed: isClosePressed)
         }
     }
-
-    /// The x's hover and pressed ink: the color with the most contrast on the tab, white on a dark theme and black on a
-    /// light one (Chromium's `color_utils::GetColorWithMaxContrast`, which tab_close_button.cc's highlight takes).
-    static func closeHoverInk(dark: Bool) -> NSColor { dark ? .white : .black }
 
     func removeCloseLayers() {
         closeBackgroundLayer?.removeFromSuperlayer()
         closeGlyphLayer?.removeFromSuperlayer()
         closeBackgroundLayer = nil
         closeGlyphLayer = nil
-    }
-
-    /// The close button's x: two diagonals across `glyph`.
-    static func closeGlyphPath(in glyph: CGRect) -> CGPath {
-        let path = CGMutablePath()
-        path.move(to: CGPoint(x: glyph.minX, y: glyph.minY))
-        path.addLine(to: CGPoint(x: glyph.maxX, y: glyph.maxY))
-        path.move(to: CGPoint(x: glyph.maxX, y: glyph.minY))
-        path.addLine(to: CGPoint(x: glyph.minX, y: glyph.maxY))
-        return path
+        closeGlyphTint = nil
     }
 }

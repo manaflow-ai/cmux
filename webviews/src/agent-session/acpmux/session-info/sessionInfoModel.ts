@@ -4,7 +4,7 @@ import { tryChipHost } from "../chips/host";
 import { PrefixFold } from "../conversation/prefixFlatMap";
 
 /// Where Session Info goes (Settings `agentPane.display.sessionInfo.placement`): `overlay` (the default)
-/// floats in the chat's right gutter, `push` always moves the chat aside, `inline` draws it as a band atop
+/// floats in the chat's right gutter, `inline` draws it as a band atop the transcript, `push` always moves the chat aside,
 /// the transcript, in the chat's own flow: no side panel, no glass, no cut (Leo, 2026-11-19: "you guys
 /// should be customizing the tabs/sidebars a lot deeper too. prob likewise the session info").
 export type SessionInfoPlacement = "push" | "overlay" | "inline";
@@ -267,8 +267,32 @@ export const sessionInfoShown = ({
 export const SIDE_PANEL = ":scope > .acpmux-artifact, :scope > .acpmux-bg";
 
 /// Session Info starts right below the header: the pane's tab row when the header is in it.
-export function sessionInfoTopOffset(tabRowHeight: number): string {
-  return tabRowHeight > 0 ? `${tabRowHeight}px` : "var(--acpmux-header-height, 28px)";
+///
+/// `belowNativeRow`: the pane draws the chat's top right tools natively and the page lies below its Swift tab strip
+/// (header/tabRow.ts `nativeRowTools`, no shared row). The page's top edge is then the strip's bottom edge and clips
+/// whatever reaches it, where a shared row left the card's top uncovered between the tabs: the card keeps one inset
+/// below it, the gap it keeps from the pane's right edge, under a web header that still shows (a status) too. Leo,
+/// 2026-12-09: "the 35 dev build's session info top side is trimmed off for some reason".
+export function sessionInfoTopOffset(tabRowHeight: number, belowNativeRow = false): string {
+  if (tabRowHeight > 0) return `${tabRowHeight}px`;
+  return belowNativeRow
+    ? "max(var(--acpmux-header-height, 0px), var(--acpmux-session-info-inset, 8px))"
+    : "var(--acpmux-header-height, 28px)";
+}
+
+/// The App's Session Info top in page CSS pixels (the native panel, `nativeSessionInfo`): the shell's top, then the
+/// shared tab row, else the chat header's height (`header`, NaN when unmeasured: 28, or 0 below a native row). Below
+/// the native row it keeps the web card's inset (``sessionInfoTopOffset``), so neither panel touches the strip.
+export function nativeSessionInfoTop(
+  shellTop: number,
+  tabRowHeight: number,
+  header: number,
+  belowNativeRow = false,
+): number {
+  const top = Math.max(0, shellTop);
+  if (tabRowHeight > 0) return top + tabRowHeight;
+  const height = Number.isFinite(header) ? header : belowNativeRow ? 0 : 28;
+  return top + (belowNativeRow ? Math.max(height, FLOAT_MARGIN) : height);
 }
 
 /// The chat's room in the pane: the pane's width less the side panel's beside the chat, and that

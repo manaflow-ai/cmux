@@ -2,16 +2,37 @@
 
 from pathlib import Path
 import re
+import os as _os, sys as _sys  # noqa: E402
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "scripts", "ci"))
+import gh_expressions as gh  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 
+def pull_request_check(path: Path) -> bool:
+    """A workflow that runs only on pull requests (and by hand) checks a change and delivers nothing, so a newer
+    push may cancel it: nightly-sim.yml simulates nightly.yml's job graph for the pull request's own tree."""
+    import yaml
+
+    document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    on = document.get("on", document.get(True))
+    triggers = set(on) if isinstance(on, dict) else set([on] if isinstance(on, str) else on or [])
+    return "pull_request" in triggers and triggers <= {"pull_request", "workflow_dispatch"}
+
+
 def delivery_workflows() -> list[Path]:
-    paths = sorted(WORKFLOWS.glob("nightly*.yml"))
+    # nightly-sim.yml simulates a nightly on a PR and delivers nothing: a newer push may cancel it.
+    paths = sorted(p for p in WORKFLOWS.glob("nightly*.yml") if p.name != "nightly-sim.yml")
     paths += sorted(WORKFLOWS.glob("cmux-next-dev-daily*.yml"))
-    return sorted(set(paths))
+    return sorted(path for path in set(paths) if not pull_request_check(path))
+
+
+def test_pull_request_checks_are_not_delivery() -> None:
+    delivery = {path.name for path in delivery_workflows()}
+    assert "nightly-sim.yml" not in delivery
+    assert {"nightly.yml", "nightly-sign.yml", "cmux-next-dev-daily.yml"} <= delivery, delivery
 
 
 def test_delivery_workflows_never_cancel_in_progress_work() -> None:
@@ -51,6 +72,9 @@ SHARED_NIGHTLY_GROUPS = {
     # A newer run's pending matrix job replacing an older one only withholds the older build (its waits fail closed);
     # the newer build is the one checked, so no backlog of stale checks builds up on the one host.
     "macos-matrix-nightly": "macos-matrix-vm-host",
+    # Reserves one build source in R2 (nightly_next_signer_admission.py) and builds nothing; its group is keyed
+    # by the source sha with queue: max, so two runs of one sha admit it in turn and none is replaced.
+    "admit-nightly-next-source": "nightly-next-source-admission-",
 }
 
 
@@ -62,8 +86,8 @@ PUSH_SLOT_JOBS = {
     # One slot per signer Mac (docs/ci/nightly-workflow-notes.md#note-33); no picked host takes the run's own
     # slot, never a shared one (#70704). `&& true` is the one-mini switch (vars.CI_NIGHTLY_MINI == ''), which #75070
     # folded to its value: that variable is set nowhere.
-    "nightly-next-one": "${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || "
-                        "inputs.nightly_next_loop_retry != '') && ((vars.NIGHTLY_NEXT_SLOTS == '2' || vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && format('nightly-next-one-push-{0}', "
+    "nightly-next-one": "${{ github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && "
+                        "((vars.NIGHTLY_NEXT_SLOTS == '2' || vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && format('nightly-next-one-push-{0}', "
                         "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
                         "needs.pick-nightly-next-signer.outputs.host || github.run_id) || 'nightly-next-one-push') || "
                         "format('nightly-next-one-{0}', github.run_id) }}",
@@ -102,13 +126,17 @@ def test_nightly_builds_and_signers_never_share_an_evicting_group() -> None:
     # nightlies anyway?"); the loop's own retry (nightly_next_loop_retry) joins it, and every other
     # nightly-next run stays run-scoped, among them the tail a loop run dispatches after its GitHub release
     # (nightly_next_post_publish), so nothing replaces that tail and it never holds the push group. Only the
-    # build-only Xcode 27.2 verification dispatch (#69631) comes before it, run-scoped, so it never joins that group.
-    assert re.match(r"nightly-build-\$\{\{[^}]*\}\}-\$\{\{ (inputs\.verify_xcode_27_2 && github\.run_id \|\| )?"
+    # build-only Xcode 27.2 verification dispatch (#69631) and the rc_dry=intel dry run (#80173) come before it,
+    # run-scoped, so neither joins that group.
+    prefix, _first, dash, _rest = gh.EXPRESSION.split(top)[:4]
+    assert (prefix, dash) == ("nightly-build-", "-"), top
+    assert re.match(r" (inputs\.verify_xcode_27_2 && github\.run_id \|\| )?"
+                    r"(inputs\.rc_dry == 'intel' && format\('rc-dry-\{0\}', github\.run_id\) \|\| )?"
                     r"github\.ref == 'refs/heads/nightly-next' && "
                     r"\(\(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch' && "
-                    r"inputs\.nightly_next_loop_retry != ''\) && \(vars\.NIGHTLY_NEXT_ONE_JOB != 'on' [^)]*\) && 'push' \|\| "
+                    r"inputs\.nightly_next_loop_retry != ''\) && \(\(vars\.NIGHTLY_NEXT_ONE_JOB \|\| 'on'\) != 'on' [^)]*\) && 'push' \|\| "
                     r"format\('run-\{0\}', github\.run_id\)\) \|\|",
-                    top), top
+                    _rest), top
     assert "nightly_next_post_publish" not in top, top
     assert document["concurrency"]["cancel-in-progress"] is False
     for name, job in document["jobs"].items():
@@ -119,6 +147,10 @@ def test_nightly_builds_and_signers_never_share_an_evicting_group() -> None:
         if isinstance(concurrency, dict):
             assert concurrency.get("cancel-in-progress") is not True, name
         if RUN_SCOPED.fullmatch(group):
+            continue
+        # `queue: max` keeps every pending job of the group in order instead of only the newest, so a newer run
+        # waits behind an older one and replaces nothing (admit-nightly-next-source, cmux#76932).
+        if isinstance(concurrency, dict) and concurrency.get("queue") == "max":
             continue
         if name in PUSH_SLOT_JOBS and group == PUSH_SLOT_JOBS[name]:
             continue
@@ -334,14 +366,16 @@ def test_a_tolerated_need_never_skips_its_dependents() -> None:
     assert not found, ("a timed-out continue-on-error ancestor skips these jobs; give their `if` "
                        f"!cancelled() and the needs' results: {found}")
 
+
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
 if __name__ == "__main__":
-    test_delivery_workflows_never_cancel_in_progress_work()
-    test_a_conditional_group_is_not_run_scoped()
-    test_nightly_builds_and_signers_never_share_an_evicting_group()
-    test_a_publish_never_shares_a_group_with_a_non_publish_job()
-    test_next_feed_writers_share_no_group_on_nightly_next()
-    test_next_feed_writers_take_the_r2_lease()
-    test_delivery_coalescers_have_fixed_backstops_and_non_cancelling_groups()
-    test_the_tolerated_ancestor_check_catches_the_2026_11_12_shape()
-    test_a_tolerated_need_never_skips_its_dependents()
-    print("PASS: nightly and DEV delivery never cancel or replace waiting builds")
+    import unittest
+
+    unittest.main()

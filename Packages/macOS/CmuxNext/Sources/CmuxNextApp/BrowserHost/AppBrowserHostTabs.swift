@@ -15,11 +15,12 @@ import WebKit
 ///
 /// Only the local daemon's workspaces, and no incognito tab: agents on this
 /// machine drive tabs this machine's store owns. The tab list comes from one
-/// observation per workspace (`listed`); the getters read it, each listed
-/// tab and the live pages, which are observable, plus `pageInstalls` (a page
-/// was created); visibility is pushed with `refreshTabs(_:)` for the tabs that changed.
+/// observation per workspace (`listed`). While a host is linked, each listed tab
+/// has its own observation (its record, its live page, its page installs:
+/// `AppBrowserHostTabs+Following.swift`), so one page's title or load reports
+/// that tab only; visibility is pushed with `refreshTabs(_:)` for the tabs that changed.
 final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, AutomationTabProvider, ProviderAgentMarking, ProviderTabOpening {
-    private weak var services: AppServices?
+    weak var services: AppServices?
     /// Extension access depends on manifests read from disk: computed again
     /// only when the profile's extension list or the page URL changes.
     private var accessMemo: [String: (extensions: [BrowserExtensionInfo], url: URL?, names: [String])] = [:]
@@ -28,9 +29,14 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
     /// The announced tabs of each local workspace, one observation per workspace: a tab that comes or goes re-reads
     /// its own workspace only. The provider's one tracking read every pane's tab list, so each New Tab key cancelled
     /// and re-armed it over the whole session in the key's turn (CMD-T BUDGET 2026-11-10).
-    private var listed: ObservedItemsFeed<WorkspaceModel, WorkspaceTabs>?
-    /// The tabs `providerTabs` listed last, by id (`access(forTab:)` of the same pass; `providerTab(_:)`).
-    private var announced: [String: (model: TabModel, workspace: String)] = [:]
+    var listed: ObservedItemsFeed<WorkspaceModel, WorkspaceTabs>?
+    /// The listed tabs by id with their workspace ids, kept from the list's own changes (one workspace's change
+    /// updates that workspace's tabs only): `providerTab(_:)`, `access(forTab:)`, `lists(_:)`, each tab's observation.
+    var announced: [String: (model: TabModel, workspace: String)] = [:]
+    /// Each workspace's listed tabs as the list gave them last (``listChanged(_:)`` compares against it).
+    var listedByWorkspace: [String: WorkspaceTabs] = [:]
+    /// While the provider follows the tabs (a host linked): each listed tab's own observation.
+    var following: AppBrowserHostTabFollowing?
 
     init(services: AppServices) {
         self.services = services
@@ -43,13 +49,23 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
         let listed = ObservedItemsFeed<WorkspaceModel, WorkspaceTabs>(
             list: { [weak store] in store?.workspaces }, id: { "\(ObjectIdentifier($0))" },
             // This workspace's own facts only (its window kind, its panes' tabs): no id lookup in the session.
-            item: { [weak windows] workspace in workspace.tabs(of: .browser, hidden: windows.map { Self.hidesFromAgents(workspace, $0) } ?? true) })
+            item: { [weak windows] workspace in workspace.tabs(of: .browser, hidden: windows.map { Self.hidesFromAgents(workspace, $0) } ?? true) },
+            update: { [weak self] update in self?.listChanged(update) })
         self.listed = listed
         listed.start()
     }
 
-    /// The provider announces `tab` (the list follows the store by one main-actor turn).
-    private func lists(_ tab: TabModel) -> Bool { localBrowserTabs.contains { $0.model === tab } }
+    /// The list holds tab `targetID` (one id, no walk of the list). Observes the list.
+    private func isListed(_ targetID: String) -> Bool {
+        _ = listed?.observedItems
+        return announced[targetID] != nil
+    }
+
+    /// The provider announces `tab` (the list follows the store by one main-actor turn). Observes the list.
+    private func lists(_ tab: TabModel) -> Bool {
+        _ = listed?.observedItems
+        return announced[tab.id]?.model === tab
+    }
 
     /// The listed tabs with their workspace ids, one turn behind the store: the host's view (`providerTabs`, the waits).
     private var localBrowserTabs: [(model: TabModel, workspace: String)] {
@@ -58,7 +74,7 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
 
     /// Tab `targetID` as the list will hold it, from the store's index for that one tab now (exact in the turn of
     /// a create or a close; no session walk): a browser tab of a local workspace, not incognito.
-    private func announceable(_ targetID: String) -> (model: TabModel, workspace: String)? {
+    func announceable(_ targetID: String) -> (model: TabModel, workspace: String)? {
         guard let services, let found = services.daemon.store.tab(id: targetID, of: .browser), !Self.hidesFromAgents(found.workspace, services.windows) else { return nil }
         return (found.tab, found.workspace.id)
     }
@@ -72,16 +88,14 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
 
     // MARK: ProviderTabSource
 
+    /// Every listed tab now, unobserved: a pass over the list, for a change that names no tab (`refreshTabs()`).
     var providerTabs: [ProviderTab] {
         guard let services else { return [] }
-        _ = services.cache.pageInstalls.revision
-        let tabs = localBrowserTabs
-        announced = Dictionary(tabs.map { ($0.model.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return tabs.map { Self.providerTab($0, services) }
+        return localBrowserTabs.map { Self.providerTab($0, services) }
     }
     /// One listed tab, from that tab's own facts now (a show or a hide names its tab: no walk of the list).
     func providerTab(_ targetID: String) -> ProviderTab? { services.flatMap { services in announced[targetID].map { Self.providerTab($0, services) } } }
-    private static func providerTab(_ entry: (model: TabModel, workspace: String), _ services: AppServices) -> ProviderTab {
+    static func providerTab(_ entry: (model: TabModel, workspace: String), _ services: AppServices) -> ProviderTab {
         let tab = entry.model, cache: TabContentCache = services.cache, page = cache.existingBrowser(tab.id)?.tab
         // A listed tab is the person's, or an agent session's own incognito one (by its workspace id: no tab lookup).
         let own = services.windows.agentIncognito.profile(forWorkspace: entry.workspace)
@@ -105,11 +119,17 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
     /// The interim extension rule (plans/cmux-next/passwords.md, section 3.4),
     /// reported to the host for display only: since #24413 it gates nothing.
     func access(forTab targetID: String) -> ProviderTabAccess {
+        // The listed tab: no id lookup in the session; the list's turn on purpose (sent with the announce).
+        access(targetID, model: announced[targetID]?.model)
+    }
+
+    /// The access of tab `targetID` with its listed model (`model`), read under the tab's own observation while
+    /// followed: its page URL and its profile's extension list are observable.
+    func access(_ targetID: String, model: TabModel?) -> ProviderTabAccess {
         guard let services else { return ProviderTabAccess(extensionHostAccess: false, userOverride: false, extensions: []) }
         let cache: TabContentCache = services.cache
         let override = cache.agentMayUseExtensionTab(targetID)
         let page = cache.existingBrowser(targetID)?.tab
-        let model = announced[targetID]?.model // as `providerTabs`, same pass: no id lookup in the session; the list's turn on purpose (sent with the announce)
         let profile = page?.profileID ?? model.map { services.browserProfiles.engineProfile(for: $0, incognito: false) } ?? .default
         guard let store = (page as? any BrowserExtensionActionHosting)?.extensionStore ?? cache.cef.extensionStore(for: profile) else {
             accessMemo[targetID] = nil
@@ -224,13 +244,15 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
 
     /// Where a session's new tab goes: beside its caller (`place`: its
     /// terminal's pane, else its workspace's), never the focused workspace;
-    /// with no caller, the active window's focused pane; else, when the window shows a page (Home, History: its workspace is
+    /// an unresolved or incognito caller is refused rather than redirected.
+    /// With no caller, the active window's focused pane; else, when the window shows a page (Home, History: its workspace is
     /// parked, so no pane is focused), the default pane of the shown screen
     /// of the workspace under the page, the fallback `cmux browser open`
     /// uses (9d300f272470). The window keeps showing the page. Never an
     /// incognito pane, never another machine's workspace.
-    private func sessionTabPane(_ browserTabs: BrowserTabService, place: AutomationTabPlace) throws(AutomationTabError) -> PaneModel {
+    func sessionTabPane(_ browserTabs: BrowserTabService, place: AutomationTabPlace) throws(AutomationTabError) -> PaneModel {
         if let pane = services?.daemon.store.callerPane(workspace: place.workspace, terminal: place.terminal), !browserTabs.isIncognitoPane(pane) { return pane }
+        guard place.workspace == nil, place.terminal == nil else { throw .noPane }
         guard let services, let window = services.windows.active else { throw .noPane }
         let pane: PaneModel
         if let focused = window.focusedPane {
@@ -304,7 +326,7 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
         cache.release(id)
         // The store's update can come after the close reply.
         _ = try? await ControlDeadline.shared.run(method: "tabs.close", deadline: .now + .seconds(5)) { @MainActor [weak self] in
-            for await gone in ObservationStream({ self?.localBrowserTabs.contains { $0.model.id == id } != true }) where gone { return true } // the host's view: after its `tab.gone`
+            for await gone in ObservationStream({ self?.isListed(id) != true }) where gone { return true } // the host's view: after its `tab.gone`
             return false
         }
         return true

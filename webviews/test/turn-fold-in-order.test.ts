@@ -19,6 +19,7 @@ import {
   turnView,
   WORKED,
 } from "../src/agent-session/acpmux/conversation/turns";
+import { turnFoldSteered } from "../src/agent-session/acpmux/conversation/turnFoldSteered.experiment";
 
 const START = Date.UTC(2026, 10, 11, 21, 0, 0);
 const row = (id: string, kind: string, second: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
@@ -53,6 +54,32 @@ const steered: AcpmuxRow[] = [
   row("s-0", "turnSummary", 315, { status: "completed", durationMs: 315_000, toolCount: 8 }),
 ];
 
+/// Two steers divide the same turn into three stretches, each with its own disclosure.
+const twiceSteered: AcpmuxRow[] = [
+  row("u-0", "user", 0, { text: "Land the fold fix" }),
+  calls("t-1", 1, ["cmux-ci build"]),
+  row("a-before-1", "assistant", 60, { text: "The build is running." }),
+  row("s-1", "user", 90, { text: "Also check the nightly", steer: "landed" }),
+  calls("t-2", 91, ["gh run list"]),
+  row("a-before-2", "assistant", 150, { text: "The nightly is queued." }),
+  row("s-2", "user", 180, { text: "And check the docs lane", steer: "landed" }),
+  calls("t-3", 181, ["git status", "git diff"]),
+  row("a-final", "assistant", 240, {
+    text: "The nightly and docs lane are green.",
+    assistantPhase: "final_answer",
+  }),
+  row("s-0", "turnSummary", 255, { status: "completed", durationMs: 255_000, toolCount: 4 }),
+];
+
+/// A steer recorded after the final answer is still visible between the completed work and that answer.
+const lateSteered: AcpmuxRow[] = [
+  row("u-0", "user", 0, { text: "Land the fold fix" }),
+  calls("t-1", 1, ["cmux-ci build", "cmux-ci test"]),
+  row("a-final", "assistant", 120, { text: "The fix is landed.", assistantPhase: "final_answer" }),
+  row("s-1", "user", 130, { text: "Also check the nightly", steer: "landed" }),
+  row("s-0", "turnSummary", 135, { status: "completed", durationMs: 135_000, toolCount: 2 }),
+];
+
 /// Another agent's message after a reply, then more work and the answer.
 const messaged: AcpmuxRow[] = [
   row("u-0", "user", 0, { text: "Watch the nightly" }),
@@ -79,6 +106,11 @@ const repliesInSight = () => {
   globalThis.cmuxExperiments = { ...globalThis.cmuxExperiments, "turn-fold-replies": "replies" };
 };
 
+test("the shipped steered-turn default stays in order", () => {
+  expect(turnFoldSteered.defaultArm).toBe("in-order");
+  expect(ids(view(steered, "codex"))).toEqual(["u-0", `${WORKED}-u-0`, "a-before", "s-1", `${WORKED}-s-1`, "a-final"]);
+});
+
 for (const family of FAMILIES)
   test(`${family ?? "an unknown family"}: no work after the steer draws above it`, () => {
     const closed = view(steered, family);
@@ -90,6 +122,30 @@ for (const family of FAMILIES)
     expect(first!.toolCount).toBe(6);
     expect(second!.toolCount).toBe(2);
   });
+
+for (const family of FAMILIES)
+  test(`${family ?? "an unknown family"}: each steer keeps its own stretch in order`, () => {
+    const closed = view(twiceSteered, family);
+    expect(ids(closed)).toEqual([
+      "u-0",
+      `${WORKED}-u-0`,
+      "a-before-1",
+      "s-1",
+      `${WORKED}-s-1`,
+      "a-before-2",
+      "s-2",
+      `${WORKED}-s-2`,
+      "a-final",
+    ]);
+    const folds = closed.filter((shown) => shown.kind === WORKED);
+    expect(folds.map((fold) => fold.durationMs)).toEqual([90_000, 90_000, 60_000]);
+    expect(folds.map((fold) => fold.toolCount)).toEqual([1, 1, 2]);
+  });
+
+test("a late steer stays between the preceding fold and the final reply", () => {
+  expect(ids(view(lateSteered, "codex"))).toEqual(["u-0", `${WORKED}-u-0`, "s-1", "a-final"]);
+  expect(view(lateSteered, "codex").filter((shown) => shown.kind === WORKED)).toHaveLength(1);
+});
 
 for (const family of FAMILIES)
   test(`${family ?? "an unknown family"}: opening the fold after the steer opens it alone, in place`, () => {

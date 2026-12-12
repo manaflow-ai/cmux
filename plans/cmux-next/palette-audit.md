@@ -1118,7 +1118,7 @@ Niche: Allow Site Request, Always Center Focused Column, Attempt Update, Base Ke
 | Settings and Help | `focusRing.style.ring` | Use Ring Focus Style |  | c. family member | folded into Pane Borders and Focus Ring… |
 | Settings and Help | `focusRing.toggle` | Toggle Focus Ring |  | c. family member | folded into Pane Borders and Focus Ring… |
 | Settings and Help | `ghostty.showDiagnostics` | Show Ghostty Config Diagnostics |  | c. niche | last in its section, −120 while typing |
-| Settings and Help | `help.documentation` | cmux Documentation… |  | b. standard | its section, catalog order |
+| Settings and Help | `help.documentation` | cmux Documentation |  | b. standard | its section, catalog order |
 | Settings and Help | `help.featureFlags` | Feature Flags |  | c. niche | last in its section, −120 while typing |
 | Settings and Help | `help.showCrashLogs` | Show Crash Logs |  | c. niche | last in its section, −120 while typing |
 | Settings and Help | `keybindings.open` | Open Keyboard Shortcuts |  | a. daily | first in its section, +120 while typing |

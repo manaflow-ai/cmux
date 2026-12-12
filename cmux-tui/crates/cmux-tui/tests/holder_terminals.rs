@@ -214,6 +214,29 @@ fn parent_of(pid: i32) -> i32 {
 
 /// The command line of `pid`, as `ps` shows it (the test reads its own
 /// daemon's holder).
+/// The holder of this test's daemon: the parent of `shell`, itself a child of
+/// the daemon (spawned, never forked away). Its `--owner` mark names the app
+/// and tag and never a daemon pid: the holder outlives each daemon, and a
+/// dead daemon's pid on a live holder reads as an orphan in `ps`.
+fn holder_of(daemon: &Daemon, shell: i32) -> i32 {
+    let holder = parent_of(shell);
+    let daemon_pid = daemon.child.as_ref().map(Child::id).unwrap() as i32;
+    let args = command_line(holder);
+    assert!(
+        holder > 1 && holder != std::process::id() as i32 && parent_of(holder) == daemon_pid,
+        "process {holder} is not the holder of this test's daemon {daemon_pid}: {args}"
+    );
+    let owner = args
+        .split_once(" --owner ")
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .unwrap_or_default();
+    assert!(
+        owner.contains(':') && !owner.contains('@'),
+        "the holder's mark names the app and tag, never a daemon pid: {args}"
+    );
+    holder
+}
+
 fn command_line(pid: i32) -> String {
     let out =
         Command::new("ps").args(["-ww", "-o", "args=", "-p", &pid.to_string()]).output().unwrap();
@@ -272,16 +295,7 @@ fn shells_on_the_holder_survive_a_holder_crash_and_a_daemon_crash() {
 
     let shells: Vec<i32> =
         terminals.iter().map(|(_, surface)| shell_pid(&daemon.socket, *surface)).collect();
-    let holder = parent_of(shells[0]);
-    assert!(holder > 1, "the shell's parent is the holder");
-    // The holder carries its daemon's owner mark, as a terminal host does,
-    // so a teardown finds it after the daemon is gone (tag_teardown.py).
-    let holder_args = command_line(holder);
-    let daemon_pid = daemon.child.as_ref().map(Child::id).unwrap();
-    assert!(
-        holder_args.contains(" --owner ") && holder_args.contains(&format!("@{daemon_pid}")),
-        "the holder names no owner: {holder_args}"
-    );
+    let holder = holder_of(&daemon, shells[0]);
 
     // 2. The daemon crashes and starts again on the same state: every
     // terminal comes back with its whole screen from the holder's ring.
@@ -1461,8 +1475,16 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+#[path = "holder_terminals/adopted_command.rs"]
+mod adopted_command;
+#[path = "holder_terminals/adopted_prompt.rs"]
+mod adopted_prompt;
+#[path = "holder_terminals/exited_ptys.rs"]
+mod exited_ptys;
 #[path = "holder_terminals/holder_late_start.rs"]
 mod holder_late_start;
+#[path = "holder_terminals/no_free_pty.rs"]
+mod no_free_pty;
 #[path = "holder_terminals/quick_terminal.rs"]
 mod quick_terminal;
 #[path = "holder_terminals/reboot_scrollback.rs"]

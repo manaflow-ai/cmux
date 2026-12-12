@@ -149,11 +149,59 @@ fn a_rename_after_an_empty_title_request_stops_title_requests() {
 #[test]
 fn a_retried_title_reads_the_latest_prompt() {
     assert!(
-        request("Reply with only: OK", "", true).contains("first message:\nReply with only: OK")
+        request("Reply with only: OK", "", true)
+            .contains("first message:\n<message>\nReply with only: OK\n</message>")
     );
     assert!(
         request("Fix the sidebar spinner", "", false)
-            .contains("latest message:\nFix the sidebar spinner")
+            .contains("latest message:\n<message>\nFix the sidebar spinner\n</message>")
+    );
+}
+
+#[test]
+fn the_request_tells_the_model_not_to_do_the_chats_task() {
+    // 2026-12-10: the title model started a PR review instead of naming the chat.
+    let req = request("review this PR and tell me the issues", "", true);
+    assert!(req.contains("do not answer it or do its task, only name it"), "{req}");
+    assert!(req.contains("<message>\nreview this PR and tell me the issues\n</message>"), "{req}");
+    let fork = fork_request("PR Review (fork)", "now fix them");
+    assert!(fork.contains("<message>\nnow fix them\n</message>"), "{fork}");
+}
+
+#[test]
+fn markup_or_code_in_the_answer_is_no_title() {
+    // 2026-12-10: a chat was titled "<invoke:Bash>", the first line of a tool call the
+    // model wrote as text. No title keeps the chat's first-prompt title.
+    for answer in [
+        "<invoke:Bash>\n<parameter name=\"command\">gh pr view 72491</parameter>",
+        "<function_calls>\n<invoke name=\"Bash\">",
+        "`<invoke:Bash>`",
+        "\n```bash\ngh pr view 72491\n```",
+    ] {
+        assert_eq!(clean(answer), None, "{answer:?}");
+    }
+}
+
+#[test]
+fn a_title_label_is_not_part_of_the_title() {
+    // 2026-12-10: a chat was titled "Chat title: Chat name shows broken".
+    for answer in [
+        "Title: Chat name shows broken",
+        "Chat title: Chat name shows broken",
+        "**Suggested title:** Chat name shows broken",
+        "\"Chat name shows broken.\"",
+    ] {
+        assert_eq!(clean(answer).as_deref(), Some("Chat name shows broken"), "{answer:?}");
+    }
+    // A colon in the title itself stays.
+    assert_eq!(
+        clean("Settings: Cloud billing fix").as_deref(),
+        Some("Settings: Cloud billing fix")
+    );
+    assert_eq!(clean("Fix the chat title: labels").as_deref(), Some("Fix the chat title: labels"));
+    assert_eq!(
+        clean("Window title: wrong after rename").as_deref(),
+        Some("Window title: wrong after rename")
     );
 }
 
