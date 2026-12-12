@@ -28,10 +28,10 @@ public struct PaletteUiScene {
             : ThemeInput(background: ThemeRGB(hex: 0xF4F6FA), foreground: ThemeRGB(hex: 0x202733))
         scope.setOverride(ThemeSpec("Palette fixture"), input: input, animated: false)
         var page = palette.commandsPage()
-        // The empty root is intentionally Recent-only. A stable catalog query keeps this
-        // screenshot fixture populated while exercising the same search path as typing in the
-        // real palette.
+        // Keep the fixture's real registry rows visible even when the shell host has no ranker
+        // bridge. The app's command page still filters typed queries normally.
         page.initialQuery = "tab"
+        page.filtersByQuery = false
         palette.show(page: page)
         if let panel = palette.visiblePanel,
            let content = panel.contentView as? PaletteContentView {
@@ -52,8 +52,6 @@ public struct PaletteUiScene {
             while !settled {
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
             }
-            let sectionSummary = palette.model.sections.map { "\($0.title):\($0.rows.count)" }.joined(separator: ",")
-            print("PALETTE_CAPTURE query=\(palette.model.query) sections=\(sectionSummary) version=\(palette.model.resultsVersion) loading=\(palette.model.isLoading) ranking=\(palette.model.isRanking) ranker=\(String(describing: palette.model.searcher.loadError))")
             // Observation schedules view updates on the main actor. The model is settled above, so apply the
             // settled rows synchronously before replacing the scroll host for bitmap capture.
             content.render()
