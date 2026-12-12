@@ -97,16 +97,27 @@ impl<T> RwLock<T> {
         }
     }
 
+    /// [`std::sync::RwLock::write`], but a wait leaves the runtime's workers (tests: production
+    /// writers take [`Self::write_unless`]).
+    #[cfg(test)]
+    pub(crate) fn write(&self) -> LockResult<RwLockWriteGuard<'_, T>> {
+        match self.0.try_write() {
+            Ok(guard) => Ok(guard),
+            Err(TryLockError::Poisoned(poisoned)) => Err(poisoned),
+            Err(TryLockError::WouldBlock) => crate::qos::off_worker(|| self.0.write()),
+        }
+    }
+
     /// The write lock, but while `slow_holder()` says a long read holds the lock (background
     /// work's scan of cold segments), it does not stand in the lock's queue: it tries again after
     /// waits that grow from 1 ms to 50 ms, for at most `patience`. Otherwise, and past `patience`,
-    /// it waits in the queue as [`Self::write`] does. A queued writer holds every new reader
+    /// it waits in the queue as a plain `write` does. A queued writer holds every new reader
     /// behind it (module docs), so a writer queued behind one long read stalls every other read
     /// for the rest of it: Leo's NIGHTLY, 2026-12-09 04Z, a chat's stop (`ForkView::delete`)
     /// queued behind a background checkpoint's scan, and every chat's log read,
     /// `prompt_stop_set` and list row queued behind that stop (attach p50 15 s). Behind short
     /// reads only, it queues at once, so reads that keep overlapping never starve it. The waits
-    /// leave the runtime's workers, as [`Self::write`]'s does.
+    /// leave the runtime's workers, as a plain `write`'s does.
     pub(crate) fn write_unless(
         &self,
         slow_holder: impl Fn() -> bool,
