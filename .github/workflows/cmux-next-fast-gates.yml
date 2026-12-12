@@ -1832,7 +1832,7 @@ jobs:
       # as cold and adds 20 min.
       # The base's recorded clippy verdict (cmux-tui-clippy-seed.yml writes it on each feat-cmux-next push, one run at a time, for the
       # members the base fails to compile): a member the base already fails and this change does not touch is left out,
-      # as the fleet clippy step does (scripts/ci/feat-parity-check.sh, trusted_base_reds()); every member the change
+      # as the fleet clippy step does (feat-parity-check.sh, trusted_base_reds()); every member the change
       # touches is still compiled. Without it a base red failed every PR's compile after its whole run: the
       # red of 16:16-18:18Z 2026-11-30 (#68156, fixed by #70089) failed 75 of 98 compile jobs at ~15 min each, against
       # ~15 failures an hour before it, and each failure drew a rerun or a fresh push of the same head.

@@ -123,6 +123,10 @@ jobs:
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
+            scripts/ci/ios_beta_testflight.py
+            scripts/ci/ios_cmux_testflight.py
+            scripts/ci/ios_internal_notes.py
+            scripts/ci/job_deadline.py
             /scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -294,6 +298,10 @@ jobs:
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
+            scripts/ci/ios_beta_testflight.py
+            scripts/ci/ios_cmux_testflight.py
+            scripts/ci/ios_internal_notes.py
+            scripts/ci/job_deadline.py
             /scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -617,6 +625,11 @@ jobs:
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
+            scripts/ci/fetch_branch_history.sh
+            scripts/ci/ios_beta_testflight.py
+            scripts/ci/ios_cmux_testflight.py
+            scripts/ci/ios_internal_notes.py
+            scripts/ci/job_deadline.py
             /scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -779,6 +792,11 @@ jobs:
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
+            scripts/ci/ios_beta_testflight.py
+            scripts/ci/ios_cmux_testflight.py
+            scripts/ci/ios_internal_notes.py
+            scripts/ci/job_deadline.py
+            scripts/select-ci-xcode.sh
             /scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -1070,6 +1088,10 @@ jobs:
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
+            scripts/ci/ios_beta_testflight.py
+            scripts/ci/ios_cmux_testflight.py
+            scripts/ci/ios_internal_notes.py
+            scripts/ci/job_deadline.py
             /scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
