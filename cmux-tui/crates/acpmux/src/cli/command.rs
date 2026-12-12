@@ -1061,6 +1061,9 @@ pub enum Command {
         /// With `--purge`: delete now, with no grace to restore it.
         #[arg(long, requires = "purge")]
         now: bool,
+        /// With `--purge`: also when other machines hold a copy of the same session id.
+        #[arg(long, requires = "purge")]
+        all_hosts: bool,
         /// Set from `session stop --if-idle`; the hidden spelling takes no condition.
         #[arg(skip)]
         condition: StopIf,
@@ -1532,8 +1535,10 @@ pub fn flatten(c: Command) -> Command {
         Command::Session(sc) => match sc {
             SessionCmd::Info { session, fields } => Command::Info { session, fields },
             SessionCmd::Cancel { session } => Command::Cancel { session },
-            SessionCmd::Stop { session, purge, now, mesh, condition, close } if !mesh.mesh => {
-                Command::Kill { session, purge, now, condition, close }
+            SessionCmd::Stop { session, purge, now, all_hosts, mesh, condition, close }
+                if !mesh.mesh =>
+            {
+                Command::Kill { session, purge, now, all_hosts, condition, close }
             }
             SessionCmd::Undelete { session } => Command::Undelete { session },
             SessionCmd::Deleted => Command::Deleted,
