@@ -498,6 +498,10 @@ class ReadTest(unittest.TestCase):
         self.assertIn('mkdir -m 700 "$CMUX_NEXT_STATE_ROOT"', script)
         self.assertIn('--bundle-env "CMUX_NEXT_STATE_ROOT=$CMUX_NEXT_STATE_ROOT"', script)
 
+    def test_the_copy_bundles_the_cloud_release_flag(self):
+        script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
+        self.assertIn("--bundle-env CMUX_FEATURE_FLAGS=cloud-environments-release=true", script)
+
     def test_sentinel_only_models_stop_the_rig_before_the_ui_flow(self):
         script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
         self.assertIn("grep -c 'models\\.empty'", script)
