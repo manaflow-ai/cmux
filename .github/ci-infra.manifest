@@ -48,7 +48,7 @@ c883ccf89764be84ab536d8e47731f25a198cac9985d352f6700d54c9d4b31f4  scripts/ci/apf
 db5d42466335f1f47452d9392fcff1178f9baee157dda5b4b69723c35b7cc9e6  scripts/ci/api_workerd_key.py
 4c1388814e1e8b90070ae1f06436a30d487346ff3c49674fda91c6196fcea177  scripts/ci/app-bisect-pane-params-probe.py
 defb6becc8012d9186d8c6f2645d2a249e4f766b2cb3a0db7f7e2d2014c5c39b  scripts/ci/app-bisect-probe.sh
-17c180af85a12b9d77b866ce50c6a951827ac353739840252f58e6c59a323efa  scripts/ci/app-store-shelf-cargo-key.sh
+4c87744f6c2bfaf4a6801f56a7740f9b47aaca3b6ff42276241383063ede6012  scripts/ci/app-store-shelf-cargo-key.sh
 d66d66db09eca75d2d0de40f71ad2cec3cf17e25067aba01ee7ecfb47b3cf245  scripts/ci/app-store-shelf-check.sh
 75da00c6a8b5dc8937c61a572522f64c66c0a600b32d0f3c75c4acf7f1e80f24  scripts/ci/app_build_bisect.py
 ca4713f1c6e0a150cbca56b4017140ea667aa061a7c8c739358f035c8171684c  scripts/ci/app_build_manifest.py
@@ -930,6 +930,7 @@ c86b87bfe301fa23dbe7268207feb0a5d028680e36c3267eceefb0541011d1bf  scripts/ci/nig
 2d6e3705f65eb7d4db6a9bc85677f65fa0650bf5b41d9936eb4df317157a6529  scripts/ci/nightly-steps/sign-finish-signed-app-checks.sh
 6bf3992379bccc31cb46ec6b9625f5d5132965b7e9dc7d67339bdb5ed3b020a3  scripts/ci/nightly-steps/sign-refuse-superseded-resume.sh
 4a634d7fc7db8c2444114b61bf6843b715745913b96228fb1b586f28b8d001fd  scripts/ci/nightly-steps/sign-restore-prepared-app.sh
+39631390e796535d3b365dd3922efc8152828f2e1ac2b6a0078a58ccae43891e  scripts/ci/nightly-steps/sign-shadow-submit.sh
 49a90fe365d13dbba200c41834cfe264bb06eaff8124cfecb5f5b12979bf9dcc  scripts/ci/nightly-steps/sign-start-signed-app-checks.sh
 1cb9a7f675db4cf4a934e1cbf959b56af2c9f8890f24c727c19fa25e41a45c81  scripts/ci/nightly-steps/signer-app-pack.sh
 2d35fdcbbc2e0f503a25114e550243342d0a52192d09cdfd44a587986239b028  scripts/ci/nightly-steps/signer-app-prepare.sh
