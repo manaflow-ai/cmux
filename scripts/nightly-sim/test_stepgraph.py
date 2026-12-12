@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 
 import yaml
@@ -60,11 +61,48 @@ class Invariants(unittest.TestCase):
         wf["jobs"]["j"]["env"] = {}
         self.assertNotIn("shared-resource", rules(wf))
 
+    def test_inherited_derived_data_only_conflicts_when_both_steps_use_it(self) -> None:
+        bg = f'{BB} start --state "$RUNNER_TEMP/s" check -- xcodebuild test'
+        stop = f'{BB} stop --state "$RUNNER_TEMP/s" check'
+        env = {"CMUX_DERIVED_DATA_SLOT": "/v/derived-data"}
+        for command, conflict in (
+            ("du -sk final.dmg", False),
+            ("xcodebuild build", True),
+            ('dd_root="${CMUX_DERIVED_DATA_SLOT:-/tmp/dd}"; build-app "$dd_root"', True),
+            ("xcodebuild -derivedDataPath /v/derived-data build", True),
+            ("xcodebuild -derivedDataPath /v/other-derived-data build", False),
+        ):
+            with self.subTest(command=command):
+                wf = job(("Start check", bg), ("Other work", command), ("Stop check", stop), env=env)
+                self.assertEqual("shared-resource" in rules(wf), conflict)
+
     def test_strict_join_is_resume_unsafe_a_guarded_one_is_not(self) -> None:
         start = ("a", f'{BB} start --state "$RUNNER_TEMP/s" x -- sleep 1')
         self.assertIn("resume-unsafe", rules(job(start, ("b", "true"), ("c", f'{BB} join --state "$RUNNER_TEMP/s" x'))))
         guarded = ("c", f'if [ -d "$RUNNER_TEMP/s" ] && {BB} join --state "$RUNNER_TEMP/s" x; then echo ok; fi')
         self.assertNotIn("resume-unsafe", rules(job(start, ("b", "true"), guarded)))
+
+
+class OverlayBins(unittest.TestCase):
+    def test_each_graph_uses_its_own_overlay_bin(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="stepgraph-bin-") as tmp:
+            root = Path(tmp)
+            head = root / "head"
+            base = root / "base"
+            head.mkdir()
+            base.mkdir()
+            (head / "policy.sh").write_text("echo head-policy\n")
+            (base / "policy.sh").write_text("echo base-policy\n")
+            wf = job(("Policy", "true"))
+            overlay = {"step_overrides": {"Policy": "$BIN/policy.sh"}}
+
+            head_step = g.steps_of(wf, "j", HERE, overlay, head)[0]
+            base_step = g.steps_of(wf, "j", HERE, overlay, base)[0]
+
+            self.assertIn("head-policy", head_step.text)
+            self.assertNotIn("base-policy", head_step.text)
+            self.assertIn("base-policy", base_step.text)
+            self.assertNotIn("head-policy", base_step.text)
 
 
 class RcArtifactDownloadBudget(unittest.TestCase):
