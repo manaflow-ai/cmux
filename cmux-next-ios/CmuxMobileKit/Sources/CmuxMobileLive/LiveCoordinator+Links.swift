@@ -1246,7 +1246,10 @@ extension LiveCoordinator {
         let macID = owner.macID
         let terminal = DaemonTerminalSession(surface: surface, terminalID: terminalID, programName: program, clientInfo: info, open: { [weak self] in
             guard let link = await self?.session(macID: macID)?.servedLink else { throw LinkError(code: "no-link", message: "Not connected to the Mac") }
-            let channel = try await link.openChannel(service: "daemon", args: [:])
+            // The terminal's output as one deflate stream, from a Mac that sends it (`DeflateStream`).
+            let asks = DevSwitch.terminalDeflateStream.current() != "off"
+            let args = DeflateStream.args(macCapabilities: asks ? await self?.store.macCapabilities[macID] : nil)
+            let channel = try await link.openChannel(service: "daemon", args: args)
             return DaemonClient(channel: channel, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity)
         }, openInput: { [weak self] in
             // Keystrokes ride the link's input lane (PROTOCOL.md "Lanes"), another stream that
