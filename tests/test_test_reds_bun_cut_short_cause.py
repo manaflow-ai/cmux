@@ -5,10 +5,12 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("test_reds", ROOT / "scripts/ci/test_reds.py")
-reds = importlib.util.module_from_spec(spec)
-sys.modules["test_reds"] = reds
-spec.loader.exec_module(reds)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+reds = _script_module.load(ROOT / "scripts/ci/test_reds.py", "test_reds")
 
 RUN = ["bun test v1.4.4 (38afee6c8)", "", "##[group]tests/a.test.ts:", "(pass) a > b [1.00ms]"]
 

@@ -21,12 +21,13 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("compile_trailer", ROOT / "scripts/cmux-next/compile_trailer.py")
-ct = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ct)
-gate_spec = importlib.util.spec_from_file_location("prepush_gate", ROOT / "scripts/cmux-next/prepush-gate.py")
-gate = importlib.util.module_from_spec(gate_spec)
-gate_spec.loader.exec_module(gate)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+ct = _script_module.load(ROOT / "scripts/cmux-next/compile_trailer.py", "compile_trailer")
+gate = _script_module.load(ROOT / "scripts/cmux-next/prepush-gate.py", "prepush_gate")
 
 PKG = "Packages/macOS/CmuxNext"
 MANIFEST = """// swift-tools-version: 6.2

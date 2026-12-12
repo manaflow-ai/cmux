@@ -20,15 +20,20 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/cmux-next/check-test-redefinitions.py"
 
 
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+
+
 def _load(name: str, path: Path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return _script_module.load(path, name)
 
 
 check = _load("check_test_redefinitions", SCRIPT)
-git_fixture_env = _load("git_fixture_env", ROOT / "tests/git_fixture_env.py")
+# A private copy, never registered (tests/test_script_module_loads.py PRIVATE_COPIES).
+git_fixture_env = _script_module.load(ROOT / "tests/git_fixture_env.py", "git_fixture_env")
 gate = _load("cmux_next_prepush_gate", ROOT / "scripts/cmux-next/prepush-gate.py")
 py39_names = _load("py39_names", ROOT / "tests/test_py39_names.py")  # its python39(): a real 3.9
 gate.load_push_range(ROOT, ROOT / "scripts/cmux-next")  # gate_own reads it from sys.modules

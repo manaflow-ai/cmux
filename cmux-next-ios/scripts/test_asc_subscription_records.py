@@ -12,9 +12,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-_spec = importlib.util.spec_from_file_location("asc_subscription_records", HERE / "asc_subscription_records.py")
-records = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(records)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[2] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+records = _script_module.load(HERE / "asc_subscription_records.py", "asc_subscription_records")
 
 LISTED = {"reviewScreenshot": "shot.png", "promotionalImage": "promo.png"}
 

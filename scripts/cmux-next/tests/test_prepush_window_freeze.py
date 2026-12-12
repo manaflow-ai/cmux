@@ -24,11 +24,12 @@ git_fixture_env = importlib.util.module_from_spec(_git_fixture_env)
 _git_fixture_env.loader.exec_module(git_fixture_env)
 
 HERE = Path(__file__).resolve().parent
-SPEC = importlib.util.spec_from_file_location("prepush_gate", HERE.parent / "prepush-gate.py")
-assert SPEC and SPEC.loader
-gate = importlib.util.module_from_spec(SPEC)
-sys.modules["prepush_gate"] = gate
-SPEC.loader.exec_module(gate)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[3] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+gate = _script_module.load(HERE.parent / "prepush-gate.py", "prepush_gate")
 
 
 def git(repo: Path, *args: str) -> str:

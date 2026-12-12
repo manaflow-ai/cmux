@@ -20,14 +20,13 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("ios_internal_yolo", ROOT / "scripts/ci/ios_internal_yolo.py")
-yolo = importlib.util.module_from_spec(SPEC)
-sys.modules["ios_internal_yolo"] = yolo  # its dataclasses look their module up
-SPEC.loader.exec_module(yolo)
-NOTES_SPEC = importlib.util.spec_from_file_location("ios_internal_notes", ROOT / "scripts/ci/ios_internal_notes.py")
-notes = importlib.util.module_from_spec(NOTES_SPEC)
-sys.modules["ios_internal_notes"] = notes
-NOTES_SPEC.loader.exec_module(notes)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+yolo = _script_module.load(ROOT / "scripts/ci/ios_internal_yolo.py", "ios_internal_yolo")
+notes = _script_module.load(ROOT / "scripts/ci/ios_internal_notes.py", "ios_internal_notes")
 
 UTC = dt.timezone.utc
 NOW = dt.datetime(2026, 11, 23, 10, 30, tzinfo=UTC)

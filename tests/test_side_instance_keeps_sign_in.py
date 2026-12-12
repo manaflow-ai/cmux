@@ -13,9 +13,12 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-_spec = importlib.util.spec_from_file_location("remake", HERE / "test_side_instance_remake_clears_old_identity.py")
-remake = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(remake)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+remake = _script_module.load(HERE / "test_side_instance_remake_clears_old_identity.py", "remake")
 
 
 class SideInstanceKeepsSignInTests(remake.SideInstanceRemakeTests):

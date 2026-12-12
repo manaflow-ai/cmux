@@ -15,9 +15,12 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("cmux_next_fast_gates", ROOT / "scripts/ci/cmux_next_fast_gates.py")
-fast_gates = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(fast_gates)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+fast_gates = _script_module.load(ROOT / "scripts/ci/cmux_next_fast_gates.py", "cmux_next_fast_gates")
 
 
 def sleeper(seconds: float, marker: Path | None = None, wait_for: Path | None = None,

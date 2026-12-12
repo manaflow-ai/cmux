@@ -34,9 +34,12 @@ def _load_git_fixture_env():
 
 
 git_fixture_env = _load_git_fixture_env()
-_process_gone_spec = importlib.util.spec_from_file_location("process_gone", Path(__file__).resolve().parent / "process_gone.py")
-process_gone = importlib.util.module_from_spec(_process_gone_spec)
-_process_gone_spec.loader.exec_module(process_gone)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+process_gone = _script_module.load(Path(__file__).resolve().parent / "process_gone.py", "process_gone")
 
 
 SOURCE = Path(__file__).resolve().parents[1]

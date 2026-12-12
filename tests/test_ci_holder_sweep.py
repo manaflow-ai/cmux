@@ -21,12 +21,15 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 SOURCE = Path(__file__).resolve().parents[1]
 
 
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+
+
 def load(name):
-    spec = importlib.util.spec_from_file_location(name, SOURCE / "scripts" / "ci" / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
+    return _script_module.load(SOURCE / "scripts" / "ci" / f"{name}.py", name)
 
 
 def dead_pid() -> int:

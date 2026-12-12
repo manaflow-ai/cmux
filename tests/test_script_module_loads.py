@@ -338,7 +338,7 @@ ONE_OBJECT_PER_FILE = textwrap.dedent('''
     for rel in order:
         try:
             loaded.append(importlib.import_module(os.path.basename(rel)[:-3]))
-        except Exception as error:  # a test that needs a Mac library (bench_launch's libproc) cannot import here
+        except BaseException as error:  # a Mac-only library (bench_launch's libproc), or a script test's sys.exit
             unimportable[rel] = type(error).__name__ + ": " + str(error)[:200]
     def file_of(module):
         path = getattr(module, "__file__", None)
@@ -476,14 +476,19 @@ class ScriptModuleLoadTests(unittest.TestCase):
                     "tests/test_ci_guard_check_isolation.py", "scripts/cmux-next/tests/test_build_names.py")
         for rel in required:
             self.assertIn(rel, shared)
-        for order in (shared, list(reversed(shared))):
+        # Both orders run at once: each imports every shared file (about two minutes on a fleet runner).
+        orders = (shared, list(reversed(shared)))
+        runs = [subprocess.Popen([sys.executable, "-c", ONE_OBJECT_PER_FILE, str(ROOT), json.dumps(order)],
+                                 cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                 env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}) for order in orders]
+        outputs = [run.communicate(timeout=600) for run in runs]
+        for order, run, (stdout, stderr) in zip(orders, runs, outputs):
             with self.subTest(first=order[0]):
-                done = subprocess.run([sys.executable, "-c", ONE_OBJECT_PER_FILE, str(ROOT), json.dumps(order)],
-                                      cwd=ROOT, capture_output=True, text=True, timeout=600,
-                                      env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
-                self.assertEqual(done.returncode, 0, done.stderr[-4000:])
-                result = json.loads(done.stdout.strip().splitlines()[-1])
-                self.assertEqual(result["two"], {})
+                self.assertEqual(run.returncode, 0, stderr[-4000:])
+                result = json.loads(stdout.strip().splitlines()[-1])
+                # A private copy is loaded by path in each file on purpose (PRIVATE_COPIES): its copies are never shared.
+                two = {rel: names for rel, names in result["two"].items() if Path(rel).stem not in PRIVATE_COPIES}
+                self.assertEqual(two, {})
                 # Files this host cannot import are skipped, never the ones the check is about, and never most.
                 for rel in required:
                     self.assertNotIn(rel, result["unimportable"])

@@ -28,10 +28,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
-SPEC = importlib.util.spec_from_file_location("ios_internal_notes", ROOT / "scripts/ci/ios_internal_notes.py")
-notes = importlib.util.module_from_spec(SPEC)
-sys.modules["ios_internal_notes"] = notes
-SPEC.loader.exec_module(notes)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+notes = _script_module.load(ROOT / "scripts/ci/ios_internal_notes.py", "ios_internal_notes")
 
 E = notes.Entry
 SHA = "80357c06808ae21e2296631f4476ce556f8a60a1"

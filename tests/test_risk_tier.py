@@ -20,10 +20,12 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("risk_tier", ROOT / "scripts/ci/risk_tier.py")
-risk = importlib.util.module_from_spec(spec)
-sys.modules["risk_tier"] = risk  # dataclasses looks the module up by name
-spec.loader.exec_module(risk)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+risk = _script_module.load(ROOT / "scripts/ci/risk_tier.py", "risk_tier")
 
 NEXT = "Packages/macOS/CmuxNext/Sources/"
 HEAD = "0123456789abcdef0123456789abcdef01234567"
