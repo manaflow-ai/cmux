@@ -5557,12 +5557,14 @@ npm test
 # Leo, 2026-12-11: "these need to be guarded and caught super fast".
 [step.swift-isolation-typecheck]
 job = "mac"
+class = "named"
 land_gate = true
 timeout = 900
 title = "Swift typecheck (changed targets)"
 about = "swift build --target of every SwiftPM target the change reaches, Swift 6 mode: actor-isolation errors and a missing await fail here in minutes (scripts/cmux-next/swift-isolation-typecheck.sh)"
 inputs = ["Packages/**/*.swift", "Packages/**/Package.swift", "scripts/cmux-next/swift-isolation-typecheck.sh"]
 run = '''
+[ "${CI_STEP_NAMED:-}" = swift-isolation-typecheck ] || { echo "runs only by name: cmux-ci run --step swift-isolation-typecheck"; exit 0; }
 bash scripts/cmux-next/swift-isolation-typecheck.sh
 '''
 
