@@ -986,6 +986,10 @@ lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23). Guards that browser use, Computer Use and the Cloud desktop viewer draw the one shared AgentCursorKite (no second cursor comes back). Run it yourself: python3 tests/test_one_agent_cursor.py"
 
 [[test]]
+path = "tests/test_onboarding_splash_lead_in_parity.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_outbound_hosts.py"
 lane = "linux-guard"
 

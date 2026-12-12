@@ -182,6 +182,25 @@ html.cmux-immersive cmux-live-note {
   pointer-events: auto;
 }
 
+/* The Splash page waits for the app's start time: its controls stay clear with the stage. */
+.imm-root[data-splash-join="wait"] > .imm-top-chrome,
+.imm-root[data-splash-join="wait"] > .imm-lang-btn-overlay {
+  opacity: 0;
+  transition: none;
+}
+
+/* The Splash page joined the app's opening terminal mid-intro: its controls fade in around the terminal. */
+.imm-root[data-splash-join="true"] > .imm-top-chrome,
+.imm-root[data-splash-join="true"] > .imm-lang-btn-overlay {
+  animation: immSplashJoinControls var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out) backwards;
+}
+
+@keyframes immSplashJoinControls {
+  from {
+    opacity: 0;
+  }
+}
+
 .imm-left-controls {
   display: flex;
   align-items: center;
@@ -439,7 +458,6 @@ html.cmux-immersive cmux-live-note {
     border-radius 430ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 320ms ease-out,
     box-shadow 430ms ease-out;
-  will-change: left, top, width, height, border-radius;
 }
 
 .imm-splash-vessel[data-expanding="true"] {
@@ -2627,6 +2645,23 @@ html.cmux-immersive cmux-live-note {
   -webkit-font-smoothing: antialiased;
 }
 
+/* GPU-scaled shadow sibling behind `.imm-bb-intro-terminal` so 120Hz expansion never re-blurs an 84px shadow */
+.imm-bb-intro-shadow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  border-radius: var(--imm-rad-15);
+  background: #0f1116; /* colour-allow: approved immersive onboarding studio palette */
+  box-shadow:
+    0 32px 84px color-mix(in srgb, black 80%, transparent),
+    0 12px 28px color-mix(in srgb, black 58%, transparent),
+    0 -4px 44px rgba(64, 128, 240, 0.16); /* colour-allow: approved immersive onboarding studio palette */
+  transform-origin: top left;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
 /* Exact OG `v74` compact cmux intro terminal window matching `SplashOpeningTerminalView` to 0.0 px */
 .imm-bb-intro-terminal {
   position: absolute;
@@ -2634,10 +2669,6 @@ html.cmux-immersive cmux-live-note {
   border-radius: var(--imm-rad-15);
   overflow: hidden;
   background: #0f1116;
-  box-shadow:
-    0 32px 84px rgba(0, 0, 0, 0.80),
-    0 12px 28px rgba(0, 0, 0, 0.58),
-    0 -4px 44px rgba(64, 128, 240, 0.16);
   transform-origin: center center;
   pointer-events: none;
   box-sizing: border-box;
@@ -2648,17 +2679,25 @@ html.cmux-immersive cmux-live-note {
   position: relative;
   z-index: 3;
   width: 100%;
+  height: 42px;
   box-sizing: border-box;
 }
 
 .imm-bb-intro-term-dots {
   position: absolute;
+  left: 0;
+  top: 0;
   display: inline-flex;
   align-items: center;
+  gap: 8px;
+  transform-origin: top left;
+  will-change: transform;
   z-index: 4;
 }
 
 .imm-bb-intro-term-dot {
+  width: 12px;
+  height: 12px;
   border-radius: 999px;
 }
 
@@ -2668,12 +2707,12 @@ html.cmux-immersive cmux-live-note {
 
 .imm-bb-intro-term-tabgroup {
   position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
+  left: 0;
+  top: 0;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  will-change: left, opacity;
+  will-change: transform, opacity;
 }
 
 .imm-bb-intro-term-pill {
@@ -2711,11 +2750,21 @@ html.cmux-immersive cmux-live-note {
   position: absolute;
   inset: 0;
   border-radius: inherit;
+  overflow: hidden;
   z-index: 5;
   pointer-events: none;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.11);
+}
+
+.imm-bb-window-rim-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--imm-white);
+  opacity: 0.22;
+  will-change: opacity;
 }
 
 /* Layered sapphire studio elevation shadows framing the real live cmux window after crossfade.
@@ -2737,7 +2786,6 @@ html.cmux-immersive cmux-live-note {
   position: absolute;
   top: 0;
   left: 0;
-  bottom: 0;
   z-index: 2;
   overflow: hidden;
   background: #101216;
@@ -2745,16 +2793,17 @@ html.cmux-immersive cmux-live-note {
   box-sizing: border-box;
   font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
-  will-change: width, opacity;
+  transform-origin: top left;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 
 .imm-bb-intro-sidebar-inner {
   position: relative;
-  transform-origin: top left;
+  width: 100%;
+  height: 100%;
   box-sizing: border-box;
-  will-change: transform;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
 }
 
 .imm-bb-intro-sidebar-icon {
@@ -2969,12 +3018,11 @@ html.cmux-immersive cmux-live-note {
   transition: none;
 }
 
-/* Crisp physics & diagonal slice canvas */
+/* Crisp physics & diagonal slice canvas (cropped tightly to intro terminal + logo icon) */
 .imm-bb-canvas {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  left: 0;
+  top: 0;
   pointer-events: none;
   z-index: 14;
 }

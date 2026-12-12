@@ -5,7 +5,6 @@ public import CmuxNextSettings
 public import Foundation
 import ImageIO
 public import Observation
-import ServiceManagement
 
 /// Host seam that lets `CmuxNextOnboarding` orchestrate the REAL cmux app window
 /// without introducing a circular dependency from `CmuxNextOnboarding` to `CmuxNextApp`.
@@ -210,6 +209,8 @@ public final class ImmersiveOnboardingState {
     public var simulatedAccessibilityGranted = false
     public var simulatedScreenRecordingGranted = false
     public var launchAtLogin = false
+    /// The person's own toggle wins over the status read that started at init.
+    @ObservationIgnored private var didToggleLaunchAtLogin = false
     /// Non-blocking check for Claude Code CLI's local `~/.claude.json` `oauthAccount` entry
     /// (since `acpmux` reports Keychain-backed Claude auth as `.unknown` until a session runs).
     public var claudeCLISignedIn = false
@@ -261,7 +262,8 @@ public final class ImmersiveOnboardingState {
     @ObservationIgnored public var onShortcutHUDFlash: ((String, String, Int) -> Void)?
     @ObservationIgnored public var onSplashPreviewReady: (() -> Void)?
     @ObservationIgnored public var onSplashWindowAlpha: ((Double, Double) -> Void)?
-    @ObservationIgnored public var onSplashIntroMounted: (() -> Void)?
+    /// The Splash intro's timeline, which the page and the app share (``SplashIntroTimeline``).
+    @ObservationIgnored let splashIntro = SplashIntroTimeline()
     @ObservationIgnored public var onSplashTypingFinished: (() -> Void)?
     @ObservationIgnored public var onSplashSettled: (() -> Void)?
     @ObservationIgnored public var onSplashSidebarAnimateSync: (() -> Void)?
@@ -304,12 +306,12 @@ public final class ImmersiveOnboardingState {
         self.host = host
         self.appIcon = NSApp?.applicationIconImage ?? NSImage(named: NSImage.applicationIconName) ?? NSImage()
         self.computerUseIcon = ComputerUseAppIcon.tile
-        self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
         self.isSplashAudioReady = sound.isReadyForSplash
         sound.onSplashReadyChange = { [weak self] ready in
             guard let self, self.isSplashAudioReady != ready else { return }
             self.isSplashAudioReady = ready
         }
+        LaunchAtLoginItem.readOffMain { [weak self] enabled in if let self, !self.didToggleLaunchAtLogin { self.launchAtLogin = enabled } }
     }
 
     public var effectiveAccessibilityGranted: Bool {
@@ -600,21 +602,12 @@ public final class ImmersiveOnboardingState {
     }
 
     public func toggleLaunchAtLogin() {
-        let next = !launchAtLogin
-        do {
-            if next {
-                try SMAppService.mainApp.register()
-            } else {
-                try SMAppService.mainApp.unregister()
-            }
-        } catch {
-            // Unsigned dev builds may refuse SMAppService registration; still reflect UI toggle.
-        }
-        launchAtLogin = next
+        didToggleLaunchAtLogin = true
+        launchAtLogin.toggle()
+        LaunchAtLoginItem.set(launchAtLogin)
         sound.play(.interact)
     }
 
-    public func notifySplashIntroMounted() { onSplashIntroMounted?() }
     public func notifySplashTypingFinished() { onSplashTypingFinished?() }
     public func notifySplashGetStartedVisible() { isSplashGetStartedVisible = true }
     public func notifySplashSettled() { isSplashGetStartedVisible = true; onSplashSettled?() }

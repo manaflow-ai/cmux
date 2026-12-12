@@ -21,6 +21,9 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
     private var encodedIcons: [String: String] = [:]
     private let importImages = OnboardingPageImages()
     private let qrCode = ImmersiveOnboardingQRCode()
+    private let cachedMemberName = { $0.isEmpty ? "EXPLORER" : $0.uppercased() }(NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines))
+    private let cachedChromeStyles = ChromeStyle.allCases.map { ImmersivePagePayload.ChromeStyleItem(id: $0.rawValue, name: $0 == .flat ? "Flat" : ($0 == .shell ? "Shell" : "Tab sheet")) }
+    private lazy var cachedLanguages: [ImmersivePagePayload.LanguageItem] = state.appLanguageChoices.map { .init(id: $0.id, name: $0.name) }
 
     init(state: ImmersiveOnboardingState, surface: Surface) {
         self.state = state
@@ -84,9 +87,6 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             }
             : []
 
-        let name = NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines)
-        let memberName = name.isEmpty ? "EXPLORER" : name.uppercased()
-
         let importerModel = state.model.importer
         let shouldSendImporter = isOverlay
             && (state.stage == .importData
@@ -114,6 +114,8 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             isExpandingFromSplash: state.isExpandingFromSplash,
             splashRealWindowReady: state.isSplashRealWindowReady,
             splashAudioReady: state.isSplashAudioReady,
+            splashNativeCues: SplashIntroTimeline.nativeCues,
+            splashLeadIn: state.splashIntro.leadInEpochMs != nil,
             beat: state.tourBeat.rawValue,
             tourCounter: state.tourBeat.counter,
             tourTitle: state.tourBeat.title,
@@ -149,7 +151,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             splashSidebarMetrics: state.splashSidebarMetrics,
             splashTabBarHeight: Double(state.splashTabBarHeight),
             windowSurfaceColor: surfaceHex,
-            memberName: memberName,
+            memberName: cachedMemberName,
             detectedAgentCount: state.detectedAgentCount,
             appIcon: shouldSendPermissionIcons ? dataURI(for: state.appIcon, cacheKey: "appIcon", side: 152) : nil,
             computerUseIcon: shouldSendPermissionIcons ? state.computerUseIcon.flatMap { dataURI(for: $0, cacheKey: "cuIcon", side: 128) } : nil,
@@ -168,20 +170,13 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             classicImport: nil,
             workStyle: state.model.makeItYours.choices.workStyle.rawValue,
             chromeStyle: state.model.makeItYours.choices.chromeStyle.rawValue,
-            chromeStyles: ChromeStyle.allCases.map { style in
-                let name: String = switch style {
-                case .flat: "Flat"
-                case .shell: "Shell"
-                case .connectedTabSheet: "Tab sheet"
-                }
-                return .init(id: style.rawValue, name: name)
-            },
+            chromeStyles: cachedChromeStyles,
             density: state.model.makeItYours.choices.density,
             densities: state.model.makeItYours.densities.map { .init(id: $0.id, name: $0.name) },
             textSize: state.model.makeItYours.choices.textSize,
             background: state.model.makeItYours.choices.background,
             backgrounds: backdropPayloads,
-            cues: OnboardingSoundEngine.Cue.allCases.map { .init(id: $0.rawValue, label: $0.label) },
+            cues: [],
             completedShortcuts: Array(state.completedShortcuts).sorted(),
             featureFlags: state.featureFlags,
             activeStages: state.activeStages.map { .init(stageIndex: $0.rawValue, label: $0.shortLabel) },
@@ -191,11 +186,12 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             handoffWait: state.model.handoff.wait,
             language: state.appLanguageCode,
             languageLabel: state.activeLanguageDisplayName,
-            languages: state.appLanguageChoices.map { .init(id: $0.id, name: $0.name) }
+            languages: cachedLanguages
         )
     }
 
     func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
+        if op == "cmux.onboarding.state", surface == .overlay { state.splashIntro.onPageBooted?() }
         if op == "cmux.onboarding.state" { return try Self.json(payload()) }
         if op == "cmux.onboarding.focused" {
             state.model.agents.refresh(recheck: true)
@@ -212,10 +208,12 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         guard op == "cmux.onboarding.immersive" else { throw PageError.unknownOp(op) }
         let action = params["action"]?.stringValue ?? ""
         switch action {
-        case "splashIntroMounted": state.notifySplashIntroMounted()
+        case "splashIntroMounted":
+            if let answer = state.splashIntro.pageMounted(cues: params["cues"]?.arrayValue, sound: state.sound) { return answer }
+        case "splashIntroShown": state.splashIntro.onShown?()
         case "splashTypingFinished": state.notifySplashTypingFinished()
         case "splashCtaReady": state.notifySplashGetStartedVisible()
-        case "splashSettled": state.notifySplashSettled()
+        case "splashSettled": state.splashIntro.pageSettled(params); state.notifySplashSettled()
         case "splashRevealWindow":
             let alpha = params["alpha"]?.doubleValue ?? 1
             let durationMs = params["durationMs"]?.doubleValue ?? 280

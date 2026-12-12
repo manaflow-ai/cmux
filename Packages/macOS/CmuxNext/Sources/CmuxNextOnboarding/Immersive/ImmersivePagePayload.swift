@@ -65,6 +65,10 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var isExpandingFromSplash: Bool
     var splashRealWindowReady: Bool
     var splashAudioReady: Bool
+    /// Intro cues the app plays from the timeline in `splashIntroMounted`; the page sends no `playCue` for them.
+    var splashNativeCues: [String]
+    /// The opening terminal plays the intro's first part now: the page's stage stays clear until it joins.
+    var splashLeadIn: Bool
     var beat: Int
     var tourCounter: String
     var tourTitle: String
