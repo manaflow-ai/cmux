@@ -195,6 +195,10 @@ public actor SSHMachineLink {
     public func handle(_ event: SSHConnectionMachine.Event) {
         let before = machine.status, renewalsBefore = machine.renewals
         machine.handle(event)
+        // A live client that last said connected is the link up: an install's end or a Connect over it leaves the machine at
+        // connecting, and no new client will report linkUp (rs-int-19 run 3, R10: "connecting" for 12 minutes).
+        let promoted = machine.status == .connecting && clientUp && socket != nil && child?.isRunning == true
+        if promoted { machine.handle(.linkUp) }
         let waits = machine.waitsForUser, renewals = machine.renewals
         waitsForUserMirror.withLock { $0 = waits }
         renewalsMirror.withLock { $0 = renewals }
@@ -205,11 +209,11 @@ public actor SSHMachineLink {
             personWait = nil
             tearDown()
         }
-        if machine.status != before || renewals != renewalsBefore { onStatus(machine.status) }
+        if promoted || machine.status != before || renewals != renewalsBefore { onStatus(machine.status) } // promoted: the session mirrored connecting already
     }
 
     public func socketPath() async throws -> String {
-        if let socket, child?.isRunning == true, FileManager.default.fileExists(atPath: socket) { if machine.status == .connecting, clientUp { handle(.linkUp) }; return socket } // a live, connected client read as connecting (an install's end, a Connect on a live link): it is up, and no new client will say so (rs-int-19 run 3, R10)
+        if let socket, child?.isRunning == true, FileManager.default.fileExists(atPath: socket) { if machine.status == .connecting, clientUp { handle(.linkUp) }; return socket } // backup of handle(_:)'s promotion: a live, connected client read as connecting is up
         if let starting { return try await Self.value(of: starting) }
         startGeneration += 1
         let generation = startGeneration
@@ -347,6 +351,7 @@ public actor SSHMachineLink {
         }
         child = nil
         socket = nil
+        clientUp = false
         admin = nil
     }
 
@@ -590,6 +595,7 @@ public actor SSHMachineLink {
         exitedOutput = exited.stderrText
         child = nil
         socket = nil
+        clientUp = false
         handle(.linkLost)
     }
 }

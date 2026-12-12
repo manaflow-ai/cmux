@@ -90,38 +90,37 @@ struct SSHLinkReconnectingTests {
     }
 
     /// rs-int-19 run 3 (R10): an install over a live link ends with the link machine at `connecting` while the
-    /// same client keeps running, so no new client reports `linkUp` and its `connected` snapshots promote only
-    /// `reconnecting`. The machine read "connecting" for 12 minutes while terminals worked. The daemon's
-    /// reconnect after the install asks the link for its socket: that live socket is the link being up.
-    @Test func anInstallOverALiveLinkReadsConnectedAtTheDaemonsReconnect() async throws {
+    /// same client keeps running, so no new client reports `linkUp` and its `connected` snapshots (sent only on a
+    /// topology change) promote only `reconnecting`. The machine read "connecting" for 12 minutes while terminals
+    /// worked. The daemon's reconnect may ask for the socket while the install still runs, and none after it:
+    /// the install's end itself must read the live client connected.
+    @Test func anInstallOverALiveLinkReadsConnectedAtItsEnd() async throws {
         let fixture = try Fixture()
         await fixture.link.handle(.connect)
         let socket = try await fixture.link.socketPath()
         #expect(await fixture.link.status == .connected)
 
         await fixture.link.handle(.installStarted)
+        #expect(try await fixture.link.socketPath() == socket, "the daemon's reconnect during the install: the same client")
+        #expect(await fixture.link.status == .installing)
         await fixture.link.handle(.installFinished(.success))
-        #expect(await fixture.link.status == .connecting)
-
-        #expect(try await fixture.link.socketPath() == socket, "the same client serves the reconnect")
         #expect(await fixture.link.status == .connected, "a live client stays read as connecting after an install")
         await fixture.remove()
     }
 
     /// The same rule for a person's Connect while the link client still runs (``SSHMachineSession/connect(deadline:)``).
-    @Test func aConnectOnALiveLinkReadsConnectedOnceTheSocketIsAskedFor() async throws {
+    @Test func aConnectOnALiveLinkReadsConnected() async throws {
         let fixture = try Fixture()
         await fixture.link.handle(.connect)
         let socket = try await fixture.link.socketPath()
         await fixture.link.handle(.connect)
-        #expect(await fixture.link.status == .connecting)
-        #expect(try await fixture.link.socketPath() == socket)
         #expect(await fixture.link.status == .connected)
+        #expect(try await fixture.link.socketPath() == socket)
         await fixture.remove()
     }
 
-    /// A Connect while the live client redials: the socket ask must not read connected (the client said
-    /// reconnecting); the client's own `connected` snapshot then does.
+    /// A Connect while the live client redials must not read connected (the client said reconnecting), at the
+    /// Connect or at the socket ask; the client's own `connected` snapshot then does.
     @Test func aConnectWhileTheClientRedialsReadsConnectedOnlyWhenTheClientIsBack() async throws {
         let fixture = try Fixture()
         await fixture.link.handle(.connect)
@@ -129,11 +128,11 @@ struct SSHLinkReconnectingTests {
         fixture.mark("drop")
         _ = await fixture.waitFor { $0 != .connected }
         await fixture.link.handle(.connect)
+        #expect(await fixture.link.status == .connecting, "a redialing client read as connected at the Connect")
         #expect(try await fixture.link.socketPath() == socket)
         #expect(await fixture.link.status == .connecting, "a redialing client read as connected at the socket ask")
         fixture.mark("back")
-        let deadline = ContinuousClock.now + .seconds(5)
-        while await fixture.link.status != .connected, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+        #expect(await fixture.waitFor { $0 == .connected } == .connected)
         #expect(await fixture.link.status == .connected)
         await fixture.remove()
     }
