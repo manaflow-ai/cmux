@@ -1,3 +1,4 @@
+import CmuxNextAppCore
 import CmuxNextBridge
 import CmuxNextSidebar
 import Observation
@@ -33,20 +34,17 @@ final class PendingWorkspaceRows {
     /// The workspaces whose slot `WindowManager.pendingPlacements` holds and has not sent (observed: a rows pass re-runs when one goes).
     private(set) var unsentSlots: Set<String> = []
     let groupJoins = GroupJoinRows() // `agent.openSessionWorkspace --group`: joined in the pass that first lists it
+    let placeWaits = ListedCreatePlaceWaits() // a listed create of this Mac the shown document does not place yet keeps its stand-in
 
     /// A create's row in its final look (`SidebarMapping.creatingRow`) under its key: Cmd-N's, and an agent's chat open.
     func add(creating id: String, window: String, machine: MachineID, name: String, opensPage: Bool, slot: WorkspaceSlot?, byDefault: NewWorkspaceDefaultSlot?, unpinned: Bool = false) { if unpinned { self.unpinned.insert(id); takenOver.insert(id) }; add(.init(id: id, window: window, machine: machine, face: SidebarMapping.shared.creatingRow(id: id, machine: machine, name: name, opensPage: opensPage), slot: slot, byDefault: byDefault), name: name) }
-    func add(_ row: Row, name: String) {
-        rows.append(row)
-        names[row.id] = (row.machine, name)
-        redraws.run()
-    }
+    func add(_ row: Row, name: String) { rows.append(row); names[row.id] = (row.machine, name); redraws.run() }
 
     /// The create `id` failed or a close took it: its row and its name go.
     func remove(_ id: String) {
         rows.removeAll { $0.id == id }
         names[id] = nil
-        takenOver.remove(id); unpinned.remove(id); groupJoins.release(id)
+        takenOver.remove(id); unpinned.remove(id); groupJoins.release(id); placeWaits.forget([id])
         redraws.run()
     }
 
@@ -81,7 +79,7 @@ final class PendingWorkspaceRows {
             row.window == window && (listed.contains(row.id) || elsewhere(row.id) || takenOver.contains(row.id) && !held(row.id))
         }
         let gone = Set(rows.filter(done).map(\.id)); guard !gone.isEmpty else { return } // judged once: `done` reads the sets cleared below
-        takenOver.subtract(gone); unpinned.subtract(gone)
+        takenOver.subtract(gone); unpinned.subtract(gone); placeWaits.forget(gone)
         rows.removeAll { gone.contains($0.id) }
         redraws.run()
     }
@@ -89,13 +87,14 @@ final class PendingWorkspaceRows {
     /// `listed` without the workspaces Cmd-N shows before the daemon has them: their pending rows list instead, at their
     /// slot, until the daemon's workspace takes the model over (read in the sidebar's tracked pass, so that re-runs it).
     /// Also while its slot is not sent (`unsentSlots`: the placement's own rows pass runs before its move) or the document
-    /// does not place it yet (the document lists it last until its next projection): its own row drew at the end first.
+    /// does not place it yet (the document lists it last until its next projection): its own row drew at the end first,
+    /// or does not place it at all for a while (`ListedCreatePlaceWaits`): under `top` it drew above its group's header.
     /// `doc`: the app's own sidebar document.
     func listing(_ listed: [SidebarRowSection], in window: String, machines: MachineRegistry, doc: SidebarDocument) -> [SidebarRowSection] {
         SidebarEdits.removing(ids(in: window) { id in
             guard let (workspace, daemon) = machines.workspace(id: id) else { return false }
             if workspace.isProvisional { return true }
-            guard unsentSlots.contains(id) || doc.awaitsPlacement(workspace, session: daemon.store.registryID) else { return false }
+            guard unsentSlots.contains(id) || doc.awaitsPlacement(workspace, session: daemon.store.registryID) || placeWaits.waits(id, workspace, on: daemon, doc: doc) else { return false }
             takenOver.insert(id)
             return true
         }.union(doc.isActive ? groupJoins.hidden(in: listed, window: window, catchingUp: doc.catchingUp) : []).union(reopens.heldIDs(in: listed) { machines.workspace(id: $0)?.1 }), from: listed)
