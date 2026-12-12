@@ -36,7 +36,9 @@
 #      The macOS cmux-tui SSH payloads under Resources/bin/cmux-tui-ssh/ are
 #      signed the same way (scripts/sign-cmux-tui-ssh-payloads.sh).
 #   2. The nested cmux Computer Use app with the Developer ID identity.
-#   3. Each nested plugin under Contents/PlugIns/* with --deep.
+#   3. Each nested plugin under Contents/PlugIns/* with --deep; cmux NEXT's
+#      CmuxShare.appex with the App Sandbox (scripts/cmux-next/share-extension.entitlements),
+#      without which macOS never loads it (the cmux NEXT DEV publisher signs with this copy).
 #   4. Each nested framework under Contents/Frameworks/* with --deep
 #      (covers Sparkle's XPCServices and Updater.app).
 #   4b. The Cloud tunnel system extension under
@@ -53,6 +55,8 @@
 
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SHARE_EXTENSION=CmuxShare.appex
+SHARE_EXTENSION_ENTITLEMENTS="$SCRIPT_DIR/cmux-next/share-extension.entitlements"
 
 if [[ $# -lt 3 ]]; then
   echo "usage: $0 <app-path> <app-entitlements> <signing-identity>" >&2
@@ -174,7 +178,11 @@ if [[ "$SIGN_MODE" == "all" || "$SIGN_MODE" == "all-except-computer-use" ]]; the
   if [[ -d "$APP_PATH/Contents/PlugIns" ]]; then
     while IFS= read -r -d '' plugin; do
       echo "==> signing plugin $(basename "$plugin")"
-      /usr/bin/codesign "${COMMON[@]}" --deep "$plugin"
+      if [[ "$(basename "$plugin")" == "$SHARE_EXTENSION" ]]; then
+        /usr/bin/codesign "${COMMON[@]}" --entitlements "$SHARE_EXTENSION_ENTITLEMENTS" "$plugin"
+      else
+        /usr/bin/codesign "${COMMON[@]}" --deep "$plugin"
+      fi
     done < <(find "$APP_PATH/Contents/PlugIns" -mindepth 1 -maxdepth 1 -print0)
   fi
 
@@ -216,6 +224,16 @@ echo "==> signing main bundle ($SIGN_MODE; Cloud tunnel capability: $([[ "$TUNNE
 
 echo "==> verifying"
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+# An unsandboxed app extension is one macOS never lists in the Share menu.
+share_extension="$APP_PATH/Contents/PlugIns/$SHARE_EXTENSION"
+if [[ -d "$share_extension" ]]; then
+  /usr/bin/codesign --verify --strict --verbose=2 "$share_extension"
+  # Read whole, then match: `codesign | grep -q` under pipefail fails when grep's early exit SIGPIPEs codesign.
+  [[ "$(/usr/bin/codesign -d --entitlements :- "$share_extension" 2>/dev/null || true)" == *com.apple.security.app-sandbox* ]] || {
+    echo "error: $SHARE_EXTENSION is not signed with the App Sandbox; macOS would not load it" >&2
+    exit 1
+  }
+fi
 if [[ -d "$COMPUTER_USE_HELPER" ]]; then
   /usr/bin/codesign --verify --strict --verbose=2 "$COMPUTER_USE_HELPER"
 fi

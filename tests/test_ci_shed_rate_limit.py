@@ -130,7 +130,9 @@ class BaseAutofixCarrierTests(unittest.TestCase):
     def test_only_the_base_push_run_of_that_workflow_is_kept(self):
         # Another base push workflow in the same state is still shed, and so is this workflow on a lane branch.
         other = self.carrier(path=".github/workflows/ci.yml", name="CI", status="queued")
-        self.assertEqual(self.why(other), "superseded-base")
+        later = dict(other, id=other["id"] + 1, created_at="2026-11-24T10:20:00Z")
+        self.assertEqual(shed.verdict(other, "manaflow-ai/cmux", {"feat-cmux-next": "newer-tip"},
+                                      newest=shed.newest_base_runs([other, later])), "superseded-base")
         self.assertEqual(self.why(self.carrier(head_branch="feature", status="queued")), "superseded")
 
 

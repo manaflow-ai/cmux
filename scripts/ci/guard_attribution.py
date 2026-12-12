@@ -68,6 +68,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pr_status  # noqa: E402
+from github_job_log import ANSI, TIMESTAMP  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 FAST_WORKFLOW = "CI fast guards"
@@ -104,8 +105,6 @@ MAX_MESSAGE_CHARS = 1500
 MAX_TESTS_PER_STEP = 4
 RED = {"failure", "timed_out", "startup_failure"}
 
-TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
-ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 # run_ci_guards.py's line for a failed step, then its output in a group.
 FAIL_LINE = re.compile(r"^\s*FAIL\s+[\d.]+s\s+(?P<label>.+?): (?P<step>.+?)\s*$")
 GROUP_START = ("##[group]", "::group::")

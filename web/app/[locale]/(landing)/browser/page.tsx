@@ -56,7 +56,7 @@ export default async function BrowserPage() {
     {
       platform: "macos" as const,
       name: platforms("macos"),
-      cta: common("downloadForMac"),
+      cta: common("download"),
       href: BROWSER_MACOS_NIGHTLY_DOWNLOAD.primary.url,
       artifact: BROWSER_MACOS_NIGHTLY_DOWNLOAD.primary.artifact,
       available: BROWSER_MACOS_NIGHTLY_AVAILABLE,

@@ -1,0 +1,28 @@
+name: cmux-tui Linux build bench
+
+# The bench lives on feat-cmux-next (cmux#80256), whose cmux-tui build workflow
+# takes a targets_matrix. GitHub lists a dispatchable workflow only once its file
+# is on the default branch, so this copy exists to make
+# `gh workflow run cmux-tui-linux-bench.yml --ref feat-cmux-next -f runner=LABEL`
+# work. Dispatched on main itself, it builds nothing and says so.
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Linux x64 runner label for the leg, e.g. nscloud-ubuntu-24.04-amd64-32x64"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  redirect:
+    runs-on: ubuntu-latest # github-hosted-required: a one-line message, no checkout and no secret
+    timeout-minutes: 2
+    steps:
+      - name: Point at feat-cmux-next
+        run: |
+          echo "::error::Dispatch this with --ref feat-cmux-next: the bench builds there (cmux#80256)."
+          exit 1

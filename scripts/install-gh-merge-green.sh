@@ -222,8 +222,10 @@ cmd_install() {
     die "--repo is not a git checkout"
   # Worktrees are added from the main checkout of that repository.
   repo="$(git -C "$repo/.." rev-parse --show-toplevel 2>/dev/null || dirname "$repo")"
-  # Exact URLs only: a lookalike host (evilgithub.com) must not be fetched and tested.
-  case "$(git -C "$repo" remote get-url origin 2>/dev/null)" in
+  # Exact URLs only: a lookalike host (evilgithub.com) must not be fetched and tested. The configured URL, not
+  # `remote get-url`: a git cache's url.<mirror>.insteadOf rewrites what that prints, and the updater refused
+  # every GitHub clone behind one (cmux#79536, 2026-12-10).
+  case "$(git -C "$repo" config --get remote.origin.url 2>/dev/null)" in
     https://github.com/manaflow-ai/cmux|https://github.com/manaflow-ai/cmux.git) ;;
     git@github.com:manaflow-ai/cmux|git@github.com:manaflow-ai/cmux.git) ;;
     ssh://git@github.com/manaflow-ai/cmux|ssh://git@github.com/manaflow-ai/cmux.git) ;;

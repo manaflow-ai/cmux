@@ -61,7 +61,7 @@ while [ "$#" -gt 0 ]; do
       ;;
     --advertise=*) join_advertise="${1#--advertise=}"; shift ;;
     --join)
-      if [ "$#" -lt 2 ]; then
+      if [ "$#" -lt 2 ] || [ -z "$2" ]; then
         echo "cmux: --join needs a ticket" >&2
         exit 2
       fi
@@ -69,7 +69,15 @@ while [ "$#" -gt 0 ]; do
       join_ticket_in_argv=1
       shift 2
       ;;
-    --join=*) join_ticket="${1#--join=}"; join_ticket_in_argv=1; shift ;;
+    --join=*)
+      join_ticket="${1#--join=}"
+      if [ -z "$join_ticket" ]; then
+        echo "cmux: --join needs a ticket" >&2
+        exit 2
+      fi
+      join_ticket_in_argv=1
+      shift
+      ;;
     --server) want_server=1; shift ;;
     --nightly) want_nightly=1; shift ;;
     --user) want_server=1; server_user=1; shift ;;
@@ -236,7 +244,7 @@ clr_tools() {
   case "$clr_v" in
     "OpenSSL "[3-9].* | "OpenSSL "[1-9][0-9].*) ;;
     *)
-      clr_refuse "the signed release file needs OpenSSL 3 to check its Ed25519 signature, and this host has ${clr_v:-no openssl}; nothing was installed" \
+      clr_refuse "the signed release file needs OpenSSL 3 to check its Ed25519 signature; nothing was installed" \
         "install OpenSSL 3 (the openssl package: Ubuntu 22.04, Debian 12, RHEL 9 and newer ship it), then run this again"
       return 1
       ;;
@@ -253,11 +261,15 @@ clr_tools() {
 # HTTP status (curl's 22) is an answer.
 clr_curl() {
   for clr_wait in 2 8 20 ''; do
-    rm -f "$2.rc"
-    { curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --max-filesize "$3" "$1" ||
+    rm -f "$2.rc" "$2.headers"
+    { curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --max-filesize "$3" -D "$2.headers" "$1" ||
       echo "$?" >"$2.rc"; } | head -c "$(($3 + 1))" >"$2"
     if [ "$(clr_size "$2")" -gt "$3" ]; then
       return 3
+    fi
+    clr_http_status=""
+    if [ -f "$2.headers" ]; then
+      clr_http_status="$(awk '/^HTTP\// { status=$2 } END { print status }' "$2.headers")"
     fi
     clr_rc=0
     [ ! -f "$2.rc" ] || clr_rc="$(cat "$2.rc")"
@@ -267,7 +279,7 @@ clr_curl() {
       5 | 6 | 7 | 18 | 28 | 35 | 52 | 55 | 56) [ -n "$clr_wait" ] || return "$clr_rc" ;;
       *) return "$clr_rc" ;;
     esac
-    printf '%s: the network dropped %s (curl exit %s); retrying in %s s\n' "${clr_who:-cmux}" "$1" "$clr_rc" "$clr_wait" >&2
+    printf '%s: the network request failed; retrying in %s s\n' "${clr_who:-cmux}" "$clr_wait" >&2
     sleep "$clr_wait"
   done
 }
@@ -350,7 +362,7 @@ clr_release() {
     0) ;;
     3) clr_refuse "$clr_what is larger than 64 KiB; nothing was installed" "$clr_again"; return 1 ;;
     22) clr_refuse "$clr_what is not published" "$clr_again"; return 1 ;;
-    *) clr_refuse "cannot download $clr_what (curl exit $clr_rc)" "check this machine's outbound HTTPS to files.cmux.com, then run this again"; return 1 ;;
+    *) clr_refuse "cannot download the signed release file" "check this machine's outbound HTTPS to files.cmux.com, then run this again"; return 1 ;;
   esac
   clr_fetched=1
   clr_verify_envelope "$clr_dir/release.json" "$clr_what" "$clr_again" || return 1
@@ -475,7 +487,7 @@ clr_download() { # TARGET NAME OUT
         "run this again later; if it repeats, report it at https://github.com/manaflow-ai/cmux/issues"
       return 1
       ;;
-    *) clr_refuse "cannot download $clr_u (curl exit $clr_rc)" "check this machine's outbound HTTPS to files.cmux.com, then run this again"; return 1 ;;
+    *) clr_refuse "cannot download the signed cmux artifact" "check this machine's outbound HTTPS to files.cmux.com, then run this again"; return 1 ;;
   esac
   clr_got="$(clr_size "$3")"
   [ "$clr_got" = "$clr_size" ] || {
