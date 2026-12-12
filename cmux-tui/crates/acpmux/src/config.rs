@@ -1393,7 +1393,7 @@ pub struct TransportConfig {
     pub wireguard: bool,
     /// Static Labs mesh interface; ignored while wireguard is disabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wireguard_static: Option<crate::wireguard::StaticConfig>,
+    pub wireguard_static: Option<crate::wireguard_config::StaticConfig>,
 }
 
 impl TitlesConfig {
