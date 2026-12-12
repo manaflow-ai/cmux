@@ -32,10 +32,22 @@ impl LiveAges {
         names: impl IntoIterator<Item = &'a str>,
         now: Instant,
     ) -> BTreeSet<String> {
+        self.claim_due_by(names, now, |_| LIVE_MAX_AGE)
+    }
+
+    /// [`Self::claim_due`] with each harness's own max age: a harness whose probe failed is
+    /// probed again sooner (`probe_retry::FAILED_REPROBE_AGE`), so a picker open after a
+    /// transient failure looks again instead of showing it unavailable for 15 min.
+    pub(crate) fn claim_due_by<'a>(
+        &mut self,
+        names: impl IntoIterator<Item = &'a str>,
+        now: Instant,
+        max_age: impl Fn(&str) -> Duration,
+    ) -> BTreeSet<String> {
         let mut due = BTreeSet::new();
         for name in names {
             let Some(at) = self.started.get_mut(name) else { continue };
-            if now.saturating_duration_since(*at) >= LIVE_MAX_AGE {
+            if now.saturating_duration_since(*at) >= max_age(name) {
                 *at = now;
                 due.insert(name.to_owned());
             }

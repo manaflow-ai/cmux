@@ -1565,6 +1565,8 @@ export function ModelPicker(given: ModelPickerProps) {
         ...(unavailable ? { unavailable: true } : {}),
         ...(ownModelless ? { note: t("picker.chiefOwnModel") } : {}),
         ...(unavailableHere ? { note: unavailableText } : {}),
+        // acpmux is retrying its failed probe: unknown, so Checking…, its last list still picks.
+        ...(entry.checking && !unavailable && !missing && !signInNote ? { note: t("harnesses.checking") } : {}),
         ...(missing ? { note: t("harnesses.notInstalled"), notInstalled: true } : {}),
         // Install runs the CLI's installer in place when the composer can (harnessSetup.ts: install,
         // look again, sign in), with no model picked yet: the tab then lists its models

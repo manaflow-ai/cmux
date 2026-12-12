@@ -1,0 +1,182 @@
+//! Part of `Hub`; see `hub/mod.rs`. A background model probe that fails is retried before the
+//! failure stands, so a working harness never reads "Unavailable" in the model picker because one
+//! probe lost a race (Leo 2026-12-12: "eliminate the sometimes a harness showing as unavailable
+//! bug").
+//!
+//! A probe runs the harness's CLI: on a loaded Mac, right after login or while its update runs, a
+//! single try can time out (60 s, `model_probe.rs`), find its program mid-replace or lose its
+//! network. Before this, that one failure went straight to `probe_errors`, the picker marked the
+//! harness unavailable and hid its models, and nothing tried again until a read 15 min later
+//! (`LIVE_MAX_AGE`) or a daemon restart.
+//!
+//! Now a failure takes up to [`PROBE_RETRY_DELAYS`] more tries first. While one is pending the
+//! harness reads as checking (`probeChecking` on `_acpmux/models` and `_acpmux/harnesses`), its
+//! kept list still served: never unavailable. Only a failure that outlasts every try is recorded
+//! as `probeError`, and a read of the lists (a picker open) probes such a harness again once its
+//! last try is [`FAILED_REPROBE_AGE`] old, not 15 min. Any answer, from a probe or a chat that
+//! started on it, ends the streak.
+//!
+//! A sign-in failure of a chat's start (`lifecycle_cold_start.rs`) is no probe: it is recorded at
+//! once, as before, so new chats stop routing to a signed-out harness.
+
+use std::collections::HashMap;
+use std::sync::{Arc, PoisonError};
+use std::time::Duration;
+
+use super::Hub;
+
+/// The waits before each retry of a failed background probe; one more failure past them stands.
+pub(crate) const PROBE_RETRY_DELAYS: [Duration; 2] =
+    [Duration::from_secs(10), Duration::from_secs(30)];
+
+/// How old a failed probe may be before a read of the lists (a picker open) probes it again.
+pub(crate) const FAILED_REPROBE_AGE: Duration = Duration::from_secs(60);
+
+/// Which probe a retry runs again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProbeKind {
+    /// An ACP harness's `session/new` model list (`probe_models_with`).
+    Acp,
+    /// Claude Code's or Codex's own list (`probe_live_models`).
+    Live,
+}
+
+/// What a failed probe leads to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AfterFailure {
+    /// Try again after the wait `PROBE_RETRY_DELAYS[n]`; the harness reads as checking meanwhile.
+    Retry(usize),
+    /// Every try failed: the failure stands as `probeError`.
+    Stands,
+}
+
+/// Each harness's current run of failed background probes.
+#[derive(Debug, Default)]
+pub(crate) struct ProbeRetries {
+    failures: HashMap<String, usize>,
+}
+
+impl ProbeRetries {
+    /// A background probe of `harness` failed.
+    pub(crate) fn failed(&mut self, harness: &str) -> AfterFailure {
+        let count = self.failures.entry(harness.to_owned()).or_insert(0);
+        *count = count.saturating_add(1);
+        match *count - 1 {
+            n if n < PROBE_RETRY_DELAYS.len() => AfterFailure::Retry(n),
+            _ => {
+                // Past the tries: the next failure (a picker open's reprobe) stands at once too.
+                *count = PROBE_RETRY_DELAYS.len() + 1;
+                AfterFailure::Stands
+            }
+        }
+    }
+
+    /// `harness` answered (a probe listed, a chat started): its streak ends. Whether it was checking.
+    pub(crate) fn answered(&mut self, harness: &str) -> bool {
+        self.failures.remove(harness).is_some_and(|n| n <= PROBE_RETRY_DELAYS.len())
+    }
+
+    /// A retry of `harness` is pending: unknown, not unavailable.
+    pub(crate) fn checking(&self, harness: &str) -> bool {
+        self.failures.get(harness).is_some_and(|n| *n >= 1 && *n <= PROBE_RETRY_DELAYS.len())
+    }
+}
+
+/// How old each harness's last probe may be before a read of the lists probes it again: a failed
+/// one (`failed`, the hub's `probe_errors`) after [`FAILED_REPROBE_AGE`], any other after
+/// `LIVE_MAX_AGE`.
+pub(crate) fn reprobe_age(failed: &HashMap<String, String>) -> impl Fn(&str) -> Duration + '_ {
+    move |name| {
+        if failed.contains_key(name) { FAILED_REPROBE_AGE } else { super::live_ages::LIVE_MAX_AGE }
+    }
+}
+
+impl Hub {
+    /// A background probe of `harness` failed with `reason`: retried after a wait while tries
+    /// remain (the harness reads as checking, its last good list still served), else recorded.
+    pub(super) async fn probe_failed(
+        self: &Arc<Self>,
+        harness: &str,
+        reason: String,
+        kind: ProbeKind,
+    ) {
+        self.probe_failed_after(harness, reason, kind, PROBE_RETRY_DELAYS).await;
+    }
+
+    pub(super) async fn probe_failed_after(
+        self: &Arc<Self>,
+        harness: &str,
+        reason: String,
+        kind: ProbeKind,
+        delays: [Duration; 2],
+    ) {
+        let next =
+            self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner).failed(harness);
+        match next {
+            AfterFailure::Stands => self.record_probe_error(harness, reason).await,
+            AfterFailure::Retry(tries) => {
+                let wait = delays[tries];
+                tracing::info!(agent = %harness, error = %reason, ?wait, "model probe failed; trying again");
+                // The harness reads as checking now: open pickers re-read and stop showing any
+                // older reason (a stale probeError) for it.
+                let stale = self
+                    .probe_errors
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(harness)
+                    .is_some();
+                if stale || tries == 0 {
+                    self.announce_harnesses().await;
+                }
+                let hub = self.clone();
+                let name = harness.to_owned();
+                // Owned by the hub's scope: its close ends a retry still waiting (check-spawn-owner).
+                self.scope.spawn_named("model-probe-retry", async move {
+                    tokio::time::sleep(wait).await;
+                    let only = Some(std::collections::BTreeSet::from([name]));
+                    match kind {
+                        ProbeKind::Acp => hub.probe_models_with(true, false, only).await,
+                        ProbeKind::Live => hub.probe_live_models(false, only).await,
+                    }
+                });
+            }
+        }
+    }
+
+    /// Whether `harness` is between a failed probe and its retry (`probeChecking`).
+    pub(crate) fn probe_checking(&self, harness: &str) -> bool {
+        self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner).checking(harness)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_is_retried_twice_then_stands_and_an_answer_ends_the_streak() {
+        let mut retries = ProbeRetries::default();
+        assert!(!retries.checking("codex"));
+        assert_eq!(retries.failed("codex"), AfterFailure::Retry(0));
+        assert!(retries.checking("codex"), "unknown while a retry is pending, never unavailable");
+        assert_eq!(retries.failed("codex"), AfterFailure::Retry(1));
+        assert!(retries.checking("codex"));
+        assert_eq!(retries.failed("codex"), AfterFailure::Stands);
+        assert!(!retries.checking("codex"), "a standing failure is no longer checking");
+        // A picker open's reprobe that fails again stands at once: no new retry loop.
+        assert_eq!(retries.failed("codex"), AfterFailure::Stands);
+        assert!(!retries.answered("codex"), "it was not checking when it answered");
+        assert_eq!(retries.failed("codex"), AfterFailure::Retry(0));
+        assert!(retries.answered("codex"));
+        assert!(!retries.checking("codex"));
+    }
+
+    #[test]
+    fn harnesses_keep_their_own_streaks() {
+        let mut retries = ProbeRetries::default();
+        retries.failed("opencode");
+        assert!(retries.checking("opencode"));
+        assert!(!retries.checking("gemini"));
+        assert_eq!(retries.failed("gemini"), AfterFailure::Retry(0));
+    }
+}

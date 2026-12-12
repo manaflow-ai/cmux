@@ -52,7 +52,7 @@ export class HarnessCatalogCache {
         at?: unknown;
       } | null;
       if (value && Array.isArray(value.catalog) && typeof value.at === "number")
-        this.memory = { catalog: value.catalog as HarnessCatalog, at: value.at };
+        this.memory = { catalog: unknownUntilFetched(value.catalog as HarnessCatalog), at: value.at };
     } catch {
       // A broken entry reads as none; the next fetch writes a good one.
     }
@@ -79,6 +79,19 @@ export class HarnessCatalogCache {
     }
     return profiles.length > 0 ? [...merged, ...profiles] : merged;
   }
+}
+
+/// A stored catalog as a new pane draws it before acpmux answers: a harness whose model probe had
+/// failed, or was being retried, when it was stored is unknown now, so it reads as checking, never
+/// as the stored "Unavailable" (Leo 2026-12-12: "eliminate the sometimes a harness showing as
+/// unavailable bug"). A launcher refusal (`unavailable` without `probeFailed`) is acpmux's config
+/// and stays.
+export function unknownUntilFetched(catalog: HarnessCatalog): HarnessCatalog {
+  return catalog.map((entry) => {
+    if (!entry.probeFailed) return entry;
+    const { unavailable: _unavailable, probeFailed: _probeFailed, ...rest } = entry;
+    return { ...rest, checking: true as const };
+  });
 }
 
 /// Whether acpmux has a real list for the harness: until an agent's probe ends it reports only its

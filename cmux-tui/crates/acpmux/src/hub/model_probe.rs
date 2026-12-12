@@ -362,7 +362,8 @@ impl Hub {
                     Ok(Err(e)) => {
                         tracing::warn!(agent = %name, error = %e, "model probe failed");
                         let reason = hub.explain_probe_failure(&name, format!("{e:#}"));
-                        hub.record_probe_error(&name, reason).await;
+                        // Retried before it stands: one failed try is no unavailable harness.
+                        hub.probe_failed(&name, reason, super::probe_retry::ProbeKind::Acp).await;
                     }
                     Err(_) => {
                         tracing::warn!(agent = %name, "model probe timed out");
@@ -370,7 +371,7 @@ impl Hub {
                             &name,
                             "the model probe timed out after 60 s".into(),
                         );
-                        hub.record_probe_error(&name, reason).await;
+                        hub.probe_failed(&name, reason, super::probe_retry::ProbeKind::Acp).await;
                     }
                 }
             }));
@@ -399,14 +400,17 @@ impl Hub {
 
     /// Clears a recorded probe or sign-in failure for `harness` and notifies watchers if one was
     /// present.
+    /// It answered, so a retry streak (`probe_retry.rs`) ends too, and a checking harness is ready.
     pub(super) async fn clear_probe_error(&self, harness: &str) {
+        let checking =
+            self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner).answered(harness);
         let removed = self
             .probe_errors
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(harness)
             .is_some();
-        if removed {
+        if removed || checking {
             self.announce_harnesses().await;
         }
     }
@@ -646,7 +650,12 @@ impl Hub {
                 .collect()
         };
         let names = names.iter().filter(|name| self.probes(name)).map(String::as_str);
-        self.acp_ages.lock().unwrap_or_else(PoisonError::into_inner).claim_due(names, now)
+        let failed = self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let max_age = super::probe_retry::reprobe_age(&failed);
+        self.acp_ages
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .claim_due_by(names, now, max_age)
     }
 
     /// ACP harnesses whose executable binary or auth files changed on disk since their model list

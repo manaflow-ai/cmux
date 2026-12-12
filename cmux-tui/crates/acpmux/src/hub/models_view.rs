@@ -421,6 +421,9 @@ impl Hub {
             }
             if let Some(reason) = probe_errors.get(name) {
                 entry.set("probeError", json!(reason));
+            } else if self.probe_checking(name) {
+                // A failed probe is being retried (`probe_retry.rs`): unknown, not unavailable.
+                entry.set("probeChecking", json!(true));
             }
             if let Some(curated) = &curated {
                 entry.set("catalog", harness_catalog_json(curated));
