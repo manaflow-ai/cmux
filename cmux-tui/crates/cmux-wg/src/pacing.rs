@@ -52,6 +52,8 @@ use tokio::time::Instant;
 
 use crate::delay_window::DelayWindow;
 
+#[path = "pacing_outage.rs"]
+mod outage;
 #[path = "pacing_ranks.rs"]
 mod ranks;
 pub(crate) use ranks::STARVE_AFTER;
@@ -245,6 +247,8 @@ struct Connection {
     /// Highest sequence end the stack emitted, and highest that left.
     snd_emitted: Option<u32>,
     snd_max: Option<u32>,
+    /// `snd_emitted` when an outage ended ([`Connection::mark_recovery`]).
+    recover_to: Option<u32>,
     snd_una: Option<u32>,
     /// The window the peer advertised with its latest `snd_una`.
     una_window: Option<u16>,
@@ -283,6 +287,7 @@ impl Connection {
             queue: VecDeque::new(),
             next_free: now,
             snd_emitted: None,
+            recover_to: None,
             snd_max: None,
             snd_una: None,
             una_window: None,
@@ -393,6 +398,7 @@ impl Connection {
     /// [`opens_again`]). The smoothed RTT is kept: same path.
     fn restart(&mut self) {
         self.snd_emitted = None;
+        self.recover_to = None;
         self.snd_max = None;
         self.snd_una = None;
         self.una_window = None;
@@ -603,9 +609,9 @@ pub(crate) struct Pacer {
     bulk_lead: i64,
     /// Packets from the TCP stack (connection queues and `other`).
     queued: usize,
-    /// Segments the stack sent again (lost, or so TCP thinks) since the last
-    /// [`Pacer::take_resent`]; a keepalive is not one.
-    resent: u64,
+    /// Segments the stack sent again (lost, or so TCP thinks) and not yet
+    /// taken by [`Pacer::take_loss_resent`]; a keepalive is not one.
+    resent: outage::Resends,
     /// The stack was told the path changed (see [`Pacer::path_changed`]):
     /// what it sends again now is forced, not lost.
     forced: bool,
@@ -800,8 +806,10 @@ impl Pacer {
             && segment.len > 0
             && connection.snd_una.is_some_and(|una| after(end, una))
         {
-            self.resent += 1;
             connection.delay.resent();
+            if !connection.recovers(end) {
+                self.resent.count(now);
+            }
         }
         // Everything but fresh data goes ahead of the fresh data queued here
         // (TCP takes it in any order): the delay window holds that data until
@@ -837,7 +845,7 @@ impl Pacer {
     }
 
     /// Until [`Pacer::path_settled`], segments sent again are not counted
-    /// in [`Pacer::take_resent`]: the stack resends what is in flight because
+    /// in [`Pacer::take_loss_resent`]: the stack resends what is in flight because
     /// it was told the path changed (or a silence ended), not because the
     /// segments were lost. Counted, an idle link whose ends send at the same
     /// moment took it as loss and turned ultra mode's Auto on.
@@ -848,8 +856,10 @@ impl Pacer {
     /// route keeps it.
     pub(crate) fn path_changed(&mut self, route: bool) {
         self.forced = true;
-        if route {
-            for connection in self.connections.values_mut() {
+        self.resent.outage_ended();
+        for connection in self.connections.values_mut() {
+            connection.mark_recovery();
+            if route {
                 connection.delay.path_changed();
             }
         }
@@ -860,15 +870,10 @@ impl Pacer {
         self.forced = false;
     }
 
-    /// Segments sent again since the last call (for ultra mode's Auto).
-    pub(crate) fn take_resent(&mut self) -> u64 {
-        std::mem::take(&mut self.resent)
-    }
-
-    /// [`Pacer::take_resent`], for ultra mode's Auto. `heard`: when the peer's last data
-    /// arrived.
-    pub(crate) fn take_loss_resent(&mut self, _heard: Option<Instant>) -> u64 {
-        self.take_resent()
+    /// Segments sent again since the last call that were loss (for ultra mode's Auto), not
+    /// an outage's ([`outage`]). `heard`: when the peer's last data arrived.
+    pub(crate) fn take_loss_resent(&mut self, heard: Option<Instant>) -> u64 {
+        self.resent.take(heard)
     }
 
     /// A packet the stack received: its ACK feeds the sending connection.
