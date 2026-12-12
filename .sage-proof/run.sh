@@ -4,6 +4,26 @@
 # or with cmux-infra#6239's three edits applied (head).
 set -euo pipefail
 mode="$1"; name="$2"
+if [[ "$mode" == fix ]]; then
+  python3 - <<'PY'
+p = "scripts/ci/detect_ci_change_areas.py"
+s = open(p).read()
+edits = [
+    ('def _registry_lane_is_inert(root: Path, test: str) -> bool:',
+     'def _registry_lane_is_inert(root: Path, test: str, no_entry: bool = False) -> bool:'),
+    ('    return bool(lanes) and all(lane in _TEST_REGISTRY_INERT_LANES for lane in lanes)',
+     '    if not lanes:\n        return no_entry\n    return all(lane in _TEST_REGISTRY_INERT_LANES for lane in lanes)'),
+    ('    if not _registry_lane_is_inert(root, test):\n        return False\n    stem = Path(test).stem',
+     '    if not _registry_lane_is_inert(root, test, no_entry=True):\n        return False\n    stem = Path(test).stem'),
+]
+for old, new in edits:
+    assert s.count(old) == 1, old
+    s = s.replace(old, new)
+open(p, "w").write(s)
+print("fix-patched", p)
+PY
+  mode=head
+fi
 if [[ "$mode" == head ]]; then
   python3 - <<'PY'
 p = "scripts/ci/detect_ci_change_areas.py"
