@@ -178,6 +178,8 @@ public final class PanePaintHold {
         journalBegin(incoming, gated)
         #endif
         gated.whenFirstPainted { [weak self] in self?.end(token) }
+        // A synchronous paint can end this hold and begin another from its completion.
+        guard holding, self.token == token else { return }
         // A later hold replaces this deadline; the token keeps it to its own hold. A hand-off to the next swap starts the
         // next one's own limit: a run of swaps faster than the limit keeps one view on screen and never shows the views it
         // passes over (ending holds mid-burst showed each one and started a new hold on it, cmux#44329).
@@ -321,18 +323,19 @@ public final class PanePaintHold {
         incoming?.alphaValue = 1
         if let incoming { PageWebView.syncChromiumVisibility(in: incoming) }
         if let outgoing { PageWebView.syncChromiumVisibility(in: outgoing) }
-        ended?()
-        // The kept view stopped showing in this transaction: what waited for that (a teardown) goes in it too.
+        // Detach this hold before completion callbacks can begin another one. Keep its own
+        // teardown callbacks in the same transaction without draining the next hold's callbacks.
         let after = afterEnd
         afterEnd = []
-        after.forEach { $0() }
-        CATransaction.commit()
         #if DEBUG || CMUX_BENCH_HOOKS
         if let incoming { ChatOpenTrace.shared.mark(.holdEnd, view: incoming) }
         journalEnd("end", incoming: incoming)
         #endif
         outgoing = nil
         incoming = nil
+        ended?()
+        after.forEach { $0() }
+        CATransaction.commit()
     }
 
     #if DEBUG || CMUX_BENCH_HOOKS
