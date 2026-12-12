@@ -8,12 +8,27 @@ import QuartzCore
 // layout it shows (`SidebarLayout.folding`) and moves only the row views it has (the visible ones). Nothing here
 // visits every row, so a fold costs the same with 10,000 workspaces as with 100.
 extension SidebarListViewComponents {
+    /// The rows the list draws are of an earlier set than the model holds: a change that waits for the pointer to leave
+    /// the rows (`showModelChange`), or a set whose reload has not run yet. Until that reload the list's own sections
+    /// and groups say what it drew: a fold splices those, and a row patch leaves their arrangement (`patchRowsNow`).
+    var drawsEarlierSet: Bool { spacePages.shownStructure != model.structureRevision }
+
     /// Draws group `id`'s fold as the model now holds it: the group's rows spliced, the realized rows moved. Falls
     /// back to a full reload when a drag, a filter or another layout mode owns the rows.
+    ///
+    /// Over rows of an earlier set (`drawsEarlierSet`) the fold is of the group as the list drew it, and that set still
+    /// shows with its own reload (when the pointer leaves, for one that waits). The model's group there has the set's
+    /// members: spliced into the rows from before it, a row that joined the group as another left was listed twice or
+    /// not at all; and when the count of members changed, the rule refused and every row was laid out again, which
+    /// showed the waiting set under the pointer at a click on one header.
     func foldGroup(_ id: GroupID) {
-        guard let group = model.group(id), let section = model.groupSection(id),
-              drag == nil, settling == nil, landing == nil, external == nil, !isShiftingViewport,
+        guard let now = model.group(id), drag == nil, settling == nil, landing == nil, external == nil, !isShiftingViewport,
               !displayed.rows.isEmpty else {
+            return reload(animated: true)
+        }
+        let earlier = drawsEarlierSet
+        // Nil over an earlier set's rows: a group that set made, which has no row to fold yet.
+        guard let (group, section) = earlier ? drawnGroup(id, collapsed: now.isCollapsed) : model.groupSection(id).map({ (now, $0) }) else {
             return reload(animated: true)
         }
         var o = model.listOptions()
@@ -28,12 +43,26 @@ extension SidebarListViewComponents {
             return reload(animated: true)
         }
         SidebarPerfCounters.add(.groupFolds)
+        if earlier { SidebarPerfCounters.add(.groupFoldsAsDrawn) }
         groups[id] = group
         // The row caches hold what the layout shows: a space page kept from them (`SidebarSpacePage`) is compared with
         // the model, so its sections have this fold as its layout has.
         spacePages.cachesTookChange(at: model.structureRevision)
         sections[section.id] = section
+        deltaFollowsFold()
         applyFold(from: old, group: id)
+    }
+
+    /// Group `id` and the section that lists it as the list drew them, the group with the fold `collapsed` and each
+    /// member with its last patch (`workspaces`, by id: a patch may not have found the member's place here, in rows of
+    /// another set than the model's). Nil when the list draws no such group.
+    private func drawnGroup(_ id: GroupID, collapsed: Bool) -> (SidebarGroup, SidebarSection)? {
+        guard var group = groups[id], let header = displayed.row(for: .group(id)), var section = sections[header.section],
+              let node = section.nodes.firstIndex(where: { $0.id == .group(id) }) else { return nil }
+        group.isCollapsed = collapsed
+        group.workspaces = group.workspaces.map { member in workspaces[member.id].map { SidebarRowIndex.row($0, at: member) } ?? member }
+        section.nodes[node] = .group(group)
+        return (group, section)
     }
 
     /// Shows `layout` (the displayed one with group `id` spliced): the views of rows still listed move to their

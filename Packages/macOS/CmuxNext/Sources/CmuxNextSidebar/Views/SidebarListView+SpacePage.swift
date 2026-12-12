@@ -87,8 +87,8 @@ struct SidebarSpacePages {
     /// own `metrics` are the tokens of now, which a density or a font change in the turn of a switch already moved.
     /// Nil when the list shows no full layout of its row caches: no page is kept from it (`spacePage`).
     private(set) var shownMetrics: SidebarLayoutMetrics?
-    /// The model's structure (`SidebarModel.structureRevision`) that full layout was made of.
-    private var shownStructure: UInt64 = 0
+    /// The model's structure (`SidebarModel.structureRevision`) the shown rows were made of, at the list's last reload.
+    private(set) var shownStructure: UInt64 = 0
 
     /// The list shows a full layout made with `metrics` of the model at `structure` (nil: it shows no full layout).
     mutating func showsFullLayout(metrics: SidebarLayoutMetrics?, structure: UInt64) {
@@ -97,7 +97,8 @@ struct SidebarSpacePages {
 
     /// The list's row caches take a change of the model in place (a row patch, a group's fold) with the model at
     /// `structure`. When that is not the structure the shown layout was made of (a set whose reload has not run),
-    /// the caches are ahead of the layout: no page is kept from them until the next full layout.
+    /// the caches hold a change made on rows of an earlier set (`SidebarListView.drawsEarlierSet`): no page is kept
+    /// from them until the next full layout.
     mutating func cachesTookChange(at structure: UInt64) {
         if structure != shownStructure { shownMetrics = nil }
     }
@@ -135,8 +136,8 @@ extension SidebarListViewComponents {
     /// The space the list shows as a page: only a full layout of the model (`spliceBase`) at rest, with no change
     /// held and no drag, so the layout is the one a reload would make of the caches' sections. Each change of the
     /// layout in place writes the caches too: a row patch its row (`patchRowsNow`), a fold its section (`foldGroup`).
-    /// A patch or a fold that comes after a structural set the list has not shown yet writes caches that are ahead of
-    /// the layout (`SidebarSpacePages.cachesTookChange`): the list then keeps no page until its next full layout.
+    /// A patch or a fold that comes after a structural set the list has not shown yet is made on the rows of the
+    /// earlier set (`SidebarSpacePages.cachesTookChange`): the list then keeps no page until its next full layout.
     private func spacePage() -> SidebarSpacePage? {
         guard let base = spliceBase, let metrics = spacePages.shownMetrics, !holdsModelChange, drag == nil, settling == nil,
               landing == nil, external == nil, leaving.isEmpty, !displayed.rows.isEmpty,

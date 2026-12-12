@@ -30,7 +30,8 @@ public final class SidebarModel {
         let newValue = newValue.map { $0.resolvingGroupDepths() }
         // An unchanged set is no structural change (an intent that edits nothing). Found by each section's changed
         // window: a row that is a copy of the stored one is not compared field by field.
-        guard !(change ?? RustSidebarSections.Pair(from: storedSections, to: newValue)).isSame else { return }
+        let from = sectionsRevision, pair = change ?? RustSidebarSections.Pair(from: storedSections, to: newValue)
+        guard !pair.isSame else { return }
         if !isReprojecting { sourceSections = newValue; sourceRowPatches.removeAll(keepingCapacity: true) }
         let paths = Self.groupPaths(in: newValue)
         withMutation(keyPath: \.sections) {
@@ -40,6 +41,7 @@ public final class SidebarModel {
             structureRevision = sectionsRevision
         }
         rowIndex = nil
+        if change == nil { lastSetShape = SidebarSetShape.of(pair, from: from, in: self, record: nil) ?? lastSetShape } // else `reprojectSections`
     }
     /// Rust-owned projection settings. The document remains the placement owner.
     public var sectionCustomization = SidebarProjectionCustomization.defaults {
@@ -469,16 +471,6 @@ public final class SidebarModel {
         return RustSidebarModel.orderedSelection(selection, listed: listed, drawn: drawnSelectionOrder()) ?? listed
     }
 
-    /// What a row verb on `id` (Close, Pin, Duplicate, Move Up/Down, from its menu or a key) acts
-    /// on: the whole selection, in row order, when `id` is one of two or more selected rows;
-    /// otherwise `id` alone.
-    public func actionTargets(for id: WorkspaceID) -> [WorkspaceID] {
-        selection.count > 1 && selection.contains(id) ? orderedSelection : [id]
-    }
-
-    /// What a close of `id` from its menu or a key closes (``actionTargets(for:)``).
-    public func closeTargets(for id: WorkspaceID) -> [WorkspaceID] { actionTargets(for: id) }
-
     // MARK: Intents
 
     /// Emits an intent to `onIntent`, or applies it locally when unset.
@@ -548,18 +540,8 @@ public final class SidebarModel {
     /// projection settings without replacing the document source.
     private func reprojectSections() {
         if !sourceRowPatches.isEmpty {
-            let index = SidebarRowIndex(sourceSections)
-            for row in sourceRowPatches.values {
-                for path in index.paths(of: row.id) {
-                    let old = SidebarRowIndex.workspace(at: path, in: sourceSections)
-                    var copy = row
-                    copy.rowState = old.rowState
-                    copy.machineID = old.machineID
-                    copy.isArchived = old.isArchived
-                    copy.isPinnedInGroup = old.isPinnedInGroup
-                    SidebarRowIndex.set(copy, at: path, in: &sourceSections)
-                }
-            }
+            // Each patch over its listed rows; a row keeps what the document set on it (archived, pinned in its group).
+            SidebarRowIndex(sourceSections).patch(sourceRowPatches.values, in: &sourceSections, keepingDocumentMarks: true)
             sourceRowPatches.removeAll(keepingCapacity: true)
         }
         let new = sourceSections
@@ -599,6 +581,8 @@ public final class SidebarModel {
             return SidebarRowRemoval(from: from, to: sectionsRevision, content: contentRevision, section: removal.section,
                                      node: removal.node, workspace: removal.workspace, insertion: insertion, before: removal.before)
         }
+        let record: SidebarSetShape.Kind? = added != nil ? .oneInsert : removal != nil ? .oneRemoval : edits != nil ? .edits : nil
+        lastSetShape = SidebarSetShape.of(pair, from: from, in: self, record: record) ?? lastSetShape
     }
 
     /// Applies a derived display update without replacing the unfiltered
@@ -621,6 +605,8 @@ public final class SidebarModel {
     @ObservationIgnored public private(set) var rowEdits: SidebarLooseEdits?
     /// Off, a batch of adds and closes lays the list out in full as before the batch splice (a bench's before numbers).
     @ObservationIgnored var splicesEdits = true
+    /// What the last structural set changed, in one word: only the list's count of why a reload was full reads it.
+    @ObservationIgnored var lastSetShape: SidebarSetShape?
 
     /// Writes `next` when it changes only listed rows' content, every row in its place (a create's stand-in row
     /// becoming its workspace's row, SIDEBAR INSERT): in place and told to `onRowsPatched`, as `patchWorkspaces` does,

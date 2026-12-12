@@ -137,35 +137,38 @@ public struct SidebarMapping {
                                 harnessIcons: @escaping () -> HarnessIconLookup = { .none }, faces: SidebarFaceBatch? = nil) -> [SidebarRowSection] {
         // A personal group's icon lives on the home daemon, whichever machine's section shows it.
         func groupImage(_ icon: String) -> SidebarFavicon? { groupIconAsset.map { $0(icon) } ?? iconAsset(icon) }
-        let batch = FaceRowBatch(mapping: self, options: FaceOptions(
+        let options = FaceOptions(
             machine: machine.id, showsUnread: showsUnread, selectedTab: selectedTab, focusedPane: focusedPane,
             newTabTitle: newTabTitle, pageFace: pageFace,
             tabTitle: tabTitle, notificationText: notificationText, iconAsset: iconAsset, harnessIcons: harnessIcons,
-            homeShellTitle: Self.homeNamesAccount(machine.kind) ? terminalTitle : nil, faces: faces))
+            homeShellTitle: Self.homeNamesAccount(machine.kind) ? terminalTitle : nil, faces: faces)
+        let keeps = rowSource == nil ? nil : faces?.kept?.begin(machine.id, mapping: self, options: options, asksListings: listing != nil)
+        let batch = keeps?.batch ?? FaceRowBatch(mapping: self, options: options)
+        batch.request = { workspace in
+            FaceRowRequest(workspace: workspace, status: statusLine(workspace.id), muted: isMuted?(workspace.id) ?? muted.contains(workspace.id),
+                           newTabPages: isNewTabPage.map { workspace.newTabPages($0) } ?? newTabPages)
+        }
+        let held = daemonSections.map { keeps?.rows(of: $0) }
         // The home workspace (`kind` "home") and a window's own Home (cmux#27880) are the Chief's: the Chief item in
         // the top section shows them, and neither is ever a workspace row (nxdog28). With the Chief taken off the
         // sidebar it used to list as an unremovable "home" row (Leo 2026-12-10: "choosing "remove from sidebar" for
         // chief makes it turn into an unremovable "home" workspace"); Show Chief brings the item back.
-        let listed = daemonSections.map { section in
-            section.workspaces.filter { workspace in
+        let listed: [[WorkspaceModel]] = zip(daemonSections, held).map { section, held in
+            held != nil ? [] : section.workspaces.filter { workspace in
                 let lists = { !workspace.isAnyHome && workspaceFilter(workspace) }
                 return listing?(workspace, lists) ?? lists()
             }
         }
         let workspaces = Array(listed.joined())
-        let makes = workspaces.map { workspace in
-            batch.make {
-                FaceRowRequest(workspace: workspace, status: statusLine(workspace.id), muted: isMuted?(workspace.id) ?? muted.contains(workspace.id),
-                               newTabPages: isNewTabPage.map { Self.newTabPages(of: workspace, $0) } ?? newTabPages)
-            }
-        }
+        let makes = workspaces.map(batch.make)
         let mapped = rowSource.map { source in zip(workspaces, makes).map { source($0, machine.id, $1) } }
             ?? zip(workspaces, SidebarRowFeed.Make.rows(makes)).map { $1 ?? Self.unmapped($0, machine: machine.id) }
         var rest = mapped[...]
         var nodes: [SidebarNode] = []
-        for (section, members) in zip(daemonSections, listed) {
-            let rows = Array(rest.prefix(members.count))
+        for (index, (section, members)) in zip(daemonSections, listed).enumerated() {
+            let rows = held[index] ?? Array(rest.prefix(members.count))
             rest = rest.dropFirst(members.count)
+            if held[index] == nil { keeps?.keep(section, rows: rows) }
             if let group = section.group {
                 var made = SidebarGroup(
                     id: GroupID(group.id.rawValue),
@@ -188,11 +191,6 @@ public struct SidebarMapping {
             }
         }
         return [SidebarRowSection(kind: .machine(machine), nodes: nodes)]
-    }
-
-    /// The tabs of `workspace` that `isPage` calls New Tab pages.
-    static func newTabPages(of workspace: WorkspaceModel, _ isPage: (WorkspaceModel, TabModel) -> Bool) -> Set<String> {
-        Set(workspace.screens.flatMap(\.panes).flatMap(\.tabs).filter { isPage(workspace, $0) }.map(\.id))
     }
 
     /// `showsUnread: false` hides the unread badge (`notifications.attention.showOnSidebar`).
