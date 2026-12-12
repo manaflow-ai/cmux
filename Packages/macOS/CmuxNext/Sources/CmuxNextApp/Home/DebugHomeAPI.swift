@@ -151,9 +151,9 @@ enum DebugHomeAPI {
     }
 
     static func message(_ message: Message) -> JSONValue {
-        .object(["id": .string(message.id.rawValue), "seq": JSONValue(Int(message.seq)), "author": .string(message.author.rawValue),
-                 "text": .string(message.plainText), "edited": .bool(message.editedAt != nil),
-                 "retracted": .bool(message.retractedAt != nil),
+        .object(["id": .string(message.id.rawValue), "client_key": .string(message.clientMessageID.rawValue),
+                 "seq": JSONValue(Int(message.seq)), "author": .string(message.author.rawValue), "text": .string(message.plainText),
+                 "edited": .bool(message.editedAt != nil), "retracted": .bool(message.retractedAt != nil),
                  "reactions": .array(message.reactions.map { reaction in
                      let kind = switch reaction.kind {
                      case .emoji(let emoji): emoji
