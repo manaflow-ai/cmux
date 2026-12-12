@@ -3923,6 +3923,38 @@ jobs:
         if: needs.decide.outputs.track == 'rc' && vars.CMUX_RC_SINGLE_DMG_HANDOFF != '0' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true'
         run: bash .nightly-signing-control/scripts/nightly/rc-dmg-alias.sh check . "$CHANNEL_DMG_PREFIX" "$NIGHTLY_VARIANT" "$NIGHTLY_BUILD"
 
+      - name: Seed RC final DMG for LAN verification
+        id: seed-rc-final-dmg-lan
+        if: github.repository == 'manaflow-ai/cmux' && runner.environment == 'self-hosted' && needs.decide.outputs.track == 'rc' && vars.CMUX_RC_FINAL_DMG_LAN == '1' && steps.notarize-nightly.outcome == 'success' && !env.LEFT_SLOT && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          SOURCE_SHA: *build-sha
+          LAN_RECEIPT_DIR: ${{ runner.temp }}/rc-final-dmg-lan-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}
+        run: |
+          s=.nightly-signing-control/scripts/ci/rc_final_dmg_lan.py; [ -f "$s" ] || s=scripts/ci/rc_final_dmg_lan.py
+          python3 -I "$s" seed --source "$SOURCE_SHA" --variant "$NIGHTLY_VARIANT" --build "$NIGHTLY_BUILD" --directory . --receipt "$LAN_RECEIPT_DIR/receipt.json"
+
+      - name: Upload RC final-DMG LAN receipt
+        id: upload-rc-final-dmg-lan-receipt
+        if: "!cancelled() && steps.seed-rc-final-dmg-lan.outcome == 'success'"
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-upload
+        with: &rc-final-dmg-lan-receipt-upload
+          name: &rc-final-dmg-lan-receipt cmux-rc-final-dmg-lan-receipt-${{ matrix.variant }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rc-final-dmg-lan-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}/receipt.json
+          if-no-files-found: error
+          retention-days: 1  # retention-class: handoff
+          overwrite: true
+
+      - name: Upload RC final-DMG LAN receipt (retry)
+        if: "!cancelled() && steps.upload-rc-final-dmg-lan-receipt.outcome == 'failure'"
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-upload
+        with: *rc-final-dmg-lan-receipt-upload
+
       - name: Upload nightly variant artifacts
         id: upload-nightly-variant-artifacts
         continue-on-error: true
@@ -4189,9 +4221,30 @@ jobs:
       - *select-xcode
       - *select-xcode-sdk
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-verify-final-dmg-nightly-download-final-dmg-parallel-ranges.md
+      - name: Download RC final-DMG LAN receipt
+        id: get-rc-final-dmg-lan-receipt
+        if: github.repository == 'manaflow-ai/cmux' && runner.environment == 'self-hosted' && needs.decide.outputs.track == 'rc' && vars.CMUX_RC_FINAL_DMG_LAN == '1' && !env.LEFT_SLOT && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-download
+        with:
+          name: *rc-final-dmg-lan-receipt
+          path: ${{ runner.temp }}/rc-final-dmg-lan-download-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}
+
+      - name: Restore RC final DMG from LAN
+        id: restore-rc-final-dmg-lan
+        if: steps.get-rc-final-dmg-lan-receipt.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          SOURCE_SHA: *build-sha
+          NIGHTLY_BUILD: *same-nightly-build-42
+          LAN_RECEIPT_DIR: ${{ runner.temp }}/rc-final-dmg-lan-download-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}
+        run: python3 -I .publish-tooling/scripts/ci/rc_final_dmg_lan.py restore --source "$SOURCE_SHA" --variant "$NIGHTLY_VARIANT" --build "$NIGHTLY_BUILD" --directory final-dmg --receipt "$LAN_RECEIPT_DIR/receipt.json"
+
       - name: Download final DMG (parallel ranges)
         id: fetch-final-dmg
-        if: &shared-if-12 needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true'
+        if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && steps.restore-rc-final-dmg-lan.outcome != 'success'
         continue-on-error: true
         timeout-minutes: *ranged-download-timeout
         uses: *a-github-script
@@ -4202,7 +4255,7 @@ jobs:
           FETCH_TOOLING: .publish-tooling/
         with: *ranged-download-script
       - name: Download final DMG
-        if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && steps.fetch-final-dmg.outcome != 'success'
+        if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && steps.restore-rc-final-dmg-lan.outcome != 'success' && steps.fetch-final-dmg.outcome != 'success'
         uses: *a-download
         with:
           name: *variant-artifact
@@ -4215,7 +4268,7 @@ jobs:
         run: bash .publish-tooling/scripts/nightly/rc-dmg-alias.sh restore final-dmg "$CHANNEL_DMG_PREFIX" "$NIGHTLY_VARIANT" "$NIGHTLY_BUILD"
 
       - name: Verify final DMG artifact
-        if: *shared-if-12
+        if: &shared-if-12 needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true'
         env:
           NIGHTLY_BUILD: *same-nightly-build-42
         run: bash .publish-tooling/scripts/ci/nightly-steps/verify-final-dmg.sh
