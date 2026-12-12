@@ -24,8 +24,20 @@ import WebKit
 public final class PageOverlayProcess {
     /// The most overlay pages one process serves: what one crash of that process takes down.
     let pagesPerProcess: Int
-    /// The store every overlay page uses (a process is shared only within one store).
-    let dataStore: WKWebsiteDataStore = .nonPersistent()
+    /// The store every overlay page uses (a process is shared only within one store), made for the
+    /// first overlay page. `AppServices` makes this object at launch, on the main thread, and
+    /// `WKWebsiteDataStore.nonPersistent()` asks LaunchServices which apps open web URLs
+    /// (`isFullWebBrowserOrRunningTest`): made here in `init`, it stalled launch 250 ms to 1 s
+    /// (Sentry, NEXT nightly, issue 74458), though no overlay page is made at launch.
+    var dataStore: WKWebsiteDataStore {
+        if let madeStore { return madeStore }
+        let store = WKWebsiteDataStore.nonPersistent()
+        madeStore = store
+        return store
+    }
+    private var madeStore: WKWebsiteDataStore?
+    /// Whether the store has been made (tests).
+    var hasDataStore: Bool { madeStore != nil }
     /// The first page of the current group; its process serves the next pages.
     private weak var anchor: WKWebView?
     private var members = 0

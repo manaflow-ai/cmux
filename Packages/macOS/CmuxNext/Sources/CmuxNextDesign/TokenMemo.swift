@@ -68,10 +68,14 @@ package final class TokenMemo<Value> {
     nonisolated private func drop() {
         _ = settling.wrappingAdd(1, ordering: .acquiringAndReleasing)
         _ = epoch.wrappingAdd(1, ordering: .acquiringAndReleasing)
-        signal.changed()
         // The change that dropped the value lands after its `willSet` returns; on the main queue's next
         // turn it has (writes are main-actor; a launch-time `settledOverride` merge is the one exception).
+        // Queued before the readers hear the change: an observer that re-renders on the main queue's next
+        // turn (`ObservationLoop`, every toolbar button's `DensityBinding`) then runs after the window
+        // closes and reads a kept value. Queued after them, every re-render in every window computed every
+        // composite afresh: 2-7 s main-thread hangs on an 18-window Mac (Sentry, NEXT Nightly 2026-12-04).
         MainDelivery().later { [weak self] in _ = self?.settling.wrappingSubtract(1, ordering: .acquiringAndReleasing) }
+        signal.changed()
     }
 }
 

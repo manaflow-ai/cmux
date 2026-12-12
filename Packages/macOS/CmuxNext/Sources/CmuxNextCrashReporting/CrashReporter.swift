@@ -121,7 +121,11 @@ public final class CrashReporter: Sendable {
         options.debug = false
         options.sendDefaultPii = false
         options.tracesSampleRate = 0.0
-        options.appHangTimeoutInterval = 2.0
+        // Hangs are the main-thread watchdog's (`MainThreadHangReporter`'s MainThreadHang, with its budget, stacks of
+        // every thread and the stall summary). Sentry's own tracker sent a second "App Hanging" event for the same
+        // hang, under its own rate and with no budget: NEXT Nightly's CMUXTERM-MACOS-41SJ (215 events in 14 days)
+        // mostly doubled a watchdog report from the same Mac within seconds.
+        options.enableAppHangTracking = false
         options.attachStacktrace = true
         options.enableCaptureFailedRequests = false
         // No request URLs in breadcrumbs or spans: a URL can hold a path, a branch or a repository name.

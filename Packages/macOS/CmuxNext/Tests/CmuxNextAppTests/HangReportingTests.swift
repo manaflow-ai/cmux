@@ -112,6 +112,15 @@ import Testing
         #expect(anonymous.tags["install"] == "id")
     }
 
+    /// One report per hang: the watchdog's MainThreadHang. Sentry's own app-hang tracker sent a second "App Hanging"
+    /// event for the same hang (NEXT Nightly CMUXTERM-MACOS-41SJ), so it stays off.
+    @Test func sentrysOwnAppHangTrackerIsOff() {
+        let policy = CrashReportingPolicy(bundleID: "com.cmuxterm.app.nightly", shortVersion: "1", build: "1", isDebugBuild: false,
+                                          telemetryOptIn: true, managedDisablesTelemetry: false, processEnvironment: [:], processName: "cmux")
+        let reporter = CrashReporter(policy: policy, identity: CrashReportIdentity(installID: "i", commit: "c"))
+        #expect(reporter.options().enableAppHangTracking == false)
+    }
+
     @Test func theReporterUsesTheMemberSetAfterSignIn() {
         let policy = CrashReportingPolicy(bundleID: "com.cmuxterm.app.nightly", shortVersion: "1", build: "1", isDebugBuild: false,
                                           telemetryOptIn: true, managedDisablesTelemetry: false, processEnvironment: [:], processName: "cmux")

@@ -99,3 +99,34 @@ struct UpdateIdleGateFactsTests {
         #expect(census.inTurn == 0 && census.drafts == 0 && census.workingBelow == 0)
     }
 }
+
+/// The staged wait behind Update When Idle's two-hour natural break (#61533) counts across re-stages: each newer
+/// nightly cancels the staged installer and downloads again, minutes with no held install. A 30-second gap used to
+/// restart the clock, so with a build every one to four hours a busy person's update never escalated (issue 74458).
+struct UpdateStagedWaitClockTests {
+    @Test func theFirstAskStartsTheClock() {
+        var clock = UpdateStagedWaitClock()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        #expect(clock.asked(at: start) == 0)
+        #expect(clock.asked(at: start.addingTimeInterval(1)) == 1)
+    }
+
+    @Test func aReStageGapDoesNotRestartTheWait() {
+        var clock = UpdateStagedWaitClock()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        _ = clock.asked(at: start)
+        // An hour held, then a newer build downloads for ten minutes (no asks), then it is held again.
+        _ = clock.asked(at: start.addingTimeInterval(3600))
+        let afterRestage = clock.asked(at: start.addingTimeInterval(3600 + 600))
+        #expect(afterRestage == 4200)
+        // Past the rule's two hours (ESCALATE_AFTER_SECONDS) the natural break applies.
+        #expect(clock.asked(at: start.addingTimeInterval(2 * 3600 + 1)) > 2 * 3600)
+    }
+
+    @Test func aClockThatGoesBackNeverReportsANegativeWait() {
+        var clock = UpdateStagedWaitClock()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        _ = clock.asked(at: start)
+        #expect(clock.asked(at: start.addingTimeInterval(-5)) == 0)
+    }
+}

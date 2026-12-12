@@ -15,7 +15,12 @@ final class DensityBinding {
     @discardableResult
     func bind(_ constraint: NSLayoutConstraint, _ value: @escaping () -> CGFloat) -> NSLayoutConstraint {
         constraint.constant = value()
-        appliers.append { constraint.constant = value() }
+        // An unchanged constant is not set again: a set invalidates the layout of the button's window, and a
+        // token change re-runs every binding in every window.
+        appliers.append {
+            let constant = value()
+            if constraint.constant != constant { constraint.constant = constant }
+        }
         return constraint
     }
 

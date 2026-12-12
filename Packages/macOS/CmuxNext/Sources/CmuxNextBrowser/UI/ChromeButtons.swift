@@ -127,9 +127,18 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
     /// The image the button shows, centered in its square: a toolbar button's is the box's size, its ink centered.
     var drawnImage: NSImage? { isToolbar ? glyphView.image : image }
 
+    /// The icon, side and label the shown glyph was made for. A token change re-runs every button's density
+    /// binding in every window; one that leaves the side alone keeps the glyph, since each new `NSImage` made the
+    /// toolbar's ``InkCenteredGlyphView`` draw and scan two bitmaps again (Sentry NEXT Nightly 2026-12-04:
+    /// `CGBitmapContextCreate < InkCenteredGlyphView.render < ChromeIconButton.applyIcon < DensityBinding.start`
+    /// in 0.6-5 s main-thread hangs).
+    private var appliedIcon: (name: IconName, side: CGFloat, label: String)?
+
     private func applyIcon() {
         let label = iconLabel
         let side = iconSide?() ?? (isToolbar ? OmnibarStyle.toolbarIconSize : CGFloat.iconRowSize(forLabelPointSize: BrowserMetrics.symbolPointSize))
+        if let applied = appliedIcon, applied.name == iconName, applied.side == side, applied.label == label, drawnGlyph != nil { return }
+        appliedIcon = (iconName, side, label)
         let icon = NSImage.icon(iconName, size: side)
         icon.accessibilityDescription = label
         if isToolbar {
