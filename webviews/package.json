@@ -86,7 +86,8 @@
     "gallery:dev": "bun run protocol:codegen && node scripts/pages/gen-strings.mjs && vp dev --config vite.config.gallery-dev.ts",
     "gallery:perturb": "bun scripts/gallery/perturb.ts",
     "check:transcript-icons": "bun scripts/check-transcript-icons.ts",
-    "check:key-hints": "bun scripts/check-key-hints.ts"
+    "check:key-hints": "bun scripts/check-key-hints.ts",
+    "proof:clip": "bun scripts/gallery/proof-clip.mjs"
   },
   "dependencies": {
     "@base-ui/react": "1.8.0",
