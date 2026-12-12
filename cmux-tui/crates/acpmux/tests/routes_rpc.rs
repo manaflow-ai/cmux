@@ -150,7 +150,7 @@ async fn a_chat_switches_from_proxy_a_to_proxy_b_without_a_restart() {
         // A provider variable the daemon inherited: a route never passes it on.
         std::env::set_var("ANTHROPIC_AUTH_TOKEN", "zzinherited");
     }
-    let hub = hub(&root);
+    let hub = hub(root);
     let mut local = client(&hub, Origin::Local);
 
     // A setup-token connection may have used a custom id and notes before this upgrade.

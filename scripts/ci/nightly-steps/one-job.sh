@@ -87,8 +87,14 @@ case "${1:-}" in
     ;;
   deltas-join)
     state="$RUNNER_TEMP/nightly-helper-builds"
-    # The size budget is not joined here: it reads its own clone of the final DMG (verify-final-dmg-bundle-size-
-    # budget.sh), so the feed never waits on it; `size-budget-join` reads it after the feed.
+    # The size budget is joined here too, before "Refuse stray processes before the Sparkle key": left running, it
+    # failed that fence and with it the whole NIGHTLY (10 of 14 failed nightly-next pushes 2026-12-12 11:55-20:19Z,
+    # e.g. job 150789728072: verify-final-dmg-bundle-size-budget.sh outlived its step). A red or late budget never
+    # fails the feed here: a late one is stopped, and `size-budget-join` after the feed reads its status and fails.
+    if [ -f "$state/size-budget.pid" ] && ! python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" \
+        size-budget --timeout "${SIZE_BUDGET_JOIN_SECONDS:-240}" 2>&1 | sed 's/^::error::/::warning::/'; then
+      python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" size-budget || true
+    fi
     for name in nearest-bases nearest-deltas notes-span; do
       [ -f "$state/$name.pid" ] || continue
       if [ "$name" = nearest-deltas ] && [ "${NIGHTLY_NEXT_DELTAS_AFTER_FEED:-}" = true ] && [ ! -f "$state/$name.status" ]; then
