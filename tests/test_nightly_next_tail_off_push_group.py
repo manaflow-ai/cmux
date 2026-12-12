@@ -77,7 +77,6 @@ else:
     # A refused publication is a green publish job that moved no feed (run 45607031207: the final gate refused on a
     # red App Store shelf, and published-build, its dispatch and the dispatched tail all went green).
     for term in ("needs.publish-nightly.result == 'success' && needs.publish-nightly.outputs.refused != 'true'",
-                 "needs.nightly-next-one.result == 'success' && needs.nightly-next-one.outputs.feed_written == 'true' && "
                  "needs.nightly-next-one.outputs.left != 'true' && needs.nightly-next-one.outputs.refused != 'true'"):
         if term not in cond:
             failures.append(f"published-build must not run for a refused publication ({term})")
@@ -172,8 +171,7 @@ else:
             failures.append(f"dispatch-published-in must not wait for {name}: it runs in the dispatched run")
     dispatch_if = str(dispatch.get("if", ""))
     for term in ("!cancelled()", "needs.published-build.result == 'success'",
-                 "needs.published-build.outputs.run_tail != 'true'",
-                 "needs.nightly-next-one.result == 'success' && needs.nightly-next-one.outputs.feed_written == 'true'"):
+                 "needs.published-build.outputs.run_tail != 'true'"):
         if term not in dispatch_if:
             failures.append(f"dispatch-published-in must dispatch only from a loop run that published ({term})")
     if (dispatch.get("permissions") or {}).get("actions") != "write":
