@@ -26,7 +26,9 @@ impl LiveAges {
 
     /// The harnesses of `names` whose last probe started `LIVE_MAX_AGE` or
     /// more before `now`, each marked as started now so concurrent reads start
-    /// one probe. A harness never probed is left to the start-up probe.
+    /// one probe. A harness never probed is left to the start-up probe. Only the tests call it now:
+    /// the hub reads with each harness's own age ([`Self::claim_due_by`]).
+    #[cfg(test)]
     pub(crate) fn claim_due<'a>(
         &mut self,
         names: impl IntoIterator<Item = &'a str>,
