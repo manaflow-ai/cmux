@@ -115,6 +115,9 @@ struct Scene {
     /// The minute's other 4.3 MB, on a channel of its own.
     chief: bool,
     share: f64,
+    /// The list's channel stays open after its last page, as the phone's does: it goes on from
+    /// there with the list's changes.
+    stays_open: bool,
 }
 
 #[derive(Debug, Default)]
@@ -383,7 +386,12 @@ async fn scene_run(scene: Scene, session: &str) -> Outcome {
         ..Outcome::default()
     };
     eprintln!("LIST_FIRST_STEP {session} list whole at {:?}", began.elapsed());
-    lane.channel.close("eof", "the list is whole").await;
+    let kept = if scene.stays_open {
+        Some(lane)
+    } else {
+        lane.channel.close("eof", "the list is whole").await;
+        None
+    };
     whole.store(true, Ordering::SeqCst);
 
     for reader in readers {
@@ -400,6 +408,7 @@ async fn scene_run(scene: Scene, session: &str) -> Outcome {
         *last = seq;
     }
     outcome.chat_bytes = chat_bytes.load(Ordering::SeqCst);
+    drop(kept);
     phone.close("test complete");
     let _ = tokio::time::timeout(Duration::from_secs(5), host).await;
     for task in tasks {
@@ -443,7 +452,7 @@ fn every_chat_has_its_newest_row(outcome: &Outcome) {
 /// every chat has its newest row.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_list_comes_first_after_a_restart() {
-    let alone = Scene { hold: true, burst: false, chief: false, share: MEASURED_SHARE };
+    let alone = Scene { hold: true, burst: false, chief: false, share: MEASURED_SHARE, stays_open: false };
     let quiet = run(alone, "list-first-alone").await;
     say("alone", alone, &quiet);
     let held = Scene { burst: true, ..alone };
@@ -481,6 +490,27 @@ async fn the_list_comes_first_after_a_restart() {
     assert!(after.list < before.list.mul_f64(0.8), "{:?} held, {:?} not held", after.list, before.list);
 }
 
+/// The phone keeps the list's channel open after the snapshot's last page (it reads the list's
+/// changes there from then on): the held rows go when that page is sent, not when the channel
+/// closes. Before this they waited out the hold's longest wait, 45 s (2026-12-12, a real pair:
+/// `held_ms=45003`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_rows_go_at_the_last_page_when_the_list_s_channel_stays_open() {
+    let scene = Scene { hold: true, burst: true, chief: false, share: MEASURED_SHARE, stays_open: true };
+    let outcome = run(scene, "list-first-stays-open").await;
+    say("stays-open", scene, &outcome);
+    assert_eq!(outcome.rows_then, 0, "rows of chats that are not open came before the list was whole");
+    every_chat_has_its_newest_row(&outcome);
+    let first = outcome.first_row.expect("the held rows came");
+    assert!(first >= outcome.list, "a row came at {first:?}, the list was whole at {:?}", outcome.list);
+    assert!(
+        first < outcome.list + Duration::from_secs(2),
+        "the first held row came {:?} after the list was whole at {:?}",
+        first - outcome.list,
+        outcome.list
+    );
+}
+
 /// The whole measured minute, the Chief channels' 4.3 MB included, with and without the hold,
 /// on the measured split and on an even one. Prints; run with `--ignored --nocapture`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -489,12 +519,12 @@ async fn the_measured_minute_with_and_without_the_hold() {
     for (name, share) in [("measured", MEASURED_SHARE), ("even", 0.5)] {
         for hold in [false, true] {
             for chief in [true, false] {
-                let scene = Scene { hold, burst: true, chief, share };
+                let scene = Scene { hold, burst: true, chief, share, stays_open: false };
                 let outcome = run(scene, &format!("list-first-{name}-{hold}-{chief}")).await;
                 say(name, scene, &outcome);
             }
         }
-        let alone = Scene { hold: true, burst: false, chief: false, share };
+        let alone = Scene { hold: true, burst: false, chief: false, share, stays_open: false };
         let outcome = run(alone, &format!("list-first-{name}-alone")).await;
         say(name, alone, &outcome);
     }
