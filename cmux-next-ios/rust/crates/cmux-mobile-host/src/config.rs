@@ -374,7 +374,16 @@ pub fn app_support_dir() -> PathBuf {
         .unwrap_or_else(|| home().join("Library/Application Support"))
 }
 
+/// The base URL of a hostd with no account (``HostConfig::local_only``): never dialed.
+pub const LOCAL_ONLY_BASE_URL: &str = "http://local-only.invalid";
+
 impl HostConfig {
+    /// No account: this hostd serves only phones on its own network (local_link.rs), never the hub.
+    pub fn local_only(&self) -> bool {
+        self.base_url == LOCAL_ONLY_BASE_URL
+            && matches!(&self.tokens, TokenSource::Access(token) if token.is_empty())
+    }
+
     /// The machine id to register for `owner`: the override, else derived from the host UUID.
     pub fn machine_id(&self, owner: &str) -> Option<String> {
         self.machine_id_override.clone().or_else(|| self.host_uuid.map(|uuid| machine_id(owner, &uuid.0)))
@@ -397,8 +406,21 @@ impl HostConfig {
     /// Reads the environment. `supplied` (supervised mode) replaces the token
     /// variables and the acpmux lookup with what the app sends over stdin.
     pub fn from_env(supplied: Option<Supplied>) -> Result<Self> {
-        let base_url = env("CMUX_MOBILE_BASE_URL").context("CMUX_MOBILE_BASE_URL is required")?;
-        let team_id = env("CMUX_MOBILE_TEAM_ID").context("CMUX_MOBILE_TEAM_ID is required")?;
+        // No account at all: only the local link serves (local_link.rs), so no hub, team or token is needed.
+        let local_only = supplied.is_none()
+            && crate::local_link::from_env().is_some()
+            && env_or_file("CMUX_MOBILE_REFRESH_TOKEN")?.is_none()
+            && env_or_file("CMUX_MOBILE_ACCESS_TOKEN")?.is_none();
+        let base_url = match env("CMUX_MOBILE_BASE_URL") {
+            Some(url) => url,
+            None if local_only => LOCAL_ONLY_BASE_URL.into(),
+            None => bail!("CMUX_MOBILE_BASE_URL is required"),
+        };
+        let team_id = match env("CMUX_MOBILE_TEAM_ID") {
+            Some(team) => team,
+            None if local_only => "local".into(),
+            None => bail!("CMUX_MOBILE_TEAM_ID is required"),
+        };
         let build_space = build_space_in(|name| std::env::var(name).ok())?;
         let tokens = if let Some(supplied) = &supplied {
             TokenSource::Supplied(supplied.token.clone())
@@ -412,6 +434,8 @@ impl HostConfig {
             }
         } else if let Some(token) = env_or_file("CMUX_MOBILE_ACCESS_TOKEN")? {
             TokenSource::Access(token)
+        } else if local_only {
+            TokenSource::Access(String::new())
         } else {
             bail!("set CMUX_MOBILE_REFRESH_TOKEN(_FILE) or CMUX_MOBILE_ACCESS_TOKEN(_FILE)");
         };
