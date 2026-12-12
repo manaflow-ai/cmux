@@ -5250,7 +5250,6 @@ jobs:
       CHANNEL_FEED_BASE: ${{ needs.decide.outputs.feed_base }}
       PUBLISH_TOOLING: &pub-tooling ${{ github.workspace }}/.publish-tooling/scripts
     steps:
-      - *hold-the-signing-slot
       - *clean-owned-workdir
       # Why: docs/ci/nightly-workflow-notes/github-token-for-git.md
       - *github-token-for-git
@@ -5314,9 +5313,6 @@ jobs:
             !/cmux-next-ios/verify/
             /scripts/ci/
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
-
-      - name: Claim the signing slot
-        run: ./scripts/ci/signing-runner-claim.sh
 
       - name: Put .publish-tooling back
         run: rm -rf "$GITHUB_WORKSPACE/.publish-tooling" && mv "$RUNNER_TEMP/publish-tooling" "$GITHUB_WORKSPACE/.publish-tooling"
