@@ -99,16 +99,8 @@ def base_push_files(event: str, files: list[str], tests: list[dict], own: list[s
     return own
 
 
-def worker_jobs(cpu_count: int | None = None, share: str | int | None = None) -> int:
-    """Workers for this shard: at most MAX_JOBS and the CPUs, and at most SHARE, the CPUs ci_steps gives each step it
-    runs at once ($CI_STEP_CPUS). Without it four shards of eight workers each, beside four other steps, ran 32+
-    workers on an 8-vCPU runner shared with a second runner, and eight tests hit their timeout (job 150777994309)."""
-    cap = max(1, min(MAX_JOBS, cpu_count or 1))
-    try:
-        own = int(share) if share not in (None, "") else 0
-    except (TypeError, ValueError):
-        own = 0
-    return min(cap, own) if own > 0 else cap
+def worker_jobs(cpu_count: int | None = None) -> int:
+    return max(1, min(MAX_JOBS, cpu_count or 1))
 
 
 def head_failed_paths(head_out: Path) -> set[str] | None:
@@ -221,7 +213,7 @@ def main(argv: list[str]) -> int:
     if args.list or not tests:
         return 0
     cmd = [sys.executable, str(ROOT / "scripts/ci/run_python_test_lane.py"), "--lane", LANE,
-           "--jobs", str(worker_jobs(os.cpu_count(), os.environ.get("CI_STEP_CPUS")))]
+           "--jobs", str(worker_jobs(os.cpu_count()))]
     for t in tests:
         cmd += ["--path", t["path"]]
     child_env = {k: v for k, v in os.environ.items() if k not in (HEAD_OUT_ENV, SHARD_ENV)}

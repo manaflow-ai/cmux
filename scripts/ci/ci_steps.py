@@ -157,19 +157,6 @@ ENTRIES = "steps.d"
 ENTRY_NAME = re.compile(r"[A-Za-z0-9_-]+")
 MAX_JOBS = 8
 SETUP_TIMEOUT = 600
-
-
-def step_cpu_share(concurrent: int, cpus: int | None = None) -> int:
-    """The CPUs each of CONCURRENT steps may fan out to ($CI_STEP_CPUS): twice the machine's even share (a step
-    waits on I/O part of the time), at least 2. A step that sized its pool by the whole machine, times the steps
-    beside it, oversubscribed the runner (job 150777994309: 4 test shards of 8 workers beside 4 other steps on 8
-    vCPU; eight tests timed out)."""
-    if cpus is None:
-        try:
-            cpus = len(os.sched_getaffinity(0))
-        except (AttributeError, OSError):
-            cpus = os.cpu_count() or 1
-    return max(2, -(-2 * max(cpus, 1) // max(concurrent, 1)))
 # Each `[tools]` command, all started together after the setup: a download and a checksum, not a build.
 TOOL_TIMEOUT = 180
 # An alone step on a red job starts only with this much of the job's budget left (`--alone-deadline`).
@@ -1397,8 +1384,6 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             # Advisory steps wait on the network, not a CPU: they all start at once, as before.
             local = [s for s in steps if not s.remote]
             limit = len(local) if job == ADVISORY_JOB else min(len(local), workers or max(2, os.cpu_count() or 1))
-            # Each step sizes its own pool (test workers) by this share of the machine, not the whole of it.
-            env["CI_STEP_CPUS"] = str(step_cpu_share(limit))
             # A step's log prints when it ends, so a job cut by its own timeout still shows the steps
             # that finished and which one was running.
             red = threading.Event()

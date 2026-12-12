@@ -187,18 +187,6 @@ class BaseComparisonNarrowingTests(unittest.TestCase):
             with self.subTest(cpus=cpus):
                 self.assertEqual(step.worker_jobs(cpus), expected)
 
-    def test_worker_jobs_takes_the_step_share_ci_steps_gives_it(self) -> None:
-        for cpus, share, expected in ((8, "2", 2), (8, 2, 2), (8, "", 8), (8, None, 8), (8, "x", 8), (8, "0", 8),
-                                      (4, "16", 4), (64, "24", 8)):
-            with self.subTest(cpus=cpus, share=share):
-                self.assertEqual(step.worker_jobs(cpus, share), expected)
-
-    def test_ci_steps_shares_the_machine_among_the_steps_it_runs_at_once(self) -> None:
-        import ci_steps
-        for cpus, concurrent, expected in ((8, 8, 2), (8, 4, 4), (8, 1, 16), (96, 8, 24), (2, 8, 2), (8, 0, 16)):
-            with self.subTest(cpus=cpus, concurrent=concurrent):
-                self.assertEqual(ci_steps.step_cpu_share(concurrent, cpus), expected)
-
 
 class LongestFirstSubmitOrderTests(unittest.TestCase):
     def test_longest_recorded_tests_start_first_while_output_keeps_registry_order(self) -> None:
