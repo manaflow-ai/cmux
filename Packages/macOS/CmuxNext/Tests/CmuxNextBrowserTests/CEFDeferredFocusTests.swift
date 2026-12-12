@@ -811,6 +811,35 @@ import Testing
         #expect(keys.made.count == 1, "one focus request made \(keys.made.count) key changes")
     }
 
+    /// Fork API 30 keeps a child-window page active through its already-key cmux window, so focusing it does not make
+    /// the page window key and does not walk the cmux window's view tree a second time.
+    @Test func anApi30GrantUsesEmbedderActiveWithoutMakingThePageWindowKey() throws {
+        let (runtime, root) = try FocusSpyShim.runtime()
+        defer {
+            FocusSpyShim.forkAPI = 0
+            try? FileManager.default.removeItem(at: root)
+        }
+        FocusSpyShim.forkAPI = 30
+        let (tab, _) = try createdTab(runtime, browser: 121)
+        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
+        try #require(window.contentView).addSubview(tab.contentView)
+        Self.endTurn()
+        let page = pageWindow(over: tab, in: window)
+        defer { page.closeAfterTest() }
+        let keys = KeyRecorder(key: window)
+        tab.keyWindows = keys.seam
+
+        tab.setFocused(true)
+        #expect(FocusSpyShim.granted == [121])
+        #expect(FocusSpyShim.embedderActive == [(121, true)])
+        #expect(keys.key === window)
+        #expect(keys.made.isEmpty)
+
+        tab.setFocused(false)
+        #expect(FocusSpyShim.embedderActive == [(121, true), (121, false)])
+    }
+
     /// The same hand-over for a grant that waited for the page to show (``CEFTab/grantPendingFocusIfShown()``): a
     /// hidden page takes neither focus nor the keys, and gets both when it shows.
     @Test func aDelayedGrantThatMovesNoKeyAlsoHandsTheKeysToThePageWindow() throws {
@@ -1190,6 +1219,8 @@ private final class HideSpyView: NSView {
 /// `cmux_shim_create_window` reports the browser started; every other function does nothing.
 nonisolated enum FocusSpyShim {
     nonisolated(unsafe) static var granted: [Int32] = []
+    nonisolated(unsafe) static var embedderActive: [(Int32, Bool)] = []
+    nonisolated(unsafe) static var forkAPI: Int32 = 0
     /// Runs inside a grant (CEF's SetFocus), as a page window becoming key would.
     nonisolated(unsafe) static var onGrant: (() -> Void)?
     /// Tabs hold their runtime unowned and may outlive a test's locals: every runtime lives on.
@@ -1197,6 +1228,8 @@ nonisolated enum FocusSpyShim {
 
     @MainActor static func runtime() throws -> (CEFRuntime, URL) {
         granted = []
+        embedderActive = []
+        forkAPI = 0
         let root = FileManager.default.temporaryDirectory.appending(path: "cef-focus-\(UUID().uuidString)", directoryHint: .isDirectory)
         let runtime = CEFRuntime(shim: try library(), storage: CEFProfileStorage(root: root))
         runtimes.append(runtime)
@@ -1208,11 +1241,18 @@ nonisolated enum FocusSpyShim {
         let setFocus: @convention(c) (Int32, Int32) -> Void = { browser, focused in
             if focused == 1 { FocusSpyShim.granted.append(browser); FocusSpyShim.onGrant?() }
         }
+        let setEmbedderActive: @convention(c) (Int32, Int32) -> Int32 = { browser, active in
+            FocusSpyShim.embedderActive.append((browser, active == 1))
+            return 1
+        }
+        let forkAPIVersion: @convention(c) () -> Int32 = { FocusSpyShim.forkAPI }
         let nothing: @convention(c) () -> Int = { 0 }
         return try CEFShimLibrary.resolving { name in
             switch name {
             case "cmux_shim_create_window": unsafeBitCast(createWindow, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_set_focus": unsafeBitCast(setFocus, to: UnsafeMutableRawPointer.self)
+            case "cmux_shim_browser_set_embedder_active": unsafeBitCast(setEmbedderActive, to: UnsafeMutableRawPointer.self)
+            case "cmux_shim_fork_api_version": unsafeBitCast(forkAPIVersion, to: UnsafeMutableRawPointer.self)
             default: unsafeBitCast(nothing, to: UnsafeMutableRawPointer.self)
             }
         }

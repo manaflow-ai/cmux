@@ -161,6 +161,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     @ObservationIgnored var appearedThisTurn = false
     /// True while cmux's own `SetFocus(true)` runs (`chromiumRequestsFocus`).
     @ObservationIgnored var isGrantingFocus = false
+    /// True while fork API 30 is keeping this child-window page active through cmux's key window.
+    @ObservationIgnored var isEmbedderActive = false
     /// The app's key window (``CEFKeyWindows``): a grant reads it and may move it.
     @ObservationIgnored var keyWindows = CEFKeyWindows.appKit
     /// The page window a grant of this page left with the keys (``grantFocus(_:)``); nil once the page lost the focus.
@@ -830,14 +832,21 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     public func setFocused(_ focused: Bool) {
         dropPageWindowWait() // a grant waiting for its page window is asked anew, or taken back
         let shown = isShown
+        let wasEmbedderActive = isEmbedderActive
         host.lifecycleTrace.record(id, "focus(\(focused)) created=\(browserID != nil) shown=\(shown)")
         if focused { runtime.ownChatRenderer.focused(ObjectIdentifier(self), url: state.url ?? pendingURL, browser: browserID) }
         // Never activate a hidden page's window (see `attach`): a hidden page keeps the ask until it shows.
         let canTake = shown && pageWindowHostHasArea && !appearedThisTurn
         pendingFocus = focused && (!canTake || browserID == nil)
-        if !focused { keyedPageWindow = nil }
+        if !focused {
+            keyedPageWindow = nil
+            isEmbedderActive = false
+        }
         guard !focused || canTake, let browserID else { return }
         if focused { grantFocus(browserID) } else {
+            if wasEmbedderActive {
+                _ = runtime.shim?.browserSetEmbedderActive?(browserID, 0)
+            }
             runtime.shim?.setFocus(browserID, 0)
             if presentation == .inTree { host.hostView.inTree.resignKeyboard(browser: browserID) }
         }
