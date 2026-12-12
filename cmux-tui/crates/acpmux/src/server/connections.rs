@@ -813,6 +813,26 @@ fn set_spread(
     Ok(state(dir, home, sources))
 }
 
+/// The chat picker supplies a family and a reference, not the provider endpoints.
+/// Fill only its bare OpenRouter key, preserving the chosen route id and label.
+pub(super) fn apply_picker_key_defaults(file: &mut RouteFile) {
+    if file.kind == RouteKind::DirectApiKey
+        && file.families == ["openrouter"]
+        && file.provider.is_none()
+        && file.anthropic_base_url.is_none()
+        && file.openai_base_url.is_none()
+        && file.auth.is_none()
+        && file.headers.is_empty()
+        && file.cloud_enabled == Some(false)
+        && let Some(p) = provider("openrouter")
+    {
+        file.provider = Some(p.id.to_owned());
+        file.anthropic_base_url = p.anthropic.map(str::to_owned);
+        file.openai_base_url = p.openai.map(str::to_owned);
+        file.auth = p.bearer.then_some(Auth::Bearer);
+    }
+}
+
 /// Adds a provider API key whose secret is a reference (`keychain:ITEM`); never the key.
 pub(super) fn add_key(
     dir: Option<&Path>,

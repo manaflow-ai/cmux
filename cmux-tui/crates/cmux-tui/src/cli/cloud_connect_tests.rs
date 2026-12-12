@@ -122,7 +122,7 @@ fn parses_every_verb() {
     );
     assert_eq!(
         parse("connect", &strings(&["api-key", "--provider=openai"])).unwrap(),
-        Command::ApiKey { provider: "openai".into(), label: None }
+        Command::ApiKey { local_only: false, provider: "openai".into(), label: None }
     );
     assert_eq!(
         parse("connect", &strings(&["chatgpt", "--no-wait"])).unwrap(),
@@ -151,7 +151,7 @@ fn parses_every_verb() {
 fn refuses_bad_usage_and_never_takes_a_secret_in_argv() {
     for args in [
         &["api-key"][..],
-        &["api-key", "--provider", "google"],
+        &["api-key", "--provider", "unknown"],
         &["api-key", "--provider", "openai", "--key", "sk-x"],
         &["claude", "sk-ant-oat01-x"],
         &["claude", "--token", "sk-ant-oat01-x"],
@@ -202,7 +202,7 @@ fn claude_stores_the_token_and_adds_only_its_reference() {
 fn a_refused_add_removes_the_keychain_item() {
     for command in [
         Command::Claude { label: None, token_stdin: false },
-        Command::ApiKey { provider: "anthropic".into(), label: None },
+        Command::ApiKey { local_only: false, provider: "anthropic".into(), label: None },
     ] {
         let daemon = FakeDaemon { refuse_add: true, ..FakeDaemon::default() };
         let keychain = FakeKeychain::default();
@@ -233,10 +233,28 @@ fn claude_refuses_what_is_not_a_setup_token() {
 }
 
 #[test]
+fn openrouter_picker_stores_a_reference_without_cloud_access() {
+    let daemon = FakeDaemon::default();
+    let keychain = FakeKeychain::default();
+    let args = strings(&["api-key", "--provider", "openrouter", "--local-only"]);
+    let command = parse("connect", &args).unwrap();
+    let value = run(&command, &io(&daemon, &keychain), &mut |_| {}).unwrap();
+    let account = value["keychain"]["account"].as_str().unwrap();
+    assert!(account.starts_with("openrouter-"));
+    let calls = daemon.calls.borrow();
+    let (_, params) = calls.iter().find(|(m, _)| m == method::MUX_CONNECTIONS_KEY_ADD).unwrap();
+    assert_eq!(
+        params,
+        &json!({"provider": "openrouter", "secret": format!("keychain:cmux-model-key/{account}"), "servesCloud": false})
+    );
+}
+
+#[test]
 fn api_key_stores_under_the_provider_and_calls_key_add() {
     let daemon = FakeDaemon::default();
     let keychain = FakeKeychain::default();
-    let command = Command::ApiKey { provider: "anthropic".into(), label: None };
+    let command =
+        Command::ApiKey { local_only: false, provider: "anthropic".into(), label: None };
     let value = run(&command, &io(&daemon, &keychain), &mut |_| {}).unwrap();
     let (account, label, secret) = keychain.stored.borrow()[0].clone();
     assert!(account.starts_with("anthropic-"), "{account}");

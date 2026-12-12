@@ -36,7 +36,7 @@ pub(super) const KEY_PROVIDERS: &[&str] =
 /// How long `chatgpt` waits for the browser sign-in by default.
 const CHATGPT_TIMEOUT: Duration = Duration::from_secs(600);
 
-const USAGE: &str = "usage: cmux cloud connect claude [--label L] [--token-stdin] | cmux cloud connect api-key --provider anthropic|openai|google|vertex-express|xai [--label L] | cmux cloud connect chatgpt [--id ID] [--no-wait] [--timeout SECONDS] | cmux cloud connect chatgpt --wait ATTEMPT [--timeout SECONDS] | cmux cloud connect chatgpt --cancel ATTEMPT | cmux cloud connections [--remove ID [--keychain-account ACCOUNT]]";
+const USAGE: &str = "usage: cmux cloud connect claude [--label L] [--token-stdin] | cmux cloud connect api-key --provider anthropic|openai|google|vertex-express|xai|openrouter [--label L] [--local-only] | cmux cloud connect chatgpt [--id ID] [--no-wait] [--timeout SECONDS] | cmux cloud connect chatgpt --wait ATTEMPT [--timeout SECONDS] | cmux cloud connect chatgpt --cancel ATTEMPT | cmux cloud connections [--remove ID [--keychain-account ACCOUNT]]";
 
 const HELP: &str = "\
 cmux cloud connect claude [--label L]
@@ -44,9 +44,10 @@ cmux cloud connect claude [--label L]
     sk-ant-oat token it prints is captured straight into the Keychain (cmux-model-key /
     claude-token-XXXXXXXX), never shown, and added as a Claude subscription connection.
     --token-stdin reads an sk-ant-oat token from stdin instead (an unattended run: CI, a script).
-cmux cloud connect api-key --provider anthropic|openai|google|vertex-express|xai [--label L]
+cmux cloud connect api-key --provider anthropic|openai|google|vertex-express|xai|openrouter [--label L] [--local-only]
     Reads the key from a hidden prompt (or stdin), stores it in the Keychain (cmux-model-key /
     PROVIDER-XXXXXXXX) and adds it as an API key connection.
+    --local-only keeps the key off Cloud until you enable it in Settings.
 cmux cloud connect chatgpt [--id ID] [--no-wait] [--timeout SECONDS]
     Starts a ChatGPT sign-in and prints its link: open it in a browser on this Mac (it returns to
     localhost:1455). Waits until it is done (Ctrl-C cancels); --no-wait prints the attempt and
@@ -97,8 +98,12 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         keychain: &LiveKeychain(&daemon),
         claude_token: &|| capture::claude_setup_token(),
         api_key: &|provider: &str| {
-            acpmux::cli::harness_secret::read_value(&format!("the {provider} API key"))
-                .map_err(|error| error.to_string())
+            let prompt = if provider == "openrouter" {
+                "the OpenRouter API key from https://openrouter.ai/settings/keys".to_owned()
+            } else {
+                format!("the {provider} API key")
+            };
+            acpmux::cli::harness_secret::read_value(&prompt).map_err(|error| error.to_string())
         },
     };
     let mut notice = |value: &Value| show_pending(value, output);
@@ -126,6 +131,7 @@ pub(super) enum Command {
     },
     ApiKey {
         provider: String,
+        local_only: bool,
         label: Option<String>,
     },
     Chatgpt(Chatgpt),
@@ -185,14 +191,19 @@ pub(super) fn parse(verb: &str, args: &[String]) -> Result<Command, UsageError> 
             })
         }
         "api-key" | "key" => {
-            options.only(&["provider", "label"])?;
+            options.only(&["provider", "label", "local-only"])?;
             let provider = options.value("provider").ok_or_else(|| UsageError::new(USAGE))?;
             if !KEY_PROVIDERS.contains(&provider) {
                 return Err(UsageError::new(format!(
-                    "--provider must be anthropic or openai, not {provider:?}"
+                    "unknown provider {provider:?}, expected one of {}",
+                    KEY_PROVIDERS.join(", ")
                 )));
             }
-            Ok(Command::ApiKey { provider: provider.to_owned(), label: options.label()? })
+            Ok(Command::ApiKey {
+                provider: provider.to_owned(),
+                local_only: options.flag("local-only"),
+                label: options.label()?,
+            })
         }
         "chatgpt" => {
             options.only(&["id", "no-wait", "timeout", "wait", "cancel", "keep"])?;
@@ -241,7 +252,7 @@ impl Flags {
             let Some(name) = args.get(index).and_then(|arg| arg.strip_prefix("--")) else {
                 return Err(UsageError::new(USAGE));
             };
-            if matches!(name, "no-wait" | "keep" | "token-stdin") {
+            if matches!(name, "no-wait" | "keep" | "token-stdin" | "local-only") {
                 out.push((name.to_owned(), None));
             } else if let Some((name, value)) = name.split_once('=') {
                 out.push((name.to_owned(), Some(value.to_owned())));
@@ -377,7 +388,7 @@ pub(super) fn run(
                 label,
             )
         }
-        Command::ApiKey { provider, label } => {
+        Command::ApiKey { provider, local_only, label } => {
             let key = (io.api_key)(provider)?;
             let trimmed = key.trim();
             check_secret(trimmed)?;
@@ -386,7 +397,7 @@ pub(super) fn run(
                 provider,
                 trimmed,
                 method::MUX_CONNECTIONS_KEY_ADD,
-                json!({ "provider": provider, "servesCloud": true }),
+                json!({ "provider": provider, "servesCloud": !*local_only }),
                 label,
             )
         }
@@ -431,7 +442,7 @@ pub(super) fn check_secret(secret: &str) -> Result<(), String> {
 use acpmux::claude_token::store::new_account;
 
 /// The `store` prefixes of the Keychain items `connect` writes (`new_account(store)`: `STORE-<8 hex>`).
-const MODEL_KEY_STORES: &[&str] = &["claude-token", "anthropic", "openai"];
+const MODEL_KEY_STORES: &[&str] = &["claude-token", "anthropic", "openai", "openrouter"];
 
 /// Whether `account` is a `new_account(store)` item: `STORE-` then 8 lowercase hex.
 fn is_item_of(account: &str, store: &str) -> bool {

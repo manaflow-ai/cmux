@@ -285,6 +285,29 @@ fn spread_defaults_off_and_is_stored() {
 }
 
 #[test]
+fn openrouter_picker_key_is_usable_locally_and_preserves_custom_endpoints() {
+    let d = dirs();
+    let mut params = json!({
+        "kind": "direct-api-key", "families": ["openrouter"],
+        "secret": "keychain:cmux-model-key/openrouter-a1234567", "servesCloud": false
+    });
+    let mut file = routes::file_from_json(&params).unwrap();
+    apply_picker_key_defaults(&mut file);
+    let route = routes::add(Some(&d.routes), "work", &file, false).unwrap();
+    assert!(route.is_openrouter());
+    assert!(standard_key_endpoint(&route.file).is_some());
+    assert_eq!(route.file.cloud_enabled, Some(false));
+    let env = routes::env_for(&route, "openrouter", &d.home).unwrap();
+    assert!(env.set.contains_key("OPENROUTER_API_KEY"));
+
+    params["openaiBaseUrl"] = json!("https://example.org/v1");
+    let mut custom = routes::file_from_json(&params).unwrap();
+    let original = custom.clone();
+    apply_picker_key_defaults(&mut custom);
+    assert_eq!(custom, original);
+}
+
+#[test]
 fn a_key_is_added_as_a_reference_and_listed_with_its_provider() {
     let d = dirs();
     let inline = add_key(
