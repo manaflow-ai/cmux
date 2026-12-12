@@ -3680,8 +3680,6 @@ CmuxNextApps	extension	MediaAppOps	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources
 CmuxNextApps	extension	MediaAppOps.Command	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/MediaAppOps+Card.swift	state/decision code: 5 branch lines, 0 funcs, 0 of 10 lines framework
 CmuxNextApps	extension	MediaAppOps.Track	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/MediaAppOps+Card.swift	state/decision code: 0 branch lines, 0 funcs, 0 of 7 lines framework
 CmuxNextApps	extension	PageAppOps	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/PageReaderScript.swift	state/decision code: 60 branch lines, 0 funcs, 3 of 152 lines framework
-CmuxNextApps	let	starterManifest	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Customization/CustomizeFolder.swift	state/decision code: 0 branch lines, 0 funcs, 0 of 20 lines framework
-CmuxNextApps	let	starterScript	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Customization/CustomizeFolder.swift	state/decision code: 3 branch lines, 0 funcs, 0 of 42 lines framework
 CmuxNextApps	protocol	AgentInventoryReader	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/AgentInventoryReader.swift	protocol seam to daemon connection
 CmuxNextApps	protocol	AgentMemoryIndex	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/AgentMemoryIndex.swift	protocol seam
 CmuxNextApps	protocol	AppFeatureSettings	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Store/AppFeature.swift	from struct AppFeature:11: feature model: switch kinds, categories, setting key mapping
@@ -3764,7 +3762,6 @@ CmuxNextApps	struct	BundledAgentMemoryIndex	0	PLATFORM	0	0	Packages/macOS/CmuxNe
 CmuxNextApps	struct	BundledAppResources	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/AppPlatformResources.swift	from enum AppPlatformResources:10: bundle resource URLs and manifest directory listing (Bundle.module, FileManager)
 CmuxNextApps	struct	CalendarAppOps	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/CalendarAppOps.swift	state/decision code: 15 branch lines, 4 funcs, 0 of 58 lines framework
 CmuxNextApps	struct	CalendarEventRecord	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/CalendarAppOps.swift	state/decision code: 0 branch lines, 0 funcs, 0 of 23 lines framework
-CmuxNextApps	struct	CustomizeFolder	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Customization/CustomizeFolder.swift	state/decision code: 5 branch lines, 2 funcs, 1 of 29 lines framework
 CmuxNextApps	struct	MachineCatalogSource	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/MachineCatalogSource.swift	catalog admission: dedupe ids, max 256 records, 128 KiB frame bound
 CmuxNextApps	struct	MediaAppOps	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/MediaAppOps.swift	state/decision code: 21 branch lines, 2 funcs, 0 of 90 lines framework
 CmuxNextApps	struct	PageAppOps	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/PageAppOps.swift	state/decision code: 41 branch lines, 13 funcs, 0 of 153 lines framework
