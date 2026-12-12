@@ -5,6 +5,7 @@
 // shares (inside a URL or a path it is part of that, the first of two overlapping ids wins) are
 // here once.
 import {
+  NIGHTLY_REPOSITORY,
   commitReferences,
   githubReferences,
   runReferences,
@@ -62,11 +63,13 @@ const ID_KINDS: readonly IdKind[] = [
     inLinks: () => false,
   },
   {
-    // `build 4270949510401`, `nightly 4270949510401`, `run 42709495104`: the run's page. A run is
-    // the repository's the nearest reference before it names (`cmux#1 failed in run N`), else the
-    // chat's.
+    // `build 4270949510401`, `nightly 4270949510401`, `run 42709495104`: the run's page, in the
+    // repository its own text says (contextRepository), else the chat's.
     find: (text, { repository }, before) =>
-      runReferences(text, (at) => repositoryBefore(at, before) ?? repository).map((run) => ({ ...run, kind: "run" })),
+      runReferences(text, (at) => contextRepository(text, at, before, repository)).map((run) => ({
+        ...run,
+        kind: "run",
+      })),
     inLinks: () => false,
   },
 ];
@@ -89,22 +92,62 @@ export function proseIds(text: string, options: ProseIdOptions = {}): ProseId[] 
     .filter((id, index, all) => index === 0 || id.start >= all[index - 1]!.end);
 }
 
-/** The repository the last reference ending before `at` names. */
-function repositoryBefore(at: number, before: readonly ProseId[]): string | undefined {
-  const reference = before.filter((id) => id.kind === "reference" && id.end <= at).at(-1);
-  const repo = reference ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\//.exec(reference.href)?.[1] : undefined;
+// A sentence about the nightly: `the last nightly build, run N`, `nightly-next failed at abc1234`.
+const NIGHTLY_WORD = /\bnightl(?:y|ies)\b/i;
+
+/** The repository a reference's link names; a bare `#N` names none (it took the chat's, a guess). */
+function namedRepository(id: ProseId): string | undefined {
+  if (id.kind !== "reference" || id.bare) return undefined;
+  const repo = /^https:\/\/github\.com\/([^/]+\/[^/]+)\//.exec(id.href)?.[1];
   return repo === NO_REPOSITORY ? undefined : repo;
 }
 
+/// The repository an id at `at` in `text` that names none itself means, from the text around it
+/// before the transcript's guess (Leo 2026-12-05: "we're not heuristic-ing the github links and
+/// previews well enough"; `the last nightly build, run 47442234064` linked to cmuxterm-hq, the
+/// repository the chat had mentioned last, though only cmux runs nightlies): the nearest reference
+/// before it in the same text (`cmux#1 failed in run N`, `hq#2563 (db0677c6)`), else cmux's when its
+/// sentence is about the nightly (NIGHTLY_REPOSITORY), else the nearest reference after it in the
+/// same text (`run N, the one cmux#1 broke`), else `repository`.
+export function contextRepository(
+  text: string,
+  at: number,
+  references: readonly ProseId[],
+  repository?: string,
+): string | undefined {
+  const named = references.filter((id) => namedRepository(id) !== undefined);
+  const before = named.filter((id) => id.end <= at).at(-1);
+  if (before) return namedRepository(before);
+  if (NIGHTLY_WORD.test(sentenceAt(text, at))) return NIGHTLY_REPOSITORY;
+  const after = named.find((id) => id.start >= at);
+  return after ? namedRepository(after) : repository;
+}
+
+/** The sentence of `text` that holds offset `at`: from the last stop or line break before it to
+ * the next one. */
+function sentenceAt(text: string, at: number): string {
+  let start = 0;
+  let end = text.length;
+  for (const match of text.matchAll(/[.!?;](?=\s)|\n/g)) {
+    if (match.index! < at) start = match.index! + 1;
+    else {
+      end = match.index!;
+      break;
+    }
+  }
+  return text.slice(start, end);
+}
+
 /// Every commit SHA in `text` (an agent's message): each links to its commit in the repository it
-/// names (`owner/repo@sha`), else that of the nearest reference before it in the same text
-/// (`hq#2563 (db0677c6)` is a cmuxterm-hq commit), else `repository`; with none it is text.
+/// names (`owner/repo@sha`), else the one its text says (contextRepository: `hq#2563 (db0677c6)` is
+/// a cmuxterm-hq commit), else `repository`; with none it is text.
 function quietCommitReferences(text: string, issues: readonly ProseId[], repository?: string): CommitReference[] {
   return commitReferences(text, undefined, true).map((commit) => {
     if (commit.href) return commit;
-    const before = issues.filter((issue) => issue.end <= commit.start).at(-1);
-    const repo = before ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\//.exec(before.href)?.[1] : repository;
-    const text = commit.sha.length > 10 ? commit.sha.slice(0, 8) : commit.text;
-    return repo ? { ...commit, text, href: `https://github.com/${repo}/commit/${commit.sha}` } : { ...commit, text };
+    const repo = contextRepository(text, commit.start, issues, repository);
+    const displayText = commit.sha.length > 10 ? commit.sha.slice(0, 8) : commit.text;
+    return repo
+      ? { ...commit, text: displayText, href: `https://github.com/${repo}/commit/${commit.sha}` }
+      : { ...commit, text: displayText };
   });
 }
