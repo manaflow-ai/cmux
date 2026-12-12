@@ -44,6 +44,8 @@ final class CEFRuntime {
     /// (``windowOcclusionChanged(_:)``, ``windowBecameKey(_:)``).
     var asksAwaitingWindow: [ObjectIdentifier: CEFAskAwaitingWindow] = [:]
     var hosts: [CEFPaneKey: CEFPaneHost] = [:]
+    /// Which of `hosts` own each Chromium window, and the tab events that go to a window's owners.
+    private(set) lazy var windowOwners = CEFWindowOwners(runtime: self)
     let extensionActionReads = CEFExtensionActionReads()
     /// Profiles Chromium opened in this process (their files stay open until shutdown, so a deleted one's directory waits for the next launch).
     /// The startup profile is one from `CefInitialize` on (`noteStartupProfile`), before any pane uses it.
@@ -808,14 +810,6 @@ final class CEFRuntime {
     /// True when Chromium opened `profile` in this process (`CEFEngine.hasOpened`).
     func hasOpened(_ profile: BrowserProfileID) -> Bool {
         usedProfiles.contains(profile) || extensionStores.hasStore(for: profile)
-    }
-
-    func host(for key: CEFPaneKey, lifecycleTrace: BrowserLifecycleTrace = .shared, contextMenus: BrowserContextMenuBuilder = .shared) -> CEFPaneHost {
-        if let host = hosts[key] ?? spareWindowServing(key)?.take(for: key, runtime: self) { return host }
-        usedProfiles.insert(key.profile)
-        let host = CEFPaneHost(key: key, runtime: self, lifecycleTrace: lifecycleTrace, contextMenus: contextMenus)
-        hosts[key] = host
-        return host
     }
 
     /// From now on the cmux pages' store (`profile`, off the record) keeps a spare window
