@@ -3935,6 +3935,87 @@ class LostRerunPlanTests(unittest.TestCase):
                                              now=NOW, head_runs={})
         self.assertEqual([d.action for d in decisions], ["keep"])
 
+    def test_a_skipped_newer_run_at_the_head_does_not_take_over(self):
+        # Janitor run 47349683793 (2026-12-04) cancelled PR #74498's pr-router run 47343361673 for a lost
+        # runner, then dropped its re-run for run 47343401691: the pr-router run of the PR's `edited` event,
+        # which concludes `skipped` and answers nothing for the head. A queued or green newer run still does.
+        router = ".github/workflows/pr-router.yml"
+        run = make_run(branch="feature", sha="aaa", status="completed", path=router, name="pr router")
+        run["conclusion"] = "cancelled"
+        edited = make_run(branch="feature", sha="aaa", status="completed", path=router, name="pr router")
+        edited["conclusion"] = "skipped"
+        self.assertIsNone(janitor.newer_run_at_head(run, [run, edited]))
+        decisions = janitor.plan_lost_reruns([pending_entry(run)], {run["id"]: run}, {"feature": [make_pr(5)]},
+                                             now=NOW, head_runs={run["id"]: [run, edited]})
+        self.assertEqual([d.action for d in decisions], ["rerun"])
+        queued = make_run(branch="feature", sha="aaa", status="queued", path=router, name="pr router")
+        queued["conclusion"] = None
+        green = make_run(branch="feature", sha="aaa", status="completed", path=router, name="pr router")
+        green["conclusion"] = "success"
+        for newer in (queued, green):
+            with self.subTest(conclusion=newer["conclusion"]):
+                self.assertIs(janitor.newer_run_at_head(run, [run, edited, newer]), newer)
+                decisions = janitor.plan_lost_reruns(
+                    [pending_entry(run)], {run["id"]: run}, {"feature": [make_pr(5)]}, now=NOW,
+                    head_runs={run["id"]: [run, edited, newer]})
+                self.assertEqual([d.action for d in decisions], ["drop"])
+                self.assertIn(str(newer["id"]), decisions[0].note)
+
+    def test_a_finished_newer_run_takes_over_only_the_jobs_it_ran(self):
+        # 2026-12-06: the janitor cancelled PR #75861's pr-router run 47668951887 three times for
+        # `pr pipeline / linux` queued 34 to 45 min on cmux-linux, and dropped each re-run for run 47668953751:
+        # green at the same head, from the event GitHub sends beside the one pr-router routes to the pipeline,
+        # its `pr pipeline / linux` never created. It answers nothing for that job, so the run is re-run.
+        router = ".github/workflows/pr-router.yml"
+        run = make_run(branch="feature", sha="aaa", status="completed", path=router, name="pr router")
+        run["conclusion"] = "cancelled"
+        green = make_run(branch="feature", sha="aaa", status="completed", path=router, name="pr router")
+        green["conclusion"] = "success"
+        edited = make_run(branch="feature", sha="aaa", status="completed", path=router, name="pr router")
+        edited["conclusion"] = "skipped"
+        listed = [run, green, edited]
+        # `pr status` stands for a job that ran in both and that the cancel cut: it says nothing about the lost one.
+        cancelled_jobs = [{"name": "pr router", "conclusion": "success", "runner_name": "ovh-4-el"},
+                          {"name": "pr status", "conclusion": "cancelled", "runner_name": "ovh-4-el"},
+                          {"name": "pr pipeline / linux", "conclusion": "cancelled", "runner_id": 0},
+                          {"name": "head fail-fast after pr pipeline / head fail-fast", "conclusion": "cancelled"}]
+        router_only = [{"name": "pr router", "conclusion": "success"},
+                       {"name": "pr status", "conclusion": "success"},
+                       {"name": "cmux-next fast gates / compile route", "conclusion": "success"},
+                       {"name": "pr pipeline", "conclusion": "skipped"}]
+        self.assertEqual(janitor.takeover_job_reads({run["id"]: run}, {run["id"]: listed}, {}, 6),
+                         [run["id"], green["id"]])
+        self.assertEqual(janitor.takeover_job_reads({run["id"]: run}, {run["id"]: listed}, {}, 1), [run["id"]])
+        self.assertEqual(janitor.takeover_job_reads({run["id"]: run}, {run["id"]: [run, edited]}, {}, 6), [])
+        self.assertEqual(janitor.takeover_job_reads({run["id"]: run}, {run["id"]: listed}, {run["id"]: []}, 6),
+                         [green["id"]])
+
+        def plan(head_jobs):
+            return janitor.plan_lost_reruns([pending_entry(run)], {run["id"]: run}, {"feature": [make_pr(5)]},
+                                            now=NOW, head_runs={run["id"]: listed}, head_jobs=head_jobs)
+        decisions = plan({run["id"]: cancelled_jobs, green["id"]: router_only})
+        self.assertEqual([d.action for d in decisions], ["rerun"])
+        # The green run did run the cancelled job (or a skipped one stood in for a red): it took over.
+        for conclusion in ("success", "failure"):
+            with self.subTest(conclusion=conclusion):
+                ran = [*router_only, {"name": "pr pipeline / linux", "conclusion": conclusion}]
+                decisions = plan({run["id"]: cancelled_jobs, green["id"]: ran})
+                self.assertEqual([d.action for d in decisions], ["drop"])
+                self.assertIn(str(green["id"]), decisions[0].note)
+        # No jobs asked for: the older rule stands, and a finished newer run takes over.
+        self.assertEqual([d.action for d in plan(None)], ["drop"])
+        # Asked for but not read (a failed read, the cap, the deadline): kept for a later sweep, never dropped.
+        for head_jobs in ({run["id"]: cancelled_jobs}, {green["id"]: router_only}, {}):
+            with self.subTest(head_jobs=head_jobs):
+                decisions = plan(head_jobs)
+                self.assertEqual([d.action for d in decisions], ["keep"])
+                self.assertIn("not read", decisions[0].note)
+        # A newer run still in flight takes over whatever its jobs say: they may not exist yet.
+        queued = make_run(branch="feature", sha="aaa", status="queued", path=router, name="pr router")
+        queued["conclusion"] = None
+        self.assertIs(janitor.newer_run_at_head(run, [*listed, queued], {}), queued)
+        self.assertEqual(janitor.takeover_job_reads({run["id"]: run}, {run["id"]: [*listed, queued]}, {}, 6), [])
+
     def test_new_pending_entries_come_only_from_cancels_that_took(self):
         runs = [make_run(branch=f"b{index}") for index in range(4)]
         usage = janitor.macos_usage([])
@@ -5924,6 +6005,40 @@ class OpenHeadFailoverSweepTests(unittest.TestCase):
             results, failures = janitor.cancel_plan(fake, [candidate], jobs)
             self.assertEqual(results[stuck["id"]], "cancelled")
             self.assertEqual(fake.posts(), [[str(stuck["id"]), "cancel"]])
+
+    def test_a_green_newer_run_that_never_ran_the_lost_job_does_not_stop_the_re_run(self):
+        # PR #75861, 2026-12-06: pr-router run 47668951887 cancelled for a lost `pr pipeline / linux`, and its
+        # re-run dropped for green run 47668953751 at the same head, whose pipeline was skipped.
+        router = ".github/workflows/pr-router.yml"
+        stuck, other, jobs, prs = open_head_world(path=router, name="pr router")
+        green = make_run(branch="feature", sha="aaa", status="completed", path=router, name="pr router")
+        green["conclusion"] = "success"
+        fake = SettlingFakeGitHub({stuck["id"]: dict(stuck), other["id"]: dict(other), green["id"]: dict(green)},
+                                  {**jobs, green["id"]: [{"name": "pr router", "status": "completed",
+                                                          "conclusion": "success"}]})
+        fake.app_token = True
+        fake.prs.update(prs)
+
+        def cancel_jobs(run):
+            fake.job_map[run["id"]] = [dict(job, status="completed", conclusion="cancelled")
+                                       for job in fake.job_map.get(run["id"], [])]
+        fake.on_cancel = cancel_jobs
+        with tempfile.TemporaryDirectory() as temp:
+            self.sweep(fake, temp)
+        self.assertEqual(fake.posts(), [[str(stuck["id"]), "cancel"], [str(stuck["id"]), "rerun-failed-jobs"]])
+        # Had it run the lost job, it would have taken over: cancelled, not re-run.
+        stuck, other, jobs, prs = open_head_world(path=router, name="pr router")
+        green = dict(make_run(branch="feature", sha="aaa", status="completed", path=router, name="pr router"),
+                     conclusion="success")
+        ran = [{"name": jobs[stuck["id"]][0]["name"], "status": "completed", "conclusion": "success"}]
+        fake = SettlingFakeGitHub({stuck["id"]: dict(stuck), other["id"]: dict(other), green["id"]: dict(green)},
+                                  {**jobs, green["id"]: ran})
+        fake.app_token = True
+        fake.prs.update(prs)
+        fake.on_cancel = cancel_jobs
+        with tempfile.TemporaryDirectory() as temp:
+            self.sweep(fake, temp)
+        self.assertEqual(fake.posts(), [[str(stuck["id"]), "cancel"]])
 
     def test_one_cancel_that_never_settles_does_not_cost_the_settled_ones_their_re_run(self):
         settled, fake = self.world()

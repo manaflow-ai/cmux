@@ -1628,12 +1628,86 @@ def newer_ci_run_waiting(run: Mapping[str, Any], runs: Iterable[Mapping[str, Any
     return False
 
 
-def newer_run_at_head(run: Mapping[str, Any], runs: Iterable[Mapping[str, Any]]) -> Mapping[str, Any] | None:
-    """A later run of `run`'s workflow and event at its branch and head, not cancelled: it took over.
+def head_run_candidates(run: Mapping[str, Any], runs: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The later runs of `run`'s workflow and event at its branch and head, not cancelled or skipped, newest
+    first: the runs newer_run_at_head() judges. An empty list for a workflow_dispatch (see there)."""
+    if run.get("event") == "workflow_dispatch":
+        return []
+    seen: set[int] = set()
+    found = []
+    for other in runs:
+        other_id = int(other.get("id") or 0)
+        if (other_id > int(run.get("id") or 0) and other_id not in seen
+                and other.get("path") == run.get("path") and other.get("event") == run.get("event")
+                and other.get("head_branch") == run.get("head_branch") and other.get("head_sha") == run.get("head_sha")
+                and run_head_owner(other) == run_head_owner(run)
+                and other.get("conclusion") not in ("cancelled", "skipped")):
+            seen.add(other_id)
+            found.append(other)
+    return sorted(found, key=lambda other: int(other.get("id") or 0), reverse=True)
+
+
+def stopped_waiting_job_names(run_jobs: Sequence[Mapping[str, Any]]) -> frozenset[str]:
+    """The names of the jobs a cancel ended before a runner took them, in `run_jobs` (a cancelled run's latest
+    attempt): the lost job and the jobs waiting on it. A job that ran (an always-run status job) is not one."""
+    return frozenset(str(job.get("name") or "") for job in run_jobs
+                     if job.get("conclusion") == "cancelled" and job.get("name")
+                     and not job.get("runner_id") and not job.get("runner_name"))
+
+
+def ran_any(other_jobs: Sequence[Mapping[str, Any]], names: frozenset[str]) -> bool:
+    """Whether `other_jobs` has a job named in `names` that a runner took or that is still to run: a skipped or
+    cancelled one answers nothing for the head."""
+    return any(str(job.get("name") or "") in names and job.get("conclusion") not in ("skipped", "cancelled")
+               for job in other_jobs)
+
+
+TAKEOVER_UNREAD = "unread"
+
+
+def judge_takeover(run: Mapping[str, Any], runs: Iterable[Mapping[str, Any]],
+                   jobs_by_run: Mapping[int, Sequence[Mapping[str, Any]]] | None = None,
+                   ) -> Mapping[str, Any] | str | None:
+    """The newer run at `run`'s head that took over (newer_run_at_head()), None when none did, or
+    TAKEOVER_UNREAD when a finished newer run decides it and its jobs or `run`'s were not read.
+
+    Candidates are judged newest first. One still in flight takes over: its jobs may not exist yet. Without
+    `jobs_by_run` a finished one takes over too (the older rule). With it, a finished one takes over only when
+    it ran a job the cancel ended before a runner took it in `run` (stopped_waiting_job_names(), ran_any());
+    one that ran none of them is passed over."""
+    for other in head_run_candidates(run, runs):
+        if other.get("status") != "completed" or jobs_by_run is None:
+            return other
+        run_jobs = jobs_by_run.get(int(run.get("id") or 0))
+        other_jobs = jobs_by_run.get(int(other.get("id") or 0))
+        if run_jobs is None or other_jobs is None:
+            return TAKEOVER_UNREAD
+        stopped = stopped_waiting_job_names(run_jobs)
+        if not stopped or ran_any(other_jobs, stopped):
+            return other
+    return None
+
+
+def newer_run_at_head(run: Mapping[str, Any], runs: Iterable[Mapping[str, Any]],
+                      jobs_by_run: Mapping[int, Sequence[Mapping[str, Any]]] | None = None) -> Mapping[str, Any] | None:
+    """A later run of `run`'s workflow and event at its branch and head, not cancelled or skipped: it took over.
 
     A `labeled` ci.yml run queued behind `run` in the same concurrency group is
     one. Re-running `run` would replay its event (cancel-in-progress included)
     over the newer run, so category e never re-runs a run that has one.
+
+    A skipped run answers nothing for the head: pr-router.yml's run on a pull
+    request's `edited` event (a body or title edit) concludes `skipped`, and
+    counting it left PR #74498's cancelled pr-router run 47343361673 never re-run
+    (janitor run 47349683793, 2026-12-04).
+
+    A finished run takes over only the jobs it ran (judge_takeover(), with `jobs_by_run`: run id -> its latest
+    attempt's jobs). pr-router.yml routes one pull request event to the pipeline and lets the event GitHub
+    sends beside it finish green with the pipeline skipped: on 2026-12-06 the janitor cancelled PR #75861's
+    run 47668951887 three times for `pr pipeline / linux` queued 34 to 45 min on cmux-linux, and dropped each
+    re-run for run 47668979086 (skipped) or, past it, run 47668953751 (green, its `pr pipeline / linux`
+    never created), so the check stayed cancelled until a person re-ran it. A finished run whose jobs were
+    not read counts here as taking over; plan_lost_reruns() keeps such an entry instead (TAKEOVER_UNREAD).
 
     A workflow_dispatch has none: each dispatch is its own request
     (cmux-tui.yml runs each in its own `cmux-tui-<request_id>` group, never
@@ -1641,15 +1715,51 @@ def newer_run_at_head(run: Mapping[str, Any], runs: Iterable[Mapping[str, Any]])
     nothing over, and counting it would block category f's rescue or drop its
     pending re-run, leaving the run cancelled for good.
     """
-    if run.get("event") == "workflow_dispatch":
-        return None
-    for other in runs:
-        if (int(other.get("id") or 0) > int(run.get("id") or 0)
-                and other.get("path") == run.get("path") and other.get("event") == run.get("event")
-                and other.get("head_branch") == run.get("head_branch") and other.get("head_sha") == run.get("head_sha")
-                and run_head_owner(other) == run_head_owner(run) and other.get("conclusion") != "cancelled"):
-            return other
-    return None
+    verdict = judge_takeover(run, runs, jobs_by_run)
+    if verdict == TAKEOVER_UNREAD:
+        return next((other for other in head_run_candidates(run, runs) if other.get("status") == "completed"), None)
+    return verdict if isinstance(verdict, Mapping) else None
+
+
+def takeover_job_reads(runs: Mapping[int, Mapping[str, Any]], head_runs: Mapping[int, Sequence[Mapping[str, Any]]],
+                       known: Mapping[int, Sequence[Mapping[str, Any]]], cap: int) -> list[int]:
+    """The run ids whose jobs judge_takeover() needs for a cancelled run in `runs`: the run itself and its
+    finished newer runs at its head, newest first, up to the first one still in flight (that one decides
+    without its jobs), at most `cap` reads (`known`: jobs already read). An entry left unread is kept for a
+    later sweep (TAKEOVER_UNREAD), never dropped."""
+    wanted: list[int] = []
+    for run_id, listed in head_runs.items():
+        run = runs.get(run_id)
+        if not run:
+            continue
+        finished = []
+        for other in head_run_candidates(run, listed):
+            if other.get("status") != "completed":
+                break
+            finished.append(int(other["id"]))
+        if not finished:
+            continue
+        for wanted_id in (run_id, *finished):
+            if wanted_id not in known and wanted_id not in wanted:
+                wanted.append(wanted_id)
+    return wanted[:max(0, cap)]
+
+
+def read_takeover_jobs(github: Any, runs: Mapping[int, Mapping[str, Any]],
+                       head_runs: Mapping[int, Sequence[Mapping[str, Any]]],
+                       known: Mapping[int, Sequence[Mapping[str, Any]]], *,
+                       deadline: float | None = None) -> dict[int, Sequence[Mapping[str, Any]]]:
+    """`known` plus the job listings takeover_job_reads() asks for, at most TAKEOVER_JOB_READS; one that fails or
+    runs past `deadline` (time.monotonic()) stays unread, and its newer run keeps taking over."""
+    jobs: dict[int, Sequence[Mapping[str, Any]]] = dict(known)
+    for run_id in takeover_job_reads(runs, head_runs, known, TAKEOVER_JOB_READS):
+        if deadline is not None and time.monotonic() >= deadline:
+            break
+        try:
+            jobs[run_id] = github.jobs(run_id)
+        except Exception as error:  # noqa: BLE001 unread: the newer run keeps taking over
+            print(f"queue-janitor: jobs of run {run_id} for a takeover: {error!r}", file=sys.stderr)
+    return jobs
 
 
 # ---------------------------------------------------------------------------
@@ -2504,6 +2614,7 @@ def plan_lost_reruns(
     rerun_cap: int | None = None,
     dispatch_runs: Mapping[int, Sequence[Mapping[str, Any]]] | None = None,
     dispatch_jobs: Mapping[int, Sequence[Mapping[str, Any]]] | None = None,
+    head_jobs: Mapping[int, Sequence[Mapping[str, Any]]] | None = None,
 ) -> list[LostRerun]:
     """Which pending category-e and category-f cancels, and orphaned dispatches, to re-run now.
 
@@ -2515,9 +2626,10 @@ def plan_lost_reruns(
     owned_pool_rescue.py's) is dropped, and the new attempt, started by a bot,
     is never queued for another re-run (classify_lost()). An entry whose run
     a newer run at its head took over (newer_run_at_head() over `head_runs`,
-    run id -> the runs listed at its workflow, event, branch and head) is
-    dropped. A run not readable this sweep, a cancel not settled yet, or a
-    branch or head not looked up is kept for the next sweep, until
+    run id -> the runs listed at its workflow, event, branch and head, and
+    `head_jobs`, run id -> its jobs, read for a finished newer run by
+    takeover_job_reads()) is dropped. A run not readable this sweep, a cancel
+    not settled yet, or a branch or head not looked up is kept for the next sweep, until
     LOST_RERUN_TTL. A push or dispatch run is current at a live branch's
     head (`branch_heads`, lost_pr_state()); one whose branch head was not read
     is kept too. An entry that needs an App's re-run (`app_actor`, a
@@ -2617,8 +2729,11 @@ def plan_lost_reruns(
         if run_id not in head_runs:
             decisions.append(LostRerun(entry, "keep", "runs at its head not listed", run))
             continue
-        newer = newer_run_at_head(run, head_runs[run_id])
-        if newer is not None:
+        newer = judge_takeover(run, head_runs[run_id], head_jobs)
+        if newer == TAKEOVER_UNREAD:
+            decisions.append(LostRerun(entry, "keep", "jobs of a finished newer run at its head not read", run))
+            continue
+        if isinstance(newer, Mapping):
             decisions.append(LostRerun(entry, "drop", f"not re-run: newer run {newer.get('id')} at its head "
                                                       "took over", run))
             continue
@@ -2736,9 +2851,11 @@ def rerun_open_head(
             except Exception as error:  # noqa: BLE001 the entry is kept: "runs at its head not listed"
                 print(f"queue-janitor: open-head re-run: runs at the head of run {run_id}: {error!r}",
                       file=sys.stderr)
+        head_jobs = read_takeover_jobs(github, settled, head_runs, {}, deadline=deadline)
         judged = {id(decision.entry): decision for decision in plan_lost_reruns(
             [entry for entry in entries if int(entry["run_id"]) in settled], settled, prs_now, now=now,
-            head_runs=head_runs, app_token=github.app_token, cmux_bot=True, rerun_cap=rerun_cap)}
+            head_runs=head_runs, app_token=github.app_token, cmux_bot=True, rerun_cap=rerun_cap,
+            head_jobs=head_jobs)}
         decisions: list[LostRerun] = []
         for entry in entries:
             run_id = int(entry["run_id"])
@@ -4733,6 +4850,9 @@ TIP_DISPATCH_KINDS = frozenset({"cmux-next base tier", "cmux-next tip daemon sui
 # Newer dispatches whose jobs a sweep reads to judge supersession, over every pending entry; the in-flight ones
 # are in the inventory already. One listing of the workflow's dispatches per settled entry besides.
 DISPATCH_SUPERSEDE_JOB_READS = 6
+# Job listings a sweep reads to judge whether a finished newer run at a cancelled run's head ran its cancelled
+# jobs (takeover_job_reads(), newer_run_at_head()): the cancelled run's and the newer run's, over every entry.
+TAKEOVER_JOB_READS = 6
 # A hosted verification dispatch (scripts/verify-cmux-tui-hosted.sh) has a caller waiting on its run id: the
 # script dispatches it on the lane branch it verifies. Run 42730697263 (2026-11-10, a red proof on
 # tui-feat-demux-followup-3-red) was cancelled here after its macOS job queued 2h03m and carried no re-run, so the
@@ -5951,6 +6071,8 @@ def sweep(argv: Sequence[str] | None, clients: list["GitHub"]) -> int:
                     head_runs[run_id] = [*github.runs_at_head(run), *runs]
                 except Exception as error:  # noqa: BLE001 the entry is kept for the next sweep
                     print(f"queue-janitor: runs at the head of run {run_id}: {error!r}", file=sys.stderr)
+        # Read fresh: the inventory's job lists are from before these runs finished.
+        head_jobs = read_takeover_jobs(github, runs_now, head_runs, {})
         # A settled push or dispatch cancel is re-run only while its branch is live.
         settled = [run for run_id, run in runs_now.items() if run_id not in dispatch_ids
                    and run.get("status") == "completed" and run.get("conclusion") == "cancelled"]
@@ -5991,7 +6113,8 @@ def sweep(argv: Sequence[str] | None, clients: list["GitHub"]) -> int:
         decisions = plan_lost_reruns(entries, runs_now, prs_by_branch, now=now, head_runs=head_runs,
                                      branch_heads=branch_heads, app_token=github.app_token,
                                      cmux_bot=cmux_bot(), rerun_cap=rerun_cap,
-                                     dispatch_runs=dispatch_runs, dispatch_jobs=dispatch_jobs)
+                                     dispatch_runs=dispatch_runs, dispatch_jobs=dispatch_jobs,
+                                     head_jobs=head_jobs)
         results: dict[int, str] = {}
         failed = 0
         if args.dry_run:
