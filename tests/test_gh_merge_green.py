@@ -2929,8 +2929,7 @@ class BaseRedAndReasonRegression(unittest.TestCase):
             result = subprocess.run(
                 [str(ROOT / "scripts/gh-merge-green"), "manaflow-ai/cmux#42", *args],
                 env={**os.environ, "PATH": str(directory) + os.pathsep + os.environ["PATH"], "FIXTURE": str(fixture),
-                     "MERGE_MARKER": str(marker), "QUERIES": str(queries), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1",
-                     "GH_MERGE_GREEN_HANDOFF_WAIT_S": "0"},
+                     "MERGE_MARKER": str(marker), "QUERIES": str(queries), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1"},
                 capture_output=True, text=True)
             merged = marker.read_text() if marker.exists() else None
             return result, merged, queries.read_text() if queries.exists() else ""
@@ -3029,6 +3028,16 @@ class BaseRedAndReasonRegression(unittest.TestCase):
         self.assertNotIn("refused", result.stderr)
         self.assertIn("handed off to the land executor", self.summary(result)[0])
         self.assertIn("cmux-gh land status manaflow-ai/cmux#42", result.stderr)
+
+    def test_a_land_executor_that_answered_with_a_refusal_still_refuses(self):
+        # Only the shim's "no answer ... may be on the land queue" is a handoff (review of #81865, F1).
+        result, merged, _ = self.run_case(
+            lint_conclusion="success", base_lint=None, head_red=(),
+            merge_error="gh-quota: cosmic-gray is chat-only (leo-mac): this merge is judged and merged on the land executor, not here\n"
+                        "cmux-gh land: refused manaflow-ai/cmux#42: required check lint failed")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotEqual(result.returncode, 75)
+        self.assertIn("refused", result.stderr)
 
     def test_a_refusal_prints_no_generic_trap_line(self):
         # bash 3.2 runs the ERR trap inside $(...) even under `if !`, so a failed base
