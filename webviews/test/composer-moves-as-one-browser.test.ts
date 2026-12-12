@@ -235,6 +235,13 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
     const verdict = judgeOneMotion(judged as Map<string, number[]>);
     // Each split's account: its track and the field's and list's numbers around the frame it split at.
     const round = (value: number | undefined) => (value === undefined ? null : Math.round(value * 100) / 100);
+    // The page's pace while it moved: long frames, and the most DOM changes one frame drew (dbg).
+    const times = tracks.get("dbg.t") ?? [];
+    const gaps = times.slice(1).map((time, index) => (time ?? 0) - (times[index] ?? 0));
+    const changes = (tracks.get("dbg.mutations") ?? []).map((value) => value ?? 0);
+    console.log(
+      `MOVES_AS_ONE_PACE ${JSON.stringify({ label, longFrames: gaps.filter((gap) => gap > 50).length, maxFrame: Math.round(Math.max(0, ...gaps)), maxMutations: Math.max(0, ...changes), mutationFrames: changes.filter((count) => count > 0).length })}`,
+    );
     if (verdict.splits.length) console.log(`MOVES_AS_ONE_DOM ${JSON.stringify({ label, dom: dom.slice(0, 12) })}`);
     for (const split of verdict.splits.slice(0, 3)) {
       const from = Math.max(0, split.frame - 12);
