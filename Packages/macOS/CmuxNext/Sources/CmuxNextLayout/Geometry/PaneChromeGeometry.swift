@@ -16,6 +16,12 @@ extension LayoutStyle {
         max(0, columnGap - panePadding * 2)
     }
 
+    /// Gap at the outer leading and trailing edges of a column strip: 0 in Shell Islands (where the
+    /// window's own `CornerFlush` bezel provides the outer frame), `stripGap` otherwise.
+    public nonisolated var stripOuterGap: CGFloat {
+        shellIslands ? 0 : stripGap
+    }
+
     /// Width of a split divider's drag area: at least the visible space
     /// between the two padded panes, so the whole gap takes the drag.
     public nonisolated var effectiveDividerHitThickness: CGFloat {

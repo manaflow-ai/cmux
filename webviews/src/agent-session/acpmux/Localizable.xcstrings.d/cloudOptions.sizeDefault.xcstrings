@@ -2,7 +2,7 @@
   "sourceLanguage" : "en",
   "strings" : {
     "cloudOptions.sizeDefault" : {
-      "comment" : "Agent pane: Cloud options machine size row that uses the Default Machine Size setting",
+      "comment" : "Agent pane: Cloud options tag on the machine size row a new Cloud chat starts with when none is picked",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {

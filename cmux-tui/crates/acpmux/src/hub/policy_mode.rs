@@ -320,7 +320,8 @@ impl Hub {
     /// Every such chat, whichever machine moved it; another machine that still has the setting
     /// may move its chat again. Also once at daemon start (`daemon.rs`), after the agent hosts
     /// are adopted: which machine moved a chat is not kept, so a restart puts every such chat
-    /// back (fail closed). Returns how many chats it put back.
+    /// back (fail closed). The work of the phone served as the app ends too
+    /// (`Hub::sweep_phone_work`). Returns how many chats it put back.
     pub(crate) async fn hold_policies_again(self: &Arc<Self>) -> usize {
         let default = self.config.read().await.permission_policy;
         let table = self.web_modes();
@@ -357,6 +358,9 @@ impl Hub {
             tracing::warn!(session = %s.id, "a phone's Full access ended: its turn in a mode that does not ask ends");
             self.remote_floor_cancel(s, "remote.full_access_ended");
         }
+        // The phone served as the app: its turn in any mode, and all it sent that has not run
+        // yet, refused now (`phone_sweep.rs`).
+        self.sweep_phone_work();
         futures::future::join_all(held.iter().map(|s| self.follow_policy(s))).await;
         // After the move: a turn that began before it ran in the wider mode.
         for s in &held {
@@ -628,24 +632,38 @@ impl Hub {
             _ => None,
         };
         let Some(mode) = mode.and_then(Value::as_str) else { return Ok(()) };
-        let default = self.config.read().await.permission_policy;
-        let meta = session.meta();
-        let Some(policy) = narrow_policy(&meta, default) else { return Ok(()) };
-        if granted && meta.remote_origin && policy != PermissionPolicy::DenyAll {
+        let Some(policy) = self.wider_mode_policy(&session.meta(), mode, granted).await else {
             return Ok(());
-        }
-        let family = crate::web_modes::mode_family(&meta);
-        let offered = super::start_mode::offered_ids(&meta);
-        let table = self.web_modes();
-        if policy_mode(policy, &family, &offered).is_none()
-            || super::start_mode::asks_in(mode, &family, table.modes(&family))
-        {
-            return Ok(());
-        }
+        };
         Err(RpcError::invalid_params(format!(
             "mode {mode:?} does not ask before it acts, and this chat's permission policy is {policy}: set the policy to approve-all first"
         ))
         .with_data(json!({"reason": "policy_mode", "policy": policy.to_string()})))
+    }
+
+    /// The narrower policy of chat `meta` that refuses a move into `mode` (`refuse_wider_mode_as`),
+    /// or `None` when it may run it. Also read before a Claude Code start spawns in the mode its
+    /// `session/new` named (`start_mode.rs` `claude_spawn_asked_mode`).
+    pub(super) async fn wider_mode_policy(
+        &self,
+        meta: &SessionMeta,
+        mode: &str,
+        granted: bool,
+    ) -> Option<PermissionPolicy> {
+        let default = self.config.read().await.permission_policy;
+        let policy = narrow_policy(meta, default)?;
+        if granted && meta.remote_origin && policy != PermissionPolicy::DenyAll {
+            return None;
+        }
+        let family = crate::web_modes::mode_family(meta);
+        let offered = super::start_mode::offered_ids(meta);
+        let table = self.web_modes();
+        if policy_mode(policy, &family, &offered).is_none()
+            || super::start_mode::asks_in(mode, &family, table.modes(&family))
+        {
+            return None;
+        }
+        Some(policy)
     }
 }
 

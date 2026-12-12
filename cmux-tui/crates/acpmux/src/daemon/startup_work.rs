@@ -73,6 +73,8 @@ pub(super) async fn run(
             drop(_phase);
             let _phase = gauges.phase("adopt agent hosts");
             hub.adopt_agent_hosts().await;
+            // The rows' view of the hosts follows what the pass left (`hub/host_view.rs`).
+            hub.hosts_adopted();
             drop(_phase);
             let _phase = gauges.phase("settle unadopted");
             hub.settle_unadopted().await;
@@ -105,6 +107,9 @@ pub(super) async fn run(
                 let _cold_segments = hub.cold_segments_worker();
                 // A chat's pack seals a segment as its log grows (`pack_as_it_grows.rs`).
                 let _packs = hub.pack_as_it_grows_worker();
+                // A peer down past the cold bound keeps its rows on disk only
+                // (`hub/peer_cold.rs`).
+                let _cold_peers = hub.peer_cold_worker();
                 // Archives inactive chats when set (`hub/inactive_archive.rs`).
                 hub.inactive_archive_worker();
                 // Archives and offloads done chats when set (`hub/session_lifecycle.rs`).

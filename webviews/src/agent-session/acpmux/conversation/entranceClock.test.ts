@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { holdEntranceForFirstFrame } from "./entranceClock";
+import { holdEntranceForFirstFrame, sampleStalledEntrances, watchStalledEntrances } from "./entranceClock";
 
 type Fake = {
   animationName?: string;
@@ -137,5 +137,65 @@ describe("holdEntranceForFirstFrame", () => {
     holdEntranceForFirstFrame(sent, clock);
     expect(pop.playState).toBe("running");
     expect(clock.queued.size).toBe(0);
+  });
+});
+
+describe("stalled entrance watch", () => {
+  type Stall = {
+    animationName?: string;
+    playState: AnimationPlayState;
+    currentTime: number | null;
+    effect: { getComputedTiming: () => { endTime: number }; target: { closest: (s: string) => unknown } };
+    finish: () => void;
+  };
+  // name null: a Web Animation, which has no animationName (an explicit undefined would take the default).
+  function stall(inRow: boolean, name: string | null = "cv-message-enter", endTime = 80): Stall {
+    const animation: Stall = {
+      playState: "running",
+      currentTime: 0,
+      effect: { getComputedTiming: () => ({ endTime }), target: { closest: () => (inRow ? {} : null) } },
+      finish: () => {
+        animation.playState = "finished";
+        animation.currentTime = endTime;
+      },
+    };
+    if (name !== null) animation.animationName = name;
+    return animation;
+  }
+  const page = (animations: Stall[]) => ({ getAnimations: () => animations }) as unknown as Document;
+
+  test("a row's entrance whose time never moves is finished on the second sample", () => {
+    const reply = stall(true);
+    const doc = page([reply]);
+    expect(sampleStalledEntrances(doc)).toEqual({ watching: 1, finished: 0 });
+    expect(sampleStalledEntrances(doc)).toEqual({ watching: 0, finished: 1 });
+    expect(reply.playState).toBe("finished");
+  });
+
+  test("one whose time moves keeps playing; one outside a row, a Web Animation or an endless one is left alone", () => {
+    const moving = stall(true);
+    const outside = stall(false);
+    const web = stall(true, null);
+    const endless = stall(true, "cv-spin", Infinity);
+    const doc = page([moving, outside, web, endless]);
+    sampleStalledEntrances(doc);
+    moving.currentTime = 40;
+    expect(sampleStalledEntrances(doc)).toEqual({ watching: 1, finished: 0 });
+    for (const animation of [moving, outside, web, endless]) expect(animation.playState).toBe("running");
+  });
+
+  test("the watch samples on its timer until nothing is left, and arms once", () => {
+    const reply = stall(true);
+    const doc = page([reply]);
+    const timers: (() => void)[] = [];
+    const later = { later: (run: () => void) => void timers.push(run) };
+    watchStalledEntrances(doc, later);
+    watchStalledEntrances(doc, later);
+    expect(timers.length).toBe(1);
+    timers.shift()!();
+    expect(timers.length).toBe(1);
+    timers.shift()!();
+    expect(reply.playState).toBe("finished");
+    expect(timers.length).toBe(0);
   });
 });

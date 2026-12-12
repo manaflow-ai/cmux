@@ -1691,9 +1691,10 @@ impl Session {
         }
     }
 
-    /// Whether the daemon's sidebar document is Pinned for `workspace` (a
-    /// workspace public id). `None`: no document (an older daemon or an
-    /// in-process mux) or the document does not place the workspace yet.
+    /// Whether the daemon's sidebar document has `workspace` (a workspace
+    /// public id) pinned: in Pinned, or inside its group. `None`: no document
+    /// (an older daemon or an in-process mux) or the document does not place
+    /// the workspace yet.
     pub(crate) fn sidebar_workspace_pinned(&self, workspace: &str) -> Option<bool> {
         match self {
             Session::Local(_) => None,

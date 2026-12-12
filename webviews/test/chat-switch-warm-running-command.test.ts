@@ -55,3 +55,54 @@ test("finished commands and earlier turns' commands are not read ahead", () => {
   ]);
   expect(runningSaidKept()).toBe(before);
 });
+
+test("a warmed Gemini chat keeps its thoughts in Normal mode when shaped ahead", () => {
+  const thought = "Check the helper and tool outputs before editing the call site.";
+  const step = row("a0", "activity", {
+    items: [
+      { kind: "thought", text: thought, startedAt: 1_000, endedAt: 3_000 },
+      {
+        kind: "tool",
+        text: "ls",
+        tool: { id: "t0", kind: "execute", title: "ls", command: "ls", status: "completed" },
+      },
+    ],
+  } as Partial<AcpmuxRow>);
+  const rows = [
+    row("u0", "user", { text: "Check" }),
+    step,
+    row("r0", "assistant", { text: "Done." }),
+    row("e0", "turnSummary", { status: "completed", durationMs: 4_000 }),
+  ];
+  const geminiTurns = new Map();
+  shapeAhead(
+    { sessionId: "gem-warm", rows, family: "antigravity", harness: "antigravity", model: "gemini-4-neon" },
+    {
+      expanded: new Set(["worked-u0"]),
+      doneLines: new Map(),
+      workflowLabsEnabled: false,
+      splitSilent: true,
+      clockOffset: undefined,
+      pastTurns: geminiTurns,
+    },
+  );
+  const geminiRows = geminiTurns.get("gem-warm")?.turns.rows ?? [];
+  expect(
+    geminiRows.some((r: AcpmuxRow) => r.items?.some((item) => item.kind === "thought" && item.text === thought)),
+  ).toBe(true);
+
+  const claudeTurns = new Map();
+  shapeAhead(
+    { sessionId: "claude-warm", rows, family: "claude", harness: "claude", model: "claude-opus-5-5" },
+    {
+      expanded: new Set(["worked-u0"]),
+      doneLines: new Map(),
+      workflowLabsEnabled: false,
+      splitSilent: true,
+      clockOffset: undefined,
+      pastTurns: claudeTurns,
+    },
+  );
+  const claudeRows = claudeTurns.get("claude-warm")?.turns.rows ?? [];
+  expect(claudeRows.some((r: AcpmuxRow) => r.items?.some((item) => item.kind === "thought"))).toBe(false);
+});

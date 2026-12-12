@@ -35,4 +35,25 @@ printf 'orphan' > "$TMP_DIR/archives/cmux NIGHTLY300-50.delta"
 if "$TOOL" "$TMP_DIR/appcast.xml" "$TMP_DIR/archives" "$TMP_DIR/out" "cmux-nightly-macos-arm64-" >/dev/null 2>&1; then
   fail "an unreferenced delta was accepted"
 fi
+# The archives dir is a mktemp under TMPDIR and the output dir the workspace: two volumes on a runner whose
+# workspace is its own disk. os.replace raised EXDEV there and the build shipped without deltas.
+other=""
+for d in /dev/shm "${CMUX_TEST_OTHER_DEVICE_DIR:-}"; do
+  [ -n "$d" ] && [ -d "$d" ] && [ -w "$d" ] || continue
+  if [ "$(stat -c %d "$d" 2>/dev/null || stat -f %d "$d")" != "$(stat -c %d "$TMP_DIR" 2>/dev/null || stat -f %d "$TMP_DIR")" ]; then
+    other="$d"; break
+  fi
+done
+if [ -n "$other" ]; then
+  X_DIR="$(mktemp -d "$other/cmux-finalize-deltas-xdev.XXXXXX")"
+  trap 'rm -rf "$TMP_DIR" "$X_DIR"' EXIT
+  rm -f "$TMP_DIR/archives/cmux NIGHTLY300-50.delta"
+  mkdir -p "$X_DIR/archives"
+  printf 'delta-x' > "$X_DIR/archives/cmux NIGHTLY400-300.delta"
+  printf '<enclosure url="https://example.com/nightly/cmux%%20NIGHTLY400-300.delta"/>\n' > "$X_DIR/appcast.xml"
+  "$TOOL" "$X_DIR/appcast.xml" "$X_DIR/archives" "$TMP_DIR/out" "cmux-nightly-macos-arm64-" >/dev/null \
+    || fail "a delta on another device than the output dir was not moved"
+  [ "$(cat "$TMP_DIR/out/cmux-nightly-macos-arm64-400-300.delta")" = "delta-x" ] || fail "cross-device delta content changed"
+  [ ! -e "$X_DIR/archives/cmux NIGHTLY400-300.delta" ] || fail "cross-device delta left behind"
+fi
 echo "PASS: Sparkle deltas are renamed per track and the appcast follows"

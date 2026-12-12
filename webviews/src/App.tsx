@@ -403,7 +403,7 @@ export function App({ config, initialStatus }: ConfigProps) {
             : [],
         ),
       scroller: () => codeViewRef.current?.getInstance()?.getContainerElement() ?? null,
-      annotate: diffAnnotate(diffPageClient()),
+      annotate: diffAnnotate,
     }),
     [annotationItems, annotationRoot],
   );

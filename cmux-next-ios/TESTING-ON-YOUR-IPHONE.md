@@ -8,7 +8,7 @@ either like faster dev loops and testflight or anything".
 | App on the phone | Bundle id | What it runs | How it gets there | Updates |
 |---|---|---|---|---|
 | **cmux INTERNAL** (TestFlight) | `dev.cmux.app.internal` | `feat-cmux-next` after recent merges, or an iPhone YOLO stack | TestFlight, internal group | By itself (see below) |
-| **cmux Dev** | `dev.cmux.mobile.dev` | One PR, branch or commit you pick | `cmux-next-ios/scripts/try.sh` from a Mac the phone is plugged into or paired with | Each `try.sh` replaces it in place |
+| **cmux &lt;tag&gt;** (dev build) | `dev.cmux.mobile.<tag>` | One task's branch, paired with the same-tag Mac dev build | An agent's hand-off: `cmux-next-ios/scripts/review.sh --tag <task-slug>` from the task's worktree, on the Mac the phone is plugged into | Each run of that tag replaces it in place |
 | **cmux** (App Store) | `com.cmux.app` | The App Store release | App Store | Releases |
 
 The apps sit side by side, and each one keeps its own sign-in. All of them pair with your NIGHTLY Mac and show your
@@ -43,16 +43,18 @@ a comment saying so.
 The build replaces cmux INTERNAL for every internal tester until the next nightly build replaces it in turn. Ask
 in #cmux-ios before you YOLO something risky.
 
-## One PR on your phone, from a Mac: cmux Dev
+## One task's dev build on your phone, from a Mac
+
+An agent hands you a task's iPhone build with one command, run from the task's worktree on the Mac your phone is
+plugged into:
 
 ```
-cmux-next-ios/scripts/try.sh 58841        # a PR, branch, commit, or . for this checkout
-cmux-next-ios/scripts/try.sh status       # the last tries
+cmux-next-ios/scripts/review.sh --tag <task-slug>
 ```
 
-Run this on the Mac the phone is plugged into or paired with over the network. A fleet Mac builds the app, then your
-Mac signs it, installs it as cmux Dev and launches it. Your sign-in and pairing stay. This is the fastest loop: no
-TestFlight processing, and only the one PR. Details are in `cmux-next-ios/CLAUDE.md`, "Try a PR on the person's phone".
+The fleet builds the iPhone app and the same-tag Mac app; your Mac signs the iPhone app, installs it as
+**cmux &lt;task-slug&gt;** on every connected iPhone, signs it in and pairs it with that Mac build. It is its own app
+beside cmux INTERNAL, so nothing you use is replaced. Details are in `cmux-next-ios/CLAUDE.md`, "Hand-off command".
 
 ## Report a bug in one step
 
@@ -63,6 +65,6 @@ TestFlight processing, and only the one PR. Details are in `cmux-next-ios/CLAUDE
 3. Paste the log into "Additional context" and say what went wrong.
 
 HQ counts these reports by the "Sent from cmux NEXT Send Feedback" marker. The same two steps are also in Settings,
-under About: **Copy Logs**, then **Send feedback**.
+under Help (Settings → About → Help → Diagnostics): **Copy Logs**, then **Send feedback**.
 
 If you're on a Mac, you can also tell any agent "file this" with a screenshot. The agent opens the issue for you.

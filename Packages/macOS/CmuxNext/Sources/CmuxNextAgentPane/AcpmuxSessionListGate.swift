@@ -17,9 +17,13 @@ public nonisolated struct AcpmuxSessionListGate: Sendable, Equatable {
         "pendingOnly": pendingCapability,
     ]
     /// The quit census's read (`AcpmuxQuit`): this daemon's own sessions that are not closed, in a
-    /// stable id order; sent only with ``requiredCapability(fields:)``.
+    /// stable id order; sent only with ``requiredCapability(fields:)``. `activeOnly` leaves out the
+    /// idle chats with no draft and no work below, which ``AcpmuxSessionCensus/parse(_:)`` counts for
+    /// nothing: 2,931 of a daemon's 3,025 rows on 2026-12-08, 48 pages and 11.4 MB a read, about
+    /// once a second while Update When Idle waited. Not gated: an acpmux before it ignores it and
+    /// sends every live row, which counts the same.
     public static let localLiveCensus: [String: any Sendable] = [
-        "localOnly": true, "excludeStatus": ["closed"], "orderBy": "sessionId",
+        "localOnly": true, "excludeStatus": ["closed"], "orderBy": "sessionId", "activeOnly": true,
     ]
     /// Rows a page of the whole list asks for.
     static let pageSize = 64

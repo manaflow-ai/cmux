@@ -3,7 +3,7 @@ import { experimentArm } from "../../experiments/experiment";
 import { Button } from "../../ui/Button";
 import { usePageNow } from "../../ui/pageClock";
 import { cloudStartLook, cloudStartQuietLook } from "./cloudStart.experiment";
-import { CloudStartAsk } from "./CloudStartAsk";
+import { CloudPricingView } from "./CloudPricingView";
 import {
   CLOUD_START_STALL_MS,
   CLOUD_START_STEPS,
@@ -11,7 +11,6 @@ import {
   SURFACE_NEXT,
   SURFACE_WHAT,
   type CloudFolderTooBig,
-  type CloudStartAsk as Ask,
   type CloudStartProgress,
 } from "./cloudStartProgress";
 import { AlertCircle, Check, ChevronDown, ChevronRight, Folder } from "./conversation/icons";
@@ -42,10 +41,19 @@ import { useCloudPlanSubscribe, type CloudPlanSubscribeStore } from "./cloudPlan
 import { CloudLimitActions } from "./CloudLimitActions";
 import type { CloudLimitHandlers } from "./cloudLimitHandlers";
 import { useGitHubPicker, type GitHubPickerStore, gitHubPickerStore, githubFullName } from "./githubRepos";
+import { GitHubCloudSetupCard } from "./GitHubCloudSetupCard";
+import {
+  applyGitHubCloudSetupChoice,
+  githubCloudSetupStateFromStatus,
+  shouldShowGitHubCloudSetup,
+  type GitHubCloudSetupChoice,
+  type GitHubCloudSetupState,
+} from "./githubCloudSetup";
 import "./cloudStart.css";
 import { type ChecklistStep, type QuietStage, quietStage, startupChecklist, stageClock } from "./cloudStartViewModel";
 import { CLOUD_SIGN_IN_ANSWERS } from "./cloudSignIn";
 import { WithFacts } from "./chips/FactsHoverCard";
+import { useReleaseFlag } from "../../experiments/releaseFlags";
 
 type QuietLook = "inline" | "stacked" | "hint" | "thinking";
 
@@ -171,28 +179,6 @@ function facts(start: CloudStartProgress, t: Translate): Fact[] {
   return list;
 }
 
-/// The start's question (CloudStartAsk) in a row that opens from no height to its own and closes back,
-/// moving what is under it with it (no pop-in, no jump). The last question stays drawn, inert, while
-/// the row closes; a newer one replaces it. Nothing is drawn before the first question.
-function AskRow({ ask, onAnswer }: { ask?: Ask; onAnswer?: (id: string, button: string) => Promise<boolean> | void }) {
-  const [last, setLast] = useState(ask);
-  if (ask && ask !== last) setLast(ask);
-  if (!last) return null;
-  const open = ask !== undefined;
-  return (
-    <div
-      className="acpmux-cloud-ask-row"
-      data-open={open ? "true" : "false"}
-      aria-hidden={open ? undefined : true}
-      inert={!open}
-    >
-      <div className="acpmux-cloud-ask-row__clip">
-        <CloudStartAsk key={last.id} ask={last} {...(open && onAnswer ? { onAnswer } : {})} />
-      </div>
-    </div>
-  );
-}
-
 /// How the plan refusal in a team reads (gallery `agent-pane.cloud-plan-team` compares them):
 /// `notice` (shipped) says it under the message with no startup card, since nothing started;
 /// `card` keeps the failed startup card above the same words; `banner` puts the words and the
@@ -306,7 +292,9 @@ function PlanCard({
   const team = refusal && (
     <span className="acpmux-cloud-plan-team__team">{t("cloudStart.planTeam.selected", { team: refusal.team })}</span>
   );
-  const plans = (
+  // No plans to subscribe to while pricing is off by release flag: the card says a plan is needed, nothing more.
+  const pricingOn = useReleaseFlag("pricingRelease");
+  const plans = pricingOn && (
     <ul className="acpmux-cloud-plans">
       {offered.map((plan, index) => (
         <PlanOffer
@@ -382,7 +370,9 @@ function SizeLockedActions({
 }) {
   const t = useT();
   const subscriber = useCloudPlanSubscribe(planStore);
-  const upgrade = locked.upgradePlan;
+  // No upgrade to offer while pricing is off by release flag: the size stays locked, Run here still runs.
+  const pricingOn = useReleaseFlag("pricingRelease");
+  const upgrade = pricingOn ? locked.upgradePlan : undefined;
   return (
     <>
       <span className="acpmux-cloud-ask__actions" data-size-locked={locked.needed}>
@@ -526,14 +516,24 @@ function ConnectGitHubAction({
   store,
   repository,
   onConnected,
+  githubSetup,
+  onGitHubSetupChoice,
 }: {
   store?: GitHubPickerStore;
   repository?: string;
   onConnected?: () => void;
+  githubSetup?: GitHubCloudSetupState;
+  onGitHubSetupChoice?: (choice: GitHubCloudSetupChoice) => void;
 }) {
   const t = useT();
   const picker = store ?? gitHubPickerStore();
   const github = useGitHubPicker(picker);
+  const [localSetup, setLocalSetup] = useState<GitHubCloudSetupState | undefined>(githubSetup);
+  const [prevPropSetup, setPrevPropSetup] = useState<GitHubCloudSetupState | undefined>(githubSetup);
+  if (githubSetup !== prevPropSetup) {
+    setPrevPropSetup(githubSetup);
+    setLocalSetup(githubSetup);
+  }
   const waiting = useRef<(() => void) | undefined>(undefined);
   const retry = useRef(onConnected);
   useEffect(() => {
@@ -560,6 +560,32 @@ function ConnectGitHubAction({
         });
     });
   };
+  const setupState = localSetup ?? githubCloudSetupStateFromStatus(github.state.status);
+  if (shouldShowGitHubCloudSetup(setupState)) {
+    const choose = (choice: GitHubCloudSetupChoice) => {
+      if (localSetup) setLocalSetup(applyGitHubCloudSetupChoice(localSetup, choice));
+      onGitHubSetupChoice?.(choice);
+      if (choice === "app") {
+        void picker.setAuthMode("app", undefined, { triggerConnect: false });
+        connect();
+      } else if (choice === "local") {
+        void picker.setAuthMode("local").then(() => {
+          if (mounted.current) retry.current?.();
+        });
+      } else {
+        void picker.setAuthMode("none");
+      }
+    };
+    return (
+      <GitHubCloudSetupCard
+        {...(setupState.localAccount ? { localAccount: setupState.localAccount } : {})}
+        {...(github.state.connectError ? { error: github.state.connectError } : {})}
+        onChooseApp={() => choose("app")}
+        onChooseLocal={() => choose("local")}
+        onSkip={() => choose("none")}
+      />
+    );
+  }
   return (
     <>
       <button
@@ -649,7 +675,6 @@ export function CloudStartView({
   showSteps = false,
   quietLook,
   onOpenEnvironment,
-  onAnswer,
   onRetry,
   onSignIn,
   onRunHere,
@@ -662,6 +687,8 @@ export function CloudStartView({
   onSetUpDismiss,
   onOpenNewCloudChat,
   githubStore,
+  githubSetup,
+  onGitHubSetupChoice,
   planStore,
   limitHandlers,
   onReviewConsent = () => cloudInference.reviewForStart(),
@@ -676,8 +703,6 @@ export function CloudStartView({
   /// The quiet line's look (galleries and tests); otherwise the `cloud-start-quiet-look` arm.
   quietLook?: QuietLook;
   onOpenEnvironment?: (options: { environmentId?: string; repository?: string; section: "script" }) => void;
-  /// The person's click on the start's question: its id and the button's (`cloud.answerStart`).
-  onAnswer?: (id: string, button: string) => Promise<boolean> | void;
   /// Sends the same prompt again, a retry of this start (its key is kept): offered on a retryable failure.
   onRetry?: () => void;
   onSignIn?: () => void | Promise<unknown>;
@@ -700,6 +725,10 @@ export function CloudStartView({
   onOpenNewCloudChat?: () => void;
   /// The GitHub connection Connect GitHub uses (`seed.needs_github`); the page's own when absent (galleries and tests pass theirs).
   githubStore?: GitHubPickerStore;
+  /// Optional first-time Cloud GitHub setup state override (tests and galleries; defaults to `githubStore` status).
+  githubSetup?: GitHubCloudSetupState;
+  /// Optional callback notified when the user picks an option on the first-time Cloud GitHub setup card.
+  onGitHubSetupChoice?: (choice: GitHubCloudSetupChoice) => void;
   /// The pricing card's Subscribe and its wait for the plan (cloudPlanSubscribe.ts); the page's own when absent.
   planStore?: CloudPlanSubscribeStore;
   /// A plan limit's Buy credits, Manage billing and Use my own login (CloudLimitActions.tsx); the app's own actions
@@ -713,6 +742,7 @@ export function CloudStartView({
   setupStepsLook?: CloudSetupStepsLook;
 }) {
   const t = useT();
+  const pricingOn = useReleaseFlag("pricingRelease");
   const arm = experimentArm(cloudStartLook);
   const failed = start.state === "failed";
   /// No word from the host for minutes (cloudStartProgress.ts `stalled`): the card opens on where it
@@ -773,7 +803,30 @@ export function CloudStartView({
   );
   const needsGitHub = failed && start.code === "seed.needs_github";
   const sizeLocked = failed && start.code === "cloud_size_locked" ? start.sizeLocked : undefined;
-  const planTeamRefusal = failed && start.code === "cloud_plan_required" && (
+  const planRequired = failed && start.code === "cloud_plan_required";
+  // No plan, and no team in the way: the pricing dialog over the chat (CloudPricingView), keyed by the start so a
+  // new send opens it again. The message stays in the chat behind it.
+  // Pricing off by release flag: no plans dialog; the refusal below says a plan is needed, with nothing to buy.
+  if (planRequired && !start.planTeam && pricingOn) {
+    return (
+      <section className="acpmux-cloud-start" data-state="failed" data-pricing="true">
+        {bubble && (
+          <div className="cv-user">
+            <div className="ui-glass cv-user__bubble selectable">{start.task}</div>
+          </div>
+        )}
+        <CloudPricingView
+          key={start.key}
+          runHereLabel={planLabels.runHere}
+          {...(onRunHere ? { onRunHere } : {})}
+          {...(start.plans ? { plans: start.plans } : {})}
+          {...(planStore ? { planStore } : {})}
+          onDismiss={() => onDismiss?.()}
+        />
+      </section>
+    );
+  }
+  const planTeamRefusal = planRequired && (
     <PlanCard
       look={planTeamLook}
       steps={setupStepsLook}
@@ -907,7 +960,6 @@ export function CloudStartView({
         ) : (
           <Thinking />
         )}
-        <AskRow {...(start.ask ? { ask: start.ask } : {})} {...(onAnswer ? { onAnswer } : {})} />
       </section>
     );
   }
@@ -931,7 +983,7 @@ export function CloudStartView({
           </div>
         ))}
       {waitingForSignIn && signInStatus}
-      {stalled && !start.ask && (
+      {stalled && (
         <output className="acpmux-cloud-start__status" data-stalled="true">
           {t("cloudStart.stalled", {
             minutes: String(Math.round(CLOUD_START_STALL_MS / 60_000)),
@@ -953,7 +1005,6 @@ export function CloudStartView({
           <span>{t("cloudStartup.initialized")}</span>
         </output>
       )}
-      <AskRow {...(start.ask ? { ask: start.ask } : {})} {...(onAnswer ? { onAnswer } : {})} />
       <div className="acpmux-cloud-start__card">
         <button
           type="button"
@@ -1052,7 +1103,10 @@ export function CloudStartView({
               {t(SURFACE_WHAT[start.surface.what])}
             </strong>
           )}
-          <output className="acpmux-cloud-start__status">{start.message ?? t("sandbox.failed")}</output>
+          {/* A plan limit's card says what was hit itself (CloudLimitActions), in the person's language. */}
+          {!start.limit && (
+            <output className="acpmux-cloud-start__status">{start.message ?? t("sandbox.failed")}</output>
+          )}
           {start.surface && (
             <p className="acpmux-cloud-start__failure-next" data-next={start.surface.next}>
               {t(SURFACE_NEXT[start.surface.next])}
@@ -1087,11 +1141,8 @@ export function CloudStartView({
       {failed && start.limit && (
         <CloudLimitActions
           limit={start.limit}
-          runHereLabel={planLabels.runHere}
           {...(planStore ? { planStore } : {})}
           {...(limitHandlers ? { handlers: limitHandlers } : {})}
-          {...(onRunHere ? { onRunHere } : {})}
-          {...(onRetry ? { onRetry } : {})}
           {...(onDismiss ? { onDismiss } : {})}
         />
       )}
@@ -1161,6 +1212,8 @@ export function CloudStartView({
           {needsGitHub && (
             <ConnectGitHubAction
               {...(githubStore ? { store: githubStore } : {})}
+              {...(githubSetup ? { githubSetup } : {})}
+              {...(onGitHubSetupChoice ? { onGitHubSetupChoice } : {})}
               {...(start.repository ? { repository: start.repository } : {})}
               {...(start.retryable && onRetry ? { onConnected: onRetry } : {})}
             />

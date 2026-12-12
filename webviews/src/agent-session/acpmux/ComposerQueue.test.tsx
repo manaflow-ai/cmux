@@ -1557,7 +1557,11 @@ test("when the harness cannot steer mid-turn, the row action says Stop & send wh
   expect(btn!.dataset.action).toBe("steer");
   expect(btn!.dataset.interrupt).toBe("true");
   expect(btn!.getAttribute("aria-label")).toBe("composer.queueStopAndSend");
-  expect(btn!.textContent?.trim()).toBe("composer.queueStopAndSend");
+  expect(btn!.getAttribute("aria-keyshortcuts")).toBe("Meta+Enter");
+  expect(btn!.querySelector("span")?.textContent?.trim()).toBe("composer.queueStopAndSend");
+  const hint = btn!.querySelector("kbd.ui-key-hint");
+  expect(hint?.getAttribute("data-keys")).toBe("⌘↩");
+  expect(hint?.textContent).toBe("⌘↩");
   // What Stop & send stops is its ui/Tooltip, the glass label a title tooltip draws too, not a native title.
   expect(btn!.hasAttribute("title")).toBe(false);
   expect(await tooltipOn(btn!)).toBe("composer.queueStopAndSendTooltip");
@@ -1570,6 +1574,8 @@ test("when the harness cannot steer mid-turn, the row action says Stop & send wh
   expect(await tooltipOn(btnWithSubagents!)).toBe("composer.queueStopAndSendSubagentsTooltip");
   const menuItems = await openMenu(container, "p-1");
   expect(menuItems[0]).toBe("composer.queueStopAndSend");
+  const stopMenuShortcut = dom!.window.document.querySelector('[role="menuitem"] .ui-menu-shortcut kbd.ui-key-hint');
+  expect(stopMenuShortcut?.textContent).toBe("⌘↩");
 
   // While idle (e.g. queue paused after an error or stop), no turn is running to stop or steer: its
   // tooltip goes at once, and the button stays the same element.
@@ -1578,6 +1584,8 @@ test("when the harness cannot steer mid-turn, the row action says Stop & send wh
   expect(idleNonSteerBtn).toBe(btn);
   expect(dom!.window.document.querySelector('[role="tooltip"]')).toBeNull();
   expect(idleNonSteerBtn!.dataset.interrupt).toBeUndefined();
+  expect(idleNonSteerBtn!.getAttribute("aria-keyshortcuts")).toBeNull();
+  expect(idleNonSteerBtn!.querySelector("kbd.ui-key-hint")).toBeNull();
   expect(idleNonSteerBtn!.getAttribute("aria-label")).toBe("steer.sendNow");
   expect(idleNonSteerBtn!.textContent?.trim()).toBe("steer.sendNow");
   expect(idleNonSteerBtn!.hasAttribute("title")).toBe(false);
@@ -1587,6 +1595,7 @@ test("when the harness cannot steer mid-turn, the row action says Stop & send wh
   await draw({ running: false, canSteer: true, hasRunningSubagents: false });
   const [idleSteerBtn] = actions(container, "p-1");
   expect(idleSteerBtn!.dataset.interrupt).toBeUndefined();
+  expect(idleSteerBtn!.querySelector("kbd.ui-key-hint")).toBeNull();
   expect(idleSteerBtn!.getAttribute("aria-label")).toBe("steer.sendNow");
   expect(idleSteerBtn!.hasAttribute("title")).toBe(false);
   // Its own look, as before: the row's action classes on a native button.
@@ -1596,4 +1605,66 @@ test("when the harness cannot steer mid-turn, the row action says Stop & send wh
 
   await act(async () => idleSteerBtn!.click());
   expect(edits).toEqual([["p-1", { op: "steer" }]]);
+});
+
+test("⌘↩ triggers Stop & send on a focused row and outside editors when non-steering", async () => {
+  const edits: [string, QueueEdit][] = [];
+  const container = installDom();
+  const draw = (opts: { running: boolean; canSteer: boolean }) =>
+    act(async () => {
+      root = root ?? createRoot(container);
+      root.render(
+        <ComposerQueue
+          queue={queue}
+          chat="c"
+          running={opts.running}
+          canSteer={opts.canSteer}
+          t={t}
+          onChange={async (id, edit) => {
+            edits.push([id, edit]);
+            return true;
+          }}
+          onRemove={async () => true}
+        />,
+      );
+    });
+
+  await draw({ running: true, canSteer: false });
+  const row2 = container.querySelector<HTMLElement>('[data-prompt-id="p-2"]')!;
+  row2.focus();
+  // Repeated key does nothing.
+  await act(async () => {
+    row2.dispatchEvent(
+      new dom!.window.KeyboardEvent("keydown", {
+        key: "Enter",
+        metaKey: true,
+        repeat: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(edits).toEqual([]);
+
+  // Single ⌘↩ on focused row sends that row.
+  await act(async () => {
+    row2.dispatchEvent(
+      new dom!.window.KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }),
+    );
+  });
+  await settle();
+  expect(edits).toEqual([["p-2", { op: "steer" }]]);
+
+  // ⌘↩ outside editors (e.g. body) sends the first sendable row (p-1).
+  dom!.window.document.body.focus();
+  await act(async () => {
+    dom!.window.document.body.dispatchEvent(
+      new dom!.window.KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }),
+    );
+  });
+  await settle();
+  expect(edits).toEqual([
+    ["p-2", { op: "steer" }],
+    ["p-1", { op: "steer" }],
+  ]);
 });

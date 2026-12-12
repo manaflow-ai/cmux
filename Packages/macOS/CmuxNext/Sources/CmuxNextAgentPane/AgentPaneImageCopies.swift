@@ -185,7 +185,7 @@ extension AgentPaneImageCopies {
     @MainActor static func shownFile(_ path: String, in model: AgentPaneModel) -> URL? {
         guard !model.chatIsElsewhere else { return nil }
         let paths = model.replyPaths()
-        let resolved = AgentPaneReplyPaths.isImagePath(path) ? paths.resolveImage(path) : paths.resolve(path)
+        let resolved = paths.resolveShown(path)
         guard let resolved, resolved.place == .root,
               !resolved.isFolder, let canonical = AcpmuxPathPolicy.canonical(resolved.path),
               !paths.isDenied(canonical) else { return nil }
@@ -197,7 +197,7 @@ extension AgentPaneImageCopies {
     @MainActor static func draggedFile(_ path: String, in model: AgentPaneModel) -> URL? {
         guard !model.chatIsElsewhere else { return nil }
         let paths = model.replyPaths()
-        let resolved = AgentPaneReplyPaths.isImagePath(path) ? paths.resolveImage(path) : paths.resolve(path)
+        let resolved = paths.resolveShown(path)
         guard let resolved, resolved.place == .root,
               let canonical = AcpmuxPathPolicy.canonical(resolved.path),
               !paths.isDenied(canonical) else { return nil }

@@ -41,7 +41,7 @@ jobs:
     # Called only by nightly.yml, so a nightly job: never Blacksmith. It holds contents: write and OIDC, so it
     # takes a one-job JIT VM, an ephemeral runner, not a reused mini: the nightly's own label under nightly.yml,
     # the repair label under any other caller. GitHub-hosted Ubuntu starts nothing in manaflow-ai.
-    runs-on: ${{ contains(github.workflow_ref, '/.github/workflows/nightly.yml@') && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-repair-jit-x64' }}
+    runs-on: ${{ contains(github.workflow_ref, '/.github/workflows/nightly.yml@') && 'cmux-need-secret-nightly' || 'cmux-need-secret-repair' }}
     timeout-minutes: 10
     steps:
       - name: Bring the mirror-checkout action from the host's git mirror
@@ -97,7 +97,6 @@ jobs:
           fi
           echo "target_sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
           echo "probe_tag=nightly-probe-${GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
-
       - name: Expect github.token to reject the workflow-changing ref
         id: github-token-probe
         if: inputs.mode != 'app-token'

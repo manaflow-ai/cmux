@@ -40,5 +40,5 @@
   "appearance.background": "shader:currents",
   "appearance.backgroundBlur": "glass",
   "appearance.backgroundOpacity": 0.6,
-  "appearance.chromeStyle": "floating"
+  "appearance.chromeStyle": "shell"
 }

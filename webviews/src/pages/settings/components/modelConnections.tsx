@@ -44,9 +44,20 @@ export function modelEndpointBackend(
 }
 
 /** The brand mark a connection shows (agentBrands.generated.ts names). */
-export function markOf(connection: Pick<ModelConnection, "kind" | "provider">): string {
+export function markOf(
+  connection: Pick<ModelConnection, "kind" | "provider"> & Partial<Pick<ModelConnection, "id" | "label" | "families">>,
+): string {
   if (connection.kind === "claude-login" || connection.kind === "claude-token") return "claude";
   if (connection.kind === "codex-login" || connection.kind === "chatgpt-plan") return "openai";
+  // Older daemons fell back to provider="openai" for unrecognized native-login rows (e.g. Antigravity).
+  if (connection.kind === "native-login") {
+    const family = connection.families?.[0]?.toLowerCase();
+    const hint = `${connection.id ?? ""} ${connection.label ?? ""}`.toLowerCase();
+    if (family === "antigravity" || hint.includes("antigravity")) return "antigravity";
+    if (family === "gemini" || hint.includes("gemini")) return "gemini";
+    if (family === "grok" || hint.includes("grok")) return "grok";
+    if (family === "cursor" || hint.includes("cursor")) return "cursor";
+  }
   const mark = providerById(connection.provider)?.mark;
   return mark && "agent" in mark ? mark.agent : connection.provider;
 }
@@ -54,10 +65,14 @@ export function markOf(connection: Pick<ModelConnection, "kind" | "provider">): 
 /** A ChatGPT sign-in's failure code in plain words. */
 export function chatgptErrorText(code: string): string {
   if (code === "access_denied") return t("settingsWindow.models.chatgpt.errorDenied");
-  if (code === "expired_token") return t("settingsWindow.models.chatgpt.deviceExpired");
+  if (code === "expired_token" || code === "timed_out" || code === "timeout")
+    return t("settingsWindow.models.chatgpt.deviceExpired");
   if (code === "network") return t("settingsWindow.models.chatgpt.deviceNetwork");
   if (code === "already_signed_in") return t("settingsWindow.models.chatgpt.deviceAlreadySignedIn");
   if (code === "no_chatgpt_account") return t("settingsWindow.models.chatgpt.errorNoPlan");
+  if (code === "port_busy") return t("settingsWindow.models.device.portBusy");
+  if (code === "keychain_locked") return t("settingsWindow.models.keychainLocked", "ChatGPT");
+  if (code === "keychain_other_build") return t("settingsWindow.models.keychainOtherBuild");
   return t("settingsWindow.models.chatgpt.errorOther");
 }
 

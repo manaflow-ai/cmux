@@ -95,7 +95,7 @@ import { undoInputRule } from "@milkdown/kit/prose/inputrules";
 import { keymap } from "@milkdown/kit/prose/keymap";
 import { liftListItem, splitListItem } from "@milkdown/kit/prose/schema-list";
 import { EditorState, Plugin, Selection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
-import { Fragment, type Node as ProseNode, Slice } from "@milkdown/kit/prose/model";
+import { Fragment, type Node as ProseNode, type NodeType, type ResolvedPos, Slice } from "@milkdown/kit/prose/model";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import * as proseView from "@milkdown/kit/prose/view";
 import type { RemarkParser } from "@milkdown/kit/transformer";
@@ -869,17 +869,56 @@ function liftEmptyListItem(state: EditorState, dispatch?: EditorView["dispatch"]
   return liftListItem(item)(state, dispatch);
 }
 
-/// Inserts a new line: splits a non-empty list item, lifts an empty one out of its list, or runs
-/// ProseMirror's base Enter command.
+/// Finds the enclosing `table` ancestor depth at `$pos`, or -1 outside a table.
+function tableDepthAt($pos: ResolvedPos, table: NodeType): number {
+  for (let depth = $pos.depth; depth > 0; depth--) {
+    if ($pos.node(depth).type === table) return depth;
+  }
+  return -1;
+}
+
+/// Exits a table into a paragraph below it so Shift-Return / Option-Return inside a pasted table
+/// moves onto a new line (table cells hold a single paragraph, so `baseKeymap.Enter` cannot split
+/// them and Milkdown's `hardbreakFilterPlugin` drops hardbreaks inside tables).
+function exitTableLine(state: EditorState, dispatch?: EditorView["dispatch"]): boolean {
+  const { table, paragraph } = state.schema.nodes;
+  if (!table || !paragraph) return false;
+  const { $head, $from } = state.selection;
+  const headDepth = tableDepthAt($head, table);
+  const $pos = headDepth >= 0 ? $head : $from;
+  const tableDepth = headDepth >= 0 ? headDepth : tableDepthAt($from, table);
+  if (tableDepth < 0) return false;
+  const afterPos = $pos.after(tableDepth);
+  const parent = $pos.node(tableDepth - 1);
+  const indexAfter = $pos.indexAfter(tableDepth - 1);
+  const nextSibling = indexAfter < parent.childCount ? parent.child(indexAfter) : null;
+  if (nextSibling?.type === paragraph && nextSibling.content.size === 0) {
+    if (dispatch) dispatch(state.tr.setSelection(TextSelection.create(state.doc, afterPos + 1)).scrollIntoView());
+    return true;
+  }
+  if (!parent.canReplaceWith(indexAfter, indexAfter, paragraph)) return false;
+  const empty = paragraph.createAndFill();
+  if (!empty) return false;
+  if (dispatch) {
+    const tr = state.tr.insert(afterPos, empty);
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, afterPos + 1)).scrollIntoView());
+  }
+  return true;
+}
+
+/// Inserts a new line: splits a non-empty list item, lifts an empty one out of its list, runs
+/// ProseMirror's base Enter command, or exits a table into a paragraph below it.
 function splitOrLiftLine(state: EditorState, dispatch?: EditorView["dispatch"], editorView?: EditorView): boolean {
   const item = state.schema.nodes.list_item;
   const enter = baseKeymap.Enter!;
-  return chainCommands(...(item ? [splitListItem(item), liftEmptyListItem, enter] : [enter]))(
+  return chainCommands(...(item ? [splitListItem(item), liftEmptyListItem, enter] : [enter]), exitTableLine)(
     state,
     dispatch,
     editorView,
   );
 }
+
+const plainEnter = chainCommands(baseKeymap.Enter!, exitTableLine);
 
 /// The plain field's keys (`literal` / `plainInput`), in place of the rich keymap. Plain omnibar input
 /// still needs the browser's editing shortcuts; the rich keymap that provides them is removed in plain
@@ -888,8 +927,8 @@ function literalKeymap(lines: { readonly current: boolean }): Plugin {
   return keymap({
     ...baseKeymap,
     "Mod-a": selectAll,
-    "Shift-Enter": (state, dispatch, editorView) => !lines.current || baseKeymap.Enter!(state, dispatch, editorView),
-    "Alt-Enter": (state, dispatch, editorView) => !lines.current || baseKeymap.Enter!(state, dispatch, editorView),
+    "Shift-Enter": (state, dispatch, editorView) => !lines.current || plainEnter(state, dispatch, editorView),
+    "Alt-Enter": (state, dispatch, editorView) => !lines.current || plainEnter(state, dispatch, editorView),
     "Mod-z": undo,
     "Shift-Mod-z": redo,
     "Mod-y": redo,
@@ -2043,6 +2082,19 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
               ? Selection.findFrom(doc.resolve($end.before()), -1, true)
               : Selection.findFrom(doc.resolve($end.after()), 1, true);
           if (beyond) return false;
+          // A hardbreak or embedded newline before (↑) or after (↓) the caret means another line in
+          // the same block, even in layout-less DOMs (jsdom) where endOfTextblock has no line rects.
+          const hardbreak = doc.type.schema.nodes.hardbreak;
+          const slice =
+            direction === "up"
+              ? $end.parent.content.cut(0, $end.parentOffset)
+              : $end.parent.content.cut($end.parentOffset);
+          let hasBreak = false;
+          slice.descendants((node) => {
+            if ((hardbreak && node.type === hardbreak) || (node.isText && node.text?.includes("\n"))) hasBreak = true;
+            return !hasBreak;
+          });
+          if (hasBreak) return false;
           return current.endOfTextblock(direction);
         },
         writeText: (value, selectionStart, selectionEnd, selectionDirection) => {

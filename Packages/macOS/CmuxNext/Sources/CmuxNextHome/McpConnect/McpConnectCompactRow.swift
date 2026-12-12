@@ -1,5 +1,6 @@
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// Style 1: one line (mark, "Connect X?", badge, Connect) with the facts behind Details.
 struct McpConnectCompactRow: View {
@@ -9,6 +10,7 @@ struct McpConnectCompactRow: View {
     @State private var open = false
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         let card = flow.card
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
