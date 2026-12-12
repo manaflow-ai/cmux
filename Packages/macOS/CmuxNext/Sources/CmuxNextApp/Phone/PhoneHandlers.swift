@@ -129,6 +129,23 @@ enum PhoneHandlers {
         IPhoneUseActions.bind(into: registry, phones: { services.phones }, personBacksPage: { [weak services] in services?.personInput.backsNow ?? false })
     }
 
+    /// New Simulator Pane (palette, View menu, `cmux pane new-simulator`): a new pane right of the
+    /// targeted or focused one, with a phone tab on a simulator no open tab shows yet (else the
+    /// default phone, whose picker offers the rest). It used to run `phone.show`, which selects the
+    /// window's one phone tab: with a phone tab open nothing new appeared (2026-12-11 feedback).
+    static func bindNewSimulatorPane(into registry: ActionRegistry, context: AppActionContext, page: PhonePageTab) {
+        let services = context.services
+        _ = registry.bindEffect("palette.newSimulatorPane", effect: { invocation in
+            guard let pane = context.paneController(invocation) else { return .refused(MiscHandlerStrings.noPane) }
+            page.nextDevice = services.phones.paneDevice(besides: page.shownDevices)
+            defer { page.nextDevice = nil }
+            var refused: String?
+            let opened = services.pages.openInSplit(.phone, beside: pane, focus: invocation.allowsViewChange) { refused = $0 }
+            if let refused { return .refused(refused) }
+            return opened == nil ? .refused(MiscHandlerStrings.noPane) : .done
+        })
+    }
+
     /// The phone tab's keyboard shortcuts (`simulatorFocused`, published while a phone tab has the
     /// keyboard): each drives the phone the targeted or focused phone tab shows. The phone is read
     /// at once, so a run with no phone tab is refused before any work starts.
