@@ -305,6 +305,10 @@
 .acpmux-newtab-row{display:flex;align-items:center;gap:10px;min-height:var(--acpmux-newtab-row);padding:0 8px 0 18px;cursor:text}
 /* The field row is the text area: the I-beam over all of it, and a press anywhere in it focuses the field (NewTabPage); its switch keeps the arrow. The box has no hover state (Leo 2026-10-18). */
 .acpmux-newtab-switch{cursor:default}
+.acpmux-newtab-outcome{border:0;padding:var(--ds-space-1) var(--ds-space-2);color:var(--agent-soft);background:none;font:inherit;font-size:var(--text-detail);cursor:default}
+.acpmux-newtab-outcome:hover:not(:disabled){color:var(--agent-text)}
+.acpmux-newtab-outcome:disabled{opacity:.5}
+.acpmux-newtab-outcome:focus-visible{outline:var(--cmux-focus-ring-width) solid var(--cmux-focus-ring-color);outline-offset:2px;border-radius:var(--ds-radius-control)}
 .acpmux-newtab-row>.acpmux-icon{color:var(--acpmux-composer-dim)}
 /* The kind glyph and the switch stand on the row's bottom edge, centered on its one-line height, so a
    draft that wraps and grows keeps them on its last line, the line being typed, instead of drifting
