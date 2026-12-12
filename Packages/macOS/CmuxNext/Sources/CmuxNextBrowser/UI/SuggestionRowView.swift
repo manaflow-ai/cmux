@@ -98,7 +98,8 @@ final class SuggestionRowView: NSView {
             showsFavicon = false
             iconKind = nil
             if let page, let source = faviconSource {
-                let fetching = Self.fetchesSiteIcon(suggestion)
+                // The typed address shows only an icon its site already has: its host may be half typed (never fetched).
+                let fetching = suggestion.kind != .navigate
                 // task-owner: this row; cancelled when the row shows another page.
                 faviconTask = Task { [weak self] in
                     let image = await source(page, fetching)
@@ -167,12 +168,6 @@ final class SuggestionRowView: NSView {
         guard [.history, .bookmark, .switchToTab, .navigate].contains(suggestion.kind),
               let scheme = suggestion.url.scheme?.lowercased() else { return false }
         return scheme == "http" || scheme == "https"
-    }
-
-    /// Rows whose missing site icon may be fetched: a page the person visited, bookmarked or has open. The typed
-    /// address shows an icon only if its site's is already known (its host may be half typed: never fetched).
-    static func fetchesSiteIcon(_ suggestion: BrowserSuggestion) -> Bool {
-        suggestion.kind != .navigate
     }
 
     private func showFavicon(_ image: NSImage) {

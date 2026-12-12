@@ -152,8 +152,7 @@ public final class TabFaviconStore {
 
     /// Returns once the fetch of the icon at `address` for `profile` that is out now ends (at once when none is).
     public func fetched(_ address: String, profile: BrowserProfileID) async {
-        guard let url = URL(string: address) else { return }
-        await pending[Key(profile: profile, url: url)]?.value
+        if let url = URL(string: address) { await pending[Key(profile: profile, url: url)]?.value }
     }
 
     /// True while the icon at `address` for `profile` is being fetched.
