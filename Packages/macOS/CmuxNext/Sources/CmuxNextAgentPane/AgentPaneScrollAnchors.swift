@@ -5,10 +5,21 @@ public import Foundation
 public nonisolated struct AgentPaneScrollAnchor: Codable, Sendable, Equatable {
     public var rowId: String
     public var offset: Double
+    /// The record the row was made by, when the page knew it: a reopen reads the page around it before
+    /// anything draws. Nil for a place kept before it was carried (that page opens as before).
+    public var seq: Int?
 
-    public init(rowId: String, offset: Double) {
+    public init(rowId: String, offset: Double, seq: Int? = nil) {
         self.rowId = rowId
         self.offset = offset
+        self.seq = seq.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// The place a page wrote (`chat.scrollAnchor`): nil at its latest message (`rowId` null).
+    static func written(_ body: [String: Any]?) -> AgentPaneScrollAnchor? {
+        guard let row = body?["rowId"] as? String else { return nil }
+        let offset = (body?["offset"] as? NSNumber)?.doubleValue ?? 0
+        return AgentPaneScrollAnchor(rowId: row, offset: offset, seq: (body?["seq"] as? NSNumber)?.intValue)
     }
 }
 

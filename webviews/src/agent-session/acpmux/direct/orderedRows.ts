@@ -443,6 +443,15 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     return place;
   }
 
+  /// The event that made row `id` (or the one just before where it sorts): what a kept place reads the
+  /// page around on a reopen. Pane-local rows and the divider have none.
+  madeAt(id: string): number | undefined {
+    const first = this.order.get(id);
+    if (first === undefined || this.local.has(id) || id === SINCE_DIVIDER) return undefined;
+    const seq = Math.floor(first);
+    return Number.isSafeInteger(seq) && seq > 0 ? seq : undefined;
+  }
+
   /// Newest event that made or wrote row `id`. Pane-local rows and the divider have none to count as seen.
   seqOf(id: string): number | undefined {
     const first = this.order.get(id);

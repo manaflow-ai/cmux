@@ -8783,6 +8783,12 @@ export class AcpmuxDirectClient {
     this.cancelOlderPaging();
   }
 
+  /// The record row `id` of the shown chat was made by: a kept place carries it, so a reopen reads the
+  /// page around it (`loadThrough`) instead of drawing the newest page and paging up to it.
+  rowSeq(id: string): number | undefined {
+    return this.rows.madeAt(id);
+  }
+
   /// Transcript's end is not the chat's.
   hasNewerLeft(): boolean {
     return this.newerLeft !== undefined;
@@ -8910,9 +8916,67 @@ export class AcpmuxDirectClient {
     return true;
   }
 
+  /// Holds the record `seq` a reopened chat's kept place was made by, before the chat draws
+  /// (TanStackTranscript `openAround`): far above the held records, the pages either side of it
+  /// become the window (`jumpAround`), one round trip each way at once; near, the older pages come in
+  /// as a rail jump's do (`loadThrough`). True once held.
+  async openAround(seq: number): Promise<boolean> {
+    const generation = this.selectionGeneration;
+    if (this.firstSeq !== undefined && this.firstSeq <= seq) return true;
+    if (await this.jumpAround(seq))
+      return generation === this.selectionGeneration && this.firstSeq !== undefined && this.firstSeq <= seq;
+    return generation === this.selectionGeneration && this.loadThrough(seq);
+  }
+
+  /// A place far above the held records (a reopened chat's kept place):
+  /// the page from `seq` on and the page before it, read in parallel, become the window from the first
+  /// whole turn above `seq`, newer left (`newerLeft`), so `loadNewer`/`returnToLatest` bring the rest.
+  /// False when near (the walk is a page or two), unwindowable, or the read missed `seq`.
+  private async jumpAround(seq: number): Promise<boolean> {
+    const sessionId = this.selectedSessionId;
+    const first = this.firstSeq;
+    if (!sessionId || first === undefined || first - seq <= HELD_RECORDS) return false;
+    if (this.replayThrough !== undefined || this.chatRows.holds(sessionId) || (this.events[0]?.seq ?? 1) < 1)
+      return false;
+    const generation = this.selectionGeneration;
+    const kinds = ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])];
+    // A failed prior page only costs room above.
+    const before = this.typed("_acpmux/events", {
+      sessionId,
+      beforeSeq: seq,
+      limit: OLDER_REST_PAGE_RECORDS,
+      maxBytes: OLDER_REST_PAGE_BYTES,
+      kinds,
+    }).catch(() => undefined);
+    let result: any;
+    try {
+      result = await this.typed("_acpmux/events", {
+        sessionId,
+        afterSeq: seq - 1,
+        limit: OLDER_REST_PAGE_RECORDS,
+        maxBytes: OLDER_REST_PAGE_BYTES,
+        kinds,
+      });
+    } catch {
+      return false;
+    }
+    const prior = await before;
+    if (this.closed || generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return false;
+    // Only what lies before the held records: a page reaching them is near, and the walk folds onto them.
+    const held = this.firstSeq ?? first;
+    const page = [...records(prior?.events), ...records(result?.events)]
+      .filter((event) => event.seq > 0 && event.seq < held)
+      .sort((a, b) => a.seq - b.seq);
+    // The row's own record, else the first one after it the read kept (a kind it leaves out).
+    const target = page.find((event) => event.seq >= seq)?.seq;
+    return target !== undefined && this.jumpWindow(page, target, true);
+  }
+
   /// Rail jump over a window above (`loadThrough`): the prompt's page becomes the window, newer left
   /// (`newerLeft`). False if near, or unwindowable (replay, native history, store): merge instead.
-  private jumpWindow(page: readonly EventRecord[], seq: number): boolean {
+  /// `above`: keep the page's whole turns above the target's too (a reopened place, `jumpAround`), so the
+  /// rows over the reader's are there on the first frame instead of paging in under it.
+  private jumpWindow(page: readonly EventRecord[], seq: number, above = false): boolean {
     const first = this.firstSeq;
     const sessionId = this.selectedSessionId;
     if (first === undefined || !sessionId || first - seq <= HELD_RECORDS) return false;
@@ -8921,8 +8985,10 @@ export class AcpmuxDirectClient {
     const sorted = [...page].sort((a, b) => a.seq - b.seq);
     const targetIdx = sorted.findIndex((event) => event.seq === seq);
     if (targetIdx < 0) return false;
-    let startIdx = targetIdx;
-    if (!startsTurn(sorted[targetIdx]!)) {
+    let startIdx = above ? sorted.findIndex((event, at) => at <= targetIdx && startsTurn(event)) : targetIdx;
+    if (above) {
+      if (startIdx < 0) return false;
+    } else if (!startsTurn(sorted[targetIdx]!)) {
       startIdx = -1;
       for (let i = targetIdx - 1; i >= 0; i -= 1) {
         if (startsTurn(sorted[i]!)) {

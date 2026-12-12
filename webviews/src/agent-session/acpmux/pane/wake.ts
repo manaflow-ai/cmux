@@ -1,6 +1,7 @@
 import { type ComposerWake } from "../Composer";
 import { type ComposerAttachment } from "../attachments";
 import { type ScrollAnchor } from "../VirtualTranscript";
+import { anchorSeq } from "../transcript/scrollAnchors";
 
 /// The handshake's `wake` (AgentPaneWakeState.swift): what a released page held that acpmux does not.
 /// `scrollAnchor`: the transcript's place, null at its latest message, undefined when unknown.
@@ -24,7 +25,7 @@ export function readWake(value: unknown):
     folds?: unknown;
     subagentPane?: unknown;
   };
-  const anchor = wake.scrollAnchor as { rowId?: unknown; offset?: unknown } | null | undefined;
+  const anchor = wake.scrollAnchor as { rowId?: unknown; offset?: unknown; seq?: unknown } | null | undefined;
   return {
     composer: {
       attachments: Array.isArray(wake.attachments) ? (wake.attachments as ComposerAttachment[]) : undefined,
@@ -33,7 +34,7 @@ export function readWake(value: unknown):
     },
     scrollAnchor:
       typeof anchor?.rowId === "string" && typeof anchor.offset === "number"
-        ? { rowId: anchor.rowId, offset: anchor.offset }
+        ? { rowId: anchor.rowId, offset: anchor.offset, ...anchorSeq(anchor.seq) }
         : wake.atLatest === true
           ? null
           : undefined,

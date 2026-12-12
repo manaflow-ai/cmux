@@ -51,12 +51,12 @@ extension AgentPaneScrollAnchors {
         guard let anchors = shared else { return AgentPaneReply.success() }
         if method == "chat.scrollAnchor.get" {
             guard let anchor = anchors.anchor(for: session, tab: tab) else { return AgentPaneReply.success() }
-            return AgentPaneReply.success(["rowId": anchor.rowId, "offset": anchor.offset])
+            var reply: [String: Any] = ["rowId": anchor.rowId, "offset": anchor.offset]
+            if let seq = anchor.seq { reply["seq"] = seq }
+            return AgentPaneReply.success(reply)
         }
         // At the latest message the page sends `rowId: null`, which forgets the place.
-        let row = params?["rowId"] as? String
-        let offset = (params?["offset"] as? NSNumber)?.doubleValue ?? 0
-        anchors.remember(row.map { AgentPaneScrollAnchor(rowId: $0, offset: offset) }, for: session, tab: tab)
+        anchors.remember(AgentPaneScrollAnchor.written(params), for: session, tab: tab)
         return AgentPaneReply.success()
     }
 }

@@ -12,11 +12,9 @@ extension AgentPageProvider {
         guard let anchors = AgentPaneScrollAnchors.shared else { return .null }
         if method == "chat.scrollAnchor.get" {
             guard let anchor = anchors.anchor(for: session, tab: tab) else { return .null }
-            return .object(["rowId": .string(anchor.rowId), "offset": .number(anchor.offset)])
+            return .object(anchor.pageObject)
         }
-        let row = body?["rowId"] as? String
-        let offset = (body?["offset"] as? NSNumber)?.doubleValue ?? 0
-        anchors.remember(row.map { AgentPaneScrollAnchor(rowId: $0, offset: offset) }, for: session, tab: tab)
+        anchors.remember(AgentPaneScrollAnchor.written(body), for: session, tab: tab)
         return .null
     }
 }
