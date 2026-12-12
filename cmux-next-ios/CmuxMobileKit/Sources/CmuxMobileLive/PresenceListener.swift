@@ -43,6 +43,8 @@ public final class PresenceListener {
     private var generation: UInt64 = 0
     private var failures = 0
     private var active = false
+    /// Between a failure and its retry: no socket, only the timer (``dialing()``).
+    private var retryWaiting = false
     /// The app is in the background (set by the coordinator). The socket stays (iOS
     /// suspends the app within seconds anyway, which ends it; during a locked-phone
     /// Chief call, the audio background mode, its frames redial the call's Mac link),
@@ -117,6 +119,9 @@ public final class PresenceListener {
     /// retry that fails again goes on with the backoff it had. The extra attempts are one per dial
     /// start, so they follow the link's own backoff (1, 2, 4, 8, 15, 30 s) and stop when it connects.
     public func dialing() {
+        guard active, !backgrounded, retryWaiting else { return }
+        log.info("presence socket: retry now, a dial started")
+        connect()
     }
 
     private func isCurrent(_ generation: UInt64) -> Bool {
@@ -127,6 +132,7 @@ public final class PresenceListener {
     /// finish later. They must neither publish nor cancel the replacement socket.
     private func cancelAttempt() {
         generation &+= 1
+        retryWaiting = false
         task?.cancel()
         task = nil
         refreshTask?.cancel()
@@ -250,6 +256,7 @@ public final class PresenceListener {
                 self.onUpdate(.snapshot(macs))
             }
         }
+        retryWaiting = true
         task = timer(after: delay, generation: recoveryGeneration) { listener in
             listener.connect()
         }
