@@ -11,6 +11,10 @@ public final class PersonalStore {
     /// False on a daemon without `profiles-v1` (read-only fallback).
     public internal(set) var isLoaded = false
     public internal(set) var revision: UInt64 = 0
+    /// Moves with `revision` except for a change the daemon said touched only `list-personal` rows (a
+    /// `personal-changed` delta with rows): the signal to read state that lives beside them, such as the sidebar
+    /// layout, which only a personal change without such rows can carry.
+    public internal(set) var layoutRevision: UInt64 = 0
     public internal(set) var sessions: [SessionRecord] = [] {
         didSet {
             sessionIndex = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -293,7 +297,9 @@ extension DaemonStore {
     /// (`personal-mixed-order-v1`).
     public var supportsPersonalMixedOrder: Bool { identity?.supports(DaemonCapability.personalMixedOrder.rawValue) ?? false }
 
-    func applyPersonal(_ state: PersonalState?) {
+    /// `rowsOnly`: the daemon said this change touched only `list-personal` rows (``PersonalDelta/rowsOnly``).
+    func applyPersonal(_ state: PersonalState?, rowsOnly: Bool = false) {
+        personalRefetch.base = state
         guard let state else {
             if personal.isLoaded { personal = PersonalStore() }
             if !profiles.isEmpty { profiles = [] }
@@ -305,6 +311,7 @@ extension DaemonStore {
         let store = personal
         if !store.isLoaded { store.isLoaded = true }
         if store.revision != state.revision { store.revision = state.revision }
+        if store.layoutRevision != state.revision, !rowsOnly { store.layoutRevision = state.revision }
         if store.sessions != state.sessions { store.sessions = state.sessions }
         let follows = Dictionary(state.profiles.map { ($0.id, Set($0.follows)) }, uniquingKeysWith: { first, _ in first })
         if store.follows != follows { store.follows = follows }

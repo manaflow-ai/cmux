@@ -680,6 +680,8 @@ pub struct ParticipantAvatarChangedEvent {
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PersonalChangedEvent {
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub delta: Optional<T::JsonValue>,
     pub personal_revision: u64,
 }
 

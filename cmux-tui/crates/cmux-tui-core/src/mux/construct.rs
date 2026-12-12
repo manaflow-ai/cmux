@@ -259,6 +259,7 @@ impl Mux {
             ),
             client_focus_memory: Mutex::new(Vec::new()),
             last_reported_focus: Mutex::new(None),
+            personal_stated: Mutex::new(None),
             conversations: crate::conversation_store::ConversationHost {
                 remote: crate::remote_relay_state::RemoteRelayState::new(lane_on),
                 ..Default::default()

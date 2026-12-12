@@ -16,6 +16,16 @@ struct PersonalRefetch {
     var inFlight = false
     /// Another personal change came during the fetch: one more fetch follows it.
     var again = false
+    /// The personal state the store applied last (a snapshot's, a refetch's or a delta's): the base a
+    /// `personal-changed` delta applies to.
+    var base: PersonalState?
+    /// The highest personal revision a delta brought: a refetch reply below it is older than the store.
+    private(set) var deltaRevision: UInt64 = 0
+
+    mutating func heldDelta(through revision: UInt64) { deltaRevision = max(deltaRevision, revision) }
+
+    /// A refetch reply at `revision` is older than what deltas already applied.
+    func isStale(_ revision: UInt64) -> Bool { revision < deltaRevision }
 
     /// A `personal-changed` at `sequence` was received.
     mutating func saw(_ sequence: UInt64) {

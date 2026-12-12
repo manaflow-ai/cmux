@@ -2,13 +2,16 @@
 //! sections 1-3, `profiles-v1`). The durable rows live in the workspace
 //! registry (`workspace_registry/personal_store.rs`); each committed change
 //! wakes journal readers and emits `personal-changed` with the new
-//! `personal_revision`, after which frontends refetch `list-personal`.
+//! `personal_revision` and the rows that changed (`delta.rs`); a frontend
+//! that cannot apply them refetches `list-personal`.
 
 use super::*;
 use crate::workspace_registry::PersonalSnapshot;
 
 mod bookmarks;
 pub use bookmarks::BookmarksChange;
+mod delta;
+pub(crate) use delta::StatedPersonal;
 
 impl Mux {
     #[track_caller]
@@ -66,7 +69,7 @@ impl Mux {
         };
         if changed {
             self.publish_journal_event();
-            self.emit(MuxEvent::PersonalChanged { personal_revision: revision });
+            self.emit_personal_changed(revision);
         }
         Ok((value, changed))
     }

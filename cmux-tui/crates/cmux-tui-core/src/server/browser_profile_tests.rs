@@ -64,7 +64,7 @@ fn browser_profiles_round_trip_over_the_wire() {
     let revision = listed(&mux)["personal_revision"].as_u64().unwrap();
     assert!(events.try_iter().any(|event| matches!(
         event,
-        MuxEvent::PersonalChanged { personal_revision } if personal_revision == revision
+        MuxEvent::PersonalChanged { personal_revision, .. } if personal_revision == revision
     )));
     // A retry with the same id returns the stored record (an interrupted
     // import finds the profile it made) and changes nothing.

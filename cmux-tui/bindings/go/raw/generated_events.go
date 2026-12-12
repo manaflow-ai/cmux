@@ -4121,7 +4121,33 @@ func (ParticipantAvatarChangedEvent) isSubscribeEvent() {}
 
 // PersonalChangedEvent is emitted by protocol v12.
 type PersonalChangedEvent struct {
-	PersonalRevision uint64 `json:"personal_revision"`
+	Delta            Presence[JSONValue] `json:"-"`
+	PersonalRevision uint64              `json:"personal_revision"`
+}
+
+func (value PersonalChangedEvent) MarshalJSON() ([]byte, error) {
+	type wire PersonalChangedEvent
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Delta.IsAbsent() {
+		delete(object, "delta")
+	} else if value.Delta.IsNull() {
+		object["delta"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Delta.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode PersonalChangedEvent.Delta: %w", err)
+		}
+		object["delta"] = encodedField
+	}
+	return json.Marshal(object)
 }
 
 func (value *PersonalChangedEvent) UnmarshalJSON(data []byte) error {
@@ -4129,13 +4155,15 @@ func (value *PersonalChangedEvent) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode PersonalChangedEvent: expected object")
 	}
 	var fields struct {
-		PersonalRevision *uint64 `json:"personal_revision"`
+		Delta            Presence[JSONValue] `json:"delta"`
+		PersonalRevision *uint64             `json:"personal_revision"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode PersonalChangedEvent: %w", err)
 	}
 	type wire PersonalChangedEvent
 	var decoded wire
+	decoded.Delta = fields.Delta
 	if fields.PersonalRevision == nil {
 		return fmt.Errorf("decode PersonalChangedEvent: required field personal_revision is missing or null")
 	}

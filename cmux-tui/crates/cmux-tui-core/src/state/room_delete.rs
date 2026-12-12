@@ -190,7 +190,7 @@ impl Mux {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .personal_revision()?;
         if !outcome.replayed {
-            self.emit(MuxEvent::PersonalChanged { personal_revision });
+            self.emit_personal_changed(personal_revision);
         }
         Ok(RoomDeleted {
             commit: StateCommit {

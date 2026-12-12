@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b";
+pub const ir_sha256 = "5797f456c4f932af4daa6e4f5f61841df4e37134f90c20cc2972bdce929d263d";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -12557,6 +12557,7 @@ pub const ParticipantAvatarChangedEvent = struct {
 };
 
 pub const PersonalChangedEvent = struct {
+    delta: wire.Field(JsonValue) = .absent,
     event: []const u8,
     personal_revision: u64,
 };

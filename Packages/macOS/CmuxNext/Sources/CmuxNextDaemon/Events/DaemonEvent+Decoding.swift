@@ -45,9 +45,9 @@ extension DaemonEvent {
             case "selection-changed": return .selectionChanged(try d(SelectionDelta.self))
             case "workspace-presentation-changed": return .workspacePresentationChanged(try d(WorkspacePresentationDelta.self))
             case "tree-changed": return .treeChanged(transaction: try d(EventPayload.TransactionField.self).clientTransactionID)
-            // Personal state (`profiles-v1`) changed: the store refetches
+            // Personal state (`profiles-v1`) changed: the store applies its rows, or refetches
             // `list-personal` alone (a group fold must not refetch the tree).
-            case "personal-changed": return .personalChanged
+            case "personal-changed": return .personalChanged(PersonalDelta.decode(line: line, decoder: decoder))
             case "layout-changed":
                 let e = try d(EventPayload.ScreenField.self)
                 // `layout-delta-v1`: the screen's layout fields, flat. A

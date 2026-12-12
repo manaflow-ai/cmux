@@ -2464,6 +2464,10 @@
       }
     },
     "event:personal-changed": {
+      "/delta": {
+        "ty": "json",
+        "nullable": true
+      },
       "/event": {
         "ty": "literal",
         "required": true,

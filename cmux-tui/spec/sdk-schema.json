@@ -35631,6 +35631,15 @@
       },
       "presence": "required",
       "nullable": false
+     },
+     "delta": {
+      "type": {
+       "kind": "ref",
+       "name": "JsonValue"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null
      }
     },
     "additional_properties": false

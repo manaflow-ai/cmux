@@ -295,8 +295,8 @@ extension DaemonStore {
             return .none
         case .treeChanged, .layoutChanged:
             return .resync
-        case .personalChanged:
-            return .personal
+        case .personalChanged(let delta):
+            return applyPersonalDelta(delta) ? .none : .personal
         case .overflow:
             clearPresence()
             return .resync

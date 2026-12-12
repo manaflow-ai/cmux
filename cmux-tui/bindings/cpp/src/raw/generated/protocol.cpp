@@ -45559,6 +45559,11 @@ Result<Json> Codec<PersonalChangedEvent>::encode(const PersonalChangedEvent& val
     (void)value;
     Json::Object object;
     object.emplace("event", Json(std::string("personal-changed")));
+    if (!value.delta.is_absent()) {
+        auto encoded = encode_value(value.delta);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("delta", std::move(encoded).value());
+    }
     auto encoded_personal_revision = encode_value(value.personal_revision);
     if (!encoded_personal_revision) return std::move(encoded_personal_revision).error();
     object.emplace("personal_revision", std::move(encoded_personal_revision).value());
@@ -45569,6 +45574,16 @@ Result<PersonalChangedEvent> Codec<PersonalChangedEvent>::decode(const Json& val
     auto source = value.as_object();
     if (!source) return std::move(source).error();
     PersonalChangedEvent result{};
+    const Json* field_delta = value.find("delta");
+    if (field_delta) {
+        if (field_delta->is_null()) {
+            result.delta = Field<JsonValue>::null();
+        } else {
+            auto decoded = decode_value<JsonValue>(*field_delta);
+            if (!decoded) return std::move(decoded).error();
+            result.delta = Field<JsonValue>(std::move(decoded).value());
+        }
+    }
     const Json* field_personal_revision = value.find("personal_revision");
     if (!field_personal_revision) {
         return make_error(ErrorCode::decode, "missing required field 'personal_revision'");
