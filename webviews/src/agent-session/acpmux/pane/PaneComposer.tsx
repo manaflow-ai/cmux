@@ -1,6 +1,11 @@
 // AcpmuxPane's composer tree (RFD 0046 step 2.2): bottom-stack notices, hat and composer, or a subagent pane's
 // composer. A plain render function called inline, so no component boundary; hooks stay in AcpmuxPane, no state here.
-import { cloudInference, INCLUDED_MARK, includedOffer, useCloudInference } from "../cloudV2Inference";
+import {
+  cloudInference,
+  INCLUDED_MARK,
+  includedOffer,
+  useCloudInference,
+} from "../cloudV2Inference";
 import { IncludedZdrHint } from "../IncludedZdrHint";
 import { includedZdrHint } from "../includedZdrHintModel";
 import { CloudLimitActions } from "../CloudLimitActions";
@@ -90,7 +95,14 @@ import { callNative } from "../callNative";
 import { editQueued, openSenderChat } from "../rows/rowActions";
 import { HatQuestions, type HatQuestionActions } from "../question/HatQuestions";
 import { hatShows, type HatQuestion } from "../question/hatModel";
-import { keptInChat, removeQueued, sendWhenTaken, heldRefusal, heldGoesAfterTrust, type SentFrom } from "./sendHost";
+import {
+  keptInChat,
+  removeQueued,
+  sendWhenTaken,
+  heldRefusal,
+  heldGoesAfterTrust,
+  type SentFrom,
+} from "./sendHost";
 import { untilAcpmuxTakesSends, paneSends } from "../sendWhenReady";
 import { keptAttachments, postComposerFilled } from "./draftHost";
 import { withdrawForTypedReply } from "./hatHost";
@@ -222,7 +234,9 @@ export type PaneComposerDeps = {
   rules: ForumRule[];
   folderNeeded: { reason: string; error?: string | undefined } | undefined;
   directClient: React.RefObject<AcpmuxDirectClient | undefined>;
-  setFolderNeeded: React.Dispatch<React.SetStateAction<{ reason: string; error?: string | undefined } | undefined>>;
+  setFolderNeeded: React.Dispatch<
+    React.SetStateAction<{ reason: string; error?: string | undefined } | undefined>
+  >;
   folderAskView: React.JSX.Element | null;
   folderChoiceOffered: boolean;
   folderError: string | undefined;
@@ -239,7 +253,9 @@ export type PaneComposerDeps = {
   heldGitHubDraft: HeldCloneDraft | undefined;
   worktreeSetupHere: boolean;
   worktreeSetupFolder: string | undefined;
-  worktreeCreating: false | { sessionId?: string | undefined; visit?: string | undefined; repo?: string | undefined };
+  worktreeCreating:
+    | false
+    | { sessionId?: string | undefined; visit?: string | undefined; repo?: string | undefined };
   worktreeError: WorktreeError | undefined;
   visitNow: string | symbol | undefined;
   freshChat: boolean;
@@ -248,7 +264,9 @@ export type PaneComposerDeps = {
   btwFailure: { sessionId: string; reason: string } | undefined;
   cloudV2TurnNotice: CloudV2TurnRefusal | undefined;
   dismissCloudV2TurnNotice: () => void;
-  setBtwFailure: React.Dispatch<React.SetStateAction<{ sessionId: string; reason: string } | undefined>>;
+  setBtwFailure: React.Dispatch<
+    React.SetStateAction<{ sessionId: string; reason: string } | undefined>
+  >;
   sandboxUncheckedNotice: boolean;
   sandboxUnchecked: React.JSX.Element;
   sandboxElsewhere: SandboxRun | undefined;
@@ -336,7 +354,10 @@ export type PaneComposerDeps = {
   /// Return on a GitHub repo chosen with This Mac picked: starts its checkout and holds the prompt until it is the
   /// folder. `held`: the prompt left the composer and the chat shows it with the clone as its first step
   /// (LocalCloneStart, cmux#76281); `waiting`: it stays in the composer. False when the chip names no such repo.
-  checkOutGitHubOnSend(draft: { text: string; attachments: ComposerAttachment[] }): false | "held" | "waiting";
+  checkOutGitHubOnSend(draft: {
+    text: string;
+    attachments: ComposerAttachment[];
+  }): false | "held" | "waiting";
   openEmptyProject: (() => void) | undefined;
   pickSourceProject(cwd: string, peer?: string): Promise<void>;
   cloudPicked: boolean;
@@ -353,14 +374,24 @@ export type PaneComposerDeps = {
   shellRuns: ShellRuns;
   sandbox: SandboxTab;
   sandboxNotNow: "sandbox_spent" | "unavailable_now";
-  startSandbox: (text: string, attachmentCount: number, harness: string | undefined) => string | boolean;
+  startSandbox: (
+    text: string,
+    attachmentCount: number,
+    harness: string | undefined,
+  ) => string | boolean;
   setCloudWaking: React.Dispatch<React.SetStateAction<boolean>>;
   trustHeld: ReturnType<typeof useTrustHeldPrompts>;
   trustHeldCwd: string | undefined;
   cardEdit: {
     turn: { key: string; rowId: string; files: TurnFile[]; pathsOnly: PathRef[] } | undefined;
     changes:
-      | { files: readonly TurnFile[]; root: string | undefined; additions: number; deletions: number; outside: boolean }
+      | {
+          files: readonly TurnFile[];
+          root: string | undefined;
+          additions: number;
+          deletions: number;
+          outside: boolean;
+        }
       | undefined;
   };
   turnRowsShown: AcpmuxRow[];
@@ -384,9 +415,13 @@ export type PaneComposerDeps = {
   sessionIdRef: React.RefObject<string | undefined>;
   startInBackground: (text: string, taken: Promise<unknown>) => void;
   heldBack: React.RefObject<{ text: string; attachments: ComposerAttachment[] }[] | undefined>;
-  interruptedResumeOwner: { sessionId: string; rowId: string; family: string | undefined } | undefined;
+  interruptedResumeOwner:
+    | { sessionId: string; rowId: string; family: string | undefined }
+    | undefined;
   stopThroughReconnect: ReturnType<typeof useStopThroughReconnect>;
-  queueSideChatRef: React.RefObject<((promptId: string, prompt: string) => Promise<boolean>) | undefined>;
+  queueSideChatRef: React.RefObject<
+    ((promptId: string, prompt: string) => Promise<boolean>) | undefined
+  >;
   opensSideSessions: boolean;
   readQueuedImage: (id: string) => Promise<string | undefined>;
   chooseProject: (
@@ -423,7 +458,11 @@ export type PaneComposerDeps = {
     cancelled?: (index: number) => boolean,
     progress?: UploadProgressReport,
   ) => Promise<UploadResult>;
-  localPaths: (kind: DroppedKind, files: File[], gestureAt?: number) => Promise<KnownPaths | undefined>;
+  localPaths: (
+    kind: DroppedKind,
+    files: File[],
+    gestureAt?: number,
+  ) => Promise<KnownPaths | undefined>;
   openInWindow: (sent: boolean) => void;
   hasBottomAsk: boolean;
   nextStepFire: { fire: () => void } | undefined;
@@ -445,7 +484,12 @@ export type PaneComposerDeps = {
   setUpComputerUse: () => void;
   setComputerUseAsked: React.Dispatch<React.SetStateAction<ComputerUsePlace | undefined>>;
   /// Whether a send of `text` from `place` waits for Computer Use (App.tsx, #48541).
-  holdsForComputerUseSetup: (text: string, toast?: boolean, place?: ComputerUsePlace, opensSetup?: boolean) => boolean;
+  holdsForComputerUseSetup: (
+    text: string,
+    toast?: boolean,
+    place?: ComputerUsePlace,
+    opensSetup?: boolean,
+  ) => boolean;
 };
 
 /// The pane's composer tree: a subagent pane's relayed Composer, or (unless reviewing) the bottom
@@ -705,7 +749,9 @@ export function drawPaneComposer({
   const localFileLinks =
     !quick &&
     !readOnlySubagent &&
-    (snapshot.summary ? chatOnThisMac(snapshot.summary, snapshot.peerKinds, chatPlace(snapshot)) : !onOtherMachine);
+    (snapshot.summary
+      ? chatOnThisMac(snapshot.summary, snapshot.peerKinds, chatPlace(snapshot))
+      : !onOtherMachine);
   // The hint's mark: the provider of the plan's included models (the row is about them), as the picker draws it.
   const includedProvider = includedOffer(useCloudInference())?.provider;
   const includedZdrMark = includedProvider ? INCLUDED_MARK : undefined;
@@ -735,13 +781,17 @@ export function drawPaneComposer({
                 <AutoArrival
                   landing={autoArrival}
                   look={AUTO_LOOK}
-                  {...(autoArrivalMove ? { onMove: (kind) => offloadChat(kind, snapshot.sessionId) } : {})}
+                  {...(autoArrivalMove
+                    ? { onMove: (kind) => offloadChat(kind, snapshot.sessionId) }
+                    : {})}
                   onDismiss={onAutoArrivalDismiss}
                 />
               )}
             </Notice>
             <Notice id="auto-adding-machine" tier="hint" when={autoAddingMachine !== undefined}>
-              {autoAddingMachine !== undefined && <AutoAddingMachineLine text={autoAddingMachine} look={AUTO_LOOK} />}
+              {autoAddingMachine !== undefined && (
+                <AutoAddingMachineLine text={autoAddingMachine} look={AUTO_LOOK} />
+              )}
             </Notice>
             <Notice id="computer-use-setup" tier="error" when={shownComputerUseAsk}>
               {shownComputerUseAsk && (
@@ -753,7 +803,10 @@ export function drawPaneComposer({
               )}
             </Notice>
             <Notice id="cloud-hint" tier="hint" when={cloudHintShown && !showNewTab}>
-              <CloudChatHint onUse={() => composerModeRows.onMode("cloud")} onClose={cloudHint.close} />
+              <CloudChatHint
+                onUse={() => composerModeRows.onMode("cloud")}
+                onClose={cloudHint.close}
+              />
             </Notice>
             {/* A Cloud chat on the plan's included model, in zero data retention: shared-data mode gives more
               included usage, and See how opens the sheet that explains it. Closed for good by its X. */}
@@ -765,10 +818,17 @@ export function drawPaneComposer({
                 onClose={includedZdrHint.close}
               />
             </Notice>
-            <Notice id="machine-harness" tier="error" when={machineCheck.notice && machinePeer !== undefined}>
+            <Notice
+              id="machine-harness"
+              tier="error"
+              when={machineCheck.notice && machinePeer !== undefined}
+            >
               <p className="acpmux-composer-remote-note" role="alert">
                 {t("composer.peerHarnessMissing", {
-                  agent: catalog.find((entry) => entry.id === machineSelected)?.name ?? machineSelected ?? "",
+                  agent:
+                    catalog.find((entry) => entry.id === machineSelected)?.name ??
+                    machineSelected ??
+                    "",
                   machine: machinePeer ?? "",
                 })}
               </p>
@@ -782,7 +842,8 @@ export function drawPaneComposer({
               <InstructionsNotice
                 failure={instructionsFailure?.failure}
                 onRetry={() =>
-                  instructionsFailure && openInstructions(instructionsFailure.cwd, instructionsFailure.failure.file)
+                  instructionsFailure &&
+                  openInstructions(instructionsFailure.cwd, instructionsFailure.failure.file)
                 }
                 onDismiss={() => setInstructionsFailure(undefined)}
               />
@@ -795,7 +856,10 @@ export function drawPaneComposer({
               <Notice
                 id="switch"
                 tier="error"
-                when={snapshot.switching?.phase === "failed" && (!switchFailedByItself || switchStillTrying)}
+                when={
+                  snapshot.switching?.phase === "failed" &&
+                  (!switchFailedByItself || switchStillTrying)
+                }
               >
                 <SwitchNotice
                   switching={snapshot.switching}
@@ -813,11 +877,15 @@ export function drawPaneComposer({
                   onRetry={() => void callNative("chat.harness.retry")}
                   // The refused prompt is back in the composer; a chat elsewhere starts only with a send, so the
                   // share's retry sends again (as Trust's answer does).
-                  onShared={() => void callNative("chat.harness.retry").then(() => composerHandle.current?.send())}
+                  onShared={() =>
+                    void callNative("chat.harness.retry").then(() => composerHandle.current?.send())
+                  }
                   onAction={(action) => {
                     // Install runs the installer where its output shows, then Retry starts the agent.
                     if (action === "install") {
-                      const command = snapshot.switching ? INSTALL_COMMANDS[snapshot.switching.harness] : undefined;
+                      const command = snapshot.switching
+                        ? INSTALL_COMMANDS[snapshot.switching.harness]
+                        : undefined;
                       if (command)
                         void callNative("tab.open", {
                           kind: "terminal",
@@ -848,7 +916,10 @@ export function drawPaneComposer({
                       if (!openPicker("Location")) void chooseWorkspaceFolder();
                     } else void chooseWorkspaceFolder();
                   }}
-                  share={{ ...(machineName && { machine: machineName }), call: () => callNative("machine.share.self") }}
+                  share={{
+                    ...(machineName && { machine: machineName }),
+                    call: () => callNative("machine.share.self"),
+                  }}
                 />
               </Notice>
             )}
@@ -857,11 +928,17 @@ export function drawPaneComposer({
                 // Keep CLI update offers in HarnessHealthNotice while sign-in prompts live in the fused composer top strip.
                 health={
                   (targetSignInHealth ?? harnessHealth)
-                    ? { ...(targetSignInHealth ?? harnessHealth)!, auth: undefined, login: undefined }
+                    ? {
+                        ...(targetSignInHealth ?? harnessHealth)!,
+                        auth: undefined,
+                        login: undefined,
+                      }
                     : undefined
                 }
                 harness={healthHarness}
-                name={catalog.find((entry) => entry.id === healthHarness)?.name ?? healthHarness ?? ""}
+                name={
+                  catalog.find((entry) => entry.id === healthHarness)?.name ?? healthHarness ?? ""
+                }
                 {...(snapshot.summary?.cwd ? { cwd: snapshot.summary.cwd } : {})}
                 open={held("health.open", (params: Parameters<typeof callNative>[1]) => {
                   healthStale.current = true;
@@ -901,7 +978,10 @@ export function drawPaneComposer({
                       console.warn("agent pane: choosing the chat's folder failed", error);
                       setFolderNeeded(
                         (current) =>
-                          current && { ...current, error: knownRefusalText(error) ?? translate("startFolder.failed") },
+                          current && {
+                            ...current,
+                            error: knownRefusalText(error) ?? translate("startFolder.failed"),
+                          },
                       );
                     },
                   );
@@ -919,7 +999,9 @@ export function drawPaneComposer({
                 {background.notice && t(BACKGROUND_NOTICE_TEXT[background.notice])}
               </output>
             </Notice>
-            {!showNewTab && <AutoResumeNotice state={liveAutoResume(liveTurnPhase, snapshot.autoResume)} />}
+            {!showNewTab && (
+              <AutoResumeNotice state={liveAutoResume(liveTurnPhase, snapshot.autoResume)} />
+            )}
             {!showNewTab && !quick && (
               <>
                 {/* No move card over the composer: a move's state shows in Session Info only (SessionInfoCloud).
@@ -954,28 +1036,45 @@ export function drawPaneComposer({
                 callNative={callNative}
                 folder={worktreeSetupFolder}
                 creating={worktreeCreatingHere}
-                {...(worktreeCreating && worktreeCreating.repo ? { cloning: worktreeCreating.repo } : {})}
+                {...(worktreeCreating && worktreeCreating.repo
+                  ? { cloning: worktreeCreating.repo }
+                  : {})}
               />
             </Notice>
             <Notice
               id="worktree-error"
               tier="error"
-              when={inThisVisit(worktreeError, snapshot.sessionId, visitNow) && freshChat && !snapshot.sessionId}
+              when={
+                inThisVisit(worktreeError, snapshot.sessionId, visitNow) &&
+                freshChat &&
+                !snapshot.sessionId
+              }
             >
               <WorktreeFailure
                 {...(worktreeError?.message ? { message: worktreeError.message } : {})}
-                onRetry={() => worktreeError && startInWorktree(worktreeError.cwd, worktreeError.github)}
+                onRetry={() =>
+                  worktreeError && startInWorktree(worktreeError.cwd, worktreeError.github)
+                }
                 onDismiss={() => setWorktreeError(undefined)}
               />
             </Notice>
             {/* A Cloud v2 chat's later turn refused by a rule: Cloud's words, with Set up Cloud when a model login
               is what it needs (Settings > Cloud) and Dismiss. */}
             <Notice id="cloud-v2-turn-refused" tier="error" when={cloudV2TurnNotice}>
-              <output className="acpmux-switch-notice acpmux-folder-choice" data-cloud-v2-refusal="">
+              <output
+                className="acpmux-switch-notice acpmux-folder-choice"
+                data-cloud-v2-refusal=""
+              >
                 {/* A plan limit says what was hit in its own words (CloudLimitActions), never the server's sentence. */}
-                {!cloudV2TurnNotice?.limit && <span role="alert">{cloudV2TurnNotice?.message}</span>}{" "}
+                {!cloudV2TurnNotice?.limit && (
+                  <span role="alert">{cloudV2TurnNotice?.message}</span>
+                )}{" "}
                 {cloudV2TurnNotice?.setUp && (
-                  <a className="acpmux-folder-choice-button" data-action="set-up-cloud" href={settingsLink("cloud")}>
+                  <a
+                    className="acpmux-folder-choice-button"
+                    data-action="set-up-cloud"
+                    href={settingsLink("cloud")}
+                  >
                     {t("cloudSetup.title")}
                   </a>
                 )}{" "}
@@ -986,7 +1085,9 @@ export function drawPaneComposer({
                     className="acpmux-folder-choice-button"
                     data-action="review-consent"
                     // Agreed: the line goes; the person sends the message again.
-                    onClick={() => void cloudInference.askConsent({ onAgreed: dismissCloudV2TurnNotice })}
+                    onClick={() =>
+                      void cloudInference.askConsent({ onAgreed: dismissCloudV2TurnNotice })
+                    }
                   >
                     {t("cloudIncluded.review")}
                   </Button>
@@ -994,7 +1095,10 @@ export function drawPaneComposer({
                 {/* A plan limit: one line here, and its dialog with the ways to pay past it (Upgrade, Buy usage
                   credits). */}
                 {cloudV2TurnNotice?.limit ? (
-                  <CloudLimitActions limit={cloudV2TurnNotice.limit} onDismiss={dismissCloudV2TurnNotice} />
+                  <CloudLimitActions
+                    limit={cloudV2TurnNotice.limit}
+                    onDismiss={dismissCloudV2TurnNotice}
+                  />
                 ) : (
                   <Button
                     bare
@@ -1015,7 +1119,11 @@ export function drawPaneComposer({
                     ? t("sideSession.failedBecause", { reason: btwFailure.reason })
                     : t("sideSession.failed")}
                 </span>{" "}
-                <button type="button" className="acpmux-folder-choice-button" onClick={() => setBtwFailure(undefined)}>
+                <button
+                  type="button"
+                  className="acpmux-folder-choice-button"
+                  onClick={() => setBtwFailure(undefined)}
+                >
                   {t("sideQuestion.dismiss")}
                 </button>
               </output>
@@ -1028,10 +1136,18 @@ export function drawPaneComposer({
             <Notice id="sandbox-unchecked" tier="status" when={sandboxUncheckedNotice}>
               {sandboxUnchecked}
             </Notice>
-            <Notice id="sandbox-elsewhere" tier="status" when={sandboxElsewhere && !sandboxHoldsChat}>
+            <Notice
+              id="sandbox-elsewhere"
+              tier="status"
+              when={sandboxElsewhere && !sandboxHoldsChat}
+            >
               <output className="acpmux-switch-notice acpmux-folder-choice">
                 <span>
-                  {t(sandboxElsewhere?.state === "running" ? "sandbox.elsewhereRunning" : "sandbox.elsewhereDone")}
+                  {t(
+                    sandboxElsewhere?.state === "running"
+                      ? "sandbox.elsewhereRunning"
+                      : "sandbox.elsewhereDone",
+                  )}
                 </span>{" "}
                 <button
                   type="button"
@@ -1080,7 +1196,10 @@ export function drawPaneComposer({
               chat={shownSessionId}
               {...pullTabCounts(trayList, waitingAgents)}
               side={hatHandle}
-              quiet={hatPillQuiet(hatPillArm) && (hatHandle !== trayHandle || hatPillInMiddle(hatPillArm))}
+              quiet={
+                hatPillQuiet(hatPillArm) &&
+                (hatHandle !== trayHandle || hatPillInMiddle(hatPillArm))
+              }
             />
           ) : trayTucked && hatBandKept ? (
             // Nothing runs: the band stays, with no pill, so the pill's return moves nothing.
@@ -1091,7 +1210,12 @@ export function drawPaneComposer({
         {goalAtFoot && goalNode}
         {approvedPlanAtFoot && approvedPlanNode}
         {customizeBarNode}
-        {statusCardOpen && <HarnessStatusCard summary={snapshot.summary} onDismiss={() => setStatusCardOpen(false)} />}
+        {statusCardOpen && (
+          <HarnessStatusCard
+            summary={snapshot.summary}
+            onDismiss={() => setStatusCardOpen(false)}
+          />
+        )}
         {/* "1 file changed +2 -2" (session-info/EnvironmentCard.tsx), off by default: a look turns it on. */}
         {changesPillNode}
         {/* An attached image opens in the chat's image viewer, as a transcript image does. */}
@@ -1144,19 +1268,23 @@ export function drawPaneComposer({
             onLocalCommand={handleLocalCommand}
             onBindSideGesture={() => directClient.current?.bindSideGesture()}
             // Send's menu offers Send in side chat where `/side <prompt>` would fork this chat now.
-            sendsToSide={SIDE_COMMAND !== undefined && !cmuxCommandRefusal(SIDE_COMMAND, "prompt", commandState(false))}
+            sendsToSide={
+              SIDE_COMMAND !== undefined &&
+              !cmuxCommandRefusal(SIDE_COMMAND, "prompt", commandState(false))
+            }
             // A send held for its files (a pasted screenshot still reading) binds its Enter or click now only when
             // it goes straight to the open chat; chat start, harness switch (deferred too), Cloud start or wake and
             // sandbox run spend that gesture first (heldSendBinding.ts).
             onBindSendGesture={() => {
               const client = directClient.current;
               const route = {
-                openChat: client?.selectedSession,
+                openChat: client?.startedSession,
                 switchPending: harnessSwitch.view().intent !== undefined,
                 startsChat: Boolean(projectDraft && !snapshot.sessionId),
                 cloudStart: cloudPicked,
                 cloudWake: Boolean(cloudWakeChat && cloudRecovery.state !== "deleted"),
-                sandbox: sandboxing || sandboxPickedNotOffered || (sandboxHoldsChat && !sandboxDraftMoved),
+                sandbox:
+                  sandboxing || sandboxPickedNotOffered || (sandboxHoldsChat && !sandboxDraftMoved),
                 takesBack: snapshot.summary?.held === true,
               };
               return client && bindsHeldSendNow(route) ? client.bindSendGesture() : undefined;
@@ -1168,7 +1296,7 @@ export function drawPaneComposer({
               const plainPath =
                 client !== undefined &&
                 Boolean(snapshot.sessionId) &&
-                client.selectedSession === snapshot.sessionId &&
+                client.startedSession === snapshot.sessionId &&
                 surfaceRef.current !== "quick" &&
                 !projectDraft &&
                 !snapshot.summary?.watching &&
@@ -1182,31 +1310,38 @@ export function drawPaneComposer({
                 !heldFork(snapshot.sessionId) &&
                 Boolean(window.cmuxAcpmuxActions?.["chat.send"]);
               const route = {
-                openChat: client?.selectedSession,
+                openChat: client?.startedSession,
                 switchPending: harnessSwitch.view().intent !== undefined,
                 startsChat: Boolean(projectDraft && !snapshot.sessionId),
                 cloudStart: cloudPicked,
                 cloudWake: Boolean(cloudWakeChat && cloudRecovery.state !== "deleted"),
-                sandbox: sandboxing || sandboxPickedNotOffered || (sandboxHoldsChat && !sandboxDraftMoved),
+                sandbox:
+                  sandboxing || sandboxPickedNotOffered || (sandboxHoldsChat && !sandboxDraftMoved),
                 takesBack: snapshot.summary?.held === true,
               };
-              return client && plainPath && bindsHeldSendNow(route) ? client.bindSendGesture() : undefined;
+              return client && plainPath && bindsHeldSendNow(route)
+                ? client.bindSendGesture()
+                : undefined;
             }}
             transcriptFollowing={transcriptFollowing}
             // `@computer-use` held before the send binds its gesture (CMUX-682) so it opens the setup page;
             // onSend checks again for a send that waited for files.
-            holdsSend={(text, late) => holdsForComputerUseSetup(text, false, sendPlace(text), !late)}
+            holdsSend={(text, late) =>
+              holdsForComputerUseSetup(text, false, sendPlace(text), !late)
+            }
             onSend={autoSendGate.once((text, chips, steer, gesture) => {
               // A Sandboxed new chat runs the message once on a throwaway VM through the host; the chat shows its
               // receipt, no acpmux chat starts. While the tab's run holds the chat nothing else sends Sandboxed; a
               // composer kept for a refused draft sends Persistent once picked. Trust continuation uses
               // ComposerHandle.send(force), never bypassing auth.
               if (authBlock || cloningGitHub) return false;
+              const paneStartPending = directClient.current?.pendingPaneStart?.() !== undefined;
               // A send to this pane's own chat that nothing else takes first (Cloud start or wake, sandbox, folder
               // trust, held fork, Start Agent, View Only): it leaves the composer at once and waits in the pane, in
               // order, for acpmux or earlier sends. (A still-attaching file never holds it: composer/sendBehind.ts,
               // `onBindSendAhead`.)
               const waitsInPane =
+                !paneStartPending &&
                 !paneSends.noAcpmux &&
                 Boolean(snapshot.sessionId) &&
                 surfaceRef.current !== "quick" &&
@@ -1259,13 +1394,19 @@ export function drawPaneComposer({
               };
               // `@computer-use` not ready, or chat off this Mac (`computerUsePlace`): the composer keeps the
               // message (CMUX-682) before it reaches the pane's queue.
-              if (waitsInPane && holdsForComputerUseSetup(text, false, computerUsePlace, false)) return false;
+              if (waitsInPane && holdsForComputerUseSetup(text, false, computerUsePlace, false))
+                return false;
               // Link down: a send with nothing ahead (no new-chat prompts, no untaken direct send) is kept on disk
               // and goes in order when the link returns (offlineSends.ts); others wait in the pane's queue (`sendInTurn`).
               // A chat whose agent still starts (`starting`) keeps none on disk: a failed start removes the chat,
               // and a prompt kept for it would never go or come back.
               if (waitsInPane && !window.cmuxAcpmuxActions?.["chat.send"]) {
-                if (snapshot.sessionId && !startingSends.busy && paneSends.direct === 0 && !starting) {
+                if (
+                  snapshot.sessionId &&
+                  !startingSends.busy &&
+                  paneSends.direct === 0 &&
+                  !starting
+                ) {
                   offlineSends.add(
                     snapshot.sessionId,
                     text,
@@ -1284,13 +1425,17 @@ export function drawPaneComposer({
               if (holdsForComputerUseSetup(text, false, computerUsePlace, false)) return false;
               setComputerUseAsked(undefined);
               // A GitHub repo on the chip with This Mac picked: Return checks it out here first (cmux#53226).
-              const checkout = sandboxing ? false : checkOutGitHubOnSend({ text, attachments: chips ?? [] });
+              const checkout = sandboxing
+                ? false
+                : checkOutGitHubOnSend({ text, attachments: chips ?? [] });
               if (checkout) return checkout === "held";
               if (cloudPicked) {
                 if (cloudSourceWaiting) return false;
                 const once = cloudFolderOnce.current;
                 cloudFolderOnce.current = undefined;
-                const folder = once ?? cloudStartFolder(cloudSourcePick(projectDraft ?? composerSnapshot.summary?.cwd));
+                const folder =
+                  once ??
+                  cloudStartFolder(cloudSourcePick(projectDraft ?? composerSnapshot.summary?.cwd));
                 // Each send records its complete folder, so Retry repeats this send's folder, never an older one's.
                 cloudRetryFolder.current = folder;
                 // The agent, model and level the chips drew for this Cloud start (cloudAgentPick.ts `cloudStartPick`):
@@ -1300,9 +1445,13 @@ export function drawPaneComposer({
                 const cloudPick = cloudStartPick(
                   {
                     ...(localHarness ? { harness: localHarness } : {}),
-                    ...(composerSnapshot.summary?.model ? { model: composerSnapshot.summary.model } : {}),
+                    ...(composerSnapshot.summary?.model
+                      ? { model: composerSnapshot.summary.model }
+                      : {}),
                     ...(() => {
-                      const family = composerSnapshot.catalog.find((entry) => entry.id === localHarness)?.family;
+                      const family = composerSnapshot.catalog.find(
+                        (entry) => entry.id === localHarness,
+                      )?.family;
                       return family ? { family } : {};
                     })(),
                   },
@@ -1316,8 +1465,8 @@ export function drawPaneComposer({
                     ...autoSendGate.cloudStart(),
                     // Its mode (the Mode chip, under the agent the chips show) rides with it.
                     ...cloudSendAgent(
-                      composerSnapshot.catalog.find((entry) => entry.id === cloudPick.harness)?.family ??
-                        cloudPick.harness,
+                      composerSnapshot.catalog.find((entry) => entry.id === cloudPick.harness)
+                        ?.family ?? cloudPick.harness,
                       cloudPick.harness,
                       cloudPick.model,
                       // A Cloud pick was made (here or remembered): the start is the Cloud picker's.
@@ -1344,7 +1493,11 @@ export function drawPaneComposer({
                 return false;
               }
               if (sandboxing) {
-                const started = startSandbox(text, chips?.length ?? 0, composerSnapshot.summary?.harness);
+                const started = startSandbox(
+                  text,
+                  chips?.length ?? 0,
+                  composerSnapshot.summary?.harness,
+                );
                 if (typeof started !== "string") return started;
                 // Refused here: the chat view says why and the composer keeps the prompt.
                 sandbox.refuse(text, started);
@@ -1353,7 +1506,12 @@ export function drawPaneComposer({
               // A Cloud chat whose machine is paused or unreachable: the send wakes it and waits in the pane under
               // "Waking the machine…", then goes once the chat is back (cloudWake.ts). Enter's gesture resumes the
               // machine; the prompt keeps the send's.
-              if (cloudWakeChat && cloudRecovery.state !== "deleted" && !quick && !snapshot.summary?.watching) {
+              if (
+                cloudWakeChat &&
+                cloudRecovery.state !== "deleted" &&
+                !quick &&
+                !snapshot.summary?.watching
+              ) {
                 setCloudWaking(true);
                 trustHeld.hold(
                   text,
@@ -1383,7 +1541,8 @@ export function drawPaneComposer({
                   ? snapshot.sessionId
                   : undefined;
               // Never for a chat whose agent still starts (`starting`): its prompt waits in the pane's queue.
-              const offlineChat = ownOpenChat && !startingSends.busy && !starting ? ownOpenChat : undefined;
+              const offlineChat =
+                ownOpenChat && !startingSends.busy && !starting ? ownOpenChat : undefined;
               if (offlineChat && (connecting || offlineSends.pending(offlineChat))) {
                 offlineSends.add(
                   offlineChat,
@@ -1397,7 +1556,13 @@ export function drawPaneComposer({
               // An installed harness mention is a read-only guest request. Ordinary @text, code, attachments or
               // unknown profiles keep the normal path; the first known mention outside code gets one inline guest
               // note at the transcript tail.
-              if (!connecting && guestsHere && !chips?.length && snapshot.sessionId && directClient.current) {
+              if (
+                !connecting &&
+                guestsHere &&
+                !chips?.length &&
+                snapshot.sessionId &&
+                directClient.current
+              ) {
                 const guest = guestMention(text, composerSnapshot.catalog);
                 if (guest) {
                   const changedFiles =
@@ -1407,7 +1572,9 @@ export function drawPaneComposer({
                       .slice(0, 40) ?? [];
                   const question = [
                     guest.question || "Review this chat and its current working changes.",
-                    changedFiles.length > 0 ? `Current changed files: ${changedFiles.join(", ")}` : undefined,
+                    changedFiles.length > 0
+                      ? `Current changed files: ${changedFiles.join(", ")}`
+                      : undefined,
                   ]
                     .filter(Boolean)
                     .join("\n\n");
@@ -1449,7 +1616,9 @@ export function drawPaneComposer({
                       callNative<string>("chat.switchModel", {
                         ...params,
                         text,
-                        attachments: shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
+                        attachments: shellContextAttachments(chips ?? [], (id) =>
+                          shellRuns.get(id),
+                        ),
                         ...(gesture ? { gesture } : {}),
                       }),
                     ),
@@ -1462,7 +1631,7 @@ export function drawPaneComposer({
               const attachments = shellContextAttachments(chips ?? [], (id) => shellRuns.get(id));
               // The folder's trust holds prompts: this one waits in the pane and goes after Trust (trustHeld.ts),
               // behind earlier held prompts so none overtakes another.
-              if (trustHolds || trustHeld.pending()) {
+              if (!paneStartPending && (trustHolds || trustHeld.pending())) {
                 // A send held for its files keeps the ticket its Enter bound.
                 trustHeld.hold(text, attachments, undefined, false, gesture);
                 return true;
@@ -1473,7 +1642,9 @@ export function drawPaneComposer({
               // A refused or failed start leaves the default.
               const sentIn = !snapshot.sessionId ? projectDraft : snapshot.summary?.cwd;
               const startedHere =
-                pickedProject.current && sentIn === pickedProject.current && !remoteChat ? sentIn : undefined;
+                pickedProject.current && sentIn === pickedProject.current && !remoteChat
+                  ? sentIn
+                  : undefined;
               // A newer folder pick made while this chat starts stays the next New Tab's default.
               const sentAt = Date.now();
               const rememberStart = () => {
@@ -1486,6 +1657,7 @@ export function drawPaneComposer({
               // One refused before any row showed comes back to the composer. A View Only chat is taken
               // over first (below), so the composer keeps its prompt meanwhile.
               if (
+                !paneStartPending &&
                 snapshot.sessionId &&
                 surfaceRef.current !== "quick" &&
                 !projectDraft &&
@@ -1493,7 +1665,12 @@ export function drawPaneComposer({
               ) {
                 // Earlier prompts still wait, one is on its way to acpmux, the page is not connected, or the
                 // chat's agent still starts (`starting`): this one goes after them (`sendInTurn`).
-                if (startingSends.busy || paneSends.direct > 0 || waitsToConnect || starting !== undefined)
+                if (
+                  startingSends.busy ||
+                  paneSends.direct > 0 ||
+                  waitsToConnect ||
+                  starting !== undefined
+                )
                   return sendInTurn();
                 const holder = composerHandle.current;
                 const sentOn = directClient.current;
@@ -1511,7 +1688,13 @@ export function drawPaneComposer({
                 // A typed reply while the chat's own question waits declines the question first, so the agent
                 // reads the reply (question/hatModel.ts, relevance fade). Its record says "Answered in chat".
                 const direct = withdrawForTypedReply(individualPermission, sentOn, () =>
-                  callNative("chat.send", { text, attachments, steer, taken: tookIt, ...(gesture ? { gesture } : {}) }),
+                  callNative("chat.send", {
+                    text,
+                    attachments,
+                    steer,
+                    taken: tookIt,
+                    ...(gesture ? { gesture } : {}),
+                  }),
                 );
                 direct.then(tookIt, tookIt);
                 direct.then(
@@ -1524,27 +1707,30 @@ export function drawPaneComposer({
                     if (keptInChat(error) || isTrustRefusal(error)) return;
                     // A prompt a harness switch handed back (harnessSwitch.ts) is in the composer already.
                     if ((error as { handedBack?: unknown } | null)?.handedBack === true) return;
-                    const giveBack = () => (composerHandle.current ?? holder)?.restore(text, attachments);
+                    const giveBack = () =>
+                      (composerHandle.current ?? holder)?.restore(text, attachments);
                     if (!lostPrompt(error)) return giveBack();
                     // Connection lost before the pane heard acpmux take it (reset, acpmux restart, pane stall
                     // recovery): acpmux may have it, and the host's journal resends if not. It stays as its own
                     // row on its way, which acpmux's record turns into the sent row, or which fails with Retry
                     // (lostPrompt.ts keepLostPrompt). Only if no connection could hold it does it return to the
                     // composer, saying why.
-                    void keepLostPrompt(error, connectedClients, sentOn, { input: text, attachments }).then(
-                      (outcome) => {
-                        // A failed row keeps the host's copy (unsentPrompts.ts) for a relaunch, as does a chat the pane
-                        // left (its store draws it, not this composer); a shown prompt is acpmux's, a given-back one the composer's.
-                        if (outcome === "failed" || outcome === "away") return;
-                        const lost = lostPrompt(error)!;
-                        sentOn?.forgetUnsentPrompt(lost.promptId);
-                        if (outcome === "shown") return promptLanded.current();
-                        // The host's journal may still send it: its record takes this copy out again.
-                        if (!giveBackUnlessRecorded(lost.promptId, { text, attachments }, giveBack)) return;
-                        const line = heldSendNotice(error, attachments);
-                        if (line) directClient.current?.notice(line);
-                      },
-                    );
+                    void keepLostPrompt(error, connectedClients, sentOn, {
+                      input: text,
+                      attachments,
+                    }).then((outcome) => {
+                      // A failed row keeps the host's copy (unsentPrompts.ts) for a relaunch, as does a chat the pane
+                      // left (its store draws it, not this composer); a shown prompt is acpmux's, a given-back one the composer's.
+                      if (outcome === "failed" || outcome === "away") return;
+                      const lost = lostPrompt(error)!;
+                      sentOn?.forgetUnsentPrompt(lost.promptId);
+                      if (outcome === "shown") return promptLanded.current();
+                      // The host's journal may still send it: its record takes this copy out again.
+                      if (!giveBackUnlessRecorded(lost.promptId, { text, attachments }, giveBack))
+                        return;
+                      const line = heldSendNotice(error, attachments);
+                      if (line) directClient.current?.notice(line);
+                    });
                   },
                 );
                 return true;
@@ -1553,7 +1739,7 @@ export function drawPaneComposer({
               // behind it (startingSends.ts). A refusal (folder trust, remote guard, sandbox) puts each back
               // in the composer. The Quick Composer and View Only chats keep the prompt until acpmux takes it.
               const queues = surfaceRef.current !== "quick" && !snapshot.summary?.watching;
-              if (queues && startingSends.busy) {
+              if (queues && startingSends.busy && !paneStartPending) {
                 startingSends.add(text, attachments, sendWhenTaken(steer === true), gesture);
                 return true;
               }
@@ -1562,7 +1748,18 @@ export function drawPaneComposer({
               // One row id throughout: drawn from the send (`withStartingPrompt`) and by the chat's client
               // once it goes. It is the id its Enter's gesture is bound to, if any (`sendThrough`).
               const promptId = gesture?.promptId ?? crypto.randomUUID();
+              const deliver = () =>
+                callNative("chat.send", {
+                  text,
+                  attachments,
+                  accepted: () => accept(true),
+                  drawnAs: promptId,
+                  steer,
+                  ...(gesture ? { gesture } : {}),
+                });
               const send = async () => {
+                // The pane is already opening the chat; let chat.send observe that start now.
+                if (paneStartPending) return deliver();
                 // While the pane reconnects, the start and prompt wait for the link: the prompt is already
                 // drawn (startingSends.ts) and nothing is refused for the link (offlineSends.ts).
                 await untilLinked();
@@ -1595,38 +1792,39 @@ export function drawPaneComposer({
                       // A queued row joins the new chat's hold (trustHeld.ts) and is sent after Trust; Start Agent
                       // and View Only chats keep it in the composer, and Trust sends it from there.
                       if (isTrustRefusal(error) && !queues) {
-                        if (trustAsk.refused(error, () => composerHandle.current?.send())) holdPrompt.current?.();
-                      } else if (isTrustRefusal(error) && trustAsk.refused(error, heldGoesAfterTrust)) {
-                        holdRefused.current(text, attachments, error, { chat: undefined, cwd: projectDraft });
+                        if (trustAsk.refused(error, () => composerHandle.current?.send()))
+                          holdPrompt.current?.();
+                      } else if (
+                        isTrustRefusal(error) &&
+                        trustAsk.refused(error, heldGoesAfterTrust)
+                      ) {
+                        holdRefused.current(text, attachments, error, {
+                          chat: undefined,
+                          cwd: projectDraft,
+                        });
                       }
                       throw error;
                     },
                   );
                 // A View Only chat taken over above answers its waiting question in the chat too.
-                const deliver = () =>
+                const deliverToShown = () =>
                   withdrawForTypedReply(
                     snapshot.sessionId ? individualPermission : undefined,
                     directClient.current,
-                    () =>
-                      callNative("chat.send", {
-                        text,
-                        attachments,
-                        accepted: () => accept(true),
-                        drawnAs: promptId,
-                        steer,
-                        ...(gesture ? { gesture } : {}),
-                      }),
+                    deliver,
                   );
                 // A new chat has no bridged session to take over: start, then (or with) the prompt.
-                if (projectDraft && !snapshot.sessionId) return startThenSend(start, deliver, Boolean(pick.harness));
-                if (!snapshot.summary?.bridged) return deliver();
+                if (projectDraft && !snapshot.sessionId)
+                  return startThenSend(start, deliverToShown, Boolean(pick.harness));
+                if (!snapshot.summary?.bridged) return deliverToShown();
                 // The bridged session's app is gone: the chat is taken over and the message stays in the
                 // composer (its send gesture is spent, so the next Return sends it). Only while the chat it
                 // was sent to is still shown.
                 const sender = directClient.current;
                 const sentTo = snapshot.sessionId;
-                const stillShown = () => directClient.current === sender && sessionIdRef.current === sentTo;
-                return deliver().catch(async (error: unknown) => {
+                const stillShown = () =>
+                  directClient.current === sender && sessionIdRef.current === sentTo;
+                return deliverToShown().catch(async (error: unknown) => {
                   if (
                     bridgeGone(error) &&
                     stillShown() &&
@@ -1649,17 +1847,22 @@ export function drawPaneComposer({
               // refusal that joined the hold (`holdRefused`) counts as taken: it waits in the queue. One lost
               // to a dropped connection is held until the host's resend shows on the next connection; only
               // one that never shows says "Not sent" and comes back (lostPrompt.ts).
-              const held = Promise.race([taken, turn.then(() => true as const)]).catch(async (error: unknown) => {
-                if (heldRefusal(error)) return true as const;
-                if (lostPrompt(error)) {
-                  if (await resentAfterLoss(error, connectedClients, sentOn)) return true as const;
-                  const line = heldSendNotice(error, attachments);
-                  if (line) directClient.current?.notice(line);
-                }
-                throw error;
-              });
+              const held = Promise.race([taken, turn.then(() => true as const)]).catch(
+                async (error: unknown) => {
+                  if (heldRefusal(error)) return true as const;
+                  if (lostPrompt(error)) {
+                    if (await resentAfterLoss(error, connectedClients, sentOn))
+                      return true as const;
+                    const line = heldSendNotice(error, attachments);
+                    if (line) directClient.current?.notice(line);
+                  }
+                  throw error;
+                },
+              );
               if (queues) {
-                startingSends.add(text, attachments, () => held, undefined, promptId, { sent: true });
+                startingSends.add(text, attachments, () => held, undefined, promptId, {
+                  sent: true,
+                });
                 return true;
               }
               held.catch(() => {
@@ -1703,7 +1906,12 @@ export function drawPaneComposer({
                 const row = startingSends.rows.find((each) => each.id === promptId);
                 const removed = startingSends.remove(promptId);
                 if (removed)
-                  restoreComposerDraft(composerHandle, heldBack, row?.text ?? text, row?.attachments ?? attachments);
+                  restoreComposerDraft(
+                    composerHandle,
+                    heldBack,
+                    row?.text ?? text,
+                    row?.attachments ?? attachments,
+                  );
                 return removed;
               }
               const removed = await removeQueued(promptId);
@@ -1731,7 +1939,9 @@ export function drawPaneComposer({
                   }
                   try {
                     const removed = await removeQueued(id);
-                    return removed ? { removed: true as const, text, attachments } : { removed: false as const };
+                    return removed
+                      ? { removed: true as const, text, attachments }
+                      : { removed: false as const };
                   } catch {
                     return { removed: false as const };
                   }
@@ -1747,12 +1957,18 @@ export function drawPaneComposer({
               // An edit adding `@computer-use` while Computer Use is not ready is refused like a send: the
               // queued prompt keeps its old text and the editor keeps the edit (CMUX-682). The typed refusal
               // (not "refused by acpmux") reopens the queue editor with the edit.
-              if (edit.op === "update" && holdsForComputerUseSetup(edit.text, false, computerUsePlace))
-                return Promise.reject(Object.assign(new Error("held"), { code: "computer_use_held" }));
+              if (
+                edit.op === "update" &&
+                holdsForComputerUseSetup(edit.text, false, computerUsePlace)
+              )
+                return Promise.reject(
+                  Object.assign(new Error("held"), { code: "computer_use_held" }),
+                );
               // Send Now and Steer run the queued text at once: held as a send is, the row stays queued.
               if (edit.op === "send_now" || edit.op === "steer") {
                 const queued = snapshot.queue.find((entry) => entry.id === promptId)?.prompt;
-                if (queued && holdsForComputerUseSetup(queued, false, computerUsePlace)) return Promise.resolve(false);
+                if (queued && holdsForComputerUseSetup(queued, false, computerUsePlace))
+                  return Promise.resolve(false);
               }
               // A held prompt's text and images change in the pane; nothing else applies.
               if (trustHeld.has(promptId)) {
@@ -1765,10 +1981,13 @@ export function drawPaneComposer({
               // sending the steered thing from the satart"). Before, the pane answered false and the row
               // waited as a queued prompt, then went as a steer once the prompts before it were taken.
               if (startingSends.owns(promptId)) {
-                if (edit.op === "update") return Promise.resolve(startingSends.edit(promptId, edit.text));
+                if (edit.op === "update")
+                  return Promise.resolve(startingSends.edit(promptId, edit.text));
                 // One whose send already went is acpmux's to steer, under the same prompt id.
                 if (edit.op === "send_now" || edit.op === "steer")
-                  return startingSends.steer(promptId) ? Promise.resolve(true) : editQueued(promptId, edit);
+                  return startingSends.steer(promptId)
+                    ? Promise.resolve(true)
+                    : editQueued(promptId, edit);
                 return Promise.resolve(false);
               }
               return editQueued(promptId, edit);
@@ -1829,14 +2048,20 @@ export function drawPaneComposer({
               // target a later keystroke could wake.
               cloudDraftMachineID.current = null;
               dropDeferredGitHub();
-              rememberNewChatPlace(computer === "local" ? { kind: "local" } : { kind: "machine", peer: computer });
-              void callNative("chat.new", computer === "local" ? {} : { peer: computer }).catch(() => undefined);
+              rememberNewChatPlace(
+                computer === "local" ? { kind: "local" } : { kind: "machine", peer: computer },
+              );
+              void callNative("chat.new", computer === "local" ? {} : { peer: computer }).catch(
+                () => undefined,
+              );
             }}
             // A Cloud or SSH chat's worktree is made on its machine, beside its repository there
             // (cmuxterm-hq#7856: whatever works on a local chat works on a Cloud chat).
             onNewWorktree={freshChat && !quick ? startInWorktree : undefined}
             onCloneRepository={
-              freshChat && !quick && !remoteChat ? (url) => cloneRepository(callNative, url) : undefined
+              freshChat && !quick && !remoteChat
+                ? (url) => cloneRepository(callNative, url)
+                : undefined
             }
             onNewProject={openEmptyProject}
             noProject={projectDraft === ""}
@@ -1911,9 +2136,13 @@ export function drawPaneComposer({
             // cloudSendAfterCheck). A page on another machine starts no Cloud chat. Cloud still picked while
             // briefly not offered stays shown, so the menu never reads This Mac while Return goes to Cloud
             // (cmux#47679).
-            {...((cloudOfferable && !onOtherMachine) || cloudPickedNotOffered ? { runMode: composerModeRows } : {})}
+            {...((cloudOfferable && !onOtherMachine) || cloudPickedNotOffered
+              ? { runMode: composerModeRows }
+              : {})}
             onBrowseFolder={
-              canMove ? () => callNative<{ cwd?: string }>("project.browse").then((result) => result?.cwd) : undefined
+              canMove
+                ? () => callNative<{ cwd?: string }>("project.browse").then((result) => result?.cwd)
+                : undefined
             }
             // A started local chat's folder is fixed (Leo 2026-10-13): its folder menu starts a new chat in
             // its own tab; a Cloud chat's folder is a label. The floating chat has no tabs. Another
@@ -1921,7 +2150,8 @@ export function drawPaneComposer({
             onNewChat={
               canMove && !quick
                 ? (cwd) => {
-                    if (!remoteChat || cwd.startsWith("/")) ignoreFailure(callNative("chat.newHere", { cwd }));
+                    if (!remoteChat || cwd.startsWith("/"))
+                      ignoreFailure(callNative("chat.newHere", { cwd }));
                   }
                 : undefined
             }
@@ -1962,7 +2192,8 @@ export function drawPaneComposer({
               machineCheck.blocked
             }
             closeOnTrustAsk={Boolean(
-              trustAsk.ask && (trustAsk.ask.state !== "decided" || trustAsk.ask.level === "untrusted"),
+              trustAsk.ask &&
+              (trustAsk.ask.state !== "decided" || trustAsk.ask.level === "untrusted"),
             )}
             // A preflight still disables sending but must not insert then remove a checking row above the
             // painted composer. Settled auth failures keep their notice.

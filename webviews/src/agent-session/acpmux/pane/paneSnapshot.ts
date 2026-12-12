@@ -3214,6 +3214,7 @@ export function paneSnapshotEffect({
         return withSendPromptAgain(target, rowId, readSendAgain(), translate);
       });
       // The harness switch runs on this client; one waiting on a connection runs now.
+      client.pendingPaneStart = () => folderContinuation.pendingSession() ?? harnessSwitch.pendingShownStart();
       switchPort = {
         turnRunning: () => client.turnRunning(),
         shown: () => client.shownSession(),
