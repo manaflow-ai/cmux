@@ -222,7 +222,6 @@ action.
 | S/CmuxNextPages/CustomizeDoctorNotice.swift:114 | Customize doctor finds problems | doctor line | untagged | Review | yes |
 | S/CmuxNextPages/CustomizeExperiments.swift:80 | Turning off experiments failed | `customizeExperiments.turnOffFailed` | untagged | no | no |
 | S/CmuxNextApps/Customization/CustomizeTryOnPage+Revert.swift:21 | Revert run | action title, 3 s | untagged | no | no: echo |
-| S/CmuxNextAgentLanes/CustomSidebarToggle.swift:65 | Custom sidebar created | `customSidebar.created` + path | untagged | no | weak |
 | S/CmuxNextApp/Handlers/KeymapHandlers.swift:47 | Base keymap applied (text from Rust `keymap_toast`) | `keymap.title` "Base Keymap: %@" | untagged | Undo when changed | yes |
 | S/CmuxNextApp/Handlers/NowPlayingCardHandlers.swift:56 | Media card off | `nowPlaying.toast.disabled` | untagged | Undo | yes |
 | S/CmuxNextApp/Handlers/FilePageHandlers.swift:83 | Editor settings copied | `filePages.editorSettings.copied` | untagged | no | no |
