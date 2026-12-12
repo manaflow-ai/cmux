@@ -589,6 +589,11 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         // stage's animation moves its rings with the field.
         fieldSurface.follow(fieldGlass.frame, cornerRadius: fieldGlass.layer.cornerRadius)
         fieldLayoutFrame.frame = fieldGlass.frame
+        // The field moved or grew: what is behind it may have changed with it.
+        if fieldGlass.frame != lastFieldFrame {
+            lastFieldFrame = fieldGlass.frame
+            fieldFrameDidChange?()
+        }
         // The edge follows the glass: the plus and the field, the recording field's taller capsule too.
         // The plus from its center and bounds (the audio stage scales it; a frame under a transform is
         // undefined).
@@ -680,14 +685,29 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         }
     }
 
+    /// Told when the field's frame changed in a layout pass (the owner reads what is behind it again).
+    var fieldFrameDidChange: (() -> Void)?
+    private var lastFieldFrame = CGRect.null
+
+    /// Messages are behind the field (`ConversationComposerBacking`): the reader is up in history, or
+    /// pulls the transcript down. The field is the system's glass then, so they show through it.
+    var messagesAreBehindField = false {
+        didSet {
+            guard messagesAreBehindField != oldValue else { return }
+            updateFieldSurface()
+        }
+    }
+
     /// The field's surface for the background behind it (the conversation's, or New Message's sheet's,
     /// `ConversationTheme.background` in this view's traits): on iOS 26 over a dark one the drawn
     /// one-line look with the glass off, else the system's glass (`ComposerFieldLook.current`). Over a
     /// conversation background (a photo, a gradient) the glass stays: it takes its look from the
-    /// picture behind it, which no drawn color can follow. The text view and everything in the
+    /// picture behind it, which no drawn color can follow. So it does with messages behind the field
+    /// (``messagesAreBehindField``): the drawn look is the glass over the plain background, and over
+    /// a bubble it was an opaque box. The text view and everything in the
     /// glass's content view stay as they are, so the keyboard stays up through an appearance change.
     func updateFieldSurface() {
-        let look = traitCollection.isOverConversationBackdrop ? nil : ComposerFieldLook.current(
+        let look = traitCollection.isOverConversationBackdrop || messagesAreBehindField ? nil : ComposerFieldLook.current(
             over: ConversationTheme.background.resolvedColor(with: traitCollection),
             reduceTransparency: UIAccessibility.isReduceTransparencyEnabled,
             increasedContrast: traitCollection.accessibilityContrast == .high)

@@ -29,10 +29,13 @@ fn main() {
             println!("cargo:rerun-if-changed={}", path.display());
             // Forward slashes: packed_str! takes a plain literal, which a Windows path's
             // escaped backslashes are not, and every platform reads `/`.
-            let source = path.display().to_string().replace('\\', "/");
+            // Relative to CARGO_MANIFEST_DIR, not this checkout's absolute path: the generated
+            // file's bytes are then the same at every checkout path and on every machine, so a
+            // compile cache keyed on its contents hits there (scripts/measure/build-key-determinism.py).
+            let source = format!("js/{}", file.replace('\\', "/"));
             let _ = writeln!(
                 out,
-                "static {constant}_{index}: PackedStr = packed_str!(include_str!({source:?}));"
+                "static {constant}_{index}: PackedStr = packed_str!(include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/{source}\")));"
             );
             let _ = writeln!(table, "    ({file:?}, &{constant}_{index}),");
         }
@@ -41,8 +44,10 @@ fn main() {
     }
     let guide = dir.join("guide.md");
     println!("cargo:rerun-if-changed={}", guide.display());
-    let _ =
-        writeln!(out, "pub static GUIDE: &str = include_str!({:?});", guide.display().to_string());
+    let _ = writeln!(
+        out,
+        "pub static GUIDE: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/js/guide.md\"));"
+    );
     let target = Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("js_bundle.rs");
     std::fs::write(&target, out).expect("write js_bundle.rs");
 }

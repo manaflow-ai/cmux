@@ -40,6 +40,8 @@ runs:
         REF: ${{ inputs.ref }}
       run: |
         set -euo pipefail
+        # continue-on-error shows a failed shadow as green; say it in the annotations and the summary.
+        trap 'echo "::warning title=signer shadow::failed at line $LINENO (exit $?); nothing reached the sign workers"; echo "### Signer shadow failed at line $LINENO" >> "$GITHUB_STEP_SUMMARY"' ERR
         app=prepared-app-handoff/cmux-prepared-app.tar.gz
         [[ -f "$app" ]] || { echo "::warning title=signer shadow::no $app: nothing to sign"; exit 0; }
         digest="$(shasum -a 256 "$app" | awk '{print $1}')"
@@ -51,7 +53,7 @@ runs:
           exit 0
         fi
         started=$(date +%s)
-        "$client" artifact-put --file "$app" --sha256 "$digest" --lane "$lane"
+        "$client" artifact-put --sha256 "$digest" --lane "$lane" "$app"
         echo "signer shadow: uploaded sha256:$digest in $(( $(date +%s) - started )) s"
         "$client" run --class light --os macos --repo "$GITHUB_REPOSITORY" --ref "$REF" \
           --script scripts/ci/nightly-sign-shadow.sh --input "prepared-app=sha256:$digest" --workspace "$lane" \
