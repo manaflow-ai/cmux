@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ast
 import collections
+import concurrent.futures
 import functools
 import importlib.util
 import json
@@ -549,11 +550,15 @@ class ScriptModuleLoadTests(unittest.TestCase):
                     "tests/test_ci_guard_check_isolation.py", "scripts/cmux-next/tests/test_build_names.py")
         for rel in required:
             self.assertIn(rel, shared)
-        for order in (shared, list(reversed(shared))):
+        # The two orders are two fresh interpreters that share nothing: run them at once (each was over a minute).
+        orders = (shared, list(reversed(shared)))
+        with concurrent.futures.ThreadPoolExecutor(len(orders)) as pool:
+            runs = [pool.submit(subprocess.run, [sys.executable, "-c", ONE_OBJECT_PER_FILE, str(ROOT), json.dumps(order)],
+                                cwd=ROOT, capture_output=True, text=True, timeout=600,
+                                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}) for order in orders]
+        for order, run in zip(orders, runs):
             with self.subTest(first=order[0]):
-                done = subprocess.run([sys.executable, "-c", ONE_OBJECT_PER_FILE, str(ROOT), json.dumps(order)],
-                                      cwd=ROOT, capture_output=True, text=True, timeout=600,
-                                      env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+                done = run.result()
                 self.assertEqual(done.returncode, 0, done.stderr[-4000:])
                 result = json.loads(done.stdout.strip().splitlines()[-1])
                 self.assertEqual(result["two"], {})

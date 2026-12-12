@@ -44,12 +44,12 @@ CALLEE = ROOT / ".github/workflows/cmux-next-compile-preflight.yml"
 ROUTER = ROOT / ".github/workflows/pr-router.yml"
 MANIFEST = ROOT / "scripts/ci/pr_router.json"
 
-spec = importlib.util.spec_from_file_location("compile_preflight", SCRIPT)
-cp = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(cp)
-router_spec = importlib.util.spec_from_file_location("pr_router", ROOT / "scripts/ci/pr_router.py")
-router = importlib.util.module_from_spec(router_spec)
-router_spec.loader.exec_module(router)
+# Imported by name, never loaded by path: other tests import both, and a second module object of one file is what
+# tests/test_script_module_loads.py refuses (a patch of one is not seen through the other).
+if str(ROOT / "scripts/ci") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts/ci"))
+import compile_preflight as cp  # noqa: E402
+import pr_router as router  # noqa: E402
 
 # NIGHTLY run 45907763450 (feat-cmux-next 0b7f5de6, after cmux#57269), the web bundle build's own lines.
 NIGHTLY_57269 = """\
