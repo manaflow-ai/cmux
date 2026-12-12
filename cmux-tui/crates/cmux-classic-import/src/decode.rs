@@ -467,15 +467,23 @@ fn tab(panel: &Map<String, Value>, checkpoint: impl FnOnce() -> Option<String>) 
 
 /// Only carry the provider's account folder. Never trust a snapshot's command or flags.
 fn account_directory(value: &Map<String, Value>, kind: &str) -> Option<String> {
-    let key = if kind == "codex" { "CODEX_HOME" } else { "CLAUDE_CONFIG_DIR" };
+    let key = match kind {
+        "codex" => "CODEX_HOME",
+        "claude" => "CLAUDE_CONFIG_DIR",
+        _ => return None,
+    };
     let path = value.get("environment")?.get(key)?.as_str()?;
     (path.starts_with('/') && path.len() <= 4096 && !path.chars().any(char::is_control))
         .then(|| path.to_string())
 }
 
+fn terminal_harness(value: &Map<String, Value>) -> Option<&str> {
+    value.get("kind")?.as_str().filter(|kind| crate::model::terminal_resume(kind).is_some())
+}
+
 fn running_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Option<Agent> {
     let value = terminal.get("agent")?.as_object()?;
-    let kind = value.get("kind")?.as_str().filter(|kind| matches!(*kind, "claude" | "codex"))?;
+    let kind = terminal_harness(value)?;
     let session = non_empty(value, &["sessionId", "session_id"])?;
     let binding = terminal.get("resumeBinding").and_then(Value::as_object);
     let matching = binding.is_none_or(|binding| {
@@ -517,7 +525,7 @@ fn ended_agent(binding: Option<&Value>, directory: Option<&str>) -> Option<Agent
     if flavor.unwrap_or("local") != "local" {
         return None;
     }
-    let kind = binding.get("kind")?.as_str().filter(|kind| matches!(*kind, "claude" | "codex"))?;
+    let kind = terminal_harness(binding)?;
     let session = binding.get("checkpointId")?.as_str().filter(|id| !id.is_empty())?;
     Some(Agent {
         auto_resume: false,
