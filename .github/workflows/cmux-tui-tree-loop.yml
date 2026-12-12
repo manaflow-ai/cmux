@@ -38,10 +38,7 @@ jobs:
   # ci-stable; this job uploads it, so the lay step below runs ci-stable, not cmux's own copy.
   # Guard: tests/test_ci_infra_overlay_steps.py.
   ci-infra-overlay:
-    # Only when a job that lays it will run: a run whose every reader skips (a label or edit event) takes no runner
-    # for the fetch (2026-12-12: 2239 of 2386 cmux-lane-host-linux queued jobs were overlay fetches).
-    if: >-
-      ${{ (github.repository == 'manaflow-ai/cmux' && vars.CMUX_TUI_TREE_LOOP != 'off') }}
+    if: ${{ github.repository == 'manaflow-ai/cmux' && vars.CMUX_TUI_TREE_LOOP != 'off' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-tui-tree-loop
