@@ -159,7 +159,7 @@ pub fn activate(pid: i32) -> bool {
 }
 
 /// A running, not terminated app with `bundle_id`.
-fn running(bundle_id: &str) -> Option<RunningApp> {
+pub(super) fn running(bundle_id: &str) -> Option<RunningApp> {
     autoreleasepool(|_| {
         let cls = AnyClass::get(c"NSRunningApplication")?;
         let id = Cf::string(bundle_id)?;
@@ -1101,6 +1101,15 @@ const SERVICES_WAIT: Duration = Duration::from_secs(7);
 /// and whether it exited 0, or None when it did not finish within
 /// PBS_TIMEOUT (then the whole group is killed and reaped).
 fn run_bounded(program: &str, args: &[&str]) -> Option<(String, bool)> {
+    run_bounded_within(program, args, PBS_TIMEOUT)
+}
+
+/// [`run_bounded`] with its own limit, for the output and again for the exit.
+pub(super) fn run_bounded_within(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> Option<(String, bool)> {
     use std::io::Read;
     // Its own process group, so a timeout kills it and anything it started
     // (a grandchild holding the pipe would keep the reader alive).
@@ -1130,7 +1139,7 @@ fn run_bounded(program: &str, args: &[&str]) -> Option<(String, bool)> {
         let _ = tx.send(stdout.read_to_string(&mut out).ok().map(|_| out));
     });
     let out = match reader {
-        Ok(_) => rx.recv_timeout(PBS_TIMEOUT).ok().flatten(),
+        Ok(_) => rx.recv_timeout(timeout).ok().flatten(),
         Err(_) => None,
     };
     let Some(out) = out else {
@@ -1138,7 +1147,7 @@ fn run_bounded(program: &str, args: &[&str]) -> Option<(String, bool)> {
         return None;
     };
     // The exit, bounded by an event wait (it reaps the child when it ends).
-    match child.wait_timeout(PBS_TIMEOUT) {
+    match child.wait_timeout(timeout) {
         Ok(Some(status)) => Some((out, status.success())),
         _ => {
             kill_group(&mut child);
