@@ -135,6 +135,8 @@ final class ScreenContentView: NSView {
 
     override func setFrameSize(_ newSize: NSSize) {
         let changed = newSize != frame.size
+        let liveResize = window?.inLiveResize == true
+        let keepsCameraMotion = liveResize && !isUserScrolling && (scroll.value != scroll.target || scroll.velocity != 0)
         super.setFrameSize(newSize)
         // Never laid out: its first pass (the root's sync, `update(layout:)`) lays out at this size, once.
         guard changed, reconciledScale != nil else { return }
@@ -143,7 +145,7 @@ final class ScreenContentView: NSView {
         if isHidden {
             needsReconcileOnShow = true
         } else {
-            reconcileAndScroll(keepsMotion: hasMotion && window?.inLiveResize != true)
+            reconcileAndScroll(keepsMotion: hasMotion && !liveResize, keepsCameraMotion: keepsCameraMotion)
             // A sidebar toggle's slide resizes the screen: its first frame, or a move of a transition settling.
             noteTimedResize()
         }
@@ -201,13 +203,11 @@ final class ScreenContentView: NSView {
     /// A window resize: frames snap (or, `keepsMotion`, a running spring is carried into the new size: each frame and
     /// its target move together, `AnimatedFrame.rebase`, so the panes follow the resize in this frame and only what
     /// the spring had left still springs), and the scroll keeps the focused column in place on screen, then fits it (L7).
-    fileprivate func reconcileAndScroll(keepsMotion: Bool = false) {
-        // A live window resize snaps pane frames, but an already-running camera spring must keep going. The resize
-        // flag only controls pane rebasing, so retain the camera's motion separately for the scroll sync below.
-        let keepsCameraMotion = keepsMotion || (!isUserScrolling && (scroll.value != scroll.target || scroll.velocity != 0))
+    fileprivate func reconcileAndScroll(keepsMotion: Bool = false, keepsCameraMotion: Bool = false) {
         zoomDim.end() // the screen's size changed: the dim was placed for the old one
         reconcile(animated: keepsMotion, rebasing: keepsMotion, presents: false)
-        if !(syncScroll(focused: lastFocused, source: .programmatic, mode: context.model.centerFocusedColumn, animated: keepsCameraMotion) && hasMotion) { holdsContentForKeyResize = false } // a snap
+        if !(syncScroll(focused: lastFocused, source: .programmatic, mode: context.model.centerFocusedColumn,
+                        animated: keepsMotion, stripAnimated: keepsCameraMotion) && hasMotion) { holdsContentForKeyResize = false } // a snap
     }
 
     // MARK: Model updates
