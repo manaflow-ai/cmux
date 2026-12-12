@@ -203,7 +203,13 @@ public final class ChiefBenchRunner {
             state["viewport"] = Double(frame.viewportHeight)
             if let rowsOldest = frame.rowsOldestSeq { state["rowsOldest"] = rowsOldest }
         }
-        if let controller { state["atNewest"] = controller.benchIsAtNewest }
+        if let controller {
+            state["atNewest"] = controller.benchIsAtNewest
+            // The header's bottom edge on screen, and the room the transcript keeps under it for a
+            // host's pinned row (Chief's bar): none while no bar shows.
+            state["headerBottom"] = Double(controller.view.convert(CGPoint(x: 0, y: controller.headerMaxY), to: nil).y)
+            state["headerRoom"] = Double(controller.headerAccessoryRoom)
+        }
         if let head { state["head"] = head }
         guard let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) else { return }
         try? data.write(to: URL(fileURLWithPath: channel + ".state"), options: .atomic)
