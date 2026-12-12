@@ -61,6 +61,10 @@ def mutation_value(result: Any) -> dict[str, Any]:
     return {
         "workspace_id": str(snapshot.id),
         "name": snapshot.name,
+        "pinned": snapshot.pinned,
+        "group_id": snapshot.group_id,
+        "group_name": snapshot.group_name,
+        "sidebar_position": snapshot.sidebar_position,
         "generation": result.generation,
         "revision": str(result.revision),
         "replayed": result.replayed,
