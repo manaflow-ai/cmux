@@ -66,7 +66,9 @@ EOF
 load_pids=()
 if [ "$LOAD" = 1 ]; then
   for _ in $(seq $(( CPUS * 4 ))); do sh -c 'while :; do :; done' & load_pids+=($!); done
-  for _ in 1 2; do sh -c 'while :; do dd if=/dev/zero of=/tmp/fsync-$$ bs=1M count=1 conv=fsync 2>/dev/null; done' & load_pids+=($!); done
+  # The fsync writers write in this run's own mktemp folder (the working directory), never a guessable /tmp name
+  # (tests/test_ci_noclobber_sweep.py).
+  for _ in 1 2; do sh -c 'while :; do dd if=/dev/zero of="$PWD/fsync-$$" bs=1M count=1 conv=fsync 2>/dev/null; done' & load_pids+=($!); done
 fi
 
 descendants() {  # pid: every descendant pid
