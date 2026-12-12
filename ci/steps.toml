@@ -586,6 +586,8 @@ inputs = [
   "tests/test_ci_linux_single_size.py",
   "tests/test_ci_no_single_size_pins.py",
   "tests/test_ci_workflow_file_size.py",
+  "tests/test_ci_workflow_growth_warn.py",
+  "scripts/ci/workflow_growth_warn.py",
   "scripts/ci/new_red_only.sh",
 ]
 run = '''
@@ -618,6 +620,10 @@ for p in "${pids[@]}"; do
   fi
   scripts/ci/new_red_only.sh "workflow shape guard $t" -- python3 "tests/test_ci_$t.py" || status=1
 done
+# Advisory, never the step's status: a ::warning naming the pull request (or its head commit) that grows a workflow
+# by more than 5,000 bytes, while it is open, ahead of the 480,000-byte guard above (nightly.yml regrew 4.5 KB past
+# it within two hours on 2026-12-11).
+python3 scripts/ci/workflow_growth_warn.py "$(git rev-parse HEAD^1)" --pr "${GATE_PR:-${PR_NUMBER:-}}" || true
 exit "$status"
 '''
 
