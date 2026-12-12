@@ -154,6 +154,33 @@ test("dragging the edge sets the pane's width once a frame, and the release save
   expect(localStorage.getItem("test.list")).toBeNull();
 });
 
+test("every second click in a rapid click run resets the width without a stale drag write", () => {
+  const doc = render(
+    <div className="pane">
+      <SplitEdge side="right" property="--list-width" storageKey="test.click-run" min={160} max={400} />
+    </div>,
+  );
+  const pane = doc.querySelector<HTMLElement>(".pane")!;
+  const edge = doc.querySelector(".ui-split-edge")!;
+  place(pane, 0, 200);
+  pointer(edge, "pointerdown", 200);
+  pointer(edge, "pointermove", 300);
+  flushFrames();
+  pointer(edge, "pointerup", 300);
+  expect(pane.style.getPropertyValue("--list-width")).toBe("300px");
+  expect(localStorage.getItem("test.click-run")).toBe("300");
+
+  // The browser's click detail increments across one click run. The second click is the
+  // double-click boundary, and the fourth click must reset again after a second rapid pair.
+  for (const detail of [2, 4])
+    act(() => edge.dispatchEvent(new MouseEvent("click", { bubbles: true, detail })));
+  flushFrames();
+  expect(pane.style.getPropertyValue("--list-width")).toBe("");
+  expect(localStorage.getItem("test.click-run")).toBeNull();
+  expect(pane.dataset.splitResizing).toBeUndefined();
+  expect(doc.documentElement.dataset.splitResizing).toBeUndefined();
+});
+
 test("a saved width is on the parent before the first paint, and leaves with the edge", () => {
   render(<div />);
   localStorage.setItem("test.share", "35");

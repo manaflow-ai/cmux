@@ -159,6 +159,30 @@ export function SplitEdge({ side, property, storageKey, unit = "px", min, max, o
     delete handle.current?.parentElement?.dataset.splitResizing;
     delete document.documentElement.dataset.splitResizing;
   };
+  const reset = () => {
+    const state = drag.current;
+    const element = target();
+    // A browser can deliver the click that completes a double-click before the synthetic
+    // `dblclick`, and a lost pointer release can leave the press watcher active. Clear every
+    // pending write and marker before restoring the default so an old drag cannot put the
+    // custom width back after the reset.
+    stopPress.current?.();
+    stopPress.current = undefined;
+    if (state) {
+      cancelAnimationFrame(state.frame);
+      state.undeclare();
+      drag.current = undefined;
+      delete handle.current?.parentElement?.dataset.splitResizing;
+      delete document.documentElement.dataset.splitResizing;
+    }
+    // The click and dblclick events for one gesture can both arrive. Once the width is already
+    // at its default, the second event has no move to declare and is intentionally a no-op.
+    const hasWidth = !!element?.style.getPropertyValue(property) || readStored(storageKey) !== undefined;
+    if (!state && !hasWidth) return;
+    declareSplitResize("split edge reset");
+    apply(undefined);
+    writeStored(storageKey, undefined);
+  };
   return (
     <div
       ref={handle}
@@ -200,11 +224,13 @@ export function SplitEdge({ side, property, storageKey, unit = "px", min, max, o
             apply(state.value);
           });
       }}
-      onDoubleClick={() => {
-        declareSplitResize("split edge reset");
-        apply(undefined);
-        writeStored(storageKey, undefined);
+      // `click.detail` keeps every second click in a rapid click run equalizing, including the
+      // fourth click after two consecutive double-clicks. Some WebKit paths omit `dblclick` when
+      // the pointer press is captured, so the detail path is the reliable event boundary.
+      onClick={(event) => {
+        if (event.detail >= 2 && event.detail % 2 === 0) reset();
       }}
+      onDoubleClick={reset}
     />
   );
 }
