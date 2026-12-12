@@ -570,6 +570,10 @@
 .cv-annotation-list__row + .cv-annotation-list__row {
   border-top: 1px solid var(--cv-annotation-edge);
 }
+.cv-annotation-list__row--single .cv-annotation-list__quote,
+.cv-annotation-list__row--single .cv-annotation-list__comment {
+  margin-inline-start: 0;
+}
 /* One line: the pin's number, the crop, the tag, then edit and delete at the end. */
 /* The 20 px number and a 4 px gap put the quote and comment at 24, on the spacing scale. */
 .cv-annotation-list__head {

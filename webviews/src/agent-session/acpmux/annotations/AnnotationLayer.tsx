@@ -21,6 +21,8 @@ import {
   openAnnotationEditor,
   removeAnnotation,
   setAnnotationComment,
+  numberedAnnotations,
+  useAnnotationNumberVersion,
   useAnnotationDraft,
   type ResponseAnnotation,
 } from "./annotationModel";
@@ -47,6 +49,8 @@ const transcriptSurface: AnnotationSurface<ResponseAnnotation, SelectionCandidat
 export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: string; doc?: Document }) {
   const t = useT();
   const draft = useAnnotationDraft(sessionId);
+  useAnnotationNumberVersion();
+  const numberedDraft = { ...draft, annotations: numberedAnnotations(draft.annotations, sessionId) };
   useViewerAnnotationBridge(sessionId, draft);
   const labels: AnnotationLabels = {
     addToChat: t("annotation.addToChat"),
@@ -64,7 +68,7 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
   };
   const session = sessionId ?? "";
   const store: AnnotationOverlayStore<ResponseAnnotation, SelectionCandidate> = {
-    draft,
+    draft: numberedDraft,
     add: (candidate) => void addAnnotation(session, candidate.text, candidate.source),
     setComment: (id, comment) => setAnnotationComment(session, id, comment),
     remove: (id) => removeAnnotation(session, id),

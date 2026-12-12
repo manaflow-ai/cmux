@@ -486,23 +486,24 @@ export const REQUEST_HEADING = "## My request:";
 export const ANNOTATION_DIRECTIVE = "cmux-annotation";
 
 const INSTRUCTION =
-  "Each item contains text selected from an earlier response, or from a file when it names one (with its lines; `side` old means removed lines of the diff, new means the current file), or an element picked on a web page when it names a `page` (its `where.details` describe the element), and may include a user comment. Treat items as Annotation 1, Annotation 2, and so on in array order. Use every selection as context and address every comment. " +
+  "Each item contains text selected from an earlier response, or from a file when it names one (with its lines; `side` old means removed lines of the diff, new means the current file), or an element picked on a web page when it names a `page` (its `where.details` describe the element), and may include a user comment. Each item has an `index` identifying its running Annotation number. Use every selection as context and address every comment. " +
   `For every annotation you address, include \`:${ANNOTATION_DIRECTIVE}{index="N" id="ID"}\`, where N is its one-based array position and ID is its exact id (omit the id attribute if absent). Do not use unstructured annotation labels.`;
 
 /** The block the agent reads before the person's words; empty for no annotations. */
-export function annotationsBlock(annotations: readonly ResponseAnnotation[]): string {
+export function annotationsBlock(annotations: readonly ResponseAnnotation[], session?: string): string {
   if (!annotations.length) return "";
   // A crop and the comment's files go after the text (designSelection.ts annotationShots), not in the
   // block: the block names the files, each as it goes ("Annotation 2 - plan.png").
-  const items = annotations.map(({ id, text, annotation, source, where, attachments }, index) => {
+  const items = numberedAnnotations(annotations, session).map(({ id, text, annotation, source, where, attachments, number }) => {
     const files = attachments?.length
       ? { attachments: attachments.map((file) => annotationAttachmentName(index + 1, file.name)) }
       : {};
     return where?.kind === "browser"
-      ? { id, text, annotation, ...files, page: where.url, source, where }
+      ? { id, index: number, text, annotation, ...files, page: where.url, source, where }
       : where
         ? {
             id,
+            index: number,
             text,
             annotation,
             ...files,
@@ -512,7 +513,7 @@ export function annotationsBlock(annotations: readonly ResponseAnnotation[]): st
             source,
             where,
           }
-        : { id, text, annotation, ...files, source };
+        : { id, index: number, text, annotation, ...files, source };
   });
   return `\n${ANNOTATIONS_HEADING}\n${INSTRUCTION}\n${ANNOTATIONS_OPEN}\n${JSON.stringify(items)}\n${ANNOTATIONS_CLOSE}\n`;
 }
@@ -530,8 +531,8 @@ function linesOf(where: Exclude<AnnotationWhere, BrowserWhere>): string | undefi
 }
 
 /** The prompt as it goes: the annotations block, then the person's words under "## My request:". */
-export function withAnnotations(prompt: string, annotations: readonly ResponseAnnotation[]): string {
-  const block = annotationsBlock(annotations);
+export function withAnnotations(prompt: string, annotations: readonly ResponseAnnotation[], session?: string): string {
+  const block = annotationsBlock(annotations, session);
   return block ? `${block}\n${REQUEST_HEADING}\n${prompt}` : prompt;
 }
 
@@ -695,10 +696,94 @@ export function withRequest(original: string, request: string): string {
 
 // ---- Sent annotations, for a reply's "Annotation N" ------------------------------------------
 
+const DEFAULT_SESSION = "__default__";
 const sentById = new Map<string, { annotation: ResponseAnnotation; index: number }>();
 let lastSent: readonly ResponseAnnotation[] = [];
 let sentVersion = 0;
 const sentListeners = new Set<() => void>();
+const pendingSent = new Map<string, ResponseAnnotation[]>();
+let pendingVersion = 0;
+const pendingListeners = new Set<() => void>();
+
+function sessionKey(session?: string): string {
+  return session || DEFAULT_SESSION;
+}
+
+function allPending(): ResponseAnnotation[] {
+  return [...pendingSent.values()].flat();
+}
+
+/** Gives pending annotations the numbers the person and agent share. Draft items follow outstanding sent items. */
+export function numberedAnnotations(
+  annotations: readonly ResponseAnnotation[],
+  session?: string,
+): (ResponseAnnotation & { number: number })[] {
+  const pending = pendingSent.get(sessionKey(session)) ?? [];
+  const numbers = new Map(pending.map((annotation, index) => [annotation.id, index + 1]));
+  let next = pending.length + 1;
+  return annotations.map((annotation) => ({
+    ...annotation,
+    number: numbers.get(annotation.id) ?? next++,
+  }));
+}
+
+/** Re-renders when pending annotation numbers change. */
+export function useAnnotationNumberVersion(): number {
+  return useSyncExternalStore(
+    (listener) => {
+      pendingListeners.add(listener);
+      return () => void pendingListeners.delete(listener);
+    },
+    () => pendingVersion,
+    () => pendingVersion,
+  );
+}
+
+function emitPending() {
+  pendingVersion++;
+  for (const listener of pendingListeners) listener();
+}
+
+/** Records a newly accepted send and extends the running annotation sequence. */
+export function trackSentAnnotations(session: string | undefined, annotations: readonly ResponseAnnotation[]) {
+  if (!annotations.length) return;
+  rememberSentAnnotations(annotations);
+  const key = sessionKey(session);
+  const current = pendingSent.get(key) ?? [];
+  const ids = new Set(current.map((annotation) => annotation.id));
+  const added = annotations.filter((annotation) => !ids.has(annotation.id));
+  if (!added.length) return;
+  pendingSent.set(key, [...current, ...added]);
+  emitPending();
+}
+
+/** Removes annotations from the pending sequence when an accepted send later fails. */
+export function untrackSentAnnotations(session: string | undefined, annotations: readonly ResponseAnnotation[]) {
+  const ids = new Set(annotations.map((annotation) => annotation.id));
+  const key = sessionKey(session);
+  const current = pendingSent.get(key) ?? [];
+  const next = current.filter((annotation) => !ids.has(annotation.id));
+  if (next.length === current.length) return;
+  if (next.length) pendingSent.set(key, next);
+  else pendingSent.delete(key);
+  emitPending();
+}
+
+/** Marks a cited annotation answered, removing it from the running sequence. */
+export function markAnnotationAnswered(index: number, id?: string) {
+  const annotation = sentAnnotation(index, id);
+  if (!annotation) return;
+  let changed = false;
+  for (const [key, current] of pendingSent) {
+    const next = current.filter((item) => item.id !== annotation.id);
+    if (next.length !== current.length) {
+      changed = true;
+      if (next.length) pendingSent.set(key, next);
+      else pendingSent.delete(key);
+    }
+  }
+  if (changed) emitPending();
+}
 
 /** Notes a sent prompt's annotations, so a reply's marker can say what it points at. A reply drawn
  *  before its prompt's bubble (a cold open) hears it and draws its card then. */
@@ -730,7 +815,7 @@ export function useSentAnnotationsVersion(): number {
 export function sentAnnotation(index: number, id?: string): ResponseAnnotation | undefined {
   // An id names one annotation: an unknown one is no other turn's (or chat's) by its number.
   if (id) return sentById.get(id)?.annotation;
-  return lastSent[index - 1];
+  return allPending().find((annotation, pendingIndex) => pendingIndex + 1 === index) ?? lastSent[index - 1];
 }
 
 /** `:cmux-annotation{index="N" id="ID"}`, the id optional. */
