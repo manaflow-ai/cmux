@@ -340,6 +340,8 @@ export type CloudPageVariant = VariantBase & {
   spendCap?: NonNullable<import("../pages/cloud/ops").CloudPlan["spend_cap"]>;
   /** Member's monthly budget is spent: a start or create is refused. */
   memberBudget?: { spent_usd: number; limit_usd: number };
+  /** The server serves Cloud start timings (a DEV or NIGHTLY build): the sample traces, else none. */
+  startTraces?: boolean;
   /** Plan hours and spend limit (RFD 0081); set, the default-off switch turns on. */
   pool?: import("../pages/cloud/pool").PoolStanding;
   /** Turns the default-off spend-limit switch on without a pool (the usage allowance shows under This month). */

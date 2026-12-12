@@ -11,6 +11,7 @@ import { NewTabOps } from "../../pages/apps/UseAsNewTab";
 import type { PortForward } from "../../pages/cloud/ops";
 import { CloudOps, ACTION_RUN as CLOUD_ACTION_RUN, PAGE_COMMAND as CLOUD_PAGE_COMMAND } from "../../pages/cloud/ops";
 import { MockCloudProvider } from "../../pages/cloud/mockProvider";
+import { sampleTraceList, sampleTraces } from "../../pages/cloud/startTraceFixtures";
 import { ACTION_RUN as CHANGELOG_ACTION_RUN, ChangelogOps } from "../../pages/changelog/types";
 import { MockChangelogProvider } from "../../pages/changelog/mockProvider";
 import { PAINT_AFTER_NAME } from "../../pages/shared/paintGate";
@@ -436,6 +437,10 @@ export async function mountCloudPage(state: CloudPageVariant, _context: StageCon
   if (state.retentionForbidden) provider.retentionForbidden = true;
   if (state.spendCap) provider.spendCap = { ...state.spendCap };
   if (state.memberBudget) provider.memberBudget = { ...state.memberBudget };
+  if (state.startTraces) {
+    const now = Date.now();
+    provider.startTraces = { list: sampleTraceList(now), traces: sampleTraces(now) };
+  }
   // The page reads auth again on its own after a failure: an error frame keeps failing, or it heals at once.
   if (state.mode === "error") provider.failAlways = CloudOps.authStatus;
   if (state.pool) provider.pool = { ...state.pool };
