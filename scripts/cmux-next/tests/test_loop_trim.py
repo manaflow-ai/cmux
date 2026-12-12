@@ -86,13 +86,16 @@ class KeepWarmDiskWatch(unittest.TestCase):
         self.assertIsNone(w.tripped)
         self.assertEqual(stopped, [])
 
-    def test_the_stop_bound_defaults_to_half_the_floor(self):
+    def test_the_stop_bound_is_half_the_floor_but_never_under_the_fleet_floor(self):
         with patch.dict(os.environ, {"LOOP_DISK_FLOOR_GB": "20"}, clear=False):
             os.environ.pop("LOOP_DISK_STOP_GB", None)
             orig = (loop.DISK_FLOOR_GB, loop.DISK_STOP_GB)
             try:
                 loop.apply_size_bounds()
-                self.assertEqual(loop.DISK_STOP_GB, 10.0)
+                self.assertEqual(loop.DISK_STOP_GB, loop.FLEET_FLOOR_GB)  # a 20 GiB floor gave a 10 GiB stop
+                os.environ["LOOP_DISK_FLOOR_GB"] = "80"
+                loop.apply_size_bounds()
+                self.assertEqual(loop.DISK_STOP_GB, 40.0)
             finally:
                 loop.DISK_FLOOR_GB, loop.DISK_STOP_GB = orig
 
