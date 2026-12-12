@@ -275,6 +275,7 @@ mod model_lists;
 mod model_options;
 mod model_probe;
 mod models_view;
+mod muse_effort;
 mod outside_hooks;
 mod turn_terminal;
 use message_key::message_key;

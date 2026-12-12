@@ -700,11 +700,12 @@ test("an owner sees no team connections section", async () => {
   expect(card(rendered).textContent).not.toContain("No organization connections yet.");
 });
 
-test("an owner's members switch sends the policy change", async () => {
+test("an owner sees no connection policy or member rules on Models", async () => {
   const rendered = await render(mockModels.macLogins);
-  const row = card(rendered).querySelector<HTMLElement>('[data-models-row="chooseRunout"]')!;
-  await click(row.querySelector('[role="switch"]')!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "members", chooseRunout: true }]);
+  expect(card(rendered).querySelector('[data-models-section="policy"]')).toBeNull();
+  expect(card(rendered).querySelector('[data-models-section="members"]')).toBeNull();
+  expect(card(rendered).querySelector('[data-models-row="spread"]')).toBeNull();
+  expect(card(rendered).textContent).not.toContain("Spread usage across my subscriptions");
 });
 
 test("Escape closes an in-flight device dialog and cancels the attempt", async () => {
