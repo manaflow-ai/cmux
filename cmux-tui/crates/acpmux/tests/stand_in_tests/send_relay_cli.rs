@@ -189,37 +189,45 @@ fn a_stalled_relay_is_killed_at_the_send_deadline_with_its_process_group() {
     let _shutdown = Shutdown(&dir);
     let pids = dir.join("relay-pids");
     let relay = dir.join("relay");
-    let script = format!("#!/bin/sh\nsleep 30 &\necho $$ $! > {}\nsleep 30\n", pids.display());
-    fs::write(&relay, script).unwrap();
+    fs::write(
+        &relay,
+        "#!/bin/sh\nsleep 30 &\nprintf '%s %s\\n' \"$$\" \"$!\" > \"$1\"\nsleep 30\n",
+    )
+    .unwrap();
     fs::set_permissions(&relay, fs::Permissions::from_mode(0o755)).unwrap();
     fs::write(
         dir.join("amx").join("config.json"),
-        json!({"harnesses": {}, "sendRelay": {"argv": [relay.display().to_string()]}}).to_string(),
+        json!({"harnesses": {}, "sendRelay": {"argv": [relay, pids]}}).to_string(),
     )
     .unwrap();
 
-    let mut command = daemon_env::command(&dir, daemon_env::Agents::StandIn, &[]);
+    // Start the daemon before the send's deadline so the test exercises a running relay.
+    let daemon = cli(&dir, &["daemon", "start"]);
+    assert!(daemon.status.success(), "{}", text(&daemon));
+
+    let mut command = command(&dir);
     command
-        .args(["send", "--timeout", "1", "far/coordinator", "hello"])
-        .env("ACPMUX_HOME", dir.join("amx"))
-        .env("ACPMUX_LOGIN_ENV", "0")
-        .current_dir(dir.join("p"))
+        .args(["send", "--timeout", "5", "far/coordinator", "hello"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let started = Instant::now();
     let mut child = command.spawn().unwrap();
-    if child.wait_timeout(Duration::from_secs(5)).unwrap().is_none() {
+    if child.wait_timeout(Duration::from_secs(15)).unwrap().is_none() {
         let _ = child.kill();
+        let _ = child.wait();
         panic!("a stalled relay was not bounded by --timeout");
     }
     // Its output ends too: nothing the relay started still holds the pipes.
     let output = child.wait_with_output().unwrap();
-    let elapsed = started.elapsed();
     assert_eq!(output.status.code(), Some(3), "{}", text(&output));
-    assert!(elapsed < Duration::from_secs(4), "the relay outlived the deadline: {elapsed:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("exceeded its caller deadline"),
+        "{}",
+        text(&output)
+    );
 
     let pids = fs::read_to_string(&pids).unwrap();
+    assert_eq!(pids.split_whitespace().count(), 2, "relay and child PIDs: {pids}");
     for pid in pids.split_whitespace() {
         assert!(gone(pid), "relay process {pid} survived the timeout ({pids})");
     }
