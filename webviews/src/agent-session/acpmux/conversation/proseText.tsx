@@ -5,6 +5,7 @@ import { linkedText } from "../chips/linkedText";
 import { softBreakNodes } from "./softBreaksModel";
 import { BareReferenceChip } from "../chips/BareReferenceChip";
 import { proseIds } from "./proseIds";
+import { AgentRefChip, HexId } from "./AgentRefChip";
 import { StartedSessionChip } from "../started/StartedSessionCard";
 import { splitMentions } from "../started/startedSessions";
 import { splitSkillText } from "./skillWords";
@@ -39,17 +40,20 @@ function linkedGithubText(
   let at = 0;
   refs.forEach((reference, index) => {
     if (reference.start > at) out.push(...linkedText(text.slice(at, reference.start), `${key}-${index}-before`));
-    if (reference.kind === "commit" && reference.quiet)
+    if (reference.kind === "agent")
       out.push(
-        reference.href ? (
-          <a key={`${key}-${index}`} className="cv-sha" href={reference.href} rel="noreferrer">
-            {reference.text}
-          </a>
-        ) : (
-          <span key={`${key}-${index}`} className="cv-sha">
-            {reference.text}
-          </span>
-        ),
+        <AgentRefChip key={`${key}-${index}`} kind={reference.agent} slug={reference.slug} text={reference.text} />,
+      );
+    else if (reference.kind === "commit" && (reference.quiet || reference.loose))
+      // A bare hex run may be one of this chat's helpers' ids (HexId), which opens the helper.
+      out.push(
+        <HexId
+          key={`${key}-${index}`}
+          id={reference.sha}
+          text={reference.text}
+          href={reference.href}
+          plain={!reference.quiet}
+        />,
       );
     else if (reference.kind === "reference" && reference.bare)
       // A bare `#N` names the repository the transcript's evidence says, not only `repository`.

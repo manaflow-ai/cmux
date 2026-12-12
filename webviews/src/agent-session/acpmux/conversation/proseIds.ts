@@ -13,9 +13,20 @@ import {
   type RunReference,
 } from "../../../githubReferences";
 import { textLinks } from "../chips/paths";
+import { agentRefs, type AgentRefKind } from "../../../githubRefsStore";
 
-/** One id in prose: a pull request or issue, a commit, or a nightly build or Actions run. */
+/** One id in prose: an agent (`helper:<slug>`), a pull request or issue, a commit, or a nightly
+ * build or Actions run. */
 export type ProseId =
+  | {
+      kind: "agent";
+      agent: AgentRefKind;
+      slug: string;
+      start: number;
+      end: number;
+      text: string;
+      href: "";
+    }
   | ({ kind: "reference" } & GithubReference)
   | ({ kind: "commit"; quiet: boolean } & CommitReference)
   | ({ kind: "run" } & RunReference);
@@ -42,10 +53,28 @@ const NO_REPOSITORY = "-/-";
 
 const ID_KINDS: readonly IdKind[] = [
   {
+    // `helper:<slug>`, `session:<slug>`, `bg:<slug>` (cmux-github-refs agent_refs.rs): the agent it
+    // names (AgentRefChip.tsx), found first so no hex slug inside one reads as a commit.
+    find: (text) =>
+      agentRefs(text).map((ref) => ({
+        kind: "agent",
+        agent: ref.kind,
+        slug: ref.slug,
+        start: ref.start,
+        end: ref.end,
+        text: text.slice(ref.start, ref.end),
+        href: "",
+      })),
+    inLinks: () => false,
+  },
+  {
     // `owner/repo#N`, `hq#N`, `#N`: a pull request address, so the chip opens the pull request card
     // (an issue redirects there). Only `owner/repo#N` is whole in a URL's text; `?repo=cmux#3` is not.
     find: (text, { repository }) =>
-      githubReferences(text, repository ?? NO_REPOSITORY, "pull", true).map((ref) => ({ ...ref, kind: "reference" })),
+      githubReferences(text, repository ?? NO_REPOSITORY, "pull", true).map((ref) => ({
+        ...ref,
+        kind: "reference",
+      })),
     inLinks: (id) => id.kind === "reference" && !id.bare && id.text.includes("/"),
   },
   {
@@ -57,7 +86,8 @@ const ID_KINDS: readonly IdKind[] = [
             before.filter((id) => id.kind === "reference"),
             repository,
           )
-        : commitReferences(text, repository)
+        : // A loose hex run is kept (unlinked) so a helper id in it can open the helper (HexId).
+          commitReferences(text, repository, true).filter((commit) => commit.href || commit.loose)
       ).map((commit) => ({ ...commit, kind: "commit", quiet: Boolean(quietCommits) })),
     inLinks: () => false,
   },
@@ -66,7 +96,10 @@ const ID_KINDS: readonly IdKind[] = [
     // the repository's the nearest reference before it names (`cmux#1 failed in run N`), else the
     // chat's.
     find: (text, { repository }, before) =>
-      runReferences(text, (at) => repositoryBefore(at, before) ?? repository).map((run) => ({ ...run, kind: "run" })),
+      runReferences(text, (at) => repositoryBefore(at, before) ?? repository).map((run) => ({
+        ...run,
+        kind: "run",
+      })),
     inLinks: () => false,
   },
 ];
@@ -102,6 +135,8 @@ function repositoryBefore(at: number, before: readonly ProseId[]): string | unde
 function quietCommitReferences(text: string, issues: readonly ProseId[], repository?: string): CommitReference[] {
   return commitReferences(text, undefined, true).map((commit) => {
     if (commit.href) return commit;
+    // Not written as a commit (a helper's id): drawn quiet, linked to nothing.
+    if (commit.loose) return commit;
     const before = issues.filter((issue) => issue.end <= commit.start).at(-1);
     const repo = before ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\//.exec(before.href)?.[1] : repository;
     const text = commit.sha.length > 10 ? commit.sha.slice(0, 8) : commit.text;

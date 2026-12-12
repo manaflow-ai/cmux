@@ -32,11 +32,20 @@ type Exports = {
   gr_resolve(chat: number, number: number, upto: number): number;
   gr_export(): number;
   gr_import(ptr: number, len: number): void;
+  gr_agent_refs(ptr: number, len: number): number;
+  gr_commit_context(ptr: number, len: number, start: number, end: number): number;
+  gr_slug(ptr: number, len: number): number;
 };
 
 /** A `#N` in a reply: its span (UTF-16, a string's indices), number, whether the text wrote no
  *  repository, and the repository the text names (undefined: ask `resolveBare`). */
-export type ScannedReference = { start: number; end: number; number: number; bare: boolean; repository?: string };
+export type ScannedReference = {
+  start: number;
+  end: number;
+  number: number;
+  bare: boolean;
+  repository?: string;
+};
 
 /** Where the app-wide part is kept between launches (`owner/repo n n n` lines). */
 const SAVED = "cmux.githubRefs.v1";
@@ -240,6 +249,66 @@ export function resolveBare(chat: string | undefined, number: number, upto = LAS
   const id = chatId(chat);
   const repo = wasm!.gr_resolve(id, number, Math.min(upto, LAST));
   return repo ? repoName(repo - 1) : undefined;
+}
+
+/** What an agent reference names (Rust `AgentRefKind`, cmux-github-refs agent_refs.rs). */
+export type AgentRefKind = "helper" | "session" | "bg";
+const AGENT_REF_KINDS: readonly AgentRefKind[] = ["helper", "session", "bg"];
+
+/** A `helper:<slug>`, `session:<slug>` or `bg:<slug>` in a text: its span (UTF-16) and parts. */
+export type ScannedAgentRef = { start: number; end: number; kind: AgentRefKind; slug: string };
+
+/** The agent references in `text`, in order (Rust `scan_agent_refs`): the one grammar acpmux, the
+ *  hooks and this linker share, so a helper is never a hex run the commit linker could take. */
+export function agentRefs(text: string): ScannedAgentRef[] {
+  if (!text.includes(":")) return [];
+  const exports = instance();
+  const count = withUnits(
+    text.length,
+    (into) => put(into, 0, text),
+    (ptr, len) => exports.gr_agent_refs(ptr, len),
+  );
+  const fields = new Uint32Array(exports.memory.buffer, exports.gr_out32_ptr(), count * 4);
+  const out: ScannedAgentRef[] = [];
+  for (let at = 0; at < fields.length; at += 4) {
+    const kind = AGENT_REF_KINDS[fields[at + 3]! - 1];
+    if (!kind) continue;
+    out.push({
+      start: fields[at]!,
+      end: fields[at + 1]!,
+      kind,
+      slug: text.slice(fields[at + 2]!, fields[at + 1]!),
+    });
+  }
+  return out;
+}
+
+/** Whether the bare hex run at `start..end` of `text` is written as a commit (Rust
+ *  `commit_context`): commit words before it, a range, `at`/`onto`, a full SHA, or right after a
+ *  `#N`. Leo, 2026-12-12, of helper ids drawn as GitHub commits: "why are you labelling your
+ *  helpers like that?" */
+export function commitContext(text: string, start: number, end: number): boolean {
+  const exports = instance();
+  return (
+    withUnits(
+      text.length,
+      (into) => put(into, 0, text),
+      (ptr, len) => exports.gr_commit_context(ptr, len, start, end),
+    ) === 1
+  );
+}
+
+const slugs = new Map<string, string>();
+
+/** A name's slug (Rust `slug`): `Restore lane capacity` is `restore-lane-capacity`. */
+export function agentSlug(name: string): string {
+  let kept = slugs.get(name);
+  if (kept !== undefined) return kept;
+  const exports = instance();
+  kept = answer(withUtf8(name, (ptr, len) => exports.gr_slug(ptr, len)));
+  if (slugs.size > MAX_SCANNED) slugs.clear();
+  slugs.set(name, kept);
+  return kept;
 }
 
 /** Forgets everything (tests). */
