@@ -1,6 +1,0 @@
-# Python test execution registry: tests/test_bench_*.py. Keep entries sorted by path;
-# scripts/ci/test_execution_registry.py says how the registry is split and read.
-
-[[test]]
-path = "tests/test_bench_claude_vs_acpmux.py"
-lane = "linux-guard"

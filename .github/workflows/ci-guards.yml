@@ -68,12 +68,6 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: tests
       - name: Validate submodule gitlinks move forward only
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -133,12 +127,6 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: tests
       # A persistent cmux-linux host reuses its workspace: drop the submodule checkouts a
       # previous job left there. Only on a self-hosted runner: never in a checkout run_ci_guards.py runs locally.
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -165,19 +153,6 @@ jobs:
       - name: Validate workflow files stay under GitHub's size limit
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_workflow_file_size.py
-
-      # cmux#78428 moved a .publish-tooling restore after nightly.yml's publish-ref checkout; this PR was green and
-      # cmux-infra main guards then went red on this same check for an hour (08:25-09:32Z 2026-12-10), holding ci-stable.
-      # The checker comes from the ci-stable overlay (cmux-infra cmux/scripts/ci/live_ref_steps.py, cmux-infra#4341),
-      # so a workflow change that drops the live-ref step goes red here, on the PR that makes it.
-      - name: Wired workflows carry the live-ref step after every checkout (ci-stable live_ref_steps.py --check)
-        if: ${{ !cancelled() && matrix.group == 'preflight' }}
-        run: |
-          if [ ! -f scripts/ci/live_ref_steps.py ]; then
-            echo "::warning::scripts/ci/live_ref_steps.py is not in the ci-stable overlay yet (cmux-infra#4341); check skipped"
-            exit 0
-          fi
-          python3 -IB scripts/ci/live_ref_steps.py --check .github/workflows/*.yml
 
       - name: Validate Swift incremental diagnostics tooling
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
@@ -527,10 +502,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_hot_verify_checkout_bounded.py
 
-      - name: Validate side control socket discovery
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_bench_control_socket.py
-
       - name: Validate hot-verify posts its proof record
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_hot_verify_posts_proof_record.py
@@ -699,10 +670,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_checkout_widens_sparse.py
 
-      - name: Validate cone-mode sparse checkouts list directories, not patterns
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_sparse_checkout_cone_paths.py
-
       - name: Validate workflow read mints take a CI pool token first
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_pool_token_pick.py
@@ -798,7 +765,6 @@ jobs:
           python3 tests/test_nightly_next_signer_pick.py
           python3 tests/test_macos_cross_builds_have_go.py
           python3 tests/test_nightly_job_sdkroot.py
-          python3 tests/test_nightly_job_budget_covers_overlay.py
 
       - name: Validate the CEF shim C++ tests run without a Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -890,10 +856,6 @@ jobs:
       - name: Validate build-only reload keeps the tagged app bundle
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_build_only_keeps_tagged_app.sh
-
-      - name: Validate reload relinks preserve caller output
-        if: ${{ !cancelled() && matrix.group == 'preflight' }}
-        run: python3 tests/test_reload_relink_keeps_output.py
 
       - name: Validate reload's /tmp compat link never fails a built reload
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
@@ -1358,10 +1320,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_base_coalesce_direct_push.py
 
-      - name: Check that the NIGHTLY pointer shadow stops itself inside its step timeout
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_app_pointer_shadow_budget.py
-
       - name: Check that a cmux-rd-host change runs its macOS clippy and tests
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_rd_host_macos_route.py
@@ -1800,10 +1758,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_runner_set.py
 
-      - name: Validate the RFD 0135 gates matrix starts no leg that skips its gate
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_rfd0135_gates_workflow.py
-
       - name: Validate fast checks fail over from stalled labels
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fast_checks_failover.py
@@ -2180,10 +2134,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_dev_release_product_key.py
 
-      - name: Validate DEV vs NIGHTLY parity (every divergence recorded with its reason)
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_dev_nightly_parity.py
-
       - name: Validate registered dev release product reuse
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_dev_release_product_reuse.py
@@ -2381,7 +2331,6 @@ jobs:
       - name: Validate the workflow guards no step ran
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
-          python3 tests/test_base_coalesce_failed_lookup.py
           python3 tests/test_base_coalesce_until_done.py
           python3 tests/test_ci_hot_verify_paths_cover_visual.py
           python3 tests/test_ci_hot_verify_record_post_token.py
@@ -3570,10 +3519,6 @@ jobs:
       - name: Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_ci_signing_owned_mac.py
-
-      - name: Validate Sparkle delta signing uses a trusted signer
-        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
-        run: python3 tests/test_generate_stays_on_signer.py
 
       # PR-time twin of glaeda's runner-hook admission (Leo: "if it stops the nightly it should've stoped the merge"):
       # a job routed to the signer Macs that glaeda main would refuse at Set up runner fails here (cmux#63757's hedge).

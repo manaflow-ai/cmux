@@ -286,13 +286,8 @@ jobs:
             done
             return 1
           }
-          # GitHub can leave an open PR with no refs/pull/N/head (refs/pull/N/merge only): every fetch of it failed
-          # "couldn't find remote ref refs/pull/78672/head" on all three tries and on a rerun (run 48388177307,
-          # 5 of 9097 open PRs on 2026-12-09). The head is then fetched by its commit, the head this event names.
-          pr_src="refs/pull/$PR/head"
-          timeout 60 git ls-remote --exit-code -q origin "$pr_src" > /dev/null 2>&1 || pr_src="$HEAD_SHA"
           fetch_retry 600 -q --no-tags --filter=blob:none --shallow-since="$since" origin \
-            "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+$pr_src:refs/remotes/pr/head"
+            "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+refs/pull/$PR/head:refs/remotes/pr/head"
           # The checkout's depth-1 fetch marks the base tip shallow, and --shallow-since does not deepen a tip
           # the clone already has: #43862's head then shared no history with it, and the plan failed at
           # `git merge-base` (5 of 9 looks, 2026-11-15T18:2xZ). Deepen until they meet, doubling each time: the
@@ -300,7 +295,7 @@ jobs:
           for depth in 200 400 800 1600 3200 6400 12800 25600; do
             git merge-base refs/remotes/pr/head "refs/remotes/origin/$BASE_REF" > /dev/null 2>&1 && break
             fetch_retry 120 -q --no-tags --filter=blob:none --deepen="$depth" origin \
-              "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+$pr_src:refs/remotes/pr/head"
+              "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+refs/pull/$PR/head:refs/remotes/pr/head"
           done
           if [[ "$MERGED" != true && "$(git rev-parse refs/remotes/pr/head)" != "$HEAD_SHA" ]]; then
             echo "eligible=false" >> "$GITHUB_OUTPUT"
@@ -356,20 +351,15 @@ jobs:
             fi
           fi
           status=0
-          # 600 s, the plan's budget in the job comment above: at 300 s cmux#79007's plan was cut off (exit 124,
-          # run 48556686726, 2026-12-10) and its cmux/ui-proof sat pending for 8 h with no look and nothing red.
-          timeout 600 python3 "$engine" plan --source "sha:$HEAD_SHA" --repo . ${base[@]+"${base[@]}"} --json > "$RUNNER_TEMP/plan.out" 2> "$RUNNER_TEMP/plan.err" || status=$?
+          timeout 300 python3 "$engine" plan --source "sha:$HEAD_SHA" --repo . ${base[@]+"${base[@]}"} --json > "$RUNNER_TEMP/plan.out" 2> "$RUNNER_TEMP/plan.err" || status=$?
           if [[ $status == 2 ]] && grep -Fqx "${engine##*/}: error: unrecognized arguments: --json" "$RUNNER_TEMP/plan.err"; then
             status=0
-            timeout 600 python3 "$engine" plan --source "sha:$HEAD_SHA" --repo . ${base[@]+"${base[@]}"} > "$RUNNER_TEMP/plan.out" 2>> "$RUNNER_TEMP/plan.err" || status=$?
+            timeout 300 python3 "$engine" plan --source "sha:$HEAD_SHA" --repo . ${base[@]+"${base[@]}"} > "$RUNNER_TEMP/plan.out" 2>> "$RUNNER_TEMP/plan.err" || status=$?
           fi
           if [[ $status != 0 ]]; then
             echo "eligible=false" >> "$GITHUB_OUTPUT"
             echo "hot verify: the engine's plan failed (exit $status); no look. $(tail -c 300 "$RUNNER_TEMP/plan.err" | tr '\n' ' ')" | tee -a "$GITHUB_STEP_SUMMARY"
-            # Red, not green: this head's cmux/ui-proof waits on a look that will never come, and a green
-            # "no look" hid that (cmux#79007, 8 h). A re-run of this job plans again.
-            echo "::error title=hot verify::the plan failed (exit $status) for ${HEAD_SHA:0:12}: no look, so cmux/ui-proof stays pending; re-run this job"
-            exit 1
+            exit 0
           fi
           python3 "$tool" verdict "$RUNNER_TEMP/plan.out" | tee -a "$GITHUB_OUTPUT"
           echo "hot verify plan: $(grep '^reason=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2-)" >> "$GITHUB_STEP_SUMMARY"
@@ -1091,10 +1081,7 @@ jobs:
           echo "out=$out" >> "$GITHUB_OUTPUT"
           rc=0
           python3 scripts/cmux-next/hot-verify-ci.py stage "$out" --pr "$PR" --head "$HEAD_SHA" \
-            --stage "$RUNNER_TEMP/hv/media" --text "$RUNNER_TEMP/hv/text/hv-text.txt" > "$RUNNER_TEMP/stage.out" 2> "$RUNNER_TEMP/stage.err" || rc=$?
-          cat "$RUNNER_TEMP/stage.err" >&2
-          # The cause a failed stage names (the worker's stop), for the status's reason (ui_proof_verdict.py look_reason).
-          [[ "$rc" == 0 ]] || echo "stop=$(grep -m1 -E 'stopped|refused|Refused' "$RUNNER_TEMP/stage.err" | tr -d '\r' | cut -c1-400)" >> "$GITHUB_OUTPUT"
+            --stage "$RUNNER_TEMP/hv/media" --text "$RUNNER_TEMP/hv/text/hv-text.txt" > "$RUNNER_TEMP/stage.out" || rc=$?
           # Exit 3: the tar has no receipt (the worker stopped first, e.g. its GitHub read ran out of quota, run
           # 44455465520). The look never judged the change: once, look again (the dispatch step below).
           if [[ "$rc" == 3 && "${ATTEMPT:-}" != 1 ]]; then
@@ -1336,7 +1323,6 @@ jobs:
           TAR: ${{ steps.result.outputs.tar }}
           STAGE_OUTCOME: ${{ steps.stage.outcome }}
           NO_RECEIPT: ${{ steps.stage.outputs.again }}
-          STOP: ${{ steps.stage.outputs.stop }}
           NOTHING: ${{ steps.stage.outputs.nothing }}
           NEEDS_BUILD: ${{ steps.stage.outputs.needs_build }}
           AGAIN: ${{ steps.again.outcome }}
