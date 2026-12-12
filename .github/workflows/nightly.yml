@@ -2018,6 +2018,23 @@ jobs:
         with:
           bun-version: "1.4.4"
 
+      # A reused app skips the shared web-bundle path, but the one-job webview check still needs Bun.
+      - &one-restore-bun-webview
+        name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        if: &one-webview-bun-if (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && !env.LEFT_SLOT
+        shell: bash
+        continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+
+      - &one-x26-webview
+        name: Set up Bun (cmux-next web bundles)
+        if: *one-webview-bun-if
+        uses: *a-setup-bun
+        with:
+          bun-version: "1.4.4"
+
       # Why: 2026-12-03-build-nightly-app-x26node.md
       - &x26node
         name: Read the build tree's Node pin (cmux-next web bundles)
@@ -7218,8 +7235,8 @@ jobs:
       - *mobile-host-key
       - *mobile-host-cache
       - *x25
-      - *restore-bun-web-bundles
-      - *x26
+      - *one-restore-bun-webview
+      - *one-x26-webview
       - *x26node
       - *restore-node-web-bundles
       - *x27
