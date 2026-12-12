@@ -197,6 +197,8 @@ extension WorkspaceRowView {
         // counts, the keycap and the hover close and more sit left of it.
         let markReplacesStatus = !agentMark.isHidden && agentMarkVariant == .replacesStatus
         activity.isHidden = markReplacesStatus
+        // An agent mark that stands in for the status is a mark the hover actions replace; beside the title it is not.
+        if (HoverSwap.role(of: agentMark) == .mark) != markReplacesStatus { HoverSwap.tag([agentMark], markReplacesStatus ? .mark : nil, in: self) }
         // `experiments.agentBadges`: the status pill owns the column in the status mark's place, and every row keeps
         // the widest pill's slot while the pills are on, so no title moves as a pill comes, changes or goes.
         let pillEdge = layoutAgentBadges(rowWidth: b.width, cy: cy, full: full)
@@ -250,7 +252,9 @@ extension WorkspaceRowView {
         // row's ⋮ and Pin are (Leo 2026-11-23, ask c-b5d3e0efb6: "you cant close a pinned tab? no good reason for
         // these limitations"). Only a row that cannot close puts its ⋮ in the x's place.
         setHoverShown(closeSlot, showClose, fades: controlFades)
-        setHoverPainted(badge, !(showClose || (showMore && !hoverCloses) || !badge.state.isUnread), fades: fades)
+        // The needs-you glow stands in for the unread mark, the row badge and the status (WorkspaceRowView+NeedsYouGlow).
+        let glows = showsNeedsYouGlow
+        setHoverPainted(badge, !(glows || showClose || (showMore && !hoverCloses) || !badge.state.isUnread), fades: fades)
         // The keycap of one of the first rows takes the unread mark's slot when there is no mark.
         setHoverPainted(keycap, keycap.number != nil && !badge.state.isUnread && !(showClose || (showMore && !hoverCloses)), fades: fades)
         var badgeEdge: CGFloat?
