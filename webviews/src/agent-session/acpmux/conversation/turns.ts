@@ -18,7 +18,7 @@ import { continuesTurn, opensTurn } from "../turnStart";
 import { RowMemo } from "../../shared/rowMemo";
 import { AFTER_SEND, findRowIndex } from "./chatFind";
 import { cutLongRuns } from "./runParts";
-import { keptPrefix, PrefixFilter, noteKeptPrefix } from "./prefixFlatMap";
+import { keptPrefix, noteKeptPrefix, PrefixFilter } from "./prefixFlatMap";
 import { renderCall } from "./renderCall";
 import { compactShortTurnsOn } from "./compactShortTurns";
 import { hasTimestamp, showsTimestamp, type TurnTimes } from "./timestamps";
@@ -30,17 +30,17 @@ import { QUESTION_RECORD } from "../question/record";
 import {
   answerOf,
   chosenAnswer,
+  decisionIds,
+  decisionOf,
   nextStepAsk,
   pickedAnswer,
   type NextStepAsk,
-  decisionIds,
-  decisionOf,
 } from "./nextStepAsk";
 import { lastWrapUp, withoutWrapUp, execWrapUp, isWrapUp, wrapUpAsk } from "./wrapUp";
 import { lastWalkthrough } from "./walkthroughModel";
 import type { Translate } from "../i18n";
 import { editedPaths, isBareShellName, toolLabel } from "../toolPaths";
-import { commandLine, commandSaid, scriptNoun } from "./commandActions";
+import { scriptNoun, commandLine, commandSaid } from "./commandActions";
 import { awaitsPermission, isDraftCall, isRunning, toolGroups, countsFailed } from "./toolGroups";
 import { toolRunPhrases } from "./toolRunSummary";
 import { acpmuxMcpSends } from "./acpmuxMcpSends";
@@ -90,8 +90,8 @@ import {
   backgroundRunFoldFor,
   backgroundRunRowId,
   foldBackgroundRuns,
-  openBackgroundRuns,
   harnessWork,
+  openBackgroundRuns,
 } from "./backgroundRuns";
 import { turnFoldStyle, type TurnFoldStyle, CLAUDE_IN_PLACE } from "./turnFoldStyle";
 import { resendsAttachments } from "../inlinePrompt";
@@ -2093,7 +2093,15 @@ export function foldSegments(opener: AcpmuxRow, rows: readonly AcpmuxRow[], inOr
     // stays with the stretch the steer closed, in sight above the steer's Worked for (Leo, 2026-11-25: "the worked for collapsing the
     // compaction and then the next worked for + thinking is weird").
     const parent = pieces.at(-2);
-    if (inOrder && parent && row.kind === "compaction" && !piece.rows.length && isOwnSteer(piece.anchor)) {
+    // "New since you looked" between the steer and the note takes no part (SinceDivider.tsx): it must
+    // not move the note under the steer's Worked for (chat-sim "the since line moves no row").
+    if (
+      inOrder &&
+      parent &&
+      row.kind === "compaction" &&
+      piece.rows.every((own) => own.kind === SINCE_DIVIDER) &&
+      isOwnSteer(piece.anchor)
+    ) {
       parent.rows.push(row);
       continue;
     }
@@ -4184,7 +4192,7 @@ function compactedSteer(drawn: readonly AcpmuxRow[]): AcpmuxRow | undefined {
   for (const row of drawn) {
     if (row.kind === "compaction") compacted = true;
     else if (personCameIn(row)) steer = row;
-    else if (row.kind === STARTED_SESSIONS) continue;
+    else if (row.kind === STARTED_SESSIONS || row.kind === SINCE_DIVIDER) continue;
     else return compacted ? steer : undefined;
   }
   return compacted ? steer : undefined;

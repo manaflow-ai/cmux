@@ -9,9 +9,10 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  createSimulation,
   runSimulation,
+  sinceInsertShifts,
   type SimResult,
+  createSimulation,
   type RowProbe,
   backgroundRunRemapped,
 } from "../src/agent-session/acpmux/sim/run";
@@ -291,6 +292,22 @@ test(`chat simulator: a ${LONG ? "monstrously " : ""}long run (${LONG ? "10k+" :
   expect(broken(result, "b-")).toEqual([]);
   expect(broken(result, "d-shift")).toEqual([]);
 }, 300_000);
+
+// "New since you looked" (conversation/SinceDivider.tsx) put at every place in each scenario's rows, at
+// 720 px and at 280 px: it takes no room and splits no fold, so no other drawn row moves or goes when it
+// comes or goes (Leo, 2026-11-22: "the shifts and animations need to be accounted for/added adn refined").
+describe("chat simulator: the since line moves no row when it comes or goes", () => {
+  for (const [name, make] of Object.entries(SCENARIOS))
+    for (const width of [720, 280])
+      test(`${name} at ${width} px`, () => {
+        const shifts = sinceInsertShifts(make(), { width });
+        expect(
+          shifts.map(
+            (shift) => `after ${shift.after}: ${shift.moved} moved (${shift.px}px), gone ${shift.gone.join(",")}`,
+          ),
+        ).toEqual([]);
+      });
+});
 
 // Leo, 2026-11-25: "the animation for compaction and a message sent/steered during compaction is weird. the worked for
 // collapsing the compaction and then the next worked for + thinking is weird. layout shifts and awkward looking
