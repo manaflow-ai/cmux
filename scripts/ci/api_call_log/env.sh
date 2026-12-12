@@ -31,6 +31,18 @@
 # Copies live in $RUNNER_TEMP, never the checkout: no stray files in the tree (git status stays
 # clean), and BASH_ENV moves to the copy. A script that appends to $BASH_ENV
 # (scripts/install-rust-ci.sh) then appends to the copy.
+# Each workflow's NODE_OPTIONS loads the gh-call hook into JavaScript action steps, which BASH_ENV never reaches.
+# A bash step drops that loader here, so its own node runs see the NODE_OPTIONS they had without it (a test that
+# records its environment read it as its own: cmux#81676); this file hooks them itself, below.
+case "${NODE_OPTIONS:-}" in
+  "--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;"*)
+    case "$NODE_OPTIONS" in
+      *" "*) export NODE_OPTIONS="${NODE_OPTIONS#* }" ;;
+      *) unset NODE_OPTIONS ;;
+    esac
+    ;;
+esac
+
 _api_call_log_setup() {
   # Returns 1 when it does not switch on, and the caller then unsets BASH_ENV, so the step
   # runs exactly as it would without this file. A nested shell of an active step returns 0.
