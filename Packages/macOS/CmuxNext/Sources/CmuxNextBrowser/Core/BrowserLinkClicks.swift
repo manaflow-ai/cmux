@@ -46,6 +46,9 @@ public nonisolated enum BrowserLinkAction: String, Hashable, Sendable, CaseItera
     /// Where the host puts every link the person opens (`layout.linkPlacement`;
     /// default: the pane right of the opener's pane, or a new split there).
     case linkPlacement
+    /// The split right of the page's pane, whatever `layout.linkPlacement`
+    /// says (Shift-click's default, Lawrence 2026-12-06).
+    case splitRight
     /// A new cmux window (a new workspace holding the tab).
     case newWindow
     /// Downloads the link target.
@@ -57,6 +60,7 @@ public nonisolated enum BrowserLinkAction: String, Hashable, Sendable, CaseItera
         case .backgroundTab: .backgroundTab
         case .foregroundTab: .foregroundTab
         case .linkPlacement: .linkPlacement
+        case .splitRight: .splitRight
         case .newWindow: .newWindow
         case .currentTab, .download: nil
         }
@@ -75,8 +79,9 @@ public nonisolated struct BrowserLinkClickMapping: Hashable, Sendable {
     public var middleClick: BrowserLinkAction
 
     /// Chrome's defaults (what a script's request without a user gesture
-    /// follows), which are also cmux.json `browser.links`'s defaults (a
-    /// person's own choices come from there).
+    /// follows), which are also cmux.json `browser.links`'s defaults except
+    /// Shift-click's, the split on the right (a person's own choices come
+    /// from there).
     public static let chrome = BrowserLinkClickMapping()
 
     public init(cmdClick: BrowserLinkAction = .backgroundTab, cmdShiftClick: BrowserLinkAction = .foregroundTab,

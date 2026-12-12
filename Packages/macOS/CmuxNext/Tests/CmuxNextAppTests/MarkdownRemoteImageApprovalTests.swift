@@ -21,8 +21,8 @@ import Testing
         func listenLook(_: @escaping @MainActor (JSONValue) -> Void) -> () -> Void { {} }
         func setPreference(key _: String, value _: JSONValue, by _: SettingWriter) async throws {}
         func opened(_: URL) {}
-        func openExternal(_: URL) {}
-        func openFile(_: URL) {}
+        func openExternal(_: URL, split: Bool) {}
+        func openFile(_: URL, split: Bool) {}
         func openAppLink(_: URL) -> Bool { false }
         func isRecent(_: String) -> Bool { false }
         func confirmOpen(_: URL, userGesture _: Bool) async -> Bool { false }

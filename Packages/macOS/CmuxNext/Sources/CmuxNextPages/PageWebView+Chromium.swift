@@ -561,8 +561,8 @@ extension PageWebView {
     /// Opens a link that leaves the page as WebKit's policy does (``onOpenExternal`` or the shared rule).
     private func openOutside(_ url: URL, modifiers: NSEvent.ModifierFlags) {
         externalLinkModifiers = modifiers
-        let other = LinkRouter.isOtherTarget(modifiers)
-        (onOpenExternal ?? { LinkRouter.shared.open($0, otherTarget: other) })(url)
+        let other = LinkRouter.isOtherTarget(modifiers), split = LinkRouter.opensInSplit(modifiers)
+        (onOpenExternal ?? { [weak self] url in self.map { LinkRouter.shared.open(url, otherTarget: other, split: split, from: $0) } ?? LinkRouter.shared.open(url, otherTarget: other) })(url)
     }
 
     /// Chromium's request for `url`, one of the page's dynamic paths: what the WebKit scheme handler

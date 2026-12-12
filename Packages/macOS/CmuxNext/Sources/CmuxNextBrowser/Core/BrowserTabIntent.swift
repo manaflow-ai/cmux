@@ -10,12 +10,20 @@ public nonisolated enum BrowserNewTabDisposition: Hashable, Sendable {
     /// choice; the host's one rule, `layout.linkPlacement`, the same place a
     /// terminal's Cmd-click lands).
     case linkPlacement
+    /// The split right of the opener's pane whatever `layout.linkPlacement`
+    /// says: the pane there, else a new split (Shift-click by default, as
+    /// Open Link in Split Right).
+    case splitRight
     /// `window.open` with window features (OAuth, payment popups). Callers may
     /// show it as a tab or a small floating pane; it keeps `window.opener`.
     case popup
     /// Shift-click, "Open Link in New Window": a new cmux window (a new
     /// workspace holding the tab).
     case newWindow
+
+    /// Pure: whether the host places the tab beside the opener's pane
+    /// (``linkPlacement``, ``splitRight``) rather than in it.
+    public var opensBeside: Bool { self == .linkPlacement || self == .splitRight }
 }
 
 /// Requests a tab sends to its host. The App layer turns them into daemon

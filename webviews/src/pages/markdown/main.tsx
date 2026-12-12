@@ -123,7 +123,7 @@ function editorHost(
   client: PageClient | null,
   strings: Strings,
   resolver: LinkResolver,
-  follow: (href: string) => void,
+  follow: (href: string, options?: { split?: boolean }) => void,
 ): MarkdownEditorHost & { setCodeThemes(themes: Promise<ThemeRegistrationAny[]>): Promise<void> | undefined } {
   // One highlighter; its themes follow `markdown.code.theme` and the terminal appearance.
   let highlighter: CodeHighlighter | null = null;
@@ -292,7 +292,7 @@ export function mountMarkdownPage(root: HTMLElement, client: PageClient | null =
     scroll: { get: () => scroller()?.scrollTop ?? 0, set: (top) => scroller()?.scrollTo({ top }) },
     afterShow: (run) => requestAnimationFrame(() => run()),
   });
-  const host = editorHost(store, client, strings, resolver, (href) => void router.follow(href));
+  const host = editorHost(store, client, strings, resolver, (href, options) => void router.follow(href, options));
   // The outline rail: a heading there scrolls through the router's `#heading` path, as an anchor link.
   const outline = new Outline({
     element: (pos) => editor?.headingElement(pos) ?? null,

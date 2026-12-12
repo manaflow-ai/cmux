@@ -465,7 +465,7 @@ fn link_clicks_default_to_chrome() {
     assert_eq!(
         Value::Object(setting),
         json!({
-        "cmdClick": "backgroundTab", "cmdShiftClick": "foregroundTab", "shiftClick": "newWindow",
+        "cmdClick": "backgroundTab", "cmdShiftClick": "foregroundTab", "shiftClick": "splitRight",
         "optionClick": "download", "middleClick": "backgroundTab" })
     );
 
@@ -481,11 +481,27 @@ fn link_clicks_default_to_chrome() {
     assert_eq!(paths(&problems), ["browser.links.middleClick"]);
     assert_eq!(
         problems[0].message,
-        r#"expected one of "currentTab", "backgroundTab", "foregroundTab", "linkPlacement", "newWindow", "download""#
+        r#"expected one of "currentTab", "backgroundTab", "foregroundTab", "linkPlacement", "splitRight", "newWindow", "download""#
     );
 
     let (_, problems) = read_clicks(&json!({ "browser": { "links": [] } }));
     assert_eq!(problems, [Problem::new("browser.links", "expected an object")]);
+}
+
+/// Lawrence 2026-12-06: "hold shift click should just open in split to right". A browser page's
+/// Shift-click opens the link in the split right of the page by default (`splitRight`, a choice for
+/// every modified click); Chrome's new window stays a choice.
+#[test]
+fn shift_click_defaults_to_the_split_on_the_right() {
+    let (setting, problems) = read_clicks(&json!({}));
+    assert!(problems.is_empty());
+    assert_eq!(setting["shiftClick"], "splitRight");
+
+    let (setting, problems) = read_clicks(&json!({ "browser": { "links": {
+        "cmdClick": "splitRight", "shiftClick": "newWindow" } } }));
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(setting["cmdClick"], "splitRight");
+    assert_eq!(setting["shiftClick"], "newWindow");
 }
 
 #[test]

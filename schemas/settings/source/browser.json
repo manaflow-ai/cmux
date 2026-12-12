@@ -1289,6 +1289,13 @@
               }
             },
             {
+              "value": "splitRight",
+              "title": {
+                "key": "settings.choice.link.splitRight",
+                "text": "Split Right"
+              }
+            },
+            {
               "value": "backgroundTab",
               "title": {
                 "key": "settings.choice.link.backgroundTab",
@@ -1352,6 +1359,13 @@
               "title": {
                 "key": "settings.choice.link.linkPlacement",
                 "text": "Same as Open Links and Files"
+              }
+            },
+            {
+              "value": "splitRight",
+              "title": {
+                "key": "settings.choice.link.splitRight",
+                "text": "Split Right"
               }
             },
             {
@@ -1421,6 +1435,13 @@
               }
             },
             {
+              "value": "splitRight",
+              "title": {
+                "key": "settings.choice.link.splitRight",
+                "text": "Split Right"
+              }
+            },
+            {
               "value": "backgroundTab",
               "title": {
                 "key": "settings.choice.link.backgroundTab",
@@ -1456,7 +1477,7 @@
               }
             }
           ],
-          "default": "newWindow",
+          "default": "splitRight",
           "keywords": [
             "link",
             "shift"
@@ -1483,6 +1504,13 @@
               "title": {
                 "key": "settings.choice.link.linkPlacement",
                 "text": "Same as Open Links and Files"
+              }
+            },
+            {
+              "value": "splitRight",
+              "title": {
+                "key": "settings.choice.link.splitRight",
+                "text": "Split Right"
               }
             },
             {
@@ -1549,6 +1577,13 @@
               "title": {
                 "key": "settings.choice.link.linkPlacement",
                 "text": "Same as Open Links and Files"
+              }
+            },
+            {
+              "value": "splitRight",
+              "title": {
+                "key": "settings.choice.link.splitRight",
+                "text": "Split Right"
               }
             },
             {
