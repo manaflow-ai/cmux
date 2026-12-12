@@ -730,7 +730,7 @@ async fn a_secret_asked_after_the_stop_is_cancelled_and_the_session_stays_closed
     let session = hub.resolve(&id).unwrap();
     let asked = tokio::time::timeout(
         Duration::from_secs(5),
-        hub.request_secret(&session, "API_KEY", "a late ask"),
+        hub.request_secret(&session, "API_KEY", "a late ask", &serde_json::json!({})),
     )
     .await
     .expect("the card asked after the stop waited for an answer");
