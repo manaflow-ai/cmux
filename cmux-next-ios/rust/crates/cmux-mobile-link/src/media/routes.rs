@@ -160,6 +160,18 @@ impl Table {
         self.current.and_then(|id| self.route(id)).map(|r| r.kind)
     }
 
+    /// Whether a keyframe asked on route `id` (the phone's PLI on that
+    /// carrier, a change of its path) reaches the source: only on the route
+    /// video rides, or before any frame went out. The phone's receiver on a
+    /// route video left (or never took) hears nothing there, so its asks
+    /// are never answered on that route; each one passed on would cost the
+    /// page a keyframe on the other route for as long as it kept asking
+    /// (3.3 keyframes a second for 12 minutes on 2026-12-11). Moving video
+    /// to another route is this table's own ask ([`Self::switch_keyframe`]).
+    pub fn hears(&self, id: u64) -> bool {
+        !self.started || self.current.is_none() || self.current == Some(id)
+    }
+
     /// The route whose state the source should follow: the current one while
     /// it works, else the one video moves to next.
     pub fn shown(&self, now: Instant) -> Option<u64> {
@@ -333,6 +345,23 @@ mod tests {
         assert_eq!(sent_on(&decision), Some(f.webrtc));
         assert!(!ask);
         assert_eq!(switch, Some(Switch { from: None, to: CarrierKind::WebRtcTrack }));
+    }
+
+    /// A PLI on a route video does not ride is not the source's to answer:
+    /// the keyframe would go on the other route.
+    #[test]
+    fn only_the_route_video_rides_is_heard_for_keyframes() {
+        let mut f = fixture();
+        let now = Instant::now();
+        assert!(f.table.hears(f.wg) && f.table.hears(f.webrtc), "before the first frame");
+        f.table.decide(true, now);
+        assert!(f.table.hears(f.webrtc));
+        assert!(!f.table.hears(f.wg));
+        // Video falls back into the tunnel: now the tunnel's asks count.
+        f.webrtc_health.send_replace(false);
+        f.table.decide(true, now + Duration::from_millis(20));
+        assert!(f.table.hears(f.wg));
+        assert!(!f.table.hears(f.webrtc));
     }
 
     #[test]
