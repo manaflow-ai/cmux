@@ -13,6 +13,10 @@
 # All GitHub Actions workflows (all can access secrets).
 /.github/workflows/                     @lawrencecchen
 
+# RFD 0226 piece 3: the main-actor friend list (Chrome's thread_restrictions.h). A new main-thread
+# exemption is a reviewed row here, not a comment in Sources.
+/scripts/cmux-next/main-actor-exemptions.toml  @lawrencecchen
+
 # iOS TestFlight publish path + App Store Connect config.
 /ios/scripts/upload-testflight.sh       @lawrencecchen
 /ios/Config/                            @lawrencecchen

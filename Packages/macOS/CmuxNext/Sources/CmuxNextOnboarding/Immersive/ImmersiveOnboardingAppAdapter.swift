@@ -185,6 +185,13 @@ public nonisolated struct SplashSidebarMetrics: Codable, Equatable, Sendable {
     public var trafficLightTop: Double?
     public var trafficLightGap: Double?
 
+    /// The metrics the sidebar sent as JSON, decoded by this nonisolated value type, not on the main
+    /// actor; nil when `json` is not metrics.
+    public init?(json: Data) {
+        guard let metrics = try? JSONDecoder().decode(Self.self, from: json) else { return nil }
+        self = metrics
+    }
+
     public init(
         dividerX: Double,
         sidebarWidth: Double,

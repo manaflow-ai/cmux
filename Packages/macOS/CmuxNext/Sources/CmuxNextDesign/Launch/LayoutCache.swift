@@ -410,8 +410,6 @@ public struct LayoutCacheLaunch: Sendable {
     /// Reads and gates the cache in the app's support folder; nil when there is none or nothing applies.
     /// One ≤512 KiB file, before the first commit (`LaunchShell.prepare`).
     @MainActor public static func read(support: URL, build: String) -> LayoutCacheLaunch? {
-        // main-actor-ok: launch-critical: the first frame is placed from it, so the main thread waits for it on
-        // any thread; one file Rust caps at 512 KiB, read once, decoded once (Rust's JSON goes to `usable` as is).
         guard let path = LayoutCacheFFI.path(support: support), let json = LayoutCacheFFI.readJSON(path: path),
               let document = try? LayoutCacheFFI.decoder().decode(LayoutCacheDocument.self, from: Data(json.utf8)),
               let usable = LayoutCacheFFI.usable(json: json, build: build, displays: LayoutCacheDisplay.current(),

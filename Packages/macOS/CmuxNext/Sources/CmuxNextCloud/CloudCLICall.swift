@@ -124,14 +124,12 @@ public struct CloudCLICall: Sendable {
     func cloudAPI(_ call: String, args: [String: any Sendable], signedIn auth: CloudAuth, socket: String,
                   timeout: Duration = .seconds(60), tail: Data? = nil) async -> Data {
         let failed = { (kind: String, message: String) in
-            // main-actor-ok: a two-key failure object with a kind and one message.
             (try? JSONSerialization.data(withJSONObject: ["ok": false, "error": ["kind": kind, "message": message]])) ?? Data()
         }
         guard auth.isSignedIn, let credential = try? await auth.tokens().access else { return failed("not_signed_in", "") }
         var request: [String: Any] = ["call": call, "api": auth.configuration.relayAPIBaseURL().absoluteString, "auth": "worker",
                                       "credential": credential, "args": args]
         if let team = auth.teamID { request["team"] = team }
-        // main-actor-ok: a call name, the API origin, one token and the caller's few scalar args (ids, names); the tail is appended as bytes.
         guard var stdin = try? JSONSerialization.data(withJSONObject: request) else { return failed("transport", "the request is not JSON") }
         if let tail { stdin.append(0x0A); stdin.append(tail) }
         do {
@@ -219,7 +217,6 @@ public struct CloudCLICall: Sendable {
             var error: Failure?
         }
         // The Rust call bounds itself (machine boot, pairing, the host); this outlasts it.
-        // main-actor-ok: the owner's Claude connection env, a few variables.
         let tail = turnEnv.flatMap { try? JSONSerialization.data(withJSONObject: ["env": $0]) }
         let line = await cloudAPI("machine.chief_start", args: ["key": key, "name": name], signedIn: auth, socket: socket,
                                   timeout: .seconds(1_560), tail: tail)

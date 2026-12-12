@@ -1,0 +1,242 @@
+# RFD 0226 piece 3 (cmuxterm-hq docs/rfd/0226-chrome-threading-model.md): the main-actor friend list.
+# Like Chrome's base/threading/thread_restrictions.h, every line of CmuxNext that may do work on the main actor that
+# scripts/cmux-next/check-main-actor-work.py would flag is a row here, owned in .github/CODEOWNERS. There is no
+# inline exception: a `main-actor-ok` comment in Sources fails the check.
+#
+#   file    the Swift file, from the repo root
+#   site    a piece of the exempted code line (whitespace collapsed) that matches exactly one code line of the file
+#   reason  why this work stays on main
+#   bound   what bounds its cost ("unmeasured" until someone measures it; RFD 0226 cost classes replace these)
+#   lines   how many code lines hold the site, when it is more than one (the same call written twice)
+#   ui_type the AppKit (NS...) or Core Animation (CA...) type the line works on; a row without one counts as an
+#           untyped exemption, which ratchets down to none (Lawrence, 2026-11-27)
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/SettingsHistoryPage.swift"
+site = "return try JSONDecoder().decode(JSONValue.self, from: data)"
+reason = "one settings history row's JSON (a few hundred bytes)"
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/SettingsHistoryPage.swift"
+site = "JSONEncoder().encode(JSONValue.object(fields)), key)"
+reason = "one settings history row's fields (a few hundred bytes)"
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/SettingsHistoryPage.swift"
+site = "let written = try JSONDecoder().decode(JSONValue.self, from: answer)"
+reason = "the daemon's one-row write answer (a few hundred bytes)"
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/AgentLaneStore+DebugChiefSubagents.swift"
+site = "let entries = try JSONDecoder().decode(DebugChiefSubagents.self, from: json).subagents"
+reason = "a DEBUG fixture command's params, a few fixture rows a capture asks for."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneGitBranchPullRequest.swift"
+site = "let remotes = listed.text.split(separator: \"\\n\").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }"
+reason = "constant-size: the checkout's few remote names. The git runs themselves are AsyncProcess's (@concurrent: spawn and wait off the main thread), on a Create PR click or a review-threads read."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneGitBranchPullRequest.swift"
+site = "let shaped = try? JSONSerialization.data(withJSONObject: [\"url\": url, \"defaultBranchRef\": [\"name\": defaultBranch]]),"
+reason = "two keys"
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneHeaderState.swift"
+site = "\"place\": placeData.flatMap { try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null,"
+reason = "one chat's place, a fixed-shape object (`{mode, at, cloudName?, move?}`) of a few hundred bytes."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneHeaderState.swift"
+site = "\"evacuate\": evacuateData.flatMap { try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null]"
+reason = "one fixed-shape object (`{direction, chats, startedMs, elapsedMs, canBringBack}`)."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView+ProjectPalette.swift"
+site = "guard let data = try? JSONEncoder().encode(payload) else { return \"\" }"
+reason = "one palette event: a session id, a page name and an id or the typed query."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/ClickTraceControl.swift"
+site = "let json = try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: JSONEncoder().encode(report))"
+reason = "the report is at most ClickTrace.capacity (200) presses per window, fewer with `limit`."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/UIPointerNativeElement.swift"
+site = "let inPane = chain.contains { $0.accessibilityIdentifier().hasPrefix(Self.paneID) }"
+reason = "walks one hit-test's superview chain (tens of views) for identifiers, on a picking move only."
+bound = "unmeasured"
+ui_type = "NSView"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl.swift"
+site = "return .value((try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: JSONEncoder().encode([\"changes\": entries]))) ?? .null)"
+reason = "at most FocusLog.recentLimit (200) entries, a debug call only."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/InputVerification/AppControl+Input.swift"
+site = ".mainActor(\"debug.chief.subagent_fixture\") { call in .value(.number(Double((try? AgentLaneStore.chief.applyDebugChiefSubagents(json: JSONEncoder().encode(call.params))) ?? -1))) },"
+reason = "DEBUG fixture params, a few rows"
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/TerminalHostDelegate.swift"
+site = "switch (text ?? session.model.hoveredLink).flatMap({ TerminalLinkResolver().resolve($0, cwd: cwd(of: session), allowsLocalFiles: canOpenLocalFiles) }) {"
+reason = "UI: AppKit asks for the right-click NSMenu synchronously; one path's few stat calls, as the click does."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFEngine+BrowsingData.swift"
+site = "var aside = ((try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])"
+reason = "one listing of one profile directory, not recursive, at a person's own clear action. It runs here with the renames below, before Chromium can open the profile."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFEngine+PageProfile.swift"
+site = "return (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any] ?? [:]"
+reason = "the heap, metrics and enable/disable replies are under a few KB; the CPU profile, which runs to MBs, is read by cpuProfileParts off the main actor."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFMediaBridge.swift"
+site = "let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],"
+reason = "one binding call already matched by method and name: a page's notification payload, a few fields, per call."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFPageRendererGC.swift"
+site = "let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],"
+reason = "one DevTools Runtime.getHeapUsage reply, two numbers ({usedSize, totalSize})."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/CloudCLICall.swift"
+site = "(try? JSONSerialization.data(withJSONObject: [\"ok\": false, \"error\": [\"kind\": kind, \"message\": message]])) ?? Data()"
+reason = "a two-key failure object with a kind and one message."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/CloudCLICall.swift"
+site = "guard var stdin = try? JSONSerialization.data(withJSONObject: request) else { return failed(\"transport\", \"the request is not JSON\") }"
+reason = "a call name, the API origin, one token and the caller's few scalar args (ids, names); the tail is appended as bytes."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/CloudCLICall.swift"
+site = "let tail = turnEnv.flatMap { try? JSONSerialization.data(withJSONObject: [\"env\": $0]) }"
+reason = "the owner's Claude connection env, a few variables."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextControl/SessionConsent/SessionConsentResponder+Nightly.swift"
+site = "await dialog(ask.title, ask.message.split(separator: \"\\n\").map(String.init), ask.allow, ask.deny)"
+reason = "one consent ask's message, a few lines, on a sign-in request."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Launch/LayoutCache.swift"
+site = "guard let path = LayoutCacheFFI.path(support: support), let json = LayoutCacheFFI.readJSON(path: path),"
+reason = "launch-critical: the first frame is placed from it, so the main thread waits for it on any thread; one file Rust caps at 512 KiB, read once, decoded once (Rust's JSON goes to `usable` as is)."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tooltip/TooltipContentView.swift"
+site = "value.split(whereSeparator: \\.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? \"\""
+reason = "a tooltip's own string, a line or two of UI text."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Windows/PageWindowKeyLook.swift"
+site = "while NSStringFromClass(current).hasPrefix(\"NSKVONotifying_\"), let superclass = class_getSuperclass(current) { current = superclass }"
+reason = "walks an NSWindow class past its KVO subclass, one or two steps."
+bound = "unmeasured"
+ui_type = "NSWindow"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextFloating/SleepyMode/SleepyMacLock.swift"
+site = "let process = Process()"
+reason = "only builds the Process; ProcessLauncher spawns it off the main thread"
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefComputer.swift"
+site = "guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], root[\"ok\"] as? Bool == true,"
+reason = "the status route's fixed-shape object (a few flags, one id and state), no list or blob."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefComputerRoute+MachineInput.swift"
+site = "(try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? \"{}\""
+reason = "one input's args (a point, a key chord or a typed text); the order is read: sorted keys write the same command bytes as Rust's desktop_step (serde_json's sorted map)."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief/ChiefComputerControlClient+Act.swift"
+site = "let args = invocation[\"args\"]?.stringValue.flatMap { $0.data(using: .utf8) }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]"
+reason = "one tool call's args (an op's point, keys, a line of text or a URL)."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief/ChiefComputerControlClient.swift"
+site = "let data = try body.map { try JSONSerialization.data(withJSONObject: $0) }"
+reason = "one request's action or op and its few args (a point, keys, a line of text)."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief/ChiefComputerControlClient.swift"
+site = "guard let root = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], root[\"ok\"] as? Bool == true,"
+reason = "the status route's fixed-shape object (a few flags and the control lease), no list or blob."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageInputReadiness.swift"
+site = "return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]"
+reason = "the readiness state is a few short fields, read once per refresh."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageScriptPipeline.swift"
+site = "evaluate(PageRouter.receiveText(envelope))"
+reason = "bounded by inlineBudget; larger envelopes render off the main actor."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextScreenshots/ScreenshotsModel.swift"
+site = "[\"id\": $0.id, \"label\": $0.label, \"folder\": $0.folder.path, \"acceptsDrops\": $0.acceptsDrops, \"rule\": (try? JSONSerialization.jsonObject(with: Data($0.rule.json.utf8))) ?? [:]] as [String: Any]"
+reason = "one small rule object per screenshot folder (a handful), parsed once per sources change"
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextServer/MachineStorage/MachineStoragePopover.swift"
+site = "state.measured(try JSONDecoder().decode(WorktreeCareReportReply.self, from: data))"
+reason = "the worktree care report, one row per worktree (tens)"
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextServer/MachineStorage/MachineStoragePopover.swift"
+site = "state.cleaned(try JSONDecoder().decode(WorktreeCareReport.self, from: data))"
+reason = "the worktree care cleanup report, one row per worktree (tens)"
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalSession+CommentAnchor.swift"
+site = "quote.split(whereSeparator: \\.isNewline).first { !$0.allSatisfy(\\.isWhitespace) }"
+reason = "one comment's quote (the person's selection), on a Comment… or Show click."
+bound = "unmeasured"
+
+[[exemption]]
+file = "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/InstalledBuildRelaunch.swift"
+site = "let process = Process()"
+reason = "one spawn of /bin/sh on the person's Restart click; the app quits next, so nothing is left to stall."
+bound = "unmeasured"

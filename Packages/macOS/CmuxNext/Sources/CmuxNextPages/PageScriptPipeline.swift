@@ -105,7 +105,6 @@ final class PageScriptPipeline {
     /// Sends `envelope` to the page after everything sent before it.
     func send(_ envelope: JSONValue, onDrop: @escaping @MainActor () -> Void = {}) {
         if isIdle, envelope.fits(Self.inlineBudget) {
-            // main-actor-ok: bounded by inlineBudget; larger envelopes render off the main actor.
             evaluate(PageRouter.receiveText(envelope))
             return
         }
