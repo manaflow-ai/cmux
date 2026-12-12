@@ -12,7 +12,6 @@ cmux-need-secret-repair
 cmux-need-secret
 cmux-has-docker
 cmux-has-netem
-cmux-lane-host-linux
 cmux-lawrence-2
 cmux-linux
 cmux-linux-nightly
