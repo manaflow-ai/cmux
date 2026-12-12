@@ -336,9 +336,9 @@ pub enum Command {
     #[command(subcommand)]
     Bead(crate::cli::beads::BeadCmd),
     /// Create a session and optionally send a first prompt. `run` is the
-    /// same with --quiet: it prints only the final reply. With --worktree,
-    /// --prompt-file, --report-to and --group it starts an agent on a task
-    /// in one step; running it again reuses everything and sends nothing.
+    /// same with --quiet: it prints only the final reply. Use --machine
+    /// with --group to run remotely and show the session in the local sidebar.
+    /// Use --name with --reuse to reuse a session. --worktree implies --reuse.
     #[command(aliases = aliases::NEW)]
     New(Box<NewArgs>),
     /// Block until a session resolves: its turn ends or it needs a permission
