@@ -1,0 +1,281 @@
+import CmuxNextCompat
+public import Darwin
+import Foundation
+import os
+
+/// Where a pane's helper comes from (the pane's route, kept across relaunches).
+public nonisolated enum RemoteLayerHelperSource: Equatable, Sendable {
+    /// cmux starts this executable (or `.app` bundle) and gives it one end of a socket pair on fd 3.
+    case launch(path: String, arguments: [String])
+    /// A helper that is already running listens on this Unix socket; cmux connects to it.
+    case attach(socket: String)
+
+    /// `launch:<path>` (arguments after NUL-free tab separators) or `attach:<socket>`.
+    public var route: String {
+        switch self {
+        case .launch(let path, let arguments): "launch:" + ([path] + arguments).joined(separator: "\t")
+        case .attach(let socket): "attach:" + socket
+        }
+    }
+
+    public init?(route: String) {
+        if route.hasPrefix("launch:") {
+            let parts = route.dropFirst("launch:".count).split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            guard let path = parts.first, !path.isEmpty else { return nil }
+            self = .launch(path: path, arguments: Array(parts.dropFirst()))
+        } else if route.hasPrefix("attach:") {
+            let socket = String(route.dropFirst("attach:".count))
+            guard !socket.isEmpty else { return nil }
+            self = .attach(socket: socket)
+        } else {
+            return nil
+        }
+    }
+
+    /// The name shown before the helper names itself.
+    public var displayName: String {
+        switch self {
+        case .launch(let path, _):
+            let name = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+            return name.isEmpty ? path : name
+        case .attach(let socket): return (socket as NSString).lastPathComponent
+        }
+    }
+}
+
+/// How a helper's connection ended.
+public nonisolated enum RemoteLayerHelperExit: Equatable, Sendable, CustomStringConvertible {
+    case exited(Int32)
+    case signaled(Int32)
+    /// An attached helper closed the socket (cmux does not own its process).
+    case disconnected
+
+    public var description: String {
+        switch self {
+        case .exited(let status): "exit status \(status)"
+        case .signaled(let signal): "signal \(signal) (\(String(cString: strsignal(signal))))"
+        case .disconnected: "disconnected"
+        }
+    }
+
+    /// A clean end: the helper quit on its own with status 0, or closed the socket.
+    public var isClean: Bool { self == .exited(0) || self == .disconnected }
+}
+
+/// A started or attached helper: the socket to it and, for one cmux started, its pid.
+public nonisolated struct RemoteLayerHelperHandle: Sendable {
+    public var fd: Int32
+    /// 0 for an attached helper.
+    public var pid: pid_t
+}
+
+/// Starts or reaches helpers; a seam so tests use a stand-in.
+public nonisolated protocol RemoteLayerHelperLaunching: Sendable {
+    /// Starts or reaches the helper, off the main thread (it checks files, spawns and connects).
+    func start(_ source: RemoteLayerHelperSource) async throws -> RemoteLayerHelperHandle
+    /// Calls `ended` once, on a queue of its own, when `pid` ends (reaping it). Never for pid 0.
+    func watchExit(of pid: pid_t, ended: @escaping @Sendable (RemoteLayerHelperExit) -> Void)
+}
+
+public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching {
+    public enum Failure: Error, Equatable, CustomStringConvertible {
+        case notExecutable(String)
+        case socket(Int32)
+        case spawn(Int32)
+        case connect(String, Int32)
+        case notSameUser(String)
+        /// macOS cannot start it apart from cmux's privacy permissions (``DisclaimedSpawn``), so it is not started.
+        case disclaimUnavailable
+
+        public var description: String {
+            switch self {
+            case .notExecutable(let path): "\(path) is not an executable"
+            case .socket(let error): "could not make a socket (\(String(cString: strerror(error))))"
+            case .spawn(let error): "could not start the helper (\(String(cString: strerror(error))))"
+            case .connect(let path, let error): "no helper is listening at \(path) (\(String(cString: strerror(error))))"
+            case .notSameUser(let path): "the helper at \(path) runs as another user"
+            case .disclaimUnavailable: "could not start the helper apart from cmux's privacy permissions"
+            }
+        }
+    }
+
+    /// Where the helpers it starts are listed while they run (the app's: ``RemoteLayerPanes/helpers``).
+    let running: RemoteLayerHelperPIDs
+
+    public init(running: RemoteLayerHelperPIDs) {
+        self.running = running
+    }
+
+    /// The executable of `path`: itself, or a bundle's `CFBundleExecutable`.
+    public static func executable(for path: String) -> String? {
+        var isDirectory: ObjCBool = false
+        guard FileManager.checked.fileExists(atPath: path, isDirectory: &isDirectory) else { return nil }
+        if isDirectory.boolValue {
+            return Bundle(path: path)?.executablePath
+        }
+        return FileManager.checked.isExecutableFile(atPath: path) ? path : nil
+    }
+
+    @concurrent
+    public func start(_ source: RemoteLayerHelperSource) async throws -> RemoteLayerHelperHandle {
+        switch source {
+        case .launch(let path, let arguments): try launch(path: path, arguments: arguments)
+        case .attach(let socket): try attach(socket: socket)
+        }
+    }
+
+    private func launch(path: String, arguments: [String]) throws -> RemoteLayerHelperHandle {
+        guard let executable = Self.executable(for: path) else { throw Failure.notExecutable(path) }
+        var pair: [Int32] = [-1, -1]
+        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw Failure.socket(errno) }
+        _ = fcntl(pair[0], F_SETFD, FD_CLOEXEC)
+        Self.noSigPipe(pair[0])
+        // The helper has its own copy of its end.
+        defer { Darwin.close(pair[1]) }
+        do {
+            let environment = Self.helperEnvironment(from: ProcessInfo.processInfo.environment)
+            let pid = try Self.spawn(executable: executable, arguments: arguments, socket: pair[1], environment: environment).spawn()
+            running.insert(pid)
+            return RemoteLayerHelperHandle(fd: pair[0], pid: pid)
+        } catch {
+            Darwin.close(pair[0])
+            if case DisclaimedSpawn.Failure.spawn(let status) = error { throw Failure.spawn(status) }
+            throw Failure.disclaimUnavailable
+        }
+    }
+
+    /// The variables of cmux's environment a started helper gets; it gets no other (PROTOCOL.md, "Isolation and
+    /// safety"). A name ending in `*` stands for every name it begins (`LC_*`: each locale category).
+    ///
+    /// cmux's environment holds its own `CMUX_*` variables (where its secrets file, its config and its sockets are)
+    /// and whatever tokens the shell that started it exported; a helper is another program, and needs none of them.
+    /// What it needs to run as the person's program is here: where programs are, who and where the person is
+    /// (home, shell, temporary folder), and their language and text encoding.
+    static let inheritedEnvironment = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_*", "__CF_USER_TEXT_ENCODING"]
+
+    /// A started helper's environment: the ``inheritedEnvironment`` part of `environment` (cmux's), and
+    /// `CMUX_REMOTE_LAYER_FD=3`, the socket's descriptor.
+    static func helperEnvironment(from environment: [String: String]) -> [String: String] {
+        var inherited = environment.filter { name, _ in
+            inheritedEnvironment.contains { $0.hasSuffix("*") ? name.hasPrefix($0.dropLast()) : name == $0 }
+        }
+        inherited["CMUX_REMOTE_LAYER_FD"] = "3"
+        return inherited
+    }
+
+    /// How a helper starts: `socket` as its fd 3, stdin `/dev/null`, stdout and stderr cmux's, no other descriptor
+    /// (cmux's own are close-on-exec), its own process group (a signal to cmux's group never reaches it), and
+    /// responsibility disclaimed (``DisclaimedSpawn``): macOS checks the helper's privacy permissions (Screen
+    /// Recording, Accessibility, camera, microphone, files) as its own, never as cmux's. cmux holds Screen Recording
+    /// and Accessibility for Computer Use; a helper started without the disclaim would get both.
+    static func spawn(executable: String, arguments: [String], socket: Int32, environment: [String: String]) -> DisclaimedSpawn {
+        DisclaimedSpawn(executable: executable, arguments: arguments, environment: environment,
+                        descriptors: [0: .nullInput, 1: .inherit, 2: .inherit, 3: .copy(socket)], ownProcessGroup: true)
+    }
+
+    private func attach(socket path: String) throws -> RemoteLayerHelperHandle {
+        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw Failure.socket(errno) }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        Self.noSigPipe(fd)
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else {
+            Darwin.close(fd)
+            throw Failure.connect(path, ENAMETOOLONG)
+        }
+        withUnsafeMutableBytes(of: &address.sun_path) { raw in
+            raw.copyBytes(from: bytes)
+            raw[bytes.count] = 0
+        }
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        guard connected == 0 else {
+            let error = errno
+            Darwin.close(fd)
+            throw Failure.connect(path, error)
+        }
+        // The helper sees everything typed into its pane: only a helper of this user may get it.
+        var uid: uid_t = 0
+        var gid: gid_t = 0
+        guard getpeereid(fd, &uid, &gid) == 0, uid == getuid() else {
+            Darwin.close(fd)
+            throw Failure.notSameUser(path)
+        }
+        return RemoteLayerHelperHandle(fd: fd, pid: 0)
+    }
+
+    /// A write to a helper that has gone fails with EPIPE instead of killing cmux with SIGPIPE.
+    private static func noSigPipe(_ fd: Int32) {
+        var on: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+    }
+
+    public func watchExit(of pid: pid_t, ended: @escaping @Sendable (RemoteLayerHelperExit) -> Void) {
+        guard pid > 0 else { return }
+        // A process source: the kernel tells the main queue when the pid ends; nothing waits or polls. `once` keeps
+        // the source's handler and the check below (for a pid that ended before the source was armed) from both reporting.
+        let once = OSAllocatedUnfairLock(initialState: false)
+        let reap: @Sendable (Int32) -> Void = { options in
+            var status: Int32 = 0
+            var result = waitpid(pid, &status, options)
+            while result < 0, errno == EINTR { result = waitpid(pid, &status, options) }
+            guard result == pid, once.withLock({ fired in defer { fired = true }; return !fired }) else { return }
+            running.remove(pid)
+            ended((status & 0x7F) == 0 ? .exited((status >> 8) & 0xFF) : .signaled(status & 0x7F))
+        }
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .utility))
+        source.setEventHandler {
+            source.cancel()
+            reap(0)
+        }
+        source.activate()
+        // Reaped off the main queue: a helper that ended before the source was armed reports here.
+        DispatchQueue.global(qos: .utility).async { reap(WNOHANG) }
+    }
+}
+
+/// The helpers an app started that are still running, by pid, for its control socket: in `cmuxOnly` mode it refuses
+/// them and all they start (PROTOCOL.md, "Isolation and safety"). That mode admits what cmux started, and a helper
+/// is cmux's child, but it is another program.
+public nonisolated final class RemoteLayerHelperPIDs: Sendable {
+    private let pids = Mutex<Set<pid_t>>([])
+
+    public init() {}
+
+    /// The helpers running now. A pid leaves when its exit is reaped, not before: until then no other process can
+    /// have it, and after, the system may hand it out again, to a process that must not be refused for it.
+    public var current: Set<pid_t> { pids.withLock { $0 } }
+
+    func insert(_ pid: pid_t) {
+        _ = pids.withLock { $0.insert(pid) }
+    }
+
+    func remove(_ pid: pid_t) {
+        _ = pids.withLock { $0.remove(pid) }
+    }
+}
+
+/// One started helper's end: its exit watcher marks it, so a late kill never signals a pid the system reused.
+nonisolated final class RemoteLayerHelperEnding: Sendable {
+    let pid: pid_t
+    private let ended = Mutex(false)
+
+    init(pid: pid_t) {
+        self.pid = pid
+    }
+
+    func markEnded() {
+        ended.withLock { $0 = true }
+    }
+
+    /// SIGKILL, unless the helper already exited. The watcher marks the end right after it reaps the pid, so the
+    /// only gap is those few instructions; macOS hands out pids in increasing order, so the pid is not reused in it.
+    func killUnlessEnded() {
+        ended.withLock { ended in
+            if !ended, pid > 0 { Darwin.kill(pid, SIGKILL) }
+        }
+    }
+}

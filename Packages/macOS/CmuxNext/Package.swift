@@ -44,6 +44,8 @@ import PackageDescription
 //     Chromium framework load later from another thread; plans/cmux-next/browser-isolation.md)
 //   CmuxNextRemoteLayer -> QuartzCore only (ObjC header: CALayerHost, the remote layer a layer-hosted
 //     Chromium page draws through; plans/cmux-next/cef-layer-hosting-DESIGN.md)
+//   CmuxNextRemoteLayerPane -> Compat, Design, RemoteLayer, Wakeups, CmuxRemoteLayerWire, CmuxTheme (any-content panes: a helper
+//     process's context in a pane, its input, crash and hang states; the App opens its tabs)
 //   CmuxNextBrowserImport -> CCmuxAppFFI (imported cookies' sync), system frameworks (browser detection, parsers, importer; no UI)
 //   CmuxNextBrowserHistory -> Browser, Daemon, Compat (a browser tab's saved history across relaunches; no UI)
 //   CmuxNextOnboarding -> Design, Icons, BrowserImport (first-run window; the App supplies OnboardingServices)
@@ -489,6 +491,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextRemote",
                 "CmuxNextRemoteBrowser",
                 "CmuxNextRemoteFetch",
+                "CmuxNextRemoteLayerPane",
                 "CmuxNextRemoteLocalhost",
                 "CmuxNextRemoteLocalhostService",
                 "CmuxNextRemoteView",
@@ -1058,6 +1061,24 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(name: "CmuxNextMallocZone"),
         // QuartzCore's CALayerHost, declared for a typed call (layer-hosted Chromium pages).
         .target(name: "CmuxNextRemoteLayer", linkerSettings: [.linkedFramework("QuartzCore")]),
+        // Any-content panes (Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md): a helper process's Core Animation
+        // context in a pane, the pane's input forwarded to it, and its crash, hang and empty states.
+        .target(
+            name: "CmuxNextRemoteLayerPane",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextCompat",
+                "CmuxNextDesign",
+                "CmuxNextRemoteLayer",
+                "CmuxNextScreenshots",
+                "CmuxNextWakeups",
+                .product(name: "CmuxRemoteLayerWire", package: "CmuxRemoteLayerKit"),
+                .product(name: "CmuxTheme", package: "CmuxTheme"),
+            ],
+            resources: [
+                .process("Resources/Localizable.xcstrings"),
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
         // The Home models (design/home.md): the types, tunables and strings that code outside the
         // Home views reads (the engine, the App's HomeService, the Chief views, the sidebar's Chief),
         // apart from the AppKit views so those can go without them.
@@ -2150,6 +2171,17 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextRemoteView",
                 "CmuxNextSettings",
                 "CmuxNextWakeupsTestSupport",
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
+        // An any-content pane's session against a stand-in helper (states, crash and hang handling, routes).
+        .testTarget(
+            name: "CmuxNextRemoteLayerPaneTests",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextCompat",
+                "CmuxNextRemoteLayerPane",
+                "CmuxNextWakeupsTestSupport",
+                .product(name: "CmuxRemoteLayerWire", package: "CmuxRemoteLayerKit"),
             ],
             swiftSettings: uiSwiftSettings
         ),
@@ -3436,6 +3468,8 @@ let package = !targetsLinux ? Package(
         // RFB (VNC) client for compatibility hosts in the remote view pane (remote-desktop.md 12).
         .package(path: "../../Shared/CmuxVNC"),
         .package(path: "../../Shared/CmuxScreenKit"),
+        // Any-content panes: the helper protocol (CmuxRemoteLayerWire) cmux and helpers share.
+        .package(path: "../../Shared/CmuxRemoteLayerKit"),
         // The visible-rows contract: each list's work meter, and the test helper (Leo 2026-11-18, ask-1105ee4cc6).
         .package(path: "../../Shared/CmuxVisibleRows"),
         // Crash reports: the shared scrubber and the Sentry SDK at the same cap as the shared package.

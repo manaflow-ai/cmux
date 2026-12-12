@@ -59,7 +59,8 @@ struct ControlAuthorizer: Sendable {
         case .cmuxOnly:
             guard peer.uid == getuid(), let pid = peer.pid else { return false }
             return ControlPeerAncestry.system.isInside(pid, ancestor: configuration.trustedAncestor,
-                                                       executables: configuration.trustedExecutables)
+                                                       executables: configuration.trustedExecutables,
+                                                       untrusted: configuration.untrustedProcesses())
         }
     }
 

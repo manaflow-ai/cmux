@@ -60,6 +60,26 @@
       "owner": "azooz2003-bit (moves the list diff out with the BrowserHost folder, architecture-refactor-DESIGN.md section 4)",
       "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at 8b48f14ed0ebdd9436a9a6dca6369933cd8067c4",
       "expiry": "2027-03-01"
+    },
+    {
+      "date": "2026-12-09",
+      "rule": "app-size",
+      "path": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/RemoteLayerPanes/RemoteLayerPageService.swift",
+      "why": "Any-content panes: an InternalPageProvider conformer and its control-socket methods; the protocol, AppServices, PaneController and AppControl are App-owned, so like every other page provider (MacScreenPageService ...) these stay in the App. Logic is in CmuxNextRemoteLayerPane; this file only builds, registers and forwards (arch-exceptions/remote-layer-panes-app-glue.json).",
+      "author": "claude opus 5.5 (remote-layer-panes lane)",
+      "owner": "remote-layer-panes lane",
+      "receipt": "Review (independent-reviewer-remote-layer-panes, claude subagent): SHIP at cec4b7e04efddf8771d39c9b306708435e2bb06c",
+      "expiry": "2027-01-09"
+    },
+    {
+      "date": "2026-12-09",
+      "rule": "app-size",
+      "path": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/RemoteLayerPanes/RemoteLayerControl.swift",
+      "why": "Any-content panes: an InternalPageProvider conformer and its control-socket methods; the protocol, AppServices, PaneController and AppControl are App-owned, so like every other page provider (MacScreenPageService ...) these stay in the App. Logic is in CmuxNextRemoteLayerPane; this file only builds, registers and forwards (arch-exceptions/remote-layer-panes-app-glue.json).",
+      "author": "claude opus 5.5 (remote-layer-panes lane)",
+      "owner": "remote-layer-panes lane",
+      "receipt": "Review (independent-reviewer-remote-layer-panes, claude subagent): SHIP at cec4b7e04efddf8771d39c9b306708435e2bb06c",
+      "expiry": "2027-01-09"
     }
   ]
 }

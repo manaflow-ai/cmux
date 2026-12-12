@@ -71,8 +71,10 @@ public struct RemoteRelayPolicy: Sendable {
                                                  "run", "script", "command", "url", "link", "navigate", "resume", "launch", "debug"]
     /// These local Git operations can execute Git and write to the Mac's filesystem.
     static let localCheckoutMethods: Set<String> = ["repo.clone", "github.repos.checkout"]
-    /// Creating or splitting one of these starts a terminal or loads a page.
-    static let spawningNouns: Set<String> = ["workspace", "tab", "pane", "surface", "terminal", "browser", "window", "screen", "column"]
+    /// Creating or splitting one of these starts a terminal or loads a page. `remotelayer` is an any-content pane:
+    /// opening one starts a native helper program on this Mac (`remoteLayer.open`).
+    static let spawningNouns: Set<String> = ["workspace", "tab", "pane", "surface", "terminal", "browser", "window", "screen", "column",
+                                             "remotelayer"]
     static let spawningVerbs: Set<String> = ["create", "new", "split", "open", "duplicate", "fork", "reopen", "move"]
 
     public init(allowed: Set<String>) {

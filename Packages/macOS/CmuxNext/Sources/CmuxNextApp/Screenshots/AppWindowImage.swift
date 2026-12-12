@@ -4,6 +4,7 @@ import CmuxNextBrowser
 import CmuxNextDesign
 import CmuxNextHome
 import CmuxNextPages
+import CmuxNextRemoteLayerPane
 import CmuxNextRemoteView
 import CmuxNextScreenshots
 import CmuxNextTabs
@@ -57,6 +58,7 @@ struct AppWindowImage {
             pages += 1; if image == nil { failed += 1 }
             layers += WindowImageLayer.chromiumPage(image, rect, holes: page.chromiumWindowHoles + WindowOverlayHost.inWindowOverlayRects(of: window), clip: page.chromiumWindowClip, devTools: await page.chromiumDevTools()) // a chat leaves its pane's tabs uncovered
         }
+        if !skip { let remote = await RemoteLayerPaneView.pictureLayers(in: window); layers += remote.layers; pages += remote.pages; failed += remote.failed }
         return (layers, pages, failed)
     }
 

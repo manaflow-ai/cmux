@@ -53,14 +53,17 @@ public final class ControlService {
         accessMode explicitMode: ControlAccessMode? = nil,
         frameSource: any ControlFrameSource = MainQueueFrameSource(),
         watchdog: MainThreadWatchdog? = nil,
-        sessionConsent: SessionConsentResponder? = nil
+        sessionConsent: SessionConsentResponder? = nil,
+        untrustedProcesses: @escaping @Sendable () -> Set<pid_t> = { [] }
     ) async throws -> ControlService {
         await firstFrame()
         return try start(registry: registry, settings: settings, launch: launch, environment: environment, bundle: bundle,
-                         accessMode: explicitMode, frameSource: frameSource, watchdog: watchdog, sessionConsent: sessionConsent)
+                         accessMode: explicitMode, frameSource: frameSource, watchdog: watchdog, sessionConsent: sessionConsent,
+                         untrustedProcesses: untrustedProcesses)
     }
 
-    /// Resolves path and access mode, binds, and starts serving.
+    /// Resolves path and access mode, binds, and starts serving. `untrustedProcesses`: the running processes the app
+    /// started that `cmuxOnly` refuses with all they start (``ControlSocketServer/Configuration/untrustedProcesses``).
     public static func start(
         registry: ActionRegistry,
         settings: SettingsController?,
@@ -71,7 +74,8 @@ public final class ControlService {
         frameSource: any ControlFrameSource = MainQueueFrameSource(),
         watchdog: MainThreadWatchdog? = nil,
         sessionConsent: SessionConsentResponder? = nil,
-        classicMode: String? = ControlService.classicStoredMode(.standard)
+        classicMode: String? = ControlService.classicStoredMode(.standard),
+        untrustedProcesses: @escaping @Sendable () -> Set<pid_t> = { [] }
     ) throws -> ControlService {
         let listenerAccessMode: @MainActor () -> ControlAccessMode = {
             let configuredMode = settings?.snapshot.root.value(at: ["automation", "socketControlMode"])?.stringValue
@@ -95,6 +99,7 @@ public final class ControlService {
             configuration: ControlSocketServer.Configuration(path: launch.socketPath, accessMode: listenerAccessMode(),
                                                              protectStateDirectory: protectsStateDirectory(launch),
                                                              trustedExecutables: bundledExecutables(bundle, environment: environment),
+                                                             untrustedProcesses: untrustedProcesses,
                                                              compatibilityLink: launch.compatibilityLink),
             identity: identity,
             frameSource: frameSource,
