@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""A step that runs a scripts/ci file only cmux-infra's ci-stable overlay carries has that overlay laid on every event
+it runs on (RFD 0284).
+
+2026-12-11, cmux#76824 moved the webview shards' "Install headless engines" to scripts/ci/playwright-install.sh, a
+file that lives only in cmux-infra's ci-stable scripts/ci. ci-web.yml's react-apps-check-shard laid that overlay over
+scripts/ci only on a pull request (its lay step was gated on the same-input receipt's `github.event_name ==
+'pull_request'`). On every feat-cmux-next batch run (post-merge, workflow_dispatch) the step failed with "No such file
+or directory", Test webviews was skipped, no shard published its results, and for over a day the base had no web push
+verdict: the land judge refused every web pull request whose base replay crashed (cmux#81543 at 7488e3e0, 12-12).
+
+This guard refuses, in any workflow, a step that runs `scripts/ci/NAME` where NAME is absent from cmux's own tree and
+the only lay steps to scripts/ci before it in its job are gated on `github.event_name` while the step itself is not
+gated on the same condition.
+"""
+from __future__ import annotations
+
+import re
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci" / "_vendor"))
+import yaml  # noqa: E402
+
+WORKFLOWS = ROOT / ".github" / "workflows"
+LAY = "Lay ci-stable scripts/ci (RFD 0284)"
+SCRIPT_RE = re.compile(r"(?<![\w.$/])scripts/ci/([\w./-]+\.(?:sh|py|mjs|cjs|js))")
+EVENT_RE = re.compile(r"github\.event_name\s*[!=]=\s*'[a-z_]+'")
+
+
+def lay_destination(step: dict) -> str | None:
+    """The path a lay step writes, or None when the step is not a lay."""
+    uses = str(step.get("uses", ""))
+    with_args = step.get("with") or {}
+    if step.get("name") == LAY or (uses.startswith("actions/download-artifact@") and
+                                   isinstance(with_args, dict) and with_args.get("pattern") == "ci-infra-overlay-*"):
+        return str(with_args.get("path", "")).rstrip("/") if isinstance(with_args, dict) else ""
+    return None
+
+
+def findings(name: str, text: str, exists) -> list[str]:
+    doc = yaml.safe_load(text) or {}
+    out = []
+    for job_name, job in (doc.get("jobs") or {}).items():
+        if not isinstance(job, dict):
+            continue
+        lays: list[str] = []  # the `if` of each lay to scripts/ci so far in this job ("" when it has none)
+        for step in job.get("steps") or []:
+            if not isinstance(step, dict):
+                continue
+            dest = lay_destination(step)
+            if dest is not None:
+                if dest == "scripts/ci":
+                    lays.append(str(step.get("if", "")))
+                continue
+            run = step.get("run")
+            if not isinstance(run, str):
+                continue
+            body = "\n".join(line for line in run.splitlines() if not line.lstrip().startswith("#"))
+            missing = sorted({m for m in SCRIPT_RE.findall(body) if not exists(m)})
+            if not missing or not lays:
+                continue
+            gate = str(step.get("if", ""))
+            if any(not EVENT_RE.search(cond) or all(e in gate for e in EVENT_RE.findall(cond)) for cond in lays):
+                continue
+            out.append(f"{name}:{job_name} step {step.get('name')!r} runs scripts/ci/{missing[0]} (only in the "
+                       f"ci-stable overlay), but scripts/ci is laid only when {EVENT_RE.findall(lays[0])[0]}")
+    return out
+
+
+def in_tree(rel: str) -> bool:
+    return (ROOT / "scripts" / "ci" / rel).exists()
+
+
+class OverlayLaidOnEveryEvent(unittest.TestCase):
+    def test_overlay_only_scripts_run_where_the_overlay_is_laid(self) -> None:
+        bad = []
+        for p in sorted(WORKFLOWS.glob("*.y*ml")):
+            bad += findings(p.name, p.read_text(), in_tree)
+        for finding in bad:
+            with self.subTest(finding=finding):
+                self.fail(f"[deterministic guard] RFD 0284 overlay: {finding}; lay scripts/ci on every event the "
+                          "step runs on")
+
+    def test_the_guard_sees_a_pull_request_only_lay(self) -> None:
+        wf = f"""on: push
+jobs:
+  shard:
+    steps:
+      - uses: actions/checkout@abc
+      - name: "{LAY}"
+        if: "github.event_name == 'pull_request' && vars.X != '0'"
+        uses: actions/download-artifact@x
+        with:
+          pattern: ci-infra-overlay-*
+          path: scripts/ci
+      - name: Install headless engines
+        if: steps.receipt.outputs.hit != 'true'
+        run: bash "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" webkit
+"""
+        def absent(rel: str) -> bool:
+            return rel != "playwright-install.sh"
+        self.assertEqual(len(findings("w.yml", wf, absent)), 1)
+        self.assertEqual(findings("w.yml", wf, lambda rel: True), [])
+        ungated = wf.replace("        if: \"github.event_name == 'pull_request' && vars.X != '0'\"\n", "")
+        self.assertEqual(findings("w.yml", ungated, absent), [])
+        same_gate = wf.replace("if: steps.receipt.outputs.hit != 'true'",
+                               "if: github.event_name == 'pull_request'")
+        self.assertEqual(findings("w.yml", same_gate, absent), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
