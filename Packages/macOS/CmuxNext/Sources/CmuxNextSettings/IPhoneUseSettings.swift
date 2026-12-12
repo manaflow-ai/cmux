@@ -1,8 +1,9 @@
-/// `iphoneUse.*` in cmux.json: what agents may do with the iPhones and simulators on this Mac
+/// `iphoneUse.*` in cmux.json: what agents may do with the real iPhones connected to this Mac
 /// through cmux iPhone Use (plans/cmux-next/iphone-use.md).
 ///
 /// - `mode` (`approvedPhones` by default): off, ask every time, approved phones or full access.
-///   Under approved phones a simulator is always approved and a real phone asks once; the policy
+///   Under approved phones each iPhone asks once (simulators are Computer Use's; the policy still
+///   lets one through without asking, for scripts that name it); the policy
 ///   itself is Rust (cmux-phone-core `iphone_use_decide`), which takes `mode.rawValue`.
 ///
 /// Like `computerUse.*`, the mode is the person's alone: agent policy `userOnly`, and only the

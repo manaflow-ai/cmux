@@ -514,7 +514,7 @@ export type ComputerUseApproval = { app_id: string; name: string; decision: "alw
 /** The iPhone Use card's state from the app (plans/cmux-next/iphone-use.md); the mode is the
  * schema row `iphoneUse.mode`. */
 export type IPhoneUseState = {
-  /** Saved answers for real phones (simulators need none under Approved Phones). */
+  /** Saved answers for the iPhones agents asked to use. */
   approvals?: IPhoneUseApproval[];
   /** The Bluetooth status line: the connected iPhone and its one next step, or Ready; null before the first read. */
   status?: IPhoneUseStatus | null;
