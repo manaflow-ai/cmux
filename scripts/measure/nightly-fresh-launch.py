@@ -90,6 +90,12 @@ CHROMIUM_PREWARM = ("prewarm-chromium-moved", "prewarm-update-moved")
 # 2026-11-28 launched at load 7-60, partly from the prewarm's own Chromium start, so the idle row never filled.
 SETTLE_LOAD = 5.0
 SETTLE_MAX_S = 90.0
+# The base arms (fresh-copy, same-copy, warm) settle the same way before each timed launch, up to BASE_SETTLE_MAX_S:
+# they run back to back, so each launch's 1-minute load carried the launches before it. 2026-12-09: a warm step
+# alone on an idle Mac rendered its 5 warm launches in 592-701 ms at load 6.3-20.8, none under the
+# goal's band (next-launch-instant, app_warm_launch_idle_median_ms: load < 5), so the row stayed blank. The 1-minute
+# load decays by e every 60 s once idle: 20 needs ~83 s to fall under 5, hence 120 s.
+BASE_SETTLE_MAX_S = 120.0
 
 
 def _readable(fds, timeout=None):
@@ -704,19 +710,25 @@ def round_once(smoke, mount_app: Path, bundle_id: str, executable: str, seconds:
             first.mkdir()
             second.mkdir()
             with smoke.DefaultsAside(bundle_id, root):
+                settle = settle_load(max_s=BASE_SETTLE_MAX_S)
                 since = time.time()
-                rows.append({"arm": "fresh-copy", **launch(smoke, root, app, executable, first, seconds, "fresh",
-                                                           sample=index == 1, log_premain=log_premain)})
+                rows.append({"arm": "fresh-copy", "before": {"settle": settle},
+                             **launch(smoke, root, app, executable, first, seconds, "fresh",
+                                      sample=index == 1, log_premain=log_premain)})
                 if log_first_exec:
                     log = rows[-1]["first_exec_log"] = first_exec_log(since, since + 6)
                     print("NFL-FIRST-EXEC-LOG", index, json.dumps({k: log[k] for k in ("count", "by_process")}), flush=True)
                     for line in log["lines"][:150]:
                         print("NFL-LOG", index, line, flush=True)
             with smoke.DefaultsAside(bundle_id, root):
-                rows.append({"arm": "same-copy", **launch(smoke, root, app, executable, second, seconds, "same",
-                                                          sample=index == 1, log_premain=log_premain)})
-                rows.append({"arm": "warm", **launch(smoke, root, app, executable, second, seconds, "warm",
-                                                     log_premain=log_premain)})
+                settle = settle_load(max_s=BASE_SETTLE_MAX_S)
+                rows.append({"arm": "same-copy", "before": {"settle": settle},
+                             **launch(smoke, root, app, executable, second, seconds, "same",
+                                      sample=index == 1, log_premain=log_premain)})
+                settle = settle_load(max_s=BASE_SETTLE_MAX_S)
+                rows.append({"arm": "warm", "before": {"settle": settle},
+                             **launch(smoke, root, app, executable, second, seconds, "warm",
+                                      log_premain=log_premain)})
         if more:
             for arm in more:
                 rows.append(extra_arm(smoke, mount_app, bundle_id, executable, seconds, arm, log_premain=log_premain))
