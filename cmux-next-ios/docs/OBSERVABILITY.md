@@ -188,6 +188,7 @@ production.
 | `request` | `done`, `failed` + `op`, `ms`, `queued_ms`, `first_byte_ms`, `bytes`, `bytes_out`, `error_code` | Every daemon request. |
 | `list` | `start` + `resumed`, `first_rows`, `page` + `page`, `rows`, `bytes`, `ms`, `restart`, `page_failed`, `done`/`failed` + `pages`, `bytes`, `total_rows`, `rows_per_s`, `ms` | One whole read of a Mac's workspace list. |
 | `hub` | `ready`, `bind_failed`, `channel_closed`, `channel_recover`, `read_recovered`, `list_whole` | Binds and rebinds of the Mac's lists. |
+| `hub` | `chat_reattach` + `state` (`resumed`, `tail`, `forward`, `reread`, `failed`), `trigger` (`link`, `lag`, `retry`, `kept`), `rule` (`kept_too_old`, `rewound`: why it was read again), `pages` (requests), `rows` (records read), `count` (records the Mac held past the chat's last), `ms`, `resumed`, `ok`; `chat_gap` + `pages`, `rows`, `ms` | An open chat catching up after its channel came back: whether it resumed after the last record it holds or was read again, and what the gap behind a `tail` cost to fill. Nothing for a chat's first open. |
 | `ui` | `banner_shown`/`banner_hidden` + `state`, `phase`, `rule`, `reason`, `ms` shown; `chat_banner_*`; `rows` + `from`, `to`, `rule`; `dim_shown`/`dim_hidden` + `ms` | What the person saw, why, and for how long. |
 | `backend` | `call` + `route`, `status`, `error_code`, `request_id`, `ms` | The phone's calls to the cmux service. |
 | `traffic` | `window` + `service`, `bytes_in`, `bytes_out`, `ms` | What used the link, per service per 10 s, on each end. |
