@@ -813,6 +813,26 @@ fn set_spread(
     Ok(state(dir, home, sources))
 }
 
+/// The chat picker supplies a family and a reference, not the provider endpoints.
+/// Fill only its bare OpenRouter key, preserving the chosen route id and label.
+pub(super) fn apply_picker_key_defaults(file: &mut RouteFile) {
+    if file.kind == RouteKind::DirectApiKey
+        && file.families == ["openrouter"]
+        && file.provider.is_none()
+        && file.anthropic_base_url.is_none()
+        && file.openai_base_url.is_none()
+        && file.auth.is_none()
+        && file.headers.is_empty()
+        && file.cloud_enabled == Some(false)
+        && let Some(p) = provider("openrouter")
+    {
+        file.provider = Some(p.id.to_owned());
+        file.anthropic_base_url = p.anthropic.map(str::to_owned);
+        file.openai_base_url = p.openai.map(str::to_owned);
+        file.auth = p.bearer.then_some(Auth::Bearer);
+    }
+}
+
 /// Adds a provider API key whose secret is a reference (`keychain:ITEM`); never the key.
 pub(super) fn add_key(
     dir: Option<&Path>,
@@ -1595,6 +1615,45 @@ pub(crate) async fn handle(
                     announce_later(&hub);
                 }
             };
+            if name == "openrouter" {
+                // The browser exchanges the approval for a new key, never a plan renewal.
+                if params.get("id").is_some() {
+                    return Err(RpcError::invalid_params("OpenRouter sign-in adds a new key"));
+                }
+                let cloud = params.get("servesCloud") == Some(&Value::Bool(true));
+                let challenge = hub
+                    .subscriptions
+                    .begin_openrouter(
+                        move |key| {
+                            let account = store::new_account("openrouter");
+                            store::keychain_store(&account, "cmux OpenRouter API key", key)
+                                .map_err(|_| "keychain")?;
+                            let reference = format!("keychain:{}/{account}", store::SERVICE);
+                            add_key(
+                                dir.as_deref(),
+                                &home,
+                                "openrouter",
+                                &reference,
+                                None,
+                                &sources,
+                                Some(cloud),
+                            )
+                            .map(|(id, _)| id)
+                            .map_err(|_| {
+                                let _ = store::keychain_delete(&account);
+                                "route"
+                            })
+                        },
+                        on_finish,
+                    )
+                    .await
+                    .map_err(subscription_failure)?;
+                return Ok(json!({
+                    "attempt": challenge.attempt, "verification_url": challenge.url,
+                    "user_code": challenge.user_code, "expires_at": challenge.expires_at,
+                    "interval": challenge.interval
+                }));
+            }
             if matches!(name.as_str(), "grok" | "copilot") {
                 return Err(RpcError::invalid_params("This subscription cannot be connected here"));
             }

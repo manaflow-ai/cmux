@@ -223,8 +223,6 @@ pub(crate) struct Begun {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SignIn {
     Device(Provider),
-    // The OpenRouter sign-in (`openrouter.rs`) has no request yet; its tests drive it.
-    #[cfg_attr(not(test), allow(dead_code))]
     OpenRouter,
 }
 
@@ -285,7 +283,6 @@ impl Service {
         lock
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     fn previous_pending(&self, sign_in: SignIn) -> Option<Arc<Attempt>> {
         let mut attempts = self.attempts.lock().unwrap_or_else(|poison| poison.into_inner());
         attempts.retain(|_, attempt| {

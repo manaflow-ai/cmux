@@ -6,6 +6,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { AddAccountDialog } from "./AddAccountDialog";
+import { loginFor } from "./localAccountSignIn";
 import { accountIdFor } from "./addAccountDialogModel";
 import type { NewChatAccount } from "./chatAccounts";
 import { ACCOUNT_ACTIONS, type AccountRunParams } from "../../pages/shared/signIn/accountSignIn";
@@ -233,6 +234,22 @@ test("a refused token shows the host's reason and leaves the dialog open", async
     "The token could not be stored in the Keychain.",
   );
   expect(dialog.querySelector<HTMLButtonElement>('footer button[type="submit"]')!.disabled).toBe(false);
+});
+
+test("OpenRouter opens local browser approval without adding a subscription", async () => {
+  const added: NewChatAccount[] = [];
+  const commands: (string | undefined)[] = [];
+  const dialog = await render("openrouter", added, [], undefined, {
+    harnessName: "Openrouter",
+    logIn: async () => {
+      commands.push(loginFor([], [], "openrouter"));
+      return "opened";
+    },
+  });
+  expect(dialog.textContent).toContain("Sign in with OpenRouter");
+  await submit(dialog);
+  expect(commands).toEqual(["cmux openrouter login"]);
+  expect(added).toEqual([]);
 });
 
 // cmux#68911: Add account on a one-login CLI (Antigravity's `agy`, Gemini CLI, Copilot, OpenCode)

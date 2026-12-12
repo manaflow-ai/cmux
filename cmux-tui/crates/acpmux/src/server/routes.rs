@@ -269,7 +269,8 @@ pub(super) async fn handle(
             let params = params.clone();
             let route = tokio::task::spawn_blocking(move || {
                 if !editing {
-                    let file = routes::file_from_json(&params)?;
+                    let mut file = routes::file_from_json(&params)?;
+                    super::connections::apply_picker_key_defaults(&mut file);
                     let replace = params.get("replace").and_then(Value::as_bool).unwrap_or(false);
                     return routes::add(dir.as_deref(), &id, &file, replace);
                 }

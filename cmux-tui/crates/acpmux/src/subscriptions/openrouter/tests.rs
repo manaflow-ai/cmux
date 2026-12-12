@@ -123,3 +123,27 @@ async fn openrouter_pkce_timeout_does_not_save() {
     ));
     task.abort();
 }
+
+#[tokio::test]
+async fn openrouter_terminal_approval_needs_no_app_rpc_and_closes_on_cancel() {
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let callback = {
+        let login = openrouter_login(|url| {
+            let _ = send.send(url.to_owned());
+        });
+        tokio::pin!(login);
+        let url = tokio::select! {
+            url = receive => Url::parse(&url.unwrap()).unwrap(),
+            _ = &mut login => panic!("login ended before browser approval"),
+        };
+        assert_eq!(url.origin().ascii_serialization(), "https://openrouter.ai");
+        let query: std::collections::HashMap<_, _> = url.query_pairs().collect();
+        assert_eq!(query["code_challenge_method"], "S256");
+        let callback = Url::parse(&query["callback_url"]).unwrap();
+        assert_eq!(callback.host_str(), Some("127.0.0.1"));
+        let address = ("127.0.0.1", callback.port().unwrap());
+        assert!(TcpStream::connect(address).await.is_ok());
+        address
+    };
+    assert!(TcpStream::connect(callback).await.is_err());
+}
