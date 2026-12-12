@@ -2565,7 +2565,7 @@ class HookTests(Fixture):
                          "scripts/ci/swift_build_break_lint.py",
                          "scripts/merge-xcstrings.py",
                          "scripts/merge-pbxproj.py", "scripts/merge-baseline.py", "scripts/merge-daemon-capabilities.py", "scripts/merge-insertions.py",
-                         "scripts/merge-cargo-lock.py",
+                         "scripts/merge-cargo-lock.py", "scripts/merge-workflow-overlay-if.py",
                          "scripts/ci/merge_main_resolver.py", "scripts/ci/validate_test_execution_registry.py",
                          "scripts/ci/test_execution_registry.py", "scripts/ci/workload_entrypoints.py",
                          "scripts/normalize-pbxproj.py", "scripts/webviews_bun_version.py", *checks):
