@@ -7751,7 +7751,6 @@ jobs:
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
-            /scripts/ci/result_key.py
       - *ci-infra-scripts-local
       - name: Pick the release from git and the manifest store, write the shadow feed and the comparison row
         env:
