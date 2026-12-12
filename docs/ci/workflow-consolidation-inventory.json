@@ -105,6 +105,7 @@
         "cmux-tui-release-cut.yml",
         "cmux-tui-release-delivery.yml",
         "cmux-tui-release.yml",
+        "docs-deploy-reusable.yml",
         "ios-app-store.yml",
         "ios-appstore-upload.yml",
         "ios-internal-nightly-trigger.yml",
@@ -181,6 +182,7 @@
         "ios-link-ffi-linux.yml",
         "ios-reliability-matrix.yml",
         "ios-sim-linux-build.yml",
+        "ios-streamed-validate.yml",
         "macos-cross-parity.yml",
         "main-compile-probe.yml",
         "measure-swift-typecheck.yml",
@@ -1528,6 +1530,7 @@
       "telemetry_30d": "not established by this plan"
     },
     {
+      "path": ".github/workflows/docs-deploy-reusable.yml",
       "area": "delivery-protected",
       "disposition": "retain",
       "telemetry_30d": "not established by this plan"
@@ -1759,6 +1762,7 @@
       "telemetry_30d": "not established by this plan"
     },
     {
+      "path": ".github/workflows/ios-streamed-validate.yml",
       "area": "app-platform",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
