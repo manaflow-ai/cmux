@@ -573,7 +573,7 @@ fn live_models_cache_version_and_version_change_detection() {
     };
     let before = vec![row("codex", Some("0.171.0")), row("claude", Some("2.1.0"))];
     let after = vec![row("codex", Some("0.177.3")), row("claude", Some("2.1.0"))];
-    let changed = super::version_changed_harnesses(&before, &after);
+    let changed = super::codex_releases::version_changed_harnesses(&before, &after);
     assert_eq!(changed.into_iter().collect::<Vec<_>>(), vec!["codex"]);
 
     // Version refresh claiming deduplicates per `(harness, version)` so a failing probe never loops.
