@@ -32,6 +32,53 @@ import Testing
         private var _loses = false
         private var _lost = 0
         private var log: [String] = []
+        /// The Mac serves the compact forms (cmux#79431): a chat's row comes as a patch of the row
+        /// held, an answer's later chunks as `_acpmux/chunk`.
+        private var _compact = false
+        var compact: Bool {
+            get { lock.withLock { _compact } }
+            set { lock.withLock { _compact = newValue } }
+        }
+        /// The row's patch names a base this phone never held: the phone asks for the row whole.
+        private var _gap = false
+        var gap: Bool {
+            get { lock.withLock { _gap } }
+            set { lock.withLock { _gap = newValue } }
+        }
+        private var _resyncs = 0
+        var resyncs: Int { lock.withLock { _resyncs } }
+        func resynced() { lock.withLock { _resyncs += 1 } }
+        private var rowSeq = 0
+
+        private func note(_ method: String, _ params: String) -> Data {
+            Data(#"{"jsonrpc":"2.0","method":"\#(method)","params":\#(params)}"#.utf8)
+        }
+
+        /// The chat's row whole, as `_acpmux/session_changed` carries it.
+        func wholeRow(status: String, preview: String) -> Data {
+            lock.withLock {
+                rowSeq += 1
+                return note("_acpmux/session_changed", #"{"sessionId":"s1","kind":"updated","recordKind":"user_message","seq":\#(seq),"rowSeq":\#(rowSeq),"session":{"sessionId":"s1","name":"lane","harness":"codex","cwd":"/tmp/w","status":"\#(status)","preview":"\#(preview)","lastSeq":\#(seq)}}"#)
+            }
+        }
+
+        /// What a compact Mac sends around a new turn's records: the row first as a patch, then
+        /// the records, then the answer as one whole chunk and one compact one.
+        private func compacted(_ records: [Data], text: String) -> [Data] {
+            let base = _gap ? rowSeq + 7 : rowSeq
+            rowSeq += 1
+            let patch = note("_acpmux/session_patch", #"{"sessionId":"s1","kind":"updated","recordKind":"user_message","seq":\#(seq),"rowSeq":\#(rowSeq),"baseRowSeq":\#(base),"patch":{"status":"running","preview":"\#(text)","lastSeq":\#(seq)}}"#)
+            func chunk(_ text: String) -> String {
+                #"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\#(text)"}},"_meta":{"acpmux":{"segment":1}}}}"#
+            }
+            seq += 1
+            log.append(#"{"sessionId":"s1","seq":\#(seq),"at":1700000000000,"dir":"in","kind":"agent_message_chunk","msg":\#(chunk("Hello"))}"#)
+            let first = note("_acpmux/event", #"{"sessionId":"s1","seq":\#(seq),"at":1700000000000,"dir":"in","kind":"agent_message_chunk","chunkRef":1,"msg":\#(chunk("Hello"))}"#)
+            seq += 1
+            log.append(#"{"sessionId":"s1","seq":\#(seq),"at":1700000000005,"dir":"in","kind":"agent_message_chunk","msg":\#(chunk(" there"))}"#)
+            let second = note("_acpmux/chunk", #"{"ref":1,"seq":\#(seq),"dt":5,"text":" there"}"#)
+            return [patch] + records + [first, second]
+        }
         /// The link loses a prompt on its way: the Mac never has it and nothing answers.
         var loses: Bool {
             get { lock.withLock { _loses } }
@@ -86,6 +133,7 @@ import Testing
                     records.append(event("user_message", #"{"text":"\#(prompt.text)","promptId":"\#(prompt.promptID)","turnId":"\#(turn)"}"#))
                     records.append(event("turn_started", #"{"turnId":"\#(turn)"}"#))
                 }
+                if _compact, !prompt.steer, records.count == 2 { records = compacted(records, text: prompt.text) }
                 if _holds {
                     kept.append(contentsOf: records)
                     return []
@@ -112,9 +160,14 @@ import Testing
             func reply(_ result: String) -> Data { Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8) }
             switch method {
             case "initialize":
-                return [reply(#"{"protocolVersion":1,"_meta":{"acpmux":{"fullAccess":true}}}"#)]
+                let caps = mac.compact ? #","capabilities":["session-changed-delta-v1"]"# : ""
+                return [reply(#"{"protocolVersion":1,"_meta":{"acpmux":{"fullAccess":true\#(caps)}}}"#)]
+            case "_acpmux/session_resync":
+                mac.resynced()
+                return [mac.wholeRow(status: "running", preview: "resynced"), reply(#"{"sent":true}"#)]
             case "_acpmux/watch":
                 return [reply(#"{"sessions":[{"sessionId":"s1","name":"lane","harness":"codex","cwd":"/tmp/w","status":"idle"}]}"#)]
+                    + (mac.compact ? [mac.wholeRow(status: "idle", preview: "before")] : [])
             case "_acpmux/attach":
                 let after = ((object["params"] as? [String: Any])?["afterSeq"] as? Int) ?? 0
                 let read = mac.records(after: after)
@@ -421,6 +474,31 @@ import Testing
         #expect(store.turns.map(\.id) == ["t1"])
         #expect(mac.prompts.count == 1)
     }
+
+    /// With cmux#79431 a Mac sends the chat's row as a patch and an answer's later chunks compact.
+    /// The message shown at the send is still replaced by the Mac's record in one change: one
+    /// turn at every step, the answer under it, the row as the patch left it. With a patch on a
+    /// base the phone never held, the phone asks for the row whole and the chat is the same.
+    @Test(arguments: [false, true]) func theMacsRecordReplacesTheShownMessageWhenItsRowComesAsAPatch(_ gap: Bool) async throws {
+        let mac = Mac()
+        mac.compact = true
+        mac.gap = gap
+        let (hub, _, _, store) = try await openChat(mac)
+        defer { withExtendedLifetime(hub) {} }
+        // The row came whole once after the list (the base the patch applies to).
+        try await waitUntil("the row held") { hub.sessions["s1"]?.preview == "before" }
+        let watcher = TurnWatcher(store)
+        let promptID = try #require(store.send(prompt: "fix the build"))
+        #expect(store.turns.map(\.id) == [AcpmuxSessionSource.shownTurnID(promptID)], "shown in the send's own call")
+        try await waitUntil("the Mac's record and its answer") { store.turns.first?.id == "t1" && store.turns.first?.answerMarkdown == "Hello there" }
+        let changes = watcher.changes
+        #expect(changes.allSatisfy { $0.count == 1 }, "one turn at every change, never none and never two: \(changes)")
+        #expect(store.turns.map(\.prompt) == ["fix the build"])
+        #expect(mac.prompts.count == 1, "sent once")
+        #expect(hub.pendingPrompts.count == 0, "nothing waits on disk once the Mac has it")
+        try await waitUntil("the row") { hub.sessions["s1"]?.preview == (gap ? "resynced" : "fix the build") }
+        #expect(mac.resyncs == (gap ? 1 : 0))
+    }
 }
 
 /// Every state of a store's turns after a change to them (their ids), for as long as it lives.
@@ -443,4 +521,5 @@ private final class TurnWatcher {
             }
         }
     }
+
 }
