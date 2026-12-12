@@ -664,3 +664,198 @@ async fn a_quiet_pane_shown_again_reads_back_every_chunk_it_missed_in_order() {
     got.dedup();
     assert_eq!(got, truth, "every chunk it missed, in order (lag {lag}, cursor {cursor})");
 }
+
+/// A connection as the phone's link carries one: every line the daemon sends it, kept in order.
+struct Tap {
+    wr: tokio::net::unix::OwnedWriteHalf,
+    got: Arc<Mutex<Vec<Value>>>,
+    next: i64,
+}
+
+impl Tap {
+    async fn connect(d: &Daemon) -> Self {
+        let s = tokio::net::UnixStream::connect(&d.socket).await.expect("connect to daemon socket");
+        let (rd, wr) = s.into_split();
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&got);
+        tokio::spawn(async move {
+            let mut lines = tokio::io::BufReader::new(rd).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if let Ok(value) = serde_json::from_str::<Value>(&line) {
+                    sink.lock().unwrap().push(value);
+                }
+            }
+        });
+        let mut tap = Self { wr, got, next: 0 };
+        tap.call(
+            "initialize",
+            json!({"protocolVersion": 1, "clientInfo": {"name": "cmux-ios", "version": "1"}}),
+        )
+        .await;
+        tap
+    }
+
+    async fn call(&mut self, method: &str, params: Value) -> Value {
+        self.next += 1;
+        let id = self.next;
+        let line = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        self.wr.write_all(format!("{line}\n").as_bytes()).await.unwrap();
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            let found =
+                self.got.lock().unwrap().iter().find(|v| v.get("id") == Some(&json!(id))).cloned();
+            if let Some(v) = found {
+                assert!(v.get("error").is_none(), "{method} failed: {v}");
+                return v["result"].clone();
+            }
+            assert!(Instant::now() < end, "{method} was not answered in 30 s");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    /// As the phone attaches: a first attach, or one after the last record applied.
+    async fn attach(&mut self, chat: &str, after: Option<u64>) -> Vec<u64> {
+        let mut params = json!({"sessionId": chat, "limit": 200, "eventStream": true});
+        match after {
+            Some(after) => params["afterSeq"] = json!(after),
+            None => params["joinChunks"] = json!(true),
+        }
+        let reply = self.call("_acpmux/attach", params).await;
+        let events = reply["events"].as_array().cloned().unwrap_or_default();
+        events.iter().filter_map(|event| event.get("seq").and_then(Value::as_u64)).collect()
+    }
+
+    /// The seq of every record of `chat` the daemon sent this connection by itself, in order.
+    fn heard(&self, chat: &str) -> Vec<u64> {
+        self.got
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|v| v.get("method").and_then(Value::as_str) == Some("_acpmux/event"))
+            .filter(|v| v["params"]["sessionId"].as_str() == Some(chat))
+            .filter_map(|v| v["params"]["seq"].as_u64())
+            .collect()
+    }
+}
+
+/// What the phone applies of records that reach it: only a seq above the last applied.
+fn applied(last: &mut u64, seqs: &[u64], out: &mut Vec<u64>) {
+    for seq in seqs {
+        if *seq > *last {
+            *last = *seq;
+            out.push(*seq);
+        }
+    }
+}
+
+async fn wait_for(what: &str, done: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// The iPhone's chat on screen moves from the connection every chat shares to one of its own
+/// while it streams (cmux-next-ios PROTOCOL.md "Lanes", `chat`): attach on the second
+/// connection from the last record applied, then detach on the first. Applying only records
+/// above the last applied, the phone gets every record a connection that never moved got,
+/// once and in order, and the stream goes on after the detach.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_streaming_chat_moves_to_a_second_connection_without_a_lost_record() {
+    let d = Daemon::start("move-live");
+    let mut rpc = Rpc::connect(&d).await;
+    let chat = new_chat(&mut rpc, &d, 0).await;
+    stream_all(&d, std::slice::from_ref(&chat), 1, 0).await;
+
+    let mut still = Tap::connect(&d).await;
+    let mut shared = Tap::connect(&d).await;
+    let base = still.attach(&chat, None).await.into_iter().max().unwrap_or(0);
+    let first = shared.attach(&chat, None).await;
+    let (mut last, mut got) = (0, Vec::new());
+    applied(&mut last, &first, &mut got);
+
+    let turn = {
+        let (d_chats, d_ref) = (vec![chat.clone()], &d);
+        async move { stream_all(d_ref, &d_chats, 150, 20).await }
+    };
+    let moved = async {
+        // A second into the answer, the chat is on screen: it moves.
+        wait_for("the stream on the shared connection", || shared.heard(&chat).len() >= 30).await;
+        let before = shared.heard(&chat);
+        applied(&mut last, &before, &mut got);
+        let mut own = Tap::connect(&d).await;
+        let page = own.attach(&chat, Some(last)).await;
+        shared.call("_acpmux/detach", json!({"sessionId": chat})).await;
+        (own, before.len(), page)
+    };
+    let ((), (own, before, page)) = tokio::join!(turn, moved);
+    let truth: Vec<u64> = {
+        wait_for("the turn's last record on the connection that stayed", || {
+            let heard = still.heard(&chat);
+            heard.last().copied() == own.heard(&chat).last().copied() && heard.len() > 100
+        })
+        .await;
+        still.heard(&chat).into_iter().filter(|seq| *seq > base).collect()
+    };
+    // What the shared connection still sent before its detach landed, then the new one's page
+    // and stream: any order between the two connections applies the same records.
+    let late: Vec<u64> = shared.heard(&chat).split_off(before);
+    applied(&mut last, &late, &mut got);
+    applied(&mut last, &page, &mut got);
+    applied(&mut last, &own.heard(&chat), &mut got);
+    let got: Vec<u64> = got.into_iter().filter(|seq| *seq > base).collect();
+    eprintln!(
+        "chat-move: truth {} records, shared before {before}, late {}, page {}, own stream {}",
+        truth.len(),
+        late.len(),
+        page.len(),
+        own.heard(&chat).len()
+    );
+    assert!(own.heard(&chat).len() > 20, "the stream went on on the new connection");
+    assert_eq!(got, truth, "every record once, in order");
+}
+
+/// A chat that was already streaming when the phone opened it, with the second connection
+/// there first (the hint came before the attach): its first attach is on the new connection.
+/// It gets the page and the stream goes on from it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_already_streaming_opens_on_the_second_connection_with_its_page_and_stream() {
+    let d = Daemon::start("move-open");
+    let mut rpc = Rpc::connect(&d).await;
+    let chat = new_chat(&mut rpc, &d, 0).await;
+    let mut still = Tap::connect(&d).await;
+    still.attach(&chat, None).await;
+    let turn = {
+        let (d_chats, d_ref) = (vec![chat.clone()], &d);
+        async move { stream_all(d_ref, &d_chats, 150, 20).await }
+    };
+    let opened = async {
+        wait_for("the stream to be under way", || still.heard(&chat).len() >= 30).await;
+        // The shared connection is there and watches rows; the chat is not attached on it.
+        let mut shared = Tap::connect(&d).await;
+        shared.call("_acpmux/watch", json!({"enabled": true, "limit": 50})).await;
+        let mut own = Tap::connect(&d).await;
+        let started = Instant::now();
+        let page = own.attach(&chat, None).await;
+        let page_ms = started.elapsed().as_millis();
+        shared.call("_acpmux/detach", json!({"sessionId": chat})).await;
+        wait_for("a record on the new connection after its page", || !own.heard(&chat).is_empty())
+            .await;
+        (own, page, page_ms, started.elapsed().as_millis())
+    };
+    let ((), (own, page, page_ms, first_ms)) = tokio::join!(turn, opened);
+    eprintln!(
+        "chat-open: page {} records in {page_ms} ms, first streamed record {first_ms} ms after the attach, {} streamed",
+        page.len(),
+        own.heard(&chat).len()
+    );
+    assert!(!page.is_empty(), "the open's page has the chat's records so far");
+    let (mut last, mut got) = (0, Vec::new());
+    applied(&mut last, &page, &mut got);
+    let from = last;
+    applied(&mut last, &own.heard(&chat), &mut got);
+    let truth: Vec<u64> = still.heard(&chat).into_iter().filter(|seq| *seq > from).collect();
+    let after: Vec<u64> = got.into_iter().filter(|seq| *seq > from).collect();
+    assert_eq!(after, truth, "the stream after the page: every record once, in order");
+}
