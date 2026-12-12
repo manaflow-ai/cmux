@@ -394,7 +394,7 @@ jobs:
       nightly_fast: ${{ inputs.fast && 'true' || 'false' }}
 
   decide:
-    # Read-only metadata can be collected while runner-preflight checks the routes; both wait for the handoff gate.
+    # Metadata and runner-preflight share the handoff gate.
     needs: nightly-handoff-gate
     environment:
       name: ci-routing-agent
@@ -1460,7 +1460,7 @@ jobs:
     if: "!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true' && needs.decide.outputs.one_job != 'true' && (!inputs.verify_xcode_27_2 || needs.pick-nightly-build-runner.result == 'success' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && github.run_attempt == 1 && endsWith(needs.pick-nightly-build-runner.outputs.owned, '-xcode-27.2'))"
     # Why: docs/ci/nightly-workflow-notes/2026-11-27-builder-cache-context.md
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-2.md
-    runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && 'glaeda-nightly-only-xl-builder' || inputs.verify_xcode_27_2 && needs.pick-nightly-build-runner.outputs.owned || github.repository_owner != 'manaflow-ai' && 'macos-26' || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && (needs.pick-nightly-build-runner.outputs.trusted && fromJSON(needs.pick-nightly-build-runner.outputs.trusted) || needs.pick-nightly-build-runner.outputs.owned) || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && needs.decide.outputs.fast_build != 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || inputs.verify_xcode_27_2 && needs.pick-nightly-build-runner.outputs.owned || github.repository_owner != 'manaflow-ai' && 'macos-26' || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && (needs.pick-nightly-build-runner.outputs.trusted && fromJSON(needs.pick-nightly-build-runner.outputs.trusted) || needs.pick-nightly-build-runner.outputs.owned) || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && needs.decide.outputs.fast_build != 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     environment: ${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || github.ref == 'refs/heads/nightly-next' && 'artifacts' || '' }}
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app.md
     timeout-minutes: ${{ 150 }}
@@ -1879,24 +1879,27 @@ jobs:
         if: &shared-if-2 (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/chief-build.sh
 
-      - name: Resolve the iPhone host build identity
+      - &mobile-host-key
+        name: Resolve the iPhone host build identity
         id: mobile-host-key
-        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.track == 'nightly-next' && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
+        if: *shared-if-7
         continue-on-error: true
         env:
           SOURCE_KEY: ${{ needs.resolve-nightly-cmux-tui-client.outputs.mobile_host_source_key }}
         run: bash scripts/ci/nightly-steps/app-mobile-host-key.sh
 
-      - name: Restore the published iPhone host
+      - &mobile-host-cache
+        name: Restore the published iPhone host
         id: mobile-host-cache
         if: steps.mobile-host-key.outputs.key != ''
         continue-on-error: true
         uses: *a-cache-restore
-        with:
+        with: &mobile-host-cache-inputs
           path: .nightly-mobile-host
           key: nightly-mobile-host-v1-${{ steps.mobile-host-key.outputs.key }}
 
-      - name: Build the cmux-next iPhone host (cmux-mobile-host)
+      - &x25
+        name: Build the cmux-next iPhone host (cmux-mobile-host)
         id: mobile-host-build
         if: *shared-if-7
         env:
@@ -1924,7 +1927,7 @@ jobs:
         run: bash scripts/ci/nightly-steps/app-build-fast-cmux-tui.sh start
 
       - name: Cache Swift packages
-        if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly' || steps.release-derived-data.outputs.mode == '')
+        if: inputs.nightly_next_unsigned_run == '' && steps.nightly-product.outputs.hit != 'true' && (needs.decide.outputs.track == 'nightly' || steps.release-derived-data.outputs.mode == '')
         id: swift-packages-restore
         uses: ./.github/actions/cache-restore
         with:
@@ -2114,13 +2117,12 @@ jobs:
           path: ${{ steps.chief-cache-key.outputs.cache_root }}
           key: ${{ steps.chief-cache-key.outputs.save_key }}
 
-      - name: Publish the iPhone host for unchanged inputs
-        if: steps.mobile-host-key.outputs.key != '' && steps.mobile-host-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/nightly-next'
+      - &mobile-host-save
+        name: Publish the iPhone host for unchanged inputs
+        if: steps.mobile-host-key.outputs.key != '' && steps.mobile-host-cache.outputs.cache-hit != 'true' && hashFiles('.nightly-mobile-host/manifest.json') != '' && github.event_name == 'push' && (github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')) && !env.LEFT_SLOT
         continue-on-error: true
         uses: *a-cache-save
-        with:
-          path: .nightly-mobile-host
-          key: nightly-mobile-host-v1-${{ steps.mobile-host-key.outputs.key }}
+        with: *mobile-host-cache-inputs
 
       # Why: docs/ci/nightly-workflow-notes.md#note-10
       - &x37
@@ -2177,7 +2179,7 @@ jobs:
           key: *same-key-25
 
       - name: Save Swift packages
-        if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly' || steps.release-derived-data.outputs.mode == '') && steps.swift-packages-restore.outputs.cache-hit != 'true'
+        if: inputs.nightly_next_unsigned_run == '' && steps.nightly-product.outputs.hit != 'true' && (needs.decide.outputs.track == 'nightly' || steps.release-derived-data.outputs.mode == '') && steps.swift-packages-restore.outputs.cache-hit != 'true'
         uses: ./.github/actions/cache-save
         env:
           AWS_ACCESS_KEY_ID: *cache-r2-key-id
@@ -2453,7 +2455,7 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-attest-nightly-remote-daemon-2.md
     needs: [decide, build-nightly-app, build-nightly-remote-daemon, nightly-next-one]
     # Why: docs/ci/nightly-workflow-notes/cancelled-needs-decide-result-success-needs-buil.md
-    if: "!cancelled() && needs.decide.result == 'success' && (needs.build-nightly-app.result == 'success' && needs.build-nightly-remote-daemon.result == 'success' || needs.nightly-next-one.result == 'success' && needs.nightly-next-one.outputs.left != 'true') && inputs.nightly_next_unsigned_run == ''"
+    if: "!cancelled() && needs.decide.result == 'success' && (needs.build-nightly-app.result == 'success' && needs.build-nightly-remote-daemon.result == 'success' || needs.nightly-next-one.result == 'success' && needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.left != 'true') && inputs.nightly_next_unsigned_run == ''"
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-attest-nightly-remote-daemon-1.md
     runs-on: &shared-runs-on-9 ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     permissions:
@@ -2748,7 +2750,7 @@ jobs:
         run: bash scripts/ci/nightly-steps/chief-input-key.sh
       - name: Source key of the iPhone host
         id: mobile-host-source
-        if: needs.decide.outputs.track == 'nightly-next' && inputs.nightly_next_unsigned_run == ''
+        if: (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && inputs.nightly_next_unsigned_run == ''
         continue-on-error: true
         env:
           BUILD_SHA: ${{ steps.build.outputs.build_sha }}
@@ -2836,7 +2838,7 @@ jobs:
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
-      # Why: nightly 47451759537 (2026-12-05): this job's checkout died on a loaded runner ("unable to write new index file", unpack timeout); one clean retry is cheap.
+      # Why: nightly 47451759537: retry checkout once after a loaded-runner write/unpack failure.
       - name: Checkout build ref
         id: shelf-checkout
         if: steps.nightly-source.outputs.ok != 'true'
@@ -3834,25 +3836,7 @@ jobs:
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-5.md
           SPARKLE_CHANNEL: ${{ needs.decide.outputs.track == 'nightly-next' && (vars.NIGHTLY_NEXT_DEV_RING == 'on' && 'cmux-next-dev' || 'cmux-next') || '' }}
           NIGHTLY_NEXT_DELTAS_AFTER_FEED: &same-nightly-next-deltas-after-feed-58 ${{ needs.decide.outputs.one_job == 'true' && needs.decide.outputs.track == 'nightly-next' && 'true' || '' }}
-        run: |
-          set -euo pipefail
-          SPARKLE_PRIVATE_KEY="$(./scripts/ci/nightly-sparkle-key.sh)"
-          export SPARKLE_PRIVATE_KEY
-          # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-new-item-carries-the-bundle-s-macos-l3838.md
-          SPARKLE_MINIMUM_SYSTEM_VERSION="$(python3 scripts/ci/appcast_minimum_system_version.py floor "$CHANNEL_APP_PATH")"
-          export SPARKLE_MINIMUM_SYSTEM_VERSION
-          # Why: docs/ci/nightly-workflow-notes/2026-12-10-nightly-next-ships-the-deltas-from-its-n-l3855.md
-          if [ "$TRACK" = nightly-next ] && [ -f scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh ]; then
-            bash scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh
-            exit 0
-          fi
-          SPARKLE_DELTA_NAME_PREFIX="${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}-" \
-            ./scripts/sparkle_generate_appcast.sh "$NIGHTLY_DMG_IMMUTABLE" "$CHANNEL_RELEASE_TAG" "$NIGHTLY_APPCAST"
-          ls -l "$NIGHTLY_DMG_IMMUTABLE" "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_APPCAST"
-          if grep -q 'sparkle:deltas' "$NIGHTLY_APPCAST"; then
-            echo "ERROR: first publication appcasts must contain full archives only" >&2
-            exit 1
-          fi
+        run: s=scripts/nightly/sparkle-appcasts.sh; for r in .nightly-signing-control .publish-tooling; do [ ! -f "$r/$s" ] || { s=$r/$s; break; }; done; bash -e "$s"
 
 
       - name: Check RC DMG aliases before deduplicating upload
@@ -3997,14 +3981,19 @@ jobs:
       - name: Download signed app (parallel ranges)
         id: fetch-signed-app
         continue-on-error: true
-        timeout-minutes: ${{ needs.decide.outputs.track == 'rc' && 18 || 5 }}
+        timeout-minutes: &ranged-download-timeout ${{ needs.decide.outputs.track == 'rc' && 18 || 5 }}
         uses: *a-github-script
         env:
-          ARTIFACT: cmux-${{ needs.decide.outputs.channel }}-signed-app-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
+          ARTIFACT: *signed-app-artifact
           FETCH_DEST: signed-app-handoff
-        with:
+          # RC keeps three minutes for digest verification and extraction.
+          FETCH_BUDGET: &rc-ranged-download-budget ${{ needs.decide.outputs.track == 'rc' && '900' || '' }}
+        with: &ranged-download-script
           script: |
-            const run = require('child_process').spawnSync('python3', ['-I', 'scripts/ci/fetch_run_artifact.py', '--name', process.env.ARTIFACT, '--dest', process.env.FETCH_DEST], {stdio: 'inherit'})
+            const script = (process.env.FETCH_TOOLING || '') + 'scripts/ci/fetch_run_artifact.py'
+            const args = ['-I', script, '--name', process.env.ARTIFACT, '--dest', process.env.FETCH_DEST]
+            if (process.env.FETCH_BUDGET) args.push('--budget', process.env.FETCH_BUDGET)
+            const run = require('child_process').spawnSync('python3', args, {stdio: 'inherit'})
             if (run.status !== 0) core.setFailed(`fetch_run_artifact.py exited ${run.status ?? run.signal}`)
       - name: Download signed app
         if: steps.fetch-signed-app.outcome != 'success'
@@ -4126,16 +4115,14 @@ jobs:
         id: fetch-final-dmg
         if: &shared-if-12 needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true'
         continue-on-error: true
-        # The default ranged budget scales up to 900 s; allow time for digest and extraction too.
-        timeout-minutes: ${{ needs.decide.outputs.track == 'rc' && 18 || 5 }}
+        timeout-minutes: *ranged-download-timeout
         uses: *a-github-script
         env:
           ARTIFACT: *variant-artifact
           FETCH_DEST: final-dmg
-        with:
-          script: |
-            const run = require('child_process').spawnSync('python3', ['-I', '.publish-tooling/scripts/ci/fetch_run_artifact.py', '--name', process.env.ARTIFACT, '--dest', process.env.FETCH_DEST], {stdio: 'inherit'})
-            if (run.status !== 0) core.setFailed(`fetch_run_artifact.py exited ${run.status ?? run.signal}`)
+          FETCH_BUDGET: *rc-ranged-download-budget
+          FETCH_TOOLING: .publish-tooling/
+        with: *ranged-download-script
       - name: Download final DMG
         if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && steps.fetch-final-dmg.outcome != 'success'
         uses: *a-download
@@ -7016,11 +7003,9 @@ jobs:
       - *x22
       - *x23
       - *x24
-      - &x25
-        name: Build the cmux-next iPhone host (cmux-mobile-host)
-        id: mobile-host-build
-        if: *shared-if-7
-        run: bash scripts/ci/nightly-steps/app-build-mobile-host.sh
+      - *mobile-host-key
+      - *mobile-host-cache
+      - *x25
       - *restore-bun-web-bundles
       - *x26
       - *x26node
@@ -7058,6 +7043,7 @@ jobs:
       - *x34
       - *x35
       - *x36
+      - *mobile-host-save
       - *x37
       # Why: docs/ci/nightly-workflow-notes.md#note-17
       - &pb5
@@ -7114,6 +7100,7 @@ jobs:
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
           ref: ${{ github.sha }}
+          mode: start
       - name: Upload unsigned app for signer shadow
         if: *same-if-40
         id: signer-shadow-upload
@@ -7151,6 +7138,13 @@ jobs:
       - *restore-pinned-node-22
       - *set-up-node
       - *x56
+      - name: Finish signer shadow upload before secrets
+        if: *same-if-40
+        continue-on-error: true
+        timeout-minutes: 6
+        uses: ./.github/actions/nightly-sign-shadow
+        with:
+          mode: join
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one-refuse-stray-processes-before-secrets.md
       - name: Refuse stray processes before secrets
         if: ${{ !env.LEFT_SLOT }}
@@ -7633,6 +7627,8 @@ jobs:
       - *x22
       - *x23
       - *x24
+      - *mobile-host-key
+      - *mobile-host-cache
       - *x25
       - *restore-bun-web-bundles
       - *x26
@@ -7648,6 +7644,7 @@ jobs:
       - *one-release-build
       - *x34
       - *x35
+      - *mobile-host-save
       # Why: docs/ci/nightly-workflow-notes/x37.md
       - *x37
       - *pb5
@@ -7694,7 +7691,7 @@ jobs:
         uses: *a-upload
         with: &w-pre
           name: cmux-nightly-prebuilt-app-${{ github.run_id }}
-          path: prebuilt-app-handoff/cmux-prebuilt-app.tar.gz
+          path: prebuilt-app-handoff/
           compression-level: 0
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
@@ -7848,6 +7845,8 @@ jobs:
       - *x22
       - *x23
       - *x24
+      - *mobile-host-key
+      - *mobile-host-cache
       - *x25
       - *restore-bun-web-bundles
       - *x26
