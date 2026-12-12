@@ -53,6 +53,17 @@ PY
   done
   exit 0
 fi
+if [[ "$name" == cls:* ]]; then
+  python3 - "${name#cls:}" <<'PY'
+import sys
+sys.path.insert(0, "scripts/ci")
+import detect_ci_change_areas as d
+for p in sys.argv[1].split(","):
+    fb = []
+    print("CLS", p, d.classify_files([p], fallbacks=fb), fb)
+PY
+  exit 0
+fi
 if [[ "$name" == why:* ]]; then
   python3 - "${name#why:}" <<'PY'
 import sys
