@@ -81,11 +81,20 @@ nonisolated public struct RevertNotice: Equatable, Sendable {
     /// Still going: the bar moves and the card has no x. A failure has an x and says why.
     public var working: Bool
 
-    public init(_ progress: RevertProgress) {
+    /// `forward`: the target is newer than the running build (a switch, not a rollback), so the
+    /// title says Switching, never Going Back (cmux23 2026-12-11: a Switch to a newer NIGHTLY read
+    /// "Going Back to the Previous Build" and was taken for an automatic rollback).
+    public init(_ progress: RevertProgress, forward: Bool = false) {
         working = progress.step != .failed
         fraction = progress.fraction
-        title = progress.step == .failed ? UpdaterStrings.revertFailed
-            : progress.label.map(UpdaterStrings.revertGoingBack) ?? UpdaterStrings.revertGoingBackPlain
+        title = if progress.step == .failed {
+            UpdaterStrings.revertFailed
+        } else if forward {
+            (progress.label ?? progress.target).map(UpdaterStrings.revertSwitching)
+                ?? UpdaterStrings.revertSwitchingPlain
+        } else {
+            progress.label.map(UpdaterStrings.revertGoingBack) ?? UpdaterStrings.revertGoingBackPlain
+        }
         detail = switch progress.step {
         case .checking: UpdaterStrings.revertChecking
         case .finding: UpdaterStrings.revertFinding
@@ -100,6 +109,14 @@ nonisolated public struct RevertNotice: Equatable, Sendable {
 }
 
 extension UpdaterService {
-    /// The notice card's going-back state, nil when not going back.
-    public var revertNotice: RevertNotice? { revert.map(RevertNotice.init) }
+    /// The notice card's going-back (or switching) state, nil when neither runs.
+    public var revertNotice: RevertNotice? {
+        revert.map { RevertNotice($0, forward: Self.isNewerBuild($0.target, than: identity.build)) }
+    }
+
+    /// Whether build number `target` is newer than `running`; false when either is not a number.
+    nonisolated static func isNewerBuild(_ target: String?, than running: String) -> Bool {
+        guard let target, let to = UInt64(target), let from = UInt64(running) else { return false }
+        return to > from
+    }
 }
