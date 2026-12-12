@@ -468,7 +468,8 @@ public final class WorkspaceSync {
             return
         }
         let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: Self.listsFirstPage(macID),
-                                          known: Self.pagedBefore(macID), since: Self.heldCursor(macID))
+                                          known: Self.pagedBefore(macID), since: Self.heldCursor(macID),
+                                          snapshot: Self.snapshotsFirstPage(macID))
         guard connectionSerial == serial, !Task.isCancelled else {
             prepared.replies.cancel()
             await prepared.client.close()
@@ -488,6 +489,8 @@ public final class WorkspaceSync {
         /// The setup asked what changed past this cursor instead (`prepare`'s `since`): the Mac's
         /// rows are already held, from the channel before.
         var since: WorkspaceProjection.ListCursor?
+        /// The setup asked its first page as a snapshot's (`prepare`'s `snapshot`).
+        var snapshot = false
         /// What the setup declared the phone as: the list's own channel declares the same.
         var deviceID = ""
         var deviceName = ""
@@ -540,13 +543,17 @@ public final class WorkspaceSync {
     /// as fast for 1,000 workspaces as for 10, and the list draws its first rows from it while
     /// the rest are read (`firstList`). A tree that fits the page comes whole, as before.
     ///
+    /// With `snapshot` (a Mac whose daemon made list snapshots at the last setup,
+    /// `snapshotsFirstPage`), that first page is a snapshot's: it carries the list's place in the
+    /// Mac's changes, so the lists after it ask only what changed.
+    ///
     /// With `since` (the cursor of the rows this Mac's list still holds from the channel before,
     /// `heldCursor`), the list asked is what changed past it: a reconnect then costs the changed
     /// rows, not the list. A Mac that cannot answer it says so in a few bytes (`since_stale`, a new
     /// daemon run's epoch) and the list is read as pages (`bind`).
     public nonisolated static func prepare(
         _ channel: any LinkChannel, deviceID: String, deviceName: String, pages: Bool = false, known: Bool? = nil,
-        since: WorkspaceProjection.ListCursor? = nil, compressed: Bool? = nil,
+        since: WorkspaceProjection.ListCursor? = nil, snapshot: Bool = false, compressed: Bool? = nil,
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline
     ) async -> Prepared {
@@ -557,6 +564,10 @@ public final class WorkspaceSync {
         await client.start()
         let startedAt = ContinuousClock.now
         var list: [String: Any] = pages ? Self.firstPageParams(known: known ?? true) : [:]
+        // The first page of a snapshot (a Mac that made them at its last setup, `snapshotsFirstPage`):
+        // it says the list's place in the Mac's changes, and the pages after it are cut from it.
+        let asksSnapshot: Bool = pages && snapshot && since == nil
+        if asksSnapshot { list["snapshot"] = true }
         if let since { list = ["since": since.params, "limit": Self.wholeListPageLimit] }
         // Sent as bytes made here: the dictionary does not cross into the task.
         let listParams: Data = (try? JSONSerialization.data(withJSONObject: list)) ?? Data("{}".utf8)
@@ -578,7 +589,7 @@ public final class WorkspaceSync {
             _ = await replies.value
             return ContinuousClock.now - startedAt
         }
-        return Prepared(client: client, replies: replies, paged: pages, since: since, deviceID: deviceID, deviceName: deviceName,
+        return Prepared(client: client, replies: replies, paged: pages, since: since, snapshot: asksSnapshot, deviceID: deviceID, deviceName: deviceName,
                         startedAt: startedAt, answered: answered)
     }
 
@@ -692,7 +703,13 @@ public final class WorkspaceSync {
             }
             agents.bySurface = setup.agents.bySurface
             Self.notePages(setup.pages, macID: macID)
-            let listed = try replies[4].get().data
+            let makesSnapshots: Bool = setup.capabilities?.contains(Self.snapshotCapability) == true
+            Self.noteSnapshots(makesSnapshots, macID: macID)
+            let answered: Data = try replies[4].get().data
+            // A Mac asked for a snapshot's first page that no longer makes snapshots and refused
+            // the field: the list is asked again as it serves it (`firstList` with no first page).
+            let refused: Bool = prepared.snapshot && !makesSnapshots && Self.isRefusal(answered)
+            let listed: Data? = refused ? nil : answered
             let known = (tree?.workspaces ?? []).filter { $0.macID == macID }
             let previous = known.isEmpty ? cached : known
             if arrangement == nil, previous.isEmpty {
@@ -717,7 +734,7 @@ public final class WorkspaceSync {
             }
             // A setup that asked for the first page reads the rest now, showing the rows as they come.
             // A whole tree past the frame cap came as `too_large` (a Mac that makes snapshots): read as pages.
-            let tooLarge: Bool = !prepared.paged && Self.isTooLarge(listed)
+            let tooLarge: Bool = !prepared.paged && listed.map(Self.isTooLarge) == true
             let listAsked = ContinuousClock.now
             let snapshot: Data
             if let asked = prepared.since {
@@ -726,7 +743,7 @@ public final class WorkspaceSync {
                 // it restarted, or more changed than it keeps), or rows that do not add up, read it
                 // as pages from the first.
                 var caught: WorkspaceProjection.CaughtUp = .stale
-                if let before {
+                if let before, let listed {
                     caught = await Self.merged(listed, from: asked, into: before, macID: macID, ms: setupMs, at: "bind", always: true)
                 } else {
                     Self.noteCursor(nil, macID: macID)
@@ -735,13 +752,17 @@ public final class WorkspaceSync {
                     await closeFailedClient(client)
                     return
                 }
-                if case .whole(let merged, _) = caught {
-                    snapshot = merged
-                } else {
-                    snapshot = try await firstList(nil, pages: setup.pages, from: client)
+                switch caught {
+                // `behind`: the rows held, in the Mac's order; the refresh after this bind asks the rest.
+                case .whole(let merged, _), .behind(let merged, _): snapshot = merged
+                case .stale, .unchanged: snapshot = try await firstList(nil, pages: setup.pages, from: client)
                 }
+            } else if let merged = await caughtUpAtBind(client, before, first: listed, snapshots: makesSnapshots) {
+                snapshot = merged
+            } else if let listed, !(prepared.paged || tooLarge) {
+                snapshot = listed
             } else {
-                snapshot = prepared.paged || tooLarge ? try await firstList(listed, pages: setup.pages || tooLarge, from: client) : listed
+                snapshot = try await firstList(listed, pages: setup.pages || tooLarge, from: client)
             }
             Self.listLog.notice("workspaces bind: whole list ms=\(Self.milliseconds(since: listAsked), privacy: .public) bytes=\(snapshot.count, privacy: .public) since_setup_ms=\(Self.milliseconds(since: prepared.startedAt), privacy: .public)")
             guard self.client === client, !Task.isCancelled else {
@@ -1434,6 +1455,7 @@ public final class WorkspaceSync {
     nonisolated static func forgetAllPages() {
         UserDefaults.standard.removeObject(forKey: pagedMacsKey)
         UserDefaults.standard.removeObject(forKey: unpagedMacsKey)
+        UserDefaults.standard.removeObject(forKey: snapshotMacsKey)
     }
 
     /// Whether the next setup with `macID` asks for the list's first page: unless its daemon did
@@ -1477,6 +1499,7 @@ public final class WorkspaceSync {
     nonisolated static func forgetPages(macID: String) {
         note(macID, in: pagedMacsKey, false)
         note(macID, in: unpagedMacsKey, false)
+        noteSnapshots(false, macID: macID)
     }
 
     /// A whole tree (a list or a bind) replaces what the frame gathered: it holds every row.
@@ -1551,6 +1574,8 @@ public final class WorkspaceSync {
                     drain()
                 }
             }
+            // The catch-up before this one left the Mac's order naming a row not held yet (`behind`).
+            var behind = false
             while runs.wantsAnother {
                 // A list whose line went while it waited clears nothing: a list asked for then is
                 // the next line's. Cancelled too: a bind of the same client is a new line.
@@ -1588,7 +1613,15 @@ public final class WorkspaceSync {
                     let snapshots: Bool = daemonCapabilities?.contains(Self.snapshotCapability) == true
                     // A phone that holds the Mac's rows and a place in its changes asks what changed
                     // past it (`catchUp`): a few rows, not the whole list again.
-                    let caught: WorkspaceProjection.CaughtUp = snapshots ? try await catchUp(client, projection) : .stale
+                    var caught: WorkspaceProjection.CaughtUp = snapshots ? try await catchUp(client, projection) : .stale
+                    // A row the Mac's order names and the next catch-up does not bring either is
+                    // not one on its way: the list is read whole.
+                    if case .behind = caught, behind {
+                        await projection.forgetCursor()
+                        Self.noteCursor(nil, macID: macID)
+                        caught = .stale
+                    }
+                    if case .behind = caught { behind = true } else { behind = false }
                     guard self.client === client, !Task.isCancelled else {
                         await endListPages(reader.lane)
                         return
@@ -1603,6 +1636,12 @@ public final class WorkspaceSync {
                     case .whole(let merged, _):
                         reply = merged
                         await endListPages(reader.lane)
+                    case .behind(let merged, _):
+                        // The rows held, in the Mac's order, drawn now; the row still missing comes
+                        // with one more catch-up, from the place this one gave, right after it.
+                        reply = merged
+                        await endListPages(reader.lane)
+                        _ = runs.ask(joining: false)
                     case .stale:
                         do {
                             reply = try await Self.wholeList(params: params, pages: listsPages, snapshots: snapshots, resume: resume,

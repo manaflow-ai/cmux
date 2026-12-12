@@ -917,6 +917,12 @@ extension WorkspaceProjection {
         /// The Mac's whole list now, as a `list-workspaces` reply: the rows held with the changed
         /// ones replaced, the removed ones gone, in the Mac's order. `changed` rows came in the reply.
         case whole(Data, changed: Int)
+        /// As `whole`, of the rows held: the Mac's order names a row this phone does not hold yet
+        /// (the Mac reads the order after the tree the changes were cut from, so a workspace made
+        /// between the two is in the order and not in the rows). The rows held are in the Mac's
+        /// order with no place kept for the missing one; its row comes with the next catch-up,
+        /// which the caller asks at once.
+        case behind(Data, changed: Int)
     }
 
     /// Merges `reply`, the Mac's answer to `since` from this projection's cursor (or an older one of
@@ -929,8 +935,9 @@ extension WorkspaceProjection {
     ///
     /// With the reply's `order` (every id of the Mac's list), the result is those ids and no other:
     /// a row the phone holds that the order does not name is dropped (a workspace whose close it
-    /// never heard), and an id with no row is a row the phone lacks: `stale`, and the list is read
-    /// whole. Without it (the Mac says the order only when it is not the one the cursor's pages
+    /// never heard), and an id with no row is a row the phone does not hold yet: `behind`, the rows
+    /// held in the Mac's order (before, `stale`: under a burst of new workspaces one catch-up in
+    /// fifty read the whole list again, 2026-12-12). Without it (the Mac says the order only when it is not the one the cursor's pages
     /// had), the rows keep their order, and a reply that adds or removes one is `stale`.
     ///
     /// `always`: the rows go to another projection (a new channel's), so a catch-up that changed
@@ -973,17 +980,22 @@ extension WorkspaceProjection {
         }
         var fields = envelope
         fields["workspaces"] = values
+        var behind = false
         WorkspaceSync.mergeDelta(delta, into: &fields, snapshotRevision: nil)
         if let order {
             // In the Mac's order, and only the rows it names: `mergeDelta` puts the rest after them.
             let merged: [[String: Any]] = fields["workspaces"] as? [[String: Any]] ?? []
-            let listed = Array(merged.prefix(order.count))
-            guard listed.count == order.count, zip(listed, order).allSatisfy({ $0["id"] as? Int == $1 }) else { return .stale }
+            let mergedIDs: Set<Int> = Set(merged.compactMap { $0["id"] as? Int })
+            // The ids of the order this phone holds a row for, in the Mac's order.
+            let named: [Int] = order.filter(mergedIDs.contains)
+            let listed = Array(merged.prefix(named.count))
+            guard listed.count == named.count, zip(listed, named).allSatisfy({ $0["id"] as? Int == $1 }) else { return .stale }
             fields["workspaces"] = listed
+            behind = named.count < order.count
         }
         let whole: [String: Any] = ["ok": true, "data": fields]
         guard let bytes = try? JSONSerialization.data(withJSONObject: whole) else { return .stale }
-        return .whole(bytes, changed: changed.count + removed.count)
+        return behind ? .behind(bytes, changed: changed.count + removed.count) : .whole(bytes, changed: changed.count + removed.count)
     }
 
     /// The fields of a whole `list-workspaces` reply that a client sends back

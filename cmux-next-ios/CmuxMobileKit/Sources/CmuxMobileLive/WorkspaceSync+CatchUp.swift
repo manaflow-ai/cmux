@@ -35,6 +35,42 @@ extension WorkspaceSync {
         cursors.withLock { $0[macID] = cursor }
     }
 
+    /// The Macs whose daemon made list snapshots at their last setup (`list-workspaces-snapshot-v1`
+    /// in its `identify`), by Mac id, kept across launches like `pagedMacsKey`.
+    ///
+    /// A setup is one write sent before the Mac says what it serves. Asked without `snapshot`, its
+    /// first page gave no place in the Mac's changes (the daemon says `epoch` and `seq` only on a
+    /// snapshot's first page): a list that fits that page was whole with no place, so the refresh
+    /// right after every bind and the first pull read it whole again (4 whole reads in a launch's
+    /// first 7 s, 2026-12-12), and a longer list's first page was asked twice (the read after the
+    /// setup asked it again with `snapshot`). A Mac known to make snapshots is asked for the first
+    /// page of one in the setup itself.
+    nonisolated static let snapshotMacsKey = "cmuxMobile.workspaces.snapshotMacs"
+
+    /// Whether the next setup with `macID` asks its first page as a snapshot's.
+    nonisolated static func snapshotsFirstPage(_ macID: String) -> Bool {
+        UserDefaults.standard.stringArray(forKey: snapshotMacsKey)?.contains(macID) == true
+    }
+
+    nonisolated static func noteSnapshots(_ snapshots: Bool, macID: String) {
+        guard !macID.isEmpty else { return }
+        let defaults = UserDefaults.standard
+        var macs: [String] = defaults.stringArray(forKey: snapshotMacsKey) ?? []
+        guard macs.contains(macID) != snapshots else { return }
+        macs.removeAll { $0 == macID }
+        if snapshots { macs.append(macID) }
+        if macs.count > pagedMacsLimit { macs.removeFirst(macs.count - pagedMacsLimit) }
+        defaults.set(macs, forKey: snapshotMacsKey)
+    }
+
+    /// Whether `reply` is a Mac's refusal (`ok: false`): a daemon that no longer makes snapshots
+    /// (an older build after a downgrade) asked for one in the setup. The list is then asked again
+    /// as that daemon serves it.
+    nonisolated static func isRefusal(_ reply: Data) -> Bool {
+        guard let object = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any] else { return false }
+        return object["ok"] as? Bool == false
+    }
+
     /// Forgets every Mac's cursor (sign-out, tests).
     nonisolated static func forgetAllCursors() {
         cursors.withLock { $0.removeAll() }
@@ -53,8 +89,36 @@ extension WorkspaceSync {
         return caught
     }
 
+    /// The list of a bind whose setup did not ask `since`, when this Mac's rows are held with a
+    /// place all the same: what changed past it, asked on the new channel and merged into them. Nil
+    /// when there is nothing to merge into, when the setup's page is the whole list already, or
+    /// when the Mac cannot answer the place: the list is read as before.
+    ///
+    /// A setup is written at the dial. A second link dialled beside the first (a redial that lands
+    /// after the kept link answered) wrote its setup before the first link's list gave a place, so
+    /// its bind read every page again 7 s after the first (2026-12-12): on a Mac of 1,500
+    /// workspaces, 2.7 MB twice in a launch.
+    func caughtUpAtBind(_ client: DaemonClient, _ before: WorkspaceProjection?, first: Data?, snapshots: Bool) async -> Data? {
+        guard snapshots, let before, let cursor = await before.cursor else { return nil }
+        if let first, !Self.isTooLarge(first) {
+            // An answer that is not a page fails as it did; a page with nothing after it is the list.
+            guard let page = Page(first), page.next != nil else { return nil }
+        }
+        let mac: String = macID
+        let asked = ContinuousClock.now
+        let params: [String: Any] = ["since": cursor.params, "limit": Self.wholeListPageLimit]
+        guard let line = try? await client.requestReceiving("list-workspaces", params: params) else { return nil }
+        let caught = await Self.merged(line.data, from: cursor, into: before, macID: mac, ms: Self.milliseconds(since: asked),
+                                       at: "bind", always: true)
+        switch caught {
+        // `behind`: the rows held, in the Mac's order; the refresh after the bind asks the rest.
+        case .whole(let merged, _), .behind(let merged, _): return merged
+        case .stale, .unchanged: return nil
+        }
+    }
+
     /// `reply` (a catch-up asked from `asked`) merged into its rows, said in the log and on
-    /// the session timeline (`list`/`delta`: `state` is `unchanged`, `merged` or `stale`). A stale
+    /// the session timeline (`list`/`delta`: `state` is `unchanged`, `merged`, `behind` or `stale`). A stale
     /// one forgets the cursor, so the list after it is not asked the same way again.
     nonisolated static func merged(_ reply: Data, from asked: WorkspaceProjection.ListCursor, into projection: WorkspaceProjection,
                                    macID: String, ms: Int, at point: TimelineWord,
@@ -66,6 +130,9 @@ extension WorkspaceSync {
         case .unchanged: state = "unchanged"
         case .whole(_, let changed):
             state = "merged"
+            rows = changed
+        case .behind(_, let changed):
+            state = "behind"
             rows = changed
         case .stale:
             state = "stale"
