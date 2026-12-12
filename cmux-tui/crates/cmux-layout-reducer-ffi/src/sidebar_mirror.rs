@@ -31,6 +31,8 @@
 //! - `plan`: the ops of New Subgroup or of a remote group on the shown
 //!   document (`sidebar_doc::plan`): `{"ok":true,"ops":[...]}` or
 //!   `{"refusal":"<code>"}`.
+//! - `group_members`: `{groups:[id]}`: each group's workspace members on the
+//!   shown document, in order, and the ones pinned in it.
 
 //!
 //! The engine is `cmux_layout_reducer::sidebar_doc::mirror` (the phone runs
@@ -80,6 +82,10 @@ impl Mirror {
 
     pub fn plan(&mut self, input: &[u8]) -> Value {
         self.core.plan(input)
+    }
+
+    pub fn group_members(&mut self, input: &[u8]) -> Value {
+        self.core.group_members(input)
     }
 
     pub fn drag_begin(&mut self, input: &[u8]) -> Value {

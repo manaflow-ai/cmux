@@ -802,6 +802,11 @@ mirror_entry!(
     /// The ops of New Subgroup or of a remote group (`sidebar_doc::plan`).
     cmux_sidebar_mirror_plan => plan
 );
+mirror_entry!(
+    /// Each asked group's workspace members on the shown document, in order,
+    /// and the ones pinned in it (no view of the rows).
+    cmux_sidebar_mirror_group_members => group_members
+);
 
 /// Run one typed mirror call: JSON in, a pointer to a reply the mirror owns
 /// (valid until the next typed call on it, or its free); null for a null

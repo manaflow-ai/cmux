@@ -35,6 +35,11 @@
 //! - `plan`: the ops of New Subgroup, of a remote group or of a drag's drop
 //!   on the shown document (`sidebar_doc::plan`): `{"ok":true,"ops":[...]}`
 //!   or `{"refusal":"<code>"}`.
+//! - `group_members`: `{groups:[id]}`: each asked group's workspace members
+//!   on the shown document, in order, and which of them are pinned in it:
+//!   `{"groups":[{"id","members":[...],"pinned":[...]}]}` (an unknown group
+//!   is left out). One group's sibling list, no view of the rows: what a
+//!   person's Pin or Unpin of a member changes, read in the press's turn.
 //!
 //! One engine for every client: the Mac app reads it through
 //! cmux-layout-reducer-ffi (`sidebar_mirror.rs`, the C ABI and its typed
@@ -410,5 +415,39 @@ impl Mirror {
             Ok(table) => json!(table),
             Err(e) => e,
         }
+    }
+
+    /// Each asked group's workspace members on the shown document (pending
+    /// intents included), in order, with the ones pinned in it. Reads only
+    /// the group's own sibling list: no view of the rows, no projection.
+    pub fn group_members(&mut self, input: &[u8]) -> Value {
+        #[derive(Deserialize)]
+        struct Asked {
+            groups: Vec<String>,
+        }
+        let asked: Asked = match serde_json::from_slice(input) {
+            Ok(asked) => asked,
+            Err(e) => return error(e),
+        };
+        let groups: Vec<Value> = asked
+            .groups
+            .iter()
+            .filter_map(|id| {
+                let group = self.shown.item(id).filter(|item| item.body.is_group())?;
+                let members: Vec<&Item> = self
+                    .shown
+                    .list(&group.section, Some(id))
+                    .filter(|item| item.body.workspace().is_some())
+                    .collect();
+                let pinned: Vec<&str> = members
+                    .iter()
+                    .filter(|item| item.pinned_in_group())
+                    .map(|item| item.id.as_str())
+                    .collect();
+                let members: Vec<&str> = members.iter().map(|item| item.id.as_str()).collect();
+                Some(json!({"id": id, "members": members, "pinned": pinned}))
+            })
+            .collect();
+        json!({"groups": groups})
     }
 }

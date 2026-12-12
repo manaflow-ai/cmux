@@ -81,3 +81,79 @@ fn plan_reads_the_shown_document() {
         json!({"ok": true, "ops": [{"op": "section.update", "id": "sec_m_mini", "patch": {"host_group": true}}]})
     );
 }
+
+/// A group `g` with members `w1`, `w2`, `w3` in a machine section, and 1,400 loose workspaces beside it.
+fn grouped() -> Value {
+    let mut items = vec![
+        json!({"id": "g", "section": "sec_m_mini", "order": "a", "body": {"type": "group", "name": "G"}}),
+    ];
+    for (n, order) in [("w1", "a"), ("w2", "b"), ("w3", "c")] {
+        items.push(json!({"id": n, "section": "sec_m_mini", "parent": "g", "order": order,
+                          "body": {"type": "workspace", "ref": {"session_id": "mini", "workspace_id": n}}}));
+    }
+    for n in 0..1400 {
+        items.push(json!({"id": format!("loose{n:04}"), "section": "sec_m_mini", "order": format!("b{n:04}"),
+                          "body": {"type": "workspace", "ref": {"session_id": "mini", "workspace_id": format!("l{n}")}}}));
+    }
+    json!({"revision": "1",
+           "sections": [{"id": "sec_m_mini", "kind": {"type": "machine", "session_id": "mini"}, "order": "a"}],
+           "items": items})
+}
+
+#[test]
+fn group_members_reads_a_pending_pin_and_unpin_without_a_view() {
+    let mut mirror = Mirror::new();
+    assert_eq!(call(&mut mirror, Mirror::load, &grouped())["ok"], json!(true));
+    let ask = json!({"groups": ["g", "nope"]});
+    assert_eq!(
+        call(&mut mirror, Mirror::group_members, &ask),
+        json!({"groups": [{"id": "g", "members": ["w1", "w2", "w3"], "pinned": []}]}),
+        "the stored order; an unknown group is left out"
+    );
+    // A pending pin: the member leads its group, pinned.
+    let pin = json!({"idempotency_key": "k1", "ops": [{"op": "pin", "items": ["w3"]}]});
+    assert_eq!(call(&mut mirror, Mirror::apply_intent, &pin)["ok"], json!(true));
+    assert_eq!(
+        call(&mut mirror, Mirror::group_members, &ask),
+        json!({"groups": [{"id": "g", "members": ["w3", "w1", "w2"], "pinned": ["w3"]}]})
+    );
+    // A second pin goes after the first.
+    let second = json!({"idempotency_key": "k2", "ops": [{"op": "pin", "items": ["w2"]}]});
+    assert_eq!(call(&mut mirror, Mirror::apply_intent, &second)["ok"], json!(true));
+    assert_eq!(
+        call(&mut mirror, Mirror::group_members, &ask),
+        json!({"groups": [{"id": "g", "members": ["w3", "w2", "w1"], "pinned": ["w3", "w2"]}]})
+    );
+    // An unpin goes right under the pinned run, first among the unpinned.
+    let unpin = json!({"idempotency_key": "k3", "ops": [{"op": "unpin", "items": ["w3"]}]});
+    assert_eq!(call(&mut mirror, Mirror::apply_intent, &unpin)["ok"], json!(true));
+    assert_eq!(
+        call(&mut mirror, Mirror::group_members, &ask),
+        json!({"groups": [{"id": "g", "members": ["w2", "w3", "w1"], "pinned": ["w2"]}]})
+    );
+    // The answer is the projection's order for the group.
+    let request = json!({"live": [{"session_id": "mini", "workspace_id": "w1"}, {"session_id": "mini", "workspace_id": "w2"},
+                                  {"session_id": "mini", "workspace_id": "w3"}], "collapsed": []});
+    let projection = call(&mut mirror, Mirror::project, &request);
+    let group = projection["machines"]["mini"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .find_map(|node| node.get("group"))
+        .expect("the group")
+        .clone();
+    let order: Vec<&str> = group["members"]
+        .as_array()
+        .expect("members")
+        .iter()
+        .map(|member| member["item"].as_str().expect("item"))
+        .collect();
+    assert_eq!(order, ["w2", "w3", "w1"]);
+}
+
+#[test]
+fn group_members_answers_an_error_for_a_bad_request() {
+    let mut mirror = Mirror::new();
+    let answer = mirror.group_members(b"{");
+    assert!(answer.get("error").is_some_and(Value::is_string), "{answer}");
+}
