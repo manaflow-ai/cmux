@@ -1175,7 +1175,7 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
     assert_eq!(prompts[1]["origin"], "agent_message", "a send is another agent's: {items:?}");
     assert!(prompts[1]["text"].as_str().unwrap().contains("and one more"), "{items:?}");
 
-    let mut paired = chief();
+    let mut paired = from_shell();
     paired.arg("--socket").arg(&daemon.socket);
     let (code, stopped) = chat_json(paired, &["interrupt", &started]);
     assert_eq!(code, Some(0), "{stopped}");
