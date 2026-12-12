@@ -328,8 +328,9 @@ pub(crate) async fn hand(
     }
     let mut sent = 0;
     for m in parked.0.iter().filter(|m| !m.movable()) {
-        tracing::warn!(
-            "TRACE-B: a parked connection not handed: state {} settled {} forwarded {} written {} plain {}",
+        eprintln!(
+            "TRACE-B srv {}: a parked connection not handed: state {} settled {} forwarded {} written {} plain {}",
+            std::process::id(),
             m.state.load(Ordering::SeqCst),
             m.settled(),
             m.forwarded.load(Ordering::SeqCst),

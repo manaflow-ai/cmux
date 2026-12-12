@@ -285,7 +285,7 @@ async fn ask(
     match tokio::time::timeout(READ_BOUND, read).await {
         Ok(v) => v,
         Err(_) => {
-            eprintln!("TRACE-B client {method}: no answer within {READ_BOUND:?}");
+            eprintln!("TRACE-B client {method} id {id}: no answer within {READ_BOUND:?}");
             None
         }
     }

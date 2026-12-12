@@ -159,12 +159,20 @@ pub(super) async fn capture(
     let until = tokio::time::Instant::now() + IDLE_WITHIN;
     while !(inbound.is_empty() && super::prompt_carry::settled(conn, movable)) {
         if tokio::time::Instant::now() >= until {
+            eprintln!(
+                "TRACE-B srv {}: capture refused: not idle in 40ms (inbound {} owed {} idle {})",
+                std::process::id(),
+                inbound.len(),
+                conn.in_flight.owed(),
+                conn.in_flight.is_idle()
+            );
             movable.refuse();
             return false;
         }
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
     if frame(conn, movable).is_none() {
+        eprintln!("TRACE-B srv {}: capture refused: no frame", std::process::id());
         movable.refuse();
         return false;
     }
@@ -181,6 +189,9 @@ pub(super) async fn capture(
     let until = tokio::time::Instant::now() + FENCE_WITHIN;
     while !movable.is_captured() && tokio::time::Instant::now() < until {
         tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    if !movable.is_captured() {
+        eprintln!("TRACE-B srv {}: fence not reached in 300ms", std::process::id());
     }
     true
 }
@@ -320,13 +331,20 @@ pub(super) fn filter(
         let mut through: HashMap<String, u64> = HashMap::new();
         let mut held: Vec<String> = Vec::new();
         let until = tokio::time::Instant::now() + REPLAY_WITHIN;
+        let began = std::time::Instant::now();
         while !waiting.is_empty() {
             let Ok(Some(mut line)) = tokio::time::timeout_at(until, rx.recv()).await else {
+                eprintln!("TRACE-B srv {}: filter ended waiting {waiting:?}", std::process::id());
                 return;
             };
             // Daemon status has no stream position. An attach can wait on host adoption
             // while the client already needs to know which daemon owns its socket.
             if line.starts_with(STATUS) {
+                eprintln!(
+                    "TRACE-B srv {}: status passes the replay at {:?}, waiting {waiting:?}",
+                    std::process::id(),
+                    began.elapsed()
+                );
                 line.remove(0);
                 if out.send(line).await.is_err() {
                     return;
@@ -334,6 +352,13 @@ pub(super) fn filter(
                 continue;
             }
             if !line.contains("\"cst1:") {
+                if line.contains("\"result\"") || line.contains("\"error\"") {
+                    eprintln!(
+                        "TRACE-B srv {}: filter holds a reply {}",
+                        std::process::id(),
+                        &line[..line.len().min(160)]
+                    );
+                }
                 if held.len() >= HELD_MAX {
                     return;
                 }
@@ -361,6 +386,7 @@ pub(super) fn filter(
                 continue;
             }
             if result.get("hasMore").and_then(Value::as_bool) != Some(false) {
+                eprintln!("TRACE-B srv {}: filter ended: hasMore", std::process::id());
                 return;
             }
             let acp = id.starts_with(ACP_ATTACH);
@@ -391,6 +417,12 @@ pub(super) fn filter(
                 ready.push(Message::notification(method::MUX_EVENT, event).to_line());
             }
         }
+        eprintln!(
+            "TRACE-B srv {}: replay done at {:?}, held {}",
+            std::process::id(),
+            began.elapsed(),
+            held.len()
+        );
         for line in ready.into_iter().chain(held.into_iter().filter(|l| !repeated(l, &through))) {
             if out.send(line).await.is_err() {
                 return;
