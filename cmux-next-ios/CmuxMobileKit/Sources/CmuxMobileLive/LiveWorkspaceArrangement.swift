@@ -162,10 +162,14 @@ extension LiveWorkspaceCreationBackend: WorkspaceArrangementBackend, Notificatio
     }
 
     public func move(_ workspace: Workspace, by offset: Int, among visible: [Workspace]) async throws {
+        try await withListedArrangement { try await self.moveOnce(workspace, by: offset, among: visible) }
+    }
+
+    private func moveOnce(_ workspace: Workspace, by offset: Int, among visible: [Workspace]) async throws {
         let client = try daemonClient(workspace.macID)
         if let arrangement = sync.arrangement, arrangement.rows != nil, let registry = sync.tree?.registryID {
             guard let index = arrangement.personalIndex(moving: workspace, by: offset, among: visible, registryID: registry) else {
-                throw WorkspaceCreationError("The Mac doesn't list this workspace's place. Try again in a moment.", isForPerson: true)
+                throw ArrangementNotListed()
             }
             try await run(client, "set-personal-workspace", ["session_id": registry, "workspace_key": workspace.id, "index": index])
         } else {
@@ -186,18 +190,38 @@ extension LiveWorkspaceCreationBackend: WorkspaceArrangementBackend, Notificatio
     /// `set-personal-workspace {index}` right before or after `anchor` in the person's order,
     /// or `move-workspace {index}` to the anchor's place on a Mac without personal order.
     public func place(_ workspace: Workspace, next anchor: Workspace, after: Bool) async throws {
+        try await withListedArrangement { try await self.placeOnce(workspace, next: anchor, after: after) }
+    }
+
+    /// Runs `step`; when the phone's copy of the Mac's order does not list the workspace's place yet (a list
+    /// still on its way), reads the list again once and runs it again, instead of asking the person to retry.
+    private func withListedArrangement(_ step: () async throws -> Void) async throws {
+        do {
+            try await step()
+        } catch is ArrangementNotListed {
+            sync.invalidateArrangement()
+            _ = try? await sync.listNow()
+            do {
+                try await step()
+            } catch is ArrangementNotListed {
+                throw WorkspaceCreationError("The Mac doesn't list this workspace's place.", isForPerson: true)
+            }
+        }
+    }
+
+    private func placeOnce(_ workspace: Workspace, next anchor: Workspace, after: Bool) async throws {
         let client = try daemonClient(workspace.macID)
         if anchor.isPinned {
             // T45 (Aziz: "Everything should be allowed by default."): a phone orders the Pinned
             // section as the Mac's sidebar does.
             guard let arrangement = sync.arrangement, let registry = sync.tree?.registryID,
                   let move = Self.pinMove(workspace, next: anchor, after: after, in: arrangement, registryID: registry) else {
-                throw WorkspaceCreationError("The Mac doesn't list this workspace's place. Try again in a moment.", isForPerson: true)
+                throw ArrangementNotListed()
             }
             try await resource(client, move.operation, move.params, key: "cmux-next-ios-pin-move")
         } else if let arrangement = sync.arrangement, arrangement.rows != nil, let registry = sync.tree?.registryID {
             guard let index = arrangement.personalIndex(placing: workspace, next: anchor, after: after, registryID: registry) else {
-                throw WorkspaceCreationError("The Mac doesn't list this workspace's place. Try again in a moment.", isForPerson: true)
+                throw ArrangementNotListed()
             }
             // The next step of a sort reads the order this move made (the list below reads it again).
             try await run(client, "set-personal-workspace", ["session_id": registry, "workspace_key": workspace.id, "index": index])
@@ -363,3 +387,6 @@ extension LiveWorkspaceCreationBackend: WorkspaceArrangementBackend, Notificatio
         }
     }
 }
+
+/// The phone's copy of the Mac's order has no place for the workspace yet: `withListedArrangement` reads it again.
+private struct ArrangementNotListed: Error {}
