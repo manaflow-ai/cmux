@@ -7134,10 +7134,8 @@ jobs:
           PREBUILT_APP_SHA256: ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
           PREBUILT_APP_SOURCE_SHA: ${{ needs.nightly-next-build.outputs.source_sha || needs.nightly-next-prebuild.outputs.source_sha }}
           PREBUILT_APP_MANIFEST: ${{ needs.nightly-next-build.outputs.manifest || needs.nightly-next-prebuild.outputs.manifest }}
-          # The producer seeds the LAN cache before GitHub assigns an artifact ID or ZIP digest.
-          # Keep the signer on that producer-local identity so the direct lookup can hit.
-          PREBUILT_APP_ARTIFACT_ID: '1'
-          PREBUILT_APP_PROVIDER_DIGEST: ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
+          PREBUILT_APP_ARTIFACT_ID: ${{ needs.nightly-next-build.outputs.artifact_id || needs.nightly-next-prebuild.outputs.artifact_id || '1' }}
+          PREBUILT_APP_PROVIDER_DIGEST: ${{ needs.nightly-next-build.outputs.artifact_digest || needs.nightly-next-prebuild.outputs.artifact_digest || needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
           CMUX_PRODUCT_CONTRACT: ${{ needs.nightly-next-build.outputs.contract || needs.nightly-next-prebuild.outputs.contract }}
           CMUX_PRODUCT_SOURCE_REVISION: ${{ needs.nightly-next-build.outputs.source_sha || needs.nightly-next-prebuild.outputs.source_sha }}
           CMUX_PRODUCT_PRODUCER_RUN_ID: ${{ github.run_id }}
@@ -7839,20 +7837,6 @@ jobs:
           # Why: docs/ci/nightly-workflow-notes/2026-12-11-build-clean-env.md
           CMUX_BUILD_CLEAN_ENV: ${{ vars.NIGHTLY_NEXT_BUILD_CLEAN_ENV || (runner.environment == 'github-hosted' && 'ephemeral-vm' || 'trusted-only-runner') }}
         run: bash scripts/ci/nightly-steps/prebuild-pack.sh
-      # Seed the digest-addressed LAN cache before either remote upload; the LAN helper looks up by the
-      # raw archive SHA-256, independent of GitHub's subsequently assigned artifact ID/ZIP digest.
-      - name: Seed the direct LAN handoff
-        if: ${{ !env.LEFT_SLOT && steps.prebuild-pack.outcome == 'success' }}
-        continue-on-error: true
-        env:
-          ARTIFACT_ID: '1'
-          ARTIFACT_PROVIDER_DIGEST: ${{ steps.prebuild-pack.outputs.sha256 }}
-          EXPECTED_SHA256: ${{ steps.prebuild-pack.outputs.sha256 }}
-          CMUX_PRODUCT_CONTRACT: ${{ steps.prebuild-pack.outputs.contract }}
-          CMUX_PRODUCT_SOURCE_REVISION: ${{ steps.prebuild-pack.outputs.source_sha }}
-          CMUX_PRODUCT_PRODUCER_RUN_ID: ${{ github.run_id }}
-          CMUX_PRODUCT_PRODUCER_RUN_ATTEMPT: ${{ github.run_attempt }}
-        run: python3 scripts/ci/node_product_cache.py seed-nightly prebuilt-app-handoff/cmux-prebuilt-app.tar.gz
       - name: Upload the prebuilt app
         if: ${{ !env.LEFT_SLOT }}
         id: up_app
@@ -7870,6 +7854,20 @@ jobs:
         id: up_app_retry
         uses: *a-upload
         with: *w-pre
+      # Seed after upload so the LAN key uses the same artifact identity the signer receives. If both uploads fail,
+      # both sides fall back to the archive digest and the placeholder artifact id.
+      - name: Seed the direct LAN handoff
+        if: ${{ !env.LEFT_SLOT && steps.prebuild-pack.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          ARTIFACT_ID: ${{ steps.up_app.outputs.artifact-id || steps.up_app_retry.outputs.artifact-id || '1' }}
+          ARTIFACT_PROVIDER_DIGEST: ${{ steps.up_app.outputs.artifact-digest || steps.up_app_retry.outputs.artifact-digest || steps.prebuild-pack.outputs.sha256 }}
+          EXPECTED_SHA256: ${{ steps.prebuild-pack.outputs.sha256 }}
+          CMUX_PRODUCT_CONTRACT: ${{ steps.prebuild-pack.outputs.contract }}
+          CMUX_PRODUCT_SOURCE_REVISION: ${{ steps.prebuild-pack.outputs.source_sha }}
+          CMUX_PRODUCT_PRODUCER_RUN_ID: ${{ github.run_id }}
+          CMUX_PRODUCT_PRODUCER_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: python3 scripts/ci/node_product_cache.py seed-nightly prebuilt-app-handoff/cmux-prebuilt-app.tar.gz
   # Why: docs/ci/nightly-workflow-notes/2026-12-08-nightly-next-build-off-signer.md
   # Why: docs/ci/nightly-workflow-notes/2026-12-11-the-build-half-of-the-signer.md
   nightly-next-build:

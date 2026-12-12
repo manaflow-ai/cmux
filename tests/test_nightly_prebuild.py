@@ -356,9 +356,12 @@ class StoreSigning(unittest.TestCase):
 
     def test_direct_handoff_uses_producer_identity_and_supported_commands(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/nightly.yml").read_text()
-        self.assertIn("PREBUILT_APP_ARTIFACT_ID: '1'", workflow)
         self.assertIn(
-            "PREBUILT_APP_PROVIDER_DIGEST: ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}",
+            "PREBUILT_APP_ARTIFACT_ID: ${{ needs.nightly-next-build.outputs.artifact_id || needs.nightly-next-prebuild.outputs.artifact_id || '1' }}",
+            workflow,
+        )
+        self.assertIn(
+            "PREBUILT_APP_PROVIDER_DIGEST: ${{ needs.nightly-next-build.outputs.artifact_digest || needs.nightly-next-prebuild.outputs.artifact_digest || needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}",
             workflow,
         )
         self.assertNotIn("nightly_prebuild.py publish", workflow)
