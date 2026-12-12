@@ -10,7 +10,11 @@ public extension SidebarModel {
     static let userIntentWindow: Duration = .seconds(2)
 
     /// This app's user asked for a sidebar change: the change that shows it may animate.
-    func noteUserIntent() { userIntentAt = userIntentClock() }
+    func noteUserIntent() {
+        userIntentAt = userIntentClock()
+        // A rows pass that waits under a held drag: this request is a new one, its change shows.
+        if draggingList != nil { heldRowsPass?.wake() }
+    }
 
     /// Whether a change shown now follows a user's request (`noteUserIntent`) closely enough to animate.
     var followsUserIntent: Bool {
