@@ -65,18 +65,10 @@ enum TabGroupMoves {
                                transaction: ClientTransactionID) async -> WorkspaceKey? {
         guard let daemon = GroupOwnership.daemon(holdingTabGroup: group, machines: services.machines) else { return nil }
         let before = Set(daemon.store.workspaces.compactMap(\.key))
-        let name = newWorkspaceName(for: group, store: daemon.store, services: services)
+        let name = newWorkspaceName(for: group, store: daemon.store, services: services) // the workspace takes the group's name, else its first tab's (R15)
         let departed = depart(group, services: services) { _ in }
         let key = await daemon.request("move-tab-group-to-new-workspace") { connection -> WorkspaceKey? in
-            let result = try await connection.moveTabGroupToNewWorkspace(group, workspaceGroup: workspaceGroup, index: index,
-                                                                         transaction: transaction)
-            let created = if let key = result.key { key } else {
-                try await connection.listWorkspaces().workspaces.compactMap(\.key).first { !before.contains($0) }
-            }
-            // The workspace takes the group's name, else its first tab's (R15).
-            // A failed rename keeps the default name; the move stands.
-            if let created, let name { _ = try? await connection.renameWorkspace(created, to: name) }
-            return created
+            try await TabMoveNewWorkspace.group(group, workspaceGroup: workspaceGroup, index: index, name: name, besides: before, transaction: transaction, connection: connection)
         }
         departed(key ?? nil != nil)
         return key ?? nil

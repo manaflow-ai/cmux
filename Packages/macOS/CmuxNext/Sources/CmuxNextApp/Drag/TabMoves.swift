@@ -237,20 +237,7 @@ enum TabMoves {
         let inCommit = daemon.supports(DaemonCapability.tabWorkspaceName.rawValue)
         let departed = depart(tab, services: services)(false) { _ in }
         let key = await daemon.request("move-tab-to-new-workspace") { connection -> WorkspaceKey? in
-            let result = try await connection.moveTabToNewWorkspace(surface, group: nil, index: index, name: inCommit ? name : nil,
-                                                                    transaction: echoes ? transaction : nil)
-            let created: WorkspaceKey?
-            if let resultKey = result.key {
-                created = resultKey
-            } else {
-                created = try await connection.listWorkspaces().workspaces.compactMap(\.key).first { !before.contains($0) }
-            }
-            if !echoes, let created, let index { _ = try await connection.moveWorkspace(created, to: index) }
-            // A daemon without `tab-workspace-name-v1`: a second command. The
-            // move already happened, so a failed rename leaves the default
-            // name and does not fail the move.
-            if !inCommit, let created, let name { _ = try? await connection.renameWorkspace(created, to: name) }
-            return created
+            try await TabMoveNewWorkspace.tab(surface, index: index, name: name, namesInCommit: inCommit, tabDrag: echoes, besides: before, transaction: transaction, connection: connection)
         }
         departed((key ?? nil) != nil)
         return key ?? nil

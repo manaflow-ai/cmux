@@ -34,6 +34,14 @@ struct ScreenFrameInput {
     var timedPanesBefore: Set<PaneID> = []
     /// The rings and dims the model asked for while that change was not shown: applied in the pass that shows it.
     var heldChrome: (@MainActor () -> Void)?
+    /// The panes a layout change brought into this screen that no pass has begun to show: from the change's update
+    /// until the pass that places them (`ScreenContentView+PlaceWork`).
+    var unplaced: Set<PaneID> = []
+    /// The panes such a change took out of this screen, shown as they were until that pass hides them
+    /// (``snapDeparted``, which the pass empties after it ran the work kept for them).
+    var leaving: Set<PaneID> = []
+    /// What that pass runs before it places and hides them (``ScreenContentView/beforePlacing(_:_:_:)``).
+    var placeWork = PlaceWork()
     /// The producers a change resized (``PaneCommitSurface``) that have not all reported ready, by pane: whether each
     /// reported, the change that asked them (a newer change of the pane makes an older report void), and which views
     /// they are (``Asked``: one the pane's content no longer names owes nothing, `ScreenContentView.owesReport`). The

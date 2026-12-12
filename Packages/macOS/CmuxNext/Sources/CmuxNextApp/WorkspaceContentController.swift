@@ -412,7 +412,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         AfterFrameCommit().run { [weak self] in self?.refillPaneSpare() } // after the key's frame; a motion that started refills when it lands
         controller.view.toolbar = PaneToolbar(pane: controller, view: spare?.toolbarView) // the tab bar's pinned buttons and Exit Zoom
         controller.view.swapDrag = PaneSwapDrag(pane: controller)
-        panes[pane] = controller
+        panes[pane] = controller; controller.waitsForItsPass(controller.stripModel.selectedID?.rawValue, whileShown: false) // a tab moved to it comes in the pass that first places it
         services.themes.applyPaneBackground(controller) // its own background and tint, before the first frame
         services.paneMounts.changed()
         sendTopology()

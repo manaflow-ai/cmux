@@ -336,7 +336,10 @@ final class ScreenContentView: NSView {
             } else {
                 // A pane the layout gets: a new one, a close taken back before its host went, or one a zoom covered. One
                 // that comes back hidden shows in the pass that places it (`showSnapReturning`), never a frame before
-                // it at the place it had.
+                // it at the place it had. One whose content is made here waits for its first place from before the make:
+                // what it shows first can wait for that pass too (`ScreenContentView+PlaceWork`). One a change took out and
+                // this one takes back leaves no more.
+                if context.hosts[pane] == nil, context.retired[pane] == nil { frameInput.unplaced.insert(pane) } else { frameInput.leaving.remove(pane) }
                 let host = context.host(for: pane)
                 if host.isHidden { frameInput.snapReturning.append(pane) }
                 if host.superview !== self {
@@ -355,6 +358,8 @@ final class ScreenContentView: NSView {
         if structural, !zoomed { context.releaseRetired(of: screenID, until: .zoom) }
         for pane in paneFrames.keys where baseGeometry.panes[pane] == nil {
             paneFrames[pane] = nil
+            // Gone before its first pass: nothing waits for its place now, and what was kept for it runs in the next pass.
+            frameInput.unplaced.remove(pane)
             // A pane that moved to another screen belongs to that screen now. A pane that left the layout stays as it
             // shows until this change shows (`hideSnapDeparted`: no frame shows the old layout without it) and hides in
             // that pass. A zoom keeps the panes it leaves, hidden, for the unzoom (`LayoutViewContext.Retirement.zoom`);
@@ -363,6 +368,7 @@ final class ScreenContentView: NSView {
             if context.hosts[pane]?.superview === self {
                 context.retire(pane, from: screenID, until: zooming ? .zoom : .landing)
                 frameInput.snapDeparted.append(pane)
+                frameInput.leaving.insert(pane)
             } else if !zooming {
                 context.release(pane)
             }
@@ -478,6 +484,8 @@ final class ScreenContentView: NSView {
         }
         paneFrames.removeAll()
         frameInput.snapWaitsForContent = false
+        // No pass comes to a screen that goes: what waited for one runs now.
+        runPlaceWork()
         hideSnapDeparted()
         // Every host the screen kept goes with it, now: a close's, and the panes a zoom kept for its unzoom.
         releaseDeparted(until: nil)
