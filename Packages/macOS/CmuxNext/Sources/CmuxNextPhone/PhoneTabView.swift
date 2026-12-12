@@ -40,18 +40,18 @@ public final class PhoneTabView: NSView {
     private(set) var closed = false
     /// The last error the status line shows, so a screen that then works clears it.
     private var shownError: String?
-    /// The driver note the status line shows now, so a later state replaces it.
-    private var shownDriverHint: String?
     /// A wheel swipe is playing on the phone; notches meanwhile add up in ``wheelPending``.
     private var wheelBusy = false
     private var wheelPending: (from: CGPoint, to: CGPoint)?
     let status = NSTextField(labelWithString: "")
     /// "An agent is using this iPhone" with Stop (iPhone Use).
     let agentBanner = PhoneAgentBanner()
-    /// "Set up iPhone Use…" for a real iPhone no driver drives yet.
+    /// The one next Bluetooth step for a real iPhone that isn't ready yet (iPhone Use).
     let setupLink = PhoneSetupLink()
     private var observation: Task<Void, Never>?
     private var iPhoneUseObservation: Task<Void, Never>?
+    /// Redraws the Bluetooth step when the status read changes.
+    private var statusObservation: Task<Void, Never>?
     private var frameLoad: Task<Void, Never>?
 
     /// - Parameter device: the phone to show first; nil picks the service's default.
@@ -64,6 +64,10 @@ public final class PhoneTabView: NSView {
         buildSetupLink()
         buildAgentBanner()
         iPhoneUseObservation = followIPhoneUse()
+        statusObservation = Task { [weak self] in
+            guard let service = self?.service else { return }
+            for await _ in ObservationStream({ service.bluetoothStatus }) { self?.syncSetupLink() }
+        }
         observation = Task { [weak self] in
             guard let service = self?.service else { return }
             for await _ in ObservationStream({ (service.changeCount, service.devices.count) }) {
@@ -83,6 +87,7 @@ public final class PhoneTabView: NSView {
         closed = true
         observation?.cancel()
         iPhoneUseObservation?.cancel()
+        statusObservation?.cancel()
         frameLoad?.cancel()
         // The screen lifts a held finger or key first, while input still reaches the phone it showed.
         screen.close()
@@ -142,11 +147,8 @@ public final class PhoneTabView: NSView {
         let hint = recording ? PhoneStrings.recordingHint
             : booting ? PhoneStrings.booting
             : selected?.state == .shutdown ? PhoneStrings.shutDownHint
-            : ready && !caps.contains(.touch) ? PhoneStrings.stillFrameHint : ready ? driverHint : ""
-        if status.stringValue.isEmpty || PhoneStrings.hints.contains(status.stringValue) || status.stringValue == shownDriverHint {
-            status.stringValue = hint
-        }
-        shownDriverHint = hint == driverHint ? hint : nil
+            : ready && !caps.contains(.touch) ? PhoneStrings.stillFrameHint : ""
+        if status.stringValue.isEmpty || PhoneStrings.hints.contains(status.stringValue) { status.stringValue = hint }
         syncSetupLink()
     }
 

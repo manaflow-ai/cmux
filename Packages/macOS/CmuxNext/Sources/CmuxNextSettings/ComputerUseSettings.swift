@@ -156,10 +156,9 @@ extension ComputerUseSettings {
     /// so Settings > Computer Use (`computerUse.*`: the mode, the deny list, foreground input, the saved
     /// approvals) changes only with the person's own click or key, never one an agent posted to cmux:
     /// the Settings page, its Reset All, the `--confirm` sheet and Saved approvals check this.
-    /// `iphoneUse.mode` (what agents may do with iPhones and simulators) is the same. `iphoneUse.driver` is
-    /// not: it picks how a phone is driven, never whether, and an agent's own `driver` argument wins anyway.
+    /// `iphoneUse.*` (what agents may do with iPhones and simulators) is the same.
     public static func isPersonOnly(_ path: [String]) -> Bool {
-        path.first == modePath.first || path == IPhoneUseSettings.modePath
+        path.first == modePath.first || path.first == IPhoneUseSettings.modePath.first
     }
 
     /// The entries earlier default deny lists held that today's does not: the terminals and cmux

@@ -1,21 +1,21 @@
 import AppKit
 
-/// The phone tab's quiet way into Set Up iPhone: while a real iPhone is shown and none of its drivers is ready,
-/// one small glass row over the bottom of the screen says so with a link to the guide and a Dismiss (per phone,
-/// for this run of the app). It is never a sheet and never opens by itself. With a driver ready, the status line
-/// names a development driver when one is in use instead of Bluetooth ("Driven by Developer").
+/// The phone tab's iPhone Use status: while a real iPhone is shown and isn't ready over Bluetooth, one small glass
+/// row over the bottom of the screen says the single next step ("Allow cmux to use Bluetooth." with its button,
+/// "On your iPhone, open Settings > Bluetooth…"), and Dismiss (per phone, for this run of the app). Never a sheet,
+/// never a window; the same line shows in Settings > iPhone Use.
 @MainActor
 final class PhoneSetupLink {
-    let label = NSTextField(labelWithString: IPhoneSetupStrings.tabNeedsSetup)
-    let link = NSButton()
+    let label = NSTextField(labelWithString: "")
+    let button = NSButton()
     let close = NSButton()
     private(set) lazy var view: NSView = {
-        let row = NSStackView(views: [label, link, close])
+        let row = NSStackView(views: [label, button, close])
         row.orientation = .horizontal
         row.spacing = 6
         row.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 6)
         let glass = PhoneTabChrome.glass(row, height: 28)
-        glass.setAccessibilityIdentifier("phone.setupLink")
+        glass.setAccessibilityIdentifier("phone.bluetoothStatus")
         return glass
     }()
 
@@ -24,18 +24,25 @@ final class PhoneSetupLink {
         label.textColor = .secondaryLabelColor
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        link.title = IPhoneSetupStrings.tabLink
-        link.isBordered = false
-        link.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
-        link.contentTintColor = .controlAccentColor
-        link.setAccessibilityIdentifier("phone.setupLink.open")
-        close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: IPhoneSetupStrings.dismiss)
+        label.setAccessibilityIdentifier("phone.bluetoothStatus.line")
+        button.title = IPhoneBluetoothStatusStrings.allowBluetooth
+        button.isBordered = false
+        button.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+        button.contentTintColor = .controlAccentColor
+        button.setAccessibilityIdentifier("phone.bluetoothStatus.allow")
+        close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: IPhoneBluetoothStatusStrings.dismiss)
         close.isBordered = false
         close.imageScaling = .scaleProportionallyDown
         close.contentTintColor = .tertiaryLabelColor
-        close.toolTip = IPhoneSetupStrings.dismiss
-        close.setAccessibilityIdentifier("phone.setupLink.dismiss")
+        close.toolTip = IPhoneBluetoothStatusStrings.dismiss
+        close.setAccessibilityIdentifier("phone.bluetoothStatus.dismiss")
         close.widthAnchor.constraint(equalToConstant: 18).isActive = true
+    }
+
+    /// Shows `status`'s line, with Allow Bluetooth only when that is the step.
+    func show(_ status: IPhoneBluetoothStatus) {
+        label.stringValue = status.line
+        button.isHidden = !status.offersAllowBluetooth
     }
 }
 
@@ -49,39 +56,36 @@ extension PhoneTabView {
             row.centerXAnchor.constraint(equalTo: centerXAnchor),
             row.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -48),
         ])
-        setupLink.link.target = self
-        setupLink.link.action = #selector(openSetupGuide)
+        setupLink.button.target = self
+        setupLink.button.action = #selector(allowBluetooth)
         setupLink.close.target = self
         setupLink.close.action = #selector(dismissSetupLink)
         row.isHidden = true
     }
 
-    /// Shows or hides the link for the phone shown now, from its drivers' last readiness.
+    /// Shows or hides the step for the phone shown now, from the last status read (and asks for a fresh one).
     func syncSetupLink() {
         guard let device = selected, device.mode == .device else {
             setupLink.view.isHidden = true
             return
         }
-        let readiness = service.drivers.lastReadiness(device.id.raw)
-        let offered = IPhoneSetupGuide.offers(phone: device, readiness: readiness)
-            && !service.setupLinkDismissed.contains(device.id) && service.openSetupGuide != nil
-        setupLink.view.isHidden = !offered
+        service.refreshBluetoothStatus()
+        guard let status = service.bluetoothStatus, status.phone == device.id, !status.isReady, status.next != .checking,
+              !service.statusLineDismissed.contains(device.id) else {
+            setupLink.view.isHidden = true
+            return
+        }
+        setupLink.show(status)
+        setupLink.view.isHidden = false
     }
 
-    /// The status line's quiet driver note for a real iPhone with a driver in use (empty otherwise).
-    var driverHint: String {
-        guard let device = selected, device.mode == .device,
-              let kind = service.drivers.activeDriver(device.id.raw), kind != .bluetooth else { return "" }
-        return IPhoneSetupStrings.tabDriver(IPhoneSetupStrings.driverName(kind))
-    }
-
-    @objc func openSetupGuide() {
-        service.openSetupGuide?(deviceID)
+    @objc func allowBluetooth() {
+        service.allowBluetooth?()
     }
 
     @objc func dismissSetupLink() {
         guard let id = deviceID else { return }
-        service.setupLinkDismissed.insert(id)
+        service.statusLineDismissed.insert(id)
         syncSetupLink()
     }
 }

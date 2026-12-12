@@ -120,3 +120,32 @@ test("Computer Use no longer draws iPhone Use", async () => {
   expect(page.container.querySelectorAll('[data-row-key="iphoneUse.mode"]')).toHaveLength(0);
   page.unmount();
 });
+
+test("the Bluetooth status shows the iPhone and its one next step, with Allow Bluetooth only for that step", async () => {
+  expect(settingsPageActions).toContain("phone.allowBluetooth");
+  const page = await renderPage({ path: PATH });
+  await settle();
+  expect(card(page.container)!.querySelector("[data-iphone-status]")).toBeNull();
+  const status = (line: string, allow: boolean, ready = false) => ({
+    ...saved,
+    status: { phone_name: "Aziz's iPhone", line, ready, allow_bluetooth: allow },
+  });
+  await act(async () =>
+    page.provider.setHost({ ...page.provider.host, iphone_use: status("Allow cmux to use Bluetooth.", true) }),
+  );
+  await settle();
+  let row = card(page.container)!.querySelector<HTMLElement>("[data-iphone-status]")!;
+  expect(row.textContent).toContain("Aziz's iPhone");
+  expect(row.querySelector("[data-iphone-status-line]")!.textContent).toBe("Allow cmux to use Bluetooth.");
+  await act(async () => row.querySelector<HTMLButtonElement>("[data-iphone-allow-bluetooth]")!.click());
+  await settle();
+  expect(ran(page.provider.log, "phone.allowBluetooth", {})).toBe(true);
+  await act(async () => page.provider.setHost({ ...page.provider.host, iphone_use: status("Ready.", false, true) }));
+  await settle();
+  row = card(page.container)!.querySelector<HTMLElement>("[data-iphone-status]")!;
+  expect(row.dataset.iphoneReady).toBe("");
+  expect(row.querySelector("[data-iphone-allow-bluetooth]")).toBeNull();
+  // No setup window or wizard to open.
+  expect(card(page.container)!.querySelector("[data-iphone-setup-open]")).toBeNull();
+  page.unmount();
+});

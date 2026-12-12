@@ -130,12 +130,15 @@ fn a_tap_runs_phone_tap_and_returns_the_screen_one_pixel_per_point() {
     let result = call(
         &mut server,
         "ip_tap",
-        json!({"phone": "sim:A", "x": 100.5, "y": 200, "driver": "xctest"}),
+        json!({"phone": "sim:A", "x": 100.5, "y": 200, "driver": "bluetooth"}),
     );
     assert_eq!(result["isError"], false, "{result}");
     let runs = runs(&server);
     assert_eq!(runs[0].0, "phone tap");
-    assert_eq!(runs[0].1, json!({"device": "sim:A", "x": "100.5", "y": "200", "driver": "xctest"}));
+    assert_eq!(
+        runs[0].1,
+        json!({"device": "sim:A", "x": "100.5", "y": "200", "driver": "bluetooth"})
+    );
     assert_eq!(runs[1].0, "phone screenshot", "the observe screenshot");
     let shot = images(&result);
     assert_eq!(shot.len(), 1);
@@ -264,7 +267,9 @@ fn bad_arguments_are_refused_before_the_app_hears_of_them() {
         ("ip_swipe", json!({"from_x": 1, "from_y": 2, "to_x": 3}), "needs to_y"),
         ("ip_press_key", json!({"key": "return", "modifiers": ["hyper"]}), "hyper"),
         ("ip_press_key", json!({"key": "return", "repeat": 0}), "1 to 100"),
-        ("ip_tap", json!({"element": "e1", "driver": "usb"}), "xctest, bluetooth, mirroring"),
+        ("ip_tap", json!({"element": "e1", "driver": "usb"}), "bluetooth only"),
+        ("ip_tap", json!({"element": "e1", "driver": "xctest"}), "bluetooth only"),
+        ("ip_tap", json!({"element": "e1", "driver": "mirroring"}), "bluetooth only"),
         ("ip_screenshot", json!({"zoom": 2}), "no argument \"zoom\""),
         ("ip_wait", json!({"ms": 999_999}), "0 to 10000"),
         ("ip_batch", json!({"steps": []}), "1 to 50 steps"),

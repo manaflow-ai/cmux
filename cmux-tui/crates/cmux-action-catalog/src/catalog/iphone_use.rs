@@ -2,8 +2,8 @@
 //! The `IPhoneUseActionCatalog` actions: the person's controls over agents using phones (iPhone
 //! Use). Stop Agents Using Phones is a safety control, so every surface may run it; Forget an
 //! iPhone Use Approval drops a phone's saved approval (Settings > iPhone Use), like
-//! `computerUse.approval.forget` does for an app. Set Up iPhone opens the Bluetooth onboarding for a
-//! real iPhone.
+//! `computerUse.approval.forget` does for an app. Allow cmux to Use Bluetooth asks for the one Bluetooth
+//! permission iPhone Use needs.
 
 use super::args;
 use crate::model::*;
@@ -32,17 +32,16 @@ pub static ACTIONS: &[Action] = &[
         ..Action::DEFAULT
     },
     Action {
-        id: "phone.setupGuide",
+        id: "phone.allowBluetooth",
         group: GROUP,
-        title: t("PhoneActions", "action.phone.setupGuide", "Set Up iPhone…"),
-        description: Some("Open Set Up iPhone: the Bluetooth onboarding for a real iPhone (`device`, dev:<udid>): the Mac's Bluetooth, the helper's Bluetooth permission, cable and Trust, one Pair, AssistiveTouch, each shown done or next, then Try It. The steps on the phone are the person's."),
-        keywords: &["iphone use", "setup", "set up", "pair", "bluetooth", "assistivetouch", "phone"],
+        title: t("PhoneActions", "action.phone.allowBluetooth", "Allow cmux to Use Bluetooth"),
+        description: Some("Ask macOS, once, to let cmux use Bluetooth, which iPhone Use needs to drive a real iPhone as a keyboard and pointer. Settings > iPhone Use shows the next step."),
+        keywords: &["iphone use", "setup", "set up", "pair", "bluetooth", "permission", "phone"],
         category: "agents",
         symbol: "iphone.gen3",
         surfaces: PALETTE | KEYBOARD,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        arguments: &[args::DEVICE_2.optional()],
-        cli_name: "phone setup",
+        cli_name: "phone allow-bluetooth",
         ..Action::DEFAULT
     },
     Action {

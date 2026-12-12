@@ -152,7 +152,7 @@ pub(super) static TOOLS: &[IpTool] = &[
     IpTool {
         name: STATUS,
         title: "Phone status",
-        description: "One phone: booted or connected, screen size in points, the inputs it takes, its real-phone drivers (xctest, bluetooth, mirroring) and whether each is ready, and what iPhone Use allows an agent to do with it now (allow, ask, deny and why).",
+        description: "One phone: booted or connected, screen size in points, the inputs it takes, its real-phone driver (bluetooth) and whether it is ready, and what iPhone Use allows an agent to do with it now (allow, ask, deny and why).",
         action: Some("phone status"),
         kind: Kind::Reads,
         properties: none,
@@ -363,8 +363,8 @@ impl IpTool {
                 "driver".into(),
                 json!({
                     "type": "string",
-                    "enum": ["xctest", "bluetooth", "mirroring"],
-                    "description": "Real phones only: the driver to use. Default: the first ready one (ip_status lists them).",
+                    "enum": ["bluetooth"],
+                    "description": "Real phones only. iPhone Use drives real phones over Bluetooth, the only driver; leave it out.",
                 }),
             );
         }
@@ -455,12 +455,12 @@ fn action_args(
                 let driver = text(arguments, "driver")?;
                 match driver.as_deref() {
                     None => {}
-                    Some(driver @ ("xctest" | "bluetooth" | "mirroring")) => {
+                    Some(driver @ "bluetooth") => {
                         args.insert("driver".into(), json!(driver));
                     }
                     Some(other) => {
                         return Err(format!(
-                            "driver {other:?} is not one of xctest, bluetooth, mirroring"
+                            "driver {other:?} is not available: iPhone Use drives real phones over bluetooth only"
                         ));
                     }
                 }

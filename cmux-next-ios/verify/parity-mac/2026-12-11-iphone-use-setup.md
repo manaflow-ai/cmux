@@ -1,7 +1,7 @@
-# iPhone Use setup: Settings > iPhone Use (its own page), the Set Up iPhone guide (Bluetooth onboarding) and the iPhone driver setting (`iphoneUse.driver`)
+# iPhone Use setup: Settings > iPhone Use (its own page) and its Bluetooth status line
 
 - Section: Agents
-- Mac sends: nothing new over the link. The guide (`phone.setupGuide`, a Mac window) reads the Mac's Bluetooth power and the Bluetooth driver's readiness for the phone; the setting `iphoneUse.driver` (default `bluetooth`; `auto`, `xctest`, `mirroring` for development) lives in the Mac's cmux settings file, kept off the Settings page and set from the palette, `cmux settings set iphoneUse.driver`, or MCP `settings_set`
-- Phone: no row. The guide is not shown on the iPhone app
+- Mac sends: nothing new over the link. Settings > iPhone Use (a Mac Settings page) shows the connected iPhone's name and its one next Bluetooth step, or Ready, with Allow Bluetooth (`phone.allowBluetooth`) when that is the step; the phone tab and agents' refusals show the same line
+- Phone: no row. Not shown on the iPhone app
 - State: not from a phone
-- Notes: iPhone Use moved out of Computer Use to its own Mac Settings page (mode, saved phone approvals with Forget, Set up iPhone…); the iPhone app has no Mac-settings page to mirror it on. The guide's steps are Mac-side or done once with the Mac at hand: a cable and Trust, allowing cmux to use Bluetooth (one macOS prompt), one Pair tap in the iPhone's Bluetooth settings, and AssistiveTouch (checked with a test press the person confirms). The phone being set up is usually the one holding the app, and the Mac's side (its Bluetooth, the helper's grant, making it connectable) can't be driven from the phone app. The driver setting is hidden in the Mac's own Settings too (development only), so there is nothing to mirror on the phone; if a Mac-settings route over the link lands, `iphoneUse.driver` is agent-settable, not person-only.
+- Notes: The steps are Mac-side or done once with the Mac at hand: a cable and Trust, Bluetooth on the Mac, allowing cmux to use Bluetooth (one macOS prompt on the Mac), one Pair tap in the iPhone's Bluetooth settings, and AssistiveTouch. The phone being set up is usually the one holding the app, and the iPhone app has no Mac-settings page to mirror. There is no driver setting: Bluetooth is iPhone Use's only driver.

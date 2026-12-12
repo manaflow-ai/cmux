@@ -99,4 +99,13 @@ import Testing
         #expect(failure.code == "phone_never_allowed")
         #expect(PhoneActionBinding.failure(PhoneError.outsideScreen).code == nil)
     }
+
+    /// No run may pick xctest or mirroring: Bluetooth is iPhone Use's only public way (the owner, 2026-12-11).
+    @Test func onlyBluetoothMayBeNamedAsTheDriver() throws {
+        #expect(try PhoneAgentGate.driver(ActionInvocation(arguments: ["driver": .string("bluetooth")])) == .bluetooth)
+        #expect(try PhoneAgentGate.driver(ActionInvocation(arguments: [:])) == nil)
+        for name in ["xctest", "mirroring", "usb"] {
+            #expect(throws: PhoneError.self) { try PhoneAgentGate.driver(ActionInvocation(arguments: ["driver": .string(name)])) }
+        }
+    }
 }

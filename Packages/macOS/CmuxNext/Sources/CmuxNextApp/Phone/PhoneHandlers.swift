@@ -127,7 +127,7 @@ enum PhoneHandlers {
             try await phones.send(.pasteboard(invocation["text"]?.stringValue ?? ""), to: try await device(invocation, phones).id)
         }
         IPhoneUseActions.bind(into: registry, phones: { services.phones }, personBacksPage: { [weak services] in services?.personInput.backsNow ?? false })
-        IPhoneSetupGuideActions.wire(into: registry, phones: services.phones, settings: { [weak services] in services?.settings }, requestBluetooth: { [remote = services.cmuxRemote] in Task { await remote.requestGrant("bluetooth") } }, work: services.work)
+        IPhoneBluetoothActions.wire(into: registry, phones: services.phones, requestBluetooth: { [remote = services.cmuxRemote] in Task { await remote.requestGrant("bluetooth") } }, work: services.work)
     }
 
     /// The phone tab's keyboard shortcuts (`simulatorFocused`, published while a phone tab has the

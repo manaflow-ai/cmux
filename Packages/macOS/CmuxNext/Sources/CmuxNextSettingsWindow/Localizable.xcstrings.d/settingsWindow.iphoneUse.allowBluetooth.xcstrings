@@ -1,133 +1,133 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settingsWindow.iphoneUse.setup" : {
+    "settingsWindow.iphoneUse.allowBluetooth" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Set up iPhone"
+            "value" : "Allow Bluetooth"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "إعداد iPhone"
+            "value" : "السماح باستخدام Bluetooth"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Postavi iPhone"
+            "value" : "Dozvoli Bluetooth"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Indstil iPhone"
+            "value" : "Tillad Bluetooth"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iPhone einrichten"
+            "value" : "Bluetooth erlauben"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configurar iPhone"
+            "value" : "Permitir Bluetooth"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configurer l’iPhone"
+            "value" : "Autoriser Bluetooth"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configura iPhone"
+            "value" : "Consenti Bluetooth"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iPhoneを設定"
+            "value" : "Bluetoothを許可"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "រៀបចំ iPhone"
+            "value" : "អនុញ្ញាត Bluetooth"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iPhone 설정"
+            "value" : "Bluetooth 허용"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Konfigurer iPhone"
+            "value" : "Tillat Bluetooth"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Skonfiguruj iPhone’a"
+            "value" : "Zezwól na Bluetooth"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configurar iPhone"
+            "value" : "Permitir Bluetooth"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Настройка iPhone"
+            "value" : "Разрешить Bluetooth"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ตั้งค่า iPhone"
+            "value" : "อนุญาต Bluetooth"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iPhone’u ayarla"
+            "value" : "Bluetooth’a İzin Ver"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Налаштування iPhone"
+            "value" : "Дозволити Bluetooth"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Thiết lập iPhone"
+            "value" : "Cho phép Bluetooth"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "设置 iPhone"
+            "value" : "允许蓝牙"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "設定 iPhone"
+            "value" : "允許藍牙"
           }
         }
       }

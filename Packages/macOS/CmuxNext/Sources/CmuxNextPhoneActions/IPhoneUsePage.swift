@@ -1,8 +1,9 @@
 public import CmuxNextPhone
 public import CmuxNextSettings
 
-/// Settings › iPhone Use's list (`iphone_use` in the page's host lists): every saved answer, Always
-/// Allow or Never, with the phone's name when this Mac sees it. Each row's Forget runs `phone.approval.forget`.
+/// Settings › iPhone Use's lists (`iphone_use` in the page's host lists): the Bluetooth status line (the connected
+/// iPhone and its one next step, or Ready), and every saved answer, Always Allow or Never, with the phone's name when
+/// this Mac sees it. Each row's Forget runs `phone.approval.forget`.
 @MainActor
 public struct IPhoneUsePage {
     public init() {}
@@ -19,8 +20,18 @@ public struct IPhoneUsePage {
             + saved.never.map { Row(phoneID: $0, name: name($0), decision: "never") }
     }
 
-    /// The page's `iphone_use` value: `{approvals: [{phone_id, name, decision}]}`.
+    /// The page's `iphone_use` value: `{approvals: [{phone_id, name, decision}], status}`, where `status` is the
+    /// Bluetooth status line (``statusJSON(_:)``). Reading it asks for a fresh status (at most every few seconds).
     public static func hostList(_ phones: PhoneService) -> JSONValue {
-        ["approvals": .array(rows(phones).map { ["phone_id": .string($0.phoneID), "name": .string($0.name), "decision": .string($0.decision)] })]
+        phones.refreshBluetoothStatus()
+        return ["approvals": .array(rows(phones).map { ["phone_id": .string($0.phoneID), "name": .string($0.name), "decision": .string($0.decision)] }),
+                "status": statusJSON(phones.bluetoothStatus)]
+    }
+
+    /// `{phone_name, line, ready, allow_bluetooth}`, or null before the first read.
+    public static func statusJSON(_ status: IPhoneBluetoothStatus?) -> JSONValue {
+        guard let status else { return .null }
+        return ["phone_name": status.phoneName.map(JSONValue.string) ?? .null, "line": .string(status.line),
+                "ready": .bool(status.isReady), "allow_bluetooth": .bool(status.offersAllowBluetooth)]
     }
 }

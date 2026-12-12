@@ -1559,6 +1559,78 @@ Object.assign(variants, {
     steps: [wait('[data-card="iphone-use"] [data-iphone-approval]'), focusIPhoneApprovals],
     note: "Saved iPhone Approvals: one phone always allowed, one never, each with Forget (phone.approval.forget).",
   }),
+  "iphone-use-status-no-phone": variant("iphoneUse", {
+    host: {
+      ...host,
+      computer_use: computerUseReady,
+      iphone_use: {
+        approvals: [],
+        status: { phone_name: null, line: "Plug in your iPhone with a cable.", ready: false, allow_bluetooth: false },
+      },
+    },
+    steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
+    note: "No iPhone connected: the one step is to plug it in.",
+  }),
+  "iphone-use-status-trust": variant("iphoneUse", {
+    host: {
+      ...host,
+      computer_use: computerUseReady,
+      iphone_use: {
+        approvals: [],
+        status: { phone_name: "Aziz's iPhone", line: "Plug in your iPhone, unlock it and tap Trust.", ready: false, allow_bluetooth: false },
+      },
+    },
+    steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
+    note: "Plugged in but not trusted yet: the phone shows by name; the step is Trust.",
+  }),
+  "iphone-use-status-bluetooth-off": variant("iphoneUse", {
+    host: {
+      ...host,
+      computer_use: computerUseReady,
+      iphone_use: {
+        approvals: [],
+        status: { phone_name: "Aziz's iPhone", line: "Turn on Bluetooth on this Mac.", ready: false, allow_bluetooth: false },
+      },
+    },
+    steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
+    note: "This Mac's Bluetooth is off.",
+  }),
+  "iphone-use-status-allow-bluetooth": variant("iphoneUse", {
+    host: {
+      ...host,
+      computer_use: computerUseReady,
+      iphone_use: {
+        approvals: [],
+        status: { phone_name: "Aziz's iPhone", line: "Allow cmux to use Bluetooth.", ready: false, allow_bluetooth: true },
+      },
+    },
+    steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
+    note: "cmux may not use Bluetooth yet: Allow Bluetooth asks macOS once.",
+  }),
+  "iphone-use-status-pair": variant("iphoneUse", {
+    host: {
+      ...host,
+      computer_use: computerUseReady,
+      iphone_use: {
+        approvals: [],
+        status: { phone_name: "Aziz's iPhone", line: "On your iPhone, open Settings > Bluetooth and tap “Aziz’s MacBook Pro”, then Pair.", ready: false, allow_bluetooth: false },
+      },
+    },
+    steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
+    note: "One Pair tap on the iPhone.",
+  }),
+  "iphone-use-status-ready": variant("iphoneUse", {
+    host: {
+      ...host,
+      computer_use: computerUseReady,
+      iphone_use: {
+        approvals: [],
+        status: { phone_name: "Aziz's iPhone", line: "Ready. If no pointer shows, turn on AssistiveTouch: Settings > Accessibility > Touch.", ready: true, allow_bluetooth: false },
+      },
+    },
+    steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
+    note: "Ready, with the AssistiveTouch reminder.",
+  }),
   "iphone-use-full-access": variant("iphoneUse", {
     host: { ...host, computer_use: computerUseReady },
     options: { values: { "iphoneUse.mode": "fullAccess" } },

@@ -45,10 +45,13 @@ public struct PhoneAgentGate {
         return invocation.origin == .cli || invocation.origin == .remote
     }
 
-    /// The driver the run named (`driver`: xctest, bluetooth, mirroring); throws for another word.
+    /// The driver the run named (`driver`): only bluetooth, iPhone Use's one public way (the owner, 2026-12-11).
+    /// No run may pick xctest or mirroring; another word throws.
     static func driver(_ invocation: ActionInvocation) throws -> IPhoneDriverKind? {
         guard let name = invocation["driver"]?.stringValue, !name.isEmpty else { return nil }
-        guard let kind = IPhoneDriverKind(rawValue: name.lowercased()) else { throw PhoneError.unreadable(what: "the driver \(name)") }
+        guard let kind = IPhoneDriverKind(rawValue: name.lowercased()), kind == .bluetooth else {
+            throw PhoneError.unsupported(mode: .device, what: "the driver \(name) (iPhone Use drives real phones over Bluetooth only)")
+        }
         return kind
     }
 

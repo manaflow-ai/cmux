@@ -6573,130 +6573,130 @@
     "phone.bluetooth.connectCable": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plug in your iPhone, unlock it and tap Trust."
+          }
+        },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "صِل جهاز iPhone هذا بالـMac بكابل وافتح قفله."
+            "state": "translated",
+            "value": "وصّل iPhone، ثم افتح قفله واضغط على وثوق."
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Povežite ovaj iPhone s Macom kablom i otključajte ga."
+            "state": "translated",
+            "value": "Priključite iPhone, otključajte ga i dodirnite Vjeruj."
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Slut denne iPhone til Mac'en med et kabel, og lås den op."
+            "state": "translated",
+            "value": "Tilslut din iPhone, lås den op, og tryk på Hav tillid."
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Verbinde dieses iPhone per Kabel mit dem Mac und entsperre es."
-          }
-        },
-        "en": {
-          "stringUnit": {
             "state": "translated",
-            "value": "Connect this iPhone to the Mac with a cable and unlock it."
+            "value": "Schließe dein iPhone an, entsperre es und tippe auf „Vertrauen“."
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Conecta este iPhone al Mac con un cable y desbloquéalo."
+            "state": "translated",
+            "value": "Conecta tu iPhone, desbloquéalo y toca Confiar."
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Branchez cet iPhone au Mac avec un câble et déverrouillez-le."
+            "state": "translated",
+            "value": "Branchez votre iPhone, déverrouillez-le et touchez Se fier."
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Collega questo iPhone al Mac con un cavo e sbloccalo."
+            "state": "translated",
+            "value": "Collega iPhone, sbloccalo e tocca Autorizza."
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "この iPhone をケーブルで Mac に接続し、ロックを解除してください。"
+            "state": "translated",
+            "value": "iPhoneを接続し、ロックを解除して「信頼」をタップしてください。"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ភ្ជាប់ iPhone នេះទៅ Mac ដោយខ្សែ ហើយដោះសោវា។"
+            "state": "translated",
+            "value": "ដោតខ្សែ iPhone ដោះសោវា ហើយប៉ះ ទុកចិត្ត។"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "이 iPhone을 케이블로 Mac에 연결하고 잠금을 해제하세요."
+            "state": "translated",
+            "value": "iPhone을 연결하고 잠금을 해제한 다음 신뢰를 탭하십시오."
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Koble denne iPhonen til Macen med en kabel og lås den opp."
+            "state": "translated",
+            "value": "Koble til iPhonen, lås den opp og trykk på Stol på."
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Podłącz tego iPhone’a do Maca kablem i odblokuj go."
+            "state": "translated",
+            "value": "Podłącz iPhone’a, odblokuj go i stuknij w Zaufaj."
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Conecte este iPhone ao Mac com um cabo e desbloqueie-o."
+            "state": "translated",
+            "value": "Conecte o iPhone, desbloqueie-o e toque em Confiar."
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Подключите этот iPhone к Mac кабелем и разблокируйте его."
+            "state": "translated",
+            "value": "Подключите iPhone, разблокируйте его и коснитесь «Доверять»."
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "เชื่อมต่อ iPhone เครื่องนี้กับ Mac ด้วยสายแล้วปลดล็อก"
+            "state": "translated",
+            "value": "เสียบ iPhone ปลดล็อก แล้วแตะ เชื่อถือ"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Bu iPhone'u Mac'e kabloyla bağlayın ve kilidini açın."
+            "state": "translated",
+            "value": "iPhone’unuzu takın, kilidini açın ve Güven’e dokunun."
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Під’єднайте цей iPhone до Mac кабелем і розблокуйте його."
+            "state": "translated",
+            "value": "Підʼєднайте iPhone, розблокуйте його й торкніться «Довіряти»."
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Kết nối iPhone này với Mac bằng cáp và mở khóa."
+            "state": "translated",
+            "value": "Cắm iPhone, mở khóa và chạm vào Tin cậy."
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "用数据线将这台 iPhone 连接到 Mac 并解锁。"
+            "state": "translated",
+            "value": "连接 iPhone，解锁后轻点“信任”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "用傳輸線將這台 iPhone 連接到 Mac 並解鎖。"
+            "state": "translated",
+            "value": "連接 iPhone，解鎖後點一下「信任」。"
           }
         }
       }
@@ -6707,127 +6707,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pair this iPhone with the Mac: open Set Up iPhone and follow the Pair step."
+            "value": "On your iPhone, open Settings > Bluetooth and tap this Mac, then Pair."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "أقرِن هذا الـ iPhone مع الـ Mac: افتح إعداد iPhone واتبع خطوة الإقران."
+            "value": "على iPhone، افتح الإعدادات > Bluetooth واضغط على هذا الـ Mac، ثم على إقران."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uparite ovaj iPhone s Macom: otvorite Postavi iPhone i slijedite korak uparivanja."
+            "value": "Na iPhoneu otvorite Postavke > Bluetooth i dodirnite ovaj Mac, zatim Upari."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Par denne iPhone med Mac: Åbn Indstil iPhone, og følg trinnet til parring."
+            "value": "Åbn Indstillinger > Bluetooth på din iPhone, og tryk på denne Mac og derefter Par."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kopple dieses iPhone mit dem Mac: Öffne „iPhone einrichten“ und folge dem Schritt zum Koppeln."
+            "value": "Öffne auf dem iPhone „Einstellungen“ > „Bluetooth“ und tippe auf diesen Mac, dann auf „Koppeln“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enlaza este iPhone con el Mac: abre Configurar iPhone y sigue el paso de enlace."
+            "value": "En tu iPhone, abre Ajustes > Bluetooth y toca este Mac y luego Enlazar."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jumelez cet iPhone avec le Mac : ouvrez Configurer l’iPhone et suivez l’étape de jumelage."
+            "value": "Sur votre iPhone, ouvrez Réglages > Bluetooth et touchez ce Mac, puis Jumeler."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Abbina questo iPhone al Mac: apri Configura iPhone e segui il passaggio di abbinamento."
+            "value": "Su iPhone apri Impostazioni > Bluetooth e tocca questo Mac, poi Abbina."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このiPhoneをMacとペアリングしてください：「iPhoneを設定」を開き、ペアリングの手順に従います。"
+            "value": "iPhoneで「設定」>「Bluetooth」を開き、このMacをタップしてから「ペアリング」をタップしてください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ផ្គូផ្គង iPhone នេះជាមួយ Mac៖ បើក រៀបចំ iPhone ហើយធ្វើតាមជំហានផ្គូផ្គង។"
+            "value": "នៅលើ iPhone បើក ការកំណត់ > Bluetooth ហើយប៉ះ Mac នេះ បន្ទាប់មក ផ្គូផ្គង។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 iPhone을 Mac과 페어링하십시오: iPhone 설정을 열고 페어링 단계를 따르십시오."
+            "value": "iPhone에서 설정 > Bluetooth를 열고 이 Mac을 탭한 다음 페어링을 탭하십시오."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Par denne iPhonen med Macen: Åpne Konfigurer iPhone og følg trinnet for sammenkobling."
+            "value": "Åpne Innstillinger > Bluetooth på iPhonen og trykk på denne Macen, deretter Par."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sparuj tego iPhone’a z Makiem: otwórz Skonfiguruj iPhone’a i wykonaj krok parowania."
+            "value": "Na iPhonie otwórz Ustawienia > Bluetooth i stuknij tego Maca, a potem Paruj."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Emparelhe este iPhone com o Mac: abra Configurar iPhone e siga a etapa de emparelhamento."
+            "value": "No iPhone, abra Ajustes > Bluetooth e toque neste Mac e depois em Emparelhar."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Создайте пару этого iPhone с Mac: откройте «Настройка iPhone» и выполните шаг создания пары."
+            "value": "На iPhone откройте «Настройки» > «Bluetooth» и коснитесь этого Mac, затем «Создать пару»."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "จับคู่ iPhone เครื่องนี้กับ Mac: เปิด ตั้งค่า iPhone แล้วทำตามขั้นตอนการจับคู่"
+            "value": "บน iPhone ให้เปิด การตั้งค่า > Bluetooth แล้วแตะ Mac เครื่องนี้ จากนั้นแตะ จับคู่"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu iPhone’u Mac ile eşleyin: iPhone’u Ayarla’yı açın ve eşleme adımını izleyin."
+            "value": "iPhone’unuzda Ayarlar > Bluetooth’u açın, bu Mac’e ve ardından Eşle’ye dokunun."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Створіть пару цього iPhone з Mac: відкрийте «Налаштування iPhone» і виконайте крок створення пари."
+            "value": "На iPhone відкрийте «Параметри» > «Bluetooth» і торкніться цього Mac, потім «Створити пару»."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ghép đôi iPhone này với máy Mac: mở Thiết lập iPhone và làm theo bước ghép đôi."
+            "value": "Trên iPhone, mở Cài đặt > Bluetooth và chạm vào máy Mac này, sau đó chạm vào Ghép đôi."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将此 iPhone 与 Mac 配对：打开“设置 iPhone”并按照配对步骤操作。"
+            "value": "在 iPhone 上打开“设置”>“蓝牙”，轻点这台 Mac，再轻点“配对”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "將此 iPhone 與 Mac 配對：打開「設定 iPhone」並依照配對步驟操作。"
+            "value": "在 iPhone 上打開「設定」>「藍牙」，點一下這台 Mac，再點一下「配對」。"
           }
         }
       }
@@ -7493,127 +7493,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Allow cmux to use Bluetooth: open Set Up iPhone and click Allow Bluetooth."
+            "value": "Allow cmux to use Bluetooth (Settings > iPhone Use)."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "اسمح لـ cmux باستخدام Bluetooth: افتح إعداد iPhone وانقر على السماح باستخدام Bluetooth."
+            "value": "اسمح لـ cmux باستخدام Bluetooth (الإعدادات > iPhone Use)."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dozvolite cmuxu da koristi Bluetooth: otvorite Postavi iPhone i kliknite Dozvoli Bluetooth."
+            "value": "Dozvolite cmuxu da koristi Bluetooth (Postavke > iPhone Use)."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Giv cmux tilladelse til at bruge Bluetooth: Åbn Indstil iPhone, og klik på Tillad Bluetooth."
+            "value": "Giv cmux tilladelse til at bruge Bluetooth (Indstillinger > iPhone Use)."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Erlaube cmux die Nutzung von Bluetooth: Öffne „iPhone einrichten“ und klicke auf „Bluetooth erlauben“."
+            "value": "Erlaube cmux die Nutzung von Bluetooth („Einstellungen“ > „iPhone Use“)."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Permite que cmux use Bluetooth: abre Configurar iPhone y haz clic en Permitir Bluetooth."
+            "value": "Permite que cmux use Bluetooth (Ajustes > iPhone Use)."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Autorisez cmux à utiliser Bluetooth : ouvrez Configurer l’iPhone et cliquez sur Autoriser Bluetooth."
+            "value": "Autorisez cmux à utiliser Bluetooth (Réglages > iPhone Use)."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Consenti a cmux di usare Bluetooth: apri Configura iPhone e fai clic su Consenti Bluetooth."
+            "value": "Consenti a cmux di usare Bluetooth (Impostazioni > iPhone Use)."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmuxにBluetoothの使用を許可してください：「iPhoneを設定」を開き、「Bluetoothを許可」をクリックします。"
+            "value": "cmuxにBluetoothの使用を許可してください（「設定」>「iPhone Use」）。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "អនុញ្ញាតឱ្យ cmux ប្រើ Bluetooth៖ បើក រៀបចំ iPhone ហើយចុច អនុញ្ញាត Bluetooth។"
+            "value": "អនុញ្ញាតឱ្យ cmux ប្រើ Bluetooth (ការកំណត់ > iPhone Use)។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux가 Bluetooth를 사용하도록 허용하십시오: iPhone 설정을 열고 Bluetooth 허용을 클릭하십시오."
+            "value": "cmux가 Bluetooth를 사용하도록 허용하십시오(설정 > iPhone Use)."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "La cmux bruke Bluetooth: Åpne Konfigurer iPhone og klikk på Tillat Bluetooth."
+            "value": "La cmux bruke Bluetooth (Innstillinger > iPhone Use)."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zezwól cmux na używanie Bluetooth: otwórz Skonfiguruj iPhone’a i kliknij Zezwól na Bluetooth."
+            "value": "Zezwól cmux na używanie Bluetooth (Ustawienia > iPhone Use)."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Permita que o cmux use o Bluetooth: abra Configurar iPhone e clique em Permitir Bluetooth."
+            "value": "Permita que o cmux use o Bluetooth (Ajustes > iPhone Use)."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Разрешите cmux использовать Bluetooth: откройте «Настройка iPhone» и нажмите «Разрешить Bluetooth»."
+            "value": "Разрешите cmux использовать Bluetooth («Настройки» > «iPhone Use»)."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "อนุญาตให้ cmux ใช้ Bluetooth: เปิด ตั้งค่า iPhone แล้วคลิก อนุญาต Bluetooth"
+            "value": "อนุญาตให้ cmux ใช้ Bluetooth (การตั้งค่า > iPhone Use)"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux’un Bluetooth kullanmasına izin verin: iPhone’u Ayarla’yı açın ve Bluetooth’a İzin Ver’e tıklayın."
+            "value": "cmux’un Bluetooth kullanmasına izin verin (Ayarlar > iPhone Use)."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Дозвольте cmux використовувати Bluetooth: відкрийте «Налаштування iPhone» і натисніть «Дозволити Bluetooth»."
+            "value": "Дозвольте cmux використовувати Bluetooth («Параметри» > «iPhone Use»)."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cho phép cmux sử dụng Bluetooth: mở Thiết lập iPhone và bấm Cho phép Bluetooth."
+            "value": "Cho phép cmux sử dụng Bluetooth (Cài đặt > iPhone Use)."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "允许 cmux 使用蓝牙：打开“设置 iPhone”并点按“允许蓝牙”。"
+            "value": "允许 cmux 使用蓝牙（“设置”>“iPhone Use”）。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "允許 cmux 使用藍牙：打開「設定 iPhone」並按一下「允許藍牙」。"
+            "value": "允許 cmux 使用藍牙（「設定」>「iPhone Use」）。"
           }
         }
       }
@@ -7624,1568 +7624,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux can’t use Bluetooth yet: open Set Up iPhone and click Allow Bluetooth."
+            "value": "Allow cmux to use Bluetooth (Settings > iPhone Use)."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا يمكن لـ cmux استخدام Bluetooth بعد: افتح إعداد iPhone وانقر على السماح باستخدام Bluetooth."
+            "value": "اسمح لـ cmux باستخدام Bluetooth (الإعدادات > iPhone Use)."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux još ne može koristiti Bluetooth: otvorite Postavi iPhone i kliknite Dozvoli Bluetooth."
+            "value": "Dozvolite cmuxu da koristi Bluetooth (Postavke > iPhone Use)."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux kan ikke bruge Bluetooth endnu: Åbn Indstil iPhone, og klik på Tillad Bluetooth."
+            "value": "Giv cmux tilladelse til at bruge Bluetooth (Indstillinger > iPhone Use)."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux kann Bluetooth noch nicht nutzen: Öffne „iPhone einrichten“ und klicke auf „Bluetooth erlauben“."
+            "value": "Erlaube cmux die Nutzung von Bluetooth („Einstellungen“ > „iPhone Use“)."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux aún no puede usar Bluetooth: abre Configurar iPhone y haz clic en Permitir Bluetooth."
+            "value": "Permite que cmux use Bluetooth (Ajustes > iPhone Use)."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux ne peut pas encore utiliser Bluetooth : ouvrez Configurer l’iPhone et cliquez sur Autoriser Bluetooth."
+            "value": "Autorisez cmux à utiliser Bluetooth (Réglages > iPhone Use)."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux non può ancora usare Bluetooth: apri Configura iPhone e fai clic su Consenti Bluetooth."
+            "value": "Consenti a cmux di usare Bluetooth (Impostazioni > iPhone Use)."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmuxはまだBluetoothを使用できません：「iPhoneを設定」を開き、「Bluetoothを許可」をクリックします。"
+            "value": "cmuxにBluetoothの使用を許可してください（「設定」>「iPhone Use」）。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux មិនទាន់អាចប្រើ Bluetooth បានទេ៖ បើក រៀបចំ iPhone ហើយចុច អនុញ្ញាត Bluetooth។"
+            "value": "អនុញ្ញាតឱ្យ cmux ប្រើ Bluetooth (ការកំណត់ > iPhone Use)។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux가 아직 Bluetooth를 사용할 수 없습니다: iPhone 설정을 열고 Bluetooth 허용을 클릭하십시오."
+            "value": "cmux가 Bluetooth를 사용하도록 허용하십시오(설정 > iPhone Use)."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux kan ikke bruke Bluetooth ennå: Åpne Konfigurer iPhone og klikk på Tillat Bluetooth."
+            "value": "La cmux bruke Bluetooth (Innstillinger > iPhone Use)."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux nie może jeszcze używać Bluetooth: otwórz Skonfiguruj iPhone’a i kliknij Zezwól na Bluetooth."
+            "value": "Zezwól cmux na używanie Bluetooth (Ustawienia > iPhone Use)."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O cmux ainda não pode usar o Bluetooth: abra Configurar iPhone e clique em Permitir Bluetooth."
+            "value": "Permita que o cmux use o Bluetooth (Ajustes > iPhone Use)."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux пока не может использовать Bluetooth: откройте «Настройка iPhone» и нажмите «Разрешить Bluetooth»."
+            "value": "Разрешите cmux использовать Bluetooth («Настройки» > «iPhone Use»)."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux ยังใช้ Bluetooth ไม่ได้: เปิด ตั้งค่า iPhone แล้วคลิก อนุญาต Bluetooth"
+            "value": "อนุญาตให้ cmux ใช้ Bluetooth (การตั้งค่า > iPhone Use)"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux henüz Bluetooth kullanamıyor: iPhone’u Ayarla’yı açın ve Bluetooth’a İzin Ver’e tıklayın."
+            "value": "cmux’un Bluetooth kullanmasına izin verin (Ayarlar > iPhone Use)."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux ще не може використовувати Bluetooth: відкрийте «Налаштування iPhone» і натисніть «Дозволити Bluetooth»."
+            "value": "Дозвольте cmux використовувати Bluetooth («Параметри» > «iPhone Use»)."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux chưa thể sử dụng Bluetooth: mở Thiết lập iPhone và bấm Cho phép Bluetooth."
+            "value": "Cho phép cmux sử dụng Bluetooth (Cài đặt > iPhone Use)."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux 尚不能使用蓝牙：打开“设置 iPhone”并点按“允许蓝牙”。"
+            "value": "允许 cmux 使用蓝牙（“设置”>“iPhone Use”）。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux 尚無法使用藍牙：打開「設定 iPhone」並按一下「允許藍牙」。"
-          }
-        }
-      }
-    },
-    "phone.setup.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Set Up iPhone"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "إعداد iPhone"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Postavi iPhone"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Indstil iPhone"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone einrichten"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configurar iPhone"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configurer l’iPhone"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configura iPhone"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhoneを設定"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "រៀបចំ iPhone"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone 설정"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Konfigurer iPhone"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skonfiguruj iPhone’a"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configurar iPhone"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Настройка iPhone"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ตั้งค่า iPhone"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone’u Ayarla"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Налаштування iPhone"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thiết lập iPhone"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "设置 iPhone"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "設定 iPhone"
-          }
-        }
-      }
-    },
-    "phone.setup.intro": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux controls your iPhone over Bluetooth, like a keyboard and mouse, and sees its screen over the cable. Set up once; after that it connects by itself."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "يتحكم cmux في iPhone عبر Bluetooth، مثل لوحة مفاتيح وماوس، ويرى شاشته عبر الكابل. يكفي الإعداد مرة واحدة، وبعدها يتصل تلقائيًا."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux upravlja vašim iPhoneom preko Bluetootha, kao tastatura i miš, a njegov ekran vidi preko kabla. Postavite jednom; nakon toga se povezuje sam."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux styrer din iPhone via Bluetooth som et tastatur og en mus og ser dens skærm via kablet. Indstil én gang; derefter opretter den forbindelse af sig selv."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux steuert dein iPhone über Bluetooth wie Tastatur und Maus und sieht seinen Bildschirm über das Kabel. Einmal einrichten, danach verbindet es sich von selbst."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux controla tu iPhone por Bluetooth, como un teclado y un ratón, y ve su pantalla a través del cable. Configúralo una vez; después se conecta solo."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux contrôle votre iPhone via Bluetooth, comme un clavier et une souris, et voit son écran via le câble. Configurez-le une fois ; ensuite, il se connecte tout seul."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux controlla il tuo iPhone tramite Bluetooth, come tastiera e mouse, e ne vede lo schermo tramite il cavo. Configuralo una volta; poi si collega da solo."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmuxはBluetooth経由でキーボードやマウスのようにiPhoneを操作し、ケーブル経由で画面を表示します。設定は一度だけで、以降は自動的に接続します。"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux គ្រប់គ្រង iPhone របស់អ្នកតាម Bluetooth ដូចក្ដារចុច និងកណ្ដុរ ហើយមើលអេក្រង់របស់វាតាមខ្សែ។ រៀបចំតែម្ដង បន្ទាប់មកវានឹងភ្ជាប់ដោយខ្លួនឯង។"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux는 Bluetooth를 통해 키보드와 마우스처럼 iPhone을 제어하고, 케이블을 통해 화면을 봅니다. 한 번만 설정하면 이후에는 자동으로 연결됩니다."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux styrer iPhonen din over Bluetooth, som et tastatur og en mus, og ser skjermen over kabelen. Konfigurer én gang, så kobler den til av seg selv etterpå."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux steruje iPhone’em przez Bluetooth, jak klawiatura i mysz, a jego ekran widzi przez kabel. Skonfiguruj raz; potem łączy się sam."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O cmux controla seu iPhone por Bluetooth, como um teclado e um mouse, e vê a tela dele pelo cabo. Configure uma vez; depois ele se conecta sozinho."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux управляет iPhone по Bluetooth, как клавиатура и мышь, а его экран видит через кабель. Настройте один раз, после этого подключение происходит само."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux ควบคุม iPhone ของคุณผ่าน Bluetooth เหมือนแป้นพิมพ์และเมาส์ และเห็นหน้าจอผ่านสาย ตั้งค่าครั้งเดียว หลังจากนั้นจะเชื่อมต่อเอง"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux, iPhone’unuzu Bluetooth üzerinden klavye ve fare gibi denetler ve ekranını kablo üzerinden görür. Bir kez ayarlayın; sonrasında kendiliğinden bağlanır."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux керує вашим iPhone через Bluetooth, як клавіатура й миша, а його екран бачить через кабель. Налаштуйте один раз, після цього підключення відбувається само."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux điều khiển iPhone của bạn qua Bluetooth như bàn phím và chuột, và xem màn hình qua cáp. Thiết lập một lần, sau đó sẽ tự kết nối."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux 通过蓝牙像键盘和鼠标一样控制你的 iPhone，并通过线缆查看其屏幕。只需设置一次，之后会自动连接。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux 透過藍牙像鍵盤和滑鼠一樣控制你的 iPhone，並透過連接線查看其螢幕。只需設定一次，之後會自動連線。"
-          }
-        }
-      }
-    },
-    "phone.setup.forPhone": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "For %@"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "لـ %@"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Za %@"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Til %@"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Für %@"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Para %@"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pour %@"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Per %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@用"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "សម្រាប់ %@"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@용"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "For %@"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dla: %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Para %@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Для %@"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "สำหรับ %@"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ için"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Для %@"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cho %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "适用于 %@"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "適用於 %@"
-          }
-        }
-      }
-    },
-    "phone.setup.noPhone": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No iPhone connected yet."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "لم يتم توصيل أي iPhone بعد."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Još nije povezan nijedan iPhone."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ingen iPhone tilsluttet endnu."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Noch kein iPhone verbunden."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aún no hay ningún iPhone conectado."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aucun iPhone connecté pour l’instant."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nessun iPhone ancora collegato."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "まだiPhoneが接続されていません。"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "មិនទាន់មាន iPhone ភ្ជាប់នៅឡើយទេ។"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "아직 연결된 iPhone이 없습니다."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ingen iPhone er koblet til ennå."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nie podłączono jeszcze iPhone’a."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nenhum iPhone conectado ainda."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone пока не подключен."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ยังไม่มี iPhone เชื่อมต่อ"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Henüz bağlı iPhone yok."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone ще не підʼєднано."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chưa có iPhone nào được kết nối."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "尚未连接 iPhone。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "尚未連接 iPhone。"
-          }
-        }
-      }
-    },
-    "phone.setup.checkAgain": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check Again"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "التحقق مرة أخرى"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Provjeri ponovo"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tjek igen"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Erneut prüfen"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Volver a comprobar"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vérifier à nouveau"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Controlla di nuovo"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "再確認"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ពិនិត្យម្ដងទៀត"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "다시 확인"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sjekk på nytt"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sprawdź ponownie"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Verificar Novamente"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Проверить снова"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ตรวจสอบอีกครั้ง"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Yeniden Denetle"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Перевірити знову"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kiểm tra lại"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "再次检查"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "再次檢查"
-          }
-        }
-      }
-    },
-    "phone.setup.done": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Done"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "تم"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gotovo"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OK"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fertig"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OK"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Terminé"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fine"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "完了"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "រួចរាល់"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "완료"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ferdig"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gotowe"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OK"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Готово"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "เสร็จสิ้น"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bitti"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Готово"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Xong"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "完成"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "完成"
-          }
-        }
-      }
-    },
-    "phone.setup.step.cableAndTrust": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Plug in your iPhone and tap Trust"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "وصّل iPhone واضغط على وثوق"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Priključite iPhone i dodirnite Vjeruj"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tilslut din iPhone, og tryk på Hav tillid"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone anschließen und auf „Vertrauen“ tippen"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conecta tu iPhone y toca Confiar"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Branchez votre iPhone et touchez Se fier"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Collega iPhone e tocca Autorizza"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhoneを接続して「信頼」をタップ"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ដោតខ្សែ iPhone របស់អ្នក ហើយប៉ះ ទុកចិត្ត"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone을 연결하고 신뢰 탭하기"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Koble til iPhonen og trykk på Stol på"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Podłącz iPhone’a i stuknij w Zaufaj"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conecte o iPhone e toque em Confiar"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Подключите iPhone и коснитесь «Доверять»"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "เสียบ iPhone แล้วแตะ เชื่อถือ"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone’unuzu takın ve Güven’e dokunun"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Підʼєднайте iPhone і торкніться «Довіряти»"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cắm iPhone và chạm vào Tin cậy"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "连接 iPhone 并轻点“信任”"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "連接 iPhone 並點一下「信任」"
-          }
-        }
-      }
-    },
-    "phone.setup.action.pair": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start Pairing"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "بدء الإقران"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Započni uparivanje"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start parring"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Koppeln starten"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Iniciar enlace"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lancer le jumelage"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Avvia abbinamento"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ペアリングを開始"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ចាប់ផ្ដើមផ្គូផ្គង"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "페어링 시작"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start paring"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rozpocznij parowanie"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Iniciar Pareamento"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Начать создание пары"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "เริ่มจับคู่"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Eşlemeyi Başlat"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Почати створення пари"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bắt đầu ghép đôi"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "开始配对"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "開始配對"
-          }
-        }
-      }
-    },
-    "phone.setup.tabLink": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Set up iPhone…"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "إعداد iPhone…"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Postavi iPhone…"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Indstil iPhone…"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone einrichten …"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configurar iPhone…"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configurer l’iPhone…"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configura iPhone…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhoneを設定…"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "រៀបចំ iPhone…"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone 설정…"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Konfigurer iPhone …"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skonfiguruj iPhone’a…"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configurar iPhone…"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Настроить iPhone…"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ตั้งค่า iPhone…"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone’u ayarla…"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Налаштувати iPhone…"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thiết lập iPhone…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "设置 iPhone…"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "設定 iPhone…"
-          }
-        }
-      }
-    },
-    "phone.setup.tabNeedsSetup": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This iPhone isn’t set up for agents yet."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "لم يتم إعداد هذا الـ iPhone للوكلاء بعد."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ovaj iPhone još nije postavljen za agente."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne iPhone er endnu ikke indstillet til agenter."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dieses iPhone ist noch nicht für Agenten eingerichtet."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Este iPhone aún no está configurado para agentes."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cet iPhone n’est pas encore configuré pour les agents."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Questo iPhone non è ancora configurato per gli agenti."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このiPhoneはまだエージェント用に設定されていません。"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone នេះមិនទាន់ត្រូវបានរៀបចំសម្រាប់ភ្នាក់ងារនៅឡើយទេ។"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 iPhone은 아직 에이전트용으로 설정되지 않았습니다."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne iPhonen er ikke konfigurert for agenter ennå."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ten iPhone nie jest jeszcze skonfigurowany dla agentów."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Este iPhone ainda não está configurado para agentes."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Этот iPhone ещё не настроен для агентов."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone เครื่องนี้ยังไม่ได้ตั้งค่าสำหรับเอเจนต์"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bu iPhone henüz ajanlar için ayarlanmadı."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Цей iPhone ще не налаштовано для агентів."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone này chưa được thiết lập cho tác tử."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这台 iPhone 尚未为智能体设置。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "這台 iPhone 尚未為代理程式設定。"
-          }
-        }
-      }
-    },
-    "phone.setup.tabDriver": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Driven by %@"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "يتم التحكم عبر %@"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Upravlja: %@"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Styres via %@"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gesteuert über %@"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Controlado por %@"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Piloté par %@"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Controllato tramite %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@で操作中"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "បញ្ជាដោយ %@"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@(으)로 제어 중"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Styrt av %@"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sterowanie: %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Controlado por %@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Управление: %@"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ควบคุมโดย %@"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ ile kontrol ediliyor"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Керування: %@"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Điều khiển qua %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "由 %@ 操控"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "由 %@ 操控"
+            "value": "允許 cmux 使用藍牙（「設定」>「iPhone Use」）。"
           }
         }
       }
@@ -9321,883 +7880,490 @@
         }
       }
     },
-    "phone.setup.simulatorFootnote": {
+    "phone.status.connectPhone": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To try with a simulator, ask an agent to use Computer Use."
+            "value": "Plug in your iPhone with a cable."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "للتجربة باستخدام جهاز محاكاة، اطلب من وكيل استخدام Computer Use."
+            "value": "وصّل iPhone بكابل."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Da isprobate sa simulatorom, zatražite od agenta da koristi Computer Use."
+            "value": "Priključite iPhone kablom."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bed en agent om at bruge Computer Use for at prøve med en simulator."
+            "value": "Tilslut din iPhone med et kabel."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bitte einen Agenten, Computer Use zu verwenden, um es mit einem Simulator zu testen."
+            "value": "Schließe dein iPhone per Kabel an."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Para probar con un simulador, pide a un agente que use Computer Use."
+            "value": "Conecta tu iPhone con un cable."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pour essayer avec un simulateur, demandez à un agent d’utiliser Computer Use."
+            "value": "Branchez votre iPhone avec un câble."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Per provare con un simulatore, chiedi a un agente di usare Computer Use."
+            "value": "Collega iPhone con un cavo."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "シミュレータで試すには、エージェントにComputer Useを使うよう依頼してください。"
+            "value": "iPhoneをケーブルで接続してください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ដើម្បីសាកល្បងជាមួយកម្មវិធីក្លែងធ្វើ សូមស្នើឱ្យភ្នាក់ងារប្រើ Computer Use។"
+            "value": "ដោតខ្សែ iPhone របស់អ្នក។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "시뮬레이터로 시도하려면 에이전트에게 Computer Use를 사용하도록 요청하십시오."
+            "value": "케이블로 iPhone을 연결하십시오."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Be en agent om å bruke Computer Use for å prøve med en simulator."
+            "value": "Koble til iPhonen med en kabel."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aby wypróbować na symulatorze, poproś agenta o użycie Computer Use."
+            "value": "Podłącz iPhone’a kablem."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Para testar com um simulador, peça a um agente para usar o Computer Use."
+            "value": "Conecte o iPhone com um cabo."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Чтобы попробовать на симуляторе, попросите агента использовать Computer Use."
+            "value": "Подключите iPhone кабелем."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "หากต้องการลองกับเครื่องจำลอง ให้ขอให้เอเจนต์ใช้ Computer Use"
+            "value": "เสียบ iPhone ด้วยสาย"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Simülatörle denemek için bir ajandan Computer Use’u kullanmasını isteyin."
+            "value": "iPhone’unuzu bir kabloyla takın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Щоб спробувати на симуляторі, попросіть агента використати Computer Use."
+            "value": "Підʼєднайте iPhone кабелем."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Để thử với trình mô phỏng, hãy yêu cầu tác tử dùng Computer Use."
+            "value": "Cắm iPhone bằng cáp."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "若要用模拟器试用，请让智能体使用 Computer Use。"
+            "value": "使用线缆连接 iPhone。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "若要用模擬器試用，請要求代理程式使用 Computer Use。"
+            "value": "使用連接線連接 iPhone。"
           }
         }
       }
     },
-    "phone.setup.readyTitle": {
+    "phone.status.trust": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your iPhone is set up"
+            "value": "Plug in your iPhone, unlock it and tap Trust."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تم إعداد iPhone"
+            "value": "وصّل iPhone، ثم افتح قفله واضغط على وثوق."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vaš iPhone je postavljen"
+            "value": "Priključite iPhone, otključajte ga i dodirnite Vjeruj."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Din iPhone er indstillet"
+            "value": "Tilslut din iPhone, lås den op, og tryk på Hav tillid."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dein iPhone ist eingerichtet"
+            "value": "Schließe dein iPhone an, entsperre es und tippe auf „Vertrauen“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tu iPhone está configurado"
+            "value": "Conecta tu iPhone, desbloquéalo y toca Confiar."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Votre iPhone est configuré"
+            "value": "Branchez votre iPhone, déverrouillez-le et touchez Se fier."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il tuo iPhone è configurato"
+            "value": "Collega iPhone, sbloccalo e tocca Autorizza."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhoneの設定が完了しました"
+            "value": "iPhoneを接続し、ロックを解除して「信頼」をタップしてください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone របស់អ្នកត្រូវបានរៀបចំរួចហើយ"
+            "value": "ដោតខ្សែ iPhone ដោះសោវា ហើយប៉ះ ទុកចិត្ត។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone 설정이 완료되었습니다"
+            "value": "iPhone을 연결하고 잠금을 해제한 다음 신뢰를 탭하십시오."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhonen din er konfigurert"
+            "value": "Koble til iPhonen, lås den opp og trykk på Stol på."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone jest skonfigurowany"
+            "value": "Podłącz iPhone’a, odblokuj go i stuknij w Zaufaj."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Seu iPhone está configurado"
+            "value": "Conecte o iPhone, desbloqueie-o e toque em Confiar."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone настроен"
+            "value": "Подключите iPhone, разблокируйте его и коснитесь «Доверять»."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ตั้งค่า iPhone ของคุณแล้ว"
+            "value": "เสียบ iPhone ปลดล็อก แล้วแตะ เชื่อถือ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone’unuz ayarlandı"
+            "value": "iPhone’unuzu takın, kilidini açın ve Güven’e dokunun."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone налаштовано"
+            "value": "Підʼєднайте iPhone, розблокуйте його й торкніться «Довіряти»."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone của bạn đã được thiết lập"
+            "value": "Cắm iPhone, mở khóa và chạm vào Tin cậy."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "你的 iPhone 已设置完成"
+            "value": "连接 iPhone，解锁后轻点“信任”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "你的 iPhone 已設定完成"
+            "value": "連接 iPhone，解鎖後點一下「信任」。"
           }
         }
       }
     },
-    "phone.setup.readyBody": {
+    "phone.status.macBluetoothOff": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Try it: ask an agent “Use iPhone Use to open Settings on my iPhone.”"
+            "value": "Turn on Bluetooth on this Mac."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "جرّبه: اطلب من وكيل “استخدم iPhone Use لفتح الإعدادات على iPhone.”"
+            "value": "شغّل Bluetooth على هذا الـ Mac."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Isprobajte: zamolite agenta „Koristi iPhone Use da otvoriš Postavke na mom iPhoneu.“"
+            "value": "Uključite Bluetooth na ovom Macu."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prøv det: Bed en agent om “Brug iPhone Use til at åbne Indstillinger på min iPhone.”"
+            "value": "Slå Bluetooth til på denne Mac."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Probier es aus: Bitte einen Agenten „Öffne mit iPhone Use die Einstellungen auf meinem iPhone.“"
+            "value": "Schalte Bluetooth auf diesem Mac ein."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pruébalo: pide a un agente “Usa iPhone Use para abrir Ajustes en mi iPhone.”"
+            "value": "Activa Bluetooth en este Mac."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Essayez : demandez à un agent « Utilise iPhone Use pour ouvrir Réglages sur mon iPhone. »"
+            "value": "Activez Bluetooth sur ce Mac."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prova: chiedi a un agente “Usa iPhone Use per aprire Impostazioni sul mio iPhone.”"
+            "value": "Attiva Bluetooth su questo Mac."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "試してみましょう：エージェントに「iPhone Useを使って、iPhoneで設定を開いて」と頼みます。"
+            "value": "このMacのBluetoothをオンにしてください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "សាកល្បង៖ សុំភ្នាក់ងារថា “ប្រើ iPhone Use ដើម្បីបើក ការកំណត់ នៅលើ iPhone របស់ខ្ញុំ។”"
+            "value": "បើក Bluetooth នៅលើ Mac នេះ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "사용해 보십시오: 에이전트에게 “iPhone Use로 내 iPhone에서 설정을 열어 줘.”라고 요청하십시오."
+            "value": "이 Mac에서 Bluetooth를 켜십시오."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prøv det: Be en agent «Bruk iPhone Use til å åpne Innstillinger på iPhonen min.»"
+            "value": "Slå på Bluetooth på denne Macen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wypróbuj: poproś agenta „Użyj iPhone Use, aby otworzyć Ustawienia na moim iPhonie.”"
+            "value": "Włącz Bluetooth na tym Macu."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Experimente: peça a um agente “Use o iPhone Use para abrir os Ajustes no meu iPhone.”"
+            "value": "Ative o Bluetooth neste Mac."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Попробуйте: попросите агента «Открой Настройки на моем iPhone с помощью iPhone Use»."
+            "value": "Включите Bluetooth на этом Mac."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ลองเลย: ขอให้เอเจนต์ “ใช้ iPhone Use เพื่อเปิด การตั้งค่า บน iPhone ของฉัน”"
+            "value": "เปิด Bluetooth บน Mac เครื่องนี้"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Deneyin: Bir ajana “iPhone Use ile iPhone’umda Ayarlar’ı aç.” deyin."
+            "value": "Bu Mac’te Bluetooth’u açın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Спробуйте: попросіть агента «Відкрий Параметри на моєму iPhone за допомогою iPhone Use»."
+            "value": "Увімкніть Bluetooth на цьому Mac."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hãy thử: yêu cầu tác tử “Dùng iPhone Use để mở Cài đặt trên iPhone của tôi.”"
+            "value": "Bật Bluetooth trên máy Mac này."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "试一试：让智能体“使用 iPhone Use 在我的 iPhone 上打开设置。”"
+            "value": "在这台 Mac 上打开蓝牙。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "試試看：請代理程式「使用 iPhone Use 在我的 iPhone 上打開設定。」"
+            "value": "在這台 Mac 上開啟藍牙。"
           }
         }
       }
     },
-    "phone.setup.otherDriver": {
+    "phone.status.allowBluetooth": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The iphoneUse.driver setting uses %@ instead of Bluetooth."
+            "value": "Allow cmux to use Bluetooth."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يستخدم إعداد iphoneUse.driver ‏%@ بدلاً من Bluetooth."
+            "value": "اسمح لـ cmux باستخدام Bluetooth."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Postavka iphoneUse.driver koristi %@ umjesto Bluetootha."
+            "value": "Dozvolite cmuxu da koristi Bluetooth."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Indstillingen iphoneUse.driver bruger %@ i stedet for Bluetooth."
+            "value": "Giv cmux tilladelse til at bruge Bluetooth."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die Einstellung iphoneUse.driver verwendet %@ statt Bluetooth."
+            "value": "Erlaube cmux die Nutzung von Bluetooth."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "El ajuste iphoneUse.driver usa %@ en lugar de Bluetooth."
+            "value": "Permite que cmux use Bluetooth."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le réglage iphoneUse.driver utilise %@ au lieu de Bluetooth."
+            "value": "Autorisez cmux à utiliser Bluetooth."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "L’impostazione iphoneUse.driver usa %@ invece di Bluetooth."
+            "value": "Consenti a cmux di usare Bluetooth."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iphoneUse.driver設定では、Bluetoothの代わりに%@を使用します。"
+            "value": "cmuxにBluetoothの使用を許可してください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ការកំណត់ iphoneUse.driver ប្រើ %@ ជំនួសឱ្យ Bluetooth។"
+            "value": "អនុញ្ញាតឱ្យ cmux ប្រើ Bluetooth។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "iphoneUse.driver 설정이 Bluetooth 대신 %@을(를) 사용합니다."
+            "value": "cmux가 Bluetooth를 사용하도록 허용하십시오."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Innstillingen iphoneUse.driver bruker %@ i stedet for Bluetooth."
+            "value": "La cmux bruke Bluetooth."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ustawienie iphoneUse.driver używa %@ zamiast Bluetooth."
+            "value": "Zezwól cmux na używanie Bluetooth."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O ajuste iphoneUse.driver usa %@ em vez de Bluetooth."
+            "value": "Permita que o cmux use o Bluetooth."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Параметр iphoneUse.driver использует %@ вместо Bluetooth."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "การตั้งค่า iphoneUse.driver ใช้ %@ แทน Bluetooth"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iphoneUse.driver ayarı Bluetooth yerine %@ kullanıyor."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Параметр iphoneUse.driver використовує %@ замість Bluetooth."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cài đặt iphoneUse.driver dùng %@ thay vì Bluetooth."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iphoneUse.driver 设置使用 %@ 而不是蓝牙。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iphoneUse.driver 設定使用 %@ 而非藍牙。"
-          }
-        }
-      }
-    },
-    "phone.setup.stepDone": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Done"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "تم"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gotovo"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Udført"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Erledigt"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hecho"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Terminé"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fatto"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "完了"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "រួចរាល់"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "완료"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fullført"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gotowe"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Concluído"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Готово"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "เสร็จแล้ว"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tamam"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Готово"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Xong"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已完成"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已完成"
-          }
-        }
-      }
-    },
-    "phone.setup.stepNow": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Next"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "التالي"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sljedeće"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Næste"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Als Nächstes"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Siguiente"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Suivant"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Successivo"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "次へ"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "បន្ទាប់"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "다음"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Neste"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dalej"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Próximo"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Далее"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ถัดไป"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sıradaki"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Далі"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tiếp theo"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下一步"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下一步"
-          }
-        }
-      }
-    },
-    "phone.setup.step.allowBluetooth": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Allow cmux to use Bluetooth"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "اسمح لـ cmux باستخدام Bluetooth"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dozvolite cmuxu da koristi Bluetooth"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Giv cmux tilladelse til at bruge Bluetooth"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux die Nutzung von Bluetooth erlauben"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Permite que cmux use Bluetooth"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Autorisez cmux à utiliser Bluetooth"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Consenti a cmux di usare Bluetooth"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmuxにBluetoothの使用を許可"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "អនុញ្ញាតឱ្យ cmux ប្រើ Bluetooth"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cmux가 Bluetooth를 사용하도록 허용"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "La cmux bruke Bluetooth"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zezwól cmux na używanie Bluetooth"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Permita que o cmux use o Bluetooth"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Разрешите cmux использовать Bluetooth"
+            "value": "Разрешите cmux использовать Bluetooth."
           }
         },
         "th": {
@@ -10209,1084 +8375,429 @@
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux’un Bluetooth kullanmasına izin verin"
+            "value": "cmux’un Bluetooth kullanmasına izin verin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Дозвольте cmux використовувати Bluetooth"
+            "value": "Дозвольте cmux використовувати Bluetooth."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cho phép cmux sử dụng Bluetooth"
+            "value": "Cho phép cmux sử dụng Bluetooth."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "允许 cmux 使用蓝牙"
+            "value": "允许 cmux 使用蓝牙。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "允許 cmux 使用藍牙"
+            "value": "允許 cmux 使用藍牙。"
           }
         }
       }
     },
-    "phone.setup.step.pair": {
+    "phone.status.pair": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pair your iPhone with this Mac"
+            "value": "On your iPhone, open Settings > Bluetooth and tap “%@”, then Pair."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "أقرِن iPhone بهذا الـ Mac"
+            "value": "على iPhone، افتح الإعدادات > Bluetooth واضغط على “%@”، ثم على إقران."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uparite iPhone s ovim Macom"
+            "value": "Na iPhoneu otvorite Postavke > Bluetooth i dodirnite „%@“, zatim Upari."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Par din iPhone med denne Mac"
+            "value": "Åbn Indstillinger > Bluetooth på din iPhone, og tryk på “%@” og derefter Par."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone mit diesem Mac koppeln"
+            "value": "Öffne auf dem iPhone „Einstellungen“ > „Bluetooth“ und tippe auf „%@“, dann auf „Koppeln“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enlaza tu iPhone con este Mac"
+            "value": "En tu iPhone, abre Ajustes > Bluetooth y toca “%@” y luego Enlazar."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jumelez votre iPhone avec ce Mac"
+            "value": "Sur votre iPhone, ouvrez Réglages > Bluetooth et touchez « %@ », puis Jumeler."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Abbina iPhone a questo Mac"
+            "value": "Su iPhone apri Impostazioni > Bluetooth e tocca “%@”, poi Abbina."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhoneをこのMacとペアリング"
+            "value": "iPhoneで「設定」>「Bluetooth」を開き、「%@」をタップしてから「ペアリング」をタップしてください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ផ្គូផ្គង iPhone របស់អ្នកជាមួយ Mac នេះ"
+            "value": "នៅលើ iPhone បើក ការកំណត់ > Bluetooth ហើយប៉ះ “%@” បន្ទាប់មក ផ្គូផ្គង។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone을 이 Mac과 페어링"
+            "value": "iPhone에서 설정 > Bluetooth를 열고 “%@”을(를) 탭한 다음 페어링을 탭하십시오."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Par iPhonen med denne Macen"
+            "value": "Åpne Innstillinger > Bluetooth på iPhonen og trykk på «%@», deretter Par."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sparuj iPhone’a z tym Makiem"
+            "value": "Na iPhonie otwórz Ustawienia > Bluetooth i stuknij „%@”, a potem Paruj."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Emparelhe o iPhone com este Mac"
+            "value": "No iPhone, abra Ajustes > Bluetooth e toque em “%@” e depois em Emparelhar."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Создайте пару iPhone с этим Mac"
+            "value": "На iPhone откройте «Настройки» > «Bluetooth» и коснитесь «%@», затем «Создать пару»."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "จับคู่ iPhone กับ Mac เครื่องนี้"
+            "value": "บน iPhone ให้เปิด การตั้งค่า > Bluetooth แล้วแตะ “%@” จากนั้นแตะ จับคู่"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone’unuzu bu Mac ile eşleyin"
+            "value": "iPhone’unuzda Ayarlar > Bluetooth’u açın, “%@” öğesine ve ardından Eşle’ye dokunun."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Створіть пару iPhone з цим Mac"
+            "value": "На iPhone відкрийте «Параметри» > «Bluetooth» і торкніться «%@», потім «Створити пару»."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ghép đôi iPhone với máy Mac này"
+            "value": "Trên iPhone, mở Cài đặt > Bluetooth và chạm vào “%@”, sau đó chạm vào Ghép đôi."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将 iPhone 与这台 Mac 配对"
+            "value": "在 iPhone 上打开“设置”>“蓝牙”，轻点“%@”，再轻点“配对”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "將 iPhone 與這台 Mac 配對"
+            "value": "在 iPhone 上打開「設定」>「藍牙」，點一下「%@」，再點一下「配對」。"
           }
         }
       }
     },
-    "phone.setup.step.assistiveTouch": {
+    "phone.status.checking": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turn on AssistiveTouch"
+            "value": "Checking…"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "شغّل AssistiveTouch"
+            "value": "جارٍ التحقق…"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uključite AssistiveTouch"
+            "value": "Provjera…"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slå AssistiveTouch til"
+            "value": "Kontrollerer…"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "AssistiveTouch aktivieren"
+            "value": "Wird geprüft…"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Activar AssistiveTouch"
+            "value": "Comprobando…"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Activer AssistiveTouch"
+            "value": "Vérification…"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Attiva AssistiveTouch"
+            "value": "Verifica in corso…"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "AssistiveTouchをオンにする"
+            "value": "確認しています…"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "បើក AssistiveTouch"
+            "value": "កំពុងពិនិត្យ…"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "AssistiveTouch 켜기"
+            "value": "확인 중…"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slå på AssistiveTouch"
+            "value": "Sjekker…"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Włącz AssistiveTouch"
+            "value": "Sprawdzanie…"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ativar o AssistiveTouch"
+            "value": "Verificando…"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Включите AssistiveTouch"
+            "value": "Проверка…"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "เปิด AssistiveTouch"
+            "value": "กำลังตรวจสอบ…"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "AssistiveTouch’ı açın"
+            "value": "Denetleniyor…"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Увімкніть AssistiveTouch"
+            "value": "Перевірка…"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bật AssistiveTouch"
+            "value": "Đang kiểm tra…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开辅助触控"
+            "value": "正在检查…"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "開啟「輔助觸控」"
+            "value": "正在檢查…"
           }
         }
       }
     },
-    "phone.setup.step.allowBluetooth.detail": {
+    "phone.status.ready": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Click Allow Bluetooth. macOS asks once."
+            "value": "Ready. If no pointer shows, turn on AssistiveTouch: Settings > Accessibility > Touch."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "انقر على السماح باستخدام Bluetooth. سيسأل macOS مرة واحدة."
+            "value": "جاهز. إذا لم يظهر مؤشر، فشغّل AssistiveTouch: الإعدادات > تسهيلات الاستخدام > اللمس."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kliknite Dozvoli Bluetooth. macOS pita jednom."
+            "value": "Spremno. Ako se pokazivač ne prikazuje, uključite AssistiveTouch: Postavke > Pristupačnost > Dodir."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Klik på Tillad Bluetooth. macOS spørger én gang."
+            "value": "Klar. Hvis der ikke vises en markør, skal du slå AssistiveTouch til: Indstillinger > Tilgængelighed > Berøring."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Klicke auf „Bluetooth erlauben“. macOS fragt einmal."
+            "value": "Bereit. Wird kein Zeiger angezeigt, aktiviere AssistiveTouch: „Einstellungen“ > „Bedienungshilfen“ > „Tippen“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Haz clic en Permitir Bluetooth. macOS lo pregunta una vez."
+            "value": "Listo. Si no aparece ningún puntero, activa AssistiveTouch: Ajustes > Accesibilidad > Tocar."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cliquez sur Autoriser Bluetooth. macOS le demande une fois."
+            "value": "Prêt. Si aucun pointeur n’apparaît, activez AssistiveTouch : Réglages > Accessibilité > Toucher."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fai clic su Consenti Bluetooth. macOS lo chiede una volta."
+            "value": "Pronto. Se non appare alcun puntatore, attiva AssistiveTouch: Impostazioni > Accessibilità > Tocco."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「Bluetoothを許可」をクリックします。macOSが一度だけ確認します。"
+            "value": "準備完了。ポインタが表示されない場合は、AssistiveTouchをオンにしてください：「設定」>「アクセシビリティ」>「タッチ」。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ចុច អនុញ្ញាត Bluetooth។ macOS សួរតែម្ដង។"
+            "value": "រួចរាល់។ ប្រសិនបើមិនឃើញព្រួញ សូមបើក AssistiveTouch៖ ការកំណត់ > ភាពងាយស្រួល > ការប៉ះ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bluetooth 허용을 클릭하십시오. macOS가 한 번 묻습니다."
+            "value": "준비되었습니다. 포인터가 보이지 않으면 AssistiveTouch를 켜십시오: 설정 > 손쉬운 사용 > 터치."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Klikk på Tillat Bluetooth. macOS spør én gang."
+            "value": "Klar. Hvis ingen peker vises, slår du på AssistiveTouch: Innstillinger > Tilgjengelighet > Berøring."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kliknij Zezwól na Bluetooth. macOS zapyta raz."
+            "value": "Gotowe. Jeśli wskaźnik się nie pojawia, włącz AssistiveTouch: Ustawienia > Dostępność > Dotyk."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Clique em Permitir Bluetooth. O macOS pergunta uma vez."
+            "value": "Pronto. Se nenhum ponteiro aparecer, ative o AssistiveTouch: Ajustes > Acessibilidade > Toque."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Нажмите «Разрешить Bluetooth». macOS спросит один раз."
+            "value": "Готово. Если указатель не виден, включите AssistiveTouch: «Настройки» > «Универсальный доступ» > «Касание»."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "คลิก อนุญาต Bluetooth macOS จะถามครั้งเดียว"
+            "value": "พร้อมแล้ว หากไม่เห็นตัวชี้ ให้เปิด AssistiveTouch: การตั้งค่า > การช่วยการเข้าถึง > สัมผัส"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bluetooth’a İzin Ver’e tıklayın. macOS bir kez sorar."
+            "value": "Hazır. İşaretçi görünmüyorsa AssistiveTouch’ı açın: Ayarlar > Erişilebilirlik > Dokunma."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Натисніть «Дозволити Bluetooth». macOS запитає один раз."
+            "value": "Готово. Якщо вказівник не видно, увімкніть AssistiveTouch: «Параметри» > «Доступність» > «Дотик»."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bấm Cho phép Bluetooth. macOS sẽ hỏi một lần."
+            "value": "Sẵn sàng. Nếu không thấy con trỏ, hãy bật AssistiveTouch: Cài đặt > Trợ năng > Cảm ứng."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "点按“允许蓝牙”。macOS 只会询问一次。"
+            "value": "已就绪。如果没有显示指针，请打开辅助触控：“设置”>“辅助功能”>“触控”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "按一下「允許藍牙」。macOS 只會詢問一次。"
+            "value": "已就緒。如果沒有顯示指標，請開啟輔助觸控：「設定」>「輔助使用」>「觸控」。"
           }
         }
       }
     },
-    "phone.setup.step.cableAndTrust.detail": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connect it to this Mac with a cable, unlock it, and tap Trust on the iPhone. Its name then shows at the top of this window."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "وصّله بهذا الـ Mac بكابل، ثم افتح قفله واضغط على وثوق على iPhone. بعدها يظهر اسمه أعلى هذه النافذة."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Povežite ga s ovim Macom kablom, otključajte ga i dodirnite Vjeruj na iPhoneu. Njegovo ime se zatim prikazuje na vrhu ovog prozora."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Slut den til denne Mac med et kabel, lås den op, og tryk på Hav tillid på iPhone. Dens navn vises derefter øverst i dette vindue."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Verbinde es per Kabel mit diesem Mac, entsperre es und tippe auf dem iPhone auf „Vertrauen“. Sein Name erscheint dann oben in diesem Fenster."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conéctalo a este Mac con un cable, desbloquéalo y toca Confiar en el iPhone. Su nombre aparecerá en la parte superior de esta ventana."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connectez-le à ce Mac avec un câble, déverrouillez-le et touchez Se fier sur l’iPhone. Son nom s’affiche alors en haut de cette fenêtre."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Collegalo a questo Mac con un cavo, sbloccalo e tocca Autorizza su iPhone. Il suo nome appare poi in cima a questa finestra."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ケーブルでこのMacに接続し、ロックを解除してiPhoneで「信頼」をタップします。するとこのウインドウの上部に名前が表示されます。"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ភ្ជាប់វាទៅ Mac នេះដោយខ្សែ ដោះសោវា ហើយប៉ះ ទុកចិត្ត នៅលើ iPhone។ បន្ទាប់មកឈ្មោះរបស់វានឹងបង្ហាញនៅផ្នែកខាងលើនៃវិនដូនេះ។"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "케이블로 이 Mac에 연결하고 잠금을 해제한 다음 iPhone에서 신뢰를 탭하십시오. 그러면 이 윈도우 상단에 이름이 표시됩니다."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Koble den til denne Macen med en kabel, lås den opp og trykk på Stol på på iPhonen. Navnet vises da øverst i dette vinduet."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Podłącz go kablem do tego Maca, odblokuj i stuknij w Zaufaj na iPhonie. Jego nazwa pojawi się wtedy u góry tego okna."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conecte-o a este Mac com um cabo, desbloqueie-o e toque em Confiar no iPhone. O nome dele aparecerá no topo desta janela."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Подключите его к этому Mac кабелем, разблокируйте и коснитесь «Доверять» на iPhone. Затем его имя появится вверху этого окна."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "เชื่อมต่อกับ Mac เครื่องนี้ด้วยสาย ปลดล็อก แล้วแตะ เชื่อถือ บน iPhone จากนั้นชื่อของ iPhone จะแสดงที่ด้านบนของหน้าต่างนี้"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bir kabloyla bu Mac’e bağlayın, kilidini açın ve iPhone’da Güven’e dokunun. Ardından adı bu pencerenin üst kısmında görünür."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Підʼєднайте його до цього Mac кабелем, розблокуйте й торкніться «Довіряти» на iPhone. Тоді його назва зʼявиться вгорі цього вікна."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kết nối iPhone với máy Mac này bằng cáp, mở khóa và chạm vào Tin cậy trên iPhone. Sau đó, tên iPhone sẽ hiển thị ở đầu cửa sổ này."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用线缆将其连接到这台 Mac，解锁后在 iPhone 上轻点“信任”。然后其名称会显示在此窗口顶部。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用連接線將其連接到這台 Mac，解鎖後在 iPhone 上點一下「信任」。然後其名稱會顯示在此視窗頂部。"
-          }
-        }
-      }
-    },
-    "phone.setup.step.pair.detail": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Click Start Pairing. Then on your iPhone, open Settings > Bluetooth, tap “%@” under Other Devices, and tap Pair. This step is done when they connect; after that this Mac reconnects by itself."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "انقر على بدء الإقران. ثم على iPhone، افتح الإعدادات > Bluetooth، واضغط على “%@” ضمن أجهزة أخرى، ثم اضغط على إقران. تكتمل هذه الخطوة عند الاتصال، وبعدها يعيد هذا الـ Mac الاتصال تلقائيًا."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kliknite Pokreni uparivanje. Zatim na iPhoneu otvorite Postavke > Bluetooth, dodirnite „%@“ pod Drugi uređaji i dodirnite Upari. Ovaj korak je gotov kada se povežu; nakon toga se ovaj Mac sam ponovo povezuje."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Klik på Start parring. Åbn derefter Indstillinger > Bluetooth på din iPhone, tryk på “%@” under Andre enheder, og tryk på Par. Dette trin er færdigt, når de har forbindelse; derefter genopretter denne Mac forbindelsen af sig selv."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Klicke auf „Kopplung starten“. Öffne dann auf dem iPhone „Einstellungen“ > „Bluetooth“, tippe unter „Andere Geräte“ auf „%@“ und dann auf „Koppeln“. Dieser Schritt ist erledigt, sobald sie verbunden sind; danach verbindet sich dieser Mac von selbst wieder."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Haz clic en Iniciar enlace. Luego, en tu iPhone, abre Ajustes > Bluetooth, toca “%@” en Otros dispositivos y toca Enlazar. Este paso termina cuando se conectan; después, este Mac se vuelve a conectar solo."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cliquez sur Lancer le jumelage. Ensuite, sur votre iPhone, ouvrez Réglages > Bluetooth, touchez « %@ » sous Autres appareils, puis touchez Jumeler. Cette étape est terminée quand ils sont connectés ; ensuite, ce Mac se reconnecte tout seul."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fai clic su Avvia abbinamento. Poi su iPhone apri Impostazioni > Bluetooth, tocca “%@” in Altri dispositivi e tocca Abbina. Questo passaggio è completo quando si collegano; in seguito questo Mac si ricollega da solo."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「ペアリングを開始」をクリックします。次にiPhoneで「設定」>「Bluetooth」を開き、「その他のデバイス」の「%@」をタップして、「ペアリング」をタップします。接続されるとこの手順は完了です。以降、このMacは自動的に再接続します。"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ចុច ចាប់ផ្ដើមផ្គូផ្គង។ បន្ទាប់មកនៅលើ iPhone បើក ការកំណត់ > Bluetooth ប៉ះ “%@” នៅក្រោម ឧបករណ៍ផ្សេងទៀត ហើយប៉ះ ផ្គូផ្គង។ ជំហាននេះរួចរាល់នៅពេលវាភ្ជាប់គ្នា បន្ទាប់ពីនោះ Mac នេះនឹងភ្ជាប់ឡើងវិញដោយខ្លួនឯង។"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "페어링 시작을 클릭하십시오. 그런 다음 iPhone에서 설정 > Bluetooth를 열고 기타 기기 아래의 “%@”을(를) 탭한 후 페어링을 탭하십시오. 연결되면 이 단계가 완료되며, 이후에는 이 Mac이 자동으로 다시 연결됩니다."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Klikk på Start sammenkobling. Åpne deretter Innstillinger > Bluetooth på iPhonen, trykk på «%@» under Andre enheter, og trykk på Par. Dette trinnet er ferdig når de er koblet til; etter det kobler denne Macen til igjen av seg selv."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kliknij Rozpocznij parowanie. Następnie na iPhonie otwórz Ustawienia > Bluetooth, stuknij „%@” w sekcji Inne urządzenia i stuknij Paruj. Ten krok jest zakończony, gdy się połączą; potem ten Mac łączy się ponownie sam."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clique em Iniciar Emparelhamento. Depois, no iPhone, abra Ajustes > Bluetooth, toque em “%@” em Outros Dispositivos e toque em Emparelhar. Esta etapa termina quando eles se conectam; depois disso, este Mac se reconecta sozinho."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Нажмите «Начать создание пары». Затем на iPhone откройте «Настройки» > «Bluetooth», коснитесь «%@» в разделе «Другие устройства» и коснитесь «Создать пару». Этот шаг завершен, когда они подключатся; после этого этот Mac будет переподключаться сам."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "คลิก เริ่มจับคู่ จากนั้นบน iPhone ให้เปิด การตั้งค่า > Bluetooth แตะ “%@” ใต้ อุปกรณ์อื่นๆ แล้วแตะ จับคู่ ขั้นตอนนี้จะเสร็จเมื่อเชื่อมต่อกันแล้ว หลังจากนั้น Mac เครื่องนี้จะเชื่อมต่อใหม่เอง"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Eşlemeyi Başlat’a tıklayın. Ardından iPhone’unuzda Ayarlar > Bluetooth’u açın, Diğer Aygıtlar altında “%@” öğesine dokunun ve Eşle’ye dokunun. Bağlandıklarında bu adım tamamlanır; sonrasında bu Mac kendiliğinden yeniden bağlanır."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Натисніть «Почати створення пари». Потім на iPhone відкрийте «Параметри» > «Bluetooth», торкніться «%@» у розділі «Інші пристрої» і торкніться «Створити пару». Цей крок завершено, коли вони зʼєднаються; після цього цей Mac перепідключатиметься сам."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bấm Bắt đầu ghép đôi. Sau đó, trên iPhone, mở Cài đặt > Bluetooth, chạm vào “%@” bên dưới Thiết bị khác và chạm vào Ghép đôi. Bước này hoàn tất khi hai thiết bị kết nối; sau đó, máy Mac này sẽ tự kết nối lại."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "点按“开始配对”。然后在 iPhone 上打开“设置”>“蓝牙”，轻点“其他设备”下的“%@”，再轻点“配对”。连接后此步骤即完成，之后这台 Mac 会自动重新连接。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "按一下「開始配對」。然後在 iPhone 上打開「設定」>「藍牙」，點一下「其他裝置」下方的「%@」，再點一下「配對」。連線後此步驟即完成，之後這台 Mac 會自動重新連線。"
-          }
-        }
-      }
-    },
-    "phone.setup.step.assistiveTouch.detail": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "On your iPhone, open Settings > Accessibility > Touch > AssistiveTouch and turn it on. Turning on Show Onscreen Keyboard there is recommended. Then click Test."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "على iPhone، افتح الإعدادات > تسهيلات الاستخدام > اللمس > AssistiveTouch وشغّله. يُنصح بتشغيل “إظهار لوحة المفاتيح على الشاشة” هناك. ثم انقر على اختبار."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Na iPhoneu otvorite Postavke > Pristupačnost > Dodir > AssistiveTouch i uključite ga. Preporučuje se da tamo uključite Prikaži tastaturu na ekranu. Zatim kliknite Testiraj."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Åbn Indstillinger > Tilgængelighed > Berøring > AssistiveTouch på din iPhone, og slå det til. Det anbefales at slå Vis skærmtastatur til der. Klik derefter på Test."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Öffne auf dem iPhone „Einstellungen“ > „Bedienungshilfen“ > „Tippen“ > „AssistiveTouch“ und aktiviere es. Dort wird empfohlen, „Bildschirmtastatur anzeigen“ zu aktivieren. Klicke dann auf „Testen“."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "En tu iPhone, abre Ajustes > Accesibilidad > Tocar > AssistiveTouch y actívalo. Se recomienda activar ahí Mostrar teclado en pantalla. Luego haz clic en Probar."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sur votre iPhone, ouvrez Réglages > Accessibilité > Toucher > AssistiveTouch et activez-le. Il est recommandé d’y activer Afficher le clavier à l’écran. Cliquez ensuite sur Tester."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Su iPhone apri Impostazioni > Accessibilità > Tocco > AssistiveTouch e attivalo. Lì è consigliato attivare Mostra tastiera su schermo. Poi fai clic su Prova."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhoneで「設定」>「アクセシビリティ」>「タッチ」>「AssistiveTouch」を開いてオンにします。そこで「オンスクリーンキーボードを表示」をオンにすることをおすすめします。次に「テスト」をクリックします。"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "នៅលើ iPhone បើក ការកំណត់ > ភាពងាយស្រួល > ការប៉ះ > AssistiveTouch ហើយបើកវា។ គួរតែបើក “បង្ហាញក្ដារចុចលើអេក្រង់” នៅទីនោះ។ បន្ទាប់មកចុច ធ្វើតេស្ត។"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone에서 설정 > 손쉬운 사용 > 터치 > AssistiveTouch를 열고 켜십시오. 그곳에서 온스크린 키보드 보기를 켜는 것이 좋습니다. 그런 다음 테스트를 클릭하십시오."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Åpne Innstillinger > Tilgjengelighet > Berøring > AssistiveTouch på iPhonen og slå det på. Det anbefales å slå på Vis skjermtastatur der. Klikk deretter på Test."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Na iPhonie otwórz Ustawienia > Dostępność > Dotyk > AssistiveTouch i włącz tę funkcję. Zalecane jest włączenie tam opcji Pokazuj klawiaturę ekranową. Następnie kliknij Testuj."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No iPhone, abra Ajustes > Acessibilidade > Toque > AssistiveTouch e ative-o. É recomendável ativar Mostrar Teclado na Tela ali. Depois, clique em Testar."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "На iPhone откройте «Настройки» > «Универсальный доступ» > «Касание» > «AssistiveTouch» и включите эту функцию. Рекомендуется также включить там «Показывать экранную клавиатуру». Затем нажмите «Проверить»."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "บน iPhone ให้เปิด การตั้งค่า > การช่วยการเข้าถึง > สัมผัส > AssistiveTouch แล้วเปิดใช้ แนะนำให้เปิด “แสดงแป้นพิมพ์บนหน้าจอ” ที่นั่นด้วย จากนั้นคลิก ทดสอบ"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone’unuzda Ayarlar > Erişilebilirlik > Dokunma > AssistiveTouch’ı açın ve etkinleştirin. Orada Ekran Klavyesini Göster’i açmanız önerilir. Ardından Test Et’e tıklayın."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "На iPhone відкрийте «Параметри» > «Доступність» > «Дотик» > «AssistiveTouch» і ввімкніть цю функцію. Там рекомендовано ввімкнути «Показувати екранну клавіатуру». Потім натисніть «Перевірити»."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trên iPhone, mở Cài đặt > Trợ năng > Cảm ứng > AssistiveTouch và bật lên. Nên bật Hiển thị bàn phím trên màn hình tại đó. Sau đó bấm Kiểm tra."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 iPhone 上打开“设置”>“辅助功能”>“触控”>“辅助触控”并将其打开。建议在那里打开“显示屏幕键盘”。然后点按“测试”。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 iPhone 上打開「設定」>「輔助使用」>「觸控」>「輔助觸控」並將其開啟。建議在那裡開啟「顯示螢幕鍵盤」。然後按一下「測試」。"
-          }
-        }
-      }
-    },
-    "phone.setup.unavailableTitle": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This Mac can’t drive an iPhone over Bluetooth"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "لا يمكن لهذا الـ Mac التحكم في iPhone عبر Bluetooth"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ovaj Mac ne može upravljati iPhoneom preko Bluetootha"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne Mac kan ikke styre en iPhone via Bluetooth"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dieser Mac kann kein iPhone über Bluetooth steuern"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Este Mac no puede controlar un iPhone por Bluetooth"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ce Mac ne peut pas piloter d’iPhone via Bluetooth"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Questo Mac non può controllare un iPhone tramite Bluetooth"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このMacではBluetooth経由でiPhoneを操作できません"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mac នេះមិនអាចបញ្ជា iPhone តាម Bluetooth បានទេ"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 Mac은 Bluetooth로 iPhone을 제어할 수 없습니다"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denne Macen kan ikke styre en iPhone over Bluetooth"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ten Mac nie może sterować iPhone’em przez Bluetooth"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Este Mac não pode controlar um iPhone via Bluetooth"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Этот Mac не может управлять iPhone по Bluetooth"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mac เครื่องนี้ไม่สามารถควบคุม iPhone ผ่าน Bluetooth ได้"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bu Mac, iPhone’u Bluetooth üzerinden kontrol edemiyor"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Цей Mac не може керувати iPhone через Bluetooth"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Máy Mac này không thể điều khiển iPhone qua Bluetooth"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这台 Mac 无法通过蓝牙操控 iPhone"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "這台 Mac 無法透過藍牙操控 iPhone"
-          }
-        }
-      }
-    },
-    "phone.setup.action.openBluetooth": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Bluetooth Settings"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "فتح إعدادات Bluetooth"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Otvori postavke Bluetootha"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Åbn Bluetooth-indstillinger"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth-Einstellungen öffnen"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Abrir ajustes de Bluetooth"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ouvrir les réglages Bluetooth"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apri impostazioni Bluetooth"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth設定を開く"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "បើកការកំណត់ Bluetooth"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth 설정 열기"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Åpne Bluetooth-innstillinger"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Otwórz ustawienia Bluetooth"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Abrir Ajustes de Bluetooth"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Открыть настройки Bluetooth"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "เปิดการตั้งค่า Bluetooth"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth Ayarlarını Aç"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Відкрити параметри Bluetooth"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mở cài đặt Bluetooth"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开蓝牙设置"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打開藍牙設定"
-          }
-        }
-      }
-    },
-    "phone.setup.action.allowBluetooth": {
+    "phone.status.allowBluetoothButton": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -11413,1578 +8924,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "允許藍牙"
-          }
-        }
-      }
-    },
-    "phone.setup.action.tryIt": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show iPhone"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "إظهار iPhone"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Prikaži iPhone"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vis iPhone"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone anzeigen"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mostrar iPhone"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Afficher l’iPhone"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mostra iPhone"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhoneを表示"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "បង្ហាញ iPhone"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone 보기"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vis iPhone"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pokaż iPhone’a"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mostrar iPhone"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Показать iPhone"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "แสดง iPhone"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone’u Göster"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Показати iPhone"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hiển thị iPhone"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示 iPhone"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "顯示 iPhone"
-          }
-        }
-      }
-    },
-    "phone.setup.driver.bluetooth": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "蓝牙"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "藍牙"
-          }
-        }
-      }
-    },
-    "phone.setup.driver.developer": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Developer"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "المطور"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Programer"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Udvikler"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Entwickler"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Desarrollador"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Développeur"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sviluppatore"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "デベロッパ"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "អ្នកអភិវឌ្ឍន៍"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "개발자"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Utvikler"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Programista"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Desenvolvedor"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Разработчик"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "นักพัฒนา"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Geliştirici"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Розробник"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nhà phát triển"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "开发者"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "開發者"
-          }
-        }
-      }
-    },
-    "phone.setup.driver.mirroring": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone Mirroring"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "محاكاة iPhone"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preslikavanje iPhonea"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone-spejling"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone-Synchronisierung"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Duplicación del iPhone"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recopie de l’iPhone"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Duplicazione iPhone"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhoneミラーリング"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ការឆ្លុះ iPhone"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone 미러링"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone-speiling"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Klonowanie iPhone’a"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Espelhamento do iPhone"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Видовой повтор iPhone"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "การสะท้อนภาพ iPhone"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone Yansıtma"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Дублювання iPhone"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Phản chiếu iPhone"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone 镜像"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone 鏡像輸出"
-          }
-        }
-      }
-    },
-    "phone.setup.looking": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Looking for your iPhone…"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "جارٍ البحث عن iPhone…"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Traži se vaš iPhone…"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Leder efter din iPhone…"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Suche nach deinem iPhone…"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Buscando tu iPhone…"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recherche de votre iPhone…"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ricerca del tuo iPhone…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhoneを探しています…"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "កំពុងស្វែងរក iPhone របស់អ្នក…"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone을 찾는 중…"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ser etter iPhonen din…"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Szukanie iPhone’a…"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Procurando seu iPhone…"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Поиск iPhone…"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "กำลังค้นหา iPhone ของคุณ…"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone’unuz aranıyor…"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Пошук iPhone…"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đang tìm iPhone của bạn…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在查找你的 iPhone…"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在尋找你的 iPhone…"
-          }
-        }
-      }
-    },
-    "phone.setup.note.macBluetoothOff": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth is off on this Mac. Turn it on to go on."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth متوقف على هذا الـ Mac. شغّله للمتابعة."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth je isključen na ovom Macu. Uključite ga da nastavite."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth er slået fra på denne Mac. Slå det til for at fortsætte."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth ist auf diesem Mac ausgeschaltet. Schalte es ein, um fortzufahren."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth está desactivado en este Mac. Actívalo para continuar."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth est désactivé sur ce Mac. Activez-le pour continuer."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth è disattivato su questo Mac. Attivalo per continuare."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このMacのBluetoothはオフです。続けるにはオンにしてください。"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth ត្រូវបានបិទនៅលើ Mac នេះ។ បើកវាដើម្បីបន្ត។"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 Mac의 Bluetooth가 꺼져 있습니다. 계속하려면 켜십시오."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth er slått av på denne Macen. Slå det på for å fortsette."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth jest wyłączony na tym Macu. Włącz go, aby kontynuować."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O Bluetooth está desativado neste Mac. Ative-o para continuar."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth выключен на этом Mac. Включите его, чтобы продолжить."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth ปิดอยู่บน Mac เครื่องนี้ เปิดเพื่อดำเนินการต่อ"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bu Mac’te Bluetooth kapalı. Devam etmek için açın."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth вимкнено на цьому Mac. Увімкніть його, щоб продовжити."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth đang tắt trên máy Mac này. Hãy bật để tiếp tục."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这台 Mac 上的蓝牙已关闭。请打开以继续。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "這台 Mac 上的藍牙已關閉。請開啟以繼續。"
-          }
-        }
-      }
-    },
-    "phone.setup.note.waitingForPair": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting for the Pair tap on your iPhone…"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "في انتظار الضغط على إقران على iPhone…"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Čeka se dodir na Upari na vašem iPhoneu…"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Venter på, at der trykkes på Par på din iPhone…"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Warte auf das Tippen auf „Koppeln“ auf deinem iPhone…"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Esperando a que toques Enlazar en tu iPhone…"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "En attente de l’appui sur Jumeler sur votre iPhone…"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In attesa del tocco su Abbina sul tuo iPhone…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhoneで「ペアリング」がタップされるのを待っています…"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "កំពុងរង់ចាំការប៉ះ ផ្គូផ្គង នៅលើ iPhone របស់អ្នក…"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone에서 페어링을 탭하기를 기다리는 중…"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Venter på at du trykker på Par på iPhonen…"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Oczekiwanie na stuknięcie Paruj na iPhonie…"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aguardando o toque em Emparelhar no iPhone…"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ожидание нажатия «Создать пару» на iPhone…"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "กำลังรอการแตะ จับคู่ บน iPhone ของคุณ…"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone’unuzda Eşle’ye dokunulması bekleniyor…"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Очікування дотику до «Створити пару» на iPhone…"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đang chờ chạm vào Ghép đôi trên iPhone…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在等待在 iPhone 上轻点“配对”…"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在等待在 iPhone 上點一下「配對」…"
-          }
-        }
-      }
-    },
-    "phone.setup.note.askPointer": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Did a round pointer show at the top of your iPhone’s screen?"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "هل ظهر مؤشر دائري أعلى شاشة iPhone؟"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Je li se okrugli pokazivač pojavio na vrhu ekrana vašeg iPhonea?"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Blev der vist en rund markør øverst på din iPhones skærm?"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ist oben auf dem Bildschirm deines iPhone ein runder Zeiger erschienen?"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "¿Apareció un puntero redondo en la parte superior de la pantalla de tu iPhone?"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Un pointeur rond est-il apparu en haut de l’écran de votre iPhone ?"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "È comparso un puntatore rotondo in cima allo schermo del tuo iPhone?"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhoneの画面上部に丸いポインタが表示されましたか？"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "តើមានព្រួញរាងមូលបង្ហាញនៅផ្នែកខាងលើនៃអេក្រង់ iPhone របស់អ្នកទេ?"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone 화면 상단에 둥근 포인터가 나타났습니까?"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ble det vist en rund peker øverst på iPhone-skjermen?"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Czy u góry ekranu iPhone’a pojawił się okrągły wskaźnik?"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Um cursor redondo apareceu no topo da tela do iPhone?"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Появился ли круглый указатель вверху экрана iPhone?"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "มีตัวชี้ทรงกลมแสดงที่ด้านบนของหน้าจอ iPhone หรือไม่"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone’unuzun ekranının üstünde yuvarlak bir işaretçi göründü mü?"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Чи зʼявився круглий вказівник угорі екрана iPhone?"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Có con trỏ tròn hiển thị ở đầu màn hình iPhone không?"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone 屏幕顶部是否出现了一个圆形指针？"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone 螢幕頂部是否出現了一個圓形指標？"
-          }
-        }
-      }
-    },
-    "phone.setup.note.noPointer": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No pointer: check that AssistiveTouch is on, then test again."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "لا يوجد مؤشر: تحقق من تشغيل AssistiveTouch، ثم اختبر مرة أخرى."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nema pokazivača: provjerite je li AssistiveTouch uključen, pa ponovo testirajte."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ingen markør: Kontrollér, at AssistiveTouch er slået til, og test igen."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kein Zeiger: Prüfe, ob AssistiveTouch aktiviert ist, und teste dann erneut."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No hay puntero: comprueba que AssistiveTouch esté activado y vuelve a probar."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aucun pointeur : vérifiez qu’AssistiveTouch est activé, puis testez à nouveau."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nessun puntatore: verifica che AssistiveTouch sia attivo, poi prova di nuovo."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ポインタがありません：AssistiveTouchがオンになっていることを確認してから、もう一度テストしてください。"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "គ្មានព្រួញ៖ ពិនិត្យថា AssistiveTouch បានបើក បន្ទាប់មកធ្វើតេស្តម្ដងទៀត។"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "포인터 없음: AssistiveTouch가 켜져 있는지 확인한 다음 다시 테스트하십시오."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ingen peker: Kontroller at AssistiveTouch er slått på, og test på nytt."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brak wskaźnika: sprawdź, czy AssistiveTouch jest włączony, i przetestuj ponownie."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nenhum cursor: verifique se o AssistiveTouch está ativado e teste de novo."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Указателя нет: проверьте, что AssistiveTouch включен, и проверьте снова."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ไม่มีตัวชี้: ตรวจสอบว่าเปิด AssistiveTouch แล้ว จากนั้นทดสอบอีกครั้ง"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "İşaretçi yok: AssistiveTouch’ın açık olduğunu denetleyin, sonra yeniden test edin."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Вказівника немає: переконайтеся, що AssistiveTouch увімкнено, і перевірте ще раз."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Không có con trỏ: kiểm tra xem AssistiveTouch đã bật chưa, rồi kiểm tra lại."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有指针：请检查辅助触控是否已打开，然后再次测试。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "沒有指標：請檢查輔助觸控是否已開啟，然後再次測試。"
-          }
-        }
-      }
-    },
-    "phone.setup.action.test": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Test"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "اختبار"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Testiraj"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Test"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Testen"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Probar"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tester"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Prova"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "テスト"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ធ្វើតេស្ត"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "테스트"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Test"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Testuj"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Testar"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Проверить"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ทดสอบ"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Test Et"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Перевірити"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kiểm tra"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "测试"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "測試"
-          }
-        }
-      }
-    },
-    "phone.setup.action.pointerSeen": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Yes, I See It"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "نعم، أراه"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Da, vidim ga"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ja, jeg kan se den"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ja, ich sehe ihn"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sí, lo veo"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Oui, je le vois"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sì, lo vedo"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "はい、見えます"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "បាទ/ចាស ខ្ញុំឃើញ"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "예, 보입니다"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ja, jeg ser den"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tak, widzę"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sim, Estou Vendo"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Да, вижу"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ใช่ เห็นแล้ว"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Evet, Görüyorum"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Так, бачу"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Có, tôi thấy"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "是，看到了"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "是，看到了"
-          }
-        }
-      }
-    },
-    "phone.setup.action.pointerNotSeen": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "لا"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ne"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nej"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nein"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Non"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "いいえ"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ទេ"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "아니요"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nei"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nie"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Нет"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ไม่"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hayır"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ні"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Không"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "否"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "否"
           }
         }
       }

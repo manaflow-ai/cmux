@@ -6,7 +6,7 @@ import CmuxNextCompat
 // elsewhere or needs the app's services (one that reaches the Computer Use helper, which holds the system grants),
 // in `IPhoneDriverWiring.register` (CmuxNextPhoneActions), which the app runs once at launch on the app's one registry
 // (`PhoneService.drivers`); xctest, bluetooth and mirroring register there. The registry keeps the order of
-// ``IPhoneDriverKind/allCases`` (the default order: bluetooth first, plans/cmux-next/iphone-use.md), whatever
+// ``IPhoneDriverKind/allCases`` (the judged default order, plans/cmux-next/iphone-use.md "Judging"), whatever
 // order drivers register in; registering a kind again replaces the earlier driver. ``XcodePhoneBackend`` reads
 // the registry on every call, so a driver registered after launch is used at once.
 
@@ -14,11 +14,10 @@ import CmuxNextCompat
 /// on a real phone comes from one of these drivers. cmux builds each one in house and judges them side by side
 /// (plans/cmux-next/iphone-use.md); the phone tab and iPhone Use use whichever is ready, in `preferred` order.
 public enum IPhoneDriverKind: String, Sendable, Hashable, Codable, CaseIterable {
-    /// The phone's screen over USB as a capture device, and input as a Bluetooth pointer AssistiveTouch follows.
-    /// iPhone Use's way (the owner, 2026-12-11); the others are for development.
-    case bluetooth
     /// A UI-test runner cmux installs on a phone in Developer Mode (XCTest's event synthesis over USB).
     case xctest
+    /// The phone's screen over USB as a capture device, and input as a Bluetooth pointer AssistiveTouch follows.
+    case bluetooth
     /// The Mac's iPhone Mirroring window: its frames for the screen, pointer and keys for input.
     case mirroring
 }
@@ -77,7 +76,7 @@ public struct IPhoneDrivers: Sendable {
             case .unavailable: continue
             }
         }
-        throw PhoneError.unsupported(mode: .device, what: steps.isEmpty ? "input" : "input until one driver is set up (\(steps.joined(separator: "; ")); \(IPhoneSetupGuide.agentPointer))")
+        throw PhoneError.unsupported(mode: .device, what: steps.isEmpty ? "input" : "input until one driver is set up (\(steps.joined(separator: "; ")))")
     }
 }
 
@@ -91,8 +90,6 @@ public final class IPhoneDriverRegistry: Sendable {
         var readiness: [String: [IPhoneDriverKind: IPhoneDriverReadiness]] = [:]
         /// The driver an action last named for a phone (`driver` argument): later calls on that phone use it too.
         var preferred: [String: IPhoneDriverKind] = [:]
-        /// The person's `iphoneUse.driver` (the app keeps it current from settings).
-        var setting = IPhoneDriverSetting.default
     }
 
     private let state = Mutex(State())
@@ -146,22 +143,6 @@ public final class IPhoneDriverRegistry: Sendable {
     /// The driver named for `udid`, nil: the first ready one.
     public func preferred(_ udid: String) -> IPhoneDriverKind? {
         state.withLock { $0.preferred[udid] }
-    }
-
-    /// The person's `iphoneUse.driver` now; the app sets it at launch and whenever settings change.
-    public var setting: IPhoneDriverSetting {
-        get { state.withLock { $0.setting } }
-        set { state.withLock { $0.setting = newValue } }
-    }
-
-    /// The drivers to try for `udid`: the one an action named, else the setting's, else all in order.
-    public func plan(_ udid: String) -> IPhoneDriverPlan {
-        IPhoneDriverPlan.make(named: preferred(udid), setting: setting)
-    }
-
-    /// The driver that drives `udid` now (the plan against the last readiness read), nil when none is ready.
-    public func activeDriver(_ udid: String) -> IPhoneDriverKind? {
-        plan(udid).active(lastReadiness(udid))
     }
 
     /// The drivers that ship inside this module, registered once at app launch. A new in-module driver adds one

@@ -144,14 +144,6 @@ enum Request {
         #[serde(default)]
         session: Vec<String>,
     },
-    /// iPhone Use: which real-iPhone drivers to try, from the run's `driver`
-    /// argument and the setting `iphoneUse.driver`.
-    IphoneUseDriverOrder {
-        #[serde(default)]
-        driver: Option<String>,
-        #[serde(default)]
-        setting: Option<String>,
-    },
     /// iPhone Use: the person's answer to an approval prompt.
     IphoneUseAnswer {
         phone: String,
@@ -473,18 +465,6 @@ fn answer(request: Request) -> Value {
                     "reason": refusal.code(), "message": refusal.message(),
                 }),
             }
-        }
-        Request::IphoneUseDriverOrder { driver, setting } => {
-            let named = match driver.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
-                None => None,
-                Some(name) => match iphone_use::Driver::parse(name) {
-                    Some(driver) => Some(driver),
-                    None => return json!({ "error": "unknown_driver", "what": name }),
-                },
-            };
-            let setting =
-                setting.as_deref().and_then(iphone_use::DriverSetting::parse).unwrap_or_default();
-            json!(iphone_use::driver_plan(named, setting))
         }
         Request::IphoneUseAnswer { phone, decision, remember, saved } => {
             let Some(answer) = iphone_use::Answer::parse(&decision) else {

@@ -124,11 +124,6 @@ public struct IPhoneUseActions {
                 guard let state = readiness[kind] else { return nil }
                 return .object(["driver": .string(kind.rawValue)].merging(driverFields(state)) { $1 })
             })
-            // Which driver drives it (the agent's `driver`, else the person's `iphoneUse.driver`, else the first ready).
-            let plan = phones.drivers.plan(device.id.raw)
-            result["driver_setting"] = .string(phones.drivers.setting.rawValue)
-            if let active = plan.active(readiness) { result["driver"] = .string(active.rawValue) }
-            if !readiness.values.contains(.ready) { result["setup"] = .string(IPhoneSetupGuide.agentPointer) }
         }
         let use = phones.iPhoneUse
         let agent = PhoneAgentGate.agent(invocation)
