@@ -464,17 +464,20 @@ def now():
 # CmuxNextApp against that build. So each live build records the Swift it was compiled from, and
 # every file that differs from it later is patched in (start), or waits for a build (stop).
 SOURCES = "Packages/macOS/CmuxNext/Sources"
-# Existing files of every CmuxNext module patch live: the live code build compiles each one a file at
-# a time and links them all into the one executable, and patch.py compiles a file with its own module's
-# command. The views live in many modules (CmuxNextHome, CmuxNextSettingsWindow, CmuxNextCloudUI...).
-# The watcher reads these modules' commands before the first save; any other's on its first save.
+# Existing and newly added files of every CmuxNext module (plus MessagesLabHome, which the live code
+# build also compiles interposable) patch live: patch.py compiles each file with its own module's
+# command and warms every module in one pass over xcodebuild.log.
 PATCHED_MODULES = ("CmuxNextApp", "CmuxNextDesign")
 PATCHED_PREFIX = "CmuxNext"
+SHARED_PATCHED_MODULES = ("MessagesLabHome",)
+SHARED_PATCHED_DIRS = ("Packages/Shared/CmuxMessagesLab/Sources/MessagesLabHome",)
 
 
 def in_patched_module(rel):
-    parts = rel[len(SOURCES) + 1:].split("/") if rel.startswith(f"{SOURCES}/") else []
-    return len(parts) > 1 and parts[0].startswith(PATCHED_PREFIX)
+    if rel.startswith(f"{SOURCES}/"):
+        parts = rel[len(SOURCES) + 1:].split("/")
+        return len(parts) > 1 and parts[0].startswith(PATCHED_PREFIX)
+    return any(rel.startswith(f"{d}/") for d in SHARED_PATCHED_DIRS)
 QUIET_S = 20  # no save for this long: the optimized build of the edits starts in the background
 WATCH_MAX_S = 24 * 3600
 POLL_S = 1.0  # how often the watcher checks live mode is still on, and the scan interval without file events
@@ -485,21 +488,24 @@ def swift_sources(tree, seen=None):
     """{relative path: (mtime_ns, sha1)} of the app's Swift sources. `seen` (the last answer) skips
     hashing a file whose mtime did not move, so a watcher's scan reads only what was saved."""
     out = {}
-    base = Path(tree) / SOURCES
-    for path in base.rglob("*.swift"):
-        rel = str(path.relative_to(tree))
-        try:
-            mtime = path.stat().st_mtime_ns
-        except OSError:
+    roots = [Path(tree) / SOURCES, *(Path(tree) / d for d in SHARED_PATCHED_DIRS)]
+    for base in roots:
+        if not base.is_dir():
             continue
-        old = (seen or {}).get(rel)
-        if old and old[0] == mtime:
-            out[rel] = old
-            continue
-        try:
-            out[rel] = (mtime, hashlib.sha1(path.read_bytes()).hexdigest())
-        except OSError:
-            continue
+        for path in base.rglob("*.swift"):
+            rel = str(path.relative_to(tree))
+            try:
+                mtime = path.stat().st_mtime_ns
+            except OSError:
+                continue
+            old = (seen or {}).get(rel)
+            if old and old[0] == mtime:
+                out[rel] = old
+                continue
+            try:
+                out[rel] = (mtime, hashlib.sha1(path.read_bytes()).hexdigest())
+            except OSError:
+                continue
     return out
 
 
@@ -510,7 +516,9 @@ def rescanned(tree, seen, paths):
     roots = {os.path.realpath(tree), os.path.abspath(tree)}
     for path in paths:
         rel = next((os.path.relpath(path, root) for root in roots if path.startswith(root + os.sep)), None)
-        if not rel or not rel.endswith(".swift") or not rel.startswith(SOURCES + "/"):
+        if not rel or not rel.endswith(".swift") or not (
+            rel.startswith(SOURCES + "/") or any(rel.startswith(f"{d}/") for d in SHARED_PATCHED_DIRS)
+        ):
             continue
         try:
             mtime = os.stat(path).st_mtime_ns
@@ -618,7 +626,7 @@ def file_events(folder):
 
 
 def changed_sources(built, now_sources):
-    """Classify edits to existing CmuxNext module files as patchable. Other modules, additions,
+    """Classify edits and newly added Swift files in patched modules as patchable. Other modules
     and deletions wait for the optimized build that stop restarts into."""
     patchable, waiting = [], []
     for rel in sorted(set(built) | set(now_sources)):
@@ -626,7 +634,7 @@ def changed_sources(built, now_sources):
         if (was and was[1]) == (is_ and is_[1]):
             continue
         in_app = in_patched_module(rel)
-        (patchable if in_app and was and is_ else waiting).append(rel)
+        (patchable if in_app and is_ else waiting).append(rel)
     return patchable, waiting
 
 
@@ -911,7 +919,7 @@ def merge_log(args):
             continue
         for raw in text.splitlines():
             found = LOG_MODULE.search(raw)
-            if not found or not found.group(1).startswith(PATCHED_PREFIX):
+            if not found or not (found.group(1).startswith(PATCHED_PREFIX) or found.group(1) in SHARED_PATCHED_MODULES):
                 continue
             line = raw.strip()
             if line.startswith("builtin-SwiftDriver ") and ".SwiftFileList" in line:
@@ -1064,7 +1072,9 @@ def only_app_swift_changed(tree, commit):
     if diff.returncode != 0 or untracked.returncode != 0 or dirs.returncode != 0:
         return False
     tracked_dirs = set(dirs.stdout.splitlines())
-    inputs = [f for f in untracked.stdout.splitlines() if f and ("/" not in f or f.split("/", 1)[0] in tracked_dirs)]
+    inputs = [f for f in untracked.stdout.splitlines()
+              if f and ("/" not in f or f.split("/", 1)[0] in tracked_dirs)
+              and not (in_patched_module(f) and f.endswith(".swift"))]
     changed = [f for f in diff.stdout.splitlines() if f]
     return not inputs and all(in_patched_module(f) and f.endswith(".swift") for f in changed)
 
@@ -1243,11 +1253,10 @@ def watch(args):
     built_tree, last_save = None, time.monotonic()
     folder = state_folder(state)
     folder.mkdir(parents=True, exist_ok=True)
-    # The build's command, read from its log once now, so the first save goes straight to the compile.
+    # Every module's build command, indexed from xcodebuild.log in one pass, so any module's first save skips log scanning.
     if (entry / "build/xcodebuild.log").exists():
-        for module in PATCHED_MODULES:
-            subprocess.run([sys.executable, str(TREE / "scripts/live-code/patch.py"), "--log", str(entry / "build/xcodebuild.log"),
-                            "--module", module, "--live", str(folder), "--warm"], capture_output=True)
+        subprocess.run([sys.executable, str(TREE / "scripts/live-code/patch.py"), "--log", str(entry / "build/xcodebuild.log"),
+                        "--live", str(folder), "--warm", "--all-modules"], capture_output=True)
     events = file_events(tree / SOURCES)
     pending = Phases(root / "phases.jsonl", log=folder / "live-code.log", tree=tree)
     heard, paths = time.time(), None  # the first pass scans everything: saves since the baseline

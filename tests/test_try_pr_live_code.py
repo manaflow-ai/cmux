@@ -29,7 +29,7 @@ APP_FILE = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Greeting.swift"
 # Another CmuxNext module: the live code build makes every one of them patchable.
 DESIGN_FILE = "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Shade.swift"
 SCRIPTS = ["scripts/cmux-next/try-pr.sh", "scripts/cmux-next/side-instance.sh", "scripts/cmux-next/live_apply.py",
-           "scripts/live-code/patch.py"]
+           "scripts/cmux-next/live-apply-rules.json", "scripts/live-code/patch.py"]
 BASE_SWIFT = 'struct Greeting {\n    func text() -> String {\n        return "hello"\n    }\n}\n'
 
 # Records the compile (its primaries and their text) and writes each object it was asked for.
@@ -220,14 +220,24 @@ class TryPrLiveCodeTests(unittest.TestCase):
         self.assertEqual(len(self.worktrees()), 1, "\n".join(self.worktrees()))
         self.assertEqual([p for p in scratch.iterdir() if p.name.startswith("try-pr-live.")], [])
 
-    def test_a_new_file_takes_the_dev_build(self):
+    def test_a_new_file_loads_with_no_build(self):
         def edit(w):
             (w / APP_FILE).write_text(BASE_SWIFT.replace('"hello"', '"hi"'))
             (w / APP_FILE).with_name("Extra.swift").write_text('func extra() -> Int {\n    return 1\n}\n')
         self.push_pr(edit)
+        self.answer_patches()
+        out = self.try_pr()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertRegex(out.stdout, r"live code: applied patch-")
+        self.assertNotIn("so a dev build", out.stdout)
+        self.assertIn("Extra.swift", self.record.read_text())
+        self.assertEqual(len(self.worktrees()), 1)
+
+    def test_a_deleted_file_takes_the_dev_build(self):
+        self.push_pr(lambda w: (w / APP_FILE).unlink())
         out = self.try_pr("--no-build")
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        self.assertIn("only edits to the CmuxNext modules' existing Swift files; not: Packages/macOS/CmuxNext/Sources/CmuxNextApp/Extra.swift", out.stdout)
+        self.assertIn("only edits or new Swift files in the CmuxNext modules", out.stdout)
         self.assertIn("so a dev build", out.stdout)
         self.assertFalse(self.record.exists(), "nothing was compiled")
         self.assertEqual(len(self.worktrees()), 1)
@@ -281,7 +291,8 @@ class TryPrWebAgainstTheAppTests(TryPrLiveCodeTests):
     test_a_body_change_loads_with_no_build = None
     test_a_refused_patch_falls_back_to_the_dev_build = None
     test_no_answer_removes_the_patch_and_takes_the_dev_build = None
-    test_a_new_file_takes_the_dev_build = None
+    test_a_new_file_loads_with_no_build = None
+    test_a_deleted_file_takes_the_dev_build = None
     test_a_build_of_a_commit_this_checkout_lacks_takes_the_dev_build = None
 
     def advance_base(self, edit):
