@@ -248,25 +248,8 @@ def step(job: dict, name: str) -> dict:
     return next(s for s in job["steps"] if s.get("name") == name)
 
 
-# The cmux-infra overlay step (&ci-infra-scripts, #78289, #78580) in every job reads CI_INFRA_READ_TOKEN, a read-only
-# token for cmux-infra's scripts/ci: no release secret. The secret checks below read every other step.
-OVERLAY_TOKEN = "CI_INFRA_READ_TOKEN"
-OVERLAY_STEP = "Run cmux-infra's CI scripts at ci-stable"
-
-
-def is_overlay(item: dict) -> bool:
-    return str(item.get("name", "")).startswith(OVERLAY_STEP) and workflow_jobs.secret_names(item) == {OVERLAY_TOKEN}
-
-
 def release_secret_names(job: dict) -> set[str]:
-    """The secrets JOB's steps and job-level fields read, its cmux-infra overlay step's read token left out (only
-    there: a job that reads it anywhere else keeps it)."""
-    rest = {key: value for key, value in job.items() if key != "steps"}
-    names = workflow_jobs.secret_names(rest)
-    for item in job.get("steps") or []:
-        if not is_overlay(item):
-            names |= workflow_jobs.secret_names(item)
-    return names
+    return workflow_jobs.secret_names(job)
 
 
 def run_select(**env: str) -> dict[str, str]:
@@ -357,11 +340,12 @@ class WorkflowTests(unittest.TestCase):
                          "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}")
         for claim in ("Hold the whole Mac before any credential", "claim-gate", "signing-runner-claim.sh"):
             self.assertNotIn(claim, yaml.safe_dump(job), f"publish-nightly runs on the one-job secret VM, not a signer: {claim}")
+        self.assertEqual(job["steps"][0]["name"], "Clean this job's workdir on an owned Mac")
+        tooling_index = job["steps"].index(step(job, "Checkout publication tooling at the workflow commit"))
         credential_indices = [index for index, item in enumerate(job["steps"])
-                              if workflow_jobs.secret_names(item) and not is_overlay(item)]
+                              if workflow_jobs.secret_names(item)]
         self.assertTrue(credential_indices, "publication must have a credentialed step")
-        self.assertLess(job["steps"].index(step(job, "Checkout publication tooling at the workflow commit")),
-                        min(credential_indices))
+        self.assertLess(tooling_index, min(credential_indices))
         self.assertEqual(step(job, "Select the build to publish")["id"], "source")
         text = yaml.safe_dump(job)
         for stale in (

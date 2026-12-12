@@ -874,7 +874,7 @@ jobs:
     # carrier with a granted CuaDriver, one display job per GUI user session, never a whole Mac.
     # A bot's re-run takes the side label or Blacksmith macOS (where cmux-next.yml's generated
     # files make the same exports).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || contains(needs.action-areas.outputs.grant_jobs, ' action-exports ') && fromJSON(needs.action-areas.outputs.grant_runner) || vars.CI_PR_POOL_OWNED == '1' && (github.run_attempt == 1 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) && fromJSON('["cmux-mac","cmux-gui-ready"]') || vars.CI_PR_POOL_OWNED == '1' && (vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26) || vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || contains(needs.action-areas.outputs.grant_jobs, ' action-exports ') && fromJSON(needs.action-areas.outputs.grant_runner) || vars.CI_PR_POOL_OWNED == '1' && (github.run_attempt == 1 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) && 'mac-gui' || vars.CI_PR_POOL_OWNED == '1' && (vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26) || vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 40
     permissions:
       contents: read
