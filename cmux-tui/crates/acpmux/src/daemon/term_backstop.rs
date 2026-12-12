@@ -97,8 +97,8 @@ pub(super) fn arm() {
                     tracing::warn!(n, %error, "the stop backstop's pipe ended; a stop the runtime never reads runs to SIGKILL");
                     return;
                 }
-                let sig = i32::from_ne_bytes(packet[0..4].try_into().unwrap());
-                let sender = i32::from_ne_bytes(packet[4..8].try_into().unwrap());
+                let sig = i32::from_ne_bytes([packet[0], packet[1], packet[2], packet[3]]);
+                let sender = i32::from_ne_bytes([packet[4], packet[5], packet[6], packet[7]]);
                 if sig == libc::SIGTERM
                     && super::term_sender::is_app_exit_subordinate_sweep(sender)
                 {
@@ -135,7 +135,7 @@ pub(super) fn arm() {
                     let saved = errno();
                     let mut packet = [0u8; 8];
                     packet[0..4].copy_from_slice(&signal.to_ne_bytes());
-                    packet[4..8].copy_from_slice(&(info.si_pid() as i32).to_ne_bytes());
+                    packet[4..8].copy_from_slice(&info.si_pid().to_ne_bytes());
                     let _ = libc::write(fd, packet.as_ptr().cast(), packet.len());
                     set_errno(saved);
                 }

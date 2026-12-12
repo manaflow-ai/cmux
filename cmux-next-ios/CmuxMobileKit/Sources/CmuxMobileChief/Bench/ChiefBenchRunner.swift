@@ -197,6 +197,11 @@ public final class ChiefBenchRunner {
             state["positioned"] = frame.hasPositioned
             if let oldest = frame.oldestSeq { state["oldest"] = oldest }
             if let newest = frame.newestSeq { state["newest"] = newest }
+            // Where the reader is in what is loaded, and the oldest message the rows show (a
+            // landed page is in the store before its measured rows are on screen).
+            state["topGap"] = Double(frame.topGap)
+            state["viewport"] = Double(frame.viewportHeight)
+            if let rowsOldest = frame.rowsOldestSeq { state["rowsOldest"] = rowsOldest }
         }
         if let controller { state["atNewest"] = controller.benchIsAtNewest }
         if let head { state["head"] = head }
