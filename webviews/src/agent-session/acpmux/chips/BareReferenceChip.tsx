@@ -10,9 +10,22 @@ import { GitHubMark } from "../conversation/icons";
 import { UrlChip } from "./LinkChips";
 
 /// `href`: outside a transcript (no chat to ask), the address the caller's own text named for it.
-export function BareReferenceChip({ number, href, text }: { number: number; href?: string; text: string }) {
+/// `siblings`: the other bare numbers of its list, which a list resolves together (Leo 2026-12-10,
+/// of "PRs: #69996, #77946, #71862, #76550, #47875 and #46485;" with only #76550 linked: "this is
+/// weird that a lot of numbers weren't linked").
+export function BareReferenceChip({
+  number,
+  href,
+  text,
+  siblings,
+}: {
+  number: number;
+  href?: string;
+  text: string;
+  siblings?: readonly number[];
+}) {
   const scope = useContext(ReferenceScopeContext);
-  const repository = scope ? resolveBare(scope.evidence.chat, number, scope.end) : undefined;
+  const repository = scope ? resolveBare(scope.evidence.chat, number, scope.end, siblings) : undefined;
   const link = repository ? `https://github.com/${repository}/pull/${number}` : scope ? undefined : href;
   if (!link) return text;
   return (
