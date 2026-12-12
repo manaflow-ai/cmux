@@ -16,6 +16,7 @@ cmux-has-netem
 cmux-lane-host-linux
 cmux-lawrence-2
 cmux-linux
+cmux-owned-ci-x64
 cmux-linux-nightly
 # Size word l (.github/runner-vocabulary.json): cmux-ci owned_elastic_runners.py serves every size word (TIER_LABELS in
 # its REQUIRED_LABELS, cmux-ci #532) as one JIT runner per queued job.
