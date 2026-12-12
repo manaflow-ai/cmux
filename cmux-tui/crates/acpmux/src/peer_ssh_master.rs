@@ -20,6 +20,7 @@
 //! A home too long for a unix socket's path gets no options: the ssh config decides, as before.
 
 use super::Peer;
+use crate::home_fs::OpenOptions;
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
 use std::fs::TryLockError;
@@ -95,9 +96,23 @@ pub(crate) fn options(path: &Path) -> Option<[String; 10]> {
     ])
 }
 
-#[path = "peer_ssh_channel.rs"]
-mod channel;
-pub(crate) use channel::Tunnel;
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    // Under the home (`<home>/run/ssh`): made through `home_fs`, never by path.
+    crate::home_fs::private_dir(dir)
+}
+
+#[cfg(test)]
+// test-hook-allow: keyed by peer name, and each test names its own peer, so no test replaces another's
+static OVERRIDES: std::sync::Mutex<Option<std::collections::HashMap<String, SshMux>>> =
+    std::sync::Mutex::new(None);
+
+/// A test's ssh program and socket directory for the peer named `peer` (never PATH, which
+/// every test shares).
+#[cfg(test)]
+pub(crate) fn override_for_tests(peer: &str, mux: SshMux) {
+    let mut overrides = OVERRIDES.lock().unwrap_or_else(|e| e.into_inner());
+    overrides.get_or_insert_with(Default::default).insert(peer.to_owned(), mux);
+}
 
 impl Peer {
     /// This peer's ssh program and socket directory.
