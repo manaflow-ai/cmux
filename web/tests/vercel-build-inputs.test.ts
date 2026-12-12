@@ -32,7 +32,6 @@ test("builds the docs search index before Next captures public assets", () => {
 test("includes every dynamically read Open Graph asset in traced route output", () => {
   expect(nextConfig.outputFileTracingIncludes?.["**/opengraph-image"]).toEqual([
     "./app/lib/open-graph-fonts/**/*",
-    "./app/**/assets/landing-image.png",
     "./public/logo.png",
   ]);
   expect(
