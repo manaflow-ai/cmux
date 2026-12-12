@@ -96,6 +96,18 @@
       "field:relay/parked#generation",
       "field:relay/parked#lane"
     ],
+    "api-describe-v1": [
+      "field:response.api-description#method",
+      "field:response.api-list#manifest",
+      "field:response.api-llms#text",
+      "method:api-describe",
+      "method:api-list",
+      "method:api-llms",
+      "method:response/api-description",
+      "method:response/api-list",
+      "method:response/api-llms",
+      "param:api-describe#method"
+    ],
     "computer-use-negotiation-v1": [
       "field:response.computer-use-capabilities#capabilities",
       "method:computer-use-capabilities",
