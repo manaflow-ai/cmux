@@ -38,7 +38,17 @@ ACCEPTED_LOAD_COMMAND_DIFFS = {
 # Apple clang probes large C stack frames by calling ___chkstk_darwin. Upstream
 # clang with -fstack-clash-protection probes the same frames inline, so the
 # Linux build does not import it. Accepted only as a Mac-only import.
-ACCEPTED_MAC_ONLY_IMPORTS = {"___chkstk_darwin", "____chkstk_darwin"}
+#
+# aws-lc-sys (cmux-signed-envelope, #76039) builds aws-lc's CPU jitter entropy
+# source only when <CoreServices/CoreServices.h> compiles, i.e. with the macOS
+# SDK. On aarch64 Apple that source reads clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+# (jitterentropy-base-user.h). The Linux build has no SDK, so aws-lc-sys turns
+# jitter entropy off and the slice never imports the clock. Accepted only as a
+# Mac-only import: a Linux-only import of it still fails.
+ACCEPTED_MAC_ONLY_IMPORTS = {
+    "___chkstk_darwin", "____chkstk_darwin",
+    "_clock_gettime_nsec_np",
+}
 RUST_HASH = re.compile(r"17h[0-9a-f]{16}E$")
 
 
