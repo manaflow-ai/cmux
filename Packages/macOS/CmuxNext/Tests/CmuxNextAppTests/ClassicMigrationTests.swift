@@ -75,7 +75,9 @@ struct ClassicMigrationTests {
     }
 
     /// The first app launch on `mac`: restore and the launch's migration, then `after`.
-    private func launch(_ mac: Mac, state: String = "state", answer: ClassicImportAnswer = .accepted,
+    /// `verified: false` connects without the install key, so the daemon refuses `classic_import.*` as it refuses an
+    /// app it cannot verify.
+    private func launch(_ mac: Mac, state: String = "state", answer: ClassicImportAnswer = .accepted, verified: Bool = true,
                         after: @MainActor (AppServices) async throws -> Void = { _ in }) async throws -> Tree {
         let binary = try #require(SameTreeDaemonBinary.url)
         // `classic_import.*` is the verified app's only: the daemon gets an install key and the
@@ -96,9 +98,9 @@ struct ClassicMigrationTests {
             return answer
         }
         services.onboarding.importClassicSettings = { mac.settingsImportCalls += 1 }
-        services.onboarding.classicChatPlan = { _, _ in nil }
+        services.onboarding.classicSessionsDirectory = mac.home.classic
         services.daemon.start {
-            DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil, clientHello: .init(installKey: key)),
+            DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil, clientHello: .init(installKey: verified ? key : nil)),
                              endpointProvider: launcher.endpointProvider)
         }
         services.windows.restoreWhenLoaded()
@@ -385,6 +387,25 @@ struct ClassicMigrationTests {
         #expect(tree.names.filter { $0 == "pinned one" }.count == 1, "\(tree.names)")
         let resumed = try mac.readLedger()
         #expect(resumed.state == "completed" && resumed.workspaces[key]?.stage == "done" && resumed.runs == 2)
+    }
+
+    /// The launch's import failing (here the daemon refuses an app it cannot verify, as it refused an ad-hoc signed
+    /// upgrade) says so with Import Again when classic left a session, where before only the log knew and the person
+    /// met an empty window; a Mac with no classic session hears nothing.
+    @Test func aFailedLaunchImportSaysSoOnlyWhenClassicLeftASession() async throws {
+        for saved in [true, false] {
+            let mac = try Mac()
+            if !saved { try FileManager.default.removeItem(at: mac.session) }
+            let tree = try await launch(mac, verified: false) { services in
+                // The run fails at its first daemon call; the session check after it reads the folder off the main thread.
+                let deadline = ContinuousClock.now + .seconds(saved ? 10 : 2)
+                while services.onboarding.classicImportNotice == nil, ContinuousClock.now < deadline {
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+            }
+            #expect(tree.notice == (saved ? ClassicImportStrings.failed : nil), "saved=\(saved): \(String(describing: tree.notice))")
+            #expect(tree.names.allSatisfy { !Self.classicNames.contains($0) }, "\(tree.names)")
+        }
     }
 
     /// A damaged session file migrates nothing and breaks no launch; once
