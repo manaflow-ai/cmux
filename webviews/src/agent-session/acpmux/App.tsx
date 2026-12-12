@@ -791,7 +791,8 @@ import { useCheckpoints } from "./checkpoints/controller";
 import { PermissionPanel } from "./permissions/Panel";
 import { groupAskedCalls, groupsHoldStack } from "./permissions/askRows";
 import { usePermissionUpkeep } from "./permissions/upkeep";
-import { shapeThoughts } from "./conversation/thoughts";
+import { shapeThoughts, withTurnEndKept } from "./conversation/thoughts";
+import { TurnEndKeep, withoutTurnEndHidden } from "./conversation/turnEndKeep";
 import { checkpointStrings } from "./checkpoints/strings";
 import { QUICK_MESSAGES, useEscapeToDismiss, type PaneSurface } from "./paneSurface";
 import { QuickSurface } from "./QuickSurface";
@@ -1923,6 +1924,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   });
   /// Set when the next shaped rows close that Worked for with the view at the latest row: the transcript folds it in the turn's end motion (VirtualTranscript `heldWorkedClosing`).
   const heldWorkedClosing = useRef(false);
+  /// What a turn's end keeps on screen for a reader at the latest row until it is off it: the thought
+  /// the live turn drew and the folds the end would close (conversation/turnEndKeep.ts).
+  const turnEndKeep = useRef<TurnEndKeep | null>(null);
+  turnEndKeep.current ??= new TurnEndKeep();
+  /// The rows on screen now, following or not (VirtualTranscript `onScreenNow`).
+  const transcriptOnScreen = useRef<(() => readonly string[] | null) | undefined>(undefined);
+  /// Bumps when the turn end's keep lets go, so the rows shape again without it.
+  const [turnEndLetGo, letGoTurnEnd] = useReducer((count: number) => count + 1, 0);
+  /// Lets go of the turn end's keep once none of it is on screen (set below, read by `seenRows`).
+  const turnEndOffScreen = useRef<(() => void) | undefined>(undefined);
   // Reset once the render handing over those rows has committed; the transcript read it there.
   useLayoutEffect(() => {
     heldWorkedClosing.current = false;
@@ -3008,11 +3019,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // Consecutive thoughts per step merge, empty ones drop; at levels with no thoughts (Normal) only
     // the streaming one stays (conversation/thoughts.ts); one newest "While you were away" card
     // (conversation/oneRecap.ts).
-    return shapeThoughts(
-      oneRecap(withHookRuns(rows, chatHooks), () => recapsDismissed),
-      rowsWorking,
-      chatThoughts,
-    );
+    const recapped = oneRecap(withHookRuns(rows, chatHooks), () => recapsDismissed);
+    // An ended turn's rows keep the thought the live turn drew until it is off screen, so the end
+    // takes nothing out from under a reader (conversation/turnEndKeep.ts). Shaped again when it lets go.
+    void turnEndLetGo;
+    // The rows on screen now (the live turn's, while it works): the end draws only the work rows
+    // the reader saw while it ran, until they are off screen (turnEndKeep.ts `undrawnTurnRows`).
+    const keep = turnEndKeep.current!;
+    const kept = keep.keptFor(shownSessionId, rowsWorking, recapped, transcriptOnScreen.current?.());
+    return shapeThoughts(withTurnEndKept(withoutTurnEndHidden(recapped, keep.hidden), kept), rowsWorking, chatThoughts);
   }, [
     snapshot.rows,
     snapshot.permissionGroups,
@@ -3021,6 +3036,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     chatThoughts,
     recapsDismissed,
     chatHooks,
+    shownSessionId,
+    turnEndLetGo,
   ]);
   // A call the permission panel asks about is drawn by the panel's row while waiting
   // (withoutAskedCalls).
@@ -3249,6 +3266,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         heldRuns,
         heldWorked,
         heldWorkedClosing,
+        turnEndKeep,
+        transcriptOnScreen,
         snapshot: {
           isWorking: rowsWorking,
           canLoadNewer: snapshot.canLoadNewer,
@@ -7073,6 +7092,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const seenRows = useCallback(
     (rows: readonly AcpmuxRow[]) => {
       if (shownSessionId) directClient.current?.markSeenRows(shownSessionId, rows);
+      // What a turn's end kept goes once it scrolled off screen (conversation/turnEndKeep.ts).
+      turnEndOffScreen.current?.();
     },
     [shownSessionId],
   );
@@ -8194,6 +8215,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     )
       releaseCalls();
   }, []);
+  // A turn's end kept what it would have taken off screen (conversation/turnEndKeep.ts): it goes once
+  // the reader is at the latest row and none of it is on screen, where nothing in view moves.
+  const letGoOffScreen = useCallback(() => {
+    const keep = turnEndKeep.current;
+    if (!keep?.holding || !followingTranscript.current) return;
+    if (!keep.release(transcriptOnScreen.current?.())) return;
+    letGoTurnEnd();
+    releaseCalls();
+  }, []);
+  turnEndOffScreen.current = letGoOffScreen;
+  useEffect(letGoOffScreen);
   /// Oldest row the followed transcript draws; the client sheds no held record above it (direct.ts `setKeepFrom`).
   const onTranscriptKeepFrom = useCallback(
     (rowId: string | null, at?: number) => directClient.current?.setKeepFrom(rowId, at),
@@ -11684,6 +11716,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                   }
                                                                   inViewNow={
                                                                     quick || childRows ? undefined : transcriptInView
+                                                                  }
+                                                                  onScreenNow={
+                                                                    quick || childRows ? undefined : transcriptOnScreen
                                                                   }
                                                                   heldWorkedClosing={
                                                                     quick || childRows ? undefined : heldWorkedClosing

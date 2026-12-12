@@ -53,8 +53,19 @@ impl MemoryKeychain {
 pub(super) static KEYCHAIN: MemoryKeychain = MemoryKeychain::new();
 
 impl Store<'_> {
-    pub(crate) fn refuse_test_item(&self, id: &str, error: Error) {
-        KEYCHAIN.refuse(&self.service(), &self.test_account(id), error, false);
+    /// Refuses `name`'s Keychain item: a subscription id's active grant, or one grant's account
+    /// as `test_account` gave it (#79447's tests name a retired grant by its account).
+    pub(crate) fn refuse_test_item(&self, name: &str, error: Error) {
+        KEYCHAIN.refuse(&self.service(), &self.test_item_account(name), error, false);
+    }
+
+    /// `name` as a Keychain account: an id with an index on disk is its active grant's account,
+    /// anything else is an account already.
+    fn test_item_account(&self, name: &str) -> String {
+        match self.path(name) {
+            Ok(path) if path.is_file() => self.test_account(name),
+            _ => name.to_owned(),
+        }
     }
 
     pub(crate) fn test_account(&self, id: &str) -> String {
@@ -66,17 +77,20 @@ impl Store<'_> {
         KEYCHAIN.refuse(&self.service(), id, error, true);
     }
 
-    pub(crate) fn allow_test_item(&self, id: &str) {
+    /// Lifts the refusals `refuse_test_item(name, ..)` set.
+    pub(crate) fn allow_test_item(&self, name: &str) {
         let service = self.service();
-        KEYCHAIN
-            .refusals
-            .lock()
-            .unwrap()
-            .retain(|refusal| refusal.service != service || refusal.account != id);
+        let account = self.test_item_account(name);
+        KEYCHAIN.refusals.lock().unwrap().retain(|refusal| {
+            refusal.service != service || (refusal.account != name && refusal.account != account)
+        });
     }
 
-    pub(crate) fn has_test_item(&self, id: &str) -> bool {
-        KEYCHAIN.read(&self.service(), id).unwrap().is_some()
+    /// Whether the Keychain holds `account`'s item, read as the test's own inspection: a refusal
+    /// the test set for the store under test does not hide it.
+    pub(crate) fn has_test_item(&self, account: &str) -> bool {
+        let key = (self.service(), account.to_owned());
+        KEYCHAIN.items.lock().unwrap().as_ref().is_some_and(|items| items.contains_key(&key))
     }
 }
 
