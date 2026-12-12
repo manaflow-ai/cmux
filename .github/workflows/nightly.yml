@@ -513,7 +513,6 @@ jobs:
         with:
           ref: ${{ github.sha }}
           sparse: |
-            /.github/ci-infra.pin
             /scripts/ci/nightly-publication-marker.py
             /scripts/ci/app_input_digest.py
             /scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh
