@@ -825,6 +825,10 @@ struct WorkspaceSnapshot {
     std::uint32_t index = 0;
     bool focused = false;
     Json::Object extra;
+    std::optional<bool> pinned;
+    std::optional<std::string> group_id;
+    std::optional<std::string> group_name;
+    std::optional<std::uint32_t> sidebar_position;
 };
 
 struct ScreenSnapshot {
