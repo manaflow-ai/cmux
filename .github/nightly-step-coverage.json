@@ -2158,6 +2158,12 @@
         "Stand in for the acpmux companion while the tree publishes": {
           "plumbing": true
         },
+        "Select the GitHub App pool for cmux-tui tree reads": {
+          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
+        },
+        "Record arm64 product for RC reuse": {
+          "nightly_only": "records the arm64 nightly product for later RC reuse; pull requests do not publish nightly-next products"
+        },
         "Prefetch the cmux-tui client while the tree publishes": {
           "plumbing": true,
           "note": "fills the client cache beside the compile; Bundle the cmux-tui client re-verifies every slice against the attested manifest"
@@ -2395,6 +2401,9 @@
         },
         "Select the GitHub App pool for cmux-tui tree reads": {
           "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
+        },
+        "Record arm64 product for RC reuse": {
+          "nightly_only": "records the arm64 nightly product for later RC reuse; pull requests do not publish nightly-next products"
         },
         "Prefetch the cmux-tui client while the tree publishes": {
           "plumbing": true,
