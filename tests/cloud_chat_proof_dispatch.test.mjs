@@ -61,11 +61,11 @@ function httpError(status, message = `HTTP ${status}`) {
   return Object.assign(new Error(message), { status });
 }
 
-// The proof run is created by the dispatch, takes `minutes` to finish, and ends in `conclusion`.
+// The proof run is created by the dispatch, queues for `queueMinutes`, then takes `minutes` to finish.
 // `faults` maps a call name to the errors its next calls throw, in order.
 // `rescue` cancels attempt 1 at `cancelAt` minutes and, when `rerunAfter` is set, re-runs it that many
 // minutes later as attempt 2, which then takes `minutes` (owned_pool_rescue.py's cancel and re-run).
-function fakeGitHub({ minutes = 30, conclusion = 'success', openIssue = null, faults = {}, dispatchStartsRun = true, rescue = null } = {}) {
+function fakeGitHub({ minutes = 30, queueMinutes = 0, conclusion = 'success', openIssue = null, faults = {}, dispatchStartsRun = true, rescue = null } = {}) {
   const calls = { dispatch: 0, created: [], comments: [], closed: [] };
   let run = null;
   const fault = (name) => {
@@ -82,7 +82,9 @@ function fakeGitHub({ minutes = 30, conclusion = 'success', openIssue = null, fa
       const done = clock >= cancelAt + (rescue.rerunAfter + minutes) * 60_000;
       return { ...run, run_attempt: 2, status: done ? 'completed' : 'in_progress', conclusion: done ? conclusion : null };
     }
-    const done = clock >= run.startedAt + minutes * 60_000;
+    const startsAt = run.startedAt + queueMinutes * 60_000;
+    if (clock < startsAt) return { ...run, status: 'queued', conclusion: null };
+    const done = clock >= startsAt + minutes * 60_000;
     return { ...run, status: done ? 'completed' : 'in_progress', conclusion: done ? conclusion : null };
   };
   const github = {
@@ -135,6 +137,27 @@ async function runStep(github, agent = 'claude') {
 
 test('a green proof slower than 160 min is green, and files nothing', async () => {
   const { github, calls } = fakeGitHub({ minutes: 230 });
+  const core = await runStep(github);
+  assert.equal(core.failed, null, core.notices.join('\n'));
+  assert.deepEqual(calls.created, []);
+});
+
+for (const agent of ['claude', 'codex']) {
+  test(`${agent}: a stalled child queue gets its own verdict and run link`, async () => {
+    // Both children of nightly run 48932114606 stayed queued behind the CI overlay job.
+    const { github, calls } = fakeGitHub({ queueMinutes: 300 });
+    const start = clock;
+    const core = await runStep(github, agent);
+    assert.match(core.failed, /still queued after 20 min/);
+    assert.ok(clock - start < 21 * 60_000);
+    assert.equal(calls.dispatch, 1);
+    assert.equal(calls.created.length, 1);
+    assert.match(calls.created[0].body, /still queued after 20 min.*\/actions\/runs\/7/);
+  });
+}
+
+test('a proof leaving the queue before its deadline can still use its running window', async () => {
+  const { github, calls } = fakeGitHub({ queueMinutes: 19, minutes: 230 });
   const core = await runStep(github);
   assert.equal(core.failed, null, core.notices.join('\n'));
   assert.deepEqual(calls.created, []);
