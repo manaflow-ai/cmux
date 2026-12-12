@@ -2005,10 +2005,28 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-mic:is([data-state="starti
   white-space: nowrap;
   user-select: none;
 }
+:where(#nt-boot .nt-foot .acpmux-composer-foot) {
+  display: flex;
+  align-items: center;
+  gap: var(--uc-bar-gap);
+}
+#nt-boot .nt-foot .acpmux-access .acpmux-access-trigger {
+  width: auto;
+}
+#nt-boot .nt-foot .acpmux-mode .acpmux-mode-text {
+  display: inline;
+}
+#nt-boot .nt-foot .acpmux-model {
+  margin-inline-start: auto;
+}
 :where(#nt-boot .nt-foot .nt-boot-chip) {
   width: auto;
   color: var(--uc-soft, var(--cmux-text-secondary));
   font-weight: var(--uc-name-weight, 500);
+}
+:where(#nt-boot .nt-foot .acpmux-model-detail) {
+  color: var(--uc-dim, var(--cmux-text-tertiary));
+  font-weight: 400;
 }
 :where(#nt-boot .nt-boot-plus) {
   pointer-events: none;

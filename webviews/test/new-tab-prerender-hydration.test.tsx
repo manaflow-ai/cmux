@@ -588,6 +588,12 @@ describe("themed, already-known prerendered New Tab boot (no unthemed blank comp
       }),
     );
 
+    win.localStorage.setItem(
+      "cmux.acpmux.startModes.v1",
+      JSON.stringify({ "claude /Users/dev/Projects/cmux": { modeId: "default", name: "Ask permissions" } }),
+    );
+    win.localStorage.setItem("cmux.acpmux.lastChips", JSON.stringify({ claude: { effort: "High" } }));
+
     const handle = initNewTabBoot(doc, win);
     expect(handle).toBeDefined();
 
@@ -599,7 +605,9 @@ describe("themed, already-known prerendered New Tab boot (no unthemed blank comp
     expect(strip?.textContent).toContain("dev-mac");
 
     const foot = doc.querySelector("#nt-boot .nt-foot");
+    expect(foot?.textContent).toContain("Ask permissions");
     expect(foot?.textContent).toContain("Opus 4.6");
+    expect(foot?.textContent).toContain("High");
 
     const plus = doc.querySelector("#nt-boot [data-nt-boot-plus]");
     expect(plus).not.toBeNull();
