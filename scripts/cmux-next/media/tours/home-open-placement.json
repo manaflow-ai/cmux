@@ -1,10 +1,11 @@
 {
   "title": "Home conversation placement on reopen (#27627)",
+  "settings": {"home": {"channelsEnabled": true}},
   "steps": [
     {"title": "Enable people messaging for this capture", "rpc": {"method": "debug.tunables", "params": {"action": "set", "key": "home.peopleMessaging", "value": true}}, "stopOnFail": true, "shot": false},
-    {"title": "Enable Channels for this capture", "rpc": {"method": "action.run", "params": {"id": "home.enableChannels", "focus": true}}, "stopOnFail": true, "shot": false},
     {"title": "Show Home", "rpc": {"method": "action.run", "params": {"id": "home.show", "focus": true}}, "stopOnFail": true, "shot": false},
     {"title": "Wait for docked Messages", "rpc": {"method": "debug.home"}, "readback": {"at": "dock.messages_visible", "contains": ["true"], "within": 30}, "stopOnFail": true, "shot": false},
+    {"title": "Confirm Channels launch setting", "rpc": {"method": "debug.home"}, "readback": {"at": "dock.channels_enabled", "contains": ["true"], "within": 30}, "stopOnFail": true, "shot": false},
     {"title": "Create Scroll A", "cmux": ["--json", "app", "call", "debug.home.api", "{\"call\":\"submit\",\"op\":{\"kind\":\"create_group\",\"title\":\"Scroll A\",\"participants\":[]}}"], "save": {"A": "conversation"}, "stopOnFail": true, "shot": false},
     {"title": "A01 line 01", "rpc": {"method": "debug.home.api", "params": {"call": "submit", "op": {"kind": "send", "conversation": "${saved:A}", "text": "A01 line 01\nA01 line 02\nA01 line 03\nA01 line 04\nA01 line 05\nA01 line 06\nA01 line 07\nA01 line 08\nA01 line 09\nA01 line 10\nA01 line 11\nA01 line 12"}}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false},
     {"title": "A02 line 01", "rpc": {"method": "debug.home.api", "params": {"call": "submit", "op": {"kind": "send", "conversation": "${saved:A}", "text": "A02 line 01\nA02 line 02\nA02 line 03\nA02 line 04\nA02 line 05\nA02 line 06\nA02 line 07\nA02 line 08\nA02 line 09\nA02 line 10\nA02 line 11\nA02 line 12\nA02 line 13"}}}, "readback": {"at": "ok", "contains": ["true"]}, "stopOnFail": true, "shot": false},
