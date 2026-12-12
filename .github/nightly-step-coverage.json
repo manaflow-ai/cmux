@@ -1415,12 +1415,6 @@
         "Release the nightly-next publish lease": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next feed writers' R2 lease"
         },
-        "Hold the signing slot before any credential": {
-          "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the signing slot and deletes its keychain"
-        },
-        "Claim the signing slot": {
-          "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the signing slot and deletes its keychain"
-        },
         "Read the live nightly-next feed before the write": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the published feed read-back and the shipped app's channels"
         },
