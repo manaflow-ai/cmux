@@ -1750,7 +1750,7 @@ def live_since(prof: Path) -> float | None:
 
 
 CAS_REMARK = re.compile(r"\bcache (hit|miss)\b", re.IGNORECASE)
-# reload.sh names its log when it starts; "==> log: PATH" comes only from reload_finalize, which a --build-only
+# reload.sh names its log when it starts; "==> log: PATH" comes only from reload_finalize, which a build-only
 # run may never print, and then the CAS counts were never read.
 RELOAD_LOG = re.compile(r"^==> reload starting \(.*\blog: (.+)\)\s*$")
 
@@ -1788,7 +1788,7 @@ def live_build(p, state) -> str:
 
 
 def debug_build(p, state) -> str:
-    """The slot's incremental Debug build (reload.sh --build-only) in its own seat's DerivedData; the app's path."""
+    """The slot's incremental Debug build (reload.sh build-only, app kept) in its own seat's DerivedData; the app's path."""
     env = build_env(p, state)
     # --keep-app: reload.sh keeps the tagged app there (a build-only run otherwise deletes it after validating).
     keep = p["cache"] / "app" / f"cmux warm-{state['slot']}.app"
@@ -3065,17 +3065,27 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     freed = moved = 0
     try:
         aside.mkdir(exist_ok=True)
-        for mtime, path, size in sorted(sized, key=lambda r: r[0]):
-            if total - freed <= goal:
+        # Over the budget on the last LIVE_BUILDS builds' units, a second pass keeps only the newest build's: a cap
+        # that logs "kept" each pass is no cap. A slot Mac, 2026-12-12: slot-a's try/ sat at 17.1 GiB over a 6 GiB lean
+        # budget (every keep-warm pass logging "kept"), cargo-target was its fastest writer (+17.2 GB/day) and
+        # the pressure pass found 0 GB it could take. The units only older builds used go; the next build of an older
+        # tree recompiles them, which costs minutes, where keeping them cost the disk. Detector:
+        # scripts/cmux-next/test_loop_profile_budget.py.
+        newest = (live_marks(prof) or [live])[-1]
+        for since in dict.fromkeys((live, max(live, newest))):
+            for mtime, path, size in sorted(sized, key=lambda r: r[0]):
+                if total - freed <= (goal if since == live else cap):
+                    break
+                if mtime >= since - 1 or not os.path.lexists(path):
+                    continue
+                try:
+                    os.rename(path, aside / f"{path.parent.name}--{path.name}")
+                except OSError:
+                    continue
+                freed += size
+                moved += 1
+            if total - freed <= cap:
                 break
-            if mtime >= live - 1:
-                continue
-            try:
-                os.rename(path, aside / f"{path.parent.name}--{path.name}")
-            except OSError:
-                continue
-            freed += size
-            moved += 1
     except OSError as e:
         report.append({"path": str(prof), "error": str(e)})
         return 0
@@ -3085,7 +3095,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
         aside.rmdir()
     if total - freed > cap:
         log(f"cargo {prof.name}: {(total - freed) / GIB:.1f} GiB after the trim, over {cap / GIB:g} GiB on the last "
-            f"{LIVE_BUILDS} builds' own units; kept (LOOP_PROFILE_CAP_GB raises the budget)")
+            f"build's own units; kept (LOOP_PROFILE_CAP_GB raises the budget)")
     return freed
 
 
