@@ -1,4 +1,5 @@
 use super::*;
+use base64::Engine as _;
 use tokio::net::TcpListener;
 
 const BOUND: Duration = Duration::from_secs(15);
