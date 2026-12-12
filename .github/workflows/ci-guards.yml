@@ -296,6 +296,11 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: bash tests/test_rust_targets_helper.sh
 
+      # A job runs rustup only after a step that puts it on PATH (.github/actions/ensure-rustup).
+      - name: Validate jobs put rustup on PATH before they run it
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_rustup_provisioned_before_use.py
+
       # Fleet rules as a shrink-only ratchet: no fleet sudo keychain reads, no
       # new kill by process name or pattern, nothing depends on the personal
       # Linux workstation (tests/fleet-rule-allowlist.json).

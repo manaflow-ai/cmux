@@ -160,6 +160,13 @@ jobs:
         with:
           save-on-dispatch: "true"
 
+      # A Linux runner may have no rustup on PATH: the bare install below then
+      # failed with "rustup: command not found" (exit 127) and the fail-fast step
+      # cancelled the whole run (runs 46994268212, 46989237157, 2026-12-02).
+      # The same step setup-cmux-tui-rust runs, with this job's own toolchain.
+      - name: Ensure rustup is available
+        uses: ./.github/actions/ensure-rustup
+
       - name: Install Rust 1.91
         run: rustup toolchain install 1.91.0 --profile minimal
 

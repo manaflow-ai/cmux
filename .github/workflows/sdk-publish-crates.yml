@@ -138,6 +138,10 @@ jobs:
       - name: Install zig
         run: ./scripts/install-zig-ci.sh
 
+      # A Linux runner may have no rustup on PATH; the install below needs it.
+      - name: Ensure rustup is available
+        uses: ./.github/actions/ensure-rustup
+
       - name: Install pinned Rust toolchain
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal

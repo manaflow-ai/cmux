@@ -1,0 +1,46 @@
+name: Ensure rustup is available
+description: >-
+  Put rustup on PATH, installing it when the runner has none, and leave the
+  toolchain to the caller. For a job that installs its own toolchain (the MSRV
+  check, an SDK's pinned Rust); a job that builds with cmux-tui's pinned
+  toolchain uses setup-cmux-tui-rust, whose step of the same name runs this
+  same script (tests/test_ci_rustup_provisioned_before_use.py keeps the two the same).
+
+runs:
+  using: composite
+  steps:
+    # Hosted images ship rustup; a self-hosted image may not,
+    # or may keep it in ~/.cargo/bin off the runner's PATH. Provision the same
+    # way scripts/install-rust-ci.sh does, leaving the toolchain to the pinned
+    # install below. A runner with a distro rustc and cargo in /usr/bin makes
+    # rustup-init print "error: cannot install while Rust is installed" before
+    # it goes on under -y; that line read as a failure in triage, so the PATH
+    # check is skipped (rustup's own switch for adopting a distro Rust).
+    #
+    # ~/.cargo/bin goes in front of the zig an earlier step installed (setup-zig
+    # for ghostty-next), so keep-job-zig-first.sh puts that zig back in front.
+    - name: Ensure rustup is available
+      shell: bash
+      env:
+        RUSTUP_INIT_SKIP_PATH_CHECK: "yes"
+        KEEP_JOB_ZIG_FIRST: ${{ github.action_path }}/../../../scripts/ci/keep-job-zig-first.sh
+      run: |
+        set -euo pipefail
+        job_zig="$(command -v zig || true)"
+        # GITHUB_PATH goes in front of everything, so writing ~/.cargo/bin there when PATH
+        # already has it moves it ahead of tools set up earlier in the job: cmux10s keeps a
+        # zig 0.16 in ~/.cargo/bin, which then hid setup-zig's 0.17 (run 44982697930).
+        case ":$PATH:" in
+          *":$HOME/.cargo/bin:"*) cargo_bin_on_path=true ;;
+          *) cargo_bin_on_path=false ;;
+        esac
+        export PATH="$HOME/.cargo/bin:$PATH"
+        if ! command -v rustup >/dev/null 2>&1; then
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+            | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+        fi
+        if [[ "$cargo_bin_on_path" != true ]]; then
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          bash "$KEEP_JOB_ZIG_FIRST" "$job_zig" >/dev/null
+        fi
+        "$HOME/.cargo/bin/rustup" --version || rustup --version
