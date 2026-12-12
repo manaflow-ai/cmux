@@ -28,10 +28,11 @@ struct TabStateRow {
     emulation: Option<String>,
     marked_unread: Option<i64>,
     attention: Option<String>,
+    color: Option<String>,
 }
 
 const TAB_STATE_COLUMNS: &str =
-    "zoom, back_json, forward_json, icon, emulation_json, marked_unread, attention_json";
+    "zoom, back_json, forward_json, icon, emulation_json, marked_unread, attention_json, color";
 
 impl TabStateRow {
     /// The row whose [`TAB_STATE_COLUMNS`] start at column `first`.
@@ -44,6 +45,7 @@ impl TabStateRow {
             emulation: row.get(first + 4)?,
             marked_unread: row.get(first + 5)?,
             attention: row.get(first + 6)?,
+            color: row.get(first + 7)?,
         })
     }
 }
@@ -82,6 +84,10 @@ fn fields(rows: TabRows) -> anyhow::Result<Map<String, Value>> {
         }
         if let Some(icon) = state.icon {
             fields.insert("icon".into(), json!(icon));
+        }
+        // `tab-color-v1`: present only while the tab has its own color.
+        if let Some(color) = state.color {
+            fields.insert("color".into(), json!(color));
         }
         // `tab-mark-unread-v1`: present only while the tab is marked.
         if state.marked_unread.is_some_and(|value| value != 0) {

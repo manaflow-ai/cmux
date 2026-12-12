@@ -79,6 +79,10 @@
       "The manual tab unread mark (Mark Tab Unread): `marked_unread` on",
       "`tab.update` and the tab's `extra.marked_unread`; no notification needed."
     ]},
+    {"case": "tabColor", "wire": "tab-color-v1", "tier": "optional", "doc": [
+      "A tab's own color (Tab Color): `color` on `tab.update` and the tab's",
+      "`extra.color`, drawn as the screen and workspace glass tint."
+    ]},
     {"case": "tabAttention", "wire": "tab-attention-v1", "tier": "optional", "doc": [
       "Agent attention mark on a tab."
     ]},

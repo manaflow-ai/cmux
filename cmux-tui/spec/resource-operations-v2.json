@@ -42765,6 +42765,17 @@
             },
             "description": "The tab's user icon: an SF Symbol name or one emoji (the shared icon string); null clears it. Shown as the tab's extra.icon on every client."
           },
+          "color": {
+            "required": false,
+            "type": {
+              "kind": "nullable",
+              "value": {
+                "kind": "primitive",
+                "name": "string"
+              }
+            },
+            "description": "tab-color-v1: the tab's own color, one of the nine palette tokens (grey, blue, red, yellow, green, pink, purple, cyan, orange); null clears it. Any other value is refused. Shown as the tab's extra.color on every client, which draw it as the tab's glass tint."
+          },
           "marked_unread": {
             "required": false,
             "type": {

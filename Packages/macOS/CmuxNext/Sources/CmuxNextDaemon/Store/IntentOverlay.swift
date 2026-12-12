@@ -31,6 +31,11 @@ import Foundation
             guard let tab = store.tabsBySurface[surface], tab.pinned != pinned else { return nil }
             tab.setPinned(pinned)
             return .tabPinned(surface: surface, pinned: !pinned)
+        case .setTabColor(let surface, let color):
+            guard let tab = store.tabsBySurface[surface], tab.color != color else { return nil }
+            let previous = tab.color
+            tab.color = color
+            return .tabColor(surface: surface, color: previous)
         case .renamePane(let handle, let requested):
             let name = requested?.isEmpty == true ? nil : requested
             guard let pane = store.panesByHandle[handle], pane.name != name else { return nil }
@@ -210,6 +215,8 @@ import Foundation
             store.tabsBySurface[surface]?.setName(name)
         case .tabPinned(let surface, let pinned):
             store.tabsBySurface[surface]?.setPinned(pinned)
+        case .tabColor(let surface, let color):
+            store.tabsBySurface[surface]?.color = color
         case .paneName(let pane, let name):
             store.panesByHandle[pane]?.name = name
         case .screenName(let screen, let name):

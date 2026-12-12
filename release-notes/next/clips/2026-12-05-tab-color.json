@@ -1,0 +1,14 @@
+{
+  "caption": "Color a tab: it takes the same glass tint as a colored workspace, lit along its top edge.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "A second tab", "cmux": ["tab", "new-browser", "--url", "https://example.com"], "wait": 2.5, "shot": false},
+    {"title": "Color it blue", "cmux": ["tab", "set-color", "--color", "blue"], "wait": 1.2, "clip": true},
+    {"title": "A third tab", "cmux": ["tab", "new-browser", "--url", "https://www.iana.org/domains/reserved"], "wait": 2.5, "clip": true},
+    {"title": "Color it green", "cmux": ["tab", "set-color", "--color", "green"], "wait": 1.2, "clip": true},
+    {"title": "Make it purple", "cmux": ["tab", "set-color", "--color", "purple"], "wait": 1.5, "clip": true},
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0.0, 0.0, 1.0, 0.2]
+}

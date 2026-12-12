@@ -95,6 +95,22 @@ pub(crate) fn add_tab_marked_unread_column(transaction: &Transaction<'_>) -> any
     Ok(())
 }
 
+/// Additive: a tab's own color (`tab-color-v1`), the glass tint it draws in the tab bar
+/// like a colored screen or workspace row. Older builds name their columns, so they keep
+/// reading and writing the table.
+pub(crate) fn add_tab_color_column(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+    let has_column = transaction
+        .prepare("PRAGMA table_info(tab_state)")?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?
+        .iter()
+        .any(|column| column == "color");
+    if !has_column {
+        transaction.execute_batch("ALTER TABLE tab_state ADD COLUMN color TEXT;")?;
+    }
+    Ok(())
+}
+
 /// Additive: an agent's "needs you here" mark on a tab (`tab-attention-v1`).
 /// Older builds name their columns, so they keep reading and writing the
 /// table; an older build that empties a row of every field it knows drops
@@ -249,6 +265,8 @@ pub(crate) struct TabStateUpdate {
     /// an SF Symbol name, ICON-PICKER-ALL-EMOJI-AND-SF-SYMBOLS, or a stored
     /// `image:`/`svg:` asset, `icon-assets-v1`, checked by `state_update_tab`).
     pub(crate) icon: Option<Option<String>>,
+    /// The tab's own color (`tab-color-v1`): one of the nine palette tokens; `Some(None)` clears it.
+    pub(crate) color: Option<Option<String>>,
     /// The device a browser tab emulates (`browser.tab.emulate`,
     /// `browser.tab.emulate.clear`), resolved in the writing transaction.
     pub(crate) emulation: Option<crate::state::browser_devices::EmulationChange>,
@@ -271,6 +289,10 @@ pub(crate) struct TabStateUpdate {
 }
 
 impl TabStateUpdate {
+    /// The fields `tab.update` takes; a request names at least one of them.
+    pub(crate) const FIELDS: &'static [&'static str] =
+        &["zoom", "back", "forward", "owner", "icon", "color", "marked_unread", "attention"];
+
     pub(crate) fn validate(&self) -> anyhow::Result<()> {
         if let Some(Some(zoom)) = self.zoom {
             anyhow::ensure!(
@@ -283,6 +305,15 @@ impl TabStateUpdate {
         }
         if let Some(Some(icon)) = &self.icon {
             crate::workspace_registry::presentation_store::validate_icon_value(icon)?;
+        }
+        if let Some(Some(color)) = &self.color {
+            // The nine palette tokens only: the tab draws a palette color's glass tint.
+            let palette = crate::workspace_registry::presentation_store::TAB_GROUP_COLORS;
+            anyhow::ensure!(
+                palette.contains(&color.as_str()),
+                "bad request: tab color must be one of {}",
+                palette.join(", ")
+            );
         }
         if let Some(Some(reason)) = &self.attention {
             anyhow::ensure!(
@@ -349,6 +380,10 @@ fn update_tab_state_at_time(
         transaction
             .execute("UPDATE tab_state SET icon = ?2 WHERE tab_id = ?1", params![tab_id, icon])?;
     }
+    if let Some(color) = &update.color {
+        transaction
+            .execute("UPDATE tab_state SET color = ?2 WHERE tab_id = ?1", params![tab_id, color])?;
+    }
     if let Some(change) = &update.emulation {
         let stored = crate::state::browser_devices::stored_emulation(transaction, tab_id, change)?;
         transaction.execute(
@@ -407,7 +442,7 @@ fn drop_empty_tab_state_row(transaction: &Transaction<'_>, tab_id: &str) -> anyh
         "DELETE FROM tab_state
          WHERE tab_id = ?1 AND zoom IS NULL AND back_json IS NULL AND forward_json IS NULL
            AND icon IS NULL AND emulation_json IS NULL AND marked_unread IS NULL
-           AND attention_json IS NULL",
+           AND attention_json IS NULL AND color IS NULL",
         [tab_id],
     )?;
     Ok(())
@@ -663,3 +698,7 @@ mod marked_unread_tests;
 #[cfg(test)]
 #[path = "tab_state_store_attention_tests.rs"]
 mod attention_tests;
+
+#[cfg(test)]
+#[path = "tab_state_store_color_tests.rs"]
+mod color_tests;

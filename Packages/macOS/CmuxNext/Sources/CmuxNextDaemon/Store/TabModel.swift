@@ -65,6 +65,8 @@ public final class TabModel: Identifiable {
     /// The icon the user set on the tab record (`tab.update {icon}`; the shared icon
     /// wire string: one emoji or an SF Symbol name). Nil shows the tab kind's icon.
     public internal(set) var userIcon: String?
+    /// The tab's own color (`tab.update {color}`, tab-color-v1, a palette token), drawn as a colored screen's glass tint.
+    public internal(set) var color: String?
     /// The device a browser tab emulates, as the daemon resolved it
     /// (`extra.emulation`, browser-devices-v1); the engine applies it as is.
     public internal(set) var emulation: JSONValue?
@@ -300,25 +302,6 @@ public final class TabModel: Identifiable {
     /// of ``agentSession`` hears ids read after the tree arrived.
     var formerLocalHosts: [String: String] = [:]
 
-    /// The app an app tab shows (a frontend tab of an app workspace, `app-screens-v1`).
-    public var appTab: AppTabRef? {
-        kind == .browser ? app : nil
-    }
-
-    /// The page id of a page tab (a conversation tab with a page source, `page-tabs-v1`: the
-    /// App Store, Settings); nil for every other tab.
-    public var page: String? {
-        kind == .conversation ? conversation?.page : nil
-    }
-
-    /// Home's docked chat page tab (`WorkspaceModel.homeDockPage`), where a Chief's turns post.
-    public var isHomeDockPage: Bool { page == WorkspaceModel.homeDockPage }
-
-    /// What a page tab shows (`page-tab-route-v1`); nil for none or any other tab.
-    public var pageRoute: String? {
-        kind == .conversation ? conversation?.route : nil
-    }
-
     init(_ s: TabSnapshot) {
         id = Self.identity(s)
         snapshot = s
@@ -414,6 +397,7 @@ public final class TabModel: Identifiable {
         let record = record ?? SessionStateMirror.TabRecord()
         if zoom != record.zoom { zoom = record.zoom }
         if userIcon != record.icon { userIcon = record.icon }
+        if color != record.color { color = record.color }
         if emulation != record.emulation { emulation = record.emulation }
         if recordAttention != record.attention { attentionGeneration &+= 1 }
         recordAttention = record.attention

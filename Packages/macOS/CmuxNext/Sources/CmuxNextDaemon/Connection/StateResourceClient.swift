@@ -289,8 +289,9 @@ extension StateResourceClient {
         try await stateMutation(pinned ? "tab.pin" : "tab.unpin", ["tab": .string(tab.rawValue)])
     }
 
-    /// The tab record's zoom, user icon and a browser tab's back/forward lists (`tab.update`).
+    /// The tab record's zoom, user icon, color and a browser tab's back/forward lists (`tab.update`).
     public func updateTabRecord(_ tab: ResourceID, zoom: FieldUpdate<Double> = .unchanged, icon: FieldUpdate<String> = .unchanged,
+                                color: FieldUpdate<String> = .unchanged,
                                 back: [String]? = nil, forward: [String]? = nil, markedUnread: Bool? = nil,
                                 attentionRequestID: String? = nil) async throws {
         var params: [String: JSONValue] = ["tab": .string(tab.rawValue)]
@@ -303,6 +304,8 @@ extension StateResourceClient {
         }
         Self.field(zoom, into: &params, "zoom") { .number($0) }
         Self.field(icon, into: &params, "icon") { .string($0) }
+        // tab-color-v1: the caller checks the capability; an older daemon refuses the field.
+        Self.field(color, into: &params, "color") { .string($0) }
         if let back { params["back"] = .array(back.suffix(20).map { .string($0) }) }
         if let forward { params["forward"] = .array(forward.prefix(20).map { .string($0) }) }
         try await stateMutation("tab.update", params, requiring: attentionRequestID == nil ? nil : DaemonCapability.tabAttentionRequestID.rawValue)

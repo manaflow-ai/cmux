@@ -97,7 +97,7 @@ extension DaemonStore {
         case .moveTab(let surface, let toPane, _):
             guard let from = ofSurface(surface), let to = workspace(containing: toPane)?.handle else { return nil }
             return [from, to]
-        case .renameTab(let surface, _), .setTabPinned(let surface, _):
+        case .renameTab(let surface, _), .setTabPinned(let surface, _), .setTabColor(let surface, _):
             return ofSurface(surface).map { [$0] }
         case .renameWorkspace(let key, _), .setWorkspaceColor(let key, _), .moveWorkspace(let key, _), .setWorkspaceGroup(let key, _), .placeWorkspace(let key, _, _):
             return workspace(key: key).map { [$0.handle] }

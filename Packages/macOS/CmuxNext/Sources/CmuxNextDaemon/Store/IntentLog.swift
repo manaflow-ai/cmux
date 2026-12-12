@@ -7,6 +7,7 @@ enum IntentUndo: Equatable {
     case moveTab(surface: SurfaceID, fromPane: PaneID, fromIndex: Int, toPane: PaneID)
     case tabName(surface: SurfaceID, name: String?)
     case tabPinned(surface: SurfaceID, pinned: Bool)
+    case tabColor(surface: SurfaceID, color: String?)
     case paneName(pane: PaneID, name: String?)
     case screenName(screen: ScreenID, name: String?)
     case screenColor(screen: ScreenID, color: String?)

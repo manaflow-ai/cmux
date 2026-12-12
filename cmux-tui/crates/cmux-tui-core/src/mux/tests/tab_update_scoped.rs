@@ -165,6 +165,12 @@ fn updates() -> Vec<Update> {
             value: json!(1.5),
             shown: |extra: &Value| extra["zoom"] == 1.5,
         },
+        Update {
+            name: "color",
+            field: "color",
+            value: json!("purple"),
+            shown: |extra: &Value| extra["color"] == "purple",
+        },
     ]
 }
 
@@ -269,4 +275,33 @@ fn a_tab_update_does_no_session_sized_work_on_60_workspaces() {
 fn a_tab_update_does_no_session_sized_work_on_826_workspaces() {
     let failures = tab_updates(826);
     assert!(failures.is_empty(), "826 workspaces: {failures:#?}");
+}
+
+/// `tab-color-v1`: a `color` that is not a string or null, or not a palette token, is refused and
+/// leaves the tab's color as it was (a lax parse read `5` as a clear).
+#[test]
+fn a_bad_tab_color_is_refused_and_keeps_the_color() {
+    let (mux, root, panes) = session(2);
+    let tab = first_tab(&mux, panes[0]);
+    // `Ok` with `ok: true` applied the color; a refusal is an `Err` or a reply without `ok: true`.
+    let send = |value: Value, key: &str| -> bool {
+        let request = json!({
+            "protocol": "cmux.protocol/2", "type": "request", "id": key, "operation": "tab.update",
+            "idempotency_key": key,
+            "params": {"machine": "current", "session": "current", "tab": tab, "color": value},
+        });
+        crate::resource_router::handle_resource_message(&mux, &request.to_string())
+            .is_ok_and(|reply| reply["ok"] == true)
+    };
+    assert!(send(json!("blue"), "set"), "a palette color applies");
+    for (index, bad) in [json!(5), json!(true), json!({"c": 1}), json!("#7C3AED"), json!("magenta")]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(!send(bad.clone(), &format!("bad-{index}")), "{bad} must be refused");
+    }
+    let (row, _) = listed_tab(&mux, &tab);
+    assert_eq!(row["extra"]["color"], "blue", "a refused color keeps the tab's color: {row}");
+    stop_test_daemon(mux);
+    let _ = std::fs::remove_dir_all(&root);
 }

@@ -17,6 +17,7 @@ fn tab_marked_unread_column_is_added_and_an_empty_row_is_dropped() {
         let transaction = connection.transaction().unwrap();
         add_tab_marked_unread_column(&transaction).unwrap();
         add_tab_attention_column(&transaction).unwrap();
+        add_tab_color_column(&transaction).unwrap();
         transaction.commit().unwrap();
     }
     let count = |connection: &Connection| -> i64 {

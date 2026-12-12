@@ -14,6 +14,11 @@ use crate::server::page_listener::MuxPageListenerExt;
 /// (mux/browser_tab_create.rs). The CLI sends it only to a daemon that says so.
 pub const TAB_CREATE_BROWSER_AFTER_CAPABILITY: &str = "tab-create-browser-after-v1";
 
+/// A tab's own color: `color` (one of the nine palette tokens, or null to clear) on
+/// `tab.update` and the tab resource's `extra.color`. The app draws it as the same glass tint
+/// as a colored screen or workspace row.
+const TAB_COLOR_CAPABILITY: &str = "tab-color-v1";
+
 /// `tab.create_terminal` takes `after`, as `tab.create_browser` does: a tab of the target pane
 /// the new terminal goes right after (mux/resource_topology/terminal_tab_attach.rs). The CLI
 /// and MCP send it only to a daemon that says so.
@@ -433,6 +438,7 @@ pub(super) fn advertised_capabilities(
         WORKSPACE_KEEP_AWAKE_CAPABILITY,
         NOTIFICATION_MARK_UNREAD_CAPABILITY,
         TAB_MARK_UNREAD_CAPABILITY,
+        TAB_COLOR_CAPABILITY,
         TAB_ATTENTION_CAPABILITY,
         TAB_ATTENTION_REQUEST_ID_CAPABILITY,
         WORKSPACE_DESCRIPTION_CAPABILITY,

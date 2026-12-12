@@ -34,6 +34,10 @@ enum TabIconHandlers {
             guard let target = target(invocation, ctx) else { return }
             change(target, to: nil, origin: invocation.origin, ctx)
         })
+        registry.bindColorFamily("tab", colors: GroupColor.allCases.map(\.rawValue), invalid: { RefusalStrings.colorArgumentRequired },
+                                 target: { target($0, ctx).flatMap { ctx.require(DaemonCapability.tabColor.rawValue, on: $0.daemon) ? $0 : nil } }) {
+            $0.daemon.setTabColors(ctx.actingTabModels($2, $0.tab), $1) // on a selection: every selected tab, as Pin
+        }
     }
 
     /// A tab whose daemon stores tab records (state resources).

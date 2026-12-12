@@ -80,6 +80,7 @@ mod sidebar_priority;
 mod sidebar_section;
 mod stash;
 mod tab;
+mod tab_color;
 mod tab_group;
 mod tab_icon;
 mod tasks;
@@ -111,6 +112,7 @@ pub static GROUPS: &[&[Action]] = &[
     vertical_tabs::ACTIONS,
     agent_chat_rail::ACTIONS,
     cmux_remote::ACTIONS,
+    tab_color::ACTIONS,
     tab_icon::ACTIONS,
     resource::ACTIONS,
     home::ACTIONS,

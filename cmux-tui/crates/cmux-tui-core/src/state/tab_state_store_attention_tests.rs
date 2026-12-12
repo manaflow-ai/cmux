@@ -10,7 +10,7 @@ fn tab_attention_column_is_added_and_cleared_by_clear_or_close() {
         .execute_batch(
             "CREATE TABLE tab_state (tab_id TEXT PRIMARY KEY NOT NULL, zoom REAL,
                    back_json TEXT, forward_json TEXT, icon TEXT, emulation_json TEXT,
-                   marked_unread INTEGER);",
+                   marked_unread INTEGER, color TEXT);",
         )
         .unwrap();
     for _ in 0..2 {
@@ -74,7 +74,7 @@ fn a_navigation_clears_only_a_mark_set_on_another_page() {
         .execute_batch(
             "CREATE TABLE tab_state (tab_id TEXT PRIMARY KEY NOT NULL, zoom REAL,
                    back_json TEXT, forward_json TEXT, icon TEXT, emulation_json TEXT,
-                   marked_unread INTEGER, attention_json TEXT);",
+                   marked_unread INTEGER, attention_json TEXT, color TEXT);",
         )
         .unwrap();
     let mark = |reason: &str, page: Option<&str>| TabStateUpdate {

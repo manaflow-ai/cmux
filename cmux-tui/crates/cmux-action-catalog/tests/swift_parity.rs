@@ -656,6 +656,15 @@ fn awaiting_family_repin(rust: &mut Value, swift: &Value) {
                 list.retain(|m| !m.as_str().is_some_and(|m| listed(ids, m)));
             }
         }
+        // A family this crate added, whose members all wait, waits with them: the dump has none.
+        let dumped = swift["palette"]["families"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(|f| f["id"] == *family));
+        if !dumped && let Some(all) = rust["palette"]["families"].as_array_mut() {
+            all.retain(|f| {
+                f["id"] != *family || f["members"].as_array().is_some_and(|m| !m.is_empty())
+            });
+        }
         // A member's row derives its family and its tier (a family member is niche) from the
         // list: those two take the dump's values, every other field is still compared.
         let dump = |id: &str| {
@@ -1033,7 +1042,16 @@ fn new_rows_in_handler_coverage_categories_have_an_app_binding() {
         .map(|a| a.id)
         .filter(|id| {
             let literal = format!("\"{id}\"");
-            !binders.iter().any(|text| text.contains(&literal))
+            // `ActionRegistry.bindColorFamily("<prefix>", ...)` binds `<prefix>.setColor`,
+            // `<prefix>.clearColor` and every `<prefix>.color.<name>` (one shared path).
+            let family = id
+                .strip_suffix(".setColor")
+                .or_else(|| id.strip_suffix(".clearColor"))
+                .or_else(|| id.split_once(".color.").map(|(prefix, _)| prefix))
+                .map(|prefix| format!("bindColorFamily(\"{prefix}\""));
+            !binders.iter().any(|text| {
+                text.contains(&literal) || family.as_ref().is_some_and(|call| text.contains(call))
+            })
         })
         .collect();
     assert!(
