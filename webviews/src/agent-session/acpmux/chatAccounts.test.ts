@@ -148,6 +148,25 @@ describe("mergePickerAccounts", () => {
     expect(apiGroup.members).toHaveLength(1);
   });
 
+  // Settings stores the email it showed for an account. A setup token's email is the login of
+  // its organization on this Mac, which can sign out: the picker shows only what the daemon says.
+  test("a setup token never takes an email Settings stored for it", () => {
+    const accounts = [
+      { id: "claude-token", name: "Claude Code token", kind: "claude-token", signedIn: true, enabled: true },
+      { id: "claude-2", name: "Claude 2", kind: "direct-subscription", signedIn: true, enabled: true },
+    ];
+    const groups = mergePickerAccounts({
+      list: { family: "claude", active: "claude-token", accounts },
+      scope: "claude",
+      accountEmails: { "claude-token": "old@cmux.dev", "claude-2": "work@cmux.dev" },
+      builtinSignedIn: false,
+      includeBuiltin: false,
+    });
+    const emailOf = (id: string) => groups.find((g) => g.primary.routeId === id)!.primary.email;
+    expect(emailOf("claude-token")).toBeUndefined();
+    expect(emailOf("claude-2")).toBe("work@cmux.dev");
+  });
+
   test("picks signed-in subscription over signed-out built-in when sharing an email", () => {
     const groups = mergePickerAccounts({
       list: {

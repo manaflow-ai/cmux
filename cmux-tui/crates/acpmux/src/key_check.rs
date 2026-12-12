@@ -193,20 +193,50 @@ fn probe(
 /// Asks PROVIDER (at BASE, else [`default_base`]) whether KEY is good. A key of the wrong shape is
 /// refused without a request; a provider with no known base is `Unreachable` (save anyway).
 pub async fn check(provider: &str, key: &str, base: Option<&str>, timeout: Duration) -> Verdict {
+    check_with_org(provider, key, base, timeout).await.0
+}
+
+/// The header Anthropic names a key's organization in, on every answer to that key.
+const ANTHROPIC_ORG_HEADER: &str = "anthropic-organization-id";
+
+/// [`check`], and the organization Anthropic names for a key it accepted
+/// (`anthropic-organization-id`). A Claude Code setup token has no profile scope, so this id is
+/// the one thing that says whose it is (`server/claude_token_identity.rs`).
+pub async fn check_with_org(
+    provider: &str,
+    key: &str,
+    base: Option<&str>,
+    timeout: Duration,
+) -> (Verdict, Option<String>) {
+    let (verdict, org) = match answer(provider, key, base, timeout).await {
+        Ok(found) => found,
+        Err(verdict) => (verdict, None),
+    };
+    let org = org.filter(|_| verdict == Verdict::Ok && provider == "anthropic");
+    (verdict, org)
+}
+
+/// The provider's answer and its organization header, or the verdict that needed no answer.
+async fn answer(
+    provider: &str,
+    key: &str,
+    base: Option<&str>,
+    timeout: Duration,
+) -> Result<(Verdict, Option<String>), Verdict> {
     if !shape_ok(provider, key) {
-        return Verdict::BadShape;
+        return Err(Verdict::BadShape);
     }
     if provider == "anthropic" && key.starts_with(MODEL_STUB_CLAUDE_TOKEN_PREFIX) {
-        return Verdict::Unreachable(
+        return Err(Verdict::Unreachable(
             "the model stub's made-up login: not asked of Anthropic".into(),
-        );
+        ));
     }
     #[cfg(test)]
     let overridden = test_base::get();
     #[cfg(test)]
     let base = base.or(overridden.as_deref());
     let Some(base) = base.or_else(|| default_base(provider)) else {
-        return Verdict::Unreachable("no check for this provider".into());
+        return Err(Verdict::Unreachable("no check for this provider".into()));
     };
     let base = base.trim_end_matches('/');
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -218,23 +248,31 @@ pub async fn check(provider: &str, key: &str, base: Option<&str>, timeout: Durat
         .build()
     {
         Ok(client) => client,
-        Err(_) => return Verdict::Unreachable("cannot make the request".into()),
+        Err(_) => return Err(Verdict::Unreachable("cannot make the request".into())),
     };
     let response = match probe(provider, base, key, &client).send().await {
         Ok(response) => response,
         Err(e) if e.is_timeout() => {
-            return Verdict::Unreachable(format!("no answer in {} s", timeout.as_secs()));
+            return Err(Verdict::Unreachable(format!("no answer in {} s", timeout.as_secs())));
         }
-        Err(_) => return Verdict::Unreachable("not reached".into()),
+        Err(_) => return Err(Verdict::Unreachable("not reached".into())),
     };
     let status = response.status().as_u16();
-    match status {
+    let org = response
+        .headers()
+        .get(ANTHROPIC_ORG_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|org| !org.is_empty() && org.len() <= 128)
+        .map(str::to_owned);
+    let verdict = match status {
         200..=299 => Verdict::Ok,
         401 | 403 => Verdict::BadKey(status),
         // Google and xAI answer a key they do not know with 400.
         400 if matches!(provider, "google" | "xai") => Verdict::BadKey(status),
         _ => Verdict::Unreachable(format!("HTTP {status}")),
-    }
+    };
+    Ok((verdict, org))
 }
 
 /// Tests: where [`check`] asks when its caller names no base, on this thread, so a handler test

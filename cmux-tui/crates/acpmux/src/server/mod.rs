@@ -71,6 +71,7 @@ mod chat_windows;
 mod chatgpt_import_tests;
 mod chats;
 mod chunk_deltas;
+mod claude_token_identity;
 pub(crate) mod client_features;
 mod client_request;
 #[cfg(test)]

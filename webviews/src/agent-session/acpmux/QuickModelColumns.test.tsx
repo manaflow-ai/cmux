@@ -2781,6 +2781,36 @@ test("signed-out Codex with in-place signIn opens AddAccountPanel instead of ste
   expect(terminalLogins).toBe(0);
 });
 
+// A Claude setup token's row read "Claude Code token" beside rows that show an email. The daemon
+// now names the login on this Mac of the token's organization, and the row shows that email; a
+// token whose account is unknown, or one the person named, keeps its name.
+test("a setup token's row shows its account's email, and stays a row of its own", async () => {
+  await openMenu([claude, codex], "medium", undefined, {
+    family: "claude",
+    accounts: {
+      family: "claude",
+      active: "claude-token",
+      scope: "chat",
+      accounts: [
+        { id: "claude-token", name: "Claude Code token", kind: "claude-token", email: "work@cmux.dev" },
+        { id: "c2", name: "Claude 2", kind: "direct-subscription", email: "work@cmux.dev" },
+        { id: "claude-token-2", name: "Claude Code token", kind: "claude-token" },
+        { id: "claude-token-3", name: "Team token", kind: "claude-token", email: "team@cmux.dev" },
+      ],
+    },
+  });
+  await openCard();
+  const shown = [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")].map((row) => [
+    row.querySelector(".acpmux-cols-name")?.textContent,
+    row.querySelector(".acpmux-cols-acct-sub")?.textContent ?? null,
+  ]);
+  expect(shown).toContainEqual(["work@cmux.dev", "Setup token"]);
+  // The login of the same email is another credential: the token never merges into it.
+  expect(shown).toContainEqual(["work@cmux.dev", null]);
+  expect(shown).toContainEqual(["Claude Code token", "Setup token"]);
+  expect(shown).toContainEqual(["Team token", "team@cmux.dev"]);
+});
+
 test("subscription rows show no plan line (not the plan, Subscription or OAuth)", async () => {
   await openMenu([claude, codex], "medium", undefined, {
     family: "claude",

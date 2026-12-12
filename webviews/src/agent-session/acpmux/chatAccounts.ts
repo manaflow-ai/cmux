@@ -286,6 +286,20 @@ export function readChatAccounts(reply: unknown, requestedFamily?: string): Chat
 
 /// One candidate backing a visible account row in the model picker: either the harness's built-in
 /// CLI login (`routeId: null`) or an acpmux route (`routeId: account.id`).
+/**
+ * The email Settings stored for an account, for a list that names none. A setup token never
+ * takes it: its email is the daemon's answer each time (the login of the token's organization
+ * on this Mac), so a stored one would still name a login that signed out or a token that was
+ * replaced.
+ */
+export function storedAccountEmail(
+  account: Pick<ChatAccount, "id" | "kind">,
+  accountEmails: Readonly<Record<string, string>>,
+): string | undefined {
+  if (account.kind === "claude-token") return undefined;
+  return accountEmails[account.id]?.trim() || undefined;
+}
+
 export type PickerAccountCandidate =
   | {
       kind: "builtin";
@@ -373,7 +387,7 @@ export function mergePickerAccounts({
   }
 
   for (const choice of choices) {
-    const email = choice.email?.trim() || accountEmails[choice.id]?.trim() || undefined;
+    const email = choice.email?.trim() || storedAccountEmail(choice, accountEmails);
     const mergeable =
       choice.kind !== "direct-api-key" && choice.kind !== "claude-token" && !isModelRouterKind(choice.kind);
     const signedIn = choice.signedIn !== false;
