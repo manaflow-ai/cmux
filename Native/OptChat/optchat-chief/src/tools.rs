@@ -2211,7 +2211,22 @@ fn connection(conn: UnixStream, served: &Served) {
                         key,
                         queue,
                     }) => match &served.orchestrator {
-                        Some(o) => o.tell_with(&id, &message, key.as_deref(), queue),
+                        Some(o) => {
+                            let told = o.tell_with(&id, &message, key.as_deref(), queue);
+                            // One inbox model (peer_chiefs.rs `mirror_tell`): the
+                            // tell is mirrored into the subagent's hub box, off
+                            // this thread so the hub never slows or fails it.
+                            if told.is_ok()
+                                && let Some(peers) = served.peers.clone()
+                            {
+                                std::thread::spawn(move || {
+                                    if let Err(e) = peers.mirror_tell(&id, &message, key.as_deref()) {
+                                        eprintln!("optchat-chief: tell mirror to the hub: {e}");
+                                    }
+                                });
+                            }
+                            told
+                        }
                         None => Err("this Chief host runs no subagents".to_owned()),
                     },
                     Ok(Call::React { id, reaction }) => match &served.orchestrator {

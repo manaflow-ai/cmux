@@ -19,6 +19,11 @@
 //! - `tell("chief:<peer>", message)` posts `{text, key}` to `agent:<peer>`
 //!   with `reply_to: agent:<me>`; its reply comes back as a note.
 //! - `chiefs` (list) shows each peer with `"remote": true`.
+//! - Every `tell` to one of this Chief's own subagents is mirrored into the
+//!   hub box `agent:<me>.<id>` (`mirror_tell`), so Mac and cloud agents
+//!   share one inbox model: a subagent's messages are readable on the hub
+//!   like a peer Chief's. `<me>.` keeps two Chiefs' `a1` apart. Best effort:
+//!   the tell itself never waits on or fails for the hub.
 //!
 //! The token is an agent-hub token (a chained HMAC with `box=` and `can=`
 //! caveats) whose subject is `<me>`; it is read from its file at each call
@@ -364,6 +369,38 @@ impl PeerChiefs {
             peer.id(),
             peer.id()
         ))
+    }
+
+    /// The hub box a subagent `id` of this Chief is mirrored into:
+    /// `agent:<me>.<id>`, or None when the name is not a hub name.
+    pub fn mirror_box(&self, id: &str) -> Option<String> {
+        let name = format!("{}.{}", self.config.me, id.trim().to_ascii_lowercase());
+        valid_name(&name).then(|| format!("agent:{name}"))
+    }
+
+    /// A `tell` this Chief sent its subagent `id`, posted to its hub box
+    /// (`mirror_box`) as `{text, key, from: "chief:<me>", mirror: true}` with
+    /// `reply_to: agent:<me>`. Returns the hub seq.
+    pub fn mirror_tell(&self, id: &str, message: &str, key: Option<&str>) -> Result<u64, String> {
+        let Some(to) = self.mirror_box(id) else {
+            return Err(format!("mirror: {id} is not a hub name"));
+        };
+        let text: String = if message.len() > MAX_TEXT {
+            let mut end = MAX_TEXT;
+            while !message.is_char_boundary(end) {
+                end -= 1;
+            }
+            message[..end].to_owned()
+        } else {
+            message.to_owned()
+        };
+        let mut body =
+            json!({"text": text, "from": format!("{PREFIX}{}", self.config.me), "mirror": true});
+        if let Some(key) = key {
+            body["key"] = json!(key);
+        }
+        let posted = self.hub.post(&to, &body, &self.inbox())?;
+        Ok(posted.get("seq").and_then(Value::as_u64).unwrap_or(0))
     }
 
     /// The `chiefs` list entries of the peers.
@@ -808,6 +845,26 @@ mod tests {
             Some(Path::new("/home/u")),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_subagent_tell_is_mirrored_into_its_own_hub_box() {
+        let hub = Arc::new(FakeHub::default());
+        let p = PeerChiefs::new(config(), hub.clone());
+        assert_eq!(p.mirror_tell("a12", "fix the test", Some("k9")).unwrap(), 1);
+        assert_eq!(p.mirror_box("A3").as_deref(), Some("agent:mac-chief.a3"));
+        assert!(p.mirror_tell("bad id!", "x", None).is_err());
+        let long = "é".repeat(MAX_TEXT);
+        p.mirror_tell("a1", &long, None).unwrap();
+        let boxes = hub.boxes.lock().unwrap();
+        assert_eq!(boxes.len(), 2);
+        assert_eq!(boxes[0].0, "agent:mac-chief.a12");
+        assert_eq!(boxes[0].1["reply_to"], "agent:mac-chief");
+        assert_eq!(boxes[0].1["body"]["text"], "fix the test");
+        assert_eq!(boxes[0].1["body"]["key"], "k9");
+        assert_eq!(boxes[0].1["body"]["from"], "chief:mac-chief");
+        assert_eq!(boxes[0].1["body"]["mirror"], true);
+        assert!(boxes[1].1["body"]["text"].as_str().unwrap().len() <= MAX_TEXT);
     }
 
     #[test]
