@@ -293,6 +293,7 @@ mod offer_results;
 mod offers;
 pub(crate) mod op_once;
 pub(crate) mod open_delivery;
+mod open_ended;
 mod outage;
 pub(crate) mod outbox;
 #[cfg(test)]

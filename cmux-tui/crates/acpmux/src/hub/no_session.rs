@@ -115,6 +115,9 @@ impl Hub {
         if !current {
             return;
         }
+        // Messages its sessions took that ended while the link was down bounce now
+        // (`hub/open_ended.rs`).
+        self.bounce_open_to_ended(peer);
         // Messages waiting for a name this list has go now, not after the rest of their retry
         // delay (`server/outbox.rs` `deliver`).
         self.outbox.note_peer_ready(peer);
