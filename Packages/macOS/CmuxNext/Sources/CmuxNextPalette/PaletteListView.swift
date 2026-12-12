@@ -250,7 +250,7 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
     func prepareForOffscreenCapture() {
         tile()
         layoutSubtreeIfNeeded()
-        contentView?.layoutSubtreeIfNeeded()
+        contentView.layoutSubtreeIfNeeded()
         documentView?.layoutSubtreeIfNeeded()
 
         let views: [NSView] = [self, contentView, documentView].compactMap { $0 }
