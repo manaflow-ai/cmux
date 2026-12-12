@@ -181,6 +181,7 @@ key = "cmux.acpmux.detail"
 
 [[storage_key]]
 key = "cmux.acpmux.cloud.signedIn"
+retired = "a cached Cloud sign-in flag; #75543 reads sign-in from the daemon live, so a lost value is re-read at launch and costs no work"
 
 [[storage_key]]
 key = "cmux.acpmux.cloudLastPick"
@@ -481,3 +482,15 @@ const = "formatVersion"
 name = "NativeBrowserTabsDisk#formatVersion"
 policy = "rebuild"
 why = "the iPhone's memory of the Macs' browser tabs (tabs.sqlite: pages shown, tabs already placed, Macs listed): a database of another version or one that is not a database is deleted and made again, and every Mac is then listed as if for the first time, so its open tabs stay where they are; no work lost"
+
+[[storage_key]]
+key = "cmux.accountEmails.v1"
+
+[[storage_key]]
+key = "cmux.accountLabels.v1"
+
+[[storage_key]]
+key = "cmux.acpmux.cloudOptionsByProject"
+
+[[storage_key]]
+key = "cmux.settings.recentWallpapers"
