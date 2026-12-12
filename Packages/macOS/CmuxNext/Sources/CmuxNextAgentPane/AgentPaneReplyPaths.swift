@@ -220,6 +220,20 @@ nonisolated struct AgentPaneReplyPaths {
         return resolve(text, inside: roots + imageRoots)
     }
 
+    static let htmlExtensions: Set<String> = ["html", "htm"]
+
+    static func isHTMLPath(_ text: String) -> Bool {
+        guard let path = imagePath(text) else { return false }
+        return htmlExtensions.contains((path as NSString).pathExtension.lowercased())
+    }
+
+    /// Resolves a local HTML file for a path-backed `render` card (`render.load`) with the
+    /// read-only image roots (workspace/session, `/tmp`, home) while keeping deny-list checks.
+    func resolveRenderHTML(_ text: String) -> Resolved? {
+        guard Self.isHTMLPath(text) else { return nil }
+        return resolve(text, inside: roots + imageRoots)
+    }
+
     /// Resolves a path a reply names the way the pane shows it: an image with ``resolveImage(_:)``, a
     /// video with ``resolveVideo(_:)`` (it plays from there), anything else inside the roots. One
     /// answer for `link.inspect`'s place, Open, Reveal and a drag, so a chip the page draws as

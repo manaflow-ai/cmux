@@ -1768,7 +1768,7 @@ fn render_shows_a_page_in_the_chat_without_reaching_an_owner() {
     let mut server = Server::new(Fake::default(), None);
     let tools = server.list();
     let tool = tools.iter().find(|tool| tool["name"] == "render").expect("render is listed");
-    assert_eq!(tool["inputSchema"]["required"], json!(["html"]));
+    assert!(tool["inputSchema"]["properties"].get("path").is_some());
     let sent = server.backend.sent.borrow().len();
 
     let page = "<title>Desk clamp</title><canvas></canvas>";
