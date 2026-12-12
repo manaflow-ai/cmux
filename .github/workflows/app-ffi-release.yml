@@ -749,7 +749,12 @@ jobs:
     # !cancelled(): the placement is an ancestor, and a failed placement must
     # not skip what follows a build that ran past it.
     if: ${{ !cancelled() && needs.build.result == 'success' && github.ref == 'refs/heads/feat-cmux-next' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # A size label that fits its RAM (2026-12-08, coordinator relaying Leo: "PUT THEM ON LINUX THEN WHY ARE THEY
+    # WAITING"). rustc of cmux-app-ffi peaks past 8 GiB: on cmux-linux an owned light slot (MemoryMax 4 GiB)
+    # or a small overflow (nscloud 4x8, job 147579285205: rustc SIGKILL) killed the compile. cmux-need-xl is the owned
+    # elastic need label with a 32 GiB floor (owned_elastic_runners LABEL_MEM_FLOOR, the sibling jobs' label); the
+    # overflow route takes only its large size, never the small one.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || 'cmux-need-xl' }}
     timeout-minutes: 45
     continue-on-error: true
     permissions:
@@ -766,8 +771,12 @@ jobs:
       - name: Unit-test the parity verdict
         run: python3 tests/test_ci_macho_parity.py
 
+      # Owned Linux runners have no sudo (their run user never does) and already carry these packages (the owned-host
+      # manifest, kept by owned-host-converge): an owned runner failed here on "sudo: a password is
+      # required" (job 147212968262). apt runs only for a package that is missing, on a runner that has sudo.
       - name: Install LLVM 19 and the cctools build dependencies
         run: |
+          set -euo pipefail
           need=(clang-19 lld-19 llvm-19 llvm-19-dev cmake ninja-build libblocksruntime-dev)
           if dpkg -s "${need[@]}" >/dev/null 2>&1; then
             echo "${need[*]}: already installed"
