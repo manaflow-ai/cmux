@@ -107,10 +107,13 @@ final class FFIMacLink: TimedMacLink, @unchecked Sendable {
     private let handle: LinkHandle
     private let observer: StateObserver
     private let tags: LinkTimelineTags
+    /// The link's bandwidth windows on the session timeline, for as long as this link lives.
+    private let bandwidth: LinkBandwidthTimeline
 
     init(handle: LinkHandle, transport: TransportKind, observer: StateObserver, tags: LinkTimelineTags) {
         self.handle = handle
         self.tags = tags
+        self.bandwidth = LinkBandwidthTimeline(handle: handle, tags: tags)
         self.transport = transport
         self.observer = observer
         self.states = observer.stream

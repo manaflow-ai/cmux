@@ -1,7 +1,7 @@
 {
   "kind": "timeline_event",
   "version": 1,
-  "description": "One step of a verbose session timeline, from the phone or the Mac's phone host. Accepted only from an account whose verified email is at manaflow.ai (telemetry.ts timelineAllowed). Fixed words, numbers and flags only: never a workspace name, path, chat or terminal content, key or token. Ids are SHA-256 prefixes (trace, peer, mac), random per session (launch, link_id) or the service's own request id.",
+  "description": "One step of a verbose session timeline, from the phone or the Mac's phone host. Accepted only from an account whose verified email is at manaflow.ai (telemetry.ts timelineAllowed). Fixed words, numbers and flags only: never a workspace name, path, chat or terminal content, key or token. Ids are SHA-256 prefixes (trace, peer, mac), random per session (launch, link_id) or the service's own request id. The `bandwidth` area is the link's windows (docs/OBSERVABILITY.md \"Bandwidth\"): rates in kilobits a second, a verdict and the lanes' queues, from each end for its own sending direction.",
   "fields": {
     "side": {
       "type": "code",
@@ -24,6 +24,7 @@
         "ui",
         "backend",
         "traffic",
+        "bandwidth",
         "hub",
         "meta"
       ]
@@ -131,6 +132,9 @@
       "values": [
         "bulk",
         "input",
+        "chat",
+        "body",
+        "list",
         "unknown"
       ]
     },
@@ -139,6 +143,49 @@
     },
     "request_id": {
       "type": "code"
+    },
+    "verdict": {
+      "type": "code",
+      "values": [
+        "idle",
+        "app_limited",
+        "link_limited",
+        "queue_limited",
+        "peer_limited"
+      ]
+    },
+    "waited": {
+      "type": "code",
+      "values": [
+        "bulk",
+        "input",
+        "chat",
+        "body",
+        "list",
+        "unknown"
+      ]
+    },
+    "behind": {
+      "type": "code",
+      "values": [
+        "bulk",
+        "input",
+        "chat",
+        "body",
+        "list",
+        "unknown"
+      ]
+    },
+    "radio": {
+      "type": "code",
+      "values": [
+        "5g",
+        "5g_nsa",
+        "lte",
+        "3g",
+        "2g",
+        "unknown"
+      ]
     },
     "ms": {
       "type": "number"
@@ -201,6 +248,60 @@
       "type": "number"
     },
     "max_ms": {
+      "type": "number"
+    },
+    "tx_kbps": {
+      "type": "number"
+    },
+    "tx_kbps_p50": {
+      "type": "number"
+    },
+    "tx_kbps_peak": {
+      "type": "number"
+    },
+    "tx_kbps_seen": {
+      "type": "number"
+    },
+    "tx_samples": {
+      "type": "number"
+    },
+    "tx_busy_ms": {
+      "type": "number"
+    },
+    "rx_kbps_p50": {
+      "type": "number"
+    },
+    "rx_kbps_peak": {
+      "type": "number"
+    },
+    "rtt_var_ms": {
+      "type": "number"
+    },
+    "rtt_min_ms": {
+      "type": "number"
+    },
+    "rtt_max_ms": {
+      "type": "number"
+    },
+    "pings": {
+      "type": "number"
+    },
+    "lost": {
+      "type": "number"
+    },
+    "peer_wait_ms": {
+      "type": "number"
+    },
+    "gaps": {
+      "type": "number"
+    },
+    "queued_bytes": {
+      "type": "number"
+    },
+    "queue_age_ms": {
+      "type": "number"
+    },
+    "blocked_ms": {
       "type": "number"
     },
     "vpn": {

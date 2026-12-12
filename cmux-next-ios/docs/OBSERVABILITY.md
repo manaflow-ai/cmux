@@ -191,6 +191,7 @@ production.
 | `ui` | `banner_shown`/`banner_hidden` + `state`, `phase`, `rule`, `reason`, `ms` shown; `chat_banner_*`; `rows` + `from`, `to`, `rule`; `dim_shown`/`dim_hidden` + `ms` | What the person saw, why, and for how long. |
 | `backend` | `call` + `route`, `status`, `error_code`, `request_id`, `ms` | The phone's calls to the cmux service. |
 | `traffic` | `window` + `service`, `bytes_in`, `bytes_out`, `ms` | What used the link, per service per 10 s, on each end. |
+| `bandwidth` | `link_window` + `verdict`, `waited`, `behind`, `tx_kbps`, `tx_kbps_p50`, `tx_kbps_peak`, `tx_samples`, `tx_busy_ms`, `tx_kbps_seen`, `rx_kbps_p50`, `rx_kbps_peak`, `rtt_ms`, `rtt_var_ms`, `rtt_min_ms`, `rtt_max_ms`, `pings`, `lost`, `peer_wait_ms`, `gaps`, `bytes_in`, `bytes_out`, `ms`, `path`, `route`, `transport`, and on the phone `network`, `radio`, `vpn`, `expensive`, `constrained`; `lane_window` + `lane`, `own_stream`, `bytes_in`, `bytes_out`, `queued_bytes`, `queue_age_ms`, `blocked_ms`, `ms` | What the link could carry and what waited behind what, per window, on each end ("Bandwidth" below). |
 | `meta` | `timeline_on`, `budget_used` | The timeline itself. |
 
 Not covered yet: the phone's own signaling socket and the service calls the Rust link core makes (ICE, signal
@@ -256,7 +257,21 @@ time, not by name (seen on the first real run, 2026-12-10).
 | `expensive` | flag | The system calls the path expensive (cellular, hotspot). |
 | `constrained` | flag | Low Data Mode. |
 | `resumed` | flag | A list read went on from where an earlier one stopped. |
-| `own_stream` | flag | The channel has its own stream on the link. |
+| `own_stream` | flag | The channel (or, in a `lane_window`, the lane) has its own stream on the link. |
+| `verdict` | code | What limited a bandwidth window: `idle`, `app_limited`, `link_limited`, `queue_limited`, `peer_limited`. |
+| `waited`, `behind` | code | `queue_limited` only: the lane that waited and the lane that was sending. |
+| `radio` | code | On cellular, the radio generation the system reports: `5g`, `5g_nsa`, `lte`, `3g`, `2g`, `unknown`. |
+| `tx_kbps` | number | This end's sending rate in kilobits a second: the bytes of the window's saturated seconds over their wire time. Absent when no second was saturated. |
+| `tx_kbps_p50`, `tx_kbps_peak` | number | The median and the best of those seconds. |
+| `tx_samples`, `tx_busy_ms` | number | How many seconds were saturated, and the writers' wire time in the window. |
+| `tx_kbps_seen` | number | The best second sent, saturated or not: a lower bound. |
+| `rx_kbps_p50`, `rx_kbps_peak` | number | What arrived: the median of the seconds that received 8 KB or more, and the best second. A lower bound; the peer's `tx_kbps` is the estimate of this direction. |
+| `rtt_var_ms`, `rtt_min_ms`, `rtt_max_ms` | number | With `rtt_ms` (smoothed, RFC 6298): its mean deviation, and the window's own least and greatest round trip. |
+| `pings`, `lost` | number | Keepalive pings sent in the window, and those given up (sent, never answered, no longer waiting). |
+| `peer_wait_ms` | number | Keystroke-to-echo time beyond the round trip: the peer's own delay. |
+| `gaps` | number | Readings that came late (the process slept); their rates are left out. |
+| `queued_bytes`, `queue_age_ms` | number | A lane's largest backlog in the window, and the longest its oldest frame had waited for the writer (sampled once a second). |
+| `blocked_ms` | number | Time the lane's senders waited for room in the window (the link's flow control). |
 | `ok` | flag | It worked. |
 
 ### Queries
@@ -302,8 +317,82 @@ Dataset by backend (`cmux-ios-telemetry-preview`, `cmux-ios-telemetry-prod`); `k
 | summarize n = count(), p50 = percentile(ms, 50), max_ms = max(ms) by route | sort by max_ms desc
 ```
 
+```kusto
+// 10. A person's bandwidth, by network and route (each end estimates its own sending direction)
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "bandwidth" and name == "link_window" and isnotnull(tx_kbps)
+| summarize windows = count(), p10 = percentile(tx_kbps, 10), p50 = percentile(tx_kbps, 50), p90 = percentile(tx_kbps, 90), rtt_p50 = percentile(rtt_ms, 50), lost = sum(lost), pings = sum(pings) by user_id, side, network, radio, vpn, ['path']
+
+// 11. What limited the link, and how often (count the verdicts)
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "bandwidth" and name == "link_window" and verdict != "idle"
+| summarize windows = count(), seconds = sum(ms) / 1000 by user_id, side, ['path'], verdict, waited, behind | sort by seconds desc
+
+// 12. Sessions where one lane waited behind another (our scheduling, not the link)
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "bandwidth" and name == "link_window" and verdict == "queue_limited"
+| summarize windows = count(), first = min(_time), last = max(_time) by trace, launch, side, waited, behind | sort by windows desc
+
+// 13. Queue wait against wire time, per lane: is it the link or our own queue
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "bandwidth" and name == "lane_window"
+| summarize windows = count(), bytes_out = sum(bytes_out), queue_age_p95 = percentile(queue_age_ms, 95), queued_max = max(queued_bytes), blocked_s = sum(blocked_ms) / 1000 by trace, side, lane, own_stream
+
+// 14. List load time against the throughput of the link it rode (the Mac sends the list)
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and ((area == "list" and name == "done") or (area == "bandwidth" and name == "link_window" and side == "mac" and isnotnull(tx_kbps)))
+| summarize list_ms = maxif(ms, area == "list"), rows = maxif(total_rows, area == "list"), mac_tx_kbps = percentileif(tx_kbps, 50, area == "bandwidth") by trace, bin(_time, 1m)
+| where isnotnull(list_ms) | sort by _time asc
+
+// 15. Relay share: how much of the time and of the bytes each path carried
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "bandwidth" and name == "link_window" and side == "phone"
+| summarize seconds = sum(ms) / 1000, bytes = sum(bytes_in) + sum(bytes_out) by user_id, ['path'], network
+```
+
 For query 2, add `or (area == "link" and name in ("phase", "down", "probe_failed"))`: a banner is recorded by the
 Workspaces screen that draws it, so on another screen the link's phase and the rows' dimming say the same thing.
+
+## Bandwidth (the session timeline's `bandwidth` area)
+
+Goal: say later, from the timeline alone, what a person's bandwidth was and what waited behind what. Same gate
+as the rest of the timeline (verified manaflow.ai accounts, fixed fields, the day's 4 MB, off in production).
+Built 2026-12-11.
+
+- **Where.** `cmux_mobile_link::bandwidth` (Rust), one implementation for both ends: the phone reads it through
+  `LinkHandle.bandwidthTick` (`LinkBandwidthTimeline.swift`), the Mac's phone host in `bandwidth.rs`. Each end
+  estimates its own sending direction; put the two ends' `link_window`s of one `trace` beside each other for both.
+- **Cost.** The send path adds to two atomics once per flushed batch of frames (6 ns measured) and the lane
+  counters keep one timestamp per queued frame. Nothing is recorded per frame or per packet. While the timeline is
+  on, each end reads the link's totals once a second (about 0.2 µs of arithmetic and three short locks) and closes
+  a window every 10 s with traffic, every 5 minutes without; a path change and the link's end close the window in
+  progress. While the timeline is off nothing is read.
+- **Throughput.** Bytes over the time the writer spent putting them on the wire (feed to flush), never bytes over
+  wall time, so an idle link does not read as slow. Only a second in which the writer was held for 500 ms or more
+  counts as a sample of the path (`tx_samples`); `tx_kbps` is those seconds' bytes over their wire time,
+  `tx_kbps_p50` and `tx_kbps_peak` their median and best. A window with no such second has no estimate, only
+  lower bounds (`tx_kbps_seen`, `rx_kbps_peak`).
+- **Queue wait against wire time.** `lane_window`: per lane, `queue_age_ms` is how long the oldest frame had
+  waited for the writer (our scheduling and the path together), `blocked_ms` how long senders waited for room
+  (the link's flow control), `tx_busy_ms` on the `link_window` the wire time. A lane gets its own record when it
+  queued or held something, and every lane does when more than one moved bytes.
+- **Verdict**, decided on the device in this order: `idle` (under 2 KB moved, nothing queued); `queue_limited`
+  (a lane's oldest frame waited 250 ms or more while another lane sent 64 KB or more and at least twice as much:
+  `waited` behind `behind`); `link_limited` (three or more saturated seconds, or senders held 500 ms, or a lane's
+  own backlog a second old); `peer_limited` (an echo took 300 ms longer than the round trip on a link that was
+  not held); else `app_limited` (the link had room).
+- **Lanes.** `bulk` and `input` today. The list rides the input stream (#79012), so it is not counted apart from
+  the terminal's input at this layer; the request's own `queued_ms` and `first_byte_ms` (area `request`) and the
+  list's pages (area `list`) say its time to first and last byte. `chat`, `body` and `list` are in the catalog for
+  the chat lanes' streams (cmux#80088), which fill the same `LaneStats`.
+- **Size.** A `link_window` is about 840 bytes sent, a `lane_window` about 630. A link that has room: 360 windows
+  an hour, 0.3 MB. A saturated link with two lanes: 0.76 MB an hour per end. Idle: 12 windows an hour, 10 KB. On
+  the phone a window that had room is high-volume: it stays in the ring but is no longer sent once 80 % of the
+  day's budget is used.
+- **How close.** On the link rig (`link_list_bench --bandwidth-s 60`, shaped TURN paths, 2026-12-11): each
+  window's `tx_kbps` against what the other end received in the same window, 119 windows in 21 runs: median
+  error 4 %, 90th percentile 23 %, 102 within 20 %. TURN over TLS and the 8 Mbit/s path: within 12 % in every
+  window. The 1.25 Mbit/s path over UDP (a drop-tail queue, with and without 2 % loss): median 10 to 23 % per
+  run. The windows a redial falls in are the outliers (up to 192 %): the estimate covers the seconds that were
+  saturated, the received bytes cover the whole window.
+- **Not measured.** The tunnel's congestion window and pacing rate (cmux-wg does not export them), retransmits
+  (the loss here is lost keepalive pings: one ping per 15 s, so a window sees at most a few), and time to first
+  byte per lane. The round trip is the link's own ping on the main stream, so on a saturated link it includes that
+  stream's queue (seconds, not the path's 65 ms): read `rtt_min_ms`, or the idle windows, for the path.
 
 ## Sentry
 

@@ -343,6 +343,18 @@ impl LinkMeter {
         self.add(now, 0, bytes as u64);
     }
 
+    /// Frame bytes sent and received since the link opened, the latest keystroke-to-echo time
+    /// and how many were taken ([`crate::bandwidth`]).
+    pub fn totals(&self) -> (u64, u64, Option<u32>, u64) {
+        let meters = self.lock();
+        (
+            self.sent.load(Ordering::Relaxed),
+            self.received.load(Ordering::Relaxed),
+            meters.echo.samples.back().copied(),
+            meters.echo.taken,
+        )
+    }
+
     /// A ping was answered after `rtt`.
     pub fn on_rtt(&self, rtt: Duration) {
         push_sample(&mut self.lock().rtt, millis(rtt));

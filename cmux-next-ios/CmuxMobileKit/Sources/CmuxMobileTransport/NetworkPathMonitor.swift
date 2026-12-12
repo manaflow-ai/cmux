@@ -86,7 +86,6 @@ public final class NetworkPathMonitor: @unchecked Sendable {
     /// carries it (a `utun`/`ipsec`/`ppp` interface first in line, or the path's "other" type), and the
     /// system's expensive and constrained flags. No interface name, address or gateway.
     static func timeline(_ path: NWPath, last: inout String) {
-        guard SessionTimeline.shared.isOn else { return }
         let satisfied = path.status == .satisfied
         let network: TimelineWord = !satisfied ? "none"
             : path.usesInterfaceType(.wifi) ? "wifi"
@@ -96,6 +95,9 @@ public final class NetworkPathMonitor: @unchecked Sendable {
             ["utun", "ipsec", "ppp", "tap", "tun"].contains { face.name.hasPrefix($0) }
         } ?? false
         let vpn = satisfied && (tunnel || path.usesInterfaceType(.other))
+        // Kept for the link's bandwidth windows, which name the network they travelled on.
+        LinkNetworkWords.shared.set(network: network, vpn: vpn, expensive: path.isExpensive, constrained: path.isConstrained)
+        guard SessionTimeline.shared.isOn else { return }
         let word = "\(network.value) \(vpn) \(path.isExpensive) \(path.isConstrained) \(path.availableInterfaces.count)"
         guard word != last else { return }
         let first = last.isEmpty
