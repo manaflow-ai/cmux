@@ -83,10 +83,6 @@ NSView* g_parent = nil;
 NSRect g_screen_rect = NSZeroRect;
 std::string g_pending_url;
 uint32_t g_context = 0;
-// Keep the transparent cmux blank visible until Chromium has finished the
-// first main-frame load. The layer-hosting API can provide a context before
-// the renderer has painted, which otherwise exposes its default white page.
-bool g_main_frame_ready = false;
 bool g_hosting_scheduled = false;
 std::vector<uint32_t> g_hop_us;
 int g_refused_frames = 0;
@@ -135,7 +131,7 @@ void ScheduleHosting() {
 
 void TryHosting() {
   g_hosting_scheduled = false;
-  if (g_context || !g_browser || !g_set_layer_hosting || !g_main_frame_ready) return;
+  if (g_context || !g_browser || !g_set_layer_hosting) return;
   uint32_t id = g_set_layer_hosting(g_browser->GetIdentifier(), 1);
   if (!id) return;  // the next tracker read, load state or geometry asks again
   g_context = id;
@@ -238,8 +234,14 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
   void OnTitleChange(CefRefPtr<CefBrowser>, const CefString& title) override {
     SendText(cmux_host::kTitle, title.ToString());
   }
-  void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool is_loading, bool, bool) override {
-    if (!is_loading) g_main_frame_ready = true;
+  void OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool is_loading, bool, bool) override {
+    // Keep the page canvas transparent while a navigation has no painted
+    // document yet. This preserves the pane's existing blank ground through
+    // both the initial host handoff and later navigations. Restore Chromium's
+    // normal page background after the load completes.
+    if (g_set_transparent_background) {
+      g_set_transparent_background(browser->GetIdentifier(), is_loading ? 1 : 0);
+    }
     ScheduleHosting();
   }
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus status, int, const CefString&) override {
