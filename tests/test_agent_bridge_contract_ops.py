@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Every op the app's agent page host serves (AgentPageOps.methods in AgentPageProvider.swift) is in
-schemas/agent-bridge/contract.json's ops.
+"""The native agent page host's AgentPageOps.methods and schemas/agent-bridge/contract.json's ops match.
 
 The Swift suite AgentBridgeContractTests and the webviews test agentBridgeContract.test.ts check the same table, but
 neither runs on a pull request that edits AgentPageProvider.swift: the file reaches more CmuxNext test targets than a
 pull request runs, so its Swift suites wait for the post-merge candidate, and the web test reads the files rather than
 importing them. #74614 added `annotations.changed` to the app with no contract row, and both tests were red on
 feat-cmux-next after it merged. This test spells every file the table is built from (TYPE_FILES), so
-python-tests-reading-changes (ci/steps.toml) runs it on any pull request that changes one of them.
+python-tests-reading-changes (ci/steps.d/) runs it on any pull request that changes one of them.
 
 The table is read from the Swift source: its literal ops, `Type.member` constants, the `for x in Enum.allCases` loop,
 and every `Type.methods` set it unions. A shape this reader does not know fails the test rather than being skipped."""
@@ -37,14 +36,8 @@ TYPE_FILES = {
         "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudEnvironmentRequest.swift",
     "AgentPaneCloudFolderEnvRequest": "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudFolderEnv.swift",
     "AgentPaneGitHubRequest": "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneGitHubRequest.swift",
-    "AgentPaneCloudReservationRequest":
-        "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudReservationRequest.swift",
-    "AgentPaneCloudTurnRewind": "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudTurnRewind.swift",
+    "AgentPaneRenderActionRequest": "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneRenderAction.swift",
     "AgentProjectPaletteRequest": "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentProjectPalette.swift",
-    "AgentPaneCloudSnapshotRequest":
-        "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudSnapshotRequest.swift",
-    "AgentPaneCloudSpareWarmRequest":
-        "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudSpareWarmRequest.swift",
 }
 
 TABLE_START = re.compile(r"static let methods: \[String: String\] = \{")
@@ -214,9 +207,9 @@ def page_ops(source: str, read: Callable[[str], str]) -> dict[str, str]:
     return ops
 
 
-def missing_from(contract_ops: dict[str, str], ops: dict[str, str]) -> dict[str, str]:
-    """The ops the contract does not list with the same bridge method."""
-    return {op: method for op, method in ops.items() if contract_ops.get(op) != method}
+def unmatched_rows(rows: dict[str, str], other: dict[str, str]) -> dict[str, str]:
+    """The ops that lack a matching bridge method in the other table."""
+    return {op: method for op, method in rows.items() if other.get(op) != method}
 
 
 def read_type(type_name: str) -> str:
@@ -231,12 +224,16 @@ def fixture_reader(files: dict[str, str]) -> Callable[[str], str]:
 
 
 class AgentBridgeContractOpsTests(unittest.TestCase):
-    def test_every_op_the_app_serves_is_in_the_contract(self) -> None:
+    def test_native_ops_match_the_contract(self) -> None:
         ops = page_ops((ROOT / PROVIDER).read_text(encoding="utf-8"), read_type)
         contract_ops = json.loads((ROOT / CONTRACT).read_text(encoding="utf-8"))["ops"]
-        missing = missing_from(contract_ops, ops)
-        rows = "\n".join(f'    "{op}": "{method}",' for op, method in sorted(missing.items()))
-        self.assertEqual(missing, {}, f"add to {CONTRACT} ops (AgentPageOps.methods serves them):\n{rows}")
+        for action, rows in (
+            ("add to", unmatched_rows(ops, contract_ops)),
+            ("remove from", unmatched_rows(contract_ops, ops)),
+        ):
+            with self.subTest(action=action):
+                lines = "\n".join(f'    "{op}": "{method}",' for op, method in sorted(rows.items()))
+                self.assertEqual(rows, {}, f"{action} {CONTRACT} ops:\n{lines}")
 
     def test_every_type_the_table_reads_has_its_file_listed(self) -> None:
         unlisted = types_read((ROOT / PROVIDER).read_text(encoding="utf-8")) - set(TYPE_FILES)
@@ -248,12 +245,12 @@ class AgentBridgeContractOpsTests(unittest.TestCase):
         expected = {
             "handshake": "ready", "session.persist": "chat.persistSession", "account.add": "account.add",
             "diag.flicker": "diag.flicker", "imessage.full_disk_access": "imessage.full_disk_access",
-            "imessage.status": "imessage.status", "chat.turnCheckpoint": "chat.turnCheckpoint",
-            "cloud.spare.warm": "cloud.spare.warm", "link.inspect": "link.inspect",
+            "imessage.status": "imessage.status", "cloud.github.setAuthMode": "cloud.github.setAuthMode",
+            "renderAction.openUrl": "renderAction.openUrl", "link.inspect": "link.inspect",
         }
         self.assertEqual({op: ops.get(op) for op in expected}, expected)
 
-    def test_an_op_added_without_a_contract_row_is_named(self) -> None:
+    def test_added_removed_and_renamed_rows_are_named(self) -> None:
         provider = r'''
     static let methods: [String: String] = {
         var methods = Dictionary(uniqueKeysWithValues: [
@@ -281,10 +278,14 @@ class AgentBridgeContractOpsTests(unittest.TestCase):
             "chat.turnCheckpoint", "handshake",
         })
         contract_ops = {op: method for op, method in ops.items() if op not in {"annotations.changed", "cloud.newThing"}}
-        self.assertEqual(missing_from(contract_ops, ops),
-                         {"annotations.changed": "annotations.changed", "cloud.newThing": "cloud.newThing"})
+        contract_ops["cloud.oldThing"] = "cloud.oldThing"
         contract_ops["handshake"] = "handshake"
-        self.assertIn("handshake", missing_from(contract_ops, ops))
+        self.assertEqual(unmatched_rows(ops, contract_ops), {
+            "annotations.changed": "annotations.changed", "cloud.newThing": "cloud.newThing", "handshake": "ready",
+        })
+        self.assertEqual(unmatched_rows(contract_ops, ops), {
+            "cloud.oldThing": "cloud.oldThing", "handshake": "handshake",
+        })
 
     def test_an_unknown_shape_fails_rather_than_skips(self) -> None:
         provider = '''
