@@ -28,7 +28,9 @@ final class ConversationImageLoader {
         if let cached = cache.object(forKey: key as NSString) { return cached }
         if let task = inFlight[key] { return await task.value }
         let session = session
+        let delay = max(0, UserDefaults.standard.double(forKey: "cmux-conversation-media-load-delay"))
         let task = Task<UIImage?, Never>.detached(priority: .userInitiated) {
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
             let data: Data?
             if attachment.kind == .video {
                 // A video draws its poster (made here, or read from the owner), never its bytes.
