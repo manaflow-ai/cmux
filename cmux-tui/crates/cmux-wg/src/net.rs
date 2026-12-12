@@ -431,8 +431,6 @@ struct Driver {
     negotiation: Negotiation,
     /// Ultra mode's Auto: off on a clean link, on from the first loss.
     auto: Option<AutoUltra>,
-    /// Resends made while the peer is silent, until the silence says loss or outage.
-    silent_resends: crate::silent_resends::SilentResends,
     /// Bound datagram-service ports.
     datagram_ports: HashMap<u16, mpsc::Sender<Datagram>>,
     watchdog: Watchdog,
@@ -615,7 +613,6 @@ impl Driver {
             pace_deadline: None,
             negotiation,
             auto,
-            silent_resends: Default::default(),
             datagram_ports: HashMap::new(),
             watchdog: Watchdog::default(),
             handshake_retry: HandshakeRetry::default(),

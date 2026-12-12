@@ -47,7 +47,6 @@ mod probing;
 mod send_gate;
 #[cfg(test)]
 mod send_gate_tests;
-mod silent_resends;
 mod single_path;
 mod stall_trace;
 mod stream;

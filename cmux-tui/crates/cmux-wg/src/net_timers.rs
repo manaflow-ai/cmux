@@ -205,8 +205,7 @@ impl Driver {
         let Some(auto) = self.auto.as_mut() else { return };
         let sample = self.underlay.take_loss();
         let now = Instant::now();
-        // Sent again while the peer is silent: loss or an outage, known when it is heard.
-        let resent = self.silent_resends.count(self.pacer.take_resent(), self.last_inbound, now);
+        let resent = self.pacer.take_resent();
         let was_on = auto.is_on();
         let changed = auto.observe(now, sample, resent);
         if !changed {

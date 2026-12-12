@@ -673,7 +673,8 @@ async fn main() {
     let server = FakeSignaling::start(FakeOptions::default()).await;
     let mac_id = uuid::Uuid::new_v4().to_string();
     let phone_id = uuid::Uuid::new_v4().to_string();
-    let lanes = args.policy == "after";
+    // `before-lanes`: what ships, with the three lanes open and idle (the lanes alone).
+    let lanes = args.policy == "after" || args.policy == "before-lanes";
     EPOCH.get_or_init(Instant::now);
     OUTAGE_EVERY_MS.store(args.outage_every_s * 1000, Ordering::Relaxed);
     OUTAGE_MS.store(args.outage_ms, Ordering::Relaxed);
@@ -752,7 +753,7 @@ async fn main() {
             .expect("dial");
     let link = connected.link.clone();
     let path = format!("{:?}", *connected.path.borrow());
-    let split = args.policy != "before";
+    let split = args.policy != "before" && args.policy != "before-lanes";
     let seen = Arc::new(Seen::default());
     let words = Arc::new(std::sync::Mutex::new(Words::default()));
     let media_began = Arc::new(AtomicU64::new(0));
