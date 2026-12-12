@@ -90,7 +90,11 @@ class RunnerSetTests(unittest.TestCase):
         jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
         job = jobs["changes"]
         runs_on = runs_on_text(job, "ci.yml#changes")
-        # It holds a long-lived secret (the router's App key) and its runs-on line says `# frozen-label`, so its push
+        # Before: "A re-run spills off cmux-linux to Namespace (2026-12-10, Leo: "overflow on namespace too";
+        # cmux#80361); the route below is attempt 1's." cmux#80765 asserted that spill for this job. Why it changed:
+        # the job holds a secret and its runs-on line is `# frozen-label`, and secret jobs stay on owned labels
+        # (cmux#79871), so the push route never had the rung and the assertion was red on feat-cmux-next.
+        # Now: it holds a long-lived secret (the router's App key) and its runs-on line says `# frozen-label`, so its push
         # route keeps the owned cmux-linux label on every attempt: no Namespace rung and no overflow read on it
         # (cmux#79871, tests/test_secret_jobs_owned_only_overflow.py; tests/test_ci_owned_linux_spill.py skips frozen
         # jobs the same way). Only the same-repo pull request's cmux-need-secret rung re-runs on Namespace (cmux#80171,
