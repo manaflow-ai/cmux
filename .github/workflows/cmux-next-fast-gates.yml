@@ -30,11 +30,8 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && format('cmux-next fast
 # success status with no gates run, on its own event and on each dispatch (the
 # panic ratchet's crates and baseline are gate inputs too).
 #
-# A dispatch also reruns the Rust panic ratchet (panic-ratchet) when the tip
-# lowered a rust-panic-baseline.json row of a crate the PR changes since its
-# merge base: cmux-tui-spec.yml's clippy job judged the PR against the old row,
-# so on 2026-10-30 #28182 and #28369 landed hits over rows lowered after their
-# checks ran. It lints those packages on the tip and on the merge and fails only
+# A dispatch runs the Rust panic ratchet alongside fast gates for crates the PR
+# changes since its merge base. It lints those packages on the merge and fails only
 # on counts over the tip's row that the tip does not already reach.
 #
 # Pull request code never runs next to a write token: `resolve` names the head
@@ -116,6 +113,7 @@ jobs:
       fast_gates: ${{ steps.resolve.outputs.gone == 'true' && 'false' || steps.route.outputs.fast_gates }}
       # A dispatch's Rust compile route (Route the compile on the merged tree): compile-rust runs on the merge.
       rust: ${{ steps.compile-route.outputs.rust }}
+      ratchet_candidate: ${{ steps.compile-route.outputs.ratchet_candidate }}
       # and its lockfile route: cargo-locks runs on the merge too.
       locks: ${{ steps.compile-route.outputs.locks }}
       # and its Swift route: compile-swift-tests reads the build fleet's test-target compile for the landing verdict.
@@ -532,6 +530,8 @@ jobs:
           fi
           # Both sides of a rename; 3,000 files is the API's cap, so a list that long may be cut: no list.
           if (( $(wc -l < "$files") < 3000 )); then awk -F'\t' '{ print $2; if ($3 != "") print $3 }' "$files" > "$changed"; else : > "$changed"; fi
+          awk '/^cmux-tui\// || $0 == "scripts/cmux-next/rust_panic_ratchet.py" { candidate = 1 }
+               END { print "ratchet_candidate=" (candidate || !NR ? "true" : "false") }' "$changed" >> "$GITHUB_OUTPUT"
           if [[ "$(git rev-parse HEAD 2>/dev/null || true)" == "$BASE" && -f scripts/ci/cmux_next_fast_gates.py ]]; then
             python3 -I scripts/ci/cmux_next_fast_gates.py compile-route --changed "$changed" --output "$GITHUB_OUTPUT"
           else
@@ -2296,14 +2296,14 @@ jobs:
           BUN_CONFIG_HTTP_RETRY_COUNT: "5"
         run: python3 -I scripts/ci/cmux_next_fast_gates.py ts-check --workspaces "$WORKSPACES" --base "$(git rev-parse HEAD^1)" --summary "$GITHUB_STEP_SUMMARY"
 
-  # Only on a dispatch whose prepare found a lowered panic-ratchet row the PR
-  # changes (cmux_next_fast_gates.py ratchet_needed). The clippy setup is
+  # Resolve rules out unrelated paths; this job's own prepare makes the exact
+  # decision (cmux_next_fast_gates.py ratchet_needed). The clippy setup is
   # cmux-tui-spec.yml's clippy job's, and its cargo cache is read, never saved.
   panic-ratchet:
     name: panic ratchet (lowered baseline)
-    needs: [resolve, fast-gates]
+    needs: [resolve]
     # Agent gate: a person's pull request skips it (Leo 2026-11-29, scripts/ci/pr_author.py).
-    if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && ((!cancelled() && needs.fast-gates.outputs.ratchet == 'true') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) }}
+    if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && ((!cancelled() && github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.fast_gates != 'false' && (needs.resolve.outputs.receipt_valid != 'true' || needs.resolve.outputs.receipt_audit == 'true') && needs.resolve.outputs.ratchet_candidate != 'false') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 40
     permissions:
@@ -2327,13 +2327,15 @@ jobs:
           merge-multiple: true
           path: scripts/ci
       - name: Merge with the base
+        id: prepare
         env:
           PR: ${{ inputs.pr }}
           HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
           BASE: ${{ needs.resolve.outputs.base }}
-        run: python3 scripts/ci/cmux_next_fast_gates.py prepare --event workflow_dispatch --pr "$PR" --head "$HEAD_SHA" --base "$BASE"
+        run: python3 scripts/ci/cmux_next_fast_gates.py prepare --event workflow_dispatch --pr "$PR" --head "$HEAD_SHA" --base "$BASE" --output "$GITHUB_OUTPUT"
 
       - name: Install Linux build dependencies
+        if: &run-panic-ratchet ${{ steps.prepare.outputs.ratchet != 'false' }}
         run: |
           # apt-ensure.sh does nothing when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py)
           # and uses `sudo -n` otherwise: an owned runner user has no sudo password
@@ -2341,15 +2343,19 @@ jobs:
           bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
 
       - name: Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)
+        if: *run-panic-ratchet
         run: bash scripts/ci/init-submodule.sh ghostty-next
 
       - name: Install zig
+        if: *run-panic-ratchet
         run: ./scripts/install-zig-ci.sh
 
       - name: Set up pinned Rust
+        if: *run-panic-ratchet
         uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Restore the cargo build cache
+        if: *run-panic-ratchet
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
@@ -2361,6 +2367,7 @@ jobs:
 
       # A cache entry may hold cmux-tui/target as a link into another pool slot's tree (see compile-rust).
       - name: Drop a cmux-tui/target link the cargo cache restored
+        if: *run-panic-ratchet
         continue-on-error: true
         run: |
           if [[ -L cmux-tui/target ]]; then echo "cmux-tui/target was a restored link ($(readlink cmux-tui/target)); removed"; rm -f cmux-tui/target; fi
@@ -2369,6 +2376,7 @@ jobs:
       # clippy-driver/rustc on acpmux (lib test) got SIGKILLed (batch clippy job 141038960720, 2026-11-28).
       # One cargo job per 3 GiB of the slot's memory, as cmux-tui-spec.yml clippy does (#65012).
       - name: Cap cargo jobs at this runner's memory
+        if: *run-panic-ratchet
         shell: bash
         run: |
           s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
@@ -2379,6 +2387,7 @@ jobs:
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
 
       - name: Rust panic ratchet on the merge, against the tip
+        if: *run-panic-ratchet
         env:
           BASE: ${{ needs.resolve.outputs.base }}
         run: python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$BASE" --panic-ratchet "$RUNNER_TEMP/panic-clippy.jsonl" --compare-base
@@ -2442,6 +2451,7 @@ jobs:
           BASE: ${{ needs.resolve.outputs.base }}
           GATES: ${{ needs.fast-gates.result }}
           RATCHET: ${{ needs.panic-ratchet.result }}
+          RATCHET_REQUIRED: ${{ needs.fast-gates.outputs.ratchet }}
           # The merged tree's Rust compile (compile-rust): skipped when the change touches no cmux-tui input.
           COMPILE: ${{ needs.compile-rust.result }}
           # compile-rust skipped a Rust change on purpose (the land tier, above compile-rust): no verdict, never a pass.
@@ -2509,6 +2519,9 @@ jobs:
           # ratchet did.
           stopped=false
           [[ "$GATES" == success || "$GATES" == failure ]] || stopped=true
+          if [[ "$state" == success && "$RATCHET" == skipped && "${RATCHET_REQUIRED:-}" == true ]]; then
+            stopped=true
+          fi
           if [[ "$GATES" == success && "$RATCHET" != success && "$RATCHET" != skipped && "$RATCHET" != failure ]]; then
             stopped=true
           fi
