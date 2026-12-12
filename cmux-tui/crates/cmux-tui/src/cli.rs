@@ -2119,14 +2119,12 @@ USAGE
   cmux agent resume NAME [the same options]
   cmux agent move|teleport|evacuate [SESSION...] --to MACHINE|auto|here [OPTIONS]
                   (the same as cmux move; cmux move --help)
-  cmux agent ls [--json]
-  cmux agent send SESSION [TEXT...]
-  cmux agent history SESSION
-  cmux agent search QUERY...
-  cmux agent resolve SESSION
-  cmux agent register NAME
-  cmux agent bg start|list [ARGS...]
-  cmux agent notices [ARGS...]
+  cmux agent session info|history|stop|restart|pause|wake|hold|release SESSION
+  cmux agent session move|place|settle|unsettle|fork|rename|queue SESSION ...
+                  (one session; cmux agent session --help lists every verb)
+  cmux agent COMMAND [ARGS...]
+                  (every acpmux command: the same parser, flags and output;
+                  cmux agent COMMAND --help)
   cmux agent open <session id> [--name NAME] [--key UUID] [--cwd DIR] [--host HOST] [--group GROUP] [--placement top] [--focus]
   cmux agent open-tab <session id> [--target PANE_OR_TAB] [--host HOST] [--focus]
   cmux agent message <agent> [--from <name>] [--thread <id>] [--] <text...|->

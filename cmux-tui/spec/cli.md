@@ -1502,7 +1502,16 @@ shell command owned by that session. `cmux agent bg list` shows its tasks.
 `cmux agent notices` shows the session's inbox threads. Pass a thread ID
 with `--thread` to read its messages.
 
-The engine, acpmux, also accepts its existing standalone commands.
+Every acpmux command runs as `cmux agent COMMAND`: cmux hands the words to
+acpmux's own parser, so flags, output and exit codes are the same (`cmux acp
+COMMAND` runs any of them, plumbing included). One session is managed with
+`cmux agent session VERB SESSION`: `info`, `history`, `stop`, `restart`,
+`pause`, `wake`, `hold`, `release`, `move`, `place`, `settle`, `queue` and the
+rest (`cmux agent session --help`). The commands that read the app's own state
+keep cmux's verbs: `agent list`, `start`, `resume`, `open`, `open-tab`,
+`message`, `inbox`. Every acpmux command with its cmux spelling, or why it has
+none, is in `crates/acpmux/docs/cmux-commands.md`; a test fails a new command
+without a row there.
 
 ## Agent list
 

@@ -565,6 +565,40 @@ machine's one poller, kept answers and 304s cost no quota), `restore` (bring an 
 back, its log fetched again when offloaded), `care` (keep this machine's disk under budget:
 `care status`, `care clean`), and `skill` (this guide).
 
+### One session: `cmux agent session VERB NAME`
+
+Each line is `cmux agent session VERB` (the same as `acpmux session VERB`); `--help` on any of them
+prints its flags. Every acpmux command and its cmux spelling, one line each:
+`cmux-tui/crates/acpmux/docs/cmux-commands.md`.
+
+```bash
+cmux agent session info NAME          # details: harness, model, state, folder, tags
+cmux agent session history NAME       # one line per turn; `session search NAME TEXT` finds messages
+cmux agent session last-message NAME  # the last reply, from the daemon's slot (no log read)
+cmux agent session tail NAME -f       # raw events as JSON lines, following
+cmux agent session inbox NAME         # other agents' messages to it, in threads
+cmux agent session cancel NAME        # cancel the running turn
+cmux agent session stop NAME --outcome done --reason "…"   # stop; it stays resumable
+cmux agent session restart NAME       # same conversation, new process (between turns)
+cmux agent session pause NAME         # idle agent exits now; `session wake NAME` brings it back
+cmux agent session hold NAME          # no turns until its person asks; `session release NAME` lifts it
+cmux agent session resume NAME        # run the prompts a failed turn held
+cmux agent session queue list NAME    # queued prompts; `queue remove NAME ID…`, `queue clear NAME --from-agents`
+cmux agent session rename NAME NEW    # also `session icon`, `session tag`, `session detach` (from its parent)
+cmux agent session fork NAME          # a new session sharing the history so far
+cmux agent session set NAME model=…   # mode, model, config option or policy; `session rules` per tool
+cmux agent session limits NAME        # sub-session limits; `session turn-cap` caps other agents' messages
+cmux agent session allow|deny NAME    # answer a permission; `session answer NAME` answers a question
+cmux agent session move NAME --machine M   # with history, queue, draft and worktree (also `cmux move`)
+cmux agent session place NAME --on cloud   # local, cloud or auto; `session place-set` as the menu does
+cmux agent session transfer NAME --to SOCK # to another daemon's socket; `session rebalance` sheds excess
+cmux agent session export NAME        # a bundle; `session import DIR` reads one back
+cmux agent session settle NAME        # archived onto the Settled shelf; `session unsettle`, `session auto-settle`
+cmux agent session deleted            # deleted chats still recoverable; `session undelete NAME`
+cmux agent session start NAME --machine M  # queue one on a mesh host (a receipt); `session receipt ID`
+cmux agent session route NAME         # what to do with a session that died owning work
+```
+
 ## 8. Output
 
 Put `--json` before the command: `cmux agent --json ls`. Errors under `--json`

@@ -134,6 +134,8 @@ pub(crate) mod soft_delete;
 pub(crate) use crate::slow_notice;
 pub mod care;
 pub mod care_paused;
+#[cfg(all(test, acpmux_tests_cli))]
+mod cmux_commands_tests;
 pub mod cmux_forward;
 #[cfg(all(test, acpmux_tests_cli))]
 mod skill_coverage_tests;

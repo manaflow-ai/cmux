@@ -227,6 +227,9 @@ Every command's `--help` ends with examples. One page per command group gives th
 the command for each: [sessions](docs/cli-sessions.md) (new, send, ls, last, wait, retry, session),
 [machines](docs/cli-hosts.md), [harnesses, presets and defaults](docs/cli-harnesses.md),
 [the daemon](docs/cli-daemon.md), and [tasks, processes, worktrees and messages](docs/cli-work.md).
+Every command runs from the `cmux` CLI too, as `cmux agent COMMAND`;
+[acpmux commands in cmux](docs/cmux-commands.md) lists each one with its `cmux` spelling (or why
+it has none) and what it does.
 
 ### Remote ergonomics
 
