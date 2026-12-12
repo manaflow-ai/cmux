@@ -1160,6 +1160,7 @@ impl Conn {
                 if reply_to == Some(controls::METHOD) {
                     self.controls.reply(self, msg, line);
                 } else {
+                    let line = conn_capture::mark_status(&self.transport, reply_to, msg, line);
                     self.out.lock().push_row(
                         line,
                         outbound::reply_lane(msg, reply_to, in_order),
