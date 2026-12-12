@@ -138,3 +138,29 @@ fn an_end_that_hides_its_exit_still_warns() {
     assert_eq!(check_end("make test; true").as_deref(), Some("last stage is true"));
     assert_eq!(check_end("make test || true").as_deref(), Some("|| true hides a failure"));
 }
+
+/// bg-2b0a3563e54c, 2026-12-10: the wait timed out (exit 2), the task said exit 0.
+#[test]
+fn a_bare_wait_after_background_jobs_warns() {
+    let cmd = "cmux-gh wait pr o/r#53484 --until merged --timeout 5400 --max 5400 > /tmp/w/53484.log 2>&1 & cmux-gh wait pr o/r#53371 --until merged > /tmp/w/53371.log 2>&1 & wait";
+    assert!(warns(cmd).starts_with("bare `wait` exits 0"), "{cmd}");
+    assert!(check_end(cmd).is_some_and(|w| w.starts_with("bare `wait`")));
+    assert!(warns("cargo test -p a &\ncargo test -p b &\nwait").starts_with("bare `wait`"));
+    // A pid keeps that job's exit; with no background job there is nothing to lose.
+    quiet("cargo test & p=$!; wait $p");
+    quiet("cargo test; wait");
+    quiet("sleep 1 & cargo test");
+}
+
+/// bg-bd6b2a03e1ac, 2026-12-10: cmux-ci said FAILURE exit=1, the gh line owned the exit 0.
+#[test]
+fn a_command_after_cmux_ci_test_warns() {
+    let cmd = r#"cd /tmp/hqfix; cmux-ci test --repo o/r --ref abc -- "set -o pipefail; python3 t.py" > m2.log 2>&1; tail -3 m2.log; gh run view 1 -R o/r --json headSha --jq '.headSha'"#;
+    assert_eq!(warns(cmd), "last stage is gh, after cmux-ci test: its exit is gh's");
+    assert!(check_end(cmd).is_some());
+    quiet("cd x; cmux-ci test -- make");
+    quiet("cmux-ci test -- make && gh pr view 1");
+    quiet("set -e; cmux-ci test -- make; gh pr view 1");
+    quiet("cmux-ci test -- make || exit 1; gh pr view 1");
+    quiet("cmux-ci test -- make > log; rc=$?; tail log; exit $rc");
+}

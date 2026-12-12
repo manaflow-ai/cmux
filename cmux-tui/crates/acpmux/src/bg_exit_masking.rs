@@ -5,10 +5,14 @@
 //! because the command was `cmux-ci test -- ... > log 2>&1; echo "cmux-ci exit $?" >> log`: the
 //! shell's exit is its last stage's, the echo's.
 //!
-//! [`check`] reads the command string, never runs it, and names one of three shapes:
+//! [`check`] reads the command string, never runs it, and names one of five shapes:
 //!
 //! - the top level ends on `echo`, `printf`, `true`, `:` or `exit 0` after an earlier `;` or
 //!   newline list ran a real command whose failure nothing handled (no `set -e`, no `|| exit N`);
+//! - the top level ends on a bare `wait` after an earlier list ran a real command in the
+//!   background (`a & b & wait`): `wait` with no pid exits 0 whatever the jobs did;
+//! - an earlier `;` or newline list ran `cmux-ci test` (no `set -e`, no `|| exit N`) and a later
+//!   command, whatever it is, owns the exit (`exit $rc` aside);
 //! - the last list ends `|| true` (or `|| :`, `|| echo ...`, `|| exit 0`);
 //! - a pipeline (`a | b`, `a |& b`) in the last list, or anywhere after `set -e`, with a real
 //!   command left of a pipe and no `set -o pipefail` (or `set -euo pipefail`, `bash -o pipefail`)
@@ -25,6 +29,12 @@
 //! or a heredoc with no end. It does not know what a script file or a wrapper (`timeout`, `env`,
 //! `cmux-ci test -- bash -c ...`) does with an exit, and it never refuses a command: the task runs
 //! as given, and only its start result and its end message carry the warning.
+
+/// bg-2b0a3563e54c, 2026-12-10: `cmux-gh wait ... > a.log 2>&1 & cmux-gh wait ... > b.log 2>&1 &
+/// wait` ended exit 0 while its `cmux-gh wait` timed out (exit 2): a bare `wait` returns 0
+/// whatever its jobs did.
+const BARE_WAIT: &str = "bare `wait` exits 0 whatever its background jobs did \
+     (keep each pid and `wait $p1 && wait $p2`)";
 
 /// The reason a command's exit may not be its own, e.g. `last stage is echo`; `None` when none of
 /// the module's shapes is there, or the string is not one it reads with confidence.
@@ -74,7 +84,11 @@ fn check_from(command: &str, mut st: State, depth: usize) -> Option<String> {
         return None;
     }
     let mut hidden_real = false;
+    let mut bg_real = false;
+    let mut ci_hidden = false;
     for list in earlier {
+        ci_hidden |= !st.errexit && !list.background && list.runs_ci() && !list.handles_failure();
+        bg_real |= list.background && list.runs_real();
         if let Some(why) = st.walk(list, false) {
             return Some(why);
         }
@@ -86,6 +100,10 @@ fn check_from(command: &str, mut st: State, depth: usize) -> Option<String> {
         return Some(why);
     }
     let [cmd] = final_list.chain.last()?.as_slice() else { return None };
+    if final_list.chain.len() == 1 && bg_real && cmd.name() == Some("wait") && cmd.args().is_empty()
+    {
+        return Some(BARE_WAIT.to_owned());
+    }
     if final_list.ops.last() == Some(&AndOr::Or)
         && let Some(what) = cmd.masks()
     {
@@ -96,6 +114,10 @@ fn check_from(command: &str, mut st: State, depth: usize) -> Option<String> {
         && let Some(what) = cmd.masks()
     {
         return Some(format!("last stage is {what}"));
+    }
+    if ci_hidden && !matches!(cmd.name(), Some("exit" | "return")) {
+        let name = cmd.name().unwrap_or("the last command");
+        return Some(format!("last stage is {name}, after cmux-ci test: its exit is {name}'s"));
     }
     if depth < DEPTH_MAX
         && let Some((payload, start)) = cmd.shell_payload()
@@ -666,6 +688,15 @@ impl Cmd {
 }
 
 impl List {
+    /// A `cmux-ci test` in it (bg-bd6b2a03e1ac: `cmux-ci test ... > log; tail log; gh run view`
+    /// ended exit 0 after `cmux-ci test: FAILURE exit=1`).
+    fn runs_ci(&self) -> bool {
+        self.chain.iter().flatten().any(|c| {
+            c.name().is_some_and(|n| n.rsplit('/').next() == Some("cmux-ci"))
+                && c.args().first() == Some(&Some("test"))
+        })
+    }
+
     fn runs_real(&self) -> bool {
         self.chain.iter().flatten().any(|c| !c.setup())
     }

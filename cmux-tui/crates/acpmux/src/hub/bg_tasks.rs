@@ -1011,6 +1011,14 @@ pub(super) fn bg_view_with(
         let last = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();
         view.set("lastLine", json!(last));
     }
+    // An exit 0 above a failed cmux-ci receipt is no success (`bg_run::receipt_exit_code`).
+    if state == "exited" && r.exit_code == Some(0) && !r.result_line {
+        let end = bg_run::read_output_at(dir, &r.id, None, bg_run::RECEIPT_TAIL, segments)
+            .unwrap_or_default();
+        if let Some(code) = bg_run::receipt_exit_code(&String::from_utf8_lossy(&end.data)) {
+            view.set("receiptExitCode", json!(code));
+        }
+    }
     if let Some(why) = bg_run::exit_warning(&view) {
         view.set("exitWarning", json!(why));
     }
