@@ -2089,6 +2089,16 @@ jobs:
           read -ra peers <<< "$NIGHTLY_PUBLISH_PEERS"
           python3 "$check" "${peers[@]}"
 
+      - name: Build nightly app (Release)
+        if: *same-if-1
+        env:
+          IMPORT_VARIANT: *import-variant
+          SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
+          EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
+          BUILD_TRACK: *same-decide-track-4
+          DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
+        run: bash scripts/ci/nightly-steps/app-build-release.sh
+
       # Why: docs/ci/nightly-workflow-notes/2026-12-09-golden-shadow-read-token.md
       - name: Take a CI pool token over the routing App (golden-shadow-token)
         id: golden-shadow-token-pool
