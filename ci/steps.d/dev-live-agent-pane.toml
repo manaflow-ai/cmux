@@ -1,0 +1,14 @@
+[step.dev-live-agent-pane]
+job = "linux"
+timeout = 60
+title = "DEV live harness pane and daemon state"
+about = "the live harness waits for a usable terminal pane and measures readiness on its isolated daemon"
+land_gate = true
+inputs = [
+  "ci/steps.d/dev-live-agent-pane.toml",
+  "scripts/cmux-next/agent-pane-live.py",
+  "scripts/cmux-next/agent_pane_live_state.py",
+  "scripts/cmux-next/bench_arms.py",
+  "tests/test_agent_pane_live_state.py",
+]
+run = "python3 -B tests/test_agent_pane_live_state.py"
