@@ -8767,5 +8767,27 @@
         ]
       }
     }
+  },
+  "browserProfiles.createDialog.name": {
+    "source": "Name",
+    "identityLocales": {
+      "de": {
+        "reason": "Name is the standard German noun for a name.",
+        "values": [
+          "Name"
+        ]
+      }
+    }
+  },
+  "browserProfiles.createDialog.color": {
+    "source": "Color",
+    "identityLocales": {
+      "es": {
+        "reason": "Color is the standard Spanish noun for a color.",
+        "values": [
+          "Color"
+        ]
+      }
+    }
   }
 }

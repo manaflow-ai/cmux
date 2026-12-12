@@ -29,6 +29,7 @@ final class BrowserProfileService {
     @ObservationIgnored var recordProfileObservation: Task<Void, Never>?
     @ObservationIgnored var migratingRecords = false
     @ObservationIgnored var cleanupClaims = BrowserProfileCleanupClaims()
+    @ObservationIgnored weak var createDialog: BrowserProfileCreateCard?
     @ObservationIgnored let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "browser-profiles")
 
     init(services: AppServices) {

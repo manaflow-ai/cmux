@@ -756,7 +756,12 @@ final class TabCell {
 
     /// Hides the badges a titled tab draws beside its title (they have no place on the icon).
     func hideTrailingBadges() {
-        for badge in [machineLayer, machineIconLayer, profileLayer, presenceLayer, audioLayer, audioBackgroundLayer] { badge?.opacity = 0 }
+        for badge in [machineLayer, machineIconLayer, presenceLayer, audioLayer, audioBackgroundLayer] { badge?.opacity = 0 }
+        if let profileLayer {
+            profileLayer.removeAnimation(forKey: "opacity")
+            profileLayer.removeAnimation(forKey: "position")
+            profileLayer.opacity = 0
+        }
         if let countPillLayer {
             countPillLayer.removeAnimation(forKey: "opacity")
             countPillLayer.opacity = 0

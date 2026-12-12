@@ -305,3 +305,34 @@ final class ProfileBadgeView: NSView {
     /// The label's color now (tests).
     var shownTextColor: NSColor? { label.textColor }
 }
+
+public extension BrowserProfileBadge {
+    /// `icon` in a 16 pt square for menus: a template symbol, a color emoji, or an empty square.
+    @MainActor
+    static func menuIconImage(_ icon: String?) -> NSImage {
+        let size = NSSize(width: 16, height: 16)
+        switch IconValue(wire: icon) {
+        case .symbol(let name) where NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil:
+            guard let symbol = NSImage.menuSymbol(name) else { return NSImage(size: size) }
+            let framed = NSImage(size: size, flipped: false) { rect in
+                let natural = symbol.size
+                let fit = min(1, rect.width / max(natural.width, 1), rect.height / max(natural.height, 1))
+                let drawn = NSSize(width: natural.width * fit, height: natural.height * fit)
+                symbol.draw(in: NSRect(x: rect.midX - drawn.width / 2, y: rect.midY - drawn.height / 2,
+                                       width: drawn.width, height: drawn.height))
+                return true
+            }
+            framed.isTemplate = true
+            return framed
+        case .emoji(let emoji):
+            return NSImage(size: size, flipped: false) { rect in
+                let text = NSAttributedString(string: emoji, attributes: [.font: Typography.system(size: TypeScale.Base.detail)])
+                let drawn = text.size()
+                text.draw(at: NSPoint(x: rect.midX - drawn.width / 2, y: rect.midY - drawn.height / 2))
+                return true
+            }
+        default:
+            return NSImage(size: size)
+        }
+    }
+}
