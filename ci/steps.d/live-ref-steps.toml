@@ -1,0 +1,27 @@
+# Every wired workflow (scripts/ci/live_ref_steps.py WIRED: nightly.yml) carries the ci-stable live-ref step
+# (`*ci-infra-scripts`) after each step that puts cmux's tree in the workspace. ci-guards.yml runs this check in its
+# preflight group, which a feat-cmux-next pull request skips, so cmux#78083 (2026-12-11 03:15Z) merged a
+# nightly-handoff-gate job with a checkout and no live-ref step, green. cmux-infra's main guard runs the same check
+# on cmux's workflows: it went red on every cmux-infra main commit from 03:19Z, and ci-stable (which advances only on a
+# green main guard) stood still, so fixes merged in cmux-infra reached no cmux pull request. The checker is the
+# ci-stable overlay's copy; new_red_only.sh fails the pull request only on a red its base lacks. Under a second.
+[step.live-ref-steps]
+job = "linux"
+land_gate = true
+timeout = 120
+title = "Wired workflows carry the live-ref step after every checkout (ci-stable live_ref_steps.py --check)"
+about = "a checkout, warm checkout or restore in a wired workflow (nightly.yml) is followed by the ci-stable live-ref overlay step, the same check cmux-infra's main guard runs before ci-stable advances"
+inputs = [
+  ".github/workflows/*",
+  "scripts/ci/live_ref_steps.py",
+  "scripts/ci/ci_infra_overlay.sh",
+  "scripts/ci/new_red_only.sh",
+  "ci/steps.d/live-ref-steps.toml",
+]
+run = '''
+if [ ! -f scripts/ci/live_ref_steps.py ]; then
+  echo "::warning::scripts/ci/live_ref_steps.py is not in the ci-stable overlay; check skipped"
+  exit 0
+fi
+scripts/ci/new_red_only.sh live-ref-steps -- python3 -IB scripts/ci/live_ref_steps.py --check .github/workflows/*.yml
+'''

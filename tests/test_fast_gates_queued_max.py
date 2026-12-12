@@ -18,6 +18,27 @@ from test_fleet_compile_result import rec, run  # noqa: E402
 
 
 class FastGatesQueuedMax(unittest.TestCase):
+    def test_static_checks_fall_back_on_first_missing_controller_record(self):
+        wf = (ROOT / ".github/workflows/cmux-next-fast-gates.yml").read_text()
+        line = next(x for x in wf.splitlines() if "--phase fast-static-checks " in x)
+        no_record = int(re.search(r"--no-record (\d+)", line).group(1))
+        phase = "fast-static-checks"
+        word, why, urls, t = run([(404, None)], wait=360, no_record=no_record, per_read=1, phase=phase)
+        self.assertEqual(word, "none", why)
+        self.assertIn("no record", why)
+        self.assertEqual(len(urls), 1)
+        self.assertEqual(t, 1)
+        # Existing results remain authoritative, and a running record still gets the normal wait.
+        def result(state):
+            return (200, rec(state, configuration=f.PHASES[phase]))
+        for state in ("pass", "fail"):
+            word, why, urls, _ = run([result(state)], wait=360, no_record=no_record, phase=phase)
+            self.assertEqual(word, state, why)
+            self.assertEqual(len(urls), 1)
+        word, why, urls, _ = run([result("running"), result("pass")], wait=360, no_record=no_record, phase=phase)
+        self.assertEqual(word, "pass", why)
+        self.assertEqual(len(urls), 2)
+
     def test_fast_gates_hand_a_never_started_check_back_after_one_hold(self):
         wf = (ROOT / ".github/workflows/cmux-next-fast-gates.yml").read_text()
         for phase in ("fast-compile-rust", "fast-static-checks"):

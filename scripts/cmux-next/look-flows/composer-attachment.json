@@ -13,8 +13,10 @@
     {"action": "insertPhoto", "args": {"path": "${look:fixture}"}, "name": "Attach a picture"},
     {"wait": 1.5},
     {"shot": "composer-attached"},
+    {"look": {"element": {"role": "AXButton", "labelContains": "Remove"}, "timeout": 10}, "name": "Wait for its Remove button"},
     {"click": {"element": {"role": "AXButton", "labelContains": "Remove"}}, "name": "Remove it"},
-    {"wait": 1.5},
+    {"look": {"element": {"role": "AXButton", "labelContains": "Remove"}, "absent": true, "timeout": 5}, "name": "The picture is gone"},
+    {"wait": 1.0},
     {"shot": "composer-removed"}
   ],
   "cleanup": [

@@ -191,6 +191,13 @@ final class KeyboardPinTrace: NSObject {
             if let dock = Self.dockGuide(above: field) {
                 let frame = dock.owningView.map { window.convert(dock.layoutFrame, from: $0) } ?? .zero
                 parts.append(String(format: "dg=%.2f", frame.minY))
+                if let owner = dock.owningView {
+                    // The dock's view as laid out (what the dock measures the keyboard against) and
+                    // as drawn (a sheet still moving under a presentation).
+                    let laid = owner.convert(owner.bounds, to: window)
+                    let drawn = MobileKeyboardProbe().onScreen(owner, in: window)
+                    parts.append(String(format: "dv=%.2f,%.2f dvd=%.2f,%.2f", laid.minY, laid.maxY, drawn.minY, drawn.maxY))
+                }
             }
             if let scroll = Self.content(behind: field, in: window) {
                 let frame = MobileKeyboardProbe().onScreen(scroll, in: window)

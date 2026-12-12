@@ -40,7 +40,7 @@ Put it in your running cmux and use it (screenshot, video, click) before compile
 
 ## CI, review and merge
 
-Into `feat-cmux-next` merge your own PR pinned (`gh pr merge N --squash --match-head-commit <sha>`) once it adds no red; review runs beside. Into `main` the same, pinned: green CI of its own diff, no review SHIP. Never `--admin`. Tests go beside the code's tests; a new PR job gets a router map entry (`scripts/ci/job_inputs.py fix` marks a missed one runs-always). [CI coverage](skills/cmux-testing/references/pr-ci-coverage.md), [landing](docs/ci/landing.md).
+Into `feat-cmux-next` merge your own PR pinned (`gh pr merge N --squash --match-head-commit <sha>`) once it adds no red; review runs beside. Into `main` the same, pinned: green CI of its own diff, no review SHIP. Never `--admin`. A red base with an open fix PR: join that PR (review, push to it), never open another; `gh pr create` refuses a second (`scripts/ci/base_red_fix_dedup.py`). Tests go beside the code's tests; a new PR job gets a router map entry (`scripts/ci/job_inputs.py fix` marks a missed one runs-always). [CI coverage](skills/cmux-testing/references/pr-ci-coverage.md), [landing](docs/ci/landing.md).
 
 ## Settings on every surface
 

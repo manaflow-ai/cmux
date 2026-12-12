@@ -332,7 +332,12 @@ function sessionSummary(s: Session) {
     parentConversationId: s.parentConversationId,
     startRequestId: s.startRequestId,
     capabilities: s.transcript ? s.adapter.capabilities : capabilitiesFor(s.provider),
-    ...(s.transcript ? { mode: "transcript" as const, attention: s.transcript.attention ?? null, queuedMessages: s.transcript.queuedMessages ?? [] } : {}),
+    ...(s.transcript ? {
+      mode: "transcript" as const,
+      historyLoading: s.internal.transcriptHistoryLoading === true,
+      attention: s.transcript.attention ?? null,
+      queuedMessages: s.transcript.queuedMessages ?? [],
+    } : {}),
   };
 }
 
@@ -522,6 +527,10 @@ function emitSessionEvent(sess: Session, evt: AgentEvent) {
   sess.events.push(evt);
   generations.push(generation);
   capSessionEvents(sess);
+  // The first transcript tail is parsed in chunks. Keep those chunks in the
+  // server-side history, but send one snapshot after the initial read so an
+  // opening chat does not re-render once per megabyte.
+  if (sess.internal.transcriptHistoryLoading === true) return;
   broadcastSessionEvent(sess, evt);
 }
 
@@ -773,6 +782,7 @@ function ensureTranscriptSession(source: TranscriptSource): Session {
     // re-point the same session so open pages stay subscribed.
     existing.adapter.dispose(existing);
     existing.transcript.path = source.path;
+    existing.internal.transcriptHistoryLoading = true;
     existing.internal.transcriptTarget = { agentSessionId: source.sessionId, surfaceId: source.surfaceId };
     startTranscriptTail(existing, source);
     resetSessionHistory(existing);
@@ -783,6 +793,7 @@ function ensureTranscriptSession(source: TranscriptSource): Session {
     adapter: transcriptAdapter,
   });
   sess.transcript = { agent: source.agent, path: source.path };
+  sess.internal.transcriptHistoryLoading = true;
   sess.internal.transcriptTarget = { agentSessionId: source.sessionId, surfaceId: source.surfaceId };
   startTranscriptTail(sess, source);
   return sess;
@@ -795,7 +806,14 @@ function startTranscriptTail(sess: Session, source: TranscriptSource) {
     broadcastSessions();
     const payload = JSON.stringify({ kind: "session-title", sessionId: sess.id, title });
     for (const ws of sess.sockets) ws.send(payload);
-  }, { onTick: () => refreshTranscriptAttention(sess, source) });
+  }, {
+    onTick: () => refreshTranscriptAttention(sess, source),
+    onInitialLoad: () => {
+      if (!sess.transcript) return;
+      sess.internal.transcriptHistoryLoading = false;
+      broadcastSessionHistory(sess);
+    },
+  });
   // Seed attention before the first history replay. Hook state is independent
   // of the JSONL transcript, so a reload while a terminal is waiting can have
   // no file tick to trigger the callback.

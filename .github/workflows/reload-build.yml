@@ -1253,6 +1253,8 @@ jobs:
         with:
           name: reload-${{ inputs.tag }}-${{ inputs.platform }}
           path: artifact/
+          # app.zip / archive.zip are already compressed; keep the outer handoff cheap.
+          compression-level: 0
           retention-days: 1  # retention-class: handoff
           if-no-files-found: error
 

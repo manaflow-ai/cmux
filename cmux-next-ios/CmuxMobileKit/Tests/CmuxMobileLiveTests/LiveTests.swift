@@ -240,9 +240,96 @@ import Testing
         var offline = mac
         offline.isOnline = false
         _ = machine.handle(.target(offline))
-        #expect(machine.handle(.probeFailed(generation: 1, reason: "timeout")) == [.close])
+        #expect(machine.handle(.linkDropped(generation: 1, reason: "closed")) == [.close])
         #expect(machine.phase == .macOffline)
         #expect(machine.handle(.target(mac)) == [.dial(generation: 3, macID: "m1", transport: .webRTC)])
+    }
+
+    /// 2026-12-10 07:43:54Z: the Mac's signaling socket reset for 1.0 s, presence said
+    /// offline, the 1.5 s probe missed on a relay at 1.5 to 3.8 s RTT, and the phone closed a
+    /// link the Mac was still serving. A probe that goes unanswered while presence says offline
+    /// keeps the link: nothing closes, nothing is dialed, and when the link answers it is the
+    /// link again.
+    @Test func anUnansweredProbeUnderOfflinePresenceKeepsTheLink() {
+        var machine = LinkMachine(transport: .wireGuard)
+        _ = machine.handle(.target(mac))
+        _ = machine.handle(.dialSucceeded(generation: 1, path: .turnTLS))
+        var offline = mac
+        offline.isOnline = false
+        #expect(machine.handle(.target(offline)) == [.quickProbe(generation: 1)])
+        #expect(machine.handle(.probeFailed(generation: 1, reason: "timeout")) == [.keepStandby])
+        #expect(machine.phase == .macOffline)
+        #expect(machine.standby == 1)
+        // Presence repeats itself: the kept link stays.
+        #expect(machine.handle(.target(offline)) == [])
+        #expect(machine.standby == 1)
+        // The link answers (a slow path, not a dead one): connected again, nothing re-attached.
+        #expect(machine.handle(.standbyAlive(generation: 1, path: .turnTLS, rttMillis: 2100)) == [.promoteStandby(generation: 3)])
+        #expect(machine.phase == .connected(.wireGuard, .turnTLS, rttMillis: 2100))
+        #expect(machine.standby == nil)
+    }
+
+    /// The same, and the Mac's signaling socket is back before the kept link answers: the dial
+    /// runs beside the kept link, and whichever is up first is the link.
+    @Test func aMacBackInPresenceDialsBesideTheKeptLink() {
+        var machine = LinkMachine(transport: .wireGuard)
+        _ = machine.handle(.target(mac))
+        _ = machine.handle(.dialSucceeded(generation: 1, path: .turnTLS))
+        var offline = mac
+        offline.isOnline = false
+        _ = machine.handle(.target(offline))
+        _ = machine.handle(.probeFailed(generation: 1, reason: "timeout"))
+        #expect(machine.handle(.target(mac)) == [.dial(generation: 3, macID: "m1", transport: .wireGuard)])
+        #expect(machine.standby == 1)
+        #expect(machine.handle(.standbyAlive(generation: 1, path: .turnTLS, rttMillis: 900)) == [.promoteStandby(generation: 4)])
+        #expect(machine.phase == .connected(.wireGuard, .turnTLS, rttMillis: 900))
+    }
+
+    /// A kept link that is really dead ends without a redial loop, and one whose Mac leaves the
+    /// list closes: nothing is left open behind `.macOffline`.
+    @Test func aKeptLinkUnderOfflinePresenceStillCloses() {
+        var machine = LinkMachine(transport: .wireGuard)
+        _ = machine.handle(.target(mac))
+        _ = machine.handle(.dialSucceeded(generation: 1, path: .direct))
+        var offline = mac
+        offline.isOnline = false
+        _ = machine.handle(.target(offline))
+        _ = machine.handle(.probeFailed(generation: 1, reason: "timeout"))
+        #expect(machine.handle(.standbyLost(generation: 1)) == [.closeStandby])
+        #expect(machine.phase == .macOffline)
+        #expect(machine.standby == nil)
+
+        var other = LinkMachine(transport: .wireGuard)
+        _ = other.handle(.target(mac))
+        _ = other.handle(.dialSucceeded(generation: 1, path: .direct))
+        _ = other.handle(.target(offline))
+        _ = other.handle(.probeFailed(generation: 1, reason: "timeout"))
+        #expect(other.handle(.target(nil)) == [.closeStandby])
+        #expect(other.phase == .idle)
+        #expect(other.standby == nil)
+    }
+
+    /// The probe after a presence change waits three round trips of a slow link, never less
+    /// than 1.5 s and never more than 6 s.
+    @Test func thePresenceProbeWaitsLongerOnASlowLink() {
+        #expect(LinkController.presenceProbeDeadline(rttMillis: nil) == .milliseconds(1500))
+        #expect(LinkController.presenceProbeDeadline(rttMillis: 33) == .milliseconds(1500))
+        #expect(LinkController.presenceProbeDeadline(rttMillis: 349) == .milliseconds(1500))
+        #expect(LinkController.presenceProbeDeadline(rttMillis: 1531) == .milliseconds(4593))
+        #expect(LinkController.presenceProbeDeadline(rttMillis: 3804) == .seconds(6))
+    }
+
+    /// In the background the old rule stands (iOS may suspend the process under a kept link).
+    @Test func inTheBackgroundAnUnansweredProbeUnderOfflinePresenceCloses() {
+        var machine = LinkMachine(transport: .wireGuard)
+        _ = machine.handle(.target(mac))
+        _ = machine.handle(.dialSucceeded(generation: 1, path: .direct))
+        _ = machine.handle(.background)
+        var offline = mac
+        offline.isOnline = false
+        _ = machine.handle(.target(offline))
+        #expect(machine.handle(.probeFailed(generation: 1, reason: "timeout")) == [.close])
+        #expect(machine.phase == .macOffline)
     }
 
     /// A Mac that comes back online while the phone waits out a backoff is

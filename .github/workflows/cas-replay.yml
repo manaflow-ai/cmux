@@ -325,6 +325,7 @@ jobs:
   b1:
     name: cas/1 replay, row B1 (DerivedData seed restore bytes)
     needs: cas_replay_build
+    # Overflow takes the 16 vCPU L label (CI_OVERFLOW_LINUX_L, 32 GiB), never the bare size: an 8 GiB owned unit lost its runner here.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # Two seeds of ~9.2 GiB (1.52 GB archives): about 10 min each to stream and unpack, then
     # about 8 min per tree to hash and compress (measured on a lane VM, 2026-11-26).
@@ -581,7 +582,9 @@ jobs:
     # Like U2, its input is what is published, not this repo's paths: a push replays only when the
     # feat-cmux-next channel names a build with no replay yet (a cache marker keyed by its tree key),
     # so a web merge costs one channel read.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # Overflow takes the 16 vCPU L label (CI_OVERFLOW_LINUX_L, 32 GiB), never the bare size: on 2026-12-04 (run 47403084592) an 8 GiB
+    # owned unit lost its runner mid-row (16 keying jobs plus zstd -19 outgrow 8 GiB).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # Keying ~1500 commits (16 at a time), 12 x 75 MB downloads, 23 zstd -19 runs and one cas-replay.
     timeout-minutes: 45
     permissions:

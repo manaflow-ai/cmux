@@ -1068,6 +1068,9 @@ jobs:
           path: scripts/ci
       # Controller-placed static checks: read the verdict the build controller ran on the fleet pool before
       # running the guards on this runner; any missing or unavailable answer falls back to Actions below.
+      # This runner is already leased and has checked out the exact merge. On the first missing record,
+      # run the guards here instead of spending another minute waiting for the controller to submit them.
+      # A known running check and a definitive red verdict keep their existing handling.
       - name: Read controller static checks verdict
         id: controller
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0' }}
@@ -1079,7 +1082,7 @@ jobs:
         run: |
           set -uo pipefail
           word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$HEAD_SHA" --base "$BASE_SHA" \
-            --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-static-checks --wait 360 --no-record 60 --queued-max 30)" || word=none
+            --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-static-checks --wait 360 --no-record 0 --queued-max 30)" || word=none
           case "$word" in
             pass)
               echo "verdict=pass" >> "$GITHUB_OUTPUT"

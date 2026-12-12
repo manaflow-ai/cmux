@@ -93,6 +93,15 @@ protocol ConversationComposerViewDelegate: AnyObject {
     func composerDidTapPlus(_ composer: ConversationComposerView)
     /// Long press on send: "Send with effect".
     func composerDidLongPressSend(_ composer: ConversationComposerView)
+    /// An attachment was added to or removed from the box.
+    func composerDidChangeAttachments(_ composer: ConversationComposerView)
+    /// The field took or gave up the keyboard.
+    func composerDidChangeFocus(_ composer: ConversationComposerView)
+}
+
+extension ConversationComposerViewDelegate {
+    func composerDidChangeAttachments(_ composer: ConversationComposerView) {}
+    func composerDidChangeFocus(_ composer: ConversationComposerView) {}
 }
 
 /// Messages composer: a glass "+" circle and a glass capsule field that grows
@@ -734,9 +743,14 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         textDidChange()
     }
 
+    func textViewDidBeginEditing(_ textView: UITextView) {
+        delegate?.composerDidChangeFocus(self)
+    }
+
     func textViewDidEndEditing(_ textView: UITextView) {
         // The next focus brings the keyboard, not the Text Effects palette.
         self.textView.inputView = nil
+        delegate?.composerDidChangeFocus(self)
     }
 
     func textViewDidChangeSelection(_ textView: UITextView) {
@@ -1082,6 +1096,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         updateSendButton(animated: false)
         setNeedsLayout()
         updateHeight(animated: shelfToggled && window != nil)
+        delegate?.composerDidChangeAttachments(self)
     }
 
     func clearAfterSend() {

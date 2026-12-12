@@ -103,6 +103,9 @@ env:
 
 jobs:
   ci-infra-overlay:
+    # Only web consumes this overlay. Skip its runner when routing excludes the build,
+    # including on PRs that call this reusable workflow on every tier.
+    if: ${{ inputs.web != 'false' || inputs.force_web }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-compile-preflight

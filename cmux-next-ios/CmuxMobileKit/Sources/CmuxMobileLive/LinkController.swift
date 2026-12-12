@@ -65,6 +65,17 @@ public final class LinkController {
     /// host may have restarted (termfix-r13 D2b: the dead link was kept until
     /// the heartbeat, 26.7 s). A live link answers in milliseconds.
     nonisolated static let presenceProbeTimeout: Duration = .milliseconds(1500)
+    /// The most a slow link stretches ``presenceProbeTimeout`` to.
+    nonisolated static let presenceProbeLimit: Duration = .seconds(6)
+    /// The deadline of the probe after a presence change, for a link last measured at
+    /// `rttMillis`: three round trips when that is more than ``presenceProbeTimeout``, at most
+    /// ``presenceProbeLimit``. A fixed 1.5 s was less than one round trip on a slow relay
+    /// (2026-12-10: 1.5 to 3.8 s measured), so every signaling reset of the Mac failed the
+    /// probe of a link that was only slow, and the phone redialed it ("Reconnecting").
+    nonisolated static func presenceProbeDeadline(rttMillis: UInt32?) -> Duration {
+        guard let rttMillis else { return presenceProbeTimeout }
+        return min(max(presenceProbeTimeout, .milliseconds(Int(rttMillis) * 3)), presenceProbeLimit)
+    }
     /// Beyond a probe's own timeout, how long the bound around it waits.
     nonisolated static let probeGrace: Duration = .milliseconds(500)
     @ObservationIgnored private var quickProbe = false
@@ -437,7 +448,9 @@ public final class LinkController {
             quickProbe = false
             probe(generation: generation, timeout: timeout)
         case .quickProbe(let generation):
-            probe(generation: generation, timeout: Self.presenceProbeTimeout)
+            var rtt: UInt32?
+            if case .connected(_, _, let measured) = phase { rtt = measured }
+            probe(generation: generation, timeout: Self.presenceProbeDeadline(rttMillis: rtt))
         case .keepStandby:
             keepStandby()
         case .promoteStandby(let generation):

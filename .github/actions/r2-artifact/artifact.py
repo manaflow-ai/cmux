@@ -38,6 +38,13 @@ ATTEMPTS = 4
 # than 60 s (03:33:31Z to past 03:34:34Z). Synthetic probe run 45749419308's perf-tabs-handoff upload gave up at the
 # old 60 s window, and tabs-keep-speed paged "state could not be read". Waiting is cheap next to a failed job.
 HANDOFF_WINDOW = 300.0
+# The caller's step has a timeout (the download steps of ci-web.yml: 3 minutes), and a retry window longer than it
+# is killed mid-retry with only warnings logged (cmux#46677, run 48798336944: HTTP 502 for 192 s against this 300 s
+# window and a 180 s step; the bundle directory stayed empty and later steps blamed the PR). INPUT_MAX_WAIT_SECONDS
+# caps every wait of one run of this script, counted from its start, so the script gives up (infra_failure) before
+# the step is killed. The download action defaults it to 120 s, inside the shortest caller's 180 s.
+STARTED = time.monotonic()
+MIN_REQUEST_S = 30.0
 # An upload's PUT to its signed URL is idempotent (the same bytes to the same key), so its other 5xx are retried
 # for longer: on 2026-11-22 the store answered HTTP 500 for 14 s (all 4 attempts) and a freestyle-runners pass lost
 # its demand job. 7 attempts, the waits capped at RETRY_CAP_S, span about 90 s.
@@ -80,6 +87,32 @@ def infra_failure(msg: str) -> "NoReturn":  # type: ignore[name-defined]
     sys.exit(1)
 
 
+def wait_budget() -> float | None:
+    """Seconds of the INPUT_MAX_WAIT_SECONDS budget left, or None when the caller set none."""
+    text = env("INPUT_MAX_WAIT_SECONDS")
+    try:
+        total = float(text) if text else 0.0
+    except ValueError:
+        return None
+    return STARTED + total - time.monotonic() if total > 0 else None
+
+
+def request_timeout(default: float) -> float:
+    """A request's socket timeout: its default, cut to the budget left (but never under MIN_REQUEST_S)."""
+    left = wait_budget()
+    return default if left is None else min(default, max(MIN_REQUEST_S, left))
+
+
+def store_outage(what: str, e: BaseException) -> "NoReturn":  # type: ignore[name-defined]
+    """Give up on a store outage with the words scripts/ci/infra_failure.py reads as infrastructure (HTTP 5xx)."""
+    if isinstance(e, urllib.error.HTTPError):
+        status = f"HTTP {e.code} {e.reason}"
+    else:
+        status = f"no answer ({e})"
+    infra_failure(f"{what}: the fleet artifact store ({ENDPOINT}) gave {status}; gave up after "
+                  f"{time.monotonic() - STARTED:.0f} s of retries. This is a store outage, not the change.")
+
+
 def is_infra_error(exc: BaseException) -> bool:
     """Whether a failed store request is an outage rather than a rejected artifact."""
     if isinstance(exc, urllib.error.HTTPError):
@@ -105,13 +138,18 @@ def retrying(what: str, fn, others: bool = True, attempts: int = ATTEMPTS):
     its sockets every 5 to 25 minutes and its endpoint answered 503 for about 18 s after one (2026-11-22)."""
     attempt = handoffs = 0
     deadline = None
+    budget = wait_budget()
+    budget_end = None if budget is None else time.monotonic() + budget
     while True:
         try:
             return fn()
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:  # HTTPError is a URLError
             if handoff_error(e):
                 now = time.monotonic()
-                deadline = deadline if deadline is not None else now + HANDOFF_WINDOW
+                if deadline is None:
+                    deadline = now + HANDOFF_WINDOW
+                    if budget_end is not None:
+                        deadline = min(deadline, budget_end)
                 if now >= deadline:
                     raise
                 handoffs += 1
@@ -123,6 +161,9 @@ def retrying(what: str, fn, others: bool = True, attempts: int = ATTEMPTS):
                 if not others or attempt >= attempts or (isinstance(e, urllib.error.HTTPError) and e.code < 500):
                     raise
                 delay = min(2 ** attempt, RETRY_CAP_S)
+                if budget_end is not None:
+                    if time.monotonic() + delay >= budget_end:
+                        raise
                 note("warning", f"{what}: {e}, attempt {attempt} of {attempts}")
         time.sleep(delay)  # backoff between retries of a remote call, not synchronization
 
@@ -135,7 +176,7 @@ def oidc_token() -> str:
     def call():
         req = urllib.request.Request(f"{url}{sep}audience={AUDIENCE}", headers={
             "Authorization": f"Bearer {bearer}", "User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=30) as res:
+        with urllib.request.urlopen(req, timeout=request_timeout(30)) as res:
             return json.load(res)["value"]
     return retrying("OIDC token", call)
 
@@ -145,7 +186,7 @@ def endpoint(token: str, body: dict) -> dict:
     def call():
         req = urllib.request.Request(ENDPOINT, data=data, method="POST", headers={
             "Authorization": f"Bearer {token}", "Content-Type": "application/json", "User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=60) as res:
+        with urllib.request.urlopen(req, timeout=request_timeout(60)) as res:
             return json.load(res)
     try:
         # A put is retried only when the controller did not take it (handoff_error): it records the name when it
@@ -290,7 +331,7 @@ def extract(get_url: str, dest: Path, name: str, missing_ok: bool = False) -> in
 
         def get():
             req = urllib.request.Request(get_url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=600) as res, open(archive, "wb") as fh:
+            with urllib.request.urlopen(req, timeout=request_timeout(600)) as res, open(archive, "wb") as fh:
                 while chunk := res.read(1 << 20):
                     fh.write(chunk)
         try:
@@ -301,6 +342,12 @@ def extract(get_url: str, dest: Path, name: str, missing_ok: bool = False) -> in
                 return None
             if e.code == 404:
                 fail(f"artifact {name} was signed for but never uploaded (the store has no object)")
+            if is_infra_error(e):
+                store_outage(f"download of artifact {name}", e)
+            raise
+        except (urllib.error.URLError, OSError) as e:
+            if is_infra_error(e):
+                store_outage(f"download of artifact {name}", e)
             raise
         dest.mkdir(parents=True, exist_ok=True)
         with tarfile.open(archive, "r:gz") as tar:
@@ -313,6 +360,16 @@ def extract(get_url: str, dest: Path, name: str, missing_ok: bool = False) -> in
             return sum(1 for m in members if m.isfile())
 
 
+def lookup_failed(what: str, e: LookupError) -> "NoReturn":  # type: ignore[name-defined]
+    """A refused or unanswered store lookup: a 5xx or no answer is an outage (infra), anything else is the request's."""
+    status = e.args[0] if e.args else 0
+    msg = f"{what}: the fleet artifact store ({ENDPOINT}) gave HTTP {status} {e.args[1] if len(e.args) > 1 else ''}"
+    if isinstance(status, int) and (status == 0 or status >= 500):
+        infra_failure(msg.strip() + f"; gave up after {time.monotonic() - STARTED:.0f} s of retries. "
+                      "This is a store outage, not the change.")
+    fail(msg.strip())
+
+
 def download() -> None:
     name, pattern = env("INPUT_NAME"), env("INPUT_PATTERN")
     dest = Path(os.path.expanduser(env("INPUT_PATH") or "."))
@@ -321,19 +378,24 @@ def download() -> None:
         fail(f"run-id {run_text!r} is not a run id")
     run_id = int(run_text)
     merge = env("INPUT_MERGE_MULTIPLE").lower() == "true"
-    token = oidc_token()
+    try:
+        token = oidc_token()
+    except (urllib.error.URLError, OSError) as e:
+        if is_infra_error(e):
+            store_outage("OIDC token for the download", e)
+        raise
     if name:
         try:
             out = endpoint(token, {"op": "get", "name": name, "run_id": run_id})
         except LookupError as e:
-            fail(f"artifact {name} of run {run_id}: HTTP {e.args[0]} {e.args[1]}")
+            lookup_failed(f"artifact {name} of run {run_id}", e)
         n = extract(out["get_url"], dest, name)
         note("", f"downloaded artifact {name} of run {run_id}: {n} files into {dest}")
     else:
         try:
             names = endpoint(token, {"op": "list", "run_id": run_id})["names"]
         except LookupError as e:
-            fail(f"artifacts of run {run_id}: HTTP {e.args[0]} {e.args[1]}")
+            lookup_failed(f"artifacts of run {run_id}", e)
         names = [n for n in names if not pattern or fnmatch.fnmatchcase(n, pattern)]
         if not names:
             note("warning", f"no artifacts of run {run_id} match {pattern or '*'}")

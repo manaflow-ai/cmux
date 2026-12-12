@@ -30,46 +30,48 @@ pub mod time;
 pub mod turn;
 pub mod watch;
 
+use crate::ops::Cost::{Constant, Derived};
+use crate::ops::{Op, op};
 use crate::ops::{OpError, parse, reply};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// This area's op names (without the `chief_brain.` prefix).
-pub const OPS: &[&str] = &[
-    "bundled_chief_allowed",
-    "agents_disabled",
-    "host_resolve_plan",
-    "host_arguments",
-    "search_path",
-    "host_environment",
-    "host_start_step",
-    "lock_pid",
-    "handoff_target",
-    "host_process",
-    "app_acpmux_end_keep",
-    "watch_step",
-    "keeper_ensure",
-    "keeper_ensure_for_chat",
-    "keeper_owner_connected",
-    "keeper_is_running",
-    "keeper_ask",
-    "keeper_after_start",
-    "heal_plan",
-    "heal_finish_step",
-    "reply_watchdog",
-    "settle_notice",
-    "engine_turn_from_line",
-    "engine_turns_from_report",
-    "engine_turns_from_traces",
-    "engine_turn_usage",
-    "profile_relay_route",
-    "profile_relay_retry",
-    "profile_relay_reuse",
-    "page_call_step",
-    "control_error",
-    "control_engine_error",
-    "engine_set_params",
-    "engine_set_keys",
+pub const OPS: &[Op] = &[
+    op("bundled_chief_allowed", Derived),
+    op("agents_disabled", Derived),
+    op("host_resolve_plan", Derived),
+    op("host_arguments", Derived),
+    op("search_path", Derived),
+    op("host_environment", Derived),
+    op("host_start_step", Derived),
+    op("lock_pid", Derived),
+    op("handoff_target", Derived),
+    op("host_process", Derived),
+    op("app_acpmux_end_keep", Derived),
+    op("watch_step", Derived),
+    op("keeper_ensure", Derived),
+    op("keeper_ensure_for_chat", Derived),
+    op("keeper_owner_connected", Derived),
+    op("keeper_is_running", Derived),
+    op("keeper_ask", Derived),
+    op("keeper_after_start", Constant),
+    op("heal_plan", Derived),
+    op("heal_finish_step", Derived),
+    op("reply_watchdog", Derived),
+    op("settle_notice", Constant),
+    op("engine_turn_from_line", Derived),
+    op("engine_turns_from_report", Derived),
+    op("engine_turns_from_traces", Derived),
+    op("engine_turn_usage", Constant),
+    op("profile_relay_route", Derived),
+    op("profile_relay_retry", Constant),
+    op("profile_relay_reuse", Derived),
+    op("page_call_step", Derived),
+    op("control_error", Derived),
+    op("control_engine_error", Derived),
+    op("engine_set_params", Derived),
+    op("engine_set_keys", Derived),
 ];
 
 #[derive(Debug, Deserialize)]

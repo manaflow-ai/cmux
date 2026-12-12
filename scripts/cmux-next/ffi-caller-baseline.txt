@@ -63,6 +63,8 @@ cmux-tui/crates/cmux-app-ffi/include/cmux_motion_ffi.h	cmux_hover_timing
 cmux-tui/crates/cmux-app-ffi/include/cmux_motion_ffi.h	cmux_motion_animates
 cmux-tui/crates/cmux-app-ffi/include/cmux_motion_ffi.h	cmux_motion_fade_seconds
 cmux-tui/crates/cmux-app-ffi/include/cmux_motion_ffi.h	cmux_motion_ffi_abi_version
+cmux-tui/crates/cmux-app-ffi/include/cmux_motion_ffi.h	cmux_motion_legibility_veil
+cmux-tui/crates/cmux-app-ffi/include/cmux_motion_ffi.h	cmux_motion_picture_legibility
 cmux-tui/crates/cmux-app-ffi/include/cmux_motion_ffi.h	cmux_motion_resolve
 cmux-tui/crates/cmux-app-ffi/include/cmux_motion_ffi.h	cmux_motion_spring_base
 cmux-tui/crates/cmux-app-ffi/include/cmux_settings.h	cmux_settings_abi_version

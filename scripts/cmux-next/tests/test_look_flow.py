@@ -63,6 +63,28 @@ class Manifests(unittest.TestCase):
             with self.subTest(why=why):
                 self.assertTrue(any(why in p for p in lf.problems(broken)), lf.problems(broken))
 
+    def test_a_click_is_read_back_before_the_next_shot(self):
+        """A click step's "ok" says the click was sent, not that it landed: cmux#77990's look clicked the
+        composer chip's Remove, every step said ok, and composer-removed still showed the picture. So a flow
+        reads a click's effect back with a `look` step before its next shot, and an element click waits for
+        its target with a `look` first (the before copy's first read had 45 nodes, none of the page's)."""
+        good = json.loads((lf.FLOW_DIR / "composer-attachment.json").read_text())
+        self.assertEqual(lf.problems(good), [])
+        target = {"element": {"role": "AXButton", "labelContains": "Remove"}}
+        wait = {"look": {**target, "timeout": 10}}
+        gone = {"look": {**target, "absent": True, "timeout": 5}}
+        for steps, why in (([wait, {"click": target}, {"shot": "x"}], "read back"),
+                           ([wait, {"click": target}], "read back"),
+                           ([{"click": target}, gone, {"shot": "x"}], "waits for"),
+                           ([{"look": {"element": {"role": "AXButton", "label": "Other"}}}, {"click": target}, gone,
+                             {"shot": "x"}], "waits for")):
+            with self.subTest(why=why, steps=steps):
+                self.assertTrue(any(why in p for p in lf.problems({**good, "steps": steps})),
+                                lf.problems({**good, "steps": steps}))
+        self.assertEqual(lf.problems({**good, "steps": [wait, {"click": target}, gone, {"shot": "x"}]}), [])
+        self.assertEqual(lf.problems({**good, "steps": [{"click": {"x": 3, "y": 4}}, {"look": target},
+                                                        {"shot": "x"}]}), [])
+
     def test_a_broken_file_or_a_name_that_is_not_its_stem_raises_naming_the_file(self):
         good = json.loads((lf.FLOW_DIR / "composer-attachment.json").read_text())
         with tempfile.TemporaryDirectory() as tmp:

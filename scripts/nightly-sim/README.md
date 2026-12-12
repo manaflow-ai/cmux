@@ -7,6 +7,10 @@ iterate without needing a true nightly run to deal with things?"
 whether a publish happens, and why not. `lint.py` finds the structural mistakes that skip or fail a job with no error
 in the file. Both run in seconds on Linux, with Python 3 and Node, and need no token or network.
 
+`workflow_gate.py` applies the same checks to any workflow and exercises its event routes through the existing
+simulator. It reports missing routes, undefined `needs` outputs, scripts absent from the checkout, and literal lock or
+directory resources used by jobs that can overlap.
+
 ## Iterate locally
 
 ```bash
@@ -17,6 +21,8 @@ python3 scripts/nightly-sim/sim.py --workflow /tmp/edited-nightly.yml --no-expec
 python3 scripts/nightly-sim/lint.py                      # needs/outputs/steps/scripts; --runners FILE for labels
 python3 scripts/nightly-sim/lint.py --runners-gh         # labels against the repository's online runners (admin)
 python3 scripts/nightly-sim/lint.py --actionlint "$(command -v actionlint)"   # actionlint's findings beside ours
+python3 scripts/nightly-sim/workflow_gate.py                       # named expensive workflow graphs
+python3 scripts/nightly-sim/workflow_gate.py --workflow .github/workflows/ci.yml
 python3 scripts/nightly-sim/test_expr.py                 # the expression rules
 ```
 
@@ -49,17 +55,25 @@ commit already published. A job a scenario sets (`"jobs": {"NAME": {"result", "o
 | `newest-wins.json` | three pushes, signer busy: the middle one's pending job is cancelled, first and newest publish |
 | `two-signers.json` | two signer Macs: the older build's gate refuses it, the feed never goes backwards |
 | `signer-missing.json` | no live runner with the signing label: the publish job queues, named in the report |
+| `routing-capabilities.json` | the focused fixture covers workflow/job runs-on expressions, controller key-label fallback, served-label rejection and a too-small vCPU host |
 | `claim-exit-127.json` | `signing-runner-claim.sh` absent: "Claim the whole Mac for signing" exits 127 |
 | `silent-success.json` | a green run that wrote no feed and said nothing: flagged by the invariant |
 | `racing-publish.json` | two publishes at once without the lease: flagged by the invariant |
 | `today-2026-12-10-no-publish.json` | replay of nightly-next 04:03-04:50Z on 2026-12-10 |
 | `retry-defers-to-stalled-owner.json` | a loop retry finds its commit's owner run building, which then fails: the retry ends red naming it, never green with nothing published |
 
-A scenario: `runs` (event, sha, `at` minute, inputs, run_id, per-run `steps`/`jobs`/`missing_files`), `state`
+A scenario may set `workflow` to a YAML path relative to the scenario file. Without it, `--workflow` or
+`.github/workflows/nightly.yml` is used. It then names `runs` (event, sha, `at` minute, inputs, run_id, per-run
+`steps`/`jobs`/`missing_files`), `state`
 (`published_sha`), `refs` and `refs_timeline` (nightly-next and feat-cmux-next over time), `commits` (landing order),
-`vars`, `runners.labels` (globs; absent: every label is live), `missing_files`, `steps` (`{"JOB" or "*": {"STEP id or
-name": {"outcome", "exit", "outputs", "env", "message"}}}`), and `expect` (per run `conclusion`, `published`, `jobs`
-states, `why_contains`; `violations`).
+`vars`, `runners.labels` (globs; absent: every label is live), `runners.hosts` (host objects with `name`,
+`served_labels`, and `vcpu_fits`), `controller_key_labels` (the labels used when a rendered workflow/job `runs-on`
+value is empty), `missing_files`, `steps` (`{"JOB" or "*": {"STEP id or name": {"outcome", "exit", "outputs",
+"env", "message"}}}`), and `expect` (per run `conclusion`, `published`, `jobs` states, `why_contains`; `violations`).
+A job's `runs-on` takes precedence over the workflow-level `runs-on`. Both values use `expr.py`. When `runners.hosts`
+is present, every requested label must be in one host's `served_labels` and that host's `vcpu_fits` must accept the
+job's requested vCPU count. The legacy `runners.labels` form remains glob matching, and omitting `runners` keeps every
+label live. A numeric `vcpu_fits` is a host capacity, while a boolean is a direct fit result.
 
 ## Invariants
 

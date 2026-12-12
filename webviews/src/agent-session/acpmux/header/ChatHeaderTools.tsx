@@ -88,6 +88,7 @@ import { tooltipProps } from "../shortcuts";
 import { usePaneView } from "../paneViewStore";
 import { experimentArm } from "../../../experiments/experiment";
 import { useExperimentSwitch } from "../../../experiments/switches";
+import { CHAT_COLUMN } from "../modelPickerLayout";
 import {
   GLASS_CAPSULE_ACTIONS,
   GLASS_TOOLBAR_SWITCH,
@@ -933,6 +934,7 @@ export function ChatMenu({
       <MenuPopup
         className="acpmux-chat-menu-popover"
         align="end"
+        boundary={CHAT_COLUMN}
         onKeyDown={onMenuKeyDown}
         {...(anchored
           ? { side: "bottom" as const, anchor: nativeRowPopupAnchor(anchored.rect), finalFocus: false }

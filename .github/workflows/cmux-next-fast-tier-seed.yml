@@ -217,6 +217,8 @@ jobs:
             scripts/ci/r2-cache.sh
             scripts/ci/lan_cache_fetch.py
             scripts/ci/zig-tarball-r2.sh
+            scripts/ci/llvm-r2.sh
+            scripts/ci/llvm-toolchain.pin
             scripts/ci/zig-tarballs.sha256
             scripts/ci/zig-packages-r2.sh
             scripts/ci/zig-packages.lock
@@ -258,6 +260,18 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
         run: bash scripts/ci/zig-tarball-r2.sh seed
+
+      # The pinned LLVM 21 slim tree macos-cross-parity.yml's Linux build restores (scripts/ci/llvm-r2.sh fetch),
+      # cut once from the sha256-pinned upstream release (scripts/ci/llvm-toolchain.pin). A key the bucket holds
+      # costs one HEAD request; a failed seed is a miss for that job only.
+      - name: Save the pinned LLVM slim tree
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+        run: bash scripts/ci/llvm-r2.sh seed
 
       # The Zig package archives scripts/ci/zig-packages.lock pins, which seed-zig-package-archives.sh
       # restores when GitHub refuses its release downloads (nightly run 45776501690, job 139764481921:

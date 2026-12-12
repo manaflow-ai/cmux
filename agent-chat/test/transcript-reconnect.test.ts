@@ -69,7 +69,10 @@ try {
     subscribe();
     opened.push(sessionId);
     assert.equal(ws.data.subscribed, sessionId);
-    await until(() => messages.some((message) => message.kind === "event" && message.evt?.text === "old transcript input"), `${agent} initial history`);
+    assert.equal(history()?.session?.historyLoading, true, `${agent} shows initial history loading state`);
+    await until(() => history()?.session?.historyLoading === false && texts(history()?.events).includes("old transcript input"), `${agent} initial history`);
+    assert.equal(messages.some((message) => message.kind === "event" && message.evt?.text === "old transcript input"), false,
+      `${agent} initial history arrives as one snapshot`);
 
     // Same path: the cached reader and its history stay, and the hook's
     // attention reaches the page in the history reply (#15891).

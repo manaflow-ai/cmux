@@ -166,6 +166,9 @@
         "Read the Node pins": {
           "plumbing": true
         },
+        "Hand this run's ci-infra/stable commit to later jobs": {
+          "plumbing": true
+        },
         "Shadow the app-input digest": {
           "nightly_only": "shadow-computes the app-input digest of the nightly's head and published commits for the nightly build manifest; continue-on-error, gates nothing, and pull requests publish no nightly"
         },
@@ -508,10 +511,6 @@
         },
         "Strip unsigned nightly app before transfer": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate release bundle stripping"
-        },
-        "Mint the tree request's dispatch token": {
-          "nightly_only": "mints a cmux bot App token to dispatch the nightly's tree request; continue-on-error, and a pull request holds no App secret",
-          "plumbing": true
         },
         "Report the embedded Chromium engine": {
           "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
@@ -917,6 +916,9 @@
         }
       },
       "build-sign-notarize-nightly": {
+        "Check RC DMG aliases before deduplicating upload": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -1054,6 +1056,10 @@
         "Select the SDK of the selected Xcode": {
           "plumbing": true
         },
+        "Download signed app (parallel ranges)": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate the release signer scripts",
+          "note": "tests/test_fetch_run_artifact.py runs the ranged fetch against a fake artifact service and blob host"
+        },
         "Restore signed app": {
           "plumbing": true
         },
@@ -1078,6 +1084,9 @@
         }
       },
       "verify-final-dmg-nightly": {
+        "Restore RC DMG alias for verification": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -1320,6 +1329,9 @@
         }
       },
       "publish-nightly": {
+        "Restore RC DMG aliases for publication": {
+          "plumbing": true
+        },
         "Hold .publish-tooling outside the workspace during the publish-ref checkout": {
           "plumbing": true
         },
@@ -2321,10 +2333,6 @@
         "Strip unsigned nightly app before transfer": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate release bundle stripping"
         },
-        "Mint the tree request's dispatch token": {
-          "nightly_only": "mints a cmux bot App token to dispatch the nightly's tree request; continue-on-error, and a pull request holds no App secret",
-          "plumbing": true
-        },
         "Bundle the cmux-tui client": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate cmux-tui client installation"
         },
@@ -2545,10 +2553,6 @@
         },
         "Strip unsigned nightly app before transfer": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate release bundle stripping"
-        },
-        "Mint the tree request's dispatch token": {
-          "nightly_only": "mints a cmux bot App token to dispatch the nightly's tree request; continue-on-error, and a pull request holds no App secret",
-          "plumbing": true
         },
         "Bundle the cmux-tui client": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate cmux-tui client installation"
@@ -2842,10 +2846,6 @@
         },
         "Strip unsigned nightly app before transfer": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate release bundle stripping"
-        },
-        "Mint the tree request's dispatch token": {
-          "nightly_only": "mints a cmux bot App token to dispatch the nightly's tree request; continue-on-error, and a pull request holds no App secret",
-          "plumbing": true
         },
         "Bundle the cmux-tui client": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate cmux-tui client installation"
@@ -3342,14 +3342,6 @@
           "nightly_only": "writes the nightly failure issue"
         }
       },
-      "close-nightly-failure-issue": {
-        "Record the job's deadline for rate-limit waits": {
-          "plumbing": true
-        },
-        "Close the nightly failure issue": {
-          "nightly_only": "closes the nightly failure issue"
-        }
-      },
       "route-visual-gate-nightly": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
@@ -3612,6 +3604,16 @@
         },
         "Delete scratch tag": {
           "nightly_only": "deletes the scratch tag with the App token; needs that secret token"
+        }
+      }
+    },
+    "nightly-close-failure-issue.yml": {
+      "close-nightly-failure-issue": {
+        "Record the job's deadline for rate-limit waits": {
+          "plumbing": true
+        },
+        "Close the nightly failure issue": {
+          "nightly_only": "closes the nightly failure issue"
         }
       }
     }

@@ -156,6 +156,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/fleet_config.py
             scripts/ci/pr_router.py
+            scripts/ci/pr_merge_diff.py
             scripts/ci/pr_router.json
             scripts/ci/pr_plan_shadow.py
             scripts/ci/pr_plan_outside.json

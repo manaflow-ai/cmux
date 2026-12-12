@@ -61,7 +61,10 @@ def substitute(text: str, context: dict) -> str:
 
 def context(event: str = "push", one_job: str = "on", **extra) -> dict:
     return {"github.ref_name": "nightly-next", "github.ref": "refs/heads/nightly-next", "github.event_name": event,
-            "github.run_id": "43608103300", "vars.NIGHTLY_NEXT_ONE_JOB": one_job, **extra}
+            "github.run_id": "43608103300", "vars.NIGHTLY_NEXT_ONE_JOB": one_job,
+            # decide's push_like: a push run or the loop's retry (a one-job dispatch too, set by decide).
+            "needs.decide.outputs.push_like": "true" if event == "push" or extra.get("inputs.nightly_next_loop_retry") else "",
+            **extra}
 
 
 RETRY = {"inputs.nightly_next_loop_retry": "1"}
@@ -187,8 +190,8 @@ PICK_JOB = JOBS.get("pick-nightly-next-signer") or {}
 if "pick-nightly-next-signer" not in (ONE.get("needs") or []):
     failures.append("nightly-next-one must need pick-nightly-next-signer (its group and pin)")
 pick_if = str(PICK_JOB.get("if", ""))
-for clause in ("github.ref == 'refs/heads/nightly-next'", "github.event_name == 'push'",
-               "inputs.nightly_next_loop_retry != ''", "needs.decide.outputs.one_job == 'true'", "!cancelled()"):
+for clause in ("github.ref == 'refs/heads/nightly-next'", "needs.decide.outputs.push_like == 'true'",
+               "needs.decide.outputs.one_job == 'true'", "!cancelled()"):
     if clause not in pick_if:
         failures.append(f"pick-nightly-next-signer runs only for a loop run with the one job on: its if lacks {clause!r}")
 other = substitute(one_group, {**context("workflow_dispatch"), "github.ref": "refs/heads/main", "github.ref_name": "main"})

@@ -1,2 +1,3 @@
 # Operator switches (CI_NIGHTLY_MINI, CI_NIGHTLY_MINI_PUBLISHER) on credentialed nightly jobs.
-3
+# decide: NEXT takes cmux-need-xl, Classic and RC read the Mac reservation (vars.CI_NIGHTLY_ONLY_RUNNER), behind the rc-dry clause (cmux#77941).
+4

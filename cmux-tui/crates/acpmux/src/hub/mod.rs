@@ -74,8 +74,12 @@ mod capacity_retry;
 /// A chat waiting for capacity: the one calm state every client draws.
 pub(crate) mod capacity_wait;
 mod history_bytes;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "indexed_kinds_tests.rs"]
+mod indexed_kinds_tests;
 mod resume_gate;
 mod shared_row;
+
 #[cfg(all(test, acpmux_tests_hub))]
 pub(crate) use shared_row::MAX_HELD_ROWS;
 #[cfg(test)]
@@ -1076,6 +1080,10 @@ pub struct Hub {
     /// Session ids whose metadata is still live. Closed records remain in `sessions` and on
     /// disk for history, search, export and restore, but list/peer hot paths never walk them.
     pub(super) live_session_ids: StdMutex<std::collections::HashSet<String>>,
+    /// Session ids whose agent is running or waiting for a permission (ready, running or waiting).
+    /// This is the bounded count peer health reports; closed and idle records stay in `sessions`
+    /// for history and are never walked for it.
+    pub(super) agent_session_ids: StdMutex<std::collections::HashSet<String>>,
     /// Serialized summaries for closed sessions (`closed_rows.rs`). Metadata commits replace the
     /// row before the next list, so no list rebuilds closed-session projections, and a list
     /// page copies their bytes unparsed.

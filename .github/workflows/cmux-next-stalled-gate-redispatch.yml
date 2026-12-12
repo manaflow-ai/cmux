@@ -11,9 +11,7 @@ on:
     - cron: '*/5 * * * *'
   workflow_dispatch:
 
-permissions:
-  actions: write
-  contents: read
+permissions: {}
 
 concurrency:
   group: cmux-next-stalled-gate-redispatch
@@ -22,6 +20,9 @@ concurrency:
 jobs:
   stalled-gate-fleet:
     name: redispatch stalled gates
+    permissions:
+      actions: write
+      contents: read
     if: ${{ github.repository == 'manaflow-ai/cmux' && (vars.CI_STALLED_GATE || '1') != '0' }}
     runs-on: mac-gateway # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone gateway)
     timeout-minutes: 5

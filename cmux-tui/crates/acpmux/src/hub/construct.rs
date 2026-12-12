@@ -123,6 +123,7 @@ impl Hub {
             reply_to: StdMutex::new(crate::reply_to::Table::at(reply_to_dir)),
             spoken_handle_renames: StdMutex::new(()),
             live_session_ids: StdMutex::new(std::collections::HashSet::new()),
+            agent_session_ids: StdMutex::new(std::collections::HashSet::new()),
             closed_summary_cache: StdMutex::new(Default::default()),
             live_row_cache: StdMutex::new(Default::default()),
             chat_activity_cache: Default::default(),

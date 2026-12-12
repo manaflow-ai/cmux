@@ -586,6 +586,8 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
         Some(ChannelEvent::Data(data)) => {
             let value: serde_json::Value = serde_json::from_slice(&data).unwrap();
             assert_eq!(value["echo"]["method"], "initialize");
+            // A phone draws no time breakdown: the host asks acpmux for none (`acpmux_lean.rs`).
+            assert_eq!(value["echo"]["params"]["_meta"]["acpmux"]["omitTimeBreakdown"], true);
         }
         other => panic!("unexpected {other:?}"),
     }
@@ -606,7 +608,9 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
     }
     let echoed: serde_json::Value = serde_json::from_slice(&echoed).unwrap();
     assert_eq!(echoed["echo"]["params"]["data"].as_str().map(str::len), Some(600_000));
-    let expected: serde_json::Value = serde_json::from_str(&big).unwrap();
+    // The host adds what it asks acpmux for on a phone's behalf (`acpmux_lean.rs`), nothing else.
+    let mut expected: serde_json::Value = serde_json::from_str(&big).unwrap();
+    expected["params"]["_meta"] = serde_json::json!({"acpmux": {"omitTimeBreakdown": true}});
     assert!(echoed["echo"] == expected, "fragmented ACP payload changed");
 
     // daemon: a phone's agent tab gets this Mac's host.

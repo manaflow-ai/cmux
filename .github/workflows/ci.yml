@@ -1316,7 +1316,11 @@ jobs:
     # without a second runner polling another workflow. A pull request into
     # feat-cmux-next skips it, as it skips `guards` (cmux-next has its own lanes).
     if: ${{ (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && !(github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/fast-guards'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # CI_LINUX_SPLIT names this job's label first (#79936). Unset, it runs on the owned ctl-linux slots
+    # (Leo: "IDLE CAPACITY IS WASTED CAPACITY"), which take only container jobs: the container is set exactly
+    # when the chosen label is the ctl one. Fork and non-manaflow runs get ubuntu-24.04 and no container.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/fast-guards'] || (vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64') }}
+    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/fast-guards'] || (vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64')) == (vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64') && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -1354,7 +1358,11 @@ jobs:
     # No package installs, submodules or app build: reject malformed inputs
     # before starting macOS and the other Linux stages. Guards and web run
     # beside it, because the macOS gate waits for them.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/static-preflight'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # CI_LINUX_SPLIT names this job's label first (#79936). Unset, it runs on the owned ctl-linux slots
+    # (Leo: "IDLE CAPACITY IS WASTED CAPACITY"), which take only container jobs: the container is set exactly
+    # when the chosen label is the ctl one. Fork and non-manaflow runs get ubuntu-24.04 and no container.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/static-preflight'] || (vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64') }}
+    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/static-preflight'] || (vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64')) == (vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64') && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -1599,7 +1607,11 @@ jobs:
     # router explicitly says macOS is irrelevant, skip the runner allocation.
     # Missing/invalid route output fails open by running the preflight.
     if: ${{ ((!cancelled() && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && needs.changes.outputs.next_line != 'true' && needs.changes.outputs.macos != 'false') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && (github.event_name != 'pull_request' || needs.changes.result == 'success' || needs.changes.result == 'skipped') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/linux-preflight'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # CI_LINUX_SPLIT names this job's label first (#79936). Unset, it runs on the owned ctl-linux slots
+    # (Leo: "IDLE CAPACITY IS WASTED CAPACITY"), which take only container jobs: the container is set exactly
+    # when the chosen label is the ctl one. Fork and non-manaflow runs get ubuntu-24.04 and no container.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/linux-preflight'] || (vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64') }}
+    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/linux-preflight'] || (vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64')) == (vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64') && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
     timeout-minutes: 5
     steps:
       - name: Check routed Linux results

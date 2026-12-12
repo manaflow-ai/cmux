@@ -599,7 +599,7 @@ jobs_dir, now, stall, web = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys
 runs = {str(r.get("id")): r for r in json.load(open(os.path.join(jobs_dir, "runs.json")))["workflow_runs"] if isinstance(r, dict)}
 # Jobs whose failure means the run publishes no tree: preflight, builds and publish. The
 # primary macOS leg is left out: build-darwin-fallback rebuilds it when it fails.
-REQUIRED = re.compile(r"^(cmux-tui tree preflight$|build(-linux|-linux-retry|-darwin-fallback)?( / |$)|plan the macOS fallback build$|publish (to R2|tree-addressed))")
+REQUIRED = re.compile(r"^(cmux-tui tree preflight$|build(-linux|-linux-retry|-darwin-fallback)?( / |$)|plan the (Intel )?macOS fallback build$|publish (to R2|tree-addressed))")
 DARWIN_PRIMARY = re.compile(r"^build / .*-apple-darwin")
 PREBUILD = re.compile(r"^(cmux-tui tree preflight$|build(-linux|-linux-retry|-darwin-fallback)?( / |$))")
 # cmux-tui-artifacts-retry re-runs a failed run's failed jobs until attempt MAX_ATTEMPTS
@@ -1842,9 +1842,19 @@ for name in ("cmux-tui-aarch64-apple-darwin", "cmux-tui-x86_64-apple-darwin"):
 }
 
 verify_commit_manifest_universal() {
-  local rev="$1" dir="$2"
-  download "$BASE/$rev/manifest.json?t=$(date +%s)" "$dir/commit-manifest.json" 2>/dev/null || return 1
-  manifest_has_universal_darwin "$dir/commit-manifest.json" || return 2
+  local rev="$1" dir="$2" had_manifest=0
+  if download "$BASE/$rev/manifest.json?t=$(date +%s)" "$dir/commit-manifest.json" 2>/dev/null; then
+    had_manifest=1
+    if manifest_has_universal_darwin "$dir/commit-manifest.json"; then
+      return 0
+    fi
+  fi
+  if download "$BASE/$rev/manifest-universal.json?t=$(date +%s)" "$dir/commit-manifest-universal.json" 2>/dev/null \
+    && manifest_has_universal_darwin "$dir/commit-manifest-universal.json"; then
+    return 0
+  fi
+  (( had_manifest )) && return 2
+  return 1
 }
 
 verify_published_key() {
@@ -1863,7 +1873,35 @@ verify_published_key() {
   fi
   [[ -n "$verified_manifest_sha" && "$verified_manifest_sha" == "$verified_sha" ]] || return 2
   if [[ "${CMUX_TUI_TREE_REQUIRE_X86_64:-}" == 1 ]]; then
-    manifest_has_universal_darwin "$dir/manifest.json" || return 3
+    if manifest_has_universal_darwin "$dir/manifest.json"; then
+      return 0
+    fi
+    if download "$BASE/$verified_commit/manifest-universal.json?t=$(date +%s)" "$dir/manifest-universal.json" 2>/dev/null \
+      && manifest_has_universal_darwin "$dir/manifest-universal.json"; then
+      return 0
+    fi
+    # Check tree-level universal marker written by an earlier RC run on the same cmux-tui tree.
+    local u_commit="" u_manifest="" u_arm_sha="" u_actual_sha=""
+    if download "$BASE/tree/$key/universal.json?t=$(date +%s)" "$dir/universal.json" 2>/dev/null; then
+      read -r u_commit u_manifest u_arm_sha < <(python3 -c '
+import json, re, sys
+d = json.load(open(sys.argv[1]))
+k, c, m = d.get("key"), d.get("commit"), d.get("manifest")
+arm = (d.get("binaries") or {}).get("cmux-tui-" + sys.argv[3], "")
+if k == sys.argv[2] and isinstance(c, str) and re.fullmatch(r"[0-9a-f]{40}", c) and m in ("manifest.json", "manifest-universal.json") and isinstance(arm, str) and re.fullmatch(r"[0-9a-f]{64}", arm):
+    print(c, m, arm)
+' "$dir/universal.json" "$key" "$TARGET" 2>/dev/null || true)
+      if [[ "$u_commit" =~ ^[0-9a-f]{40}$ ]] \
+        && download "$BASE/$u_commit/$u_manifest?t=$(date +%s)" "$dir/u-manifest.json" 2>/dev/null \
+        && manifest_has_universal_darwin "$dir/u-manifest.json"; then
+        u_actual_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["binaries"].get(sys.argv[2], ""))' "$dir/u-manifest.json" "cmux-tui-$TARGET" 2>/dev/null || true)"
+        if [[ -n "$u_actual_sha" && "$u_actual_sha" == "$u_arm_sha" ]]; then
+          verified_commit="$u_commit"
+          return 0
+        fi
+      fi
+    fi
+    return 3
   fi
 }
 
@@ -2287,19 +2325,12 @@ resolve_newest_published_or_await_tip() {
   if [[ "${CMUX_TUI_TREE_REQUIRE_X86_64:-}" == 1 ]]; then
     local wait_dir deadline waited=0 poll=20 check_every="${CMUX_TUI_TREE_RUN_CHECK_SECONDS:-300}" next_check
     wait_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-tui-tip-x86.XXXXXX")"
-    # FAIL_FAST_ARM64_ONLY: the commit manifest is write-once. Once it exists without x86_64 no run can add it, so the
-    # wait below could only time out (Nightly 48672197757 on rc/v2.0.0 waited 50 min, 48660048621 longer). Fail now.
-    arm64_only() {
-      local vrc=0
-      verify_commit_manifest_universal "$tip" "$wait_dir" || vrc=$?
-      if (( vrc == 2 )); then
-        rm -rf "$wait_dir"
-        echo "error: https://files.cmux.com/cmux-tui/$tip/manifest.json is published without cmux-tui-x86_64-apple-darwin, and a commit manifest is write-once: no run can make it universal. The RC head was a feat-cmux-next tip; cut the RC with its own commit (scripts/release/cut-rc.sh)." >&2
-        exit 1
-      fi
-      return "$vrc"
+    # Universal binaries can land as cmux-tui/$tip/manifest.json, cmux-tui/$tip/manifest-universal.json
+    # (supplementing an arm64-only commit manifest from feat-cmux-next), or tree/$key/universal.json.
+    universal_ready() {
+      verify_commit_manifest_universal "$tip" "$wait_dir" || verify_published_key "$key" "$wait_dir"
     }
-    if ! arm64_only; then
+    if ! universal_ready; then
       state="$(universal_artifacts_wait_state "$tip")"
       if [[ "$state" != active && "$state" != unknown ]]; then
         rm -rf "$wait_dir"
@@ -2315,7 +2346,7 @@ resolve_newest_published_or_await_tip() {
       echo "waiting up to ${wait_seconds}s for universal (arm64 + x86_64) cmux-tui manifest of tip ${tip:0:12} (artifacts runs: $state)" >&2
       deadline=$((SECONDS + wait_seconds))
       next_check=$((SECONDS + check_every))
-      while ! arm64_only; do
+      while ! universal_ready; do
         if (( SECONDS >= deadline )); then
           rm -rf "$wait_dir"
           echo "error: timed out after ${wait_seconds}s waiting for universal cmux-tui manifest of ${tip:0:12}" >&2

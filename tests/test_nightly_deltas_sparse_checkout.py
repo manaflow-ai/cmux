@@ -20,7 +20,6 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 REEL_SCRIPT = ROOT / "scripts/ci/nightly-steps/reel-install-ffmpeg.sh"
 CHECKOUT = "Checkout build ref"
-OPTIONAL_PIN = ".github/ci-infra.pin"
 JOBS = ("generate-nightly-deltas", "republish-nightly-deltas")
 # A repo path a run line reads from the build checkout, not from .publish-tooling.
 REPO_PATH = re.compile(r"(?<![\w./-])(?:\./)?((?:scripts|\.github)/[\w./-]+)")
@@ -59,8 +58,6 @@ class DeltasSparseCheckoutTests(unittest.TestCase):
                 commands = "\n".join(line for line in step.get("run", "").splitlines()
                                      if not line.lstrip().startswith("#"))
                 for path in REPO_PATH.findall(commands):
-                    if path == OPTIONAL_PIN and '[ -f "$pin" ] ||' in commands:
-                        continue  # the shared ci-infra overlay step skips itself when the pin is not checked out
                     with self.subTest(job=job, step=step.get("name"), path=path):
                         self.assertTrue(any(path.startswith(f"{d}/") for d in sparse), path)
                         self.assertTrue((ROOT / path).exists(), path)

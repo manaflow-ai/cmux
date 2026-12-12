@@ -123,6 +123,7 @@ jobs:
             /.github/actions/fleet-client/
             /scripts/ci/fleet_client_fetch.py
             scripts/ci/deadline_http.py
+            /scripts/measure/fleet_step_verdict.py
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client
@@ -130,6 +131,7 @@ jobs:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
 
       - name: Run the move matrix on a display Mac
+        id: matrix
         env:
           BUILD_AT: ${{ inputs.build_at }}
           SCRIPT_AT: ${{ inputs.script_at }}
@@ -216,6 +218,14 @@ jobs:
           if [[ -z "$step" && "$status" != 0 ]]; then
             echo "::error::Cloud move matrix: the fleet took no step (client exit $status); the rig could not run it"; exit 3
           fi
+          # A step whose worker went away (lease lost, worker lost) failed on the machine, not the commit: the
+          # client exits 1 for it too. It ends this step green and fails the infra fault step below, so it is
+          # never counted as a product failure (run 48796016727 called a lost lease "a product step failed").
+          if [[ "$status" != 0 ]] && fault="$(python3 -I scripts/measure/fleet_step_verdict.py "$out/step.log")"; then
+            echo "Cloud move matrix: infra fault, $fault" >> "$GITHUB_STEP_SUMMARY"
+            echo "host_fault=$fault" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [[ "$status" != 0 && "$status" != 75 ]] && ! grep -qE '^CMM ' "$out/step.log"; then
             echo "::error::Cloud move matrix: the worker failed before the script ran (step exit $status)"; exit 3
           fi
@@ -226,6 +236,14 @@ jobs:
             *) echo "::error::Cloud move matrix: the rig could not run it (exit $status)" ;;
           esac
           exit "$status"
+
+      - name: "infra fault: a fleet host lost the step"
+        if: steps.matrix.outputs.host_fault != ''
+        env:
+          FAULT: ${{ steps.matrix.outputs.host_fault }}
+        run: |
+          echo "::error title=infra fault::Cloud move matrix: $FAULT"
+          exit 3
 
       - name: Upload the report
         if: always()

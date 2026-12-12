@@ -18,6 +18,13 @@ on:
         description: Kept for callers that pass it; a pull request's fetch takes the hosted gate switch, every other event the gate label on attempt 1.
         type: boolean
         default: false
+      runner:
+        description: >-
+          An owned label for fetch-public instead of the shared cmux-linux pool: the label the caller's own jobs take, so
+          this job, which every other job of the run waits on, never queues where the caller's jobs do not. Empty keeps the
+          shared pool. The secret fetch job ignores it and stays on cmux-need-secret.
+        type: string
+        default: ""
       enabled:
         description: Allow either fetch job to take a runner for this event.
         type: boolean
@@ -42,7 +49,7 @@ jobs:
     # same cmux-infra sha as ci-stable) on the Linux pool, so no push, dispatch or schedule run waits on cmux-need-secret
     # for a one-minute fetch. The pr-router pull-request path is hosted below and avoids the shared cmux-linux queue.
     if: ${{ inputs.enabled && (github.event_name == 'pull_request' || vars.CI_INFRA_PUBLIC_FETCH == '1') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.name == 'pr-router' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.name == 'pr-router' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.runner || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions: {}
     steps:
