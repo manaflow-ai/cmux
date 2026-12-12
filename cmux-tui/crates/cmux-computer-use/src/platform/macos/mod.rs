@@ -480,6 +480,7 @@ impl MacDesktop {
         &self,
         cg: Vec<CgWindow>,
         apps: &HashMap<i32, workspace::RunningApp>,
+        accessibility: bool,
     ) -> Vec<Window> {
         let frontmost = apps.values().find(|a| a.active).map(|a| a.pid);
         let mut ax_states: HashMap<i32, HashMap<u32, (String, bool)>> = HashMap::new();
@@ -489,7 +490,7 @@ impl MacDesktop {
             // A window without a known app has no identity the policy can
             // match (deny list, approvals): leave it out rather than guess.
             let Some(app) = apps.get(&w.pid) else { continue };
-            let needs_ax = !w.on_screen || w.title.is_empty();
+            let needs_ax = accessibility && (!w.on_screen || w.title.is_empty());
             let state = if needs_ax {
                 ax_states
                     .entry(w.pid)
@@ -600,7 +601,17 @@ impl Desktop for MacDesktop {
     fn list_windows(&self) -> DResult<Vec<Window>> {
         let windows = cgwindows::all();
         let apps = self.apps_of(&windows);
-        Ok(self.windows_from(windows, &apps))
+        Ok(self.windows_from(windows, &apps, true))
+    }
+
+    /// One window server query and no Accessibility: `list_windows` asks
+    /// every app with an untitled window about its windows, which takes
+    /// seconds when an app is slow to answer and was the cost of each
+    /// recorded frame.
+    fn list_windows_on_screen(&self) -> DResult<Vec<Window>> {
+        let windows = cgwindows::on_screen();
+        let apps = self.apps_of(&windows);
+        Ok(self.windows_from(windows, &apps, false))
     }
 
     /// The on-screen windows over `frame` from any process, at the levels
@@ -688,7 +699,9 @@ impl Desktop for MacDesktop {
         let Some(app) = workspace::app_for_pid(cg.pid) else { return Ok(None) };
         let (pid, active) = (cg.pid, app.active);
         let apps = HashMap::from([(pid, app)]);
-        let Some(mut window) = self.windows_from(vec![cg], &apps).pop() else { return Ok(None) };
+        let Some(mut window) = self.windows_from(vec![cg], &apps, true).pop() else {
+            return Ok(None);
+        };
         // Focused: the front window of the frontmost app, as in the full list.
         if window.focused && active {
             window.focused = cgwindows::on_screen()

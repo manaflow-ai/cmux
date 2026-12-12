@@ -362,7 +362,7 @@ impl Source {
     /// list cannot be read, there is no frame.
     fn shoot(&self, config: &PolicyConfig, display: Option<&str>) -> Result<Shot, DesktopError> {
         let saved = self.sessions.saved();
-        let windows = self.desktop.list_windows()?;
+        let windows = self.desktop.list_windows_on_screen()?;
         let listed: Vec<App> = self.desktop.list_apps().unwrap_or_default();
         let names: HashMap<String, String> =
             listed.iter().map(|a| (a.id.to_ascii_lowercase(), a.name.clone())).collect();
@@ -410,7 +410,7 @@ impl Source {
             Some(frame) => frame,
             None => self.desktop.capture(&CaptureTarget::Display(display.map(str::to_string)))?,
         };
-        let after = self.desktop.list_windows()?;
+        let after = self.desktop.list_windows_on_screen()?;
         let mut rects: Vec<Rect> = Vec::new();
         for w in windows.iter().chain(after.iter()) {
             let skip = !w.on_screen
