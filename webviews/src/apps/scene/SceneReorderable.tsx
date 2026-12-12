@@ -1,4 +1,5 @@
 import { useRef, type DragEvent, type ReactNode } from "react";
+import { DragReorderHaptics } from "../../ui/dragReorderHaptics";
 import type { SceneDispatch } from "./SceneRenderer";
 import type { SceneNode, SceneStore } from "./store";
 
@@ -16,6 +17,8 @@ export function SceneReorderable({
 }) {
   const source = useRef<string | null>(null);
   const indicator = useRef<HTMLElement | null>(null);
+  // The trackpad tick at each new insertion place, as the native list ticks (AppSceneReorderableNSView).
+  const haptics = useRef(new DragReorderHaptics<number>());
   const clear = () => {
     if (indicator.current) delete indicator.current.dataset.dropEdge;
     indicator.current = null;
@@ -58,6 +61,8 @@ export function SceneReorderable({
           }
           event.stopPropagation();
           source.current = id;
+          haptics.current.reset();
+          haptics.current.update(node.children.indexOf(id));
           event.dataTransfer.effectAllowed = "move";
           event.dataTransfer.setData("application/x-cmux-scene-row", id);
         }}
@@ -65,6 +70,7 @@ export function SceneReorderable({
           const place = dropAt(event, id);
           clear();
           if (place) {
+            haptics.current.update(place.index);
             indicator.current = event.currentTarget;
             event.currentTarget.dataset.dropEdge = place.edge;
             event.dataTransfer.dropEffect = "move";

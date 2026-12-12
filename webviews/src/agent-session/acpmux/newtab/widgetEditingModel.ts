@@ -21,6 +21,13 @@ export function droppedCell(order: readonly string[], id: string, target: string
   return next;
 }
 
+/// Where `id` would land among the tiles for a drop on `target`'s side (its index in `droppedCell`'s
+/// order): the drag's trackpad tick follows this place, so a pointer crossing from one tile's after-side
+/// to the next one's before-side, the same place, does not tick twice.
+export function droppedSlot(order: readonly string[], id: string, target: string, after: boolean): number {
+  return droppedCell(order, id, target, after).indexOf(id);
+}
+
 /// The daemon's `move {instance, before?}` that turns `order` into `next` for the tile that moved:
 /// it goes before the tile after it in `next` (the end when it is last). Undefined when nothing moved.
 export function moveEdit(

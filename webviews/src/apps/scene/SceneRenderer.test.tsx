@@ -15,6 +15,7 @@ import { appSceneIcon, SCENE_FALLBACK_ICON } from "./SceneSymbol";
 import { SceneStore, type SceneOp } from "./store";
 import { formatSceneDate, sceneClockRunning } from "./sceneDate";
 import { settleReact } from "../../../test/support/domTeardown";
+import { installDragReorderHaptics, type DragReorderPattern } from "../../ui/dragReorderHaptics";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -938,6 +939,49 @@ test("a drop in a Reorderable sends the list its item key and final index", () =
     ["pins", "move", { id: "chat-n1", index: 2 }],
     ["pins", "move", { id: "chat-n3", index: 0 }],
   ]);
+});
+
+// The web list ticks the trackpad as the native one does (ui/dragReorderHaptics.ts): once at each new
+// insertion place, never at the lift, never while the place stays.
+test("a Reorderable drag ticks the trackpad at each new insertion place", () => {
+  const ticks: DragReorderPattern[] = [];
+  installDragReorderHaptics((pattern) => void ticks.push(pattern));
+  try {
+    const { container } = render([
+      { op: "create", id: "pins", type: "Reorderable", props: { onMove: true } },
+      ...["n1", "n2", "n3", "n4"].map((id) => ({
+        op: "create" as const,
+        id,
+        type: "Row",
+        props: { title: id, reorderKey: "chat-" + id },
+      })),
+      { op: "children", id: "pins", children: ["n1", "n2", "n3", "n4"] },
+      { op: "root", id: "pins" },
+    ]);
+    const rows = Array.from(container.querySelectorAll<HTMLElement>(".cmux-app-scene-move-row"));
+    rows.forEach((row, i) => {
+      row.getBoundingClientRect = () => ({ top: 20 * i, height: 20 }) as DOMRect;
+    });
+    function dragEvent(row: HTMLElement, name: string, y: number) {
+      const event = new MouseEvent(name, { bubbles: true, cancelable: true, clientY: y });
+      Object.defineProperty(event, "dataTransfer", { value: { setData() {} } });
+      act(() => {
+        row.dispatchEvent(event);
+      });
+    }
+    dragEvent(rows[0]!, "dragstart", 5);
+    dragEvent(rows[0]!, "dragover", 15); // its own place: no drop there
+    expect(ticks).toEqual([]);
+    dragEvent(rows[1]!, "dragover", 35); // after n2: index 1
+    dragEvent(rows[1]!, "dragover", 38); // the same place
+    expect(ticks).toEqual(["alignment"]);
+    dragEvent(rows[2]!, "dragover", 45); // before n3: index 1 again, the same place
+    expect(ticks).toEqual(["alignment"]);
+    dragEvent(rows[2]!, "dragover", 55); // after n3: index 2
+    expect(ticks).toEqual(["alignment", "alignment"]);
+  } finally {
+    installDragReorderHaptics(null);
+  }
 });
 
 test("a font name draws the one scene type table's size and weight, the table AppKit draws", () => {
