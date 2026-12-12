@@ -89,9 +89,19 @@ fn agent_source_from_str(value: &str) -> Option<AgentSource> {
     })
 }
 
+/// The roster state a hook of `kind` sets on its own. A failed tool call's error (Claude's
+/// `PostToolUseFailure`) sets none: a working agent works on, and a waiting one resumes only
+/// through `resumes_blocked_turn` (#22995).
+pub(crate) fn hook_kind_state(kind: &str, native_event: Option<&str>) -> Option<AgentState> {
+    if kind == "agent.error.reported" && crate::agent_hooks::is_tool_failure(native_event) {
+        return None;
+    }
+    state_for_hook_kind(kind)
+}
+
 /// The lifecycle state a hook journal kind implies, or `None` for kinds
 /// that carry no top-level transition (child agents, unclassified changes).
-fn state_for_hook_kind(kind: &str) -> Option<AgentState> {
+pub(crate) fn state_for_hook_kind(kind: &str) -> Option<AgentState> {
     Some(match kind {
         // A freshly started session sits at its prompt; a completed turn
         // returns to it.
@@ -104,24 +114,6 @@ fn state_for_hook_kind(kind: &str) -> Option<AgentState> {
         "agent.session.ended" => AgentState::Done,
         _ => return None,
     })
-}
-
-/// The roster state a hook journal event moves its terminal to, given the state the roster holds
-/// for it now (`current`); `None` when the event leaves it as it is. A question, an approval or an
-/// error blocks the agent (`state_for_hook_kind`) until the turn ends. A tool call that completes
-/// after the person answered (`PostToolUse`, or its failure) resumes a blocked agent instead:
-/// the agent runs on in its turn, so it is working, not waiting on the person.
-pub(crate) fn hook_roster_state(
-    kind: &str,
-    native_event: &str,
-    current: Option<AgentState>,
-) -> Option<AgentState> {
-    if crate::agent_hooks::is_tool_completion(native_event)
-        && matches!(kind, "agent.state.changed" | "agent.error.reported")
-    {
-        return (current == Some(AgentState::Blocked)).then_some(AgentState::Working);
-    }
-    state_for_hook_kind(kind)
 }
 
 /// One journal record reduced to the fields the roster fold reads. Built
@@ -365,6 +357,67 @@ pub(crate) struct HookFence {
     /// resume and resets when another session takes the terminal.
     #[serde(default)]
     pub(crate) ended_at_ms: Option<u64>,
+    /// Whose approval, question or plan review the terminal waits on: the hook's
+    /// `native_agent_id` (a subagent of the session), `""` for the session's own agent.
+    /// Only a tool hook of that agent ends the wait (#22995); a parallel subagent's
+    /// tools do not. One wait at a time: a second agent's wait replaces the first. `None` while nothing waits, and in a fence written before it,
+    /// whose wait any tool hook of the session ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) waiting_agent: Option<String>,
+    /// When the hook that started the wait was observed (`observed_at_ms`). Claude's hooks
+    /// run `async`, so the journal can take them out of order: only a tool hook observed
+    /// after the wait ends it, never a late pre-tool hook of the call that asked (#22995).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) waiting_since_ms: Option<u64>,
+    /// The tool the wait is for (`normalized.tool_name`, as a semantic key). A post-tool hook
+    /// ends the wait only for that tool: a parallel call of another tool finishing during
+    /// an approval does not. A pre-tool hook of any tool does (the agent went on, for
+    /// example after a denied approval).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) waiting_tool: Option<String>,
+    /// The call the wait is for (`normalized.tool_call_id`). A pre-tool hook names it; a
+    /// permission request that follows it for the same tool keeps it. A post-tool hook of
+    /// another call of the same tool, finishing in parallel, does not end the wait.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) waiting_call: Option<String>,
+    /// The waited call's input (`normalized.tool_input_digest`), for a wait whose hook names
+    /// no call (Claude's `PermissionRequest`): it tells parallel calls of the tool apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) waiting_input: Option<String>,
+}
+
+/// The tool hook that may answer a fence's wait ([`HookFence::wait_answered_by`]).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct HookWaitProbe<'a> {
+    /// `normalized.native_agent_id`.
+    pub(crate) agent: Option<&'a str>,
+    /// [`hook_observed_at_ms`].
+    pub(crate) observed_at_ms: Option<u64>,
+    /// The hook's `native_event`.
+    pub(crate) native_event: Option<&'a str>,
+    /// `normalized.tool_name`.
+    pub(crate) tool: Option<&'a str>,
+    /// `normalized.tool_call_id`.
+    pub(crate) call: Option<&'a str>,
+    /// `normalized.tool_input_digest`.
+    pub(crate) input: Option<&'a str>,
+}
+
+impl<'a> HookWaitProbe<'a> {
+    /// The probe of a journal payload's hook fields.
+    pub(crate) fn of_payload(payload: &'a Value) -> Self {
+        let normalized = payload.get("normalized");
+        let field =
+            |name: &str| normalized.and_then(|value| value.get(name)).and_then(Value::as_str);
+        Self {
+            agent: field("native_agent_id"),
+            observed_at_ms: hook_observed_at_ms(payload),
+            native_event: payload.get("native_event").and_then(Value::as_str),
+            tool: field("tool_name"),
+            call: field("tool_call_id"),
+            input: field("tool_input_digest"),
+        }
+    }
 }
 
 pub(crate) enum JournalHookTransition {
@@ -498,7 +551,107 @@ impl HookFence {
             .filter(|fence| fence.session_id == session_id)
             .and_then(|fence| fence.ended_at_ms);
         let ended_at_ms = if ended { observed_at_ms.or(carried) } else { carried };
-        Self { session_id, sequence, ended, ended_at_ms }
+        Self {
+            session_id,
+            sequence,
+            ended,
+            ended_at_ms,
+            waiting_agent: None,
+            waiting_since_ms: None,
+            waiting_tool: None,
+            waiting_call: None,
+            waiting_input: None,
+        }
+    }
+
+    /// This fence after a hook event that set `state`, described by `hook`: a `blocked`
+    /// state waits on that hook's agent, from its observed time, for its tool call. `previous`
+    /// is the fence before the event: a wait that follows a wait of the same agent and tool
+    /// without naming a call keeps the call named before (Claude asks a question with a
+    /// `PreToolUse` that names it, then a `PermissionRequest` that does not).
+    pub(crate) fn noting_wait(
+        mut self,
+        previous: Option<&Self>,
+        state: AgentState,
+        hook: HookWaitProbe<'_>,
+    ) -> Self {
+        let blocked = state == AgentState::Blocked;
+        self.waiting_agent = blocked.then(|| hook.agent.unwrap_or("").to_owned());
+        self.waiting_since_ms = hook.observed_at_ms.filter(|_| blocked);
+        self.waiting_tool = hook
+            .tool
+            .filter(|tool| blocked && !tool.is_empty())
+            .map(crate::agent_hooks::semantic_key);
+        let carried_call = || {
+            previous
+                .filter(|fence| {
+                    fence.session_id == self.session_id
+                        && fence.waiting_agent == self.waiting_agent
+                        && fence.waiting_tool.is_some()
+                        && fence.waiting_tool == self.waiting_tool
+                })
+                .and_then(|fence| fence.waiting_call.clone())
+        };
+        self.waiting_call = if blocked {
+            hook.call.filter(|call| !call.is_empty()).map(str::to_owned).or_else(carried_call)
+        } else {
+            None
+        };
+        self.waiting_input = hook.input.filter(|_| blocked).map(str::to_owned);
+        self
+    }
+
+    /// The wait of `other`, the roster's fence of the same session (`waiting_*`).
+    pub(crate) fn take_wait_from(&mut self, other: &Self) {
+        self.waiting_agent.clone_from(&other.waiting_agent);
+        self.waiting_since_ms = other.waiting_since_ms;
+        self.waiting_tool.clone_from(&other.waiting_tool);
+        self.waiting_call.clone_from(&other.waiting_call);
+        self.waiting_input.clone_from(&other.waiting_input);
+    }
+
+    /// Whether the tool hook `hook` ends the wait this fence holds: a hook of the agent that
+    /// waits, observed after the wait began, and, for a post-tool hook, of the call waited
+    /// on (its tool, and its call id or else its input). A side the fence or the hook does
+    /// not know proves nothing and does not hold the wait (a fence written before these
+    /// fields, a hook helper that stamps no time).
+    pub(crate) fn wait_answered_by<'a>(&self, hook: HookWaitProbe<'a>) -> bool {
+        let same_agent =
+            self.waiting_agent.as_deref().is_none_or(|waiting| waiting == hook.agent.unwrap_or(""));
+        let observed_after = self
+            .waiting_since_ms
+            .zip(hook.observed_at_ms)
+            .is_none_or(|(since, observed)| observed > since);
+        let post_tool = hook
+            .native_event
+            .map(crate::agent_hooks::semantic_key)
+            .is_some_and(|event| crate::agent_hooks::is_post_tool_event(&event));
+        let same_tool = !post_tool
+            || self
+                .waiting_tool
+                .as_deref()
+                .zip(hook.tool.filter(|tool| !tool.is_empty()))
+                .is_none_or(|(waiting, tool)| waiting == crate::agent_hooks::semantic_key(tool));
+        let known = |value: Option<&'a str>| value.filter(|value| !value.is_empty());
+        let input_matches = self
+            .waiting_input
+            .as_deref()
+            .zip(known(hook.input))
+            .is_some_and(|(waiting, input)| waiting == input);
+        let same_call = !post_tool
+            || match (self.waiting_call.as_deref(), known(hook.call)) {
+                (Some(waiting), Some(call)) if waiting == call => true,
+                // A permission hook may omit the call id; its input digest is the
+                // remaining identity. An unrelated hook with neither identity must
+                // not clear a parallel approval wait.
+                (Some(_), _) => input_matches,
+                (None, _) => self
+                    .waiting_input
+                    .as_deref()
+                    .zip(known(hook.input))
+                    .is_none_or(|(waiting, input)| waiting == input),
+            };
+        same_agent && observed_after && same_tool && same_call
     }
 
     /// Decide one direct hook-source report. Internal hook markers are not
@@ -665,6 +818,24 @@ impl AgentRoster {
                     || kind.ends_with(".agent.session.ended")))
     }
 
+    /// The roster's fence of `terminal_id` for `session_id` when it holds a wait
+    /// (`HookFence::waiting_agent`). The hook projector restores its fences from the durable
+    /// projection, which keeps no wait; it takes the wait from here at startup, so both
+    /// views end a wait on the same tool hook after a restart.
+    pub(crate) fn waiting_fence(&self, terminal_id: &str, session_id: &str) -> Option<&HookFence> {
+        self.hook_fences
+            .get(terminal_id)
+            .filter(|fence| fence.session_id == session_id && fence.waiting_agent.is_some())
+    }
+
+    /// The hook session that owns `terminal_id` and has not ended.
+    pub(crate) fn live_hook_session(&self, terminal_id: &str) -> Option<&str> {
+        self.hook_fences
+            .get(terminal_id)
+            .filter(|fence| !fence.ended)
+            .map(|fence| fence.session_id.as_str())
+    }
+
     /// Fold one committed record. Deterministic: identical event sequences
     /// produce identical rosters, so a snapshot plus the journal tail always
     /// reproduces the live state.
@@ -820,11 +991,23 @@ impl AgentRoster {
             let agent = event.adapter_id().map(str::to_string);
             (state, AgentSource::Detected, None, None, None, agent, event.committed_at_ms)
         } else {
-            let current =
-                self.entries.get(terminal_id).and_then(|entry| agent_state_from_str(&entry.state));
-            let native_event = event.native_event().unwrap_or_default();
-            let Some(state) = hook_roster_state(event.kind, native_event, current) else {
-                return Vec::new();
+            // A tool hook of a waiting hook agent: the wait was answered.
+            let waiting = || {
+                self.entries.get(terminal_id).is_some_and(|entry| {
+                    entry.agent_source() == AgentSource::Hook && entry.state == "blocked"
+                })
+            };
+            let hook = HookWaitProbe::of_payload(event.payload);
+            let resumes =
+                crate::agent_hooks::resumes_blocked_turn(event.kind, event.native_event())
+                    && self
+                        .hook_fences
+                        .get(terminal_id)
+                        .is_none_or(|fence| fence.wait_answered_by(hook));
+            let state = match hook_kind_state(event.kind, event.native_event()) {
+                Some(state) => state,
+                None if resumes && waiting() => AgentState::Working,
+                None => return Vec::new(),
             };
             // The session fence shared with the hook projector decides
             // whether this event belongs to the terminal's current
@@ -850,7 +1033,8 @@ impl AgentRoster {
                 event.sequence,
                 state == AgentState::Done,
                 observed_at_ms,
-            );
+            )
+            .noting_wait(current, state, hook);
             // Another agent session took the terminal, an ended one came
             // back, or a new process started (`claude --resume` reuses the
             // id): what the screen saw belongs to the agent before it, so a
@@ -1235,6 +1419,372 @@ use screen_evidence::{HookTurnStart, ScreenEvidence, ScreenNote};
 mod program_status;
 use program_status::ProgramStatusEvidence;
 pub(crate) use program_status::{PROGRAM_STATUS_NATIVE_EVENT, is_program_status_evidence};
+
+#[cfg(test)]
+mod inline_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn hook_event<'a>(
+        sequence: u64,
+        kind: &'a str,
+        subjects: &'a [JournalSubject],
+        payload: &'a Value,
+    ) -> RosterEvent<'a> {
+        RosterEvent {
+            producer_id: AGENT_HOOK_PRODUCER_ID,
+            kind,
+            subjects,
+            payload,
+            sequence,
+            committed_at_ms: 1_000 + sequence,
+        }
+    }
+
+    fn terminal_subject(id: &str) -> Vec<JournalSubject> {
+        vec![JournalSubject { kind: "terminal".into(), id: id.into() }]
+    }
+
+    #[test]
+    fn lifecycle_kinds_fold_into_roster_states() {
+        let subjects = terminal_subject("term_a");
+        let payload = json!({});
+        let mut roster = AgentRoster::default();
+
+        roster.apply(&hook_event(1, "agent.session.started", &subjects, &payload));
+        assert_eq!(roster.entries["term_a"].state, "idle");
+        assert_eq!(roster.entries["term_a"].agent, None, "payload without adapter has no agent");
+
+        roster.apply(&hook_event(2, "agent.turn.started", &subjects, &payload));
+        assert_eq!(roster.entries["term_a"].state, "working");
+
+        roster.apply(&hook_event(3, "agent.approval.requested", &subjects, &payload));
+        assert_eq!(roster.entries["term_a"].state, "blocked");
+
+        // Child events carry no top-level transition.
+        let deltas = roster.apply(&hook_event(4, "agent.child.spawned", &subjects, &payload));
+        assert!(deltas.is_empty());
+        assert_eq!(roster.entries["term_a"].state, "blocked");
+
+        let deltas = roster.apply(&hook_event(5, "agent.session.ended", &subjects, &payload));
+        assert_eq!(
+            deltas,
+            vec![RosterDelta::Remove { terminal_id: "term_a".into(), source: AgentSource::Hook }]
+        );
+        assert!(roster.entries.is_empty());
+    }
+
+    const CLAUDE_TERMINAL: &str = "term_00000000000000000000000000000001";
+
+    /// Folds one Claude hook event per `(native event, tool)` into a roster and returns the
+    /// terminal's state after each one (empty while it has no entry). The events come from
+    /// `agent_hook_journal_ingress`, so their kinds are the ones a real hook produces.
+    fn claude_roster_states(events: &[(&str, &str)]) -> Vec<String> {
+        let mut roster = AgentRoster::default();
+        let mut states = Vec::new();
+        for (index, (native_event, tool)) in events.iter().enumerate() {
+            let ingress = crate::agent_hook_journal_ingress(
+                "claude",
+                native_event,
+                Some(CLAUDE_TERMINAL),
+                json!({"tool_name": tool}),
+            )
+            .unwrap();
+            roster.apply(&RosterEvent {
+                producer_id: &ingress.producer_id,
+                kind: &ingress.kind,
+                subjects: &ingress.subjects,
+                payload: &ingress.payload,
+                sequence: index as u64 + 1,
+                committed_at_ms: 1_000 + index as u64,
+            });
+            states.push(
+                roster
+                    .entries
+                    .get(CLAUDE_TERMINAL)
+                    .map(|entry| entry.state.clone())
+                    .unwrap_or_default(),
+            );
+        }
+        states
+    }
+
+    /// A question blocks the agent; the tool call that completes after the person answers it
+    /// resumes the agent, which is still in its turn. Before the fix the answer's PostToolUse
+    /// re-raised the question, so the agent stayed blocked (and the sidebar's dot stayed orange)
+    /// until the turn ended.
+    #[test]
+    fn a_completed_question_tool_call_resumes_a_blocked_agent() {
+        assert_eq!(
+            claude_roster_states(&[
+                ("PreToolUse", "AskUserQuestion"),
+                ("PostToolUse", "AskUserQuestion")
+            ]),
+            ["blocked", "working"],
+        );
+    }
+
+    /// An approved permission blocks the agent until its tool call completes.
+    #[test]
+    fn a_completed_approved_tool_call_resumes_a_blocked_agent() {
+        assert_eq!(
+            claude_roster_states(&[("PermissionRequest", "Bash"), ("PostToolUse", "Bash")]),
+            ["blocked", "working"],
+        );
+    }
+
+    /// A failed tool call is a step of a running turn, not a question for the person.
+    #[test]
+    fn a_failed_tool_call_does_not_block_a_working_agent() {
+        assert_eq!(
+            claude_roster_states(&[("UserPromptSubmit", "Bash"), ("PostToolUseFailure", "Bash")]),
+            ["working", "working"],
+        );
+    }
+
+    /// A tool call that completes after the turn ended changes nothing: only a blocked agent
+    /// resumes, so a finished one is not woken into a turn it never started.
+    #[test]
+    fn a_completed_tool_call_leaves_a_finished_turn_alone() {
+        assert_eq!(
+            claude_roster_states(&[
+                ("UserPromptSubmit", "Bash"),
+                ("Stop", ""),
+                ("PostToolUse", "Bash")
+            ]),
+            ["working", "idle", "idle"],
+        );
+    }
+
+    fn session_payload(session_id: &str) -> Value {
+        json!({"normalized": {"agent_session_id": session_id}})
+    }
+
+    #[test]
+    fn journal_roster_ignores_hook_events_from_ended_or_superseded_sessions() {
+        let subjects = terminal_subject("term_a");
+        let old = session_payload("old");
+        let new = session_payload("new");
+        let mut roster = AgentRoster::default();
+
+        roster.apply(&hook_event(1, "agent.session.ended", &subjects, &old));
+        roster.apply(&hook_event(2, "agent.session.started", &subjects, &new));
+        assert_eq!(roster.entries["term_a"].state, "idle");
+        // A late turn from the ended session is fenced out.
+        assert!(roster.apply(&hook_event(3, "agent.turn.started", &subjects, &old)).is_empty());
+        // So is a session-less event once a native session owns the terminal.
+        let sessionless = json!({});
+        assert!(
+            roster.apply(&hook_event(4, "agent.turn.started", &subjects, &sessionless)).is_empty()
+        );
+        // A replayed or reordered sequence cannot rewind the fence.
+        assert!(roster.apply(&hook_event(2, "agent.turn.started", &subjects, &new)).is_empty());
+        assert_eq!(roster.entries["term_a"].state, "idle");
+        assert_eq!(
+            roster.hook_fences["term_a"],
+            HookFence {
+                session_id: "new".into(),
+                sequence: 2,
+                ended: false,
+                ended_at_ms: None,
+                waiting_agent: None,
+                waiting_since_ms: None,
+                waiting_tool: None,
+                waiting_call: None,
+                waiting_input: None
+            }
+        );
+
+        roster.apply(&hook_event(5, "agent.turn.started", &subjects, &new));
+        assert_eq!(roster.entries["term_a"].state, "working");
+        // The fence survives a snapshot round trip.
+        let restored = AgentRoster::restore(&roster.snapshot().to_string()).unwrap();
+        assert_eq!(restored.hook_fences, roster.hook_fences);
+    }
+
+    #[test]
+    fn journal_roster_hook_echo_restarts_an_ended_fence_like_the_projector() {
+        let subjects = terminal_subject("term_a");
+        let old = session_payload("old");
+        let echo = |session: &str| {
+            json!({
+                "adapter": {"id": SOCKET_REPORT_ADAPTER, "version": 1},
+                "normalized": {"state": "working", "source": "hook", "source_session": session},
+            })
+        };
+        let mut roster = AgentRoster::default();
+        roster.apply(&hook_event(1, "agent.session.ended", &subjects, &old));
+
+        // An echo that names the ended session cannot reopen it.
+        let stale = echo("old");
+        assert!(roster.apply(&hook_event(2, "agent.state.changed", &subjects, &stale)).is_empty());
+        assert!(roster.entries.is_empty());
+
+        let fresh = echo("new");
+        roster.apply(&hook_event(3, "agent.state.changed", &subjects, &fresh));
+        assert_eq!(roster.entries["term_a"].state, "working");
+        assert_eq!(
+            roster.hook_fences["term_a"],
+            HookFence {
+                session_id: "new".into(),
+                sequence: 1,
+                ended: false,
+                ended_at_ms: None,
+                waiting_agent: None,
+                waiting_since_ms: None,
+                waiting_tool: None,
+                waiting_call: None,
+                waiting_input: None
+            }
+        );
+        let completed = session_payload("old");
+        assert!(
+            roster.apply(&hook_event(4, "agent.turn.completed", &subjects, &completed)).is_empty()
+        );
+        let completed = session_payload("new");
+        roster.apply(&hook_event(5, "agent.turn.completed", &subjects, &completed));
+        assert_eq!(roster.entries["term_a"].state, "idle");
+    }
+
+    #[test]
+    fn journal_roster_resume_without_observation_stamps_starts_a_new_incarnation() {
+        // Older hook helpers do not stamp observations. A same-id start after
+        // an end cannot be proven stale, so it resumes the session.
+        let subjects = terminal_subject("term_a");
+        let payload = session_payload("a");
+        let mut roster = AgentRoster::default();
+        roster.apply(&hook_event(1, "agent.session.started", &subjects, &payload));
+        roster.apply(&hook_event(2, "agent.session.ended", &subjects, &payload));
+        assert!(roster.entries.is_empty());
+        assert!(roster.apply(&hook_event(3, "agent.turn.started", &subjects, &payload)).is_empty());
+        roster.apply(&hook_event(4, "agent.session.started", &subjects, &payload));
+        assert_eq!(roster.entries["term_a"].state, "idle");
+        assert_eq!(
+            roster.hook_fences["term_a"],
+            HookFence {
+                session_id: "a".into(),
+                sequence: 4,
+                ended: false,
+                ended_at_ms: None,
+                waiting_agent: None,
+                waiting_since_ms: None,
+                waiting_tool: None,
+                waiting_call: None,
+                waiting_input: None
+            }
+        );
+    }
+
+    #[test]
+    fn journal_roster_retiring_a_terminal_drops_its_hook_fence() {
+        let subjects = terminal_subject("term_a");
+        let ended = session_payload("old");
+        let mut roster = AgentRoster::default();
+        roster.apply(&hook_event(1, "agent.session.ended", &subjects, &ended));
+        assert!(roster.entries.is_empty());
+        assert!(roster.retire_terminal("term_a"), "the fence alone must persist its removal");
+        assert!(roster.hook_fences.is_empty());
+    }
+
+    #[test]
+    fn socket_echo_carries_explicit_state_and_loses_to_hook_entries() {
+        let subjects = terminal_subject("term_a");
+        let socket_payload = json!({
+            "adapter": {"id": SOCKET_REPORT_ADAPTER, "version": 1},
+            "normalized": {"state": "working", "source": "socket", "source_session": "probe"},
+        });
+        let mut roster = AgentRoster::default();
+
+        roster.apply(&hook_event(1, "agent.state.changed", &subjects, &socket_payload));
+        let entry = &roster.entries["term_a"];
+        assert_eq!(entry.state, "working");
+        assert_eq!(entry.source, "socket");
+        assert_eq!(entry.session.as_deref(), Some("probe"));
+        assert_eq!(entry.agent, None);
+
+        // A hook event takes the terminal over and names the agent...
+        let hook_payload = json!({"adapter": {"id": "claude", "version": 1}});
+        roster.apply(&hook_event(2, "agent.turn.started", &subjects, &hook_payload));
+        assert_eq!(roster.entries["term_a"].source, "hook");
+        assert_eq!(roster.entries["term_a"].agent.as_deref(), Some("claude"));
+
+        // ...and later socket reports cannot downgrade it.
+        let deltas =
+            roster.apply(&hook_event(3, "agent.state.changed", &subjects, &socket_payload));
+        assert!(deltas.is_empty());
+        assert_eq!(roster.entries["term_a"].source, "hook");
+    }
+
+    #[test]
+    fn folds_are_idempotent_per_state_and_deterministic_across_replays() {
+        let subjects = terminal_subject("term_a");
+        let payload = json!({});
+        let events = [
+            "agent.session.started",
+            "agent.turn.started",
+            "agent.turn.started",
+            "agent.turn.completed",
+        ];
+
+        let mut live = AgentRoster::default();
+        let mut delta_count = 0usize;
+        for (index, kind) in events.iter().enumerate() {
+            delta_count +=
+                live.apply(&hook_event(index as u64 + 1, kind, &subjects, &payload)).len();
+        }
+        // A same-state re-report still refreshes recency (chronological
+        // views sort on it), so every event here produces a delta.
+        assert_eq!(delta_count, 4);
+
+        let mut replayed = AgentRoster::default();
+        for (index, kind) in events.iter().enumerate() {
+            replayed.apply(&hook_event(index as u64 + 1, kind, &subjects, &payload));
+        }
+        assert_eq!(serde_json::to_value(&live).unwrap(), serde_json::to_value(&replayed).unwrap());
+    }
+
+    fn stamped_event<'a>(
+        committed_at_ms: u64,
+        kind: &'a str,
+        subjects: &'a [JournalSubject],
+        payload: &'a Value,
+    ) -> RosterEvent<'a> {
+        RosterEvent {
+            producer_id: AGENT_HOOK_PRODUCER_ID,
+            kind,
+            subjects,
+            payload,
+            sequence: committed_at_ms,
+            committed_at_ms,
+        }
+    }
+
+    fn screen_payload(agent: &str, state: &str) -> Value {
+        json!({
+            "format": "cmux.agent-hook.v1",
+            "adapter": {"id": agent, "version": 1},
+            "native_event": "ScreenDetect",
+            "normalized": {"state": state},
+            "native": {},
+        })
+    }
+
+    #[test]
+    fn screen_detect_events_fold_with_detected_source_and_adapter_agent() {
+        let subjects = terminal_subject("term_a");
+        let payload = screen_payload("codex", "working");
+        let mut roster = AgentRoster::default();
+
+        let deltas =
+            roster.apply(&stamped_event(5_000, "agent.state.changed", &subjects, &payload));
+        assert_eq!(deltas.len(), 1);
+        let entry = &roster.entries["term_a"];
+        assert_eq!(entry.state, "working");
+        assert_eq!(entry.source, "detected");
+        assert_eq!(entry.agent.as_deref(), Some("codex"));
+        assert_eq!(entry.updated_at_ms, 5_000);
+    }
+}
 
 #[cfg(test)]
 #[path = "journal_reducers_blocker_tests.rs"]
