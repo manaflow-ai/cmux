@@ -152,9 +152,7 @@ public struct DaemonLauncher: Sendable {
         let (session, stateDirectory) = appNames(build: build, applicationSupport: applicationSupport, log: true)
         let keyStore = FrontendInstallKeyStores.forApp(stateDirectory: stateDirectory, session: session, nextSupport: nextSupport(applicationSupport))
         let configuration = Configuration(binary: binary, session: session, stateDirectory: stateDirectory,
-                                          rememberedSocket: socketMemory.socket(session: session).flatMap {
-                                              DaemonLaunchRules.rememberedSocketFits($0, home: processEnvironment["HOME"]) ? $0 : nil
-                                          },
+                                          rememberedSocket: socketMemory.socket(session: session),
                                           installKey: keyStore?.loadOrCreate(),
                                           binaryIsBundled: isBundledBinary(binary, bundle: bundle), webSocketPageOrigins: webSocketPageOrigins)
         var overrides = terminalEnvironment
