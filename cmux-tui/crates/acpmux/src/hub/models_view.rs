@@ -334,7 +334,9 @@ impl Hub {
         self.open_kept_list_probes();
         let cfg = self.config.read().await;
         let refused = self.refused_models.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let probe_errors = self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        // The base's store: a failed probe bars update-only Codex models whether or not it is
+        // being retried (only the picker's status reads the retry overlay).
+        let probe_errors = self.probe_failures_raw();
         let catalog = self.catalog.current();
         let health = self.health.rows();
         let mut out = Vec::new();
@@ -422,8 +424,16 @@ impl Hub {
             if let Some(top) = top {
                 entry.set("topModels", json!(top));
             }
-            if let Some(reason) = probe_errors.get(name) {
+            let (probe_error, confirmed, checking) = self.probe_view(name);
+            if let Some(reason) = probe_error {
                 entry.set("probeError", json!(reason));
+                if confirmed {
+                    // A chat start was refused (sign-in): it stands until an answer, never checking.
+                    entry.set("probeErrorConfirmed", json!(true));
+                }
+            } else if checking {
+                // A failed probe is being retried (`probe_retry.rs`): unknown, not unavailable.
+                entry.set("probeChecking", json!(true));
             }
             if let Some(curated) = &curated {
                 entry.set("catalog", harness_catalog_json(curated));

@@ -1110,6 +1110,142 @@ async fn an_updated_harness_shows_its_new_reasoning_levels_without_a_restart() {
     assert_eq!(levels(&hub).unwrap(), ["low", "medium", "high", "xhigh"]);
 }
 
+/// Leo 2026-12-12: "eliminate the sometimes a harness showing as unavailable bug". One failed
+/// background probe (a 60 s timeout on a loaded Mac, a CLI mid-update) marked a working harness
+/// unavailable until a read 15 min later. Now it reads as checking, with no `probeError`, while
+/// its retry waits; the retry here never fires (an hour's wait).
+#[tokio::test]
+async fn a_failed_probe_reads_checking_not_unavailable_while_its_retry_waits() {
+    use super::super::probe_retry::ProbeKind;
+    let hub = hub(&["acme-acp"]);
+    let hour = std::time::Duration::from_secs(3600);
+    let mut changes = hub.subscribe_harness_changes();
+    hub.retry_failed_after(
+        "acme",
+        "the model probe timed out after 60 s".into(),
+        ProbeKind::Acp,
+        [hour; 2],
+    )
+    .await;
+    assert!(changes.try_recv().is_ok(), "open pickers hear it is checking");
+    let row = acme_row(&hub).await;
+    assert_eq!(row["probeChecking"], json!(true));
+    assert!(row.get("probeError").is_none(), "{row}");
+    assert!(hub.probe_errors().is_empty());
+}
+
+/// A failure that outlasts every try stands as `probeError`, and is no longer checking.
+#[tokio::test]
+async fn a_failure_past_every_retry_stands() {
+    use super::super::probe_retry::{PROBE_RETRY_DELAYS, ProbeKind};
+    let hub = hub(&["acme-acp"]);
+    let hour = std::time::Duration::from_secs(3600);
+    for _ in 0..=PROBE_RETRY_DELAYS.len() {
+        hub.retry_failed_after("acme", "signed out".into(), ProbeKind::Acp, [hour; 2]).await;
+    }
+    let row = acme_row(&hub).await;
+    assert_eq!(row["probeError"], json!("signed out"));
+    assert!(row.get("probeChecking").is_none(), "{row}");
+}
+
+/// An answer (a probe that lists, a chat that starts) ends a checking streak at once, and
+/// watchers hear the harness is ready.
+#[tokio::test]
+async fn an_answer_ends_the_checking_streak() {
+    use super::super::probe_retry::ProbeKind;
+    let hub = hub(&["acme-acp"]);
+    let hour = std::time::Duration::from_secs(3600);
+    hub.retry_failed_after("acme", "network".into(), ProbeKind::Acp, [hour; 2]).await;
+    let mut changes = hub.subscribe_harness_changes();
+    hub.clear_probe_error("acme").await;
+    assert!(changes.try_recv().is_ok(), "the picker re-reads: no longer checking");
+    let row = acme_row(&hub).await;
+    assert!(row.get("probeChecking").is_none() && row.get("probeError").is_none(), "{row}");
+    assert!(!hub.probe_checking("acme"));
+}
+
+/// A confirmed chat-start refusal (a sign-in failure) is no transient failure: a later probe
+/// that times out leaves it unavailable, never checking. Only an answer (a probe that lists, a
+/// chat that starts) clears it.
+#[tokio::test]
+async fn a_confirmed_auth_error_stays_unavailable_through_a_probe_timeout() {
+    use super::super::probe_retry::ProbeKind;
+    let hub = hub(&["acme-acp"]);
+    hub.record_start_refusal("acme", "Authentication required".into()).await;
+    let hour = std::time::Duration::from_secs(3600);
+    let mut changes = hub.subscribe_harness_changes();
+    hub.retry_failed_after(
+        "acme",
+        "the model probe timed out after 60 s".into(),
+        ProbeKind::Acp,
+        [hour; 2],
+    )
+    .await;
+    assert!(changes.try_recv().is_ok(), "the newer reason reaches open pickers, as on the base");
+    let row = acme_row(&hub).await;
+    assert_eq!(row["probeError"], json!("the model probe timed out after 60 s"));
+    assert_eq!(row["probeErrorConfirmed"], json!(true));
+    assert!(row.get("probeChecking").is_none(), "{row}");
+    // Never checking: it stays unavailable with the newest reason, as the base shows it.
+    for _ in 0..=super::super::probe_retry::PROBE_RETRY_DELAYS.len() {
+        hub.retry_failed_after("acme", "timed out".into(), ProbeKind::Acp, [hour; 2]).await;
+        let row = acme_row(&hub).await;
+        assert_eq!(row["probeError"], json!("timed out"));
+        assert_eq!(row["probeErrorConfirmed"], json!(true));
+        assert!(row.get("probeChecking").is_none(), "{row}");
+    }
+
+    // A successful probe (or a chat that starts: both call clear_probe_error) clears it.
+    hub.clear_probe_error("acme").await;
+    let row = acme_row(&hub).await;
+    assert!(row.get("probeError").is_none() && row.get("probeChecking").is_none(), "{row}");
+    assert!(!hub.probe_error_confirmed("acme"));
+}
+
+/// A timeout on a harness with no confirmed error reads as checking, with no `probeError` or
+/// `probeErrorConfirmed`, and is probed again.
+#[tokio::test]
+async fn a_timeout_with_no_confirmed_error_reads_checking() {
+    use super::super::probe_retry::ProbeKind;
+    let hub = hub(&["acme-acp"]);
+    let hour = std::time::Duration::from_secs(3600);
+    hub.retry_failed_after("acme", "timed out".into(), ProbeKind::Acp, [hour; 2]).await;
+    let row = acme_row(&hub).await;
+    assert_eq!(row["probeChecking"], json!(true));
+    assert!(row.get("probeError").is_none() && row.get("probeErrorConfirmed").is_none(), "{row}");
+}
+
+/// A harness whose probe failed is probed again on the next read (a picker open) a minute after,
+/// not `LIVE_MAX_AGE` (15 min) after; a healthy one keeps the 15 min.
+#[tokio::test]
+async fn a_failed_harness_is_reprobed_on_read_after_a_minute() {
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": ["agy", "acp"]},
+        "opencode": {"argv": ["opencode", "acp"]},
+    }));
+    let t0 = std::time::Instant::now();
+    hub.acp_ages.lock().unwrap().started("antigravity", t0);
+    hub.acp_ages.lock().unwrap().started("opencode", t0);
+    hub.seed_probe_error("opencode", "timed out");
+    let minute = t0 + super::super::probe_retry::FAILED_REPROBE_AGE;
+    assert_eq!(
+        hub.stale_acp_probes(minute).await,
+        std::collections::BTreeSet::from(["opencode".to_owned()])
+    );
+    assert!(hub.stale_acp_probes(minute).await.is_empty(), "one probe per read");
+}
+
+async fn acme_row(hub: &Hub) -> Value {
+    let catalog = hub.models_catalog().await;
+    catalog["harnesses"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|h| h["harness"] == "acme")
+        .cloned()
+        .expect("acme row")
+}
+
 #[tokio::test]
 async fn muse_acp_picker_matches_the_models_and_passes_the_picked_level_at_launch() {
     let hub = hub(&["/usr/bin/muse", "acp"]);
@@ -1147,4 +1283,253 @@ async fn muse_acp_picker_matches_the_models_and_passes_the_picked_level_at_launc
     let original = options.clone();
     crate::hub::muse_effort::options(&meta, &mut options);
     assert_eq!(options, original);
+}
+
+/// Runs one probe failure of acme after `failures_before` others, with `other` (a chat start's
+/// transition) landing inside the failure's decide-and-write step from another thread. Were the
+/// step split across lock acquisitions, `other` would finish inside the gap; with one lock it
+/// waits, and lands after. Returns acme's harness row.
+fn a_probe_failure_racing(failures_before: usize, other: fn(&Hub)) -> Value {
+    use super::super::probe_retry::{ProbeKind, TestHook};
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let hub = hub(&["acme-acp"]);
+        let hour = std::time::Duration::from_secs(3600);
+        for _ in 0..failures_before {
+            hub.retry_failed_after("acme", "timed out".into(), ProbeKind::Acp, [hour; 2]).await;
+        }
+        let other_hub = hub.clone();
+        let thread = Arc::new(std::sync::Mutex::new(None));
+        let slot = thread.clone();
+        hub.probe_state().hook = Some(TestHook(Box::new(move || {
+            let (done, finished) = std::sync::mpsc::channel();
+            let started = std::thread::spawn(move || {
+                other(&other_hub);
+                let _ = done.send(());
+            });
+            // Split step: `other` finishes here. One step: it waits for the lock.
+            let _ = finished.recv_timeout(std::time::Duration::from_millis(300));
+            *slot.lock().unwrap() = Some(started);
+        })));
+        hub.retry_failed_after("acme", "timed out".into(), ProbeKind::Acp, [hour; 2]).await;
+        thread.lock().unwrap().take().expect("the hook ran").join().unwrap();
+        acme_row(&hub).await
+    })
+}
+
+fn refused(hub: &Hub) {
+    hub.probe_state().refused("acme", "Authentication required");
+}
+
+fn started(hub: &Hub) {
+    hub.probe_answered("acme", None);
+}
+
+fn assert_refusal_stands(row: &Value) {
+    assert_eq!(row["probeError"], json!("Authentication required"), "{row}");
+    assert_eq!(row["probeErrorConfirmed"], json!(true), "{row}");
+    assert!(row.get("probeChecking").is_none(), "{row}");
+}
+
+fn assert_answered(row: &Value) {
+    assert!(row.get("probeError").is_none(), "no stale Unavailable: {row}");
+    assert!(
+        row.get("probeChecking").is_none() && row.get("probeErrorConfirmed").is_none(),
+        "{row}"
+    );
+}
+
+/// An auth refusal between a retried failure's check and its clear survives (no Checking).
+#[test]
+fn a_refusal_racing_a_retried_probe_failure_survives() {
+    assert_refusal_stands(&a_probe_failure_racing(0, refused));
+}
+
+/// An auth refusal between an exhausted failure's check and its publish survives.
+#[test]
+fn a_refusal_racing_a_probe_failure_past_its_tries_survives() {
+    let tries = super::super::probe_retry::PROBE_RETRY_DELAYS.len();
+    assert_refusal_stands(&a_probe_failure_racing(tries, refused));
+}
+
+/// A chat start that succeeds between exhausting the tries and publishing the reason leaves no
+/// stale Unavailable.
+#[test]
+fn a_chat_start_racing_an_exhausted_probe_failure_leaves_no_stale_unavailable() {
+    let tries = super::super::probe_retry::PROBE_RETRY_DELAYS.len();
+    assert_answered(&a_probe_failure_racing(tries, started));
+}
+
+/// A chat start that succeeds while a failure schedules its retry leaves it neither checking nor
+/// unavailable.
+#[test]
+fn a_chat_start_racing_a_retried_probe_failure_leaves_it_answered() {
+    assert_answered(&a_probe_failure_racing(0, started));
+}
+
+/// A harness in its retry window (checking) gets no background spare, as the base skipped it from
+/// its first failed probe; past its tries it stays barred, and an answer lifts the bar.
+#[tokio::test]
+async fn no_background_spare_starts_during_a_retry_window() {
+    use super::super::probe_retry::ProbeKind;
+    let hub = hub(&["acme-acp"]);
+    let hour = std::time::Duration::from_secs(3600);
+    assert!(!hub.probe_bars_a_spare("acme"));
+    hub.retry_failed_after("acme", "timed out".into(), ProbeKind::Acp, [hour; 2]).await;
+    assert!(hub.probe_checking("acme"));
+    assert!(hub.probe_bars_a_spare("acme"), "a harness being retried gets no spare");
+    for _ in 0..super::super::probe_retry::PROBE_RETRY_DELAYS.len() {
+        hub.retry_failed_after("acme", "timed out".into(), ProbeKind::Acp, [hour; 2]).await;
+        assert!(hub.probe_bars_a_spare("acme"));
+    }
+    hub.clear_probe_error("acme").await;
+    assert!(!hub.probe_bars_a_spare("acme"), "an answer lifts the bar");
+}
+
+/// A confirmed sign-in refusal keeps the base's 15 min re-probe age: only a failed probe is
+/// probed again after a minute.
+#[tokio::test]
+async fn a_sign_in_refusal_is_not_reprobed_before_fifteen_minutes() {
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": ["agy", "acp"]},
+        "opencode": {"argv": ["opencode", "acp"]},
+    }));
+    let t0 = std::time::Instant::now();
+    hub.acp_ages.lock().unwrap().started("antigravity", t0);
+    hub.acp_ages.lock().unwrap().started("opencode", t0);
+    hub.record_start_refusal("opencode", "Authentication required".into()).await;
+    assert!(hub.probe_error_confirmed("opencode"));
+    let minute = t0 + super::super::probe_retry::FAILED_REPROBE_AGE;
+    assert!(hub.stale_acp_probes(minute).await.is_empty(), "a refusal waits the base's age");
+    let almost = t0 + super::super::live_ages::LIVE_MAX_AGE - std::time::Duration::from_secs(1);
+    assert!(hub.stale_acp_probes(almost).await.is_empty());
+    let due = hub.stale_acp_probes(t0 + super::super::live_ages::LIVE_MAX_AGE).await;
+    assert!(due.contains("opencode"), "{due:?}");
+}
+
+/// One table through every retry path for a confirmed sign-in refusal: no 10 s/30 s retry is
+/// scheduled, no Checking state shows, and the read re-probe keeps the base's 15 min age. A plain
+/// timeout on the other harness still takes each path.
+#[tokio::test]
+async fn a_sign_in_refusal_takes_no_retry_path() {
+    use super::super::probe_retry::{
+        AfterFailure, FAILED_REPROBE_AGE, PROBE_RETRY_DELAYS, ProbeKind,
+    };
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": ["agy", "acp"]},
+        "opencode": {"argv": ["opencode", "acp"]},
+    }));
+    let t0 = std::time::Instant::now();
+    hub.acp_ages.lock().unwrap().started("antigravity", t0);
+    hub.acp_ages.lock().unwrap().started("opencode", t0);
+    hub.record_start_refusal("opencode", "Authentication required".into()).await;
+    for (harness, refused) in [("opencode", true), ("antigravity", false)] {
+        for n in 0..=PROBE_RETRY_DELAYS.len() {
+            let after = {
+                let mut state = hub.probe_state();
+                state.fire_pending(harness, ProbeKind::Acp);
+                state.failed(harness, ProbeKind::Acp, "timed out")
+            };
+            let retried = matches!(after, AfterFailure::Retry { .. });
+            assert_eq!(
+                retried,
+                !refused && n < PROBE_RETRY_DELAYS.len(),
+                "{harness} try {n}: {after:?}"
+            );
+            if n < PROBE_RETRY_DELAYS.len() {
+                assert_eq!(hub.probe_checking(harness), !refused, "{harness} try {n}");
+            }
+        }
+        assert!(!hub.probe_checking(harness), "{harness}: past its tries, or refused");
+    }
+    assert_eq!(hub.probe_view("opencode"), (Some("timed out".into()), true, false));
+    let due = hub.stale_acp_probes(t0 + FAILED_REPROBE_AGE).await;
+    assert_eq!(
+        due,
+        std::collections::BTreeSet::from(["antigravity".to_owned()]),
+        "only the timeout"
+    );
+    let due = hub.stale_acp_probes(t0 + super::super::live_ages::LIVE_MAX_AGE).await;
+    assert!(due.contains("opencode"), "the refusal at the base's 15 min: {due:?}");
+}
+
+/// Harness Health reads every probe failure raw, as on the base: a failure being retried for the
+/// picker (Checking there) is still its sign-in evidence, and an answer clears both.
+#[tokio::test]
+async fn harness_health_sees_a_failure_during_its_retry_as_on_the_base() {
+    use super::super::probe_retry::ProbeKind;
+    let hub = hub(&["acme-acp"]);
+    let hour = std::time::Duration::from_secs(3600);
+    hub.retry_failed_after("acme", "Authentication required".into(), ProbeKind::Acp, [hour; 2])
+        .await;
+    assert!(hub.probe_checking("acme"), "the picker shows Checking");
+    assert_eq!(acme_row(&hub).await.get("probeError"), None);
+    assert_eq!(
+        acme_health(&hub).await.as_deref(),
+        Some("Authentication required"),
+        "health as on the base"
+    );
+    assert!(hub.probe_bars_a_spare("acme"), "no spare, as on the base");
+    hub.clear_probe_error("acme").await;
+    assert_eq!(acme_health(&hub).await, None);
+    assert!(!hub.probe_bars_a_spare("acme"));
+}
+
+async fn acme_health(hub: &Hub) -> Option<String> {
+    hub.health_subjects().await.into_iter().find(|s| s.id == "acme").and_then(|s| s.probe_error)
+}
+
+/// The catalog's model list during a failed probe is the base's: a probe failure bars the
+/// update-only Codex models (release notes, `models_view.rs`) while it is retried too, exactly as
+/// once its reason stands; only the picker's status reads Checking.
+#[tokio::test]
+async fn the_model_list_during_a_failed_probe_is_the_base_s() {
+    use super::super::probe_retry::{PROBE_RETRY_DELAYS, ProbeKind};
+    let hub = hub_with_harnesses(json!({"codex": {"argv": ["codex", "app-server"]}}));
+    let model = serde_json::from_value(json!({"id": "old-model", "name": "Old model"})).unwrap();
+    hub.model_lists.put_live("codex", vec![model], None, hub.model_lists.stamp());
+    let row = serde_json::from_value(json!({
+        "id": "codex", "program": "codex", "channel": "npm", "version": "1.0.0", "latest": "1.1.0",
+        "outdated": true, "newCodexModels": {"new-model": "New model"}, "auth": "signedIn",
+        "checkedAt": 1,
+    }))
+    .unwrap();
+    hub.health.set_rows_for_test(vec![row]);
+    let ids = |catalog: Value| -> Vec<String> {
+        let row = catalog["harnesses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["harness"] == "codex")
+            .cloned()
+            .unwrap();
+        let mut ids: Vec<String> = row["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.extend(
+            row["topModels"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|m| m.as_str().unwrap().to_owned()),
+        );
+        ids
+    };
+    assert!(
+        ids(hub.models_catalog().await).contains(&"new-model".to_owned()),
+        "the fixture offers it"
+    );
+    let hour = std::time::Duration::from_secs(3600);
+    hub.retry_failed_after("codex", "timed out".into(), ProbeKind::Live, [hour; 2]).await;
+    assert!(hub.probe_view("codex").2, "being retried: Checking");
+    let during = ids(hub.models_catalog().await);
+    assert!(!during.contains(&"new-model".to_owned()), "{during:?}");
+    for _ in 0..PROBE_RETRY_DELAYS.len() {
+        hub.retry_failed_after("codex", "timed out".into(), ProbeKind::Live, [hour; 2]).await;
+    }
+    assert!(!hub.probe_view("codex").2, "the reason stands, as on the base");
+    assert_eq!(ids(hub.models_catalog().await), during, "one list, retried or standing");
 }

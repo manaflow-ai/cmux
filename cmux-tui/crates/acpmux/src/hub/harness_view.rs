@@ -50,8 +50,14 @@ impl Hub {
                 if let Some(r) = cfg.unavailable.get(name) {
                     o.insert("unavailable".into(), json!(r));
                 }
-                if let Some(r) = self.probe_errors.lock().unwrap().get(name) {
+                let (probe_error, confirmed, checking) = self.probe_view(name);
+                if let Some(r) = probe_error {
                     o.insert("probeError".into(), json!(r));
+                    if confirmed {
+                        o.insert("probeErrorConfirmed".into(), json!(true));
+                    }
+                } else if checking {
+                    o.insert("probeChecking".into(), json!(true));
                 }
                 let d = cfg.defaults_for(name);
                 if !d.is_empty() {

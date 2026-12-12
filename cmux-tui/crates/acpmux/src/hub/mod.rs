@@ -279,6 +279,7 @@ mod model_probe;
 mod models_view;
 mod muse_effort;
 mod outside_hooks;
+mod probe_retry;
 mod turn_terminal;
 use message_key::message_key;
 mod fork_lineage;
@@ -1378,9 +1379,10 @@ pub struct Hub {
     pub(super) ends_moved: Notify,
     /// `npx -y PACKAGE` launches resolved to their bin: (npx, package) to path.
     pub(super) launchers: StdMutex<HashMap<(String, String), String>>,
-    /// Harnesses whose last model probe failed, with the reason; reported in
-    /// `_acpmux/models` and `_acpmux/harnesses` (`probeError`).
-    pub probe_errors: StdMutex<HashMap<String, String>>,
+    /// Each harness's probe state behind one lock (`hub/probe_retry.rs`): failed probes retried
+    /// before the reason stands (`probeError` in `_acpmux/models` and `_acpmux/harnesses`), the
+    /// harness checking meanwhile, and chat-start refusals confirmed until an answer.
+    pub(super) probe_state: StdMutex<probe_retry::ProbeState>,
     /// Lifecycle timers (the idle harness exit) run on this clock.
     pub(super) clock: StdMutex<Arc<dyn crate::clock::Clock>>,
     /// A session harness unused for this long exits (`idle.rs`); None: never.

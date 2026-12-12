@@ -3,6 +3,7 @@
 //! its models without creating a session.
 
 use super::model_lists::{AcpFingerprint, AcpListUpdate, Freshness, ListTag};
+use super::probe_retry::ProbeOrigin;
 use super::*;
 use crate::live_models::{AcpCache, AcpCachedEntry, AcpModelList};
 use std::sync::PoisonError;
@@ -307,6 +308,29 @@ impl Hub {
         wait: bool,
         only: Option<std::collections::BTreeSet<String>>,
     ) {
+        self.probe_models_kinds(force, wait, only, true, None).await;
+    }
+
+    /// [`Self::probe_models_with`] without Claude Code's and Codex's live lists: an ACP probe's
+    /// retry (`probe_retry.rs`) runs its own kind alone.
+    pub(super) async fn probe_acp_models(
+        self: &Arc<Self>,
+        force: bool,
+        wait: bool,
+        only: Option<std::collections::BTreeSet<String>>,
+        retry: Option<u64>,
+    ) {
+        self.probe_models_kinds(force, wait, only, false, retry).await;
+    }
+
+    async fn probe_models_kinds(
+        self: &Arc<Self>,
+        force: bool,
+        wait: bool,
+        only: Option<std::collections::BTreeSet<String>>,
+        with_live: bool,
+        retry: Option<u64>,
+    ) {
         // A probe starts the agent: none while launches are off (cx-9ettq).
         if crate::launch_policy::agent_launch_disabled() {
             tracing::info!("agent launch is disabled; model probes skipped");
@@ -329,15 +353,19 @@ impl Hub {
                 .collect()
         };
         // Claude Code's and Codex's own lists, beside the ACP probes.
-        let live = {
+        let mut handles = Vec::new();
+        if with_live {
             let hub = self.clone();
             let only = only.clone();
-            tokio::spawn(async move { hub.probe_live_models(wait, only).await })
-        };
-        let mut handles = vec![live];
+            handles.push(tokio::spawn(async move { hub.probe_live_models(wait, only).await }));
+        }
         for (name, profile) in agents {
             let hub = self.clone();
             handles.push(tokio::spawn(async move {
+                // ProbeStarted, whichever entry point began it (`probe_retry.rs`): Checking until
+                // this task ends, and a fresh episode unless it is a retry's own.
+                let origin = retry.map_or(ProbeOrigin::Fresh, ProbeOrigin::Retry);
+                let _run = hub.probe_started(&name, super::probe_retry::ProbeKind::Acp, origin).await;
                 // Probes spawn agents: wait for the login environment.
                 hub.wait_startup().await;
                 // Waits for the lists' first read, or the startup bound (`wait_kept_list_probe`).
@@ -357,12 +385,13 @@ impl Hub {
                 {
                     Ok(Ok((reported_models, kept_models))) => {
                         tracing::info!(agent = %name, reported_models, kept_models, "model probe done");
-                        hub.clear_probe_error(&name).await;
+                        hub.clear_probe_error_for(&name, Some(super::probe_retry::ProbeKind::Acp)).await;
                     }
                     Ok(Err(e)) => {
                         tracing::warn!(agent = %name, error = %e, "model probe failed");
                         let reason = hub.explain_probe_failure(&name, format!("{e:#}"));
-                        hub.record_probe_error(&name, reason).await;
+                        // Retried before it stands: one failed try is no unavailable harness.
+                        hub.probe_failed(&name, reason, super::probe_retry::ProbeKind::Acp).await;
                     }
                     Err(_) => {
                         tracing::warn!(agent = %name, "model probe timed out");
@@ -370,7 +399,7 @@ impl Hub {
                             &name,
                             "the model probe timed out after 60 s".into(),
                         );
-                        hub.record_probe_error(&name, reason).await;
+                        hub.probe_failed(&name, reason, super::probe_retry::ProbeKind::Acp).await;
                     }
                 }
             }));
@@ -384,14 +413,9 @@ impl Hub {
 
     /// Records a probe or sign-in start failure for `harness` and notifies watchers if the error
     /// changed so pickers stop routing new chats or forks to a signed-out harness immediately.
+    #[cfg(all(test, acpmux_tests_hub))]
     pub(super) async fn record_probe_error(&self, harness: &str, error: String) {
-        let changed = self
-            .probe_errors
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(harness.to_owned(), error.clone())
-            .as_deref()
-            != Some(error.as_str());
+        let changed = self.probe_state().record(harness, &error);
         if changed {
             self.announce_harnesses().await;
         }
@@ -401,15 +425,21 @@ impl Hub {
     /// present. A successful probe also proves that the configured launcher can start, so clear
     /// a stale launcher refusal left by an earlier startup PATH check. This matters when a CLI is
     /// installed or becomes visible after the daemon starts (for example `agy` in ~/.local/bin).
+    /// It answered, so a retry streak (`probe_retry.rs`) ends too, and a checking harness is ready.
     pub(super) async fn clear_probe_error(&self, harness: &str) {
-        let probe_removed = self
-            .probe_errors
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(harness)
-            .is_some();
+        self.clear_probe_error_for(harness, None).await;
+    }
+
+    /// `kind`: the probe that answered, whose episode alone ends; None: a chat started.
+    pub(super) async fn clear_probe_error_for(
+        &self,
+        harness: &str,
+        kind: Option<super::probe_retry::ProbeKind>,
+    ) {
+        // One locked step (`ProbeState::answered`): streak, retry, reason and confirmation end.
+        let changed = self.probe_answered(harness, kind);
         let launcher_removed = self.config.write().await.unavailable.remove(harness).is_some();
-        if probe_removed || launcher_removed {
+        if changed || launcher_removed {
             self.announce_harnesses().await;
         }
     }
@@ -649,7 +679,12 @@ impl Hub {
                 .collect()
         };
         let names = names.iter().filter(|name| self.probes(name)).map(String::as_str);
-        self.acp_ages.lock().unwrap_or_else(PoisonError::into_inner).claim_due(names, now)
+        let failed = self.probe_failures_to_reprobe();
+        let max_age = super::probe_retry::reprobe_age(&failed);
+        self.acp_ages
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .claim_due_by(names, now, max_age)
     }
 
     /// ACP harnesses whose executable binary or auth files changed on disk since their model list

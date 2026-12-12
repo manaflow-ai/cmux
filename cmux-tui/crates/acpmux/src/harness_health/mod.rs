@@ -607,6 +607,12 @@ impl HealthService {
         self.settings.lock().unwrap_or_else(PoisonError::into_inner).fixture.is_some()
     }
 
+    /// Test only: these rows stand as the last check's.
+    #[cfg(all(test, acpmux_tests_hub))]
+    pub(crate) fn set_rows_for_test(&self, rows: Vec<HarnessHealth>) {
+        self.replace_rows(rows);
+    }
+
     /// The last check's rows (the saved copy until the first check).
     pub fn rows(&self) -> Vec<HarnessHealth> {
         self.rows.lock().unwrap_or_else(PoisonError::into_inner).clone()

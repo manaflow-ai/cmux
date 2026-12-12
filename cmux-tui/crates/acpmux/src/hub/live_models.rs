@@ -186,7 +186,12 @@ impl Hub {
                 .collect()
         };
         let names = names.iter().filter(|name| self.probes(name)).map(String::as_str);
-        self.live_ages.lock().unwrap_or_else(PoisonError::into_inner).claim_due(names, now)
+        let failed = self.probe_failures_to_reprobe();
+        let max_age = super::probe_retry::reprobe_age(&failed);
+        self.live_ages
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .claim_due_by(names, now, max_age)
     }
 
     /// Stale while revalidating, by age: a read of `_acpmux/models` probes each
@@ -287,6 +292,16 @@ impl Hub {
         wait: bool,
         only: Option<std::collections::BTreeSet<String>>,
     ) {
+        self.probe_live_models_from(wait, only, None).await;
+    }
+
+    /// [`Self::probe_live_models`]; `retry`: the token of the retry it runs (`probe_retry.rs`).
+    pub(super) async fn probe_live_models_from(
+        self: &Arc<Self>,
+        wait: bool,
+        only: Option<std::collections::BTreeSet<String>>,
+        retry: Option<u64>,
+    ) {
         // A live list starts the CLI with its credentials: none while
         // launches are off (cx-9ettq).
         if crate::launch_policy::agent_launch_disabled() {
@@ -311,6 +326,13 @@ impl Hub {
                 let hub = self.clone();
                 let cfg = cfg.clone();
                 tokio::spawn(async move {
+                    // ProbeStarted, whichever entry point began it (`probe_retry.rs`).
+                    let origin = retry.map_or(
+                        super::probe_retry::ProbeOrigin::Fresh,
+                        super::probe_retry::ProbeOrigin::Retry,
+                    );
+                    let _run =
+                        hub.probe_started(&name, super::probe_retry::ProbeKind::Live, origin).await;
                     // Nobody waits on it: one of the daemon's background CLI slots
                     // (`background_cli`), shared with the ACP probes, the harness check and
                     // auto-update; its CLI then runs at background priority.
@@ -321,9 +343,10 @@ impl Hub {
                     match tokio::task::spawn_blocking(move || target(&cfg, &id, cli)).await {
                         Ok(Ok(target)) => hub.probe_live(target, asker).await,
                         _ => {
-                            hub.record_probe_error(
+                            hub.probe_failed(
                                 &name,
                                 "could not resolve the harness model probe".into(),
+                                super::probe_retry::ProbeKind::Live,
                             )
                             .await;
                         }
@@ -448,8 +471,9 @@ impl Hub {
             Ok(models) => models,
             Err(e) => {
                 tracing::warn!(agent = %harness, error = %format!("{e:#}"), "live model list failed");
-                // A cached or reported list stays; the reason shows beside it.
-                self.record_probe_error(&harness, format!("{e:#}")).await;
+                // A cached or reported list stays; retried before the reason shows beside it.
+                self.probe_failed(&harness, format!("{e:#}"), super::probe_retry::ProbeKind::Live)
+                    .await;
                 return;
             }
         };
@@ -462,11 +486,12 @@ impl Hub {
             .await;
         }
         let changed = self.model_lists.put_live(&harness, models, binary, written);
+        let live = Some(super::probe_retry::ProbeKind::Live);
         if changed {
-            self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner).remove(&harness);
+            self.probe_answered(&harness, live);
             self.announce_harnesses().await;
         } else {
-            self.clear_probe_error(&harness).await;
+            self.clear_probe_error_for(&harness, live).await;
         }
     }
 

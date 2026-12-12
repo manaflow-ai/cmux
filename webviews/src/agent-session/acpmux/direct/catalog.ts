@@ -152,6 +152,8 @@ function catalogEntry(harness: any): AcpmuxSnapshot["catalog"][number] {
     // failed model probe (`probeError`).
     ...(harnessRefusal(harness) ? { unavailable: harnessRefusal(harness) } : {}),
     ...(!harness.unavailable && harnessRefusal(harness) ? { probeFailed: true } : {}),
+    ...(harness.probeChecking === true && !harnessRefusal(harness) ? { checking: true as const } : {}),
+    ...(harness.probeErrorConfirmed === true && harnessRefusal(harness) ? { refusalConfirmed: true as const } : {}),
   };
 }
 
