@@ -1,7 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
 import CmuxNextBridge
-import CmuxNextDaemon
 @testable import CmuxNextDesign
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
@@ -90,7 +89,7 @@ import Testing
     @Test func endMultiDragRunsSingleRelayoutOnMoveAndCancel() throws {
         let rig = TabCloseMotionTests.rig(TabCloseMotionTests.tabs(4), selected: TabID("tab0"))
         let strip = rig.strip
-        rig.model.multiSelection = TabMultiSelection(anchor: TabID("tab0"), selected: [TabID("tab0"), TabID("tab1")])
+        _ = rig.model.click(TabID("tab1"), .toggle)
         strip.sync(fromModel: true, animating: false)
 
         // Move multi-selection to index 2.
@@ -123,7 +122,7 @@ import Testing
             TabItem(id: TabID("tab1"), title: "G1", groupID: groupID),
             TabItem(id: TabID("tab2"), title: "Plain"),
         ]
-        let model = TabStripModel(tabs: tabs, groups: [TabGroupItem(id: groupID, name: "Group", tint: .blue)], selectedID: TabID("tab0"))
+        let model = TabStripModel(tabs: tabs, groups: [TabGroupItem(id: groupID, name: "Group", colorToken: .blue)], selectedID: TabID("tab0"))
         let strip = TabStripView(model: model)
         strip.frame = NSRect(x: 0, y: 0, width: 700, height: TabStripView.preferredHeight)
         strip.layoutSubtreeIfNeeded()
@@ -152,7 +151,7 @@ import Testing
 
     @Test func tabOcclusionMatchesBruteForceReferenceAndHandlesSpringOvershoot() throws {
         let now = CACurrentMediaTime()
-        let metrics = TabStripMetrics.regular
+        let metrics = TabStripMetrics()
         let height = metrics.tabHeight
 
         func makeCell(_ name: String, x: CGFloat, width: CGFloat = 120) -> TabCell {
@@ -354,7 +353,7 @@ import Testing
 
             // Group b1 and b2 together; initial pane order is [t0, b1(G), b2(G)].
             let controller = try #require(services.paneController(for: pane))
-            controller.handleGroup(.createGroup(TabGroupItem(id: TabGroupID("tmp"), name: "G", tint: .blue), [StripTabID(b1.id), StripTabID(b2.id)]))
+            controller.handleGroup(.createGroup(TabGroupItem(id: TabGroupID("tmp"), name: "G", colorToken: .blue), [StripTabID(b1.id), StripTabID(b2.id)]))
             try await PinnedPageTests.until({ b1.tabGroup != nil && b2.tabGroup == b1.tabGroup })
 
             // Drag b2 out of the group to display index 0 (before t0).

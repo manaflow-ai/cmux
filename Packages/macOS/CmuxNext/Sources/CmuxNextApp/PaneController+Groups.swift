@@ -45,10 +45,10 @@ extension PaneController {
             groupCommand(.add, groupWrites.add([tab], to: TabGroupID_(id), index: index))
         case .removeFromGroup(let tabID, let index):
             guard let tab = tab(tabID) else { return }
-            let targetIndex = index.map { StripOrder.paneIndex(forDisplayIndex: $0, moving: tabID, in: self) }
-            groupCommand(.remove, groupWrites.remove([tab]), onSuccess: targetIndex.map { idx in
-                { TabMoves.move(tab, to: self.pane, index: idx, services: self.services, from: self) { [weak self] ok in if ok { StripOrder.settle([self]) } else { self?.resyncStrip() } } }
-            })
+            let afterRemove: (@MainActor () -> Void)? = index.map { StripOrder.paneIndex(forDisplayIndex: $0, moving: tabID, in: self) }.map { idx in
+                { [weak self] in guard let self else { return }; TabMoves.move(tab, to: self.pane, index: idx, services: self.services, from: self) { [weak self] ok in if ok { StripOrder.settle([self]) } else { self?.resyncStrip() } } }
+            }
+            groupCommand(.remove, groupWrites.remove([tab]), onSuccess: afterRemove)
         case .createGroup(let item, let tabs):
             // Writes stay on the token path until the daemon takes `#RRGGBB` for tab groups (cx-wqn5).
             groupCommand(.create, groupWrites.create(tabs.compactMap { tab($0) }, name: item.name, color: item.colorToken.rawValue))
