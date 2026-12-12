@@ -1438,6 +1438,7 @@ jobs:
             scripts/ci/ui_shot_check.py
             scripts/cmux-next/ui_routes.py
             cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       # Two more installation hours beside github.token and the key home's pool tokens: on 2026-12-01 2 of the 3
