@@ -2,7 +2,7 @@
 # git-cache-repack-rss.sh: peak RSS and wall time of the git-cache server's geometric roll-up
 # (cmux-tui/crates/cmux-git-cache/src/mirror.rs `consolidate`), unbounded (before) against the
 # bounds every repack now gets (`quiet::Host::repack_bounds`: up to 4 threads, pack.windowMemory=64m,
-# core.packedGitLimit=128m, core.packedGitWindowSize=16m, pack.deltaCacheSize=32m), on the same copy
+# core.packedGitLimit=128m, core.packedGitWindowSize=16m, pack.deltaCacheSize=32m), on the same copy of the same mirror, under nice 19 as the server runs it.
 # The mirror is split into equal packs first, so the roll-up rewrites all of them.
 #   Run: scripts/measure/git-cache-repack-rss.sh FULL_BARE_MIRROR [RUNS] [PACK_SIZE]
 #   (macOS: peak RSS from /usr/bin/time -l; a full, not partial, bare clone)
