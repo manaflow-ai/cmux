@@ -106,7 +106,7 @@
         },
         {
           "key": "agentPane.dictationSource",
-          "note": "What the composer's mic dictates with (agentPane.dictationSource): cmux's own dictation, or an app the person already dictates with (design/composer-dictation.md). Leo, 2026-11-07: \"you can optionally have it be like, oh, you use Claude's thing, or ChatGPT's thing ... Or, like, maybe you can map the button to that thing, perhaps?\"",
+          "note": "What the composer's mic dictates with (agentPane.dictationSource): cmux's own dictation or macOS Dictation. Legacy third-party app values (chatgpt, claude, gemini, wisprFlow, superwhisper) alias to cmux.",
           "title": {
             "key": "settings.agentPane.dictationSource",
             "text": "Dictate With"
@@ -128,41 +128,6 @@
                 "text": "macOS Dictation"
               },
               "note": "macOS Dictation, into the composer."
-            },
-            {
-              "value": "chatgpt",
-              "title": {
-                "key": "settings.choice.dictationSourceChatgpt",
-                "text": "ChatGPT"
-              }
-            },
-            {
-              "value": "claude",
-              "title": {
-                "key": "settings.choice.dictationSourceClaude",
-                "text": "Claude"
-              }
-            },
-            {
-              "value": "gemini",
-              "title": {
-                "key": "settings.choice.dictationSourceGemini",
-                "text": "Gemini"
-              }
-            },
-            {
-              "value": "wisprFlow",
-              "title": {
-                "key": "settings.choice.dictationSourceWisprFlow",
-                "text": "Wispr Flow"
-              }
-            },
-            {
-              "value": "superwhisper",
-              "title": {
-                "key": "settings.choice.dictationSourceSuperwhisper",
-                "text": "Superwhisper"
-              }
             }
           ],
           "default": "cmux",
@@ -173,44 +138,19 @@
             "mic",
             "voice",
             "speech",
-            "chatgpt",
-            "claude",
-            "gemini",
-            "wispr",
-            "flow",
-            "superwhisper",
             "macos",
             "composer"
           ],
           "swift_enum": {
             "name": "AgentPaneDictationSource"
+          },
+          "aliases": {
+            "chatgpt": "cmux",
+            "claude": "cmux",
+            "gemini": "cmux",
+            "wisprFlow": "cmux",
+            "superwhisper": "cmux"
           }
-        },
-        {
-          "key": "agentPane.dictationShortcut",
-          "note": "The chord the mic sends for an app source, such as ctrl+opt+space, when the person bound the app to one other than its default; empty uses the app's. AgentPaneDictationShortcut parses it.",
-          "title": {
-            "key": "settings.agentPane.dictationShortcut",
-            "text": "Dictation App Shortcut"
-          },
-          "help": {
-            "key": "settings.agentPane.dictationShortcut.help",
-            "text": "The shortcut sent to your dictation app. Empty uses the app's default."
-          },
-          "kind": "text",
-          "default": "",
-          "keywords": [
-            "dictation",
-            "shortcut",
-            "hotkey",
-            "key",
-            "chatgpt",
-            "claude",
-            "gemini",
-            "wispr",
-            "flow",
-            "superwhisper"
-          ]
         },
         {
           "key": "agentPane.spellChecking",

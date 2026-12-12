@@ -39,10 +39,8 @@
 // into a 5h/weekly usage type thing instead as well for some people"). The page sets it at once and
 // asks the host to write it (`pane.setComposerRing {ring}`). Anything else reads as "context".
 // `dictationSource` is `agentPane.dictationSource` ("cmux" by default): what the mic dictates with,
-// cmux's own dictation or the dictation app the person already uses, whose shortcut the host sends
-// (dictationSources.ts, design/composer-dictation.md). The mic's right-click picks it
-// (`pane.setDictationSource {source}`). `dictationShortcut` (`agentPane.dictationShortcut`) is only
-// read: the chord the host sends, empty for the app's own. Anything else reads as "cmux".
+// cmux's own dictation or macOS Dictation (dictationSources.ts). The mic's right-click picks it
+// (`pane.setDictationSource {source}`). Legacy or unknown values read as "cmux".
 // `newChatsIn` is `agentPane.newChatsIn` ("Start New Chats In", "local" by default): "cloud" makes a
 // new chat's run location Cloud unless its composer picks another (runLocationDefault.ts).
 // `composerLook` is `agentPane.composerLook` ("auto" by default): "studio" draws Studio's look in
@@ -73,13 +71,12 @@ export type NewChatPlace = "local" | "cloud";
 export type ComposerRing = "context" | "planUsage";
 export type ComposerLookSetting = "auto" | "studio";
 export type EmptyChatComposerPosition = "bottom" | "center";
-export const DICTATION_SOURCES = ["cmux", "macos", "chatgpt", "claude", "gemini", "wisprFlow", "superwhisper"] as const;
+export const DICTATION_SOURCES = ["cmux", "macos"] as const;
 export type DictationSource = (typeof DICTATION_SOURCES)[number];
 export type ComposerSettings = {
   showContextUsage: boolean;
   showDictation: boolean;
   dictationSource: DictationSource;
-  dictationShortcut: string;
   spellChecking: boolean;
   composerVimKeys: boolean;
   attachmentView: AttachmentView;
@@ -103,7 +100,6 @@ export const DEFAULT_COMPOSER: ComposerSettings = {
   showContextUsage: true,
   showDictation: true,
   dictationSource: "cmux",
-  dictationShortcut: "",
   spellChecking: false,
   composerVimKeys: false,
   attachmentView: "inline",
@@ -148,7 +144,6 @@ export function readComposerSettings(value: unknown): ComposerSettings {
     dictationSource: DICTATION_SOURCES.includes(raw.dictationSource as DictationSource)
       ? (raw.dictationSource as DictationSource)
       : "cmux",
-    dictationShortcut: typeof raw.dictationShortcut === "string" ? raw.dictationShortcut : "",
     composerPlaceholder: typeof raw.composerPlaceholder === "string" ? raw.composerPlaceholder : "",
     spellChecking: flag("spellChecking"),
     composerVimKeys: flag("composerVimKeys"),

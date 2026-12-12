@@ -42,6 +42,7 @@ function installDom(): HTMLElement {
       "dictation.stop": "Stop dictation",
       "dictation.cancel": "Cancel dictation",
       "dictation.dictateWith": "Dictate with {name}",
+      "dictation.source.macos": "macOS Dictation",
     },
   };
   return dom.window.document.getElementById("root")!;
@@ -72,6 +73,7 @@ function fakeDictation(state: Dictation["state"], cancelled: string[] = []): Dic
     state,
     notice: null,
     toggle() {},
+    start() {},
     finish() {},
     cancel() {
       cancelled.push(state);
@@ -146,18 +148,17 @@ test("Codex's ✕ cancels the session (drops its words), as Esc does", async () 
   expect(cancelled).toEqual(["listening"]);
 });
 
-test("a dictation app as the source names it on the mic; cmux's own keeps Dictate", async () => {
+test("macOS Dictation as the source names it on the mic; cmux's own keeps Dictate", async () => {
   const { setComposerSettings } = await import("./composerSettings");
-  const { setDictationApps } = await import("./dictationSources");
-  setDictationApps([{ id: "chatgpt", bundleId: "com.openai.codex" }]);
-  setComposerSettings({ dictationSource: "chatgpt" });
+  setComposerSettings({ dictationSource: "macos" });
   try {
     const named = await render("idle");
-    expect(named.getAttribute("data-source")).toBe("chatgpt");
-    expect(named.getAttribute("aria-label")).toContain("ChatGPT");
+    expect(named.getAttribute("data-source")).toBe("macos");
+    expect(named.getAttribute("aria-label")).toContain("macOS Dictation");
+    expect(named.querySelector("img")).toBeNull();
+    expect(named.querySelector("svg")).not.toBeNull();
   } finally {
     setComposerSettings({ dictationSource: "cmux" });
-    setDictationApps([]);
   }
   await resetDom();
   const own = await render("idle");
