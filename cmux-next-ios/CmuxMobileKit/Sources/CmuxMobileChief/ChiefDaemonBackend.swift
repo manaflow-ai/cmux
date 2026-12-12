@@ -15,7 +15,7 @@ import Foundation
 /// events into store events. A `rev` gap means events were missed: the store
 /// is told to refetch. The phone never creates Chief: the Mac does, with its
 /// own idempotent request, when Home opens.
-public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVideoBackend, @unchecked Sendable {
+public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVideoBackend, ChiefFailureSource, @unchecked Sendable {
     let core: Core
 
     public init(client: DaemonClient, identity: ChiefIdentity = .standard, conversationID: String? = nil,

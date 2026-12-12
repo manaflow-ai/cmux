@@ -244,6 +244,7 @@ public final class ChiefSession {
         engineProblem = nil
         lastTurnFailure = nil
         lastTurnFailureID = nil
+        updateFailedTurnToRetry()
         alertedSeq = nil
         questions = []
         answers = [:]
@@ -311,19 +312,44 @@ public final class ChiefSession {
     public private(set) var lastTurnFailure: ChiefTurnFailure?
     /// The id of that message.
     public private(set) var lastTurnFailureID: String?
-    /// The failed message whose Try Again was sent (its bar goes away).
-    private var retriedFailureID: String?
+    /// The failed message whose Try Again was sent (its toast goes away).
+    private var retriedFailureID: String? {
+        didSet { updateFailedTurnToRetry() }
+    }
 
-    /// What the bar over the conversation shows: why Chief is unavailable,
-    /// else Try Again for a failed newest turn not tried again yet, else the
-    /// Mac away. Open questions get no bar (see ``ChiefBarItem``).
+    /// Chief's newest turn failed and was not tried again yet, while Chief is connected and the
+    /// message it answered is here to send again: the screen says so in the app's top toast with
+    /// Try Again (``ChiefFailureToast``). The toast goes when its button is tapped, so it is never
+    /// offered for a Try Again that would send nothing. Kept (observed) and worked out again on
+    /// every change of the store (``refresh()``): the message it answered may become sendable after
+    /// the failure lands (its seq from the Mac's ack, its attachment's bytes).
+    public private(set) var failedTurnToRetry: ChiefFailedTurn?
+
+    private func updateFailedTurnToRetry() {
+        let turn = retryableFailedTurn().flatMap { found in
+            lastTurnFailure.map { ChiefFailedTurn(id: found.id, failure: $0) }
+        }
+        if turn != failedTurnToRetry { failedTurnToRetry = turn }
+    }
+
+    /// The failed newest turn's id and the message it answered, ready to send again; nil when
+    /// there is none or Try Again was already sent for it.
+    private func retryableFailedTurn() -> (id: String, retry: ChiefRetryMessage)? {
+        guard isConnected, let id = lastTurnFailureID, id != retriedFailureID,
+              let failed = store.messages.first(where: { $0.id == id }),
+              let asked = store.messages.last(where: { message in
+                  message.senderID == store.meID && !message.isUnsent && !message.isScheduled
+                      && message.seq != nil && (message.seq ?? 0) < (failed.seq ?? .max)
+              }), let retry = ChiefRetryMessage(asked) else { return nil }
+        return (id: id, retry: retry)
+    }
+
+    /// What the bar over the conversation shows: why Chief is unavailable, else the Mac away.
+    /// Open questions get no bar (see ``ChiefBarItem``); a failed turn is a toast (``failedTurnToRetry``).
     public var barItem: ChiefBarItem? {
         // The Mac's Chief refused or is missing (D2): say why, instead of
         // the conversation's endless first-load spinner.
         if !isConnected, let status { return .unavailable(reason: status, retrying: isReconnecting) }
-        if let id = lastTurnFailureID, let failure = lastTurnFailure, id != retriedFailureID, isConnected {
-            return .failure(id: id, failure)
-        }
         // The Mac is away (its cloud copy): say so, with the Cloud Chief hand-off.
         if isConnected, backend is ChiefReplicaBackend, let status { return .macAway(reason: status) }
         return nil
@@ -458,12 +484,8 @@ public final class ChiefSession {
     /// turn answered again, as a new message: Chief answers it once its
     /// model is back. Does nothing without a failed newest turn.
     public func retryFailedTurn() {
-        guard isConnected, let id = lastTurnFailureID, id != retriedFailureID,
-              let failed = store.messages.first(where: { $0.id == id }),
-              let asked = store.messages.last(where: { message in
-                  message.senderID == store.meID && !message.isUnsent && !message.isScheduled
-                      && message.seq != nil && (message.seq ?? 0) < (failed.seq ?? .max)
-              }), let retry = ChiefRetryMessage(asked) else { return }
+        guard let found = retryableFailedTurn() else { return }
+        let id = found.id, retry = found.retry
         // Set this before send: the store notifies observers synchronously.
         retriedFailureID = id
         if !retry.send(to: store) { retriedFailureID = nil }
@@ -704,7 +726,7 @@ public final class ChiefSession {
         // A failed turn is offered for Try Again only while it is the newest message.
         let failure = newest.flatMap { message in
             message.senderID == identity.chiefID
-                ? (backend as? ChiefDaemonBackend)?.failureLog.failure(messageID: message.id) : nil
+                ? (backend as? any ChiefFailureSource)?.failureLog.failure(messageID: message.id) : nil
         }
         if failure != lastTurnFailure || (failure == nil ? nil : newest?.id) != lastTurnFailureID {
             lastTurnFailure = failure
@@ -725,6 +747,7 @@ public final class ChiefSession {
         if isTyping != typing { isTyping = typing }
         let connected = store.connection == .connected
         if isConnected != connected { isConnected = connected }
+        updateFailedTurnToRetry()
         // The outbox resends over a route to the Mac's own conversation only: never through its
         // cloud copy, whose key the Mac files apart (a copy that reached the Mac over the link
         // would be posted again).
