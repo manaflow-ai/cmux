@@ -92,6 +92,7 @@ import {
   type QuickMenu,
   type QuickModel,
   otherTabRoutes,
+  isAntigravityRoute,
 } from "./quickModelMenuModel";
 import { RESIZE_HANDLE_PROPS } from "../../scrollers";
 import { ModelRowWindow } from "./ModelRowWindow";
@@ -1558,6 +1559,8 @@ function Columns({
   // No harness (empty Starred tab) or one this Mac lacks: no account to open.
   const avatarShown = !!owner && !owner.setUp;
   const routeFace: Face | undefined = hasOtherRoutes && owner ? { id: owner.id, name: owner.name } : undefined;
+  // Antigravity has no CLI-login account of its own, so name that route instead of the generic login label.
+  const ownerFallbackName = owner && (!onChatTab || isAntigravityRoute(owner.id)) ? owner.name : undefined;
   // An entry whose models run on no login of the harness's (the plan's included models) names that, never "CLI login".
   const planAccount = owner?.accountName;
   const healthDisconnected =
@@ -1674,7 +1677,8 @@ function Columns({
         apiKey: choice.kind === "direct-api-key",
       };
     }
-    const defaultBuiltin = email || signIn || (hasOtherRoutes && owner ? owner.name : t("picker.harnessLogin"));
+    const defaultBuiltin =
+      email || signIn || (hasOtherRoutes && owner ? owner.name : (ownerFallbackName ?? t("picker.harnessLogin")));
     const name = custom || defaultBuiltin;
     const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
     // No "Default" line: the picker uses the last account picked, so no account is the default.
@@ -1715,7 +1719,7 @@ function Columns({
             ? builtinFace
             : signIn
               ? faceOf(undefined, signIn)
-              : (routeFace ?? faceOf(undefined, login));
+              : (routeFace ?? faceOf(undefined, ownerFallbackName ?? login));
   const faceName = planAccount
     ? planAccount
     : notConnected
@@ -1724,7 +1728,10 @@ function Columns({
         ? activeGroupInfo.name
         : showAccountsForOwner && activeAccount
           ? (fallbackActiveLabel ?? activeAccount.name)
-          : (customBuiltinLabel ?? builtinEmail ?? signIn ?? (hasOtherRoutes && owner ? owner.name : login));
+          : (customBuiltinLabel ??
+            builtinEmail ??
+            signIn ??
+            (hasOtherRoutes && owner ? owner.name : (ownerFallbackName ?? login)));
   const activeKind = activeGroupInfo
     ? activeGroupInfo.kind
     : showAccountsForOwner && activeAccount
