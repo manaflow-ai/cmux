@@ -90,7 +90,8 @@ import Testing
 
     @Test func realDevicesRefuseInputAndBootWithAClearReason() async {
         let backend = XcodePhoneBackend(runner: FakePhoneRunner())
-        await #expect(throws: PhoneError.unsupported(mode: .device, what: "tap")) {
+        // No real-phone driver is registered here: input names no setup step (IPhoneDeviceDriver.swift).
+        await #expect(throws: PhoneError.unsupported(mode: .device, what: "input")) {
             try await backend.send(.tap(PhonePoint(x: 1, y: 2)), to: dev)
         }
         await #expect(throws: PhoneError.unsupported(mode: .device, what: "boot")) { try await backend.boot(dev) }

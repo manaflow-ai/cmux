@@ -19,7 +19,7 @@ import Testing
         let host = FakeBluetoothHost(connected: true)
         #expect(await Self.driver(host).readiness("UDID") == .ready)
         let requests = host.requests
-        #expect(requests.map { $0["op"] as? String } == ["start", "connect"])
+        try #require(requests.map { $0["op"] as? String } == ["start", "connect"])
         // The record is cmux-phone-core's, as hex; the helper publishes it.
         #expect((requests[0]["record"] as? String)?.isEmpty == false)
         #expect(requests[1]["address"] as? String == "AA:BB:CC:DD:EE:FF")
