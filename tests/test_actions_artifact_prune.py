@@ -139,8 +139,21 @@ class Prune(unittest.TestCase):
         self.assertEqual(api.deleted, [])
 
     def test_the_rules_cover_every_build_package_upload(self):
+        # The expected cmux-tui names come from the script this test imports, never a count: CI lays cmux-infra's
+        # ci-stable scripts/ci over this checkout (RFD 0284), whose rules() also covers every run_drop_names() name
+        # (cmux#45526), while a plain checkout's copy may predate that. A hard-coded 5 went red on the overlaid tree
+        # and a hard-coded 8 on the plain one (#81733, #81759).
         names = prune.rules()
-        self.assertEqual(len([n for n in names if n.startswith("cmux-tui-")]), 5)
+        expected = {f"cmux-tui-{t}" for t in prune.TARGETS + ("x86_64-pc-windows-gnu",)}
+        drops = prune.run_drop_names()
+        if drops & set(names) - expected:
+            # A script that reclaims a finished run's drops reclaims every one of them, never some.
+            self.assertLessEqual(drops, set(names))
+            expected |= {n for n in drops if n.startswith("cmux-tui-")}
+        self.assertEqual({n for n in names if n.startswith("cmux-tui-")}, expected)
+        self.assertTrue({f"cmux-tui-{t}" for t in ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl",
+                                                  "x86_64-apple-darwin", "aarch64-apple-darwin",
+                                                  "x86_64-pc-windows-gnu")} <= expected)
         self.assertEqual(len([n for n in names if n.startswith("gallery-stage-")]), 0)
         workflow = (ROOT / ".github/workflows/cmux-tui-build-package.yml")
         if workflow.exists():
