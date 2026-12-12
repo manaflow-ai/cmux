@@ -252,6 +252,21 @@ def with_retries(call, what: str):
             print(f"{what}: HTTP {error.code}; retrying in {wait:.0f}s (attempt {attempt})", file=sys.stderr)
             sleep(wait)
             _abort_if_orphaned(f"while waiting to retry {what}")
+        except (OSError, urllib.error.URLError, http.client.HTTPException) as error:
+            if attempt >= MAX_ATTEMPTS:
+                print(f"{what}: gave up on transport error ({error})", file=sys.stderr)
+                raise
+            if retry_deadline is None:
+                retry_deadline = clock() + RETRY_BUDGET_SECONDS
+            wait = min(60.0, 2.0 * (2 ** (attempt - 1)))
+            if clock() + wait > retry_deadline:
+                print(f"{what}: {error}; the next try ({wait:.0f}s away) is past this download's "
+                      f"{RETRY_BUDGET_SECONDS:.0f}s retry budget (CMUX_ARTIFACT_RETRY_BUDGET_SECONDS)", file=sys.stderr)
+                raise
+            _abort_if_orphaned(f"before retrying {what}")
+            print(f"{what}: {error}; retrying in {wait:.0f}s (attempt {attempt})", file=sys.stderr)
+            sleep(wait)
+            _abort_if_orphaned(f"while waiting to retry {what}")
 
 
 def api_json(path: str, token: str) -> dict:

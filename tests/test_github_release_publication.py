@@ -150,6 +150,33 @@ class PublicationTests(unittest.TestCase):
         # One upload at a time: parallel uploads from one token burst into GitHub's secondary limit.
         self.assertEqual(self.client.peak, 1)
 
+    def test_large_payloads_stream_concurrently_before_feeds(self):
+        payloads = [self.asset(f"large-{index}.dmg") for index in range(3)]
+        feeds = [self.asset("appcast.xml", True)]
+        self.client.overlap_event = threading.Event()
+        with patch.object(publisher, "LARGE_ASSET_BYTES", 1), patch.object(publisher, "LARGE_UPLOAD_WORKERS", 3):
+            self.publish(payloads, feeds)
+        self.assertGreaterEqual(self.client.peak, 2)
+        upload_indices = [i for i, e in enumerate(self.client.events) if e[0] == "upload" and e[1].startswith("large-")]
+        feed_indices = [i for i, e in enumerate(self.client.events) if e[1] == "appcast.xml"]
+        self.assertLess(max(upload_indices), min(feed_indices))
+
+    def test_plan_deduplicates_sha256_for_hardlinked_aliases(self):
+        canonical = self.root / "cmux-rc-macos-universal-123.dmg"
+        canonical.write_bytes(b"identical-dmg-bytes")
+        alias = self.root / "cmux-rc-macos-universal.dmg"
+        os.link(canonical, alias)
+        legacy = self.root / "cmux-rc-macos.dmg"
+        os.link(canonical, legacy)
+        with patch.object(publisher.Asset, "read", wraps=publisher.Asset.read) as read_spy:
+            phases = publisher.plan([str(canonical)], [], [str(alias), str(legacy)], [])
+        self.assertEqual(read_spy.call_count, 1)
+        self.assertEqual(phases[0][0].digest, phases[1][0].digest)
+        self.assertEqual(phases[0][0].digest, phases[1][1].digest)
+        self.assertFalse(phases[0][0].replace)
+        self.assertTrue(phases[1][0].replace)
+        self.assertTrue(phases[1][1].replace)
+
     def test_rerun_reuses_verified_payloads_and_feeds(self):
         payload, feed = self.asset("build.dmg"), self.asset("appcast.xml", True)
         self.publish([payload], [feed])

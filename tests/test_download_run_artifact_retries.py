@@ -226,6 +226,22 @@ class CallSiteTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 download.blob_url({"archive_download_url": "https://api.invalid/zip"}, "t")
 
+    def test_the_redirect_retries_transient_socket_timeout(self) -> None:
+        # Run 48783133945 attempt 5 (publish-nightly): blob_url hit TimeoutError while
+        # refreshing a signed URL and aborted the whole parallel download.
+        redirect = refused(302, Location="https://blob.invalid/archive.zip")
+        outcomes = [TimeoutError("timed out"), urllib.error.URLError("reset"), redirect]
+
+        class Opener:
+            def open(self, req, timeout):
+                item = outcomes.pop(0)
+                raise item
+
+        with mock.patch.object(download.urllib.request, "build_opener", lambda *a: Opener()):
+            self.assertEqual(download.blob_url({"archive_download_url": "https://api.invalid/zip"}, "t"),
+                             "https://blob.invalid/archive.zip")
+        self.assertEqual(self.slept, [2.0, 4.0])
+
     def test_the_lookup_and_the_redirect_share_one_deadline(self) -> None:
         def lookup_refusal():
             self.now[0] += download.RETRY_BUDGET_SECONDS  # the lookup's retries use up the budget
