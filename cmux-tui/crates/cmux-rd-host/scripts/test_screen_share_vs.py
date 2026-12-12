@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shlex
 import socket
 import sys
@@ -583,15 +584,17 @@ class TailnetHostIpTests(unittest.TestCase):
     def clock_failure(self, host_ip):
         import queue
         import types
-        srv = types.SimpleNamespace(lines=queue.Queue(), terminate=lambda: None)
-        srv.lines.put('{"listening": 4000}')
+        def serve(cmd):  # a fresh clock server per try, each saying it listens
+            srv = types.SimpleNamespace(lines=queue.Queue(), terminate=lambda: None)
+            srv.lines.put('{"listening": 4000}')
+            return srv
 
         def fail(cmd, timeout=120):
             raise RuntimeError("viewer: clock-probe: exit 1: no clock replies")
         me = types.SimpleNamespace(
             a=types.SimpleNamespace(host="mac-a", host_ip=host_ip, clock_count=5),
             py="python3", me="screen-share-vs.py",
-            host=types.SimpleNamespace(popen=lambda cmd: srv),
+            host=types.SimpleNamespace(popen=serve),
             viewer=types.SimpleNamespace(run=fail), CLOCK_TRIES=2)
         me.clock_over_peer = lambda: False
         me.clock_once = lambda: vs.Orchestrator.clock_once(me)
@@ -606,6 +609,53 @@ class TailnetHostIpTests(unittest.TestCase):
 
     def test_a_clock_failure_on_a_lan_host_ip_is_left_as_is(self):
         self.assertNotIn("LAN address", self.clock_failure("172.20.21.250"))
+
+
+class ClockServeStartFailure(unittest.TestCase):
+    """A clock server that prints no `listening` line: the error says how it ended and its stderr."""
+
+    def test_a_dead_clock_server_names_its_exit_and_stderr(self):
+        import types
+        srv = vs.Remote("here", "local").popen("echo 'cannot open file /Library/Application' >&2; exit 2")
+        me = types.SimpleNamespace(a=types.SimpleNamespace(host="mac-a", host_ip="127.0.0.1"),
+                                   py="python3", me="x.py", host=types.SimpleNamespace(popen=lambda cmd: srv))
+        me.clock_over_peer = lambda: False
+        with self.assertRaises(RuntimeError) as cm:
+            vs.Orchestrator.clock_once(me)
+        msg = str(cm.exception)
+        self.assertIn("did not start: None; exit 2, stderr: cannot open file /Library/Application", msg)
+
+    def test_a_silent_clock_server_says_no_stderr(self):
+        srv = vs.Remote("here", "local").popen("exit 0")
+        self.assertEqual(vs.popen_failure(srv), "; exit 0, no stderr")
+
+
+class RootQuoting(unittest.TestCase):
+    """--root goes unquoted into remote commands: setup refuses one a shell would split."""
+
+    def setup_with(self, root):
+        import types
+        r = types.SimpleNamespace(run=lambda cmd: "/Library/Application Support/w/home", put=lambda *a, **k: None)
+        me = types.SimpleNamespace(root=root, me=f"{root}/screen-share-vs.py", host=r, viewer=r,
+                                   a=types.SimpleNamespace(bin=None, host_bin=None, marker_src=None),
+                                   synthetic=True, marker_bin=None, ocr_bin=None, locate_bin=None)
+        return vs.Orchestrator.setup(me)
+
+    def test_a_home_with_a_space_is_refused_by_name(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.setup_with("cmux-rd-test")
+        self.assertIn("Application Support/w/home/cmux-rd-test", str(cm.exception))
+
+    def test_a_tmp_root_passes(self):
+        import types
+        calls = []
+        r = types.SimpleNamespace(run=calls.append, put=lambda *a, **k: None)
+        me = types.SimpleNamespace(root="/tmp/ssvp-rd.Ab12_x", me="/tmp/ssvp-rd.Ab12_x/screen-share-vs.py",
+                                   host=r, viewer=r, a=types.SimpleNamespace(bin=None, host_bin=None, marker_src=None,
+                                                                              cua_vnc=None, rfb_viewer="/nonexistent"),
+                                   synthetic=True, marker_bin=None, ocr_bin=None, locate_bin=None)
+        vs.Orchestrator.setup(me)
+        self.assertTrue(calls)
 
 
 class BudgetInputTests(unittest.TestCase):
@@ -739,14 +789,17 @@ class AppViewerArgs(unittest.TestCase):
 class AppViewerHelpers(unittest.TestCase):
     def test_socket_paths_follow_control_socket_path(self):
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app.debug.ssultra54ea", "/Users/u"),
-                         ["/Users/u/.local/state/cmux/cmux-debug-ssultra54ea.sock",
-                          "/tmp/cmux-debug-ssultra54ea.sock"])
+                         ["/Users/u/.local/state/cmux-next/cmux-debug-ssultra54ea.sock",
+                          "/tmp/cmux-debug-ssultra54ea.sock",
+                          "/Users/u/.local/state/cmux/cmux-debug-ssultra54ea.sock"])
+        # NEXT's folder first: a NIGHTLY from before the move left a dead socket in classic's (12-11).
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app.nightly", "/Users/u"),
-                         ["/Users/u/.local/state/cmux/cmux-nightly.sock", "/tmp/cmux-nightly.sock"])
+                         ["/Users/u/.local/state/cmux-next/cmux-nightly.sock", "/tmp/cmux-nightly.sock",
+                          "/Users/u/.local/state/cmux/cmux-nightly.sock"])
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app.debug.SS Ultra_1", "/Users/u")[1],
                          "/tmp/cmux-debug-ss-ultra-1.sock")
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app", "/Users/u"),
-                         ["/Users/u/.local/state/cmux/cmux.sock"])
+                         ["/Users/u/.local/state/cmux-next/cmux.sock", "/Users/u/.local/state/cmux/cmux.sock"])
         long_home = "/Users/" + "u" * 90
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app.debug.x", long_home),
                          ["/tmp/cmux-debug-x.sock"])
@@ -1481,6 +1534,7 @@ class ClockOverPeerTcp(unittest.TestCase):
                                    py="python3", me="screen-share-vs.py", viewer=viewer, host=host)
         me.clock_over_peer = lambda: vs.Orchestrator.clock_over_peer(me)
         me.clock_once_tcp = lambda: vs.Orchestrator.clock_once_tcp(me)
+        me.viewer_lan_ip = lambda: vs.Orchestrator.viewer_lan_ip(me)
         return me
 
     def test_a_pair_job_probes_the_viewer_over_tcp_and_flips_the_sign(self):
@@ -1600,6 +1654,7 @@ class LocalnetProbe(unittest.TestCase):
         me = types.SimpleNamespace(a=types.SimpleNamespace(viewer="v", host="h", host_ip="172.20.21.199"),
                                    py="python3", me="screen-share-vs.py", viewer=viewer, synthetic=False,
                                    log=logged.append, rig=lambda req: {"ok": True, "localnet": host_reply})
+        me.viewer_lan_ip = lambda: vs.Orchestrator.viewer_lan_ip(me)
         vs.Orchestrator.localnet_check(me)
         return logged
 
@@ -1720,6 +1775,41 @@ class HostEnv(unittest.TestCase):
         with self.assertRaises(ValueError):
             vs.checked_env(["CMUX_RD_TIMING_LOG=/tmp/x"])
 
+    def test_ultra_max_qp_speed_and_quality_are_allowed(self):
+        for ok in ("CMUX_RD_VT_ULTRA_MAX_QP=8", "CMUX_RD_VT_ULTRA_SPEED=0", "CMUX_RD_VT_ULTRA_QUALITY=1.0",
+                   "CMUX_RD_VT_ULTRA_QUALITY=0.75"):
+            k, v = ok.split("=")
+            self.assertEqual(vs.checked_env([ok]), {k: v})
+        for bad in ("CMUX_RD_VT_ULTRA_MAX_QP=0", "CMUX_RD_VT_ULTRA_SPEED=2", "CMUX_RD_VT_ULTRA_QUALITY=1.5",
+                    "CMUX_RD_VT_ULTRA_QUALITY=x"):
+            with self.assertRaises(ValueError):
+                vs.checked_env([bad])
+
+    def test_ultra_spend_is_allowed(self):
+        self.assertEqual(vs.checked_env(["CMUX_RD_VT_ULTRA_SPEND=off"]), {"CMUX_RD_VT_ULTRA_SPEND": "off"})
+        with self.assertRaises(ValueError):
+            vs.checked_env(["CMUX_RD_VT_ULTRA_SPEND=0"])
+
+    def test_ultra_guard_and_min_qp_are_allowed(self):
+        self.assertEqual(vs.checked_env(["CMUX_RD_VT_ULTRA_GUARD=off"]), {"CMUX_RD_VT_ULTRA_GUARD": "off"})
+        self.assertEqual(vs.checked_env(["CMUX_RD_VT_ULTRA_MIN_QP=51"]), {"CMUX_RD_VT_ULTRA_MIN_QP": "51"})
+        for bad in ("CMUX_RD_VT_ULTRA_GUARD=1", "CMUX_RD_VT_ULTRA_MIN_QP=52", "CMUX_RD_VT_ULTRA_MIN_QP=0"):
+            with self.assertRaises(ValueError):
+                vs.checked_env([bad])
+
+    def test_every_host_env_the_pair_script_passes_is_allowed(self):
+        # The pair script and this allowlist are edited apart: a name in one and not the other only
+        # failed on a fleet Mac, after the build (ultra-guard, 2026-12-09).
+        root = os.path.dirname(os.path.abspath(__file__))
+        while root != "/" and not os.path.exists(os.path.join(root, "scripts/measure/screen-share-vs-pair.sh")):
+            root = os.path.dirname(root)
+        pair = os.path.join(root, "scripts/measure/screen-share-vs-pair.sh")
+        if not os.path.exists(pair):
+            self.skipTest("screen-share-vs-pair.sh not in this checkout")
+        names = set(re.findall(r'--host-env "?(CMUX_[A-Z0-9_]+)=', open(pair).read()))
+        self.assertTrue(names)
+        self.assertEqual(sorted(names - set(vs.HOST_ENV)), [])
+
 
 class ReachAdmissionTest(unittest.TestCase):
     """A plain reach call's bound adds the driver host's fan-out admission (REACH_ADMIT_S): on 2026-11-29
@@ -1757,3 +1847,44 @@ class ReachAdmissionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RemotePutVerifiesSizeTest(unittest.TestCase):
+    """The relay once dropped stdin (12-11): the harness landed as a 0-byte file and the run died
+    later in the clock probe. put lands a copy only at its full size and retries a short one."""
+
+    def put_with(self, drop_first):
+        vs = load_vs()
+        r = vs.Remote("local-mac", "local")
+        calls = []
+        real = r.argv
+
+        def argv(cmd):
+            calls.append(cmd)
+            if len(calls) <= drop_first:
+                return ["/bin/bash", "-c", f"exec < /dev/null; {cmd}"]
+            return real(cmd)
+        r.argv = argv
+        vs.time.sleep = lambda s: None
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = os.path.join(d, "src.py"), os.path.join(d, "sub", "dst.py")
+            with open(src, "wb") as f:
+                f.write(b"x" * 5000)
+            try:
+                r.put(src, dst)
+            except RuntimeError as e:
+                self.assertEqual(os.listdir(os.path.dirname(dst)), [])
+                return calls, None, str(e)
+            with open(dst, "rb") as f:
+                return calls, f.read(), None
+
+    def test_short_copy_retries_then_lands(self):
+        calls, got, err = self.put_with(drop_first=1)
+        self.assertIsNone(err)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(got, b"x" * 5000)
+
+    def test_always_short_raises_and_leaves_no_file(self):
+        calls, got, err = self.put_with(drop_first=3)
+        self.assertEqual(len(calls), 3)
+        self.assertIn("short copy: 0 of 5000 bytes", err)

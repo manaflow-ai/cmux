@@ -362,11 +362,12 @@ pub(crate) fn object_data(e: &mut RpcError) -> bool {
     }
 }
 
-/// The typed keys of an annotated error, for a turn record (`turn_error`, `turn_result`).
+/// The typed keys of an annotated error, for a turn record (`turn_error`, `turn_result`), and
+/// its `reason`: a refusal's (`remote.full_access_ended`) stays on the turn's record.
 pub fn fields(e: &RpcError) -> Map<String, Value> {
     let mut out = Map::new();
     if let Some(data) = e.data.as_ref().and_then(Value::as_object) {
-        for key in ["errorKind", "recovery", "details"] {
+        for key in ["errorKind", "recovery", "details", "reason"] {
             if let Some(v) = data.get(key) {
                 out.insert(key.into(), v.clone());
             }

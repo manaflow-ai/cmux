@@ -24,10 +24,22 @@ public final class HomeChiefOnboardingChief {
     public private(set) var engine: HomeChiefOnboardingEngine?
     /// The last rename did not take.
     public private(set) var renameFailed = false
-    @ObservationIgnored private let source: any HomeChiefEngineSource
+    @ObservationIgnored let source: any HomeChiefEngineSource
     @ObservationIgnored private let catalogs: @MainActor () async -> JSONValue?
     @ObservationIgnored private let renames: @MainActor (String) async -> HomeChiefRenameFailure?
-    @ObservationIgnored private var shown: HomeChiefSnapshot?
+    /// This Mac's harness setup (install, sign-in); nil keeps the step as before: picks only.
+    @ObservationIgnored let setupSource: (any ChiefOnboardingSetup)?
+    /// Each offered harness's setup, by id, as acpmux last reported it.
+    @ObservationIgnored var setups: [String: HomeChiefOnboardingEngine.Setup] = [:]
+    @ObservationIgnored var activity: HomeChiefOnboardingEngine.Activity?
+    @ObservationIgnored var ways: [String: String] = [:]
+    /// The sign-in under way, for Cancel.
+    @ObservationIgnored var loginID: String?
+    /// The install or sign-in under way.
+    @ObservationIgnored var work: Task<Void, Never>?
+    /// Readiness reads started; only the newest one's answer shows.
+    @ObservationIgnored var setupReads = 0
+    @ObservationIgnored var shown: HomeChiefSnapshot?
     /// This Mac's model catalog (`_acpmux/models`); nil until read.
     @ObservationIgnored private var catalog: JSONValue?
     /// The person's picks, shown before (and whatever) the brain answers.
@@ -46,11 +58,13 @@ public final class HomeChiefOnboardingChief {
     ///   - source: The brain that answers this Chief.
     ///   - catalog: This Mac's model catalog (`_acpmux/models`), nil when it could not be read.
     ///   - rename: Renames the Chief; nil when the name was saved, else why not.
+    ///   - setup: This Mac's harness setup (install, sign-in); nil offers picks only.
     public init(source: any HomeChiefEngineSource, catalog: @escaping @MainActor () async -> JSONValue? = { nil },
-                rename: @escaping @MainActor (String) async -> HomeChiefRenameFailure?) {
+                rename: @escaping @MainActor (String) async -> HomeChiefRenameFailure?, setup: (any ChiefOnboardingSetup)? = nil) {
         self.source = source
         catalogs = catalog
         renames = rename
+        setupSource = setup
     }
 
     /// Reads the engine and the model catalog again and shows them.
@@ -63,6 +77,7 @@ public final class HomeChiefOnboardingChief {
             catalog = read ?? catalog
             show()
         }
+        readSetups()
         return run { source async throws(HomeChiefEngineError) -> HomeChiefSnapshot in try await source.read() }
     }
 
@@ -72,6 +87,7 @@ public final class HomeChiefOnboardingChief {
         // The harness on now: its model and effort stay, as the brain keeps them (`harnessPick`).
         guard id != currentHarness else { return Task {} }
         picked = Picks(harness: id, model: .some(nil), effort: nil)
+        readSetups()
         show()
         return write(HomeChiefCardRules.harnessPick(id, shown: shown, local: source.isLocal).fields)
     }
@@ -114,7 +130,8 @@ public final class HomeChiefOnboardingChief {
         }
     }
 
-    private func write(_ fields: [String: String?]) -> Task<Void, Never> {
+    @discardableResult
+    func write(_ fields: [String: String?]) -> Task<Void, Never> {
         run { source async throws(HomeChiefEngineError) -> HomeChiefSnapshot in try await source.set(fields) }
     }
 
@@ -135,13 +152,17 @@ public final class HomeChiefOnboardingChief {
     }
 
     /// The harness the card shows: the person's pick, else the brain's.
-    private var currentHarness: String? {
+    var currentHarness: String? {
         picked.harness ?? shown.flatMap { HomeChiefOnboardingEngine.card(for: $0.harness ?? $0.effective?.harness ?? ChiefBackend.claude.id) }
     }
 
     /// Shows the brain's last answer under the person's picks.
-    private func show() {
-        engine = Self.engine(shown, picked: picked, catalog: catalog)
+    func show() {
+        var next = Self.engine(shown, picked: picked, catalog: catalog)
+        next.setups = setups
+        next.activity = activity
+        next.ways = ways
+        engine = next
     }
 
     /// The card's engine for `snapshot` under `picked` (nil snapshot: nothing read yet).

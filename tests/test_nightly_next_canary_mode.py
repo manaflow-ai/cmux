@@ -108,7 +108,7 @@ class AutoFlipTests(unittest.TestCase):
 class CliTests(unittest.TestCase):
     def run_cli(self, *args):
         return subprocess.run([sys.executable, str(SCRIPT), "resolve", *args],
-                              capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
+                              capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, stdin=subprocess.DEVNULL)
 
     def test_prints_github_outputs(self):
         out = self.run_cli("--value", "", "--enforce-after", AFTER, "--now", "2026-10-21T00:00:00Z")
@@ -121,7 +121,7 @@ class CliTests(unittest.TestCase):
 
 
 class FeltLatencyTests(unittest.TestCase):
-    # The five measured (prime excluded) first-frame marks in the cmux14 launch-ready fixture.
+    # The five measured (prime excluded) first-frame marks in the fleet host launch-ready fixture.
     def setUp(self):
         log = ROOT / "scripts/bench/tests/fixtures/launch/launch-ready-nightly.log"
         launches = [json.loads(line.split(" ", 2)[2]) for line in log.read_text().splitlines()
@@ -226,7 +226,7 @@ class FeltLatencyTests(unittest.TestCase):
                 [sys.executable, "-I", str(ROOT / "scripts/ci/nightly_next_canary_latency.py"), "report",
                  "--build", "101", "--source-commit", "b" * 40, "--run-url", self.run_url, "--attempt", "2",
                  "--machine", "fixture", "--harness-outcome", "failure", "--tti", str(tti), "--out", str(output)],
-                capture_output=True, text=True, check=True)
+                capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
             self.assertIn("::warning", run.stdout)
             self.assertEqual(json.loads(output.read_text())["verdict"], "unavailable")
 

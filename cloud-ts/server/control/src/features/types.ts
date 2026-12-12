@@ -129,6 +129,8 @@ export interface Feature {
   onThreadEvent?(thread: ThreadInfo, e: StoredEvent, ctx: FeatureCtx): void;
   /** A paused or sleeping machine was woken for someone's work and is ready for it (Control.resumeSamples). */
   onResume?(sample: ResumeSample, ctx: FeatureCtx): void;
+  /** A provider mark reached a resume sample already written by `onResume` (its agent dialed in first). */
+  onResumeMarked?(sample: ResumeSample, ctx: FeatureCtx): void;
   onMachineExt?(machineId: string, msg: Ext, ctx: FeatureCtx): void;
   onClientExt?(client: LiveClient, msg: Ext, ctx: FeatureCtx): void;
   /**

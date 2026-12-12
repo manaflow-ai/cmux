@@ -408,6 +408,11 @@ pub async fn check_ping(
             Ok(repos_unready(&answer))
         } else {
             let why = answer.get("error").and_then(Value::as_str).unwrap_or("not ok");
+            // A `busy:` answer is the carrier's own refusal of this ping (its caller budget), read back
+            // as the broker's word: the broker answered through the pipe, so it is up.
+            if why.starts_with("busy:") {
+                return Ok(());
+            }
             Err(format!("the broker answered the ping: {why}"))
         }
     };

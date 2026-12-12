@@ -96,14 +96,11 @@ impl HubCarrier {
         }
         // Beside it, the nearest placed relay, held as long as this registration lives
         // (`hub_carrier_placed.rs`); none placed, none measured reachable: nothing more.
-        let _placed = match self.nearest.nearest(&answer.placed).await {
-            Some(_) => Some(self.clone().hold_placed(
-                websocket,
-                self.nearest.ranked(&answer.placed),
-                answer.clone(),
-            )),
-            None => None,
-        };
+        // One placed but none reachable yet: the hold measures again until one is.
+        self.nearest.nearest(&answer.placed).await;
+        let _placed = (!answer.placed.is_empty()).then(|| {
+            self.clone().hold_placed(websocket, self.nearest.ranked(&answer.placed), answer.clone())
+        });
         let mut first = Some(Zeroizing::new(answer.ticket.clone()));
         let mut full = rehome::Full::default();
         loop {

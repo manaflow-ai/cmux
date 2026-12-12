@@ -99,7 +99,7 @@ manager="$(launchctl managername 2>/dev/null || true)"
 if [ "$manager" != Aqua ] && [ -n "$console_user" ] && [ "$console_user" != root ] && [ "$console_user" != loginwindow ] \
   && console_uid="$(id -u "$console_user" 2>/dev/null)" && sudo -n -l launchctl >/dev/null 2>&1; then
   # Try the whole hop before taking it: sudo may grant launchctl yet refuse the second hop to the console user
-  # (air-blue, 2026-11-21: "sudo: a password is required" and a bare exit 1). A refused hop says why and runs in
+  # (the owner's laptop, 2026-11-21: "sudo: a password is required" and a bare exit 1). A refused hop says why and runs in
   # this user's own GUI login when there is one.
   hop_err="$(mktemp "${TMPDIR:-/tmp}/console-session-hop.XXXXXX")"
   if ! sudo -n launchctl asuser "$console_uid" sudo -n -u "$console_user" /usr/bin/true >/dev/null 2>"$hop_err"; then
