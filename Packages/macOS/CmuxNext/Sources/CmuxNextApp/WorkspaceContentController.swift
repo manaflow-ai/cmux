@@ -413,7 +413,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         controller.view.toolbar = PaneToolbar(pane: controller, view: spare?.toolbarView) // the tab bar's pinned buttons and Exit Zoom
         controller.view.swapDrag = PaneSwapDrag(pane: controller)
         panes[pane] = controller
-        services.themes.applyPaneBackground(controller) // its own background and tint, before the first frame
+        services.themes.applyPaneBackground(controller, waitsForTerminal: controller.showsLiveTerminal && !controller.view.hostsContent) // its own background and tint, and the ground of a terminal not made yet (m81), before the first frame at any presence: a key's new pane is committed before the layout reports it, and with this ground it rides its arrival (`paneRidesCommitMotion`)
         services.paneMounts.changed()
         sendTopology()
         // Settings… asked before any window had a pane waits for the first one (R82). It opens

@@ -283,15 +283,18 @@ extension PaneCommitMotion {
         guard change.comes else { return nil }
         let old = change.old, new = change.new
         let reach = max(4, min(line.width, line.height))
+        // The pane opens from where it starts (an edge, or the seam between its neighbours): a line on an edge that
+        // moves starts there.
+        var offset: CGPoint?
         if old.width == 0, line.height >= line.width, line.minY < new.maxY, line.maxY > new.minY {
-            if old.minX > new.minX, abs(line.midX - new.minX) <= reach { return CGPoint(x: new.width, y: 0) }
-            if old.minX == new.minX, abs(line.midX - new.maxX) <= reach { return CGPoint(x: -new.width, y: 0) }
+            if abs(line.midX - new.minX) <= reach { offset = CGPoint(x: old.minX - new.minX, y: 0) }
+            if abs(line.midX - new.maxX) <= reach { offset = CGPoint(x: old.maxX - new.maxX, y: 0) }
         }
         if old.height == 0, line.width >= line.height, line.minX < new.maxX, line.maxX > new.minX {
-            if old.minY > new.minY, abs(line.midY - new.minY) <= reach { return CGPoint(x: 0, y: new.height) }
-            if old.minY == new.minY, abs(line.midY - new.maxY) <= reach { return CGPoint(x: 0, y: -new.height) }
+            if abs(line.midY - new.minY) <= reach { offset = CGPoint(x: 0, y: old.minY - new.minY) }
+            if abs(line.midY - new.maxY) <= reach { offset = CGPoint(x: 0, y: old.maxY - new.maxY) }
         }
-        return nil
+        return offset.flatMap { abs($0.x) + abs($0.y) > 0.5 ? $0 : nil }
     }
 }
 

@@ -25,7 +25,8 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
         case doubleClick
     }
 
-    let kind: Kind
+    /// A rename of its column, row or split (the daemon's echo of a stand-in's id) keeps the view and its moves.
+    private(set) var kind: Kind { didSet { applyIdentity() } }
     private(set) var axis: SplitAxis
     /// The screen sets it on every sync (a focus move too): only a new thickness moves the line.
     var lineThickness: CGFloat = 1 { didSet { if lineThickness != oldValue { needsLayout = true } } }
@@ -81,6 +82,14 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
         layer?.addSublayer(glow.layer)
         setAccessibilityElement(true)
         setAccessibilityRole(.splitter)
+        applyIdentity()
+        applyColors()
+    }
+
+    /// The view of `kind` now: the screen wires its drag and menu again (`ScreenContentView.wire`).
+    func rename(to kind: Kind) { self.kind = kind }
+
+    private func applyIdentity() {
         switch kind {
         case .split(let split):
             setAccessibilityLabel(LayoutStrings.dividerAccessibility)
@@ -92,7 +101,6 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
             setAccessibilityLabel(LayoutStrings.rowEdgeAccessibility)
             setAccessibilityIdentifier("cmux.pane.rowEdge.\(column.rawValue).\(row.rawValue)")
         }
-        applyColors()
     }
 
     @available(*, unavailable)
