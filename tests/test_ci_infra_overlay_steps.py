@@ -143,7 +143,7 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
         if job_name == JOB:
             if job.get("uses") != f"./.github/workflows/{REUSABLE}" or set(job) - {"uses", "with", "secrets", "if"}:
                 out.append(f"{name}:{JOB} is not a bare call of {REUSABLE}")
-            elif job.get("if") != overlay_if(doc, name) and not scheduled(doc) and not stand_in(doc) and name not in HAND_IF:
+            elif overlay_if(doc, name) is not None and job.get("if") != overlay_if(doc, name) and not scheduled(doc) and not stand_in(doc) and not hand_written(name):
                 out.append(f"{name}:{JOB} if is not overlay_if(): run python3 tests/test_ci_infra_overlay_steps.py --write")
             continue
         tree, laid = False, False
@@ -229,6 +229,16 @@ HAND_IF: dict[str, str] = {
 }
 
 
+def hand_written(name: str) -> bool:
+    """HAND_IF, and every workflow tests/test_ci_infra_overlay_skips_idle_runs.py pins by hand (#81343: its land-tier
+    overlay `if`s run wider than the OR of their dependents, and that test asserts the wider events)."""
+    if name in HAND_IF:
+        return True
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import test_ci_infra_overlay_skips_idle_runs as idle  # noqa: PLC0415 (a sibling test owns the list)
+    return any(isinstance(v, tuple) and name in v for k, v in vars(idle).items() if k.isupper())
+
+
 def _needs(job: dict) -> list[str]:
     needs = job.get("needs") or []
     return [needs] if isinstance(needs, str) else list(needs)
@@ -267,14 +277,13 @@ def label_guard(name: str | None) -> str | None:
 
 
 def overlay_if(doc: dict, name: str | None = None) -> str | None:
-    """The overlay job's `if`: the OR of its direct dependents' event-only `if`s (None: always runs), and the
-    workflow's label guard when it has one (label_guard)."""
+    """The overlay job's `if`: the OR of its direct dependents' event-only `if`s, and the workflow's label guard
+    when it has one (label_guard). None: a dependent's `if` is not event-only, so nothing is derived and the job's
+    own `if` (none, or one written by hand such as #81343's land-tier condition) is left as it is."""
     derived = _dependents_if(doc)
     want = label_guard(name)
-    if want is None:
+    if want is None or derived is None:  # None: no derivation; a hand-written `if` (#81343's land tier) stays
         return derived
-    if derived is None:
-        return "${{ " + want + " }}"
     inner = derived[3:-2].strip()
     if inner == want or inner.endswith(f") && {want}") or inner.endswith(f" && {want}") and inner.count("||") == want.count("||"):
         return derived
@@ -314,7 +323,7 @@ def write_overlay_ifs() -> list[str]:
         doc = yaml.safe_load(text)
         job = (doc.get("jobs") or {}).get(JOB) if isinstance(doc, dict) else None
         m = head.search(text)
-        if not isinstance(job, dict) or not m or job.get("if") == overlay_if(doc, p.name) or scheduled(doc) or stand_in(doc) or p.name in HAND_IF:
+        if not isinstance(job, dict) or not m or overlay_if(doc, p.name) is None or job.get("if") == overlay_if(doc, p.name) or scheduled(doc) or stand_in(doc) or hand_written(p.name):
             continue
         want = overlay_if(doc, p.name)
         # comment lines above the job's `if` (a Why: line) stay above the written one
