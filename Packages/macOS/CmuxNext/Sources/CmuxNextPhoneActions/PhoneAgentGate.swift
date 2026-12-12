@@ -3,8 +3,8 @@ public import CmuxNextPhone
 
 /// iPhone Use around every phone action: an agent's run (the cmux MCP server's `ip_*` and `app_phone_*` tools, an
 /// agent chat's CLI) asks ``IPhoneUseSession`` first, which applies `iphoneUse.mode`, the saved and session
-/// approvals and the person's Stop, and asks the person when the rules say so; then the action runs with the real
-/// phone driver the run named (`driver`), and the phone shows as driven (tab banner, sidebar, menu bar). A person's
+/// approvals and the person's Stop, and asks the person when the rules say so; then the action runs on the real
+/// phone's Bluetooth driver, and the phone shows as driven (tab banner, sidebar, menu bar). A person's
 /// own run (palette, tab, menu) passes untouched.
 @MainActor
 public struct PhoneAgentGate {
@@ -45,23 +45,25 @@ public struct PhoneAgentGate {
         return invocation.origin == .cli || invocation.origin == .remote
     }
 
-    /// The driver the run named (`driver`: xctest, bluetooth, mirroring); throws for another word.
+    /// The driver a run still names (`driver` is no argument any more): bluetooth, the one cmux offers
+    /// (``IPhoneDriverKind/offered``), or nothing; any other word is refused before the phone is touched.
     static func driver(_ invocation: ActionInvocation) throws -> IPhoneDriverKind? {
         guard let name = invocation["driver"]?.stringValue, !name.isEmpty else { return nil }
-        guard let kind = IPhoneDriverKind(rawValue: name.lowercased()) else { throw PhoneError.unreadable(what: "the driver \(name)") }
+        guard let kind = IPhoneDriverKind(rawValue: name.lowercased()), kind.isOffered else { throw driverRefused }
         return kind
     }
 
-    /// Runs `body` for action `id` under iPhone Use's rules. A named `driver` becomes the phone's driver from now on
-    /// (``IPhoneDriverRegistry/prefer(_:for:)``).
+    /// The refusal for a driver cmux does not offer (one sentence, as the `ip_*` tools say it).
+    static let driverRefused = PhoneError.unsupported(mode: .device, what: "a driver other than Bluetooth")
+
+    /// Runs `body` for action `id` under iPhone Use's rules.
     static func run<T>(_ id: ActionID, _ invocation: ActionInvocation, _ phones: PhoneService,
                        _ body: @escaping @MainActor () async throws -> T) async throws -> T {
-        let kind = try driver(invocation)
+        _ = try driver(invocation)
         let agent = agent(invocation)
         let access = access(id)
-        let needsDevice = kind != nil || (agent != nil && access != nil && (access != .discover || invocation["device"] != nil))
+        let needsDevice = agent != nil && access != nil && (access != .discover || invocation["device"] != nil)
         let device = needsDevice ? try await PhoneActionArgs.device(invocation, phones) : nil
-        if let kind, let device, device.mode == .device { phones.drivers.prefer(kind, for: device.id.raw) }
         if let agent, let access, let device {
             try await phones.iPhoneUse.authorize(device.id, phoneName: device.name, agent: agent, access: access)
             // Shown as it starts (the banner, and the ripple where it touches), not after it settles.

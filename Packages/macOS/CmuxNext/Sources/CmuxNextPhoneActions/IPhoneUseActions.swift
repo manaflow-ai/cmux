@@ -106,7 +106,7 @@ public struct IPhoneUseActions {
         return .key(key, modifiers: modifiers, repeat: min(max(count, 1), PhoneKey.maxRepeat))
     }
 
-    /// `phone.status`: one phone's state, screen, inputs, real-phone drivers and what iPhone Use decides for it.
+    /// `phone.status`: one phone's state, screen, inputs, Bluetooth driver readiness and what iPhone Use decides for it.
     @MainActor
     static func status(_ invocation: ActionInvocation, _ phones: PhoneService) async throws -> [String: ActionResultValue] {
         let device = try await PhoneActionArgs.device(invocation, phones)
@@ -120,14 +120,14 @@ public struct IPhoneUseActions {
         }
         if device.mode == .device {
             let readiness = await phones.drivers.refreshReadiness(device.id.raw)
-            result["drivers"] = .array(IPhoneDriverKind.allCases.compactMap { kind in
+            // The offered drivers alone (Bluetooth): the others are never registered in the app.
+            result["drivers"] = .array(IPhoneDriverKind.offered.compactMap { kind in
                 guard let state = readiness[kind] else { return nil }
                 return .object(["driver": .string(kind.rawValue)].merging(driverFields(state)) { $1 })
             })
-            // Which driver drives it (the agent's `driver`, else the person's `iphoneUse.driver`, else the first ready).
-            let plan = phones.drivers.plan(device.id.raw)
-            result["driver_setting"] = .string(phones.drivers.setting.rawValue)
-            if let active = plan.active(readiness) { result["driver"] = .string(active.rawValue) }
+            if let active = phones.drivers.plan(device.id.raw).active(readiness), active.isOffered {
+                result["driver"] = .string(active.rawValue)
+            }
             if !readiness.values.contains(.ready) { result["setup"] = .string(IPhoneSetupGuide.agentPointer) }
         }
         let use = phones.iPhoneUse

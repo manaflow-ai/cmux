@@ -15,8 +15,7 @@ enum PhoneHandlers {
         services.phones.feedbackSink = services.phoneFeedback
         IPhoneUseActions.wire(services.phones, mode: { [weak services] in CmuxNextPhone.IPhoneUseMode(rawValue: services?.settings?.snapshot.iphoneUse.mode.rawValue ?? "") ?? .approvedPhones },
                               activityChanged: { [weak services] in services?.menuBarExtra.iPhoneUseChanged() })
-        IPhoneDriverWiring.register(services.phones, bluetooth: { [remote = services.cmuxRemote] in try await remote.iphoneBluetooth($0) },
-                                    mirroring: { [remote = services.cmuxRemote] in try await remote.iphoneMirroring($0) })
+        IPhoneDriverWiring.register(services.phones, bluetooth: { [remote = services.cmuxRemote] in try await remote.iphoneBluetooth($0) })
 
         func work(_ id: ActionID, _ body: @escaping @MainActor (ActionInvocation, PhoneService) async throws -> Void) {
             PhoneActionBinding.work(id, into: registry, phones: { services.phones }, body)

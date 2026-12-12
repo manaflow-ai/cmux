@@ -99,6 +99,12 @@ const MAX_BATCH_STEPS: usize = 50;
 /// The most characters of the app's own failure text kept in an error's details.
 const MAX_DETAIL: usize = 2000;
 
+/// The one real-iPhone driver iPhone Use offers.
+const BLUETOOTH: &str = "bluetooth";
+/// The refusal for any other `driver` (one sentence).
+pub(super) const DRIVER_REFUSED: &str =
+    "iPhone Use drives iPhones over Bluetooth only; leave out driver.";
+
 /// What a tool does with the phone, for its annotations.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -114,8 +120,8 @@ pub(super) struct IpTool {
     /// The app action's CLI name (`phone tap`); `None` for a tool made of others (wait, batch).
     action: Option<&'static str>,
     kind: Kind,
-    /// The tool's own arguments (JSON schema properties) and which are required; `phone` and
-    /// `driver` (and `observe` for an acting tool) are added to every one.
+    /// The tool's own arguments (JSON schema properties) and which are required; `phone` (and
+    /// `observe` for an acting tool) are added to every one.
     properties: fn() -> Value,
     required: &'static [&'static str],
 }
@@ -153,7 +159,7 @@ pub(super) static TOOLS: &[IpTool] = &[
     IpTool {
         name: STATUS,
         title: "Phone status",
-        description: "One iPhone: connected or not, screen size in points, the inputs it takes, its real-phone drivers (xctest, bluetooth, mirroring) and whether each is ready, and what iPhone Use allows an agent to do with it now (allow, ask, deny and why).",
+        description: "One iPhone: connected or not, screen size in points, the inputs it takes, whether its Bluetooth driver is ready (or the one setup step left), and what iPhone Use allows an agent to do with it now (allow, ask, deny and why).",
         action: Some("phone status"),
         kind: Kind::Reads,
         properties: none,
@@ -350,16 +356,6 @@ impl IpTool {
                 }),
             );
         }
-        if (self.action.is_some() && self.name != LIST_PHONES) || self.name == BATCH {
-            fields.insert(
-                "driver".into(),
-                json!({
-                    "type": "string",
-                    "enum": ["xctest", "bluetooth", "mirroring"],
-                    "description": "The driver to use. Default: the first ready one (ip_status lists them).",
-                }),
-            );
-        }
         if OBSERVES.contains(&self.name) {
             fields.insert(
                 "observe".into(),
@@ -419,6 +415,33 @@ fn text(arguments: &Map<String, Value>, name: &str) -> Result<Option<String>, St
     }
 }
 
+/// iPhone Use drives a phone over Bluetooth only, so `driver` is no argument any more: a caller
+/// that still passes one may name `bluetooth` (nothing changes); any other driver is refused.
+fn only_bluetooth(arguments: &Map<String, Value>) -> Result<(), String> {
+    match arguments.get("driver") {
+        None | Some(Value::Null) => Ok(()),
+        Some(Value::String(name)) if name.eq_ignore_ascii_case(BLUETOOTH) => Ok(()),
+        Some(_) => Err(DRIVER_REFUSED.into()),
+    }
+}
+
+/// `ip_status` reports the Bluetooth driver alone: an app that still lists other drivers (or the
+/// `iphoneUse.driver` setting) has them taken out, so an agent never sees a driver it cannot use.
+fn bluetooth_only(result: &mut Value) {
+    parsed(result, "drivers");
+    if let Some(drivers) = result.get_mut("drivers").and_then(Value::as_array_mut) {
+        drivers.retain(|row| row["driver"] == BLUETOOTH);
+    }
+    if result.get("driver").is_some_and(|driver| driver != BLUETOOTH)
+        && let Some(fields) = result.as_object_mut()
+    {
+        fields.remove("driver");
+    }
+    if let Some(fields) = result.as_object_mut() {
+        fields.remove("driver_setting");
+    }
+}
+
 /// The action's arguments for a tool call (the catalog's names: `device`, `fromX`, `app`), or why
 /// the call is wrong.
 fn action_args(
@@ -435,20 +458,7 @@ fn action_args(
                     args.insert("device".into(), json!(phone));
                 }
             }
-            "driver" if tool.action.is_some() && tool.name != LIST_PHONES => {
-                let driver = text(arguments, "driver")?;
-                match driver.as_deref() {
-                    None => {}
-                    Some(driver @ ("xctest" | "bluetooth" | "mirroring")) => {
-                        args.insert("driver".into(), json!(driver));
-                    }
-                    Some(other) => {
-                        return Err(format!(
-                            "driver {other:?} is not one of xctest, bluetooth, mirroring"
-                        ));
-                    }
-                }
-            }
+            "driver" => only_bluetooth(arguments)?,
             "observe" if OBSERVES.contains(&tool.name) => {
                 if !value.is_boolean() {
                     return Err("observe must be true or false".into());
@@ -575,7 +585,7 @@ pub(super) fn phone_failure(tool: &str, failure: CallFailure) -> Value {
         ),
         () if lower.contains("unsupported") || lower.contains("cannot") || lower.contains("not supported") || lower.contains("does not support") => (
             "ip.unsupported".into(),
-            "This phone cannot do that with what it has now. ip_status lists the inputs it takes and which drivers are ready.".into(),
+            "This phone cannot do that with what it has now. ip_status lists the inputs it takes and whether its Bluetooth driver is ready.".into(),
         ),
         () if lower.contains("not booted") || lower.contains("shutdown") || lower.contains("not ready") => (
             "ip.not_ready".into(),
@@ -636,18 +646,10 @@ impl<B: Backend> Server<B> {
     }
 
     /// The phone's screen now, as an image, or a note why not.
-    fn ip_look(
-        &self,
-        phone: Option<&Value>,
-        driver: Option<&Value>,
-        full: bool,
-    ) -> (Value, Option<Value>) {
+    fn ip_look(&self, phone: Option<&Value>, full: bool) -> (Value, Option<Value>) {
         let mut args = Map::new();
         if let Some(phone) = phone.and_then(Value::as_str) {
             args.insert("device".into(), json!(phone));
-        }
-        if let Some(driver) = driver.and_then(Value::as_str) {
-            args.insert("driver".into(), json!(driver));
         }
         let Some(screenshot) = find(SCREENSHOT) else { return (Value::Null, None) };
         match self.ip_run(screenshot, args) {
@@ -705,7 +707,10 @@ impl<B: Backend> Server<B> {
                 }
                 super::success(result, false)
             }
-            STATUS => super::success(result, false),
+            STATUS => {
+                bluetooth_only(&mut result);
+                super::success(result, false)
+            }
             SCREENSHOT => {
                 let full = arguments.get("full").and_then(Value::as_bool).unwrap_or(false);
                 let image = image_of(&mut result, full);
@@ -731,8 +736,7 @@ impl<B: Backend> Server<B> {
                     return with_image(&answer, None);
                 }
                 std::thread::sleep(SETTLE);
-                let (screen, image) =
-                    self.ip_look(arguments.get("phone"), arguments.get("driver"), false);
+                let (screen, image) = self.ip_look(arguments.get("phone"), false);
                 answer.set("screen", screen);
                 with_image(&answer, image)
             }
@@ -740,10 +744,14 @@ impl<B: Backend> Server<B> {
     }
 
     fn ip_wait(&self, arguments: &Map<String, Value>) -> Value {
-        if let Some(name) =
-            arguments.keys().find(|name| !matches!(name.as_str(), "ms" | "phone" | "observe"))
+        if let Some(name) = arguments
+            .keys()
+            .find(|name| !matches!(name.as_str(), "ms" | "phone" | "driver" | "observe"))
         {
             return usage(format!("{WAIT} has no argument {name:?}"));
+        }
+        if let Err(message) = only_bluetooth(arguments) {
+            return usage(message);
         }
         let ms = match arguments.get("ms") {
             None => DEFAULT_WAIT_MS,
@@ -760,7 +768,7 @@ impl<B: Backend> Server<B> {
         std::thread::sleep(Duration::from_millis(ms));
         let mut answer = json!({"ok": true, "waited_ms": ms});
         if let Some(arguments) = arguments {
-            let (screen, image) = self.ip_look(arguments.get("phone"), None, false);
+            let (screen, image) = self.ip_look(arguments.get("phone"), false);
             answer.set("screen", screen);
             return with_image(&answer, image);
         }
@@ -773,6 +781,9 @@ impl<B: Backend> Server<B> {
             .find(|name| !matches!(name.as_str(), "steps" | "phone" | "driver" | "observe"))
         {
             return usage(format!("{BATCH} has no argument {name:?}"));
+        }
+        if let Err(message) = only_bluetooth(arguments) {
+            return usage(message);
         }
         let Some(steps) = arguments.get("steps").and_then(Value::as_array) else {
             return usage(format!("{BATCH} needs steps, a list of {{action, ...}}"));
@@ -807,8 +818,7 @@ impl<B: Backend> Server<B> {
             json!({"ok": stopped_at.is_null(), "results": results, "stopped_at": stopped_at});
         if arguments.get("observe").and_then(Value::as_bool).unwrap_or(true) {
             std::thread::sleep(SETTLE);
-            let (screen, image) =
-                self.ip_look(arguments.get("phone"), arguments.get("driver"), false);
+            let (screen, image) = self.ip_look(arguments.get("phone"), false);
             answer.set("screen", screen);
             return with_image(&answer, image);
         }
@@ -828,13 +838,10 @@ impl<B: Backend> Server<B> {
             .filter(|tool| tool.kind == Kind::Acts || tool.name == WAIT)
             .filter(|tool| tool.name != BATCH)
             .ok_or_else(|| json!({"message": format!("{action} is not a batch step")}))?;
-        for shared in ["phone", "driver"] {
-            if let Some(value) = batch.get(shared)
-                && !fields.contains_key(shared)
-                && (shared == "phone" || tool.name != WAIT)
-            {
-                fields.insert(shared.into(), value.clone());
-            }
+        if let Some(phone) = batch.get("phone")
+            && !fields.contains_key("phone")
+        {
+            fields.insert("phone".into(), phone.clone());
         }
         fields.insert("observe".into(), json!(false));
         let result =

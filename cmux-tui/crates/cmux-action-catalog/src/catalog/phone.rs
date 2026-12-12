@@ -8,11 +8,6 @@ use crate::text::t;
 const GROUP: &str = "PhoneActionCatalog";
 
 // iPhone Use (plans/cmux-next/iphone-use.md): the arguments the `ip_*` MCP tools pass.
-#[rustfmt::skip]
-const CASES_DRIVER: &[EnumCase] = &[EnumCase { value: "xctest", title: t("PhoneActions", "argument.phone.driver.xctest", "XCTest Runner") }, EnumCase { value: "bluetooth", title: t("PhoneActions", "argument.phone.driver.bluetooth", "Bluetooth") }, EnumCase { value: "mirroring", title: t("PhoneActions", "argument.phone.driver.mirroring", "iPhone Mirroring") }];
-/// The real-phone driver to use (`IPhoneDeviceDriver`); default the first ready one. Simulators ignore it.
-#[rustfmt::skip]
-const DRIVER: Argument = Argument { name: "driver", title: t("PhoneActions", "argument.phone.driver", "Driver"), kind: ArgKind::Enumeration(CASES_DRIVER), required: false, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 /// An element id from `phone.ui`'s tree, instead of `x` and `y`: the action uses its center.
 #[rustfmt::skip]
 const ELEMENT: Argument = Argument { name: "element", title: t("PhoneActions", "argument.phone.element", "Element"), kind: ArgKind::String, required: false, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
@@ -74,7 +69,7 @@ pub static ACTIONS: &[Action] = &[
         symbol: "camera",
         surfaces: PALETTE | KEYBOARD,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        arguments: &[args::DEVICE_2.optional(), args::PATH_5.optional(), DRIVER],
+        arguments: &[args::DEVICE_2.optional(), args::PATH_5.optional()],
         cli_name: "phone screenshot",
         // An iPhone Use approval can hold the run until the person answers.
         waits_for_person: true,
@@ -181,7 +176,7 @@ pub static ACTIONS: &[Action] = &[
         symbol: "hand.tap",
         surfaces: PALETTE | KEYBOARD,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        arguments: &[args::X.optional(), args::Y.optional(), args::DEVICE_2.optional(), ELEMENT, DRIVER],
+        arguments: &[args::X.optional(), args::Y.optional(), args::DEVICE_2.optional(), ELEMENT],
         cli_name: "phone tap",
         // An iPhone Use approval can hold the run until the person answers.
         waits_for_person: true,
@@ -196,7 +191,7 @@ pub static ACTIONS: &[Action] = &[
         symbol: "hand.draw",
         surfaces: PALETTE | KEYBOARD,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        arguments: &[args::FROM_X, args::FROM_Y, args::TO_X, args::TO_Y, args::SECONDS.optional(), args::DEVICE_2.optional(), DRIVER],
+        arguments: &[args::FROM_X, args::FROM_Y, args::TO_X, args::TO_Y, args::SECONDS.optional(), args::DEVICE_2.optional()],
         cli_name: "phone swipe",
         // An iPhone Use approval can hold the run until the person answers.
         waits_for_person: true,
@@ -211,7 +206,7 @@ pub static ACTIONS: &[Action] = &[
         symbol: "keyboard",
         surfaces: PALETTE | KEYBOARD,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        arguments: &[args::TEXT_6, args::DEVICE_2.optional(), DRIVER],
+        arguments: &[args::TEXT_6, args::DEVICE_2.optional()],
         cli_name: "phone type",
         // An iPhone Use approval can hold the run until the person answers.
         waits_for_person: true,
@@ -226,7 +221,7 @@ pub static ACTIONS: &[Action] = &[
         symbol: "button.programmable",
         surfaces: PALETTE | KEYBOARD,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        arguments: &[args::BUTTON, args::DEVICE_2.optional(), DRIVER],
+        arguments: &[args::BUTTON, args::DEVICE_2.optional()],
         cli_name: "phone button",
         // An iPhone Use approval can hold the run until the person answers.
         waits_for_person: true,
@@ -241,7 +236,7 @@ pub static ACTIONS: &[Action] = &[
         symbol: "list.bullet.rectangle",
         surfaces: PALETTE | KEYBOARD,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        arguments: &[args::DEVICE_2.optional(), DRIVER],
+        arguments: &[args::DEVICE_2.optional()],
         cli_name: "phone ui",
         // An iPhone Use approval can hold the run until the person answers.
         waits_for_person: true,
@@ -350,7 +345,7 @@ pub static ACTIONS: &[Action] = &[
         symbol: "hand.tap",
         surfaces: PALETTE | KEYBOARD,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        arguments: &[args::X.optional(), args::Y.optional(), args::DEVICE_2.optional(), ELEMENT, DRIVER],
+        arguments: &[args::X.optional(), args::Y.optional(), args::DEVICE_2.optional(), ELEMENT],
         cli_name: "phone double-tap",
         waits_for_person: true,
         ..Action::DEFAULT
@@ -365,7 +360,7 @@ pub static ACTIONS: &[Action] = &[
         symbol: "hand.point.up",
         surfaces: PALETTE | KEYBOARD,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        arguments: &[args::X.optional(), args::Y.optional(), args::SECONDS.optional(), args::DEVICE_2.optional(), ELEMENT, DRIVER],
+        arguments: &[args::X.optional(), args::Y.optional(), args::SECONDS.optional(), args::DEVICE_2.optional(), ELEMENT],
         cli_name: "phone long-press",
         waits_for_person: true,
         ..Action::DEFAULT
@@ -380,7 +375,7 @@ pub static ACTIONS: &[Action] = &[
         symbol: "hand.draw",
         surfaces: PALETTE | KEYBOARD,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        arguments: &[args::FROM_X, args::FROM_Y, args::TO_X, args::TO_Y, args::SECONDS.optional(), HOLD, args::DEVICE_2.optional(), DRIVER],
+        arguments: &[args::FROM_X, args::FROM_Y, args::TO_X, args::TO_Y, args::SECONDS.optional(), HOLD, args::DEVICE_2.optional()],
         cli_name: "phone drag",
         waits_for_person: true,
         ..Action::DEFAULT
@@ -395,7 +390,7 @@ pub static ACTIONS: &[Action] = &[
         symbol: "keyboard",
         surfaces: PALETTE | KEYBOARD,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        arguments: &[KEY, MODIFIERS, REPEAT, args::DEVICE_2.optional(), DRIVER],
+        arguments: &[KEY, MODIFIERS, REPEAT, args::DEVICE_2.optional()],
         cli_name: "phone key",
         waits_for_person: true,
         ..Action::DEFAULT
@@ -404,13 +399,13 @@ pub static ACTIONS: &[Action] = &[
         id: "phone.status",
         group: GROUP,
         title: t("PhoneActions", "action.phone.status", "Show Phone Status"),
-        description: Some("One phone's state: booted or connected, screen size in points, the inputs it takes, its real-phone drivers and their readiness, and what iPhone Use allows for it."),
-        keywords: &["phone", "iphone", "simulator", "ios", "status", "state", "driver", "screen size", "iphone use"],
+        description: Some("One phone's state: booted or connected, screen size in points, the inputs it takes, whether its Bluetooth driver is ready, and what iPhone Use allows for it."),
+        keywords: &["phone", "iphone", "simulator", "ios", "status", "state", "bluetooth", "screen size", "iphone use"],
         category: "browser",
         symbol: "info.circle",
         surfaces: PALETTE | KEYBOARD,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        arguments: &[args::DEVICE_2.optional(), DRIVER],
+        arguments: &[args::DEVICE_2.optional()],
         cli_name: "phone status",
         waits_for_result: true,
         ..Action::DEFAULT

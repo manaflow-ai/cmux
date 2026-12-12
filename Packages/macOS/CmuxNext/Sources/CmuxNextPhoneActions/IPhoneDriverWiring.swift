@@ -2,21 +2,27 @@ public import CmuxNextPhone
 public import Foundation
 
 /// Registers the real-iPhone drivers on the app's one registry (``PhoneService/drivers``), once at launch
-/// (plans/cmux-next/iphone-use.md). The registry keeps ``IPhoneDriverKind`` order (xctest, bluetooth, mirroring)
-/// whatever order they register in. The two drivers that need a system grant (bluetooth: Bluetooth and Camera;
-/// mirroring: Screen Recording and Accessibility) reach the Computer Use helper through cmux Remote (the app passes
-/// `CmuxRemoteService.iphoneBluetooth` and `.iphoneMirroring`), so the person grants each permission once, to the
-/// helper, in the existing Computer Use setup.
+/// (plans/cmux-next/iphone-use.md). The app offers Bluetooth alone (``IPhoneDriverKind/offered``, owner decision
+/// 2026-12-11): it needs the Bluetooth and Camera grants, which the Computer Use helper holds, so it reaches the helper
+/// through cmux Remote (the app passes `CmuxRemoteService.iphoneBluetooth`) and the person grants each permission once,
+/// to the helper, in the existing Computer Use setup.
+///
+/// The XCTest runner and iPhone Mirroring drivers stay compiled for the judge and tests (``registerUnoffered``), but
+/// the app never registers them, and the app's registry drops them if anything tries.
 @MainActor
 public struct IPhoneDriverWiring {
     public init() {}
     public typealias HelperCall = @Sendable (Data) async throws -> Data
 
-    public static func register(_ phones: PhoneService, bluetooth: @escaping HelperCall, mirroring: @escaping HelperCall) {
-        let developerDirectory = phones.live?.developerDirectory
-        phones.drivers.register(IPhoneDriverKind.xctestDriver(developerDirectory: developerDirectory))
+    public static func register(_ phones: PhoneService, bluetooth: @escaping HelperCall) {
         phones.drivers.register(BluetoothIPhoneDriver(host: BluetoothHostCall(bluetooth),
-                                                      runner: PhoneProcessRunner(developerDirectory: developerDirectory)))
+                                                      runner: PhoneProcessRunner(developerDirectory: phones.live?.developerDirectory)))
+    }
+
+    /// The drivers cmux does not offer (xctest, mirroring), for a test registry made with the test switch on
+    /// (`IPhoneDriverRegistry(allowingUnofferedDrivers: true)`); the app's registry drops them.
+    static func registerUnoffered(_ phones: PhoneService, mirroring: @escaping HelperCall) {
+        phones.drivers.register(IPhoneDriverKind.xctestDriver(developerDirectory: phones.live?.developerDirectory))
         phones.drivers.register(MirroringIPhoneDriver(host: MirroringHostCall(mirroring),
                                                       mirroredPhone: { [weak phones] in await mirroredPhone(phones) },
                                                       knownScreen: { _ in nil }))

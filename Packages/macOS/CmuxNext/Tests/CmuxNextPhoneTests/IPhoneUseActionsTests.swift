@@ -42,6 +42,21 @@ import Testing
         #expect(PhoneAgentGate.access("phone.stopAgents") == nil, "anyone may stop")
     }
 
+    /// Bluetooth is the only driver an agent's run may still name (owner decision, 2026-12-11): xctest, mirroring
+    /// and other words are refused before the phone is touched.
+    @Test func aRunMayNameOnlyBluetooth() throws {
+        func naming(_ driver: String?) -> ActionInvocation {
+            var invocation = run(.mcp)
+            if let driver { invocation.arguments["driver"] = .string(driver) }
+            return invocation
+        }
+        #expect(try PhoneAgentGate.driver(naming(nil)) == nil)
+        #expect(try PhoneAgentGate.driver(naming("bluetooth")) == .bluetooth)
+        for other in ["xctest", "mirroring", "usb"] {
+            #expect(throws: PhoneAgentGate.driverRefused) { try PhoneAgentGate.driver(naming(other)) }
+        }
+    }
+
     @Test func approvalCardAllowsOnlyByThePerson() {
         let phone = PhoneDeviceID(mode: .device, raw: "DEV-1")
         let agent = IPhoneUseAgent(session: "chat:a", name: "Claude Code")

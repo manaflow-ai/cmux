@@ -27,6 +27,9 @@ public struct IPhoneDriverPlan: Sendable, Hashable {
     /// The driver to name for the call (``IPhoneDrivers/driver(for:kind:)``): the pinned one, nil for "first ready".
     public var kind: IPhoneDriverKind? { pinned ? order.first : nil }
 
+    /// The app's plan: the offered drivers (Bluetooth), whatever was named or set.
+    public static let offered = IPhoneDriverPlan(order: IPhoneDriverKind.offered, pinned: false, source: .auto)
+
     public static func make(named: IPhoneDriverKind?, setting: IPhoneDriverSetting) -> IPhoneDriverPlan {
         var fields: [String: Any] = ["setting": setting.rawValue]
         if let named { fields["driver"] = named.rawValue }

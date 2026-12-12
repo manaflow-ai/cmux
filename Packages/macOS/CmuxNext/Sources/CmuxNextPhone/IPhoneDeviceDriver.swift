@@ -5,14 +5,16 @@ import CmuxNextCompat
 // ``IPhoneDriverRegistry/registerBuiltIns()`` below for a driver in this module, or, for a driver that lives
 // elsewhere or needs the app's services (one that reaches the Computer Use helper, which holds the system grants),
 // in `IPhoneDriverWiring.register` (CmuxNextPhoneActions), which the app runs once at launch on the app's one registry
-// (`PhoneService.drivers`); xctest, bluetooth and mirroring register there. The registry keeps the order of
+// (`PhoneService.drivers`); bluetooth registers there. Only ``IPhoneDriverKind/offered`` drivers join the app's
+// registry: xctest and mirroring stay compiled but unregistered (``IPhoneDriverRegistry/allowsUnofferedDrivers``,
+// on only in tests). The registry keeps the order of
 // ``IPhoneDriverKind/allCases`` (the judged default order, plans/cmux-next/iphone-use.md "Judging"), whatever
 // order drivers register in; registering a kind again replaces the earlier driver. ``XcodePhoneBackend`` reads
 // the registry on every call, so a driver registered after launch is used at once.
 
 /// How cmux drives a real (physical) iPhone. Xcode's `devicectl` only takes screenshots and video, so input
-/// on a real phone comes from one of these drivers. cmux builds each one in house and judges them side by side
-/// (plans/cmux-next/iphone-use.md); the phone tab and iPhone Use use whichever is ready, in `preferred` order.
+/// on a real phone comes from one of these drivers. cmux builds each one in house and judged them side by side
+/// (plans/cmux-next/iphone-use.md); the app offers Bluetooth alone (``offered``).
 public enum IPhoneDriverKind: String, Sendable, Hashable, Codable, CaseIterable {
     /// A UI-test runner cmux installs on a phone in Developer Mode (XCTest's event synthesis over USB).
     case xctest
@@ -20,6 +22,15 @@ public enum IPhoneDriverKind: String, Sendable, Hashable, Codable, CaseIterable 
     case bluetooth
     /// The Mac's iPhone Mirroring window: its frames for the screen, pointer and keys for input.
     case mirroring
+}
+
+extension IPhoneDriverKind {
+    /// The drivers people and agents may use: Bluetooth alone (owner decision, 2026-12-11). The XCTest runner and
+    /// iPhone Mirroring are not ready; their code stays, but no agent, MCP tool, CLI run, setting or environment
+    /// variable reaches them.
+    public static let offered: [IPhoneDriverKind] = [.bluetooth]
+
+    public var isOffered: Bool { Self.offered.contains(self) }
 }
 
 /// Whether a driver can drive one phone now, and what a person must do when it cannot.
@@ -96,11 +107,25 @@ public final class IPhoneDriverRegistry: Sendable {
 
     private let state = Mutex(State())
 
-    public init() {}
+    /// The one switch for drivers cmux does not offer (``IPhoneDriverKind/offered``: xctest, mirroring). Off in
+    /// every registry the app makes; only a test (`@testable`, ``init(allowingUnofferedDrivers:)``) turns it on.
+    /// Nothing reads it from settings, the environment, MCP or the CLI.
+    let allowsUnofferedDrivers: Bool
 
-    /// Adds `driver`, replacing an earlier one of its kind.
-    public func register(_ driver: any IPhoneDeviceDriver) {
+    public init() { allowsUnofferedDrivers = false }
+
+    /// A registry that also takes the drivers cmux does not offer: tests only.
+    init(allowingUnofferedDrivers: Bool) { allowsUnofferedDrivers = allowingUnofferedDrivers }
+
+    /// Whether this registry takes a driver of `kind`.
+    func admits(_ kind: IPhoneDriverKind) -> Bool { kind.isOffered || allowsUnofferedDrivers }
+
+    /// Adds `driver`, replacing an earlier one of its kind. A driver cmux does not offer is dropped (returns false).
+    @discardableResult
+    public func register(_ driver: any IPhoneDeviceDriver) -> Bool {
+        guard admits(driver.kind) else { return false }
         state.withLock { $0.drivers[driver.kind] = driver }
+        return true
     }
 
     /// Removes the driver of `kind` (tests; a driver turned off).
@@ -137,8 +162,10 @@ public final class IPhoneDriverRegistry: Sendable {
         lastReadiness(udid).values.contains(.ready)
     }
 
-    /// Uses `kind` for phone `udid` from now on (an action named it); nil goes back to the first ready driver.
+    /// Uses `kind` for phone `udid` from now on (an action named it); nil goes back to the first ready driver. A
+    /// driver cmux does not offer is ignored.
     public func prefer(_ kind: IPhoneDriverKind?, for udid: String) {
+        if let kind, !admits(kind) { return }
         state.withLock { $0.preferred[udid] = kind }
     }
 
@@ -153,9 +180,11 @@ public final class IPhoneDriverRegistry: Sendable {
         set { state.withLock { $0.setting = newValue } }
     }
 
-    /// The drivers to try for `udid`: the one an action named, else the setting's, else all in order.
+    /// The drivers to try for `udid`: the offered ones (Bluetooth). With the test switch on: the one an action named,
+    /// else the setting's, else all in order.
     public func plan(_ udid: String) -> IPhoneDriverPlan {
-        IPhoneDriverPlan.make(named: preferred(udid), setting: setting)
+        guard allowsUnofferedDrivers else { return .offered }
+        return IPhoneDriverPlan.make(named: preferred(udid), setting: setting)
     }
 
     /// The driver that drives `udid` now (the plan against the last readiness read), nil when none is ready.

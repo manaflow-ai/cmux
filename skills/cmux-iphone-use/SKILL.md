@@ -16,11 +16,15 @@ It drives **real iPhones connected to this Mac**, never a simulator. Simulators
 are driven with Computer Use (the `cu_*` tools, the cmux-computer-use skill). Nothing it does takes the person's focus: no window comes
 forward, no keystroke goes through the Mac's keyboard.
 
+cmux drives the iPhone over Bluetooth, as a keyboard and a pointer the
+iPhone follows with AssistiveTouch, and sees its screen over the cable.
+
 ## How to work
 
 1. `ip_list_phones`: each connected iPhone's `id` (`dev:<udid>`), name,
    whether it is ready, and what it can do. `ip_status` says the same for one
-   iPhone, with its drivers and what iPhone Use allows. Pass the id as `phone`
+   iPhone, with whether its Bluetooth driver is ready and what iPhone Use
+   allows. Pass the id as `phone`
    to every other call; without it cmux uses the only iPhone connected (with
    several, the call asks which). Simulators are never listed.
 2. `ip_get_ui_tree` (elements with ids, roles, labels, values and frames) or
@@ -41,12 +45,9 @@ to connect and unlock their iPhone; do not switch to a simulator unless they
 ask for one. A simulator's id or name passed as `phone` is refused with
 `ip.simulator`.
 
-`driver` picks how a real phone is driven (`xctest`, `bluetooth`,
-`mirroring`); leave it out and cmux uses the person's setting
-`iphoneUse.driver` (`auto`: the first ready of xctest, bluetooth,
-mirroring). When `ip_status` shows no driver ready, ask the person to open
-**Set Up iPhone Use** (the phone tab's link, Settings > Computer Use >
-iPhone Use, or `cmux phone setup`); the phone steps are theirs.
+When `ip_status` shows the Bluetooth driver not ready, it names the one step
+left (pair the iPhone over Bluetooth, turn on AssistiveTouch, connect the
+cable). Tell the person that step; the phone steps are theirs.
 
 ## Scripting it in one call
 

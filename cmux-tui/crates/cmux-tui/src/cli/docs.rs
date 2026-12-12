@@ -301,8 +301,9 @@ pub(super) const GUIDES: &[Guide] = &[
         lock|volume-up|volume-down|siri|app-switch}, open_url {url}, launch_app {bundle_id}, \
         wait {ms} (scripts have no timers), batch {steps: [{action, ...}]}. \
         In a script an acting call skips its screenshot unless you pass observe: true; return \
-        an ip.screenshot result to see the screen. ip.status says which inputs and drivers \
-        (xctest, bluetooth, mirroring) the iPhone has and what iPhone Use allows; a refused \
+        an ip.screenshot result to see the screen. ip.status says which inputs the iPhone takes, whether \
+        its Bluetooth driver is ready (cmux drives it as a Bluetooth keyboard and pointer and \
+        sees it over the cable) and what iPhone Use allows; a refused \
         call (iphone_use_off, phone_never_allowed, approval_denied) is final: tell the person \
         which setting in Settings > Computer Use > iPhone Use would allow it. Never type a \
         password or one-time code; stop before sending, paying, buying, deleting or changing an \

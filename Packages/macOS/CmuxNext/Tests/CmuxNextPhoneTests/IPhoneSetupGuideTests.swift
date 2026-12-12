@@ -137,7 +137,7 @@ import Testing
     }
 
     @Test func theRegistryRoutesToThePersonsDriver() async throws {
-        let registry = IPhoneDriverRegistry()
+        let registry = IPhoneDriverRegistry(allowingUnofferedDrivers: true)
         let xctest = FakeIPhoneDriver(.xctest), mirroring = FakeIPhoneDriver(.mirroring)
         registry.register(xctest)
         registry.register(mirroring)
@@ -158,7 +158,7 @@ import Testing
     }
 
     @Test func aPinnedDriverThatIsNotReadyNamesItsStepAndTheGuide() async {
-        let registry = IPhoneDriverRegistry()
+        let registry = IPhoneDriverRegistry(allowingUnofferedDrivers: true)
         registry.register(FakeIPhoneDriver(.xctest))
         registry.register(FakeIPhoneDriver(.bluetooth, readiness: .needsSetup("Pair it.")))
         registry.setting = .bluetooth

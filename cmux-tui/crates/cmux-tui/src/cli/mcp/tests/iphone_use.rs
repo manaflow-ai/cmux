@@ -135,7 +135,7 @@ fn the_ip_family_is_listed_and_replaces_the_app_phone_tools_it_covers() {
     assert!(names.contains(&"app_phone_appearance"), "uncovered phone actions stay");
     let tap = tools.iter().find(|tool| tool["name"] == "ip_tap").unwrap();
     let properties = tap["inputSchema"]["properties"].as_object().unwrap();
-    for argument in ["x", "y", "element", "phone", "driver", "observe"] {
+    for argument in ["x", "y", "element", "phone", "observe"] {
         assert!(properties.contains_key(argument), "ip_tap lacks {argument}");
     }
     assert_eq!(tap["inputSchema"]["additionalProperties"], false);
@@ -149,17 +149,13 @@ fn the_ip_family_is_listed_and_replaces_the_app_phone_tools_it_covers() {
 fn a_tap_runs_phone_tap_and_returns_the_screen_one_pixel_per_point() {
     let dir = tempfile::tempdir().unwrap();
     let mut server = Server::new(phone_app(dir.path()), None);
-    let result = call(
-        &mut server,
-        "ip_tap",
-        json!({"phone": "dev:B", "x": 100.5, "y": 200, "driver": "xctest"}),
-    );
+    let result = call(&mut server, "ip_tap", json!({"phone": "dev:B", "x": 100.5, "y": 200}));
     assert_eq!(result["isError"], false, "{result}");
     let runs = acted(&server);
     assert_eq!(runs[0].0, "phone tap");
-    assert_eq!(runs[0].1, json!({"device": "dev:B", "x": "100.5", "y": "200", "driver": "xctest"}));
+    assert_eq!(runs[0].1, json!({"device": "dev:B", "x": "100.5", "y": "200"}));
     assert_eq!(runs[1].0, "phone screenshot", "the observe screenshot");
-    assert_eq!(runs[1].1, json!({"device": "dev:B", "driver": "xctest"}), "of the same iPhone");
+    assert_eq!(runs[1].1, json!({"device": "dev:B"}), "of the same iPhone");
     let shot = images(&result);
     assert_eq!(shot.len(), 1);
     assert_eq!(png_size_of(&shot[0]), (375, 667), "a 2x screen comes back in points");
@@ -303,7 +299,6 @@ fn bad_arguments_are_refused_before_the_app_hears_of_them() {
         ("ip_swipe", json!({"from_x": 1, "from_y": 2, "to_x": 3}), "needs to_y"),
         ("ip_press_key", json!({"key": "return", "modifiers": ["hyper"]}), "hyper"),
         ("ip_press_key", json!({"key": "return", "repeat": 0}), "1 to 100"),
-        ("ip_tap", json!({"element": "e1", "driver": "usb"}), "xctest, bluetooth, mirroring"),
         ("ip_screenshot", json!({"zoom": 2}), "no argument \"zoom\""),
         ("ip_wait", json!({"ms": 999_999}), "0 to 10000"),
         ("ip_batch", json!({"steps": []}), "1 to 50 steps"),
@@ -584,4 +579,94 @@ fn several_iphones_and_none_named_asks_which() {
     assert_eq!(tapped["isError"], false, "{tapped}");
     let tap = acted(&server).into_iter().find(|(action, _)| action == "phone tap").unwrap();
     assert_eq!(tap.1["device"], "dev:D");
+}
+
+/// Bluetooth is the only driver iPhone Use offers (owner decision, 2026-12-11): no ip_* tool
+/// lists a `driver` argument, and xctest or mirroring is not reachable through the server.
+#[test]
+fn no_ip_tool_offers_a_driver_argument() {
+    let tools = iphone_tools::descriptors();
+    assert!(!tools.is_empty());
+    for tool in &tools {
+        let name = tool["name"].as_str().unwrap();
+        let properties = tool["inputSchema"]["properties"].as_object().unwrap();
+        assert!(!properties.contains_key("driver"), "{name} offers driver");
+        let text = tool.to_string();
+        assert!(!text.contains("xctest") && !text.contains("mirroring"), "{name}: {text}");
+    }
+}
+
+/// A caller that still passes `driver` may name bluetooth (nothing changes, nothing extra reaches
+/// the app); any other driver is refused in one sentence before the app hears of it.
+#[test]
+fn a_driver_other_than_bluetooth_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = Server::new(phone_app(dir.path()), None);
+    for (tool, arguments) in [
+        ("ip_tap", json!({"element": "e1", "driver": "xctest"})),
+        ("ip_screenshot", json!({"driver": "mirroring"})),
+        ("ip_status", json!({"driver": "xctest"})),
+        ("ip_list_phones", json!({"driver": "mirroring"})),
+        ("ip_wait", json!({"ms": 0, "driver": "xctest"})),
+        ("ip_batch", json!({"steps": [{"action": "tap", "x": 1, "y": 2}], "driver": "xctest"})),
+    ] {
+        let result = call(&mut server, tool, arguments);
+        assert_eq!(result["isError"], true, "{tool}: {result}");
+        let message = result.to_string();
+        assert!(message.contains(iphone_tools::DRIVER_REFUSED), "{tool}: {message}");
+    }
+    assert!(acted(&server).is_empty(), "nothing ran: {:?}", acted(&server));
+    // A step naming another driver stops the batch there.
+    let batch = call(
+        &mut server,
+        "ip_batch",
+        json!({"steps": [{"action": "tap", "x": 1, "y": 2, "driver": "usb"}], "observe": false}),
+    );
+    let answer = body(&batch);
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(answer["stopped_at"], 0, "{answer}");
+    assert!(answer.to_string().contains(iphone_tools::DRIVER_REFUSED), "{answer}");
+    assert!(acted(&server).is_empty(), "nothing ran: {:?}", acted(&server));
+    let tapped = call(
+        &mut server,
+        "ip_tap",
+        json!({"element": "e1", "driver": "bluetooth", "observe": false}),
+    );
+    assert_eq!(tapped["isError"], false, "{tapped}");
+    assert_eq!(
+        acted(&server),
+        vec![("phone tap".to_owned(), json!({"device": "dev:B", "element": "e1"}))]
+    );
+}
+
+/// ip_status lists the Bluetooth driver alone, even from an app that still reports the others
+/// and the old driver setting.
+#[test]
+fn status_reports_bluetooth_readiness_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut fake = phone_app(dir.path());
+    fake.action_answers.insert(
+        "phone status".into(),
+        Ok(json!({
+            "device": "dev:B",
+            "drivers": [
+                {"driver": "xctest", "state": "ready"},
+                {"driver": "bluetooth", "state": "needs_setup", "step": "Pair over Bluetooth"},
+                {"driver": "mirroring", "state": "unavailable", "why": "off"},
+            ],
+            "driver": "xctest",
+            "driver_setting": "auto",
+        })),
+    );
+    let mut server = Server::new(fake, None);
+    let result = call(&mut server, "ip_status", json!({"phone": "dev:B"}));
+    assert_eq!(result["isError"], false, "{result}");
+    let status = body(&result);
+    assert_eq!(
+        status["drivers"],
+        json!([{"driver": "bluetooth", "state": "needs_setup", "step": "Pair over Bluetooth"}])
+    );
+    assert!(status.get("driver").is_none(), "{status}");
+    assert!(status.get("driver_setting").is_none(), "{status}");
+    assert!(!status.to_string().contains("xctest") && !status.to_string().contains("mirroring"));
 }
