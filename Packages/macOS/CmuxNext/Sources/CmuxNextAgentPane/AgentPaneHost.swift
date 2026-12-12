@@ -780,10 +780,32 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             // After an update, or for this launch's person key (`AcpmuxPersonKey`): a daemon
             // that cannot take the key is handed off and ours starts with it. A daemon no cmux
             // install runs (`~/.local/bin/acpmux`) is taken over first (`AcpmuxStrayDaemon`).
+            // A daemon of another build is taken over by the bundled one started beside it, so
+            // it serves until the new one does (RFD 0082 path 1); a daemon that cannot hand over
+            // is stopped and the bundled one starts below.
             let stray = await AcpmuxStrayDaemon.handOffIfStray(status, environment: environment, daemons: daemons)
-            let stale = stray ? true : await AcpmuxVersionHandoff.handOffIfStale(status, environment: environment, daemons: daemons)
+            let handOff: AcpmuxVersionHandoff.HandOff = stray ? .stopped : await AcpmuxVersionHandoff.handOff(
+                status, environment: environment, daemons: daemons,
+                takeOver: { [adoption] environment in
+                    do {
+                        return try await daemons.launch(AcpmuxVersionHandoff.takeOverEnvironment(environment), adoption: adoption)
+                    } catch {
+                        Self.logger.error("acpmux take-over launch failed error=\(String(describing: error), privacy: .public)")
+                        return nil
+                    }
+                })
+            let stale = handOff != .kept
             handedOff = stale
             if stale { Self.markLookup("handed_off", owned: owned) }
+            if case .tookOver(let launched) = handOff {
+                // The new daemon took the home over and serves it: enroll it as one this launch
+                // started, never handing it off again in the same lookup.
+                if let status = await Self.startedStatus(environment, until: deadline), status.serves(home: environment.home) {
+                    _ = await AcpmuxPersonKey.enroll(status, environment: environment, mayHandOff: false, daemons: daemons)
+                    approver?.register(environment)
+                }
+                return launched.endpoint
+            }
             let stopped = stale ? true : await AcpmuxPersonKey.enroll(status, environment: environment, daemons: daemons)
             guard stopped else {
                 approver?.register(environment)
