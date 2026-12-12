@@ -353,7 +353,7 @@ import Testing
 
             // Group b1 and b2 together; initial pane order is [t0, b1(G), b2(G)].
             let controller = try #require(services.paneController(for: pane))
-            controller.handleGroup(.createGroup(TabGroupItem(id: TabGroupID("tmp"), name: "G", colorToken: .blue), [StripTabID(b1.id), StripTabID(b2.id)]))
+            controller.handleGroup(.createGroup(TabGroupItem(id: TabGroupID("tmp"), name: "G", colorToken: .blue), tabs: [StripTabID(b1.id), StripTabID(b2.id)]))
             try await PinnedPageTests.until({ b1.tabGroup != nil && b2.tabGroup == b1.tabGroup })
 
             // Drag b2 out of the group to display index 0 (before t0).
