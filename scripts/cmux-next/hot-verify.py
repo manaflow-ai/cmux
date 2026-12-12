@@ -167,9 +167,12 @@ RULES_SPARSE = ["/scripts/ci/", "/scripts/cmux-next/", "/cmux-tui/Cargo.toml", "
 RULES_KEEP = 2
 # A head's webviews checkout for a dev server: everything but the large folders no bundle imports (as
 # hot-apply.py's web key), then the inputs web-bundle-key.py names outside them.
-# Of cmux-tui/crates/, the crate bun install builds to wasm (gen-github-refs-wasm.mjs; seed_github_refs_wasm).
-WEB_SPARSE = ["/*", "!/cmux-next-ios/", "!/web/", "!/cmux-tui/crates/", "/cmux-tui/crates/cmux-github-refs/",
-              "!/ghostty/", "!/ghostty-next/"]
+# cmux-tui/crates/ stays in: `bun run dev` runs protocol:codegen, whose gen-github-refs-wasm.mjs (cmux#79065)
+# cargo-builds cmux-github-refs, and cargo loads every member of the cmux-tui workspace first. Without the
+# crates every look's dev server died in codegen with no frame (cmux#75115's looks, 2026-12-10: "script
+# protocol:codegen exited with code 1"). Cost: +236 MB on a 784 MB tree, 4.6 s build. That keeps the crate
+# bun install builds to wasm too (gen-github-refs-wasm.mjs; seed_github_refs_wasm, cmux#79858).
+WEB_SPARSE = ["/*", "!/cmux-next-ios/", "!/web/", "!/ghostty/", "!/ghostty-next/"]
 # Bounds, in seconds.
 GIT_SECONDS = 600
 LAUNCH_SECONDS = 120
@@ -810,7 +813,7 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
         # team-dev-build-swap's probe runs it): nothing in the app changes, as hot-apply's _plan says after its two
         # cat-files and is-ancestor, with no merge base, lag, gap or diff to ask git about.
         out = {"source": src["marker_source"], "head": head, "marker_sha": head, "base": base, "fork": head,
-               "layers": [], "needs_build": False, "build": {}, "changed": [],
+               "layers": [], "needs_build": False, "build": {}, "changed": [], "flow": planned_flow([]),
                "notes": src["notes"] + ["the app already contains SHA"]}
         if src.get("pr"):
             out["pr"] = src["pr"]
@@ -867,6 +870,9 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
     changed = changed_paths(repo, fork, head)
     # The change's own paths, for the look's flow (look_flow.select): what the PR touches picks what the look drives.
     out["changed"] = list(changed)
+    # The flow the look will run (None: the generic walk): the hot-verify client refuses a recorded flow look
+    # without --video before it queues one (video_refusal).
+    out["flow"] = planned_flow(changed)
     web += [path for path in webview_routed(rules, changed) if path not in web]
     helpers = left.pop(LEFT_HELPERS, [])
     for kind, paths in left.items():
@@ -1918,8 +1924,12 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
     # An inherited daemon/socket/config must never point this isolated copy at the caller's session.
     for key in ("ACPMUX_HOME", "ACPMUX_SOCKET", "XDG_CONFIG_HOME"):
         env.pop(key, None)
+    # The steps file's "tunables" (Debug Settings values, nightly_steps.check_tunables): the kit writes them into the
+    # copy's own override file. Not passed, a look of a Debug Settings look shot the default: cmux#79251's
+    # {"sidebar.bottomControls": "accountRow"} look showed the standard corner (2026-12-12).
+    tunables = data.get("tunables") if isinstance(data, dict) and isinstance(data.get("tunables"), dict) else None
     prepared = kit.prepare_home(env, "", root, account_home=str(home), kit=kit_path,
-                                engine=engine, fake_dir=files)
+                                engine=engine, fake_dir=files, tunables=tunables)
     try:
         if spec is not None and not isinstance(prepared.notes.get("fake_harness"), dict):
             raise LookError(f"fakeHarness: {prepared.notes.get('fake_harness', 'preparation failed')}")
@@ -1946,8 +1956,11 @@ KIT_APP_ARGS = ("--skip-onboarding",)
 
 def kit_launch_args(env: dict) -> list[str]:
     """Only the isolated runtime's explicit settings cross Launch Services, never arbitrary worker variables."""
-    return [part for key in ("HOME", "CFFIXED_USER_HOME", "PATH", "CMUX_NEXT_CONFIG_FILE", "ACPMUX_HOME",
-                              "ACPMUX_SOCKET", "XDG_CONFIG_HOME") for part in ("--env", f"{key}={env[key]}")]
+    keys = ["HOME", "CFFIXED_USER_HOME", "PATH", "CMUX_NEXT_CONFIG_FILE", "ACPMUX_HOME", "ACPMUX_SOCKET",
+            "XDG_CONFIG_HOME"]
+    if env.get("CMUX_NEXT_DEBUG_TUNABLES_FILE"):  # the steps file's tunables (prepare_kit_home), read at launch
+        keys.append("CMUX_NEXT_DEBUG_TUNABLES_FILE")
+    return [part for key in keys for part in ("--env", f"{key}={env[key]}")]
 
 
 def finish_kit_home(side: Side, kit_path: str) -> None:
@@ -2155,8 +2168,10 @@ def seed_github_refs_wasm(tree: Path, run=subprocess.run) -> None:
         env = {**os.environ, **GITHUB_REFS_PROFILE, "CARGO_TARGET_DIR": str(target)}
         triple = "wasm32-unknown-unknown"
         if shutil.which("rustup"):
-            run(["rustup", "target", "add", triple], cwd=scratch, env=env, capture_output=True, text=True,
-                timeout=APPLY_SECONDS)
+            # The helper reads the installed list first: a target already there reaches no network.
+            helper = Path(__file__).resolve().parents[2] / "scripts/lib/rust-targets.sh"
+            run(["bash", "-c", 'source "$1" && ensure_rust_targets "$2"', "_", str(helper), triple],
+                cwd=scratch, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
         done = run(["cargo", "build", "--manifest-path", str(scratch / "Cargo.toml"), "--release", "--target", triple],
                    cwd=scratch, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
         if done.returncode != 0:
@@ -3031,6 +3046,26 @@ def make_flow_gif(mp4: Path, gif: Path) -> str | None:
     return why
 
 
+def planned_flow(changed) -> str | None:
+    """The name of the flow CHANGED's paths pick (look_flow.select), None for the generic walk or a broken flow file
+    (choose_flow says that one in the receipt)."""
+    try:
+        flow, _ = look_flow.select(look_flow.load_flows(), list(changed or []))
+    except look_flow.FlowError:
+        return None
+    return flow["name"] if flow else None
+
+
+def video_refusal(flow: dict | None, no_video: bool) -> str | None:
+    """Why a look must not start: a FLOW (its proof is the before and after video and GIF) with --no-video. Said
+    before the copy launches, not as flow_pass's error after every step ran (cmux#77990, 2026-12-11: "flow before:
+    no video and no GIF (--no-video)" at the end of a whole look)."""
+    if flow is None or not no_video:
+        return None
+    return (f"flow {flow['name']}: a flow's proof is its before and after video and GIF, and --no-video records "
+            "neither: look again with the video (`cmux-ci hot-verify PR --look --record --video`)")
+
+
 def choose_flow(args, planned: dict, kit, scratch: Path):
     """The look's flow and steps: (flow or None, steps, info), info being the receipt's `flow` record
     {name, matched_paths, steps_source, gif, errors}. --state's steps win; else the flow whose paths match what the
@@ -3203,6 +3238,10 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     kit = load_kit(args.kit)
     scratch = Path(tempfile.mkdtemp(prefix="hot-verify-look-"))
     flow, steps, flow_info = choose_flow(args, planned, kit, scratch)
+    refused = video_refusal(flow, getattr(args, "no_video", False))
+    if refused:
+        shutil.rmtree(scratch, ignore_errors=True)
+        raise Usage(refused)
     receipt["flow"] = flow_info
     route_steps, receipt["route"] = route_plan(planned, flow_info)
     engine = steps_engine(args.state)
@@ -3800,6 +3839,19 @@ FLEET_APP_REASONS = {
     "Rust the app links (FFI), in the commits the app lacks",
     "Rust the app links (FFI): the app's release is not the change's",
 }
+# Committed files a generator writes whose bytes CI holds equal to a fresh run of it: the same list as cmux/ui-proof's
+# (scripts/ci/ui_proof_verdict.py CHECKED_OUTPUTS, from manaflow-ai/cmux-infra#3563; this engine can run as an export
+# of scripts/cmux-next without scripts/ci, so it keeps its own copy and scripts/cmux-next/tests/test_hot_verify.py
+# holds the two equal wherever both are read). The complete fleet app builds the head and bundles them (the inspector
+# page: build-web-bundles.sh, then optchat-chief's build.rs compiles it in), so a look can run. cmux#78596
+# (2026-12-09) regenerated the inspector page alone, planned `Swift, resources or manifests`, and --record refused.
+CHECKED_OUTPUTS = ("Native/OptChat/optchat-chief/inspector/index.html",)
+
+
+def checked_output(path: str) -> bool:
+    return path in CHECKED_OUTPUTS
+
+
 # A package manifest builds in the complete app like its sources.
 PACKAGE_MANIFESTS = ("Package.swift", "Package.resolved")
 
@@ -3809,7 +3861,7 @@ def can_build_swift_app(planned: dict) -> bool:
     (build_swift_app), not layers swapped into NIGHTLY's copy.
 
     It carries the head's Swift, package manifests, strings, the data files it bundles from Resources/
-    (bundled_resource), the helpers it builds from Native/ (helper_source), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
+    (bundled_resource), the checked generator outputs it compiles in (CHECKED_OUTPUTS), the helpers it builds from Native/ (helper_source), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
     (FLEET_APP_REASONS). Info.plist, entitlements and scripts under Resources/ change what the app is (cmux#63968) and
     unrelated history has no NIGHTLY before: those remain an explicit build-required result.
     """
@@ -3826,7 +3878,7 @@ def can_build_swift_app(planned: dict) -> bool:
     # crate, so Cargo.lock) planned that reason beside Swift and was refused a build, so it could get no look.
     return all(paths and all(True if reason in FLEET_APP_REASONS else copy(path) if reason == "strings"
                              else (swift(path) or bundled_resource(path) or helper_source(path) or manifest(path)
-                                   or web_bundle_output(path) or app_package(path))
+                                   or web_bundle_output(path) or app_package(path) or checked_output(path))
                              for path in paths)
                for reason, paths in build.items())
 

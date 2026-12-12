@@ -443,7 +443,6 @@
         "screen-stream-eval.yml",
         "self-edit-sweep.yml",
         "session-move-tests.yml",
-        "test-feed-reply-providers.yml",
         "vault-edge-e2e.yml",
         "zero-to-going.yml"
       ],
@@ -2308,7 +2307,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/test-feed-reply-providers.yml",
       "area": "journeys-reliability",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"

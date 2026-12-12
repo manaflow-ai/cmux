@@ -40,6 +40,50 @@ def release(job: dict) -> bool:
                 or spill.keeps_owned(job))
 
 
+# The shared pool label cmux-linux joined the class on 2026-12-10 (Leo: "overflow on namespace too"); 166 pull request
+# jobs named it with no rung. Decided 2026-12-11 (Leo: "we can use their linux runners ... and we dont solely rely on
+# them"): a job reaches Namespace by one of two routes, never neither.
+# - The overflow switch: a runs-on that reads vars.CI_OVERFLOW_LINUX before 'cmux-linux' (130 jobs) already leaves the
+#   pool when the switch names a Namespace size (cmux#80105: the switch fails Linux over to Namespace). A rung there
+#   too broke four suites that pin those shapes (test_ci_linux_compile_runners, test_ci_linux_overflow_switch_read,
+#   test_ci_linux_single_size, test_ci_macos_matrix_gate).
+# - The re-run rung, for the rest (20 jobs), except these, which stay owned on every attempt: they publish, deploy,
+#   touch staging or production, seal secrets or sign, so no vendor VM runs them.
+STAYS_OWNED = {
+    "cloud-chief-machine.yml:publish", "cloudflare-relay.yml:migration-approval", "cloudflare-relay.yml:journey-staging",
+    "cloudflare-relay.yml:journey-production-baseline", "cloudflare-relay.yml:journey-production",
+    "cmux-next-hot-verify.yml:publish", "cmux-next-ios-verify-auto.yml:resume", "cmux-next-ios-verify-auto.yml:requeue",
+    "cmux-next-media.yml:hand-off", "cmux-next-media.yml:publish", "cmux-next.yml:release-compile-fast-admission",
+    "cmux-next.yml:request-cmux-next-dev-publish", "cmux-vm.yml:journey-production", "cmux-vm-secrets-seal.yml:keys",
+    "cmux-vm-secrets-seal.yml:collect", "signing-keychain-macos.yml:real-import-plan",
+    # attempt 1 only already: a re-run takes cmux-need-build-l, its build VM (owned), by design
+    "cmux-next.yml:push-head-preflight", "cmux-next.yml:macos-placement", "cmux-next.yml:app-compile-placement",
+    "cmux-next.yml:dev-landing-place",
+    # routed by RUNNER_POOLS.linux_4 and the LINUX_RUNNER outage switch (tests/test_ci_linux_compile_runners.py)
+    "cmux-next.yml:web-bundles",
+    # publishes or moves a tailnet node
+    "cmux-browser-host-release.yml:publish",
+    "tailnet-stable-node-move.yml:move",
+}
+
+
+def routed_elsewhere(workflow: str, job_id: str, runs_on: str, label: str) -> bool:
+    """LABEL in RUNS_ON is left another way than a rung: the overflow switch read first (cmux-linux only), or a job
+    that stays owned (STAYS_OWNED)."""
+    if f"{workflow}:{job_id}" in STAYS_OWNED:
+        return True
+    switch, literal = runs_on.find("vars.CI_OVERFLOW_LINUX"), runs_on.find(f"'{label}'")
+    return label == "cmux-linux" and 0 <= switch < literal
+
+
+def protected_environment(job: dict) -> bool:
+    """A job behind a protected environment (`environment:` with a name) holds that environment's secrets: they stay on
+    owned runners on every attempt (app-quota-reading.yml read, ci-bot; its runs-on says owned-only)."""
+    environment = job.get("environment")
+    name = environment.get("name") if isinstance(environment, dict) else environment
+    return bool(str(name or "").strip()) and "${{" not in str(name)
+
+
 def pull_request_jobs():
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         document = yaml.safe_load(path.read_text())
@@ -56,8 +100,9 @@ def pull_request_jobs():
 
 class OwnedLinuxSpill(unittest.TestCase):
     def test_every_one_job_owned_linux_label_spills_on_a_re_run(self) -> None:
-        offenders = [f"{name} {job_id}: {spill.unguarded(job['runs-on'])}" for name, job_id, job in pull_request_jobs()
-                     if spill.unguarded(job["runs-on"]) and not release(job)]
+        offenders = [f"{name} {job_id}: {left}" for name, job_id, job in pull_request_jobs()
+                     if (left := [label for label in spill.unguarded(job["runs-on"])
+                                  if not routed_elsewhere(name, job_id, job["runs-on"], label)]) and not release(job)]
         self.assertEqual(offenders, [], "write each one-job owned Linux label as owned_linux_spill.rung(LABEL)")
 
     def test_secret_label_spills_on_a_re_run_on_every_event(self) -> None:
@@ -72,7 +117,8 @@ class OwnedLinuxSpill(unittest.TestCase):
                 continue
             for job_id, job in (document.get("jobs") or {}).items():
                 runs_on = job.get("runs-on") if isinstance(job, dict) else None
-                if isinstance(runs_on, str) and "cmux-need-secret" in spill.unguarded(runs_on) and not release(job):
+                if (isinstance(runs_on, str) and "cmux-need-secret" in spill.unguarded(runs_on) and not release(job)
+                        and not protected_environment(job)):
                     offenders.append(f"{path.name} {job_id}")
         self.assertEqual(offenders, [], "write cmux-need-secret as owned_linux_spill.rung('cmux-need-secret', SPILL)")
 
@@ -83,10 +129,10 @@ class OwnedLinuxSpill(unittest.TestCase):
 
     def test_the_class_and_the_rung(self) -> None:
         for label in ("cmux-need-gate", "cmux-need-secret", "cmux-need-gate-control", "cmux-need-new-role",
-                      "cmux-gcp-secret-jit-x64"):
+                      "cmux-gcp-secret-jit-x64", "cmux-linux"):
             self.assertTrue(spill.one_job(label), label)
         for label in ("cmux-need-xl", "cmux-need-l", "cmux-need-build-l", "cmux-need-build-highmem",
-                      "cmux-need-quiet-m", "cmux-linux", "cmux-linux-4vcpu", "blacksmith-4vcpu-ubuntu-2404",
+                      "cmux-need-quiet-m", "cmux-linux-4vcpu", "blacksmith-4vcpu-ubuntu-2404",
                       # nightly, deploy, release and signing labels keep their jobs owned on every attempt
                       "cmux-need-secret-nightly", "cmux-need-secret-deploy", "cmux-gcp-nightly-jit-x64"):
             self.assertFalse(spill.one_job(label), label)

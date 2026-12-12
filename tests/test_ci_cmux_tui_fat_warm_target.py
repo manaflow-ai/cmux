@@ -48,6 +48,8 @@ STICKY = "useblacksmith/stickydisk@"
 SHIPPED = ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "aarch64-apple-darwin")
 # The run-to-completion dispatch runs on the same feat-cmux-next tree as its push.
 NEXT_TREE = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next'"
+# The pool darwin leg runs on the trees cmux-next dispatches, not only pushes (which skip it).
+DISPATCH_OR_PUSH = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
 
 
 def steps() -> list[dict]:
@@ -173,6 +175,55 @@ class FatWarmWiring(unittest.TestCase):
         self.assertIn("scripts/ci/macos-stubs/**", stamp)
         self.assertIn("scripts/ci/macos-cross.sh", stamp)
 
+    def test_tailnet_go_reuses_only_the_exact_local_toolchain(self) -> None:
+        probe = step("Check the local pinned Go toolchain")
+        install = step("Install Go for the embedded tailnet archive")
+        self.assertEqual(probe["id"], "tailnet-go-local")
+        self.assertIn("steps.tailnet-go-local.outputs.hit != 'true'", install["if"])
+        self.assertIn(probe["if"].split(" }}")[0], install["if"])
+        self.assertEqual(install["with"]["go-version-file"], "cmux-tui/crates/cmux-tailnet/go-version")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            pin = root / "cmux-tui/crates/cmux-tailnet/go-version"
+            pin.parent.mkdir(parents=True)
+            pin.write_text("1.27.1\n")
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            go = bin_dir / "go"
+            go.write_text(
+                '#!/bin/bash\n'
+                '[[ "$GOTOOLCHAIN" == local ]] || exit 99\n'
+                'case "$*" in\n'
+                '  version) printf "%s\\n" "$GO_VERSION"; exit "$VERSION_STATUS" ;;\n'
+                '  "tool compile -V") printf "%s\\n" "$COMPILER_VERSION"; exit "$COMPILER_STATUS" ;;\n'
+                '  *) exit 99 ;;\n'
+                'esac\n'
+            )
+            go.chmod(0o755)
+            cases = (
+                ("Linux", "X64", "go version go1.27.1 linux/amd64", "compile version go1.27.1", 0, 0, True),
+                ("macOS", "ARM64", "go version go1.27.1 darwin/arm64", "compile version go1.27.1", 0, 0, True),
+                ("Linux", "X64", "go version go1.27.0 linux/amd64", "compile version go1.27.0", 0, 0, False),
+                ("Linux", "X64", "go version go1.27.1 linux/arm64", "compile version go1.27.1", 0, 0, False),
+                ("Linux", "X64", "go version go1.27.1 linux/amd64", "compile version go1.27.1", 0, 1, False),
+                ("Linux", "X64", "", "", 127, 1, False),
+                ("Linux", "X64", "go version go1.27.1 linux/amd64", "compile version go1.27.0", 0, 0, False),
+            )
+            for os_name, arch, version, compiler, vs, cs, expected in cases:
+                with self.subTest(os_name=os_name, arch=arch, version=version, compiler=compiler, cs=cs):
+                    out, env_out = root / "out", root / "env"
+                    out.write_text("")
+                    env_out.write_text("")
+                    subprocess.run(
+                        ["bash", "-c", probe["run"]], cwd=root, check=True, capture_output=True,
+                        env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_OS": os_name,
+                             "RUNNER_ARCH": arch, "GO_VERSION": version, "COMPILER_VERSION": compiler,
+                             "VERSION_STATUS": str(vs), "COMPILER_STATUS": str(cs),
+                             "GITHUB_OUTPUT": str(out), "GITHUB_ENV": str(env_out)},
+                    )
+                    self.assertEqual(out.read_text(), "hit=true\n" if expected else "")
+                    self.assertEqual(env_out.read_text(), "GOTOOLCHAIN=local\n" if expected else "")
+
     def test_record_prunes_only_after_stage_binary(self) -> None:
         names = [s.get("name") for s in steps()]
         record = step("Record the warm target")
@@ -268,12 +319,12 @@ class ToolchainStamp(unittest.TestCase):
 
     def build_once(self, stamp: str | None) -> Path:
         self.warm("restore", stamp)
-        obj = self.repo / "cmux-tui" / "target" / "release" / "obj.o"
+        obj = self.repo / "cmux-tui" / "target" / "aarch64-apple-darwin" / "release" / "obj.o"
         obj.parent.mkdir(parents=True, exist_ok=True)
         obj.write_text("built\n")
         self.warm("record", stamp)
         (self.repo / "cmux-tui" / "target").unlink()  # the next job checks out fresh
-        return self.disk / "target" / "release" / "obj.o"
+        return self.disk / "target" / "aarch64-apple-darwin" / "release" / "obj.o"
 
     def test_same_stamp_is_a_hit(self) -> None:
         obj = self.build_once("clang 19 / zig 0.17 / sdk 26.5")
@@ -370,9 +421,11 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         self.disk = Path(self.pool_dir())
 
     def pool_dir(self, **env: str) -> str:
+        # The runner this test runs on may be an owned slot: its own marks never leak into a case.
+        base = {k: v for k, v in self.env.items() if k not in ("CMUX_RUNNER_HOME", "ACTIONS_RUNNER_HOOK_JOB_COMPLETED")}
         out = subprocess.run(
             ["bash", str(self.repo / "scripts/ci/machine-channel-warm-target.sh"), "pool-dir", "aarch64-apple-darwin"],
-            env={**self.env, **env}, capture_output=True, text=True, check=True,
+            env={**base, **env}, capture_output=True, text=True, check=True,
         )
         return out.stdout.strip()
 
@@ -534,11 +587,14 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         self.assertEqual(os.readlink(registry), str(self.disk / "cargo-registry"))
 
     def test_workflow_routes_the_pool_darwin_leg_to_its_own_tree(self) -> None:
-        locate = step("Locate the pool warm target (feat-cmux-next, fat, aarch64 macOS on Linux)")
+        locate = step("Locate the slot warm target (fat, aarch64 macOS on Linux)")
         cond = str(locate["if"])
         self.assertNotIn("cmux-runner-pool-", cond)  # the script decides: owned servers keep HOME too
-        for part in ("!startsWith(runner.name, 'blacksmith')", "matrix.target == 'aarch64-apple-darwin'", NEXT_TREE, "inputs.lto != 'thin'"):
+        for part in ("!startsWith(runner.name, 'blacksmith')", "matrix.target == 'aarch64-apple-darwin'", DISPATCH_OR_PUSH, "inputs.lto != 'thin'"):
             self.assertIn(part, cond)
+        # pool-dir picks the runner (pool and owned-box slots), and a chip build of a lane branch warms too.
+        self.assertNotIn("cmux-runner-pool-", cond)
+        self.assertNotIn("refs/heads/feat-cmux-next", cond)
         self.assertIn("pool-dir", str(locate["run"]))
         self.assertIn("probe", str(locate["run"]))
         stamp = str(step("Build the macOS binaries on Linux (no Apple SDK)")["env"]["MACHINE_CHANNEL_WARM_TOOLCHAIN"])
@@ -551,6 +607,95 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         record = step("Record the warm target")
         self.assertIn("steps.pool-warm-darwin.outputs.disk", str(record["env"]["POOL_DISK"]))
         self.assertIn("${POOL_DISK:-", str(record["run"]))
+
+
+# The cold owned Linux x86_64 leg hands off to the warm retry route (cmux#78031). These cases live here, not in
+# tests/test_cmux_tui_linux_retry_plan.py, which is cmux-infra's CI copy (.github/ci-infra.manifest): a cmux edit
+# there leaves the copy off the pinned bytes. cmux-infra can import them with the next pin bump.
+import importlib.util  # noqa: E402
+from test_ci_tui_routes_avoid_nightly_label import route  # noqa: E402
+
+ARTIFACTS = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
+_plan_spec = importlib.util.spec_from_file_location("cmux_tui_linux_retry_plan", ROOT / "scripts" / "ci" / "cmux_tui_linux_retry_plan.py")
+plan_module = importlib.util.module_from_spec(_plan_spec)
+_plan_spec.loader.exec_module(plan_module)
+COLD_X64 = "Hand a cold owned Linux x86_64 leg to the warm route"
+X86 = "build-linux / build x86_64-unknown-linux-musl"
+ARM = "build-linux / build aarch64-unknown-linux-musl"
+LINUX_BUILD = "Build cmux-tui (Linux cross)"
+
+
+def leg(name: str, conclusion: str, *failed: str, runner: str = "pool-9") -> dict:
+    legs = [{"name": "Set up job", "conclusion": "success"}]
+    legs += [{"name": s, "conclusion": "failure"} for s in failed]
+    return {"name": name, "conclusion": conclusion, "runner_name": runner, "steps": legs}
+
+
+class ColdLinuxX64Reroute(unittest.TestCase):
+    def test_the_cold_owned_x64_leg_retries_without_rebuilding_the_green_arm_leg(self):
+        x64 = leg(X86, "failure", COLD_X64)
+        self.assertEqual(plan_module.plan([x64, leg(ARM, "success")])[0], "linux-x86_64")
+        self.assertEqual(plan_module.plan([x64, leg(ARM, "failure", LINUX_BUILD)])[0], "")
+
+
+    def test_only_the_primary_owned_next_build_with_a_warm_retry_route_opts_in(self):
+        jobs = workflow_jobs.jobs(ARTIFACTS)
+        key = "cold_linux_x64_reroute"
+        expression = jobs["build-linux"]["with"][key]
+        context = {
+            "github.repository": "manaflow-ai/cmux",
+            "github.ref": "refs/heads/feat-cmux-next",
+            "github.event_name": "workflow_dispatch",
+            "vars.RUNNER_POOLS.linux_32": "cmux-fleet-linux-x64",
+            "vars.CMUX_TUI_FAT_RUNNER": "blacksmith-32vcpu-ubuntu-2404",
+        }
+        self.assertEqual(route(expression, context), "True")
+        self.assertEqual(route(expression, {**context, "github.event_name": "push"}), "True")
+        for name, value in {
+            "github.repository": "example/cmux",
+            "github.ref": "refs/heads/main",
+            "github.event_name": "pull_request",
+            "vars.RUNNER_POOLS.linux_32": "another-runner",
+            "vars.CMUX_TUI_FAT_RUNNER": "",
+        }.items():
+            with self.subTest(name=name):
+                self.assertEqual(route(expression, {**context, name: value}), "False")
+        self.assertNotIn(key, jobs["build-linux-retry"]["with"])
+
+
+    def test_the_owned_x64_leg_leaves_only_after_a_confirmed_cache_miss(self):
+        steps = workflow_jobs.jobs(WORKFLOW)["build"]["steps"]
+        names = [step.get("name") for step in steps]
+        position = names.index(COLD_X64)
+        self.assertLess(names.index("Restore the cargo build from R2"), position)
+        self.assertLess(position, names.index(LINUX_BUILD))
+        expression = steps[position]["if"]
+        context = {
+            "inputs.cold_linux_x64_reroute": True,
+            "inputs.lto": "fat",
+            "github.run_attempt": 1,
+            "matrix.own_vm": True,
+            "matrix.cross": True,
+            "matrix.target": "x86_64-unknown-linux-musl",
+            "runner.os": "Linux",
+            "runner.name": "owned",
+            "steps.r2-cargo-target.outcome": "success",
+        }
+        self.assertEqual(route(expression, context), "True")
+        for name, value in {
+            "inputs.cold_linux_x64_reroute": False,
+            "inputs.lto": "thin",
+            "github.run_attempt": 2,
+            "matrix.own_vm": False,
+            "matrix.target": "aarch64-unknown-linux-musl",
+            "runner.name": "blacksmith-32vcpu-ubuntu-2404",
+            "steps.stored.outputs.hit": "true",
+            "steps.r2-cargo-target.outcome": "failure",
+            "steps.r2-cargo-target.outputs.cache-matched-key": "dependency-cache-key",
+        }.items():
+            with self.subTest(name=name):
+                self.assertEqual(route(expression, {**context, name: value}), "False")
+
 
 
 if __name__ == "__main__":

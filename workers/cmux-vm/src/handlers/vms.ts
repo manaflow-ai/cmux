@@ -779,7 +779,7 @@ const admissionOf = Effect.map(FiberRef.get(UpstreamTime), (tally) => tally?.adm
 
 /**
  * RFD 0250, paused-VM address release (cmux-platform#2854): the cron detaches a long-paused mesh VM from its private
- * network so it holds no address, and the live mesh member row keeps its network and address. Before a start or resume
+ * network so it holds no address, and the live mesh member row keeps its network and address. On a start or resume
  * this puts the VM back on that network, at the recorded address when it is still free (a fresh one otherwise, which
  * the member row then records). A no-op unless CMUX_VM_ADDRESS_RELEASE turns re-attach on, for a VM in no mesh, or for
  * one already attached. A failed re-attach fails the start: a VM that boots off its mesh is unreachable to its peers.
@@ -790,6 +790,8 @@ const admissionOf = Effect.map(FiberRef.get(UpstreamTime), (tally) => tally?.adm
  * start and resume, while only a VM paused past the release threshold can be off its network. A VM a start finds held
  * but released anyway (a release racing that start) wakes off its network, and the sweep's heal puts it back, as for
  * a VM the provider woke for a request.
+ *
+ * It runs beside the provider's start (startBesideReattach), not before it.
  */
 const reattachMeshAddress = <C, V>(caller: Named<C, Principal>, vm: Named<V, VmId>,
   proofs: { readonly owns: TenantOwnsResource<C, V>; readonly scope: KeyHasScope<C, "vm:write"> }, member0: MemberRead) =>
@@ -815,6 +817,25 @@ const reattachMeshAddress = <C, V>(caller: Named<C, Principal>, vm: Named<V, VmI
       // Off the answer's path; a failed write only means the next start reads the provider again.
       yield* afterResponse(store.markNetworkHeld(tenant, member.value).pipe(Effect.ignore));
     }));
+  });
+
+/**
+ * Runs a start's re-attach (reattachMeshAddress) beside the provider's start instead of before it. In series it was
+ * 0.3 to 0.8 s of every member VM's start before the start was sent (cmuxterm-hq#53259, production 2026-12-11 04:10Z),
+ * though for nearly every start it only reads that the VM is on its network. Both run only after ownership, scope,
+ * rate and the gate passed, as before. The answer waits for both, so a renumbered VM's member row names its new
+ * address before the caller hears it runs. The provider applies a network change to a paused VM on resume and to a
+ * starting or running one at once (the release sweep's heal), so a VM put back meanwhile comes up on its network.
+ * A failed start answers as it did, the re-attach left to finish (on a VM still paused, as in series). A re-attach
+ * that fails while the start succeeds is tried once more against the running VM; failing again fails the start, as
+ * in series: the VM runs off its mesh until the sweep's heal (one cron pass) or the next start puts it back.
+ */
+const startBesideReattach = <A, E, R, E2, R2>(reattach: Effect.Effect<void, E2, R2>, start: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const [attached, started] = yield* Effect.all([Effect.either(reattach), Effect.either(start)], { concurrency: 2 });
+    if (Either.isLeft(started)) return yield* Effect.fail(started.left);
+    if (Either.isLeft(attached)) yield* reattach;
+    return started.right;
   });
 
 /**
@@ -1251,13 +1272,14 @@ export const vmsHandlers = HttpApiBuilder.group(CmuxVmApi, "vms", (handlers) =>
             phases["vmId"] = vm.value;
             // A team key's running and spend caps (RFD 0016): read the VM only when the key sets one.
             yield* timedPhase(phases, "gateMs", agentStartAllows(caller, proofs.scope, upstream.getVmForWrite(vm, proofs).pipe(Effect.mapError(onRead))));
-            yield* timedPhase(phases, "reattachMs", reattachMeshAddress(caller, vm, proofs, member));
-            const started = yield* timedPhase(phases, "startMs", upstream.startVm(vm, proofs, {
-              tenant: caller.value.tenantId,
-              background: startsInBackground(headers, caller.value),
-              slot,
-            }))
-              .pipe(Effect.mapError(onVm("The VM cannot start now: it no longer exists or no capacity is available")));
+            const started = yield* startBesideReattach(
+              timedPhase(phases, "reattachMs", reattachMeshAddress(caller, vm, proofs, member)),
+              timedPhase(phases, "startMs", upstream.startVm(vm, proofs, {
+                tenant: caller.value.tenantId,
+                background: startsInBackground(headers, caller.value),
+                slot,
+              })).pipe(Effect.mapError(onVm("The VM cannot start now: it no longer exists or no capacity is available"))),
+            );
             phases["stateAfter"] = started.state;
             return toVm(vm.value, proofs.owns, started);
           }),
@@ -1280,13 +1302,14 @@ export const vmsHandlers = HttpApiBuilder.group(CmuxVmApi, "vms", (handlers) =>
             phases["vmId"] = vm.value;
             phases["stateBefore"] = current.state;
             yield* timedPhase(phases, "gateMs", agentStartAllows(caller, proofs.scope, Effect.succeed(current)));
-            yield* timedPhase(phases, "reattachMs", reattachMeshAddress(caller, vm, proofs, member));
-            const resumed = yield* timedPhase(phases, "startMs", upstream.startVm(vm, proofs, {
-              tenant: caller.value.tenantId,
-              background: startsInBackground(headers, caller.value),
-              slot,
-            }))
-              .pipe(Effect.mapError(onVm("The VM cannot resume now: no capacity is available")));
+            const resumed = yield* startBesideReattach(
+              timedPhase(phases, "reattachMs", reattachMeshAddress(caller, vm, proofs, member)),
+              timedPhase(phases, "startMs", upstream.startVm(vm, proofs, {
+                tenant: caller.value.tenantId,
+                background: startsInBackground(headers, caller.value),
+                slot,
+              })).pipe(Effect.mapError(onVm("The VM cannot resume now: no capacity is available"))),
+            );
             phases["stateAfter"] = resumed.state;
             return toVm(vm.value, proofs.owns, resumed);
           }),

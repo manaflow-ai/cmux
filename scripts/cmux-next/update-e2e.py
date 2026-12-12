@@ -15,8 +15,8 @@ is staged (downloaded and verified, delta when the feed has one), then:
      relaunch, then streams "after-gate"; two prompts queued behind that turn
      run after it in order, each prompt reaches the agent exactly once, and
      the chat's unsent draft is kept;
-  2. (--click) a second older build, staged the same way, installs with the
-     one-click action and Sparkle relaunches it by itself.
+  2. (--click) an older build, preferably distinct from the first leg's source, installs
+     with the one-click action and Sparkle relaunches it by itself.
   3. (--idle) an older build with the nightly-next idle-install policy stages
      and replaces itself without a click, while its daemon terminal survives.
 
@@ -722,6 +722,19 @@ def stable_click_leg(app, path, to_item):
     raise StableDone()
 
 
+def click_start_item(items, from_item, to_item):
+    target = int(to_item["build"])
+    other = next(
+        (item for item in items if item["build"] != from_item["build"] and int(item["build"]) < target),
+        None,
+    )
+    if other is not None:
+        return other
+    if int(from_item["build"]) < target:
+        return from_item
+    raise ValueError(f"no older build available for the one-click update to {target}")
+
+
 def main():
     preflight()
     before = snapshot()
@@ -856,9 +869,9 @@ def main():
             record("each prompt reached the agent exactly once", expected <= set(sent) and all(sent[k] == 1 for k in expected), str(sent))
             record("draft kept across the update", draft(acp, agent_session) == DRAFT, repr(draft(acp, agent_session)))
 
-        if opts.click and len(items) > 2:
+        old = click_start_item(items, from_item, to_item) if opts.click else None
+        if old is not None:
             app.quit()
-            old = next(i for i in items if i["build"] not in (to_item["build"], from_item["build"]))
             shutil.rmtree(path)
             path = install(old, apps)
             app = App(path, config)

@@ -110,7 +110,10 @@ public final class ChiefSources {
     }
 
     /// The Chief Home pins first, compose writes to and New Message names.
-    public var primary: ChiefSession { isCloudReady ? cloud : mac }
+    public var primary: ChiefSession { showsCloudFirst ? cloud : mac }
+
+    /// The Cloud Chief is the default, unless this launch's Mac Chief is the bench under pressure.
+    private var showsCloudFirst: Bool { isCloudReady && !mac.holdsBenchPressure }
 
     /// The authenticated account whose Chief sessions are active, or `nil` while signed out.
     public var activeUserID: String? { userID }
@@ -120,7 +123,7 @@ public final class ChiefSources {
     /// (the link can drop; the last Mac's name is kept), and while it holds
     /// anything for the user: unread messages, an open question.
     public var secondary: ChiefSession? {
-        guard isCloudReady else { return nil }
+        guard showsCloudFirst else { return nil }
         let holdsSomething = mac.unreadCount > 0 || mac.openQuestion != nil
         return mac.macName != nil || holdsSomething ? mac : nil
     }
@@ -160,7 +163,7 @@ public final class ChiefSources {
     }
 
     /// Where the default Chief is now, for a route pushed now.
-    public var primaryPlace: ChiefRoute.Place { isCloudReady ? .cloud : .mac }
+    public var primaryPlace: ChiefRoute.Place { showsCloudFirst ? .cloud : .mac }
     #endif
 
     // MARK: Lifecycle

@@ -35,6 +35,10 @@ name: Cloud capture account provision
 # (cmux-cloud-capture-journey-prod@manaflow.dev), sealed to this repository's cmux-next-cloud-journey environment as
 # CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD (cloud-journey-prod.yml and backend.yml journey-production).
 #
+# With `target: accounts-probe`, the same for the Accounts NIGHTLY probe's own production account
+# (cmux-cloud-capture-accounts-probe@manaflow.dev, no team), sealed to cmux-next-cloud-journey as
+# CMUX_ACCOUNTS_PROBE_STACK_EMAIL and _PASSWORD (accounts-nightly-probe.yml).
+#
 # With `target: journey-guest`, the same steps make the second staging account (cmux-cloud-capture-guest@manaflow.dev,
 # "Capture Guest"), sealed to this repository's cmux-next-vm-image-dev environment as CMUX_DOGFOOD_GUEST_STACK_EMAIL
 # and _PASSWORD: the guest side of two-account tests such as a chat share (cloud-chat-proof.yml signin_account).
@@ -63,9 +67,9 @@ on:
         required: false
         default: ""
       target:
-        description: "capture: the staging capture account. production: the production probe account. production-team: the production probe's shared-team account. production-control: the hourly production chat control's own account. production-provider: the production vault probe's provider_route (C10) account. journey: the staging Cloud journey's account (cmux-next-vm-image-dev and cmux-next-cloud-journey). journey-production: the production Cloud journey's account (both cloud-vm-production). journey-guest: the second staging account for two-account tests. platform-staging, platform-production: cmux-platform's deploy journeys"
+        description: "capture: the staging capture account. production: the production probe account. production-team: the production probe's shared-team account. production-control: the hourly production chat control's own account. production-provider: the production vault probe's provider_route (C10) account. journey: the staging Cloud journey's account (cmux-next-vm-image-dev and cmux-next-cloud-journey). journey-production: the production Cloud journey's account (both cloud-vm-production). accounts-probe: the Accounts NIGHTLY probe's production account. journey-guest: the second staging account for two-account tests. platform-staging, platform-production: cmux-platform's deploy journeys"
         type: choice
-        options: [capture, production, production-team, production-control, production-provider, journey, journey-production, journey-guest, platform-staging, platform-production]
+        options: [capture, production, production-team, production-control, production-provider, journey, journey-production, accounts-probe, journey-guest, platform-staging, platform-production]
         default: capture
       plan_only:
         description: "With target journey-production: only set that account's operator plan (pro or next_pro; next_pro = 32 machines running at once). No rotation, nothing sealed"
@@ -112,7 +116,7 @@ jobs:
     if: github.ref == 'refs/heads/feat-cmux-next'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     # Each target's own server key: the script refuses a key whose project is not the target's.
-    environment: ${{ (inputs.target == 'production' || inputs.target == 'production-team' || inputs.target == 'production-control' || inputs.target == 'production-provider' || inputs.target == 'journey-production' || inputs.target == 'platform-production') && 'cloud-vm-production' || 'cloud-vm-staging' }}
+    environment: ${{ (inputs.target == 'production' || inputs.target == 'production-team' || inputs.target == 'production-control' || inputs.target == 'production-provider' || inputs.target == 'journey-production' || inputs.target == 'accounts-probe' || inputs.target == 'platform-production') && 'cloud-vm-production' || 'cloud-vm-staging' }}
     timeout-minutes: 10
     needs: ci-infra-overlay
     steps:
@@ -142,7 +146,7 @@ jobs:
           merge-multiple: true
           path: scripts/ci
       - name: Grant the operator plan only
-        if: inputs.probe_teams == 0 && inputs.grant_email != '' && inputs.target != 'production' && inputs.target != 'production-team' && inputs.target != 'production-control' && inputs.target != 'production-provider' && inputs.target != 'journey-production' && inputs.target != 'platform-production' && !inputs.id_only
+        if: inputs.probe_teams == 0 && inputs.grant_email != '' && inputs.target != 'production' && inputs.target != 'production-team' && inputs.target != 'production-control' && inputs.target != 'production-provider' && inputs.target != 'journey-production' && inputs.target != 'accounts-probe' && inputs.target != 'platform-production' && !inputs.id_only
         env:
           NEXT_PUBLIC_STACK_PROJECT_ID: ${{ vars.NEXT_PUBLIC_STACK_PROJECT_ID }}
           NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY: ${{ vars.NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY }}

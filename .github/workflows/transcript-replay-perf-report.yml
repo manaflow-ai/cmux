@@ -182,7 +182,7 @@ jobs:
         run: |
           # The bench runs on Playwright's own Chromium, as it does locally (CMUX_PLAYWRIGHT_BUNDLED_CHROMIUM=1): one
           # pinned build for both sides. A runner where that install fails measures on the installed Chrome instead.
-          if ./node_modules/.bin/playwright install --with-deps chromium; then
+          if bash "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" chromium; then
             echo "CMUX_PLAYWRIGHT_BUNDLED_CHROMIUM=1" >> "$GITHUB_ENV"
             echo "browser=playwright-chromium-$(./node_modules/.bin/playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
           else

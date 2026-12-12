@@ -1,6 +1,8 @@
 use super::*;
 
-const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_codex_app_server.py");
+fn fake() -> &'static str {
+    crate::manifest_path("/tests/fake_codex_app_server.py")
+}
 
 fn home(name: &str) -> PathBuf {
     let dir =
@@ -108,7 +110,7 @@ async fn a_read_runs_codex_in_the_accounts_home_with_a_file_login_and_maps_its_w
         ("FAKE_CODEX_ARGS".to_owned(), args.display().to_string()),
         ("FAKE_CODEX_HOME_SEEN".to_owned(), seen.display().to_string()),
     ]);
-    let limits = read_with(vec!["python3".into(), FAKE.into()], &dir, env).await.unwrap();
+    let limits = read_with(vec!["python3".into(), fake().into()], &dir, env).await.unwrap();
     assert_eq!(
         limits,
         json!({

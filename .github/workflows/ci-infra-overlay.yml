@@ -11,13 +11,20 @@ on:
   workflow_call:
     inputs:
       name:
-        description: The calling workflow's file stem, so each caller's upload has its own name.
+        description: The calling workflow's file stem (kept for callers; a run has one overlay, ci-infra-overlay-run, first upload wins).
         type: string
         required: true
       gate:
         description: Kept for callers that pass it; a pull request's fetch takes the hosted gate switch, every other event the gate label on attempt 1.
         type: boolean
         default: false
+      runner:
+        description: >-
+          An owned label for fetch-public instead of the shared cmux-linux pool: the label the caller's own jobs take, so
+          this job, which every other job of the run waits on, never queues where the caller's jobs do not. Empty keeps the
+          shared pool. The secret fetch job ignores it and stays on cmux-need-secret.
+        type: string
+        default: ""
       enabled:
         description: Allow either fetch job to take a runner for this event.
         type: boolean
@@ -31,18 +38,31 @@ on:
 # token, so any caller (many allow nothing) may call it. Any failure uploads nothing and the jobs run cmux's own copy.
 permissions: {}
 
+# Loads the gh-call log in every job (tests/test_ci_api_call_log_bootstrap.py; the value is ci.yml's).
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
   # A pull request's copy reads cmux's own public ci-infra/stable branch (cmux-infra's publish_stable.py writes the same
   # scripts/ci there, minutes behind ci-stable; cmux#79085 moved NIGHTLY to it). It holds no secret, so it takes the
   # hosted gate switch and never waits in an owned queue: every check of a pull request waits on this job, and on the
   # owned labels (cmux-linux, then cmux-need-gate) its few seconds of work sat behind many minutes of queue (2026-12-10).
+  # Attempt 1 is split by the run id's last digit: even on cmux-linux, odd on the lane hosts. 2026-12-12 02:00Z: 2230 of the
+  # 2371 jobs queued on cmux-lane-host-linux were this fetch (about 40 per pull request event, oldest 77 min) while
+  # cmux-linux had 41 idle runners; one pool alone floods either way (cmux-linux 1074 of 1387 on 2026-12-10).
+  # While the gate switch names a Blacksmith label it takes the 2 vCPU pool (RUNNER_POOLS.linux_owned_small): on
+  # 2026-12-10 22:53Z these fetches were 1074 of the 1387 jobs queued for cmux-linux. Never the owned lane hosts
+  # (cmux-lane-host-linux): about 35 of these a minute against a pool that serves about 6 left 2,052 of its 2,073
+  # queued jobs as this one on 2026-12-12 01:47Z (cmux#79859). Any other gate value keeps the gate/overflow route.
   fetch-public:
     name: cmux-infra scripts/ci at ci-infra/stable (public)
     # vars.CI_INFRA_PUBLIC_FETCH == '1' (2026-12-11): every event fetches the public mirror (ci-infra/stable carries the
     # same cmux-infra sha as ci-stable) on the Linux pool, so no push, dispatch or schedule run waits on cmux-need-secret
-    # for a one-minute fetch. 04:11Z: 205 jobs queued there, 190 of them this fetch, holding NIGHTLY and RC runs.
-    if: ${{ inputs.enabled && (github.event_name == 'pull_request' || vars.CI_INFRA_PUBLIC_FETCH == '1') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # for a one-minute fetch. The pr-router pull-request path is hosted below and avoids the shared cmux-linux queue.
+    # An outsider-started event (pull_request_target, issues, issue_comment) never lands here on an owned host: it takes
+    # fetch-secret's one-job JIT label (tests/test_ci_fork_runner_routing.py INSIDER_EVENTS_CONDITION).
+    if: ${{ inputs.enabled && (github.event_name == 'pull_request' || vars.CI_INFRA_PUBLIC_FETCH == '1' && contains(fromJSON('["push","schedule","workflow_dispatch","workflow_run","merge_group","check_run"]'), github.event_name)) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.name == 'pr-router' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.runner || startsWith(vars.CI_GATE_LINUX, 'blacksmith-') && fromJSON(vars.RUNNER_POOLS || '{}').linux_owned_small || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions: {}
     steps:
@@ -58,9 +78,9 @@ jobs:
           if [[ "${CI_INFRA_PIN:-}" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN; fi
           d="$RUNNER_TEMP/ci-infra"; rm -rf "$d"; mkdir -p "$d"; cd "$d"
           git init -q && git remote add origin https://github.com/manaflow-ai/cmux.git
-          git sparse-checkout set --no-cone /scripts/ci/ /tests/ /.cmux-infra-sha
+          git sparse-checkout set --no-cone /scripts/ci/ /tests/ /staged/ /.cmux-infra-sha
           for try in 1 2 3; do
-            if timeout 50 git fetch -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git checkout -q FETCH_HEAD; then
+            if timeout 50 git fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git checkout -q FETCH_HEAD; then
               echo "ref=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
               echo "ci-infra/stable $(git rev-parse --short=12 FETCH_HEAD) (cmux-infra $(cat .cmux-infra-sha 2>/dev/null | head -c 12)) scripts/ci: $(find scripts/ci -type f | wc -l) files"
               exit 0
@@ -68,30 +88,57 @@ jobs:
             echo "fetch try $try failed"; sleep $((try * 3))
           done
           echo "::error::ci-infra/stable fetch failed 3 times: jobs run cmux's own scripts/ci (RFD 0284)"
+      # One overlay per run, first upload wins (run 48732046891): a run with two overlay jobs (pr-router's and a
+      # called workflow's: ci-infra-overlay-pr-router and ci-infra-overlay-cmux-next-compile-preflight) had two
+      # artifacts that matched every lay step's pattern (ci-infra-overlay-*, merge-multiple). download-artifact unzips
+      # matches in parallel into one scripts/ci, so a shorter base_red_excuse.py written over a longer one (two
+      # ci-stable commits) kept the longer one's tail: SyntaxError at line 12024 on three attempts. A fixed name is
+      # immutable once uploaded, so a second fetch job's upload gets 409, stays green and leaves the first: every job
+      # in the run lays one ci-stable commit. Its tests upload runs only beside its own scripts upload, so the pair
+      # stays one commit too. Guard: tests/test_ci_infra_overlay_one_artifact.py.
       - name: Upload it for this run's jobs (one day)
+        id: up
         if: steps.fetch.outputs.ref != ''
+        continue-on-error: true
         timeout-minutes: 3
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ci-infra-overlay-${{ inputs.name }}
+          name: ci-infra-overlay-run
           path: ${{ runner.temp }}/ci-infra/scripts/ci
           retention-days: 1  # retention-class: handoff
-          overwrite: true
+          overwrite: false
           include-hidden-files: true
           if-no-files-found: error
+      # A test this run's commit holds with the exact bytes of an infra-reviewed staged copy (cmux-infra cmux/staged,
+      # published as staged/) stays as the commit has it: it leaves the tests artifact, so every lay step keeps the
+      # pull request's own edit. Only ci-infra/stable carries staged/, so a pull request cannot bless its own test.
+      # Nothing staged, an older ci-infra/stable, or a failed read: every copy is laid as before.
+      # (scripts/ci/staged_tests.py; tests/test_ci_changed_tests_lay_copied_tests.py)
+      - name: Keep this commit's test where cmux-infra staged its bytes (scripts/ci/staged_tests.py)
+        if: steps.fetch.outputs.ref != ''
+        timeout-minutes: 3
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+          GIT_CONFIG_COUNT: "0"
+        run: |
+          cd "$RUNNER_TEMP/ci-infra"
+          if [ ! -f scripts/ci/staged_tests.py ] || [ ! -d staged ]; then echo "nothing staged at this ci-infra/stable"; exit 0; fi
+          timeout 50 git fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$GITHUB_SHA" || echo "::warning::could not fetch $GITHUB_SHA: every ci-stable copy is laid"
+          python3 -I scripts/ci/staged_tests.py keep --root . --git-sha "$GITHUB_SHA" || echo "::warning::staged_tests.py keep failed: every ci-stable copy is laid"
       # The copied tests ride the same commit as the scripts (RFD 0284 Pass B step 1): a pull request that edits a
       # test of an overlaid script runs ci-infra/stable's test against ci-infra/stable's script, never cmux's older
       # copy of the test against the newer script (cmux#79738 hit it in tests/test_base_red_excuse.py).
       # Handbook: cmuxterm-hq docs/handbook/overlaid-script-test-version-skew.md.
       - name: Upload its copied tests for this run's jobs (one day)
-        if: steps.fetch.outputs.ref != ''
+        if: steps.fetch.outputs.ref != '' && steps.up.outcome == 'success'
+        continue-on-error: true
         timeout-minutes: 3
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ci-infra-tests-${{ inputs.name }}
+          name: ci-infra-tests-run
           path: ${{ runner.temp }}/ci-infra/tests
           retention-days: 1  # retention-class: handoff
-          overwrite: true
+          overwrite: false
           include-hidden-files: true
           if-no-files-found: warn
 
@@ -106,7 +153,7 @@ jobs:
     # Every other event (push, schedule, dispatch, NIGHTLY's callers) reads the deploy key on the one-job secret label,
     # as main's twin does: never a shared cmux-need-gate or cmux-linux host. A pull request takes fetch-public above,
     # so this job is off every PR's critical path (the reason cmux#79265 moved it to the gate label).
-    if: ${{ inputs.enabled && github.event_name != 'pull_request' && vars.CI_INFRA_PUBLIC_FETCH != '1' }}
+    if: ${{ inputs.enabled && github.event_name != 'pull_request' && (vars.CI_INFRA_PUBLIC_FETCH != '1' || !contains(fromJSON('["push","schedule","workflow_dispatch","workflow_run","merge_group","check_run"]'), github.event_name)) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: holds the cmux-infra deploy key
     timeout-minutes: 5
     permissions: {}
@@ -135,8 +182,8 @@ jobs:
           d="$RUNNER_TEMP/ci-infra"; rm -rf "$d"; mkdir -p "$d" && cd "$d" || soft "no room for the cmux-infra tree"
           # Port 443 (ssh.github.com): runners that block 22 still reach it.
           git init -q && git remote add origin ssh://git@ssh.github.com:443/manaflow-ai/cmux-infra.git \
-            && git sparse-checkout set --no-cone /cmux/scripts/ci/ /cmux/tests/ /cmux/infra-only.txt || soft "could not set up the cmux-infra tree"
-          if timeout 120 git fetch -q --depth 1 --filter=blob:none origin "$ref" && timeout 60 git checkout -q FETCH_HEAD; then
+            && git sparse-checkout set --no-cone /cmux/scripts/ci/ /cmux/tests/ /cmux/staged/ /cmux/infra-only.txt || soft "could not set up the cmux-infra tree"
+          if timeout 120 git fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$ref" && timeout 60 git checkout -q FETCH_HEAD; then
             echo "ref=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
             echo "cmux-infra $(git rev-parse --short=12 FETCH_HEAD) ($ref) cmux/scripts/ci: $(find cmux/scripts/ci -type f | wc -l) files"
             # The copied guard tests ride the same ref (design step 1): files cmux never gets (infra-only.txt) stay out.
@@ -147,25 +194,51 @@ jobs:
           else
             soft "cmux-infra $ref fetch failed"
           fi
+      # One overlay per run, first upload wins (run 48732046891): a run with two overlay jobs (pr-router's and a
+      # called workflow's: ci-infra-overlay-pr-router and ci-infra-overlay-cmux-next-compile-preflight) had two
+      # artifacts that matched every lay step's pattern (ci-infra-overlay-*, merge-multiple). download-artifact unzips
+      # matches in parallel into one scripts/ci, so a shorter base_red_excuse.py written over a longer one (two
+      # ci-stable commits) kept the longer one's tail: SyntaxError at line 12024 on three attempts. A fixed name is
+      # immutable once uploaded, so a second fetch job's upload gets 409, stays green and leaves the first: every job
+      # in the run lays one ci-stable commit. Its tests upload runs only beside its own scripts upload, so the pair
+      # stays one commit too. Guard: tests/test_ci_infra_overlay_one_artifact.py.
       - name: Upload it for this run's jobs (one day)
+        id: up
         if: steps.fetch.outputs.ref != ''
+        continue-on-error: true
         timeout-minutes: 3
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ci-infra-overlay-${{ inputs.name }}
+          name: ci-infra-overlay-run
           path: ${{ runner.temp }}/ci-infra/cmux/scripts/ci
           retention-days: 1  # retention-class: handoff
-          overwrite: true
+          overwrite: false
           include-hidden-files: true
           if-no-files-found: error
-      - name: Upload its copied tests for this run's jobs (one day)
+      # As fetch-public: a test this commit holds with a staged copy's exact bytes stays as the commit has it. The
+      # commit is public cmux's, read anonymously in a scratch repository (this one's remote is cmux-infra).
+      - name: Keep this commit's test where cmux-infra staged its bytes (scripts/ci/staged_tests.py)
         if: steps.fetch.outputs.tests == '1'
+        timeout-minutes: 3
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+          GIT_CONFIG_COUNT: "0"
+        run: |
+          r="$RUNNER_TEMP/ci-infra/cmux"
+          if [ ! -f "$r/scripts/ci/staged_tests.py" ] || [ ! -d "$r/staged" ]; then echo "nothing staged at this ci-stable"; exit 0; fi
+          g="$RUNNER_TEMP/cmux-commit"; rm -rf "$g"; git init -q "$g"
+          timeout 50 git -C "$g" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none https://github.com/manaflow-ai/cmux.git "$GITHUB_SHA" || echo "::warning::could not fetch $GITHUB_SHA: every ci-stable copy is laid"
+          git -C "$g" config remote.origin.url https://github.com/manaflow-ai/cmux.git
+          python3 -I "$r/scripts/ci/staged_tests.py" keep --root "$r" --git-sha "$GITHUB_SHA" --git-dir "$g" || echo "::warning::staged_tests.py keep failed: every ci-stable copy is laid"
+      - name: Upload its copied tests for this run's jobs (one day)
+        if: steps.fetch.outputs.tests == '1' && steps.up.outcome == 'success'
+        continue-on-error: true
         timeout-minutes: 3
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ci-infra-tests-${{ inputs.name }}
+          name: ci-infra-tests-run
           path: ${{ runner.temp }}/ci-infra/cmux/tests
           retention-days: 1  # retention-class: handoff
-          overwrite: true
+          overwrite: false
           include-hidden-files: true
           if-no-files-found: warn

@@ -699,6 +699,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_checkout_widens_sparse.py
 
+      - name: Validate cone-mode sparse checkouts list directories, not patterns
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_sparse_checkout_cone_paths.py
+
       - name: Validate workflow read mints take a CI pool token first
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_pool_token_pick.py
@@ -821,6 +825,7 @@ jobs:
         run: |
           bash tests/test_ci_fleet_compilation_cache.sh
           python3 tests/test_ci_fleet_compilation_cache.py
+          python3 tests/test_ci_compile_output_cache.py
 
       - name: Validate the VM runner guest Bun cache marker check
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2176,6 +2181,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_dev_release_product_key.py
 
+      - name: Validate DEV vs NIGHTLY parity (every divergence recorded with its reason)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_dev_nightly_parity.py
+
       - name: Validate registered dev release product reuse
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_dev_release_product_reuse.py
@@ -2373,29 +2382,100 @@ jobs:
       - name: Validate the workflow guards no step ran
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
+          python3 tests/test_accounts_nightly_workflow.py
+          python3 tests/test_base_coalesce_failed_lookup.py
           python3 tests/test_base_coalesce_until_done.py
+          python3 tests/test_ci_alarm_reaps_its_group.py
+          python3 tests/test_ci_changes_runner.py
+          python3 tests/test_ci_contents_api_reads_have_contents_scope.py
+          python3 tests/test_ci_copy_guard_runs_on_every_pr.py
           python3 tests/test_ci_hot_verify_paths_cover_visual.py
           python3 tests/test_ci_hot_verify_record_post_token.py
+          python3 tests/test_ci_infra_overlay_fetch_environment.py
+          python3 tests/test_ci_infra_overlay_steps.py
+          python3 tests/test_ci_infra_overlay_token_source.py
+          python3 tests/test_ci_ios_reliability_matrix.py
           python3 tests/test_ci_ios_verify_auto_request.py
+          python3 tests/test_ci_land_gate_label.py
+          python3 tests/test_ci_linux_controller_jobs_oidc.py
+          python3 tests/test_ci_no_bare_shallow_fetch.py
+          python3 tests/test_ci_overflow_holds_no_secret.py
+          python3 tests/test_ci_overflow_mac_xcode_pin.py
+          python3 tests/test_ci_overlay_not_committed.py
+          python3 tests/test_ci_overmac_shell.py
           python3 tests/test_ci_pool_checkout_keyed_by_sparse.py
           python3 tests/test_ci_post_merge_tooling_gap.py
           python3 tests/test_ci_pr_context_shadow.py
+          python3 tests/test_ci_pr_router_fix_title_edit.py
+          python3 tests/test_ci_pr_swift_test_compile.py
+          python3 tests/test_ci_ref_writes_are_checked.py
+          python3 tests/test_ci_reusable_fanout_off_one_job_labels.py
+          python3 tests/test_ci_runs_on_label_sets.py
           python3 tests/test_ci_rust_cache_never_saves_a_linked_target.py
           python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
+          python3 tests/test_ci_shadow_digest_budget.py
           python3 tests/test_ci_tui_clippy_pool_warm.py
           python3 tests/test_ci_tui_clippy_red_skips_ratchet.py
           python3 tests/test_ci_tui_clippy_seed_marker_rerun.py
-          python3 tests/test_ci_tui_spec_clippy_kill_rerun.py
           python3 tests/test_ci_tui_darwin_on_linux_fat_runner.py
+          python3 tests/test_ci_tui_fat_leg_memory_floor.py
+          python3 tests/test_ci_tui_spec_clippy_kill_rerun.py
+          python3 tests/test_ci_venv_real_python.py
+          python3 tests/test_ci_workflow_fleet_mac_brew.py
           python3 tests/test_clippy_base_seed_due.py
           python3 tests/test_cmux_linux_archive.py
+          python3 tests/test_cmux_machine_channel_no_run_cancel.py
           python3 tests/test_cmux_machine_channel_roll_request.py
+          python3 tests/test_cmux_next_autofix_cli_requests.py
           python3 tests/test_cmux_next_fast_tier_seed_reserved.py
           python3 tests/test_cmux_next_fast_tier_seed_retry_window.py
+          python3 tests/test_fast_gates_queued_max.py
+          python3 tests/test_fast_tier_cargo_key.py
+          python3 tests/test_lane_host_attempt_spill.py
           python3 tests/test_nightly_cargo_net_retry.py
+          python3 tests/test_nightly_ci_scripts_fetch_fallback.py
+          python3 tests/test_nightly_next_github_feed_attempt.py
+          python3 tests/test_nightly_next_hedge_place.py
+          python3 tests/test_nightly_next_supersede_queued.py
+          python3 tests/test_nightly_overlay_after_warm_checkout.py
+          python3 tests/test_nightly_overlay_source_outside_workspace.py
+          python3 tests/test_nightly_overlay_tokenless.py
+          python3 tests/test_nightly_publish_gates.py
+          python3 tests/test_nightly_reuse_both_ways.py
+          python3 tests/test_nightly_workflow_scripts_before_checkout.py
+          python3 tests/test_pr_target_trust_gate.py
+          python3 tests/test_rc_intel_mac_support.py
+          python3 tests/test_release_resolve_cmux_tui_client.py
           python3 tests/test_screen_share_budget_gate.py
+          python3 tests/test_screen_stream_eval_host_class.py
+          python3 tests/test_session_move_test_threads.py
+          python3 tests/test_test_reds_counts_in_units.py
+          python3 tests/test_tui_clippy_seed_cargo_home.py
+          python3 tests/test_ui_proof_checked_outputs.py
           python3 tests/test_webviews_batch_half.py
           python3 tests/test_workflow_mac_nounset_empty_array.py
+
+      # Registered lane = "linux-guard" ("a workflow step runs this file") but no step ran them, so
+      # scripts/ci/validate_test_execution_registry.py was red on feat-cmux-next; each passes at its tip.
+      - name: Validate the linux-guard tests no step ran
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: |
+          status=0
+          python3 tests/test_allowlist_json.py || status=1
+          python3 tests/test_ci_auth_coordinator_model.py || status=1
+          python3 tests/test_ci_behavior_model_inventory.py || status=1
+          python3 tests/test_ci_source_mtime_index_flags.py || status=1
+          python3 tests/test_ci_tui_linux_pool_warm.py || status=1
+          python3 tests/test_cloud_power_model.py || status=1
+          python3 tests/test_device_glyph_generator.py || status=1
+          python3 tests/test_nightly_next_retry_guard.py || status=1
+          python3 tests/test_nightly_next_same_sha.py || status=1
+          python3 tests/test_real_app_proof.py || status=1
+          python3 tests/test_sidebar_row_model.py || status=1
+          python3 tests/test_ui_edit_to_see.py || status=1
+          python3 tests/test_ui_shell_edit_shoot.py || status=1
+          python3 tests/test_update_e2e_fetch_retry.py || status=1
+          exit "$status"
 
       - name: Validate workflow routing and iOS guard fixtures
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -3341,6 +3421,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_never_blacksmith.py
 
+      - name: Validate light nightly gates stay off cmux-need-xl
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_nightly_light_jobs_not_xl.py
+
       # .github/nightly-step-coverage.json: every step only the nightly runs
       # names its pull-request dry run here or elsewhere, or a reviewed reason.
       - name: Validate every nightly step has a pull request counterpart
@@ -3561,6 +3645,10 @@ jobs:
       - name: Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_ci_signing_owned_mac.py
+
+      - name: Validate Sparkle delta signing uses a trusted signer
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_generate_stays_on_signer.py
 
       # PR-time twin of glaeda's runner-hook admission (Leo: "if it stops the nightly it should've stoped the merge"):
       # a job routed to the signer Macs that glaeda main would refuse at Set up runner fails here (cmux#63757's hedge).

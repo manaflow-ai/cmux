@@ -52,6 +52,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_cmux_next_expr():
+    spec = importlib.util.spec_from_file_location("cmux_next_expr", ROOT / "tests/cmux_next_expr.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 NOT_POOL = "!startsWith(runner.name, 'cmux-runner-pool-')"
 WORKFLOW = ROOT / ".github/workflows/cmux-next-fast-gates.yml"
 GUARDS = ROOT / ".github/workflows/cmux-next-guards.yml"
@@ -157,7 +164,7 @@ class WorkflowShape(unittest.TestCase):
         doc = workflow()
         self.assertEqual(doc["name"], "cmux-next fast gates")
         self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "compile-route", "static-checks", "compile-swift",
-                                           "compile-swift-tests", "compile-rust", "compile-ios-rust", "cargo-locks",
+                                           "compile-swift-tests", "settings-schema", "compile-rust", "compile-ios-rust", "cargo-locks",
                                            "compile-ts", "panic-ratchet", "post", "fast-gates-fail-fast",
                                            "compile-swift-fail-fast", "compile-swift-tests-fail-fast",
                                            "compile-rust-fail-fast", "cargo-locks-fail-fast", "compile-ts-fail-fast", "merged-past-red",
@@ -181,6 +188,14 @@ class WorkflowShape(unittest.TestCase):
             if key == "post":
                 self.assertIn("|| vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && "
                               "'cmux-need-gate' || 'nscloud-ubuntu-", str(each.get("runs-on")))
+                continue
+            # compile-ts takes the m class (4 cores, 16 GiB), never the bare overflow variable: webviews' tsgolint
+            # peaks at 7.7 GiB and was SIGKILLed on an 8 GiB runner (cmux#80216). tests/test_ci_compile_ts_runner_fits.py
+            # holds its exact tail.
+            if key == "compile-ts":
+                self.assertTrue(str(each.get("runs-on")).endswith(
+                    "|| vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_m || "
+                    "fromJSON('[\"cmux-linux\",\"cmux-m\"]') }}"), each.get("runs-on"))
                 continue
             # A reusable-workflow caller (the head fail-fast job) takes its runner and bound in the called workflow.
             if "uses" in each:
@@ -214,11 +229,15 @@ class WorkflowShape(unittest.TestCase):
                 # compile-swift waits on the build fleet's app-debug compile (--wait 1260, 21 min) and compile-rust
                 # runs cmux-tui-clippy-changed.py, the same clippy cmux-tui-spec.yml budgets 40 for (10-16 min warm).
                 # #69101 sizes compile-rust's compile step by crate count (25 min floor, 60 cap) plus its seed steps.
+                # 2026-12-06: the job also waits up to 15 min for the controller's Rust verdict and up to 30 min for
+                # its seed steps on a cold runner; at 70 a cold run was cancelled 38 min into a 60 min clippy (#75859).
                 limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-swift-tests": 30,
-                         "compile-rust": 70, "compile-ios-rust": 30,
-                         # compile-ts installs and typechecks up to 14 workspaces, 4 at a time, each bounded at 10 min
-                         # (TS_TIMEOUT_S), and again on the base for a red.
-                         "compile-ts": 30}.get(key, 15)
+                         "compile-rust": 110, "compile-ios-rust": 30,
+                         # settings-schema runs cmux-config's tests on settings PRs (cmux#78772).
+                         "settings-schema": 30,
+                         # compile-ts installs and typechecks up to 15 workspaces, 4 at a time, each bounded at 10 min
+                         # (TS_TIMEOUT_S; webviews 15, TS_TIMEOUTS), and again on the base for a red.
+                         "compile-ts": 40}.get(key, 15)
                 self.assertLessEqual(int(each["timeout-minutes"]), limit)
                 cells = workflow_jobs.runs_on_cells(each)
                 self.assertTrue(cells, f"{key}: no runs-on, or a matrix value nothing resolves")
@@ -1705,18 +1724,28 @@ class ScriptBehavior(unittest.TestCase):
         self.assertEqual(self.outputs()["ratchet"], "true")
         self.assertIn("acpmux", result.stderr)
 
-    def test_a_row_lowered_for_another_crate_reruns_nothing(self):
+    # Since the 2026-12-11 cmux-infra pin the landing dispatch judges every crate the pull request changes, not
+    # only one whose row the tip lowered: with cmux-tui-spec's clippy job skipped (Tier B), no other check judged a
+    # pull request's own new hits (#80378, #80385). It names the changed crates and only them.
+    def test_a_row_lowered_for_another_crate_judges_only_the_changed_crate(self):
         result = self.ratchet_dispatch({"cmux-tui/crates/acpmux/src/lib.rs": "fn f() {}\n"},
                                        cmux_tui__indexing_slicing=800)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs()["ratchet"], "true")
+        self.assertIn("#8 changes acpmux:", result.stderr)
+
+    def test_a_crate_change_with_no_rust_input_judges_nothing(self):
+        result = self.ratchet_dispatch({"cmux-tui/crates/acpmux/README.md": "notes\n"}, acpmux__indexing_slicing=693)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.outputs()["ratchet"], "false")
 
-    def test_a_lowered_tracked_lint_reruns_nothing(self):
-        # arithmetic_side_effects only warns, so a PR over its lowered row cannot turn the base red.
+    def test_a_changed_crate_is_judged_whatever_row_the_tip_lowered(self):
+        # A lowered tracked lint (arithmetic_side_effects only warns) no longer decides it: the change does.
         result = self.ratchet_dispatch({"cmux-tui/crates/acpmux/src/lib.rs": "fn f() {}\n"},
                                        acpmux__arithmetic_side_effects=1400)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.outputs()["ratchet"], "false")
+        self.assertEqual(self.outputs()["ratchet"], "true")
+        self.assertIn("#8 changes acpmux:", result.stderr)
 
     def test_a_pull_request_with_no_rust_reruns_nothing(self):
         result = self.ratchet_dispatch({"docs/notes.md": "notes\n"}, acpmux__indexing_slicing=693)
@@ -1730,7 +1759,8 @@ class ScriptBehavior(unittest.TestCase):
 
     def test_a_crate_dropped_from_the_baseline_counts_as_lowered_to_zero(self):
         result = self.ratchet_dispatch({"cmux-tui/crates/cmux-tui/src/lib.rs": "fn f() {}\n"})
-        self.assertEqual(self.outputs()["ratchet"], "false", "nothing lowered yet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs()["ratchet"], "true", "the pull request changes cmux-tui")
         seed = self.seed
         rows = json.loads(self.panic_baseline())
         del rows["crates"]["cmux-tui"]
@@ -3494,6 +3524,40 @@ class MergedTreeCompile(unittest.TestCase):
                 self.assertIn(command.split()[-1], pkg.get("scripts", {}), name)
             for path in extra:
                 self.assertTrue((ROOT / path).exists(), (name, path))
+
+    # The webviews/ paths of the four pull requests that merged into feat-cmux-next with type errors on 2026-12-06 (base
+    # fixed in #76102): ci-web.yml's webviews-typecheck and the fast-gates job's webviews checks both skip a head not
+    # handed to land, and compile-ts left webviews/ out as "typechecked already".
+    WEBVIEWS_TYPE_ERROR_PRS = {
+        "#75371": ["webviews/src/agent-session/acpmux/newtab/NewTabScreen.tsx",
+                   "webviews/src/agent-session/acpmux/newtab/suggestionsAnchor.ts"],
+        "#75699": ["webviews/scripts/pages/bundle.mjs", "webviews/src/agent-session/acpmux/newTabModel.ts"],
+        "#75574": ["webviews/src/agent-session/acpmux/App.tsx", "webviews/src/agent-session/acpmux/ForkPendingLine.tsx"],
+        "#74960": ["webviews/src/agent-session/acpmux/conversation/conversation.css",
+                   "webviews/test/focus-within-reveal.test.ts"],
+    }
+
+    def test_a_webviews_change_typechecks_webviews_on_every_pull_request(self):
+        expr = _load_cmux_next_expr()
+        for pr, paths in self.WEBVIEWS_TYPE_ERROR_PRS.items():
+            with self.subTest(pr=pr):
+                self.assertIn("webviews", self.module.compile_route(paths)["ts_workspaces"].split(","))
+        self.assertEqual(self.module.ts_route(["cmux-tui/crates/acpmux/spec/acpmux-protocol.json"]), ["webviews"])
+        self.assertEqual(self.module.ts_route(["webviews/README.md"]), [])
+        # A plain pull request head into feat-cmux-next (no label, not handed to land) runs the route and the typecheck.
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        context = {"github.event_name": "pull_request", "github.event.action": "synchronize",
+                   "github.event.pull_request.base.ref": "feat-cmux-next", "github.event.pull_request.draft": False,
+                   "github.event.pull_request.labels.*.name": [],
+                   "github.event.pull_request.head.repo.full_name": "manaflow-ai/cmux",
+                   "github.repository": "manaflow-ai/cmux", "needs.compile-route.outputs.ts_workspaces": "webviews"}
+        self.assertTrue(expr.evaluate(jobs["compile-route"]["if"], context))
+        self.assertTrue(expr.evaluate(jobs["compile-ts"]["if"], context))
+        for word in ("ready-to-land", "full-ci", "CI_LAND"):
+            self.assertNotIn(word, jobs["compile-ts"]["if"])
+        directory, _setup, command, extra = self.module.TS_WORKSPACES["webviews"]
+        self.assertEqual(command, "bun run typecheck")
+        self.assertGreaterEqual(self.module.TS_TIMEOUTS["webviews"], 900)
 
     def test_ts_judge_fails_only_what_the_change_adds(self):
         judge = self.module.ts_judge

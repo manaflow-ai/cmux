@@ -50,6 +50,30 @@ else:
             failures.append(f"retry-nightly-next must run only after a failed nightly-next build ({term})")
     if (retry.get("permissions") or {}).get("actions") != "write":
         failures.append("retry-nightly-next dispatches nightly.yml: it needs actions: write")
+    steps = retry.get("steps", [])
+    mint_index = next((i for i, step in enumerate(steps) if step.get("id") == "retry-gh-app-token"), None)
+    if mint_index is None:
+        failures.append("retry-nightly-next must mint a release App token before dispatching")
+    else:
+        mint = steps[mint_index]
+        if mint.get("uses") != "actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1":
+            failures.append("retry-nightly-next must use the pinned release App token action")
+        token_permissions = mint.get("with") or {}
+        if token_permissions.get("permission-actions") != "write":
+            failures.append("retry-nightly-next's release App token needs actions: write")
+        if token_permissions.get("permission-contents") != "read":
+            failures.append("retry-nightly-next's release App token needs contents: read")
+    install_index = next((i for i, step in enumerate(steps) if "gh_app_token.sh --install" in str(step.get("run", ""))), None)
+    if install_index is None:
+        failures.append("retry-nightly-next must install the release App gh wrapper")
+    elif mint_index is not None and install_index <= mint_index:
+        failures.append("retry-nightly-next must install the release App gh wrapper after minting it")
+    else:
+        install_env = steps[install_index].get("env") or {}
+        if "steps.retry-gh-app-token.outputs.token" not in str(install_env.get("GH_APP_TOKEN", "")):
+            failures.append("retry-nightly-next must pass the minted release App token to the gh wrapper")
+        if install_env.get("GH_FALLBACK_TOKEN") != "${{ github.token }}":
+            failures.append("retry-nightly-next must keep github.token as the gh wrapper fallback")
     body = "\n".join(str(step.get("run", "")) for step in retry.get("steps", []))
     # The step's run block lives in scripts/ci/nightly-steps/ (nightly.yml's size budget).
     for script in re.findall(r"scripts/ci/nightly-steps/[\w.-]+\.sh", body):
@@ -64,9 +88,13 @@ else:
     # the retry then runs at that newer head, so resuming this run's unsigned app would publish the older one.
     if "nightly_next_unsigned_run" in body:
         failures.append("retry-nightly-next must build the head again, never resume this run's unsigned app")
+    # #80377: it holds the release App key, so it takes the reserved Linux label (cmux-need-xl), as
+    # publish-nightly-next-github does; only a fork falls back to GitHub-hosted Ubuntu.
     runs_on = workflow_jobs.single_runs_on(retry)
-    if "blacksmith" in runs_on.lower() or "ubuntu-24.04' ||" in runs_on.replace("'ubuntu-24.04' || vars", ""):
-        failures.append("retry-nightly-next stays on the nightly mini")
+    manaflow = runs_on.replace("github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ", "", 1)
+    if ("blacksmith" in runs_on.lower() or "ubuntu-24.04" in manaflow or "nightly-only" in manaflow
+            or "cmux-need-xl" not in manaflow):
+        failures.append("retry-nightly-next stays on our reserved Linux label, never a shared mini or a hosted runner")
 
 # A loop run's group ends at the GitHub release: the deltas, notes and comments are dispatched.
 dispatch = JOBS.get("dispatch-published-in")
@@ -189,7 +217,8 @@ if "resumeOutsideLoop" not in decide or "if (resumeOutsideLoop) shouldBuild = fa
 if "LOOP_RETRY" not in decide:
     failures.append("decide must validate nightly_next_loop_retry")
 
-if failures:
-    print("FAIL: nightly-next single loop\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: nightly-next single loop")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: nightly-next single loop\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: nightly-next single loop")

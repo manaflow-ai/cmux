@@ -143,7 +143,10 @@ pub async fn serve(
             let whole_mac = !machine && crate::folders::enabled();
             file(&config, &args, &sender, service == "file-preview", whole_mac).await
         }
-        "upload" => crate::upload::serve(&config, &peer, machine, &args, &sender, receiver).await,
+        "upload" | "upload-resume" => {
+            let resumable = service == "upload-resume";
+            crate::upload::serve(&config, &peer, machine, resumable, &args, &sender, receiver).await
+        }
         "version" => version(&config, &sender).await,
         "machine" => {
             let grants = machine_grants.and_then(Result::ok).unwrap_or_default();
@@ -245,7 +248,10 @@ const ACPMUX_MAX_MESSAGE_BYTES: usize = 64 << 20;
 /// `needs-you-v1`: the `needs-you` service (the Mac app's own open Feed requests, `needs_you.rs`).
 /// `appearance-v1`: the `appearance` and `appearance-wallpaper` services (the Mac's theme and
 /// wallpaper, `appearance.rs`).
-pub const CAPABILITIES: [&str; 7] = [
+/// `daemon-deflate-stream-v1`: a `daemon` channel opened with `compression: "deflate-stream"`
+/// gets its lines as one deflate stream (cmux-mobile-link `stream_deflate.rs`). A phone asks
+/// only a host that lists it, so it never has to tell a frame from a line of an older host.
+pub const CAPABILITIES: [&str; 8] = [
     "removal-v1",
     "file-preview-v1",
     "localhost-forward-v1",
@@ -253,7 +259,10 @@ pub const CAPABILITIES: [&str; 7] = [
     "cloud-acpmux-v1",
     "needs-you-v1",
     "appearance-v1",
+    DAEMON_DEFLATE_STREAM,
 ];
+/// In [`CAPABILITIES`]: the host frames a `daemon` channel that asks as one deflate stream.
+pub const DAEMON_DEFLATE_STREAM: &str = "daemon-deflate-stream-v1";
 /// Added to [`CAPABILITIES`] when this Mac can stream browser tabs (`browser`).
 pub const BROWSER_STREAM: &str = "browser-stream-v1";
 /// With [`BROWSER_STREAM`]: `browser {"video": "track"}` carries the page's
@@ -670,7 +679,12 @@ async fn daemon(
     let policy = daemon_line_policy(machine, &peer.device_id, config.agent_tab_host.clone());
     // The workspace list's channel reads large lines (a page of rows, a whole tree) as compressed
     // envelopes when the phone asks (`link_deflate.rs`): the bytes that cost a slow link time.
-    let deflate = crate::link_deflate::asked(args);
+    // A terminal's channel asks for one deflate stream over all its lines instead
+    // (cmux-mobile-link `stream_deflate.rs`): its lines are small and alike.
+    let framing = DaemonFraming::asked(args);
+    if matches!(framing, DaemonFraming::Stream(_)) {
+        tracing::info!(session, "daemon channel sends its lines as one deflate stream");
+    }
     splice(
         &path,
         session,
@@ -679,7 +693,7 @@ async fn daemon(
         sender,
         receiver,
         peer.session_exposure.clone(),
-        deflate,
+        framing,
     )
     .await
 }
@@ -710,7 +724,17 @@ async fn chief(
     let policy = if machine { policy.for_machine() } else { policy };
     // A phone's Chief lane names the phone to the Chief's owner (T45) where it dials the app's acpmux.
     let lane = (!machine).then(|| (peer.device_id.clone(), Lane::Chief(owner.app_acpmux.clone())));
-    splice(&owner.path, "chief", LinePolicy::Chief(policy, lane), None, sender, receiver, None, false).await
+    splice(
+        &owner.path,
+        "chief",
+        LinePolicy::Chief(policy, lane),
+        None,
+        sender,
+        receiver,
+        None,
+        DaemonFraming::Text,
+    )
+    .await
 }
 
 /// Bound an unanswered ordered command; its splice closes on expiry. Terminal
@@ -728,7 +752,7 @@ async fn splice(
     sender: &ChannelSender,
     mut receiver: ChannelReceiver,
     exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
-    deflate: bool,
+    mut framing: DaemonFraming,
 ) -> Result<(), Refusal> {
     // The daemon lane: a new terminal opens in its pane's folder (with_pane_folder).
     let terminal_folders =
@@ -1043,7 +1067,11 @@ async fn splice(
             line = lines_rx.recv() => match line {
                 Some(line) => {
                     let Some(line) = exposed_daemon_line(line, exposure.as_ref()) else { continue };
-                    if sender.send(daemon_frame(deflate, line).await).await.is_err() {
+                    let Some(frame) = framing.frame(line).await else {
+                        ended = "the line compressor failed";
+                        break;
+                    };
+                    if sender.send(frame).await.is_err() {
                         ended = "the phone's channel is gone";
                         // The phone is gone (its close frame, a removed phone). Its
                         // close reaches the phone-to-daemon task, which releases its
@@ -1076,8 +1104,10 @@ async fn splice(
                 // The phone closed or broke policy; drain what the daemon
                 // already answered, briefly, then end.
                 while let Ok(Some(line)) = tokio::time::timeout(std::time::Duration::from_millis(200), lines_rx.recv()).await {
-                    if let Some(line) = exposed_daemon_line(line, exposure.as_ref()) {
-                        let _ = sender.send(daemon_frame(deflate, line).await).await;
+                    if let Some(line) = exposed_daemon_line(line, exposure.as_ref())
+                        && let Some(frame) = framing.frame(line).await
+                    {
+                        let _ = sender.send(frame).await;
                     }
                 }
                 break;
@@ -1087,8 +1117,10 @@ async fn splice(
                 // nothing while its lines queued here), or when it stops.
                 ended = "the daemon closed its connection";
                 while let Ok(line) = lines_rx.try_recv() {
-                    if let Some(line) = exposed_daemon_line(line, exposure.as_ref()) {
-                        let _ = sender.send(daemon_frame(deflate, line).await).await;
+                    if let Some(line) = exposed_daemon_line(line, exposure.as_ref())
+                        && let Some(frame) = framing.frame(line).await
+                    {
+                        let _ = sender.send(frame).await;
                     }
                 }
                 break;
@@ -1124,11 +1156,52 @@ fn daemon_exposure_refusal(
     Some(answer)
 }
 
-/// A daemon line as the link frame: a compressed envelope for a phone that asked (`deflate`) when
-/// the line is long enough to gain (`link_deflate::frame`), else the line as it is. The envelope
-/// carries the line's text without its newline: the phone reads where it ends from its header.
-async fn daemon_frame(deflate: bool, line: Vec<u8>) -> Bytes {
-    if !deflate || line.len() < crate::link_deflate::DAEMON_MIN_BYTES {
+/// How a `daemon` channel's lines cross the link.
+enum DaemonFraming {
+    /// As text.
+    Text,
+    /// A compressed envelope per long line (`link_deflate.rs`), for a phone that asked with
+    /// `compression: "deflate"`.
+    Envelopes,
+    /// One deflate stream over every line (cmux-mobile-link `stream_deflate.rs`), for a phone
+    /// that asked with `compression: "deflate-stream"`. `None` once the compressor failed: the
+    /// stream cannot go on, and the channel ends.
+    Stream(Option<cmux_mobile_link::stream_deflate::StreamEncoder>),
+}
+
+impl DaemonFraming {
+    fn asked(args: &Value) -> Self {
+        if cmux_mobile_link::stream_deflate::asked(args) {
+            Self::Stream(Some(cmux_mobile_link::stream_deflate::StreamEncoder::new()))
+        } else if crate::link_deflate::asked(args) {
+            Self::Envelopes
+        } else {
+            Self::Text
+        }
+    }
+
+    /// A daemon line as the link frame. An envelope carries the line's text without its
+    /// newline (the phone reads where it ends from its header) and only when it is long
+    /// enough to gain (`link_deflate::frame`); the stream carries every line whole, newline
+    /// included. `None` when the stream's compressor failed: no later line could be read, so
+    /// the channel ends.
+    async fn frame(&mut self, line: Vec<u8>) -> Option<Bytes> {
+        match self {
+            Self::Text => Some(Bytes::from(line)),
+            Self::Envelopes => Some(envelope_frame(line).await),
+            Self::Stream(encoder) => {
+                let framed = encoder.as_mut().and_then(|encoder| encoder.frames(&line));
+                if framed.is_none() {
+                    *encoder = None;
+                }
+                framed
+            }
+        }
+    }
+}
+
+async fn envelope_frame(line: Vec<u8>) -> Bytes {
+    if line.len() < crate::link_deflate::DAEMON_MIN_BYTES {
         return Bytes::from(line);
     }
     let text_end = if line.last() == Some(&b'\n') { line.len() - 1 } else { line.len() };
@@ -1380,6 +1453,8 @@ async fn acpmux(
     // The phone reads compressed envelopes (`link_deflate.rs`, CMUX-563).
     let deflate = crate::link_deflate::asked(args);
     let mut message = MessageAssembler::default();
+    // What this channel's bytes are, for the minute's `chat traffic` line (`chat_traffic.rs`).
+    let mut asked = crate::chat_traffic::Asked::default();
     // The other chats' rows go at a low rate (`acpmux_row_pace.rs`).
     let mut rows = crate::acpmux_row_pace::RowPace::for_channel(args);
     let mut listening = !as_phone;
@@ -1462,6 +1537,15 @@ async fn acpmux(
                         let methodless = match &value { Value::Array(items) => items.iter().all(|item| item.get("method").is_none()), other => other.get("method").is_none() };
                         if methodless { for id in crate::acpmux_policy::response_ids(&text) { server_reply_ids.remove(&id); } }
                     }
+                    // A phone draws no time breakdown: its rows come without one (`acpmux_lean.rs`).
+                    let text = match (machine, crate::acpmux_lean::initialize(&text)) {
+                        (false, Some(lean)) => lean,
+                        _ => text,
+                    };
+                    // A phone's follow of its chat list goes on only while it may see what it
+                    // saw when it read the list (`acpmux_list_follow.rs`).
+                    let text = crate::acpmux_list_follow::request(&text, &peer.device_id, &latest).unwrap_or(text);
+                    asked.note(&text);
                     rows.note_request(&text);
                     if ws_sink.send(Message::Text(text.into())).await.is_err() {
                         break;
@@ -1481,7 +1565,9 @@ async fn acpmux(
                 let state = exposure.as_ref().map(|receiver| receiver.borrow().clone()).unwrap_or_default();
                 for text in rows.flush(std::time::Instant::now()) {
                     let Some(text) = crate::acpmux_policy::filter_response(&text, &state, &bound_sessions) else { continue };
-                    if sender.send(crate::link_deflate::frame(deflate, &text).await).await.is_err() {
+                    let framed = crate::link_deflate::frame(deflate, &text).await;
+                    crate::chat_traffic::count(&text, framed.len(), &mut asked);
+                    if sender.send(framed).await.is_err() {
                         lost = true;
                         break;
                     }
@@ -1508,7 +1594,9 @@ async fn acpmux(
                         }
                     }
                     let Some(text) = rows.take(text, std::time::Instant::now()) else { continue };
-                    if sender.send(crate::link_deflate::frame(deflate, &text).await).await.is_err() {
+                    let framed = crate::link_deflate::frame(deflate, &text).await;
+                    crate::chat_traffic::count(&text, framed.len(), &mut asked);
+                    if sender.send(framed).await.is_err() {
                         break;
                     }
                 }
@@ -1925,16 +2013,38 @@ async fn file(
     // A distinct service keeps old hosts' raw file bytes from being mistaken for
     // metadata. Read the size from this descriptor, after all confinement checks,
     // so the phone can check free storage before accepting the file's contents.
+    // The header also says when the file was last modified and which bytes follow: a phone may
+    // ask for a part (a first screen, the rest after a link drop, a seek in a video) or for no
+    // bytes at all (is my copy still this file?); `file_range`. `file` stays the whole file.
+    let range = if preview_metadata {
+        crate::file_range::Range::of(args, metadata.len(), crate::file_range::modified_millis(&metadata))
+    } else {
+        crate::file_range::Range::whole(metadata.len())
+    };
     if preview_metadata
-        && sender.send(Bytes::from(serde_json::json!({"size": metadata.len()}).to_string())).await.is_err()
+        && sender
+            .send(Bytes::from(range.header_tagged(
+                metadata.len(),
+                crate::file_range::modified_millis(&metadata),
+                Some(&crate::file_range::tag(&metadata)),
+            )))
+            .await
+            .is_err()
     {
         return Ok(());
+    }
+    let mut file = file;
+    if range.start > 0 {
+        use tokio::io::AsyncSeekExt as _;
+        file.seek(std::io::SeekFrom::Start(range.start))
+            .await
+            .map_err(|e| Refusal::new("io", e.to_string()))?;
     }
     // Any size streams (Leo: "arbitrarily large files of any type"): one buffer at a time,
     // each send waiting for room in the channel's bounded queue, so memory stays bounded
     // whatever the file's size. The read stops at the size the file had when it was
     // opened, so a file that keeps growing (a log) still ends.
-    let mut file = file.take(metadata.len());
+    let mut file = file.take(range.count);
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
         let read = file.read(&mut buffer).await.map_err(|e| Refusal::new("io", e.to_string()))?;
@@ -2352,7 +2462,8 @@ mod tests {
                 "cloud-directory-v1",
                 "cloud-acpmux-v1",
                 "needs-you-v1",
-                "appearance-v1"
+                "appearance-v1",
+                DAEMON_DEFLATE_STREAM
             ]
         );
         let launcher: crate::browser::Launcher = std::sync::Arc::new(|_| {
@@ -2369,6 +2480,7 @@ mod tests {
                 "cloud-acpmux-v1",
                 "needs-you-v1",
                 "appearance-v1",
+                DAEMON_DEFLATE_STREAM,
                 BROWSER_STREAM,
                 BROWSER_VIDEO_TRACK
             ]
@@ -2763,7 +2875,7 @@ mod session_exposure_queue_tests {
         use std::io::Read as _;
         let line = page_line(200);
         assert!(line.len() >= crate::link_deflate::DAEMON_MIN_BYTES);
-        let framed = daemon_frame(true, line.clone()).await;
+        let framed = envelope_frame(line.clone()).await;
         assert_eq!(framed[0], crate::link_deflate::MARKER);
         let text_len = u32::from_be_bytes(framed[1..5].try_into().unwrap()) as usize;
         assert_eq!(text_len, line.len() - 1, "the newline is not in the envelope");
@@ -2781,11 +2893,44 @@ mod session_exposure_queue_tests {
     #[tokio::test]
     async fn small_lines_lines_of_a_phone_that_did_not_ask_and_non_text_lines_stay_as_they_are() {
         let small = b"{\"id\":\"m1\",\"ok\":true}\n".to_vec();
-        assert_eq!(&daemon_frame(true, small.clone()).await[..], &small[..]);
+        assert_eq!(&envelope_frame(small.clone()).await[..], &small[..]);
         let large = page_line(200);
-        assert_eq!(&daemon_frame(false, large.clone()).await[..], &large[..]);
+        assert_eq!(&DaemonFraming::Text.frame(large.clone()).await.unwrap()[..], &large[..]);
         let mut binary = vec![0xFF; crate::link_deflate::DAEMON_MIN_BYTES + 10];
         binary.push(b'\n');
-        assert_eq!(&daemon_frame(true, binary.clone()).await[..], &binary[..]);
+        assert_eq!(&envelope_frame(binary.clone()).await[..], &binary[..]);
+    }
+
+    #[tokio::test]
+    async fn a_terminal_channel_that_asks_gets_every_line_in_one_deflate_stream() {
+        use cmux_mobile_link::stream_deflate::{MARKER, StreamDecoder};
+        let mut framing = DaemonFraming::asked(&serde_json::json!({"compression": "deflate-stream"}));
+        assert!(matches!(framing, DaemonFraming::Stream(Some(_))));
+        let mut decoder = StreamDecoder::new();
+        let (mut wire_bytes, mut text_bytes) = (0, 0);
+        for index in 0..200 {
+            // A screen redraw as the daemon sends it: PTY bytes in base64, alike from one to the next.
+            let screen = format!(
+                "\u{1b}[{};1H\u{1b}[38;5;246m    let value = {index};\u{1b}[0m\u{1b}[K",
+                index % 45 + 1
+            );
+            let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, screen);
+            let mut line = format!(r#"{{"event":"output","surface":12,"data":"{data}"}}"#).into_bytes();
+            line.push(b'\n');
+            let frame = framing.frame(line.clone()).await.unwrap();
+            assert_eq!(frame[0], MARKER);
+            let mut out = Vec::new();
+            decoder.feed(&frame, &mut out).unwrap();
+            assert_eq!(out, line, "line {index} reads whole from its own frame");
+            wire_bytes += frame.len();
+            text_bytes += line.len();
+        }
+        assert!(wire_bytes * 3 < text_bytes, "{wire_bytes} of {text_bytes}");
+        // A phone that asks for nothing, or for envelopes, gets what it got before.
+        assert!(matches!(DaemonFraming::asked(&serde_json::json!({})), DaemonFraming::Text));
+        assert!(matches!(
+            DaemonFraming::asked(&serde_json::json!({"compression": "deflate"})),
+            DaemonFraming::Envelopes
+        ));
     }
 }

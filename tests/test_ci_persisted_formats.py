@@ -22,6 +22,8 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 REGISTRY = """
+unreviewed_max = 1
+
 [[format]]
 file = "crates/host/src/lib.rs"
 const = "RECORD_VERSION"
@@ -50,6 +52,8 @@ policy = "unreviewed"
 SWIFT = "Packages/Shared/Kit/Sources/Kit/Store.swift"
 WEB = "webviews/src/pane/width.ts"
 APP_REGISTRY = """
+unreviewed_max = 1
+
 [[format]]
 file = "Packages/Shared/Kit/Sources/Kit/Store.swift"
 const = "recordVersion"
@@ -214,7 +218,7 @@ class PersistedFormatsTest(unittest.TestCase):
         self.assertEqual(self.errors(), [])
         self.write(SWIFT, "struct Store {\n    private static let recordVersion = 3\n}\n")
         self.assert_error("recordVersion changed from 2 to 3 while the format is unreviewed")
-        self.write("persisted-formats/formats.toml", APP_REGISTRY.replace(
+        self.write("persisted-formats/formats.toml", APP_REGISTRY.replace("unreviewed_max = 1", "unreviewed_max = 0").replace(
             'policy = "unreviewed"\n', 'policy = "migrate"\nfloor = 2\nfixtures = "store"\ntest = "testLoadsEveryStore"\n'
             'downgrade = "refuses"\ndowngrade_note = "a v2 build sees version 3 and leaves the file alone"\n', 1))
         self.assert_error("no fixture of version 3 in persisted-formats/store")
