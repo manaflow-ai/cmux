@@ -352,6 +352,7 @@ fn agent_group(
 }
 
 /// How long an open waits for another open's grouping step: a list and a create, milliseconds.
+// timeout: a bound on waiting for another open's grouping step, not a request; past it grouping goes on unlocked.
 const AGENT_GROUP_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Takes the user's agent-tab-group lock (`agent-groups.lock` in `dir`, one file whatever the
