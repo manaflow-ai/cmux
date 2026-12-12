@@ -176,7 +176,7 @@ const CACHE_BOUND: std::time::Duration = std::time::Duration::from_secs(2);
 /// Where the proxy keeps the credentials git approved, or `None` with no home.
 pub fn cache_socket() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").filter(|h| !h.is_empty())?;
-    Some(PathBuf::from(home).join(".cache/cmux/git-cache-credential/socket"))
+    Some(PathBuf::from(home).join(".cache/cmux-git-cache/credential/socket"))
 }
 
 /// `git credential-cache --socket SOCKET --timeout CACHE_TTL_S VERB` (get, store, erase).
