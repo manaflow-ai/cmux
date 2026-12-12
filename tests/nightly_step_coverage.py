@@ -26,7 +26,7 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 HEADER = Path(".github") / "nightly-step-coverage.json"
 ENTRIES = Path(".github") / "nightly-step-coverage.d"
 KEY_FIELDS = ("workflow", "job", "step")
@@ -82,7 +82,7 @@ def layout_problems(root: Path = ROOT) -> list:
     extra = sorted(set(header) - {"roots", "gates", "note"})
     if extra:
         problems.append(f"{HEADER}: holds {extra}; it keeps only roots, gates and note. Each step's entry is its "
-                        f"own file in {ENTRIES}/ (RFD 0212; `python3 scripts/ci/nightly_step_coverage.py split` "
+                        f"own file in {ENTRIES}/ (RFD 0212; `python3 tests/nightly_step_coverage.py split` "
                         "moves them)")
     seen = {}
     for name, key, _ in _read_entries(root, problems):

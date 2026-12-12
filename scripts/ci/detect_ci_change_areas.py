@@ -675,17 +675,13 @@ _IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
 
 
 def _is_github_table(path: str) -> bool:
-    """A `.github/NAME.EXT` table (EXT in _GITHUB_TABLE_SUFFIXES), an entry of a `.github/NAME.d/` entry
-    directory (RFD 0212: one file per entry, as .github/nightly-step-coverage.d/), or an image anywhere under
-    .github/ outside workflows/ and actions/: data whatever it names, so the next one needs no _NON_RUNNING_FILES
-    line."""
+    """A `.github/NAME.EXT` table (EXT in _GITHUB_TABLE_SUFFIXES) or an image anywhere under .github/ outside
+    workflows/ and actions/: data whatever it names, so the next one needs no _NON_RUNNING_FILES line."""
     if not path.startswith(".github/") or path.startswith((".github/workflows/", ".github/actions/")):
         return False
     if path.endswith(_IMAGE_SUFFIXES):
         return True
-    parts = path.split("/")
-    entry_dir = len(parts) == 3 and parts[1].endswith(".d")
-    return (path.count("/") == 1 or entry_dir) and path.endswith(_GITHUB_TABLE_SUFFIXES)
+    return path.count("/") == 1 and path.endswith(_GITHUB_TABLE_SUFFIXES)
 
 
 def _is_run_request_file(path: str) -> bool:

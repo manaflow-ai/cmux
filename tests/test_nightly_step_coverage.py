@@ -4,7 +4,7 @@
 The registry keys every step of nightly.yml and the local reusable workflows it calls by job id and
 step name ("uses: <action>" if unnamed), one file per step (RFD 0212, conflict-free by construction):
 `.github/nightly-step-coverage.d/<slug>.json` holds {"workflow", "job", "step"} and the entry,
-`.github/nightly-step-coverage.json` only "roots" and "gates" (scripts/ci/nightly_step_coverage.py).
+`.github/nightly-step-coverage.json` only "roots" and "gates" (tests/nightly_step_coverage.py).
 The entry is
 {"pr": "<workflow>:<job>:<step>"} (that step runs the same check for a
 feat-cmux-next pull request), {"table": "<ci/steps.toml step>"} (a step-table step
@@ -42,8 +42,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import ci_steps  # noqa: E402
 import detect_linux_guard_changes  # noqa: E402
-import nightly_step_coverage  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
+import nightly_step_coverage  # noqa: E402
 import workflow_jobs  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
