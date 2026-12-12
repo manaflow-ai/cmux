@@ -426,6 +426,21 @@ pub async fn login(
         }
         _ => bail!("{}", not_acp(id, profile).unwrap_or_default()),
     }
+    if method.is_none()
+        && let Some(argv) = crate::registry::copilot_login_argv(id, &profile.argv)
+    {
+        let code = terminal(&argv, &resolved(profile)?.env)?;
+        if code != 0 {
+            bail!("Copilot login stopped before it finished (exit {code})");
+        }
+        // Reconnect to the actual profile. An exit code alone cannot tell us
+        // whether a fresh ACP chat can use the login.
+        let mut started = start(id, profile, timeout).await?;
+        if let Err(reason) = session_new(&mut started, timeout).await? {
+            bail!("{id}: still not signed in after Copilot login: {reason}");
+        }
+        return Ok(format!("{id}: signed in"));
+    }
     if codex_bridge(profile) {
         if let Some(m) = method {
             bail!("{id} signs in with `codex login`; it has no sign-in method {m:?}");
