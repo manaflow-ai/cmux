@@ -152,8 +152,11 @@ fn notice(text: &str) {
         .stderr(cmux_process::Stdio::null())
         .spawn();
     if let Ok(mut child) = child
-        && matches!(child.wait_timeout(Duration::from_secs(10)), Ok(None))
-    // timeout: resize cleanup escalates after the child ignores its grace
+        && matches!(
+            // timeout: resize cleanup escalates after the child ignores its grace
+            child.wait_timeout(Duration::from_secs(10)),
+            Ok(None)
+        )
     {
         let _ = child.kill();
         let _ = child.wait();
