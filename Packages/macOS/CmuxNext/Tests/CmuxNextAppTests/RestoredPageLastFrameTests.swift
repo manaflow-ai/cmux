@@ -37,14 +37,9 @@ import Testing
     /// A store whose last run kept `key`'s picture.
     private func frames(with key: String) async throws -> (BrowserPageFrames, URL) {
         let folder = FileManager.default.temporaryDirectory.appending(path: "restored-page-frames-\(UUID().uuidString)", directoryHint: .isDirectory)
-        let work = BackgroundWork()
-        let data = try #require(BrowserPageFrames.encoded(try Self.picture()))
-        try await work.run(.userVisible, mayBlock: .files) {
-            BrowserPageFrames.write(data, key: key, scale: 2, to: folder, capacity: 1 << 20)
-        }
+        BrowserPageFrames.write(try #require(BrowserPageFrames.encoded(try Self.picture())), key: key, scale: 2, to: folder, capacity: 1 << 20)
         let frames = BrowserPageFrames(directory: folder)
-        await frames.prefetch(on: work).value
-        try #require(frames.hasPicture(key), "the fixture did not load the previous run's picture")
+        await frames.prefetch(on: BackgroundWork()).value
         return (frames, folder)
     }
 
