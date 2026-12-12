@@ -21,10 +21,12 @@
 //!
 //! A wake (every chat that closes wakes the worker) costs one `statvfs`, no walk, while the store is
 //! clearly under its cap ([`Hub::relieve_store_pressure`]): the last walk, at most [`CHECK_EVERY`]
-//! old, plus what the disk filled since, bounds the store from above (and the disk's used bytes,
-//! when those are under the relief line). Only a bound over the cap, or no walk in [`CHECK_EVERY`],
-//! walks again. Before (NIGHTLY 4619889819901, 2026-11-28), each measurement walked the whole
-//! store: a daemon taking over 646 chats spent most of a core walking 20 000 files.
+//! old, plus what the disk filled since, estimates the store (capped by the disk's used bytes when
+//! those are under the relief line). It is an upper bound unless other files on the disk shrank
+//! since the walk; the walk every [`CHECK_EVERY`] puts that right. Only an estimate over the cap,
+//! or no walk in [`CHECK_EVERY`], walks again. Before (NIGHTLY 4619889819901, 2026-11-28), each
+//! measurement walked the whole store: a daemon taking over 646 chats spent most of a core walking
+//! 20 000 files.
 //!
 //! Nothing is deleted: every chat still opens, lists and resumes. Open and idle chats are never
 //! touched. It stops when the store is back under [`RELIEF`] of its cap and the disk has the
@@ -275,10 +277,11 @@ impl Hub {
         Some(pressure)
     }
 
-    /// A wake's measure (module docs): one `statvfs`, and the store's bytes bounded from above
-    /// with no walk: by the disk's used bytes when those are under the relief line, else by the
-    /// last walk (at most [`CHECK_EVERY`] old) plus what the disk filled since. None: no store to
-    /// measure, or the bound needs a walk (none recent, or it is over the cap).
+    /// A wake's measure (module docs): one `statvfs`, and the store's bytes estimated with no walk
+    /// (an upper bound unless other files on the disk shrank since the walk): by the disk's used
+    /// bytes when those are under the relief line, else by the last walk (at most [`CHECK_EVERY`]
+    /// old) plus what the disk filled since. None: no store to measure, or the estimate needs a
+    /// walk (none recent, or it is over the cap).
     fn store_pressure_bound(&self, store: &crate::config::StoreConfig) -> Option<Pressure> {
         let mut space = self.store_space(store, None)?;
         let Some(cap) = space.cap else { return Some(space) };

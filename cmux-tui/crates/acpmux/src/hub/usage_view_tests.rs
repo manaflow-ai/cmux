@@ -740,9 +740,36 @@ async fn a_chat_is_read_from_the_home_its_spawn_runs_it_with() {
 /// most of a core on it. The file's parse is now kept while the file is unchanged: a pass over 40
 /// chats parses it at most once, and a changed file is read at the next pass.
 ///
-/// Sets `CMUX_NEXT_CONFIG_FILE` for its process: nextest runs each test in its own.
+/// The check sets `CMUX_NEXT_CONFIG_FILE` and counts every parse in its process, so it runs in a
+/// child of this test binary, alone
+/// ([`a_pass_parses_the_settings_file_once_not_once_per_chat_child`]): under `cargo test` other
+/// tests run beside it, would read its settings file and add their parses.
+#[test]
+fn a_pass_parses_the_settings_file_once_not_once_per_chat() {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "hub::usage_view::tests::a_pass_parses_the_settings_file_once_not_once_per_chat_child",
+        ])
+        .args(["--nocapture", "--test-threads", "1"])
+        .env("ACPMUX_TEST_SETTINGS_PARSES_CHILD", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// [`a_pass_parses_the_settings_file_once_not_once_per_chat`]'s check, in a process of its own;
+/// outside one it has nothing to check.
 #[tokio::test]
-async fn a_pass_parses_the_settings_file_once_not_once_per_chat() {
+async fn a_pass_parses_the_settings_file_once_not_once_per_chat_child() {
+    if std::env::var_os("ACPMUX_TEST_SETTINGS_PARSES_CHILD").is_none() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let settings = dir.path().join("cmux-next.json");
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
@@ -753,7 +780,8 @@ async fn a_pass_parses_the_settings_file_once_not_once_per_chat() {
         std::thread::sleep(std::time::Duration::from_millis(2_100));
     };
     write("// settings\n{\"agents.promptCache\": \"5m\"}\n");
-    // SAFETY: nextest runs this test alone in its process; nothing else reads the environment now.
+    // SAFETY: this child process runs this one test (`--exact`, one thread); nothing else reads
+    // the environment now.
     unsafe { std::env::set_var(crate::user_settings::CONFIG_OVERRIDE, &settings) };
 
     let mut cfg = Config::default();

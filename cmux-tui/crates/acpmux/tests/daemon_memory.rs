@@ -1198,7 +1198,7 @@ fn a_hundred_thousand_settled_deliveries_do_not_stay_in_memory() {
 /// does, each stays under `ACPMUX_LISTING_CPU_PERCENT` (default 40). Prints `acpmux-settle: {...}`
 /// with each number. The CI gate for both causes is deterministic: their counts
 /// (`a_pass_parses_the_settings_file_once_not_once_per_chat`,
-/// `wakes_walk_the_store_once_and_a_pass_that_cannot_relieve_it_does_not_repeat`).
+/// `wakes_under_the_cap_walk_the_store_once`).
 ///
 /// `cargo nextest run -p acpmux --test daemon_memory --run-ignored only --no-capture -E
 /// 'test(=a_daemon_over_600_chats_settles_and_then_idles)'`
