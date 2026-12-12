@@ -46,10 +46,15 @@ class NightlyShelfWarmTarget(unittest.TestCase):
         self.assertIn('fleet_rust_target_dir app-store-shelf "" "$PWD/cmux-tui"', script)
         # An empty target dir in the workspace would take the link inside it.
         self.assertLess(script.index("mv cmux-tui/target"), script.index('ln -sfn "$dir/target" cmux-tui/target'))
-        # Registry crates are fingerprinted by their absolute source path: CARGO_HOME must be stable too. Either the
-        # per-slot $dir/cargo-home or the per-host $cargo_home the R2 seed keys under (cmux-infra ci-stable 00f7c92743,
-        # which RFD 0284's overlay lays over scripts/ci on a PR: the old literal turned every nightly.yml PR red).
-        self.assertRegex(script, r'echo "CARGO_HOME=\$(dir/cargo-home|cargo_home)" >> "\$GITHUB_ENV"')
+        # Registry crates are fingerprinted by their absolute source path: CARGO_HOME must be stable too. cmux-infra's
+        # ci-stable copy (RFD 0284 overlay) moved it to one per-host <root>/app-store-shelf/cargo-home
+        # (its detector: tests/test_shelf_cargo_home_canonical.py); either stable path passes here.
+        self.assertTrue(
+            'echo "CARGO_HOME=$dir/cargo-home" >> "$GITHUB_ENV"' in script
+            or ('cargo_home="${dir%/*/*}/cargo-home"' in script
+                and 'echo "CARGO_HOME=$cargo_home" >> "$GITHUB_ENV"' in script),
+            "the shelf step must write a stable CARGO_HOME to GITHUB_ENV",
+        )
 
     def test_the_check_reads_target_debug_and_the_key_skips_a_warm_target(self) -> None:
         self.assertIn("-d target/debug", (ROOT / "scripts/ci/app-store-shelf-check.sh").read_text())
