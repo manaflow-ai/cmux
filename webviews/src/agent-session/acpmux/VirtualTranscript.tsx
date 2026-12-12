@@ -3506,6 +3506,11 @@ function TranscriptView({
     followRef.current(false);
   }, []);
   const [, roomTaken] = useReducer((count: number) => count + 1, 0);
+  /// The reader's own scroll down brought the view back to the latest row: the room held while they were
+  /// away is theirs to keep (`roomUnderRows` `fresh`), whatever let its mark go meanwhile (a send).
+  const markReaderReturned = useCallback(() => {
+    if (!heldRoom.current.reader.followed) heldRoom.current.reader = { ...heldRoom.current.reader, left: true };
+  }, []);
   /// Gives the room under the last row the stack's height again at once, before Jump to latest
   /// follows (`room` below).
   const takeRoom = useCallback(() => {
@@ -6838,6 +6843,12 @@ function TranscriptView({
     const atEnd = next >= node.scrollHeight - node.clientHeight - FOLLOW_BOTTOM_DEADBAND_PX;
     const readerReachedBottom =
       !programmatic && readerMovedDown && next > was.top + 0.5 && (measured.atLatest || atEnd);
+    // The reader's own scroll back to the end keeps the room they came down to (`heldRoom.reader`), as
+    // the move up that left it does: the rows fill it. A send made while scrolled up let that mark go,
+    // so the next pass cut the room to the stack's and the browser clamped the offset up under the
+    // reader (Leo, 2026-11-29: "i scroll to the bottom it jolts me up a bit ... it should just
+    // calculate my scrollable allotment initially OR just not jolt and force me up").
+    if (readerReachedBottom && !followingRef.current) markReaderReturned();
     scrolledTo.current = {
       top: next,
       atLatest: recentUp || (movedUp && !measured.atLatest) ? false : followingRef.current || readerReachedBottom,
@@ -7185,6 +7196,7 @@ function TranscriptView({
         node.scrollTop >= node.scrollHeight - node.clientHeight - FOLLOW_BOTTOM_DEADBAND_PX
       ) {
         scrolledTo.current = { top: node.scrollTop, atLatest: true };
+        markReaderReturned();
         followRef.current(true, "reader-end");
         followRequest.current = intent.request();
       }
