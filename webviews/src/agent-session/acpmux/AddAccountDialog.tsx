@@ -465,7 +465,15 @@ export function AddAccountPanel({
     <div className="acpmux-add-account-signin" data-testid="add-account-signin">
       {header}
       <div className="acpmux-add-account-signin-body">
-        <DeviceSignInCard family={running.family} view={running.view} look="inline" {...session.card} />
+        <DeviceSignInCard
+          family={running.family}
+          view={running.view}
+          look="inline"
+          {...session.card}
+          // A retry here is the same add again. The card's own retry names the account the failed
+          // start made, which this Mac's sign-in refuses: every "Try Again" then failed at once.
+          onRetry={submit}
+        />
       </div>
     </div>
   ) : (

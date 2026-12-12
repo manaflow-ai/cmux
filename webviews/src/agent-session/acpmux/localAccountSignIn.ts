@@ -84,7 +84,7 @@ export function localAccountSignIn({ client, openURL, onSignedIn }: Options): Ac
         case ACCOUNT_ACTIONS.start: {
           const family = params.family;
           if (!family || params.account) return { ok: false, error: { reason: "unsupported" } };
-          // A one-login family names no account: the daemon refuses a name with it.
+          // A one-login family adds no account, so its start carries no name.
           const own = signsInOwnLogin(family);
           if (!own && !signsInInPlace(family)) return { ok: false, error: { reason: "unsupported" } };
           const step = await call((live) => live.accountSignInStart(family, undefined, own ? undefined : params.name));
