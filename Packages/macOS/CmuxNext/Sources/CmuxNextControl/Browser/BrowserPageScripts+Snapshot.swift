@@ -125,11 +125,16 @@ extension BrowserPageScripts {
           while (w && w !== window && w.frameElement) { const f = w.frameElement.getBoundingClientRect(); ox += f.left; oy += f.top; w = w.parent; }
           const left = r.left + ox, top = r.top + oy; return top + r.height <= 0 || top >= window.innerHeight || left + r.width <= 0 || left >= window.innerWidth; } catch (_) { return false; } };
         let next = window.__cmuxRefNext || 1; window.__cmuxRefInfo = window.__cmuxRefInfo || {}; const refs = {}; const lines = [];
-        const refOf = (el) => { const old = el.getAttribute('data-cmux-ref'); return old && /^e\d+$/.test(old) ? old : 'e' + (next++); };
+        window.__cmuxRefEl = window.__cmuxRefEl || {}; const used = new Set();
+        const refOf = (el, role, name) => { const old = el.getAttribute('data-cmux-ref'); let ref = null;
+          if (old && /^e\d+$/.test(old) && !used.has(old)) { const was = window.__cmuxRefInfo[old]; const wr = window.__cmuxRefEl[old];
+            if (was && was.role === role && was.name === name && wr && wr.deref() === el) ref = old; }
+          if (!ref) ref = 'e' + (next++);
+          used.add(ref); window.__cmuxRefEl[ref] = new WeakRef(el); return ref; };
         const emit = (el, role, depth, pointer) => {
-          const ref = refOf(el);
-          el.setAttribute('data-cmux-ref', ref);
           const name = clip(nameOf(el, role));
+          const ref = refOf(el, role, name);
+          el.setAttribute('data-cmux-ref', ref);
           const info = { role, name };
           const marks = stateOf(el, role, info);
           const value = clip(valueOf(el, role));
@@ -141,9 +146,9 @@ extension BrowserPageScripts {
         const options = (el, depth) => {
           const all = Array.from(el.options || []);
           for (const o of all.slice(0, 20)) {
-            const ref = refOf(o);
-            o.setAttribute('data-cmux-ref', ref);
             const name = clip(squash(o.label || o.textContent));
+            const ref = refOf(o, 'option', name);
+            o.setAttribute('data-cmux-ref', ref);
             const info = { role: 'option', name, value: o.value };
             const marks = [];
             if (o.selected) { info.selected = true; marks.push('selected'); }

@@ -18,15 +18,15 @@ or `browser_*` tools first, which may not list it.
 ```
 cmux browser tab_ID snapshot                       # outline with refs (e1, e2 ...)
 cmux browser tab_ID click 'text=Save'              # CSS, text=, role=button[name="Save"], or a ref
-cmux browser tab_ID type 'role=combobox[name="Channel"]' 'general'   # real per-key events
+cmux browser tab_ID type 'role=combobox[name="Channel"]' 'general'   # per-key keydown/keypress/input/keyup
 cmux browser tab_ID press Enter
 cmux browser tab_ID screenshot --out /tmp/shot.png
 ```
 
-- `click` presses, focuses and releases like a person; `type` sends trusted key events, and the field keeps focus
+- `click` presses, focuses and releases like a person; `type` sends key events (native when the tab has a window) into an input, textarea or editable area, and the field keeps focus
   between calls, so click then type then press works across separate commands.
-- A ref (`e3`) stays on its element across snapshots and re-resolves by role and name if the element was replaced.
-- `screenshot` works on tabs in the agent profile and tabs you opened; password, card and stored-key fields are
+- A ref (`e3`) stays on its element across snapshots and re-resolves by exact role and name if the element was replaced and only one matches.
+- `screenshot` works on tabs of the agent's own browser profile, never the person's; password, card and stored-key fields are
   hidden in it. On the person's own tabs read with `snapshot`.
 
 ## Pick the surface

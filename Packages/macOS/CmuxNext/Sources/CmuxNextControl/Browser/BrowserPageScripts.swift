@@ -57,7 +57,8 @@ enum BrowserPageScripts {
           const name = m[2] != null ? m[2].replace(/\\(.)/g, '$1') : (m[3] != null ? m[3] : (m[4] || '')); return cmuxByRoleName(m[1].toLowerCase(), cmuxSq(name), !!m[5]); };
         const cmuxResolve = (raw, ref) => {
           if (/^e\d+$/.test(ref)) { const hit = cmuxDeep(document, '[data-cmux-ref="' + ref + '"]', 0); if (hit) return hit;
-            const info = (window.__cmuxRefInfo || {})[ref]; return info && info.role ? cmuxByRoleName(info.role, info.name, false) : null; }
+            const info = (window.__cmuxRefInfo || {})[ref]; if (!info || !info.role || !info.name) return null;
+            const same = cmuxAll(document, [], 0).filter((e) => cmuxRoleOf(e) === info.role && cmuxNameOf(e) === info.name); return same.length === 1 ? same[0] : null; }
           let m;
           if ((m = /^text=([\s\S]*)$/.exec(raw))) return cmuxByText(m[1]);
           if ((m = /^role=([\s\S]*)$/.exec(raw))) return cmuxByRole(m[1]);
@@ -140,11 +141,16 @@ enum BrowserPageScripts {
     /// Focuses the element and puts the caret at its end; answers its rect. What a keyed `type` starts from.
     static func focusForTyping(_ selector: String) -> String {
         wrap(find(selector) + """
-        el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const at = cmuxAt(el);
-        if (el.disabled || el.readOnly) { return { error: 'Element takes no text: ' + raw, code: 'not_editable' }; }
-        try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
-        try { if (typeof el.setSelectionRange === 'function' && el.type !== 'number' && el.type !== 'email') { const n = (el.value || '').length; el.setSelectionRange(n, n); }
-          else if (el.isContentEditable) { const d = el.ownerDocument, s = d.defaultView.getSelection(), r = d.createRange(); r.selectNodeContents(el); r.collapse(false); s.removeAllRanges(); s.addRange(r); } } catch (_) {}
+        const editable = (e) => !!e && !e.disabled && !e.readOnly && (e.isContentEditable || e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && !/^(button|submit|reset|checkbox|radio|image|file|range|color|hidden)$/i.test(e.type || 'text')));
+        let target = el;
+        if (!editable(target)) { const inner = cmuxAll(target.shadowRoot || target, [], 0).find(editable); if (inner) target = inner; }
+        if (!editable(target)) { return { error: 'Element takes no text: ' + raw + ' (it is not an input, textarea or editable area; click it, snapshot, and type into the field that opens)', code: 'not_editable' }; }
+        target.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const at = cmuxAt(target);
+        try { target.focus({ preventScroll: true }); } catch (_) { target.focus(); }
+        let act = target.ownerDocument.activeElement; while (act && act.shadowRoot && act.shadowRoot.activeElement) act = act.shadowRoot.activeElement;
+        if (act !== target && !target.contains(act)) { return { error: 'The element did not take focus: ' + raw, code: 'not_editable' }; }
+        try { if (typeof target.setSelectionRange === 'function' && target.type !== 'number' && target.type !== 'email') { const n = (target.value || '').length; target.setSelectionRange(n, n); }
+          else if (target.isContentEditable) { const d = target.ownerDocument, sel = d.defaultView.getSelection(), r = d.createRange(); r.selectNodeContents(target); r.collapse(false); sel.removeAllRanges(); sel.addRange(r); } } catch (_) {}
         return { value: true, at };
         """)
     }
@@ -180,30 +186,52 @@ enum BrowserPageScripts {
 
     /// Marks a field filled with a stored key, so a page capture hides it.
     static func markSecret(_ selector: String) -> String {
-        wrap(find(selector) + "el.setAttribute('data-cmux-secret', '1'); return { value: true };")
+        wrap(find(selector) + """
+        el.setAttribute('data-cmux-secret', '1');
+        const list = window.__cmuxSecretSel = window.__cmuxSecretSel || []; if (list.indexOf(raw) < 0 && list.length < 64) list.push(raw);
+        return { value: true };
+        """)
     }
 
-    /// Hides what an agent's capture must not show: password, one-time-code and card fields, a field filled
-    /// with a stored key, and every frame the page cannot see into (its fields cannot be told apart).
-    static let captureMask = wrap("""
-        const css = 'input[type=password],input[autocomplete~=one-time-code],input[autocomplete^=cc-],[data-cmux-secret]{visibility:hidden!important}';
-        const docs = [document];
-        for (let i = 0; i < docs.length && i < 64; i++) { const d = docs[i];
-          let s = d.getElementById('cmux-capture-mask'); if (!s) { s = d.createElement('style'); s.id = 'cmux-capture-mask'; (d.head || d.documentElement).appendChild(s); }
-          s.textContent = css;
-          for (const f of d.querySelectorAll('iframe,frame')) { let inner = null; try { inner = f.contentDocument; } catch (_) {}
-            if (inner) { docs.push(inner); } else { f.setAttribute('data-cmux-capture-hidden', f.style.visibility || ' '); f.style.setProperty('visibility', 'hidden', 'important'); } } }
-        return true;
+    /// Hides what an agent's capture must not show, element by element (a page style rule is dropped by a
+    /// strict CSP and stops at shadow roots): password, one-time-code, new/current-password and card
+    /// (`cc-`) fields, a field once a password, a field filled with a stored key (looked up again by its
+    /// selector after a re-render), and every frame the page cannot see into. A watcher masks what the page
+    /// adds meanwhile; masks are counted so two shots cannot unmask each other. Every masked element is
+    /// checked in its computed style; a failure unmasks and answers an error, and the shot is refused.
+    static let captureMask = wrap(deepQuery + locators + """
+        const st = window.__cmuxMask = window.__cmuxMask || { n: 0, saved: new Map(), seen: new WeakSet(), obs: [] };
+        const sensitive = (e) => { if (st.seen.has(e)) return true; if (e.hasAttribute && e.hasAttribute('data-cmux-secret')) return true;
+          if (e.tagName !== 'INPUT' && e.tagName !== 'TEXTAREA') return false;
+          if ((e.type || '').toLowerCase() === 'password') return true;
+          return (e.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/).some((t) => t === 'one-time-code' || t === 'new-password' || t === 'current-password' || t.indexOf('cc-') >= 0); };
+        const hide = (e) => { if (!st.saved.has(e)) { st.saved.set(e, [e.style.getPropertyValue('visibility'), e.style.getPropertyPriority('visibility')]); }
+          e.style.setProperty('visibility', 'hidden', 'important'); };
+        let tooMany = false;
+        const pass = () => { const all = cmuxAll(document, [], 0); const frames = all.filter((e) => e.tagName === 'IFRAME' || e.tagName === 'FRAME');
+          if (frames.length > 64) { tooMany = true; return; }
+          for (const e of all) { if (sensitive(e)) { st.seen.add(e); hide(e); } }
+          for (const f of frames) { let d = null; try { d = f.contentDocument; } catch (_) {} if (!d) hide(f); }
+          for (const sel of (window.__cmuxSecretSel || [])) { try { const e = cmuxResolve(sel, sel); if (e) { st.seen.add(e); hide(e); } } catch (_) {} } };
+        const watch = () => { const roots = [document]; for (const e of cmuxAll(document, [], 0)) { if (e.shadowRoot) roots.push(e.shadowRoot); if (e.tagName === 'IFRAME' || e.tagName === 'FRAME') { try { if (e.contentDocument) roots.push(e.contentDocument); } catch (_) {} } }
+          for (const r of roots) { if (r.__cmuxMaskWatched) continue; r.__cmuxMaskWatched = true; const o = new MutationObserver(() => { if (st.n > 0) pass(); });
+            o.observe(r, { subtree: true, childList: true, attributes: true, attributeFilter: ['type', 'autocomplete', 'data-cmux-secret', 'style'] }); st.obs.push([o, r]); } };
+        const undo = () => { for (const [o, r] of st.obs) { o.disconnect(); r.__cmuxMaskWatched = false; } st.obs = [];
+          for (const [e, was] of st.saved) { if (was[0]) e.style.setProperty('visibility', was[0], was[1]); else e.style.removeProperty('visibility'); } st.saved = new Map(); };
+        st.n++;
+        if (st.n === 1) { pass(); watch(); }
+        let bad = tooMany ? 'more than 64 frames' : '';
+        if (!bad) { for (const [e] of st.saved) { let v = ''; try { v = e.ownerDocument.defaultView.getComputedStyle(e).visibility; } catch (_) {} if (v !== 'hidden') { bad = 'a masked field is still visible'; break; } } }
+        if (bad) { st.n = 0; undo(); return { error: 'Screenshot refused: ' + bad, code: 'capture_unmasked' }; }
+        return { value: true };
         """)
 
     static let captureUnmask = wrap("""
-        const docs = [document];
-        for (let i = 0; i < docs.length && i < 64; i++) { const d = docs[i];
-          const s = d.getElementById('cmux-capture-mask'); if (s) s.remove();
-          for (const f of d.querySelectorAll('iframe,frame')) { let inner = null; try { inner = f.contentDocument; } catch (_) {}
-            if (inner) { docs.push(inner); }
-            const was = f.getAttribute('data-cmux-capture-hidden'); if (was !== null) { f.removeAttribute('data-cmux-capture-hidden'); if (was.trim()) f.style.visibility = was; else f.style.removeProperty('visibility'); } } }
-        return true;
+        const st = window.__cmuxMask; if (!st || st.n === 0) { return { value: true }; }
+        st.n--; if (st.n > 0) { return { value: true }; }
+        for (const [o, r] of st.obs) { o.disconnect(); r.__cmuxMaskWatched = false; } st.obs = [];
+        for (const [e, was] of st.saved) { if (was[0]) e.style.setProperty('visibility', was[0], was[1]); else e.style.removeProperty('visibility'); } st.saved = new Map();
+        return { value: true };
         """)
 
     static func text(_ selector: String, _ text: String?) -> String {
