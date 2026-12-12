@@ -96,6 +96,12 @@ impl Owed {
             self.count.fetch_add(1, Ordering::SeqCst);
         }
     }
+
+    fn unmark(&self) {
+        if self.on.swap(false, Ordering::SeqCst) {
+            self.count.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
 }
 
 impl Drop for Owed {
@@ -340,9 +346,12 @@ impl InFlight {
         let Some(claim) = ticket.claim.as_ref() else {
             return true;
         };
+        // Counted owed before its entry leaves the map: a capture that finds the map without it
+        // finds it owed (`Self::running_unless_owed`), never neither while its answer is unqueued.
+        ticket.owed.mark();
         let sends = self.claim(claim);
-        if sends {
-            ticket.owed.mark();
+        if !sends {
+            ticket.owed.unmark();
         }
         sends
     }
@@ -353,7 +362,16 @@ impl InFlight {
         self.owed.load(Ordering::SeqCst)
     }
 
+    /// The ids still running, or None while an answer taken off the map is not queued yet. The
+    /// map is read before the count: [`Self::finish`] counts an answer owed before it takes its
+    /// entry, so an answer read in neither is queued already.
+    pub(crate) fn running_unless_owed(&self) -> Option<Vec<Id>> {
+        let running: Vec<Id> = self.map().values().map(|entry| entry.id.clone()).collect();
+        (self.owed() == 0).then_some(running)
+    }
+
     /// Whether no request is in flight.
+    #[cfg(test)]
     pub(crate) fn is_idle(&self) -> bool {
         self.map().is_empty()
     }
