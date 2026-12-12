@@ -107,7 +107,7 @@ struct Setup {
     raise_refresh: bool,
 }
 
-/// The session's profile: the viewer's choice, else `--encode-profile`, else standard. A
+/// The starting profile: the viewer's choice, else `--encode-profile`, else standard. A
 /// profile this host does not know runs standard, so a newer viewer still gets a picture.
 fn session_profile(opts: &Opts, setup: &Setup) -> Result<EncodeProfile, String> {
     match setup.encode_profile.as_deref() {
@@ -318,6 +318,10 @@ impl Carrier for ServeCarrier {
 
     fn path_rtt_us(&self) -> Option<u64> {
         self.link.path_rtt_us()
+    }
+
+    fn auto_ultra_route(&self) -> Option<(u64, bool)> {
+        self.link.auto_ultra_route()
     }
 
     fn media_queue_stats(&self) -> Option<MediaQueueStats> {
@@ -536,7 +540,7 @@ fn session_cfg(
     // The viewer's rate wins; else the display's refresh rate (60 when it cannot be read).
     let max_fps = setup.max_fps.unwrap_or_else(|| crate::desktop::default_max_fps(&display));
     // Ultra (the viewer's choice or `--encode-profile ultra`): frames at that rate up to 120,
-    // a higher ceiling, and the encoder's ultra settings. Standard (the default) is unchanged.
+    // a higher ceiling, and the encoder's ultra settings. An automatic session starts standard.
     let encode_profile = session_profile(opts, setup)?;
     let max_fps = encode_profile.stream_fps(max_fps);
     let explicit_max_kbps = opts.get("max-kbps").map(|_| opts.num_or("max-kbps", 0)).transpose()?;
@@ -547,6 +551,14 @@ fn session_cfg(
     let pin_kbps = crate::host::pin_kbps(opts)?;
     let max_kbps =
         pin_kbps.unwrap_or_else(|| crate::serve_wish::max_kbps(setup.max_kbps, host_max_kbps));
+    let auto_ultra_max_kbps = (setup.encode_profile.is_none()
+        && opts.get("encode-profile").is_none()
+        && pin_kbps.is_none())
+    .then(|| {
+        let ceiling = cmux_rd_core::profile::ULTRA_MAX_KBPS;
+        let max = explicit_max_kbps.unwrap_or(ceiling).min(ceiling);
+        crate::serve_wish::max_kbps(setup.max_kbps, max)
+    });
     let start_kbps = match pin_kbps {
         Some(pin) => pin,
         None => crate::serve_wish::start_kbps(
@@ -560,6 +572,7 @@ fn session_cfg(
         window: setup.window,
         max_fps,
         encode_profile,
+        auto_ultra_max_kbps,
         start_kbps,
         max_kbps,
         pin_kbps,

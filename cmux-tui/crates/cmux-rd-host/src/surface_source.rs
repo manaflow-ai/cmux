@@ -157,6 +157,7 @@ fn session_cfg(display: String, opts: &Opts) -> Res<SessionCfg> {
         window: None,
         max_fps,
         encode_profile: cmux_rd_core::profile::EncodeProfile::Standard,
+        auto_ultra_max_kbps: None,
         start_kbps: opts.num_or("start-kbps", 8000)?,
         max_kbps: opts.num_or("max-kbps", 50_000)?,
         pin_kbps: None,

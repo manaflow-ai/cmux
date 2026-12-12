@@ -338,7 +338,12 @@ impl ProbePlanner {
         Some(estimate)
     }
 
-    fn expire(&mut self, now_us: u64) {
+    /// Discards a train whose route changed, before its feedback can arrive.
+    pub fn cancel(&mut self) {
+        self.active = None;
+    }
+
+    pub fn expire(&mut self, now_us: u64) {
         if self.active.as_ref().is_some_and(|train| now_us >= train.summary.expires_us) {
             self.active = None;
         }

@@ -96,6 +96,10 @@ impl Carrier for LossyCarrier<'_> {
         self.inner.path_rtt_us()
     }
 
+    fn auto_ultra_route(&self) -> Option<(u64, bool)> {
+        self.inner.auto_ultra_route()
+    }
+
     fn send_datagram(&mut self, datagram: &[u8]) -> io::Result<()> {
         if self.loss.drops(datagram) {
             return Ok(());

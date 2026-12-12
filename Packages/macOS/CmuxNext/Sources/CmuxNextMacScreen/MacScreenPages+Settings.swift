@@ -41,11 +41,11 @@ extension MacScreenPages {
         Task { [weak self] in
             for await on in laterOnlyPerson { self?.onlyPersonStartsViewing = on }
         }
+        let (profile, laterProfiles) = ObservationStream.current({ settings.snapshot.remote.explicitScreenSharingProfile })
+        encodeProfile = Self.encodeProfile(profile)
         // task-owner: app-lifetime settings observation, made once at launch (AppDelegate); event-driven, holds the pages weakly
         Task { [weak self] in
-            for await profile in ObservationStream({ settings.snapshot.remote.screenSharingProfile }) {
-                self?.encodeProfile = Self.encodeProfile(profile)
-            }
+            for await profile in laterProfiles { self?.encodeProfile = Self.encodeProfile(profile) }
         }
         // remoteDesktop.* defaults: read now, so a tab restored at launch starts at them, not at Auto.
         let (defaults, laterDefaults) = ObservationStream.current({ settings.snapshot.remoteDesktop })
@@ -83,12 +83,12 @@ extension MacScreenPages {
         RemoteDesktopSettings.Clipboard(rawValue: setting.rawValue) ?? .ownDevicesOnly
     }
 
-    /// The offer's `a=cmux-rd-encode-profile:` value for a Screen Sharing Profile: `ultra` for
-    /// Ultra; nil for Balanced, which sends no line (the host's standard profile, as before).
-    public nonisolated static func encodeProfile(_ profile: ScreenSharingProfile) -> String? {
+    /// The offer omits the profile when automatic selection is allowed.
+    public nonisolated static func encodeProfile(_ profile: ScreenSharingProfile?) -> String? {
         switch profile {
-        case .balanced: nil
-        case .ultra: profile.rawValue
+        case .balanced: "standard"
+        case .ultra: "ultra"
+        case nil: nil
         }
     }
 

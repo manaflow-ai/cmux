@@ -155,6 +155,7 @@ fn cfg() -> SessionCfg {
         window: None,
         max_fps: 60,
         encode_profile: Default::default(),
+        auto_ultra_max_kbps: None,
         start_kbps: 1000,
         max_kbps: 2000,
         pin_kbps: None,

@@ -191,3 +191,22 @@ fn strict_integer_refill_keeps_fractional_remainder() {
     // One bit per second is one byte every eight seconds; the first byte is now due.
     assert_eq!(p.due_with_metadata(8_000_000).len(), 1);
 }
+
+#[test]
+fn switching_policy_keeps_queued_frames_and_repairs_accounted_for() {
+    let rate = 120_000_000;
+    let mut p = Pacer::new();
+    p.push_frame(frame(3), rate, 16_667, 1_000);
+    p.set_policy(PacerPolicy::Strict(StrictWireBudget::new(rate)), rate, 1_000);
+    assert!(p.due(1_000).is_empty());
+    p.push_repair(vec![vec![0xaa; 1152]], rate, 1_000);
+    let first = p.due(p.next_deadline_us().expect("repair deadline"));
+    assert_eq!(first, vec![vec![0xaa; 1152]]);
+    assert_eq!(p.take_frame_datagrams_sent(), 0);
+
+    p.set_policy(PacerPolicy::Balanced, rate, 2_000);
+    let sent = drain(&mut p, 2_000);
+    assert_eq!(sent.into_iter().map(|(_, d)| d).collect::<Vec<_>>(), frame(3));
+    assert_eq!(p.take_frame_datagrams_sent(), 3);
+    assert!(p.is_empty());
+}

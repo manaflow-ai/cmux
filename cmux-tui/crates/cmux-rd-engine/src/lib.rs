@@ -58,6 +58,7 @@ pub const POPUP_SHARE_PERCENT: u64 = 20;
 pub const MIN_POPUP_KBPS: u32 = 300;
 /// Keep idle capacity fresh without making probes a background stream.
 const IDLE_PROBE_INTERVAL_US: u64 = 1_000_000;
+const AUTO_ULTRA_THRESHOLD_BPS: u64 = 100_000_000;
 /// A quarter of the viewer's reassembly queue; the rest absorbs loss and reordering. At
 /// <=512 KiB frames that is <=8 MiB; MAX_PENDING_BYTES caps bigger keyframes.
 const MAX_FRAMES_IN_FLIGHT: u32 = (cmux_rd_core::reassembly::MAX_PENDING_FRAMES / 4) as u32;
@@ -447,6 +448,12 @@ impl StreamState {
     }
 }
 
+#[derive(Debug)]
+struct AutoUltra {
+    max_wire_bps: u64,
+    direct: bool,
+}
+
 /// One viewer of one source: streams share controller, sequences and input.
 #[derive(Debug)]
 pub struct MediaEngine {
@@ -477,6 +484,7 @@ pub struct MediaEngine {
     profile: EncodeProfile,
     /// Capacity probes share media sequences and departures.
     probe_planner: ProbePlanner,
+    auto_ultra: Option<AutoUltra>,
     probe_generation: Option<u64>,
     last_probe_start_us: Option<u64>,
 }
@@ -518,6 +526,7 @@ impl MediaEngine {
                 cfg.stream,
                 cfg.max_datagram,
             )),
+            auto_ultra: None,
             probe_generation: None,
             last_probe_start_us: None,
             cfg,
@@ -532,24 +541,66 @@ impl MediaEngine {
     /// Leaving ultra drops a due refinement.
     pub fn set_profile(&mut self, profile: EncodeProfile) {
         self.cc.configure_ultra(UltraConfig {
-            max_wire_bps: u64::from(cmux_rd_core::profile::max_kbps(
-                profile,
-                Some(self.cfg.max_bps.saturating_div(1000) as u32),
-                cmux_rd_core::profile::ULTRA_MAX_KBPS,
-            )) * 1000,
+            max_wire_bps: self.auto_ultra.as_ref().map_or_else(
+                || {
+                    u64::from(cmux_rd_core::profile::max_kbps(
+                        profile,
+                        Some(self.cfg.max_bps.saturating_div(1000) as u32),
+                        cmux_rd_core::profile::ULTRA_MAX_KBPS,
+                    )) * 1000
+                },
+                |auto| auto.max_wire_bps,
+            ),
             ..UltraConfig::default()
         });
         self.cc.set_profile(profile);
         self.profile = profile;
-        if !profile.is_ultra() {
-            for state in self.streams.values_mut() {
+        for state in self.streams.values_mut() {
+            if self.auto_ultra.is_some() {
+                let fps = state.ladder.as_ref().map_or(self.cfg.max_fps, |l| l.picture().fps);
+                state.gate.set_max_fps(profile.stream_fps(fps));
+            }
+            if !profile.is_ultra() {
                 state.refine_due_us = None;
+                state.refine_pending = false;
             }
         }
     }
 
     pub fn profile(&self) -> EncodeProfile {
         self.profile
+    }
+
+    /// Allows a session without a profile preference to measure its direct path.
+    pub fn enable_auto_ultra(&mut self, max_wire_bps: u64) {
+        self.auto_ultra = Some(AutoUltra { max_wire_bps, direct: false });
+    }
+
+    /// Every route replacement invalidates the current train and any automatic
+    /// promotion, even when both routes are direct.
+    pub fn auto_ultra_path_changed(&mut self, direct: bool) {
+        let Some(auto) = self.auto_ultra.as_mut() else { return };
+        auto.direct = direct;
+        self.probe_planner.cancel();
+        self.probe_generation = None;
+        self.last_probe_start_us = None;
+        if self.profile.is_ultra() {
+            self.set_profile(EncodeProfile::Standard);
+        } else {
+            self.cc.on_path_changed(self.cc.path());
+        }
+    }
+
+    fn auto_ultra_direct(&self) -> bool {
+        self.auto_ultra.as_ref().is_some_and(|auto| auto.direct)
+    }
+
+    fn auto_ultra_ready(&self) -> bool {
+        self.auto_ultra_direct() && self.streams[&self.cfg.stream].last_acked_frame > 0
+    }
+
+    fn stream_fps(&self) -> u32 {
+        self.profile.stream_fps(self.cfg.max_fps)
     }
 
     /// Popup stream; its first damage is a full IDR.
@@ -562,7 +613,7 @@ impl MediaEngine {
         }
         self.streams.insert(
             stream,
-            StreamState::new(width, height, self.cfg.max_fps, self.cfg.frames_in_flight),
+            StreamState::new(width, height, self.stream_fps(), self.cfg.frames_in_flight),
         );
         Ok(())
     }
@@ -583,7 +634,7 @@ impl MediaEngine {
         self.path_rtt_us = path_rtt_us;
         let Some(floor_us) = path_rtt_us.or_else(|| self.ack_rtt_us()) else { return };
         let window_rtt_us = floor_us.max(self.ack_rtt_high_us().unwrap_or(0));
-        self.set_frames_in_flight(frames_in_flight_for(window_rtt_us, self.cfg.max_fps).max(2));
+        self.set_frames_in_flight(frames_in_flight_for(window_rtt_us, self.stream_fps()).max(2));
         // A measured LAN round trip starts the target high (until the first overuse).
         self.cc.on_rtt(floor_us);
     }
@@ -840,6 +891,20 @@ impl MediaEngine {
                     })
                     .flatten(),
             )
+            .chain(
+                self.auto_ultra_ready()
+                    .then(|| {
+                        if let Some(train) = self.probe_planner.active() {
+                            Some(train.expires_us)
+                        } else if self.idle(0) {
+                            self.last_probe_start_us
+                                .map(|t| t.saturating_add(IDLE_PROBE_INTERVAL_US))
+                        } else {
+                            None
+                        }
+                    })
+                    .flatten(),
+            )
             .min()
     }
 
@@ -966,8 +1031,9 @@ impl MediaEngine {
         }
         state.last_frame = req.frame;
         // Ultra: refine damaged frames after one still interval, once.
-        state.refine_due_us = (self.profile.is_ultra() && !req.refine && !tile)
-            .then(|| now_us.saturating_add(refine_after_us(self.cfg.max_fps)));
+        state.refine_due_us = (self.profile.is_ultra() && !req.refine && !tile).then(|| {
+            now_us.saturating_add(refine_after_us(self.profile.stream_fps(self.cfg.max_fps)))
+        });
         state.probe_from_us = Some(now_us);
         state.probes = 0;
         self.frames += 1;
@@ -1034,9 +1100,7 @@ impl MediaEngine {
             out.outage_ended = Some(end);
         }
         if let Some(estimate) = self.probe_planner.on_feedback(now_us, &fb.arrivals)
-            && self.probe_generation.is_some_and(|generation| {
-                self.cc.on_probe_capacity(generation, estimate.capacity_bps)
-            })
+            && self.accept_probe_capacity(estimate.capacity_bps)
         {
             self.last_probe_start_us = Some(now_us);
         }
@@ -1213,13 +1277,20 @@ impl MediaEngine {
             u.released_since_feedback |= !released.is_empty();
             out.upstream.extend(released.into_iter().map(|f| (stream, f)));
         }
+        self.probe_planner.expire(now_us);
         self.emit_probe(now_us, &mut out);
-        if self.profile.is_ultra() && self.probe_planner.active().is_none() && self.idle(now_us) {
+        let auto_ready = self.auto_ultra_ready();
+        let first_on_route = auto_ready && self.last_probe_start_us.is_none();
+        if (self.profile.is_ultra() || auto_ready)
+            && self.probe_planner.active().is_none()
+            && (first_on_route || self.idle(now_us))
+        {
             let due = self
                 .last_probe_start_us
                 .is_none_or(|started| now_us.saturating_sub(started) >= IDLE_PROBE_INTERVAL_US);
             if due {
-                self.start_probe(ProbeReason::Idle, now_us);
+                let reason = if first_on_route { ProbeReason::Startup } else { ProbeReason::Idle };
+                self.start_probe(reason, now_us);
                 self.emit_probe(now_us, &mut out);
             }
         }
@@ -1238,13 +1309,27 @@ impl MediaEngine {
     }
 
     fn start_probe(&mut self, reason: ProbeReason, now_us: u64) {
-        if !self.profile.is_ultra() || self.probe_planner.active().is_some() {
+        if !self.profile.is_ultra() && !self.auto_ultra_ready() {
             return;
         }
         if self.probe_planner.start(reason, now_us).is_some() {
             self.probe_generation = Some(self.cc.probe_generation());
             self.last_probe_start_us = Some(now_us);
         }
+    }
+
+    fn accept_probe_capacity(&mut self, capacity_bps: u64) -> bool {
+        if self.probe_generation.take() != Some(self.cc.probe_generation()) {
+            return false;
+        }
+        if !self.profile.is_ultra() {
+            if !self.auto_ultra_direct() || capacity_bps <= AUTO_ULTRA_THRESHOLD_BPS {
+                return false;
+            }
+            self.set_profile(EncodeProfile::Ultra);
+        }
+        // set_profile advances the generation after the old one was validated above.
+        self.cc.on_probe_capacity(self.cc.probe_generation(), capacity_bps)
     }
 
     /// Next train datagram's send time; `None` once sent or none.
