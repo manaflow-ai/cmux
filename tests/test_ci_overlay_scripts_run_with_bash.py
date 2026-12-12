@@ -42,8 +42,10 @@ def run_texts(workflow: dict):
 
 def direct_calls(run: str) -> list[str]:
     found = []
+    continued = False  # the line before ended in a backslash: this one is more words (a `for` list), not a command
     for line in run.splitlines():
-        if line.lstrip().startswith("#"):
+        was_continued, continued = continued, line.rstrip().endswith(chr(92))
+        if was_continued or line.lstrip().startswith("#"):
             continue
         found += [m.group(1) for m in DIRECT.finditer(line)]
     return found
@@ -66,6 +68,8 @@ class OverlayScriptsRunWithBash(unittest.TestCase):
         self.assertEqual(direct_calls(run), ["scripts/ci/playwright-install.sh"])
         self.assertEqual(direct_calls(run.replace('"$(git', 'bash "$(git')), [])
         self.assertEqual(direct_calls("source scripts/ci/lib/x.sh\n# scripts/ci/y.sh\n"), [])
+        listed = "for f in " + chr(92) + "\n  scripts/ci/a.py " + chr(92) + "\n  scripts/ci/b.sh\ndo\n  :\ndone\n"
+        self.assertEqual(direct_calls(listed), [])
 
 
 if __name__ == "__main__":
