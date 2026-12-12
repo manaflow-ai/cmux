@@ -12,7 +12,8 @@
 //!
 //! Sizes, each from the profile's env, then the daemon config (`session.*`), then the daemon's
 //! env, then the default below; 0 turns one off:
-//! - memory: `ACPMUX_SESSION_MEMORY_MB`, default RAM / lanes x [`LANE_HEADROOM`], at least
+//! - memory: `ACPMUX_SESSION_MEMORY_MB`, default the larger of RAM / lanes x [`LANE_HEADROOM`]
+//!   and one build's share, RAM / cores x [`BUILD_CORES`] ([`memory_default`]), at least
 //!   [`MEMORY_FLOOR`] and at most half the RAM (half the RAM, as before, with no lane cap);
 //!   `MemoryHigh` 9/10 of it on a host with swap, none without (`ACPMUX_SESSION_MEMORY_HIGH_MB`);
 //!   a task scope's at most the session's total less [`HARNESS_RESERVE`] ([`task_memory_max`]).
@@ -75,6 +76,15 @@ pub(crate) const VERSION: u64 = 4;
 pub(crate) const LANE_HEADROOM: u64 = 2;
 /// The least memory a session's default ceiling gives, however many lanes share the host.
 pub(crate) const MEMORY_FLOOR: u64 = 2 << 30;
+/// The cores one build packs onto ([`memory_default`]): a session's ceiling is at least the RAM
+/// that many of this host's cores bring (RAM / cores x this), so the builds the cores can run at
+/// once each get the memory a share of the cores carries, packed by cores and RAM (cmuxterm-hq
+/// RFD 0106). A lane share alone left a build no room on a host with many lanes:
+/// a 1007 GiB, 72-core host with `max_lanes` 384 gave a session 5.25 GiB and its agent host
+/// scopes 3.25 GiB, so `cargo build --release -p acpmux` died at 137 (2026-12-01), and a 125 GiB
+/// host's tasks slice (about 3 GB) OOM-killed the acpmux lib's rustc. At 8 cores a 1 TB / 72-core box
+/// gives 112 GiB, a 125 GiB / 48-core one 20.8 GiB, a 60 GiB / 16-core lane VM half its RAM.
+pub(crate) const BUILD_CORES: u64 = 8;
 /// What a session's task scopes leave its harness scope (the agent, its MCP servers and the
 /// commands it runs itself) under the session's total ([`task_memory_max`]): a Claude or Codex
 /// harness runs at 0.3-1 GB.
@@ -274,14 +284,25 @@ pub(crate) struct Budget {
     pub disk: u64,
 }
 
-/// A session's default memory ceiling on `host`.
+/// A session's default memory ceiling on `host`: its lane share or one build's share of the RAM
+/// ([`BUILD_CORES`] of the host's cores), whichever is larger, between [`MEMORY_FLOOR`] and half
+/// the RAM. The ceilings overlap by design: the sessions and hosts slices cap them together.
 pub(crate) fn memory_default(host: &Host) -> u64 {
     let half = host.memory / 2;
     match host.lanes.filter(|n| *n > 0) {
         Some(lanes) => {
-            (host.memory / lanes).saturating_mul(LANE_HEADROOM).max(MEMORY_FLOOR).min(half)
+            let lane = (host.memory / lanes).saturating_mul(LANE_HEADROOM);
+            lane.max(build_share(host)).max(MEMORY_FLOOR).min(half)
         }
         None => half,
+    }
+}
+
+/// The RAM [`BUILD_CORES`] of `host`'s cores bring; 0 when its cores are unknown.
+pub(crate) fn build_share(host: &Host) -> u64 {
+    match host.cores {
+        0 => 0,
+        cores => (host.memory / cores).saturating_mul(BUILD_CORES.min(cores)),
     }
 }
 
