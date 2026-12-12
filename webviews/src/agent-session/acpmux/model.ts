@@ -36,13 +36,13 @@ import {
   MARK_WORKED,
   rowMark,
   gridScale,
+  transcriptToolRowHeight,
   restBand,
   tailGap,
   TRANSCRIPT_RUN_GAP,
   TRANSCRIPT_FOOTER_CONTROL,
   TRANSCRIPT_INNER_GAP,
   TRANSCRIPT_LINE_ROW,
-  transcriptLineRow,
   liveStepHeight,
   transcriptGap,
 } from "./transcriptGrid";
@@ -56,7 +56,7 @@ import type { AttachmentSource } from "./attachments";
 import type { HarnessIconSpec } from "../shared/harnessIcons";
 import type { ChatOpenRefusal, ChatUnavailable } from "./chatUnavailable";
 import type { ChatPresence, Participant } from "./multiplayer/participants";
-import { editedPaths } from "./toolPaths";
+import { editedPaths, pathKey } from "./toolPaths";
 import type { PermissionClientState } from "./permissions/protocol";
 import type { AgentQuestion } from "./question/model";
 import type { NextStepAsk } from "./conversation/nextStepAsk";
@@ -1114,11 +1114,6 @@ export type AcpmuxLocation = {
   line?: number;
   canonical?: string;
 };
-
-/// Identity of a tool call path: acpmux's canonical path (absolute; links, `.`, `..` and volume case
-/// resolved, so `./notes.txt` and `Notes.txt` on a case-insensitive volume match; in a repo the turn
-/// checkpoint's `${root}/${path}`). Without one (older log or peer) it is `path`. Rows, diffs and Undo use `path`.
-export const pathKey = (file: { path: string; canonical?: string }) => file.canonical ?? file.path;
 
 /// The canonical path this tool call recorded for `path` on a diff, location or its input.
 export function toolCanonical(tool: NonNullable<AcpmuxActivity["tool"]>, path: string): string | undefined {
@@ -2347,12 +2342,15 @@ function foldedRunSteps(
     return (
       height +
       stretch.groups.reduce((sum, group, offset) => {
-        const key = group.type === "group" ? groupDisclosureKey(group, stretch.from + offset, row.id) : undefined;
+        const key =
+          group.type === "group" || group.type === "sendGroup"
+            ? groupDisclosureKey(group, stretch.from + offset, row.id)
+            : undefined;
         // ToolGroupRow.tsx: open unless the run keeps it closed; an edits group keeps its own state.
         const edits = group.type === "group" && group.kind === "edits";
         const open =
           key !== undefined &&
-          disclosureOpen(sessionId, key, !edits && !start.groupsClosed, {
+          disclosureOpen(sessionId, key, group.type === "sendGroup" ? false : !edits && !start.groupsClosed, {
             inherits: edits ? undefined : [runKey],
             closedBy: edits ? undefined : [runKey],
             members: callDisclosureKeys("items" in group ? group.items : [group.item]),
@@ -2532,9 +2530,20 @@ function foldedGroupHeight(
       messageRowHeight(group.send.state !== "failed" && Boolean(group.send.text?.trim() || group.send.file)) +
       openSendBody(group.item.tool!, width, sessionId, [group.send])
     );
-  // A group of sends starts closed: a message row naming the recipients
-  // (SentMessageLine.tsx `SentMessageGroup`, MessageGroupHead.tsx).
-  if (group.type === "sendGroup") return messageRowHeight(true);
+  // A group of sends starts with its summary row (SentMessageLine.tsx `SentMessageGroup`) and
+  // opens to the same individual message rows that its children render.
+  if (group.type === "sendGroup") {
+    let height = messageRowHeight(true);
+    if (closed) return height;
+    for (const entry of group.entries) {
+      height +=
+        entry.type === "send"
+          ? messageRowHeight(entry.send.state !== "failed" && Boolean(entry.send.text?.trim() || entry.send.file)) +
+            openSendBody(entry.item.tool!, width, sessionId, [entry.send])
+          : activityStepHeight(entry.item, width, { sessionId });
+    }
+    return height;
+  }
   if (group.type === "group") return toolRowHeight();
   // `.cv-tool-group` lists its calls flush too.
   const items = "items" in group ? group.items : [group.item];
@@ -4223,7 +4232,7 @@ export function layoutConversation(
 ): ConversationLayout {
   const scale = gridScale();
   chromeScale = scale;
-  lineRowPt = transcriptLineRow();
+  lineRowPt = transcriptToolRowHeight();
   // Gaps also take the transcript look's density and row spacing (1 at cmux).
   const gapFactor = transcriptGapScale();
   const gapScale = scale * gapFactor;

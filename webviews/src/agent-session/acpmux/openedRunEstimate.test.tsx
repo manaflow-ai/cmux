@@ -77,6 +77,19 @@ const command = (id: string, line: string): AcpmuxActivity => ({
   text: line,
   tool: { id, title: line, kind: "execute", status: "completed", command: line, output: "ok\n", exitCode: 0 },
 });
+const send = (id: string, target: string, text: string): AcpmuxActivity => ({
+  kind: "tool",
+  text: `acpmux send --no-wait ${target} '${text}'`,
+  tool: {
+    id,
+    title: "Bash",
+    kind: "execute",
+    status: "completed",
+    command: `acpmux send --no-wait ${target} '${text}'`,
+    output: "queued\n",
+    exitCode: 0,
+  },
+});
 const read = (id: string, path: string): AcpmuxActivity => ({
   kind: "tool",
   text: `Read ${path}`,
@@ -91,6 +104,38 @@ const keyOf = (row: AcpmuxRow) => {
   const stretch = runStretches(row, toolGroups(row.items!))[0]!;
   return stretch.fold ? runDisclosureKey(stretch, row.id) : groupDisclosureKey(stretch.groups[0]!, 0, row.id)!;
 };
+
+function setToolSpacing(spacing: "tight" | "roomy") {
+  dom ??= new JSDOM("<!doctype html><main id=root></main>", { url: "http://localhost/" });
+  for (const name of ["window", "document", "navigator", "IS_REACT_ACT_ENVIRONMENT"])
+    if (!saved.has(name)) saved.set(name, scope[name]);
+  Object.assign(scope, {
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  dom.window.document.documentElement.dataset.transcriptToolSpacing = spacing;
+}
+
+test("a tight transcript spacing gallery uses its 20px tool-row pitch", () => {
+  setToolSpacing("tight");
+  expect(estimate(run("tight", [command("tight-command", "echo tight")]), "tight-chat")).toBe(20);
+});
+
+test("a roomy transcript spacing gallery uses its 26px tool-row pitch", () => {
+  setToolSpacing("roomy");
+  expect(estimate(run("roomy", [command("roomy-command", "echo roomy")]), "roomy-chat")).toBe(26);
+});
+
+test("an opened send group is estimated at its header plus its child message rows", async () => {
+  const row = run("sends", [send("send-1", "lane-a", "First message"), send("send-2", "lane-b", "Second message")]);
+  const sessionId = "opened-sends";
+  const key = keyOf(row);
+  expect(estimate(row, sessionId)).toBe(LINE);
+  await setLine(sessionId, key, true);
+  expect(estimate(row, sessionId)).toBe(3 * LINE);
+});
 
 test("a folded run line the reader opened is estimated at its open height, and closed again at its line", async () => {
   const row = run("mixed", [read("r1", "a.ts"), read("r2", "b.ts"), command("c1", "bun test")]);

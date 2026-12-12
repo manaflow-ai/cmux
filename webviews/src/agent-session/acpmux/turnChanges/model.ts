@@ -8,7 +8,8 @@
 // the previous edit's newText. An edit sent as a fragment (Claude's Edit sends old_string and
 // new_string) breaks that chain unless the fragment is the whole file, which the host's exact
 // compare then proves. Never git, never the agent.
-import { pathKey, type AcpmuxFileDiff, type AcpmuxRow } from "../model";
+import type { AcpmuxFileDiff, AcpmuxRow } from "../model";
+import { pathKey } from "../toolPaths";
 
 /// What Undo can do for one file.
 export type FileUndo =

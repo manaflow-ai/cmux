@@ -13,7 +13,8 @@
 // OutputsSection's own rows (the gallery, the artifacts).
 import type { TurnFile } from "../diff";
 import { codePath, linkPath } from "../chips/paths";
-import { contentsUnknown, pathKey, type AcpmuxRow } from "../model";
+import { contentsUnknown, type AcpmuxRow } from "../model";
+import { pathKey } from "../toolPaths";
 import { homePath } from "../sessionList";
 import { PrefixFold } from "../conversation/prefixFlatMap";
 

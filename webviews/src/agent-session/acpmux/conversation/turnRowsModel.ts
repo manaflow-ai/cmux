@@ -1,5 +1,6 @@
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { isToolDiscoveryNoise } from "./mcpPresentation";
+import { sendKey } from "./sentMessageLineModel";
 import { runStretches, type RunStretch, type ToolGroup } from "./toolGroups";
 
 /// A run of tool calls and thoughts between two pieces of text, in groups (toolGroups.ts). The
@@ -34,7 +35,16 @@ export function thoughtIds(groups: readonly ToolGroup[]): number[] {
 export function groupDisclosureKey(group: ToolGroup, index: number, rowId: string): string | undefined {
   if (group.type === "group") return `group:${group.kind}:${keyCallId(group.items) || `${rowId}:${index}`}`;
   if (group.type === "mcp") return `group:mcp:${group.items[0]!.tool!.id || `${rowId}:${index}`}`;
+  if (group.type === "sendGroup") return sendGroupDisclosureKey(group);
   return undefined;
+}
+
+/// The send-group key is shared with TurnRows.tsx and SentMessageGroup. A batch's first message
+/// carries its index so opening the group follows the same stable key as its individual rows.
+export function sendGroupDisclosureKey(group: Extract<ToolGroup, { type: "sendGroup" }>): string {
+  const first = group.entries[0]!;
+  const id = group.items[0]!.tool!.id;
+  return `sends:${first.type === "send" ? sendKey(id, first.send.index) : id}`;
 }
 
 /// The open state's key of a stretch's summary line: its first call's id, as a group's is, so a

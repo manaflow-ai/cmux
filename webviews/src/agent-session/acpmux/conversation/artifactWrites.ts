@@ -1,5 +1,6 @@
 // Completed recorded writes only: never read paths, execute commands, or rebuild edit hunks.
-import { pathKey, toolCanonical, type AcpmuxActivity } from "../model";
+import { toolCanonical, type AcpmuxActivity } from "../model";
+import { pathKey } from "../toolPaths";
 import type { Artifact } from "./artifactPreview";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;

@@ -44,6 +44,16 @@ export const TRANSCRIPT_LINE_ROW = TRANSCRIPT_LINE_WORDS + ROW_AIR_LOOKS.shipped
 /// The same for the look in force (`rowAirLook`), read per layout.
 export const transcriptLineRow = (): number => TRANSCRIPT_LINE_WORDS + ROW_AIR_LOOKS[rowAirLook()];
 
+/// The tool-row height as drawn by conversation.css. Tight and roomy gallery looks replace the
+/// row-air metric with fixed pitches, so virtual placement reads the same document attribute.
+export const transcriptToolRowHeight = (): number => {
+  const spacing =
+    typeof document === "undefined" ? undefined : document.documentElement?.dataset?.transcriptToolSpacing;
+  if (spacing === "tight") return 20;
+  if (spacing === "roomy") return 26;
+  return transcriptLineRow();
+};
+
 /// The running turn's live line as the last row (`below`): the gap over it under a step or status row (model.ts
 /// `isLiveStep`, MARK_LIVE_STEP), its row room and its word box are set here only. model.ts places it, conversation.css
 /// draws it via the custom properties `transcriptLiveVars` sets, and transcriptSpacing.ts and tests derive from them

@@ -15,6 +15,7 @@ import { McpCallRows } from "./McpCallRows";
 import { SubsessionCallCard } from "./SubsessionCallCard";
 import { AgentCallCard } from "./AgentCallCard";
 import { AcpmuxSendLine, SentMessageGroup } from "./SentMessageLine";
+import { sendGroupDisclosureKey } from "./turnRowsModel";
 import { sendKey } from "./sentMessageLineModel";
 import { mcpNames, McpNamesContext } from "./mcpCalls";
 import { ToolGroupRow } from "./ToolGroupRow";
@@ -305,7 +306,7 @@ function groupNode(
         />
       );
     case "sendGroup": {
-      const key = `sends:${group.entries[0]!.type === "send" ? sendKey(group.items[0]!.tool!.id, group.entries[0]!.send.index) : group.items[0]!.tool!.id}`;
+      const key = sendGroupDisclosureKey(group);
       return (
         <SentMessageGroup key={key} entries={group.entries} disclosureKey={key}>
           {group.entries.map((entry, at) =>

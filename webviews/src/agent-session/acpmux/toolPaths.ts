@@ -19,6 +19,10 @@ import type { AcpmuxActivity } from "./model";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
+/// Identity of a tool-call path: acpmux's canonical path when it has one, otherwise the path
+/// recorded by an older or peer transcript.
+export const pathKey = (file: { path: string; canonical?: string }) => file.canonical ?? file.path;
+
 /// Field names that hold the edited file, in the order the harnesses use them.
 const PATH_KEYS = ["file_path", "filePath", "notebook_path", "notebookPath", "absolute_path", "path", "target_file"];
 /// Field names that hold an apply_patch body.
