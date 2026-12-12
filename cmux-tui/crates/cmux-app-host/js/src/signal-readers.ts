@@ -26,7 +26,8 @@ const codeOf = (e: unknown) => (e instanceof CmuxError ? e.code : "operation.fai
 /**
  * `github.pulls`: one search per role through the integration gateway, else (when the gateway refuses
  * and a login is set) the public search API. The route is chosen once per read: the first search that
- * the gateway refuses moves every search of that read to the fallback.
+ * the gateway refuses ("no route here", NO_GATEWAY) moves every search of that read to the fallback;
+ * any other gateway error (busy, rate limit, 5xx) is the answer, so the watch retries the same route.
  */
 async function githubPulls(params: Record<string, any>, call: Caller): Promise<Pull[]> {
   const roles: Role[] = Array.isArray(params.roles) && params.roles.length ? params.roles : ["author", "review-requested"]
@@ -43,27 +44,25 @@ async function githubPulls(params: Record<string, any>, call: Caller): Promise<P
         const r = await call<{ items?: Array<Record<string, any>> }>("integration.request", { provider: "github", method: "GET", path: `/search/issues?q=${encodeURIComponent(query(role, "@me"))}&per_page=${limit}` })
         return r?.items ?? []
       } catch (e) {
+        if (!NO_GATEWAY.has(codeOf(e))) throw e
         viaGateway = false
         gatewayError = e
       }
     }
-    if (!login) {
-      // A transient gateway error (retryable) is itself the answer; a refusal means no usable connection.
-      if (gatewayError instanceof CmuxError && gatewayError.retryable) throw gatewayError
-      const code = codeOf(gatewayError)
-      throw new CmuxError(
-        code === "scope.missing" ? "scope.missing" : "integration.unavailable",
-        "Connect GitHub, or set a GitHub login for the public search.",
-        { signal: "github.pulls", gateway: code },
-        code !== "scope.missing"
-      )
+    // A sandboxed app has no network on either route: say that, not "sign in".
+    if (!login || isSandboxed(gatewayError)) throw refusal("github.pulls", gatewayError)
+    let r: { status: number; body?: string }
+    try {
+      r = await call<{ status: number; body?: string }>("net.fetch", {
+        url: `https://api.github.com/search/issues?q=${encodeURIComponent(query(role, login))}&per_page=${limit}`,
+        method: "GET",
+        headers: { Accept: "application/vnd.github+json" },
+        body: null
+      })
+    } catch (e) {
+      if (e instanceof CmuxError && e.code === "scope.missing") throw refusal("github.pulls", gatewayError, e)
+      throw e
     }
-    const r = await call<{ status: number; body?: string }>("net.fetch", {
-      url: `https://api.github.com/search/issues?q=${encodeURIComponent(query(role, login))}&per_page=${limit}`,
-      method: "GET",
-      headers: { Accept: "application/vnd.github+json" },
-      body: null
-    })
     if (r.status < 200 || r.status >= 300) throw publicFailure(r.status)
     return (JSON.parse(r.body || "{}") as { items?: Array<Record<string, any>> }).items ?? []
   }
@@ -134,9 +133,28 @@ const PUBLIC_ROWS = 5
 const NO_GATEWAY = new Set(["integration.unavailable", "integration.not_connected", "scope.missing", "operation.unsupported", "op.unknown", "method.not_found"])
 
 /** An unverified app installs sandboxed: the host refuses its network ops whatever it was granted. */
-const SANDBOXED = "This extension runs sandboxed, with no network. To let it read GitHub, turn off Run sandboxed in the App Store: Installed, Permissions."
 function isSandboxed(e: unknown): boolean {
   return e instanceof CmuxError && e.code === "scope.missing" && /sandboxed/i.test(e.message)
+}
+
+/** A store preview runs with no grants until it is installed. */
+function isPreview(e: unknown): boolean {
+  return e instanceof CmuxError && e.code === "scope.missing" && /preview/i.test(e.message)
+}
+
+/**
+ * Why a GitHub read has no route, as one short line a sidebar row can show. The gateway runs the
+ * person's own `gh` sign-in, so "sign in" is the answer only when nothing else refused first.
+ */
+export const GITHUB_SANDBOXED = "Runs sandboxed: turn off Run sandboxed in App Store > Installed."
+export const GITHUB_PREVIEW = "Install this app to read GitHub."
+export const GITHUB_SIGN_IN = "Sign in to GitHub: run gh auth login."
+function refusal(signalName: string, gatewayError: unknown, netError?: unknown): CmuxError {
+  if (gatewayError instanceof CmuxError && gatewayError.retryable) return gatewayError
+  const sandboxed = isSandboxed(gatewayError) || isSandboxed(netError)
+  const code = codeOf(gatewayError)
+  const message = sandboxed ? GITHUB_SANDBOXED : isPreview(gatewayError) ? GITHUB_PREVIEW : GITHUB_SIGN_IN
+  return new CmuxError(code === "scope.missing" ? "scope.missing" : "integration.unavailable", message, { signal: signalName, gateway: code, sandboxed }, !sandboxed && code !== "scope.missing")
 }
 
 /** A public API answer that is not 2xx; 403 and 429 there are GitHub's per-network limit for signed-out reads. */
@@ -144,7 +162,7 @@ function publicFailure(status: number): CmuxError {
   const limited = status === 403 || status === 429
   return new CmuxError(
     "upstream.failed",
-    limited ? "GitHub's public API limit for this network is used up; it resets within the hour. Sign in to GitHub (gh auth login) to read without it." : `GitHub answered ${status}`,
+    limited ? "GitHub's public limit is used up: Sign in to GitHub (gh auth login), or wait an hour." : `GitHub answered ${status}.`,
     { status, ...(limited ? { limit: "public" } : {}) },
     limited || status >= 500
   )
@@ -158,16 +176,7 @@ function publicFailure(status: number): CmuxError {
 function githubGetter(call: Caller, signalName: string) {
   let viaGateway = true
   let gatewayError: unknown = null
-  const refused = (netError?: unknown) => {
-    if (gatewayError instanceof CmuxError && gatewayError.retryable) return gatewayError
-    const code = codeOf(gatewayError)
-    return new CmuxError(
-      code === "scope.missing" ? "scope.missing" : "integration.unavailable",
-      isSandboxed(gatewayError) || isSandboxed(netError) ? SANDBOXED : "Sign in to GitHub (gh auth login), or set a GitHub login for public repositories.",
-      { signal: signalName, gateway: code, sandboxed: isSandboxed(gatewayError) || isSandboxed(netError) },
-      code !== "scope.missing"
-    )
-  }
+  const refused = (netError?: unknown) => refusal(signalName, gatewayError, netError)
   const get = async <T>(path: string): Promise<T> => {
     if (viaGateway) {
       try {
@@ -360,6 +369,62 @@ async function githubChanges(params: Record<string, any>, call: Caller): Promise
   return rows.filter((r) => r.state === "open" || (merged && r.state === "merged")).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 }
 
+interface UsageWindow {
+  id: string
+  usedPercent: number
+  resetsAtMs: number | null
+}
+interface ProviderUsage {
+  provider: string
+  chats: number
+  working: number
+  tokens24h: number | null
+  costUsd24h: number | null
+  calls24h: number | null
+  limits: { plan: string | null; windows: UsageWindow[]; chat: string; reportedAtMs: number | null } | null
+}
+
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null)
+const add = (a: number | null, b: number | null) => (b === null ? a : (a ?? 0) + b)
+const ms = (v: unknown): number | null => {
+  const n = typeof v === "string" ? Number(v) : v
+  return typeof n === "number" && Number.isFinite(n) ? n : null
+}
+
+/**
+ * `usage.meter`: `chat.list` folded per provider (the chat's agent family, else its harness): the
+ * listed chats' tokens, list-price dollars and model calls of the last 24 hours, and the plan
+ * limits the newest reporting chat of that provider carries (its account's 5-hour and weekly
+ * windows). Only what acpmux recorded from the harnesses; nothing here reads a credential.
+ */
+async function usageMeter(_params: Record<string, any>, call: Caller) {
+  const rows = (await call<Array<Record<string, any>>>("chat.list", {})) ?? []
+  const by = new Map<string, ProviderUsage>()
+  for (const r of rows) {
+    const provider = String(r.family || r.harness || "other")
+    let p = by.get(provider)
+    if (!p) by.set(provider, (p = { provider, chats: 0, working: 0, tokens24h: null, costUsd24h: null, calls24h: null, limits: null }))
+    p.chats++
+    if (r.state === "working") p.working++
+    p.tokens24h = add(p.tokens24h, num(r.usage?.tokens_24h))
+    p.costUsd24h = add(p.costUsd24h, num(r.usage?.cost_usd_24h))
+    p.calls24h = add(p.calls24h, num(r.usage?.calls_24h))
+    const windows: UsageWindow[] = (Array.isArray(r.limits?.windows) ? r.limits.windows : [])
+      .filter((w: any) => typeof w?.id === "string" && num(w.used_percent) !== null)
+      .map((w: any) => ({ id: w.id, usedPercent: num(w.used_percent)!, resetsAtMs: num(w.resets_at) === null ? null : num(w.resets_at)! * 1000 }))
+    const at = ms(r.updated_ms)
+    if (windows.length && (!p.limits || (at ?? 0) > (p.limits.reportedAtMs ?? 0))) {
+      p.limits = { plan: typeof r.limits?.plan === "string" ? r.limits.plan : null, windows, chat: String(r.id), reportedAtMs: at }
+    }
+  }
+  const providers = [...by.values()].sort((a, b) => (b.tokens24h ?? -1) - (a.tokens24h ?? -1) || a.provider.localeCompare(b.provider))
+  const totals = providers.reduce(
+    (t, p) => ({ chats: t.chats + p.chats, working: t.working + p.working, tokens24h: add(t.tokens24h, p.tokens24h), costUsd24h: add(t.costUsd24h, p.costUsd24h), calls24h: add(t.calls24h, p.calls24h) }),
+    { chats: 0, working: 0, tokens24h: null as number | null, costUsd24h: null as number | null, calls24h: null as number | null }
+  )
+  return { providers, totals }
+}
+
 /**
  * `http.json`: one GET of `params.url` through the daemon's shared cache (`net.fetch` with
  * `cache: "shared"`, apps/http_cache.rs), parsed as JSON. The daemon fetches each URL once for every
@@ -400,4 +465,4 @@ async function httpJson(params: Record<string, any>, call: Caller): Promise<unkn
   }
 }
 
-export const READERS: Record<string, Reader> = { "github.pulls": githubPulls, "github.changes": githubChanges, "http.json": httpJson }
+export const READERS: Record<string, Reader> = { "github.pulls": githubPulls, "github.changes": githubChanges, "http.json": httpJson, "usage.meter": usageMeter }

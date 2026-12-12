@@ -84,13 +84,12 @@ const glyph = (button: Element) => button.querySelector("svg path")?.getAttribut
 
 const prompt: AcpmuxRow = { id: "user-4", version: 1, at: Date.now(), kind: "user", seq: 4, text: "Cover it" };
 
-test("a prompt's version arrows, Copy and Edit name themselves in a tooltip", async () => {
+test("a prompt's Copy and Edit name themselves in a tooltip", async () => {
   await act(async () =>
     root.render(
       <TurnActionsContext.Provider
         value={{
           edit: { seqs: new Map([["user-4", 3]]), send: async () => true },
-          branches: { of: new Map([["user-4", { sessions: ["a", "b", "c"], index: 1 }]]), open: () => {} },
         }}
       >
         <UserBubble row={prompt} text="Cover it" />
@@ -98,8 +97,6 @@ test("a prompt's version arrows, Copy and Edit name themselves in a tooltip", as
     ),
   );
   expect(named(".cv-user__actions button")).toEqual([
-    ["Previous version", "Previous version"],
-    ["Next version", "Next version"],
     ["Copy", "Copy"],
     ["Edit", "Edit"],
   ]);

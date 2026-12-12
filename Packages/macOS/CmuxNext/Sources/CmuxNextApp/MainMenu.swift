@@ -2,13 +2,15 @@ import AppKit
 import CmuxNextActions
 import CmuxNextCompat
 import CmuxNextDesign
+import CmuxNextSettingsWindow
 
 /// Builds the menu bar from the action registry (`mainMenu` placements) so
 /// titles and shortcuts match the palette and key router. Edit keeps the
 /// standard responder-chain items so text fields (rename, omnibox) work;
 /// the Help menu is in MainMenu+Placements.swift.
 enum MainMenu {
-    static func make(registry: ActionRegistry) -> NSMenu {
+    /// - Parameter customizations: App menu > Customizations (`CustomizationsMenu`), hidden: off the menu as Customize… and Set Up cmux… are (palette rows, 2026-12-09); the chat's Customize button pops its submenu by identifier.
+    static func make(registry: ActionRegistry, customizations: NSMenuItem? = nil) -> NSMenu {
         let mainMenu = NSMenu()
         // About (`about`: the standard panel with the build's credits) comes first, as in every Mac app.
         var app: [NSMenuItem] = registry.makeMenuItem(for: "about").map { [$0, .separator()] } ?? []
@@ -18,6 +20,7 @@ enum MainMenu {
         let quitIDs: [ActionID] = ["quit"]
         let placedElsewhere = Set((quitIDs + [ActionID("about")]).compactMap { registry.title(for: $0) })
         app += compactMainMenuItems(for: .app, registry: registry).filter { !placedElsewhere.contains($0.title) }
+        if let customizations { customizations.isHidden = true; app.append(customizations) }
         app += [
             .separator(),
             NSMenuItem(title: Strings.menuHide, action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"),
@@ -41,7 +44,17 @@ enum MainMenu {
             alternate(item(Strings.menuPasteAndMatchStyle, #selector(NSTextView.pasteAsPlainText(_:)), "v", [.command, .shift, .option])),
             item(Strings.menuSelectAll, #selector(NSText.selectAll(_:)), "a", [.command]),
         ]))
-        mainMenu.addItem(submenu(Strings.menuView, items: compactMainMenuItems(for: .view, registry: registry)))
+        var viewItems = compactMainMenuItems(for: .view, registry: registry)
+        if !viewItems.contains(where: { ($0.representedObject as? String) == "window.toggleDockRight" }),
+           let toggleRightDock = registry.makeMenuItem(for: "window.toggleDockRight") {
+            // cmux#74660: place Toggle Right Dock (⌥⌘B) directly beneath Toggle Left Sidebar (⌘B).
+            if let sidebarIndex = viewItems.firstIndex(where: { ($0.representedObject as? String) == "toggleSidebar" }) {
+                viewItems.insert(toggleRightDock, at: sidebarIndex + 1)
+            } else {
+                viewItems.append(toggleRightDock)
+            }
+        }
+        mainMenu.addItem(submenu(Strings.menuView, items: viewItems))
         let server = compactMainMenuItems(for: .server, registry: registry)
         if !server.isEmpty { mainMenu.addItem(submenu(Strings.menuServer, items: server)) }
         // Zoom (`zoomWindow`) sits under Minimize, as in every Mac app.
@@ -69,22 +82,22 @@ enum MainMenu {
     /// here or palette-only by a reason in the catalog's tests/main_menu_bar.rs, so none goes missing silently.
     static let compactActionIDs: [ActionMainMenu: [ActionID]] = [
         .app: [
-            "about", "openSettings", "customize.open", "palette.checkForUpdates", "updates.installEarlierBuild", "keepMacAwake", "quit",
+            "about", "openSettings", "palette.checkForUpdates", "updates.installEarlierBuild", "keepMacAwake", "quit",
         ],
         .file: [
-            "newTab", "newBrowserWorkspace", "newTab.default", "palette.newAgentChat", "palette.quickAgentChat",
+            "newTab", "newBrowserWorkspace", "newTab.default", "newSurface", "palette.newAgentChat", "palette.quickAgentChat",
             "openFolder", "file.open", "macScreen.open", "remote.connect", "device.add", "closeTab", "closeWorkspace", "closeWindow",
             "reopenClosedWorkspace", "reopenClosedBrowserPanel", "home.stopAllAgents",
         ],
         .view: [
-            "browserBack", "browserForward", "browserReload", "browserStop", "browserHardReload",
+            "splitRight", "splitDown", "browserBack", "browserForward", "browserReload", "browserStop", "browserHardReload",
             "browserZoomIn", "browserZoomOut", "browserZoomReset", "toggleSidebar",
             "appearance.customize",
         ],
         .server: ["server.addServer", "server.showPanel"],
         .window: [
             "newWindow", "newIncognitoWindow", "window.mergeAll", "space.new", "space.previous", "space.next", "toggleFullScreen", "commandPalette", "goToWorkspace",
-            "globalSearch", "showMainWindow",
+            "globalSearch", "showMainWindow", "agent.triage.next", "agent.triage.answer",
         ],
         .help: ["help.documentation", "palette.searchShortcuts", "updates.whatsNew", "sendFeedback", "help.showCrashLogs"],
     ]
@@ -98,15 +111,15 @@ enum MainMenu {
         })
     }
 
-    /// Builds one compact menu while retaining the catalog's category separators.
+    /// Builds one compact menu while retaining the catalog's category separators (a hidden item takes none).
     static func compactMainMenuItems(for menu: ActionMainMenu, registry: ActionRegistry) -> [NSMenuItem] {
         var items: [NSMenuItem] = []
         var lastCategory: ActionCategory?
         for id in compactActionIDs[menu, default: []] {
             guard let descriptor = registry.descriptor(for: id), descriptor.mainMenu == menu,
-                  let item = registry.makeMenuItem(for: id) else { continue }
-            if let lastCategory, lastCategory != descriptor.category { items.append(.separator()) }
-            lastCategory = descriptor.category
+                  let item = registry.makeMainMenuItem(for: id) else { continue }
+            if !item.isHidden, let lastCategory, lastCategory != descriptor.category { items.append(.separator()) }
+            lastCategory = item.isHidden ? lastCategory : descriptor.category
             items.append(item)
         }
         return items

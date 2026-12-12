@@ -90,23 +90,21 @@ final class SidebarInlineRename: NSObject, NSTextFieldDelegate {
         let titleFrame = NSRect(origin: titleOrigin, size: view.titleFrame.size)
         let pen = view.titlePenOrigin.map { toList($0.pointValue) }
         let maxX = toList(NSPoint(x: view.titleEditMaxX, y: 0)).x
-        // A group's name sits on its bar: the editor draws no fill over it.
-        let onBar: Bool = if case .group = key { true } else { false }
+        // The row or group bar already owns the fill: the editor draws no second fill over it.
         // Follows theme changes while open (ThemedTextField).
         let field = ThemedTextField(string: original)
         // theme-scoped: ThemedTextField resolves its fill and ink inside performWithTheme.
-        if onBar { field.fill = { .clear } } else { field.fill = { Palette.hoverFill } }
+        field.fill = { .clear }
         field.ink = { @MainActor [weak view] in view?.titleInk ?? Palette.textPrimary }
         field.font = view.titleFont
         field.isBordered = false
-        field.drawsBackground = !onBar
+        field.drawsBackground = false
         field.focusRingType = .none
         field.usesSingleLineMode = true
         field.lineBreakMode = .byClipping
         field.cell?.isScrollable = true
         field.delegate = self
         field.wantsLayer = true
-        field.layer?.cornerRadius = Metrics.insetCornerRadius
         let height = ceil(field.intrinsicContentSize.height)
         let x = titleFrame.minX - Metrics.space1
         field.frame = NSRect(x: x, y: titleFrame.midY - height / 2, width: max(0, maxX - x), height: height)
@@ -185,17 +183,23 @@ final class SidebarInlineRename: NSObject, NSTextFieldDelegate {
         self.session = nil
         session.field.delegate = nil
         session.field.removeFromSuperview()
-        list?.rowViews[session.key]?.setTitleHidden(false)
-        session.pinnedRow?.setTitleHidden(false)
+        let previousRow = list?.rowViews[session.key]
         let text = session.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if let list, commit, !session.cancelled, !text.isEmpty, text != session.original {
+            list.model.noteUserIntent()
             switch session.key {
-            case let .workspace(id): list.model.send(.rename(id, text))
+            case let .workspace(id):
+                // The typed name is on screen before the model has it: the title never rolls from the old one.
+                (previousRow as? WorkspaceRowView)?.showTypedTitle(text, replacing: session.original)
+                list.model.send(.rename(id, text))
             case let .group(id): list.model.send(.renameGroup(id, text))
             case .section, .emptySection, .emptyGroup, .folder, .item, .block, .doneFold, .showMore, .status, .listHeader: break
             }
             list.reload(animated: false)
         }
+        previousRow?.setTitleHidden(false)
+        list?.rowViews[session.key]?.setTitleHidden(false)
+        session.pinnedRow?.setTitleHidden(false)
         list?.window?.makeFirstResponder(list)
         onEnded?(byKeyboard)
     }

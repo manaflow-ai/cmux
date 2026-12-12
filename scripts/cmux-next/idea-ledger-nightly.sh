@@ -23,7 +23,7 @@ case "$ref" in
   feat-cmux-next|main) ;;
   *) echo "idea-ledger: LEDGER_REF must be feat-cmux-next or main, not $ref" >&2; exit 2 ;;
 esac
-git -C "$checkout" fetch --quiet origin "$ref" nightly-next
+git -C "$checkout" fetch --no-recurse-submodules --quiet origin "$ref" nightly-next
 git -C "$checkout" show "origin/$ref:scripts/cmux-next/idea-ledger.py" > "$state/idea-ledger.py"
 
 # The page costs a few hundred GraphQL points; wait for the reset rather than starve other sessions.
@@ -58,5 +58,6 @@ if [ -n "${LEDGER_ISSUE:-}" ]; then
     echo
     cat "$out/ledger.md"; } > "$out/issue-body.md"
   truncate -s '<65000' "$out/issue-body.md"  # GitHub refuses a body over 65,536 characters
-  gh issue edit "$number" --repo "$repo" --body-file "$out/issue-body.md" > /dev/null
+  # REST: the runners' gh issue edit reads Projects (classic) fields GitHub refuses.
+  gh api -X PATCH "repos/$repo/issues/$number" -F "body=@$out/issue-body.md" --silent
 fi

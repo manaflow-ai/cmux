@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesign
 
 /// The pages in `root`'s shown part that have drawn no frame yet: a new or cold workspace's New Tab page or chat.
 /// Shown as they are, they are clear (a New Tab page hides its cover) or their loading cover, not the workspace's
@@ -13,6 +14,10 @@ public struct UnpaintedPages {
         let clips = !root.bounds.isEmpty
         func visit(_ view: NSView) {
             for child in view.subviews where !child.isHidden && child.alphaValue > 0 {
+                if let pending = (child as? any RevealPendingHosting)?.pendingRevealView,
+                   let page = pending as? any PaneFirstPaintGated, page.neverPainted {
+                    found.append(page)
+                }
                 guard let page = child as? any PaneFirstPaintGated else {
                     visit(child)
                     continue
@@ -48,6 +53,57 @@ public struct WorkspaceFirstFrame {
         self.root = root
     }
 
+    /// Whether any visible child surface (including views deferred by `WindowEntryHandoff`) has a
+    /// size/scale mismatch, needs a reveal redraw (e.g. purged volatile IOSurface), or awaits paint.
+    public func hasChildMismatchOrPendingReveal(targetSize: CGSize?) -> Bool {
+        var found = false
+        let clips = !root.bounds.isEmpty
+        func visit(_ view: NSView) {
+            guard !found else { return }
+            for child in view.subviews where !child.isHidden && child.alphaValue > 0 {
+                if let host = child as? any RevealPendingHosting {
+                    let expected = host.expectedContentSizeForReveal ?? targetSize
+                    if let pending = host.pendingRevealView {
+                        if let expected, expected.width >= 1, expected.height >= 1,
+                           abs(pending.frame.width - expected.width) > 1 || abs(pending.frame.height - expected.height) > 1 {
+                            found = true; return
+                        }
+                        if (pending as? any WorkspacePageRedrawing)?.needsRevealRedraw == true
+                            || (pending as? any PaneFirstPaintGated)?.awaitsFirstPaint == true {
+                            found = true; return
+                        }
+                    } else if let expected, expected.width >= 1, expected.height >= 1 {
+                        func hasSizedChildMismatch(_ container: NSView) -> Bool {
+                            for sub in container.subviews where !sub.isHidden && sub.alphaValue > 0 {
+                                if sub is any PaneFirstPaintGated {
+                                    if abs(sub.frame.width - expected.width) > 1 || abs(sub.frame.height - expected.height) > 1 {
+                                        return true
+                                    }
+                                    continue
+                                }
+                                if sub is any WorkspacePageRedrawing,
+                                   abs(sub.frame.width - expected.width) > 1 || abs(sub.frame.height - expected.height) > 1 {
+                                    return true
+                                }
+                                if hasSizedChildMismatch(sub) { return true }
+                            }
+                            return false
+                        }
+                        if hasSizedChildMismatch(child) { found = true; return }
+                    }
+                }
+                if let redrawable = child as? any WorkspacePageRedrawing, redrawable.needsRevealRedraw,
+                   !clips || child.convert(child.bounds, to: root).intersects(root.bounds) {
+                    found = true
+                    return
+                }
+                visit(child)
+            }
+        }
+        visit(root)
+        return found
+    }
+
     /// Whether the window keeps the outgoing workspace until ``whenReady(_:)`` answers. `prerendered`: the view was laid
     /// out and drawn off screen in the window before it was asked for (Cmd-N's reserved view, its settled design); it
     /// shows at once, in the key's frame.
@@ -58,7 +114,7 @@ public struct WorkspaceFirstFrame {
 
     /// Runs `body` once every unpainted page painted and every drawn one drew at the size it shows at.
     ///
-    /// Lays `root` out now only for chats that drew before: they note their new size as they lay out. Pages that never
+    /// Lays `root` out now only for pages that drew before (chats, terminals): they note their new size as they lay out. Pages that never
     /// painted paint after the window's own layout pass (`WindowRootView.show` sized the workspace, which marks it), so
     /// a workspace replaced before that pass (the next of fifty quick Cmd-Ns hands its hold off) is never laid out, and
     /// a burst of presses costs what one does (cmux#44329). It is not marked again here: a hidden view keeps the mark,
@@ -72,6 +128,8 @@ public struct WorkspaceFirstFrame {
         let drawn = DrawnPages(in: root)
         UnpaintedPages(in: root).whenPainted(one)
         drawn.whenRedrawn(one)
-        if !drawn.pages.isEmpty { root.layoutSubtreeIfNeeded() }
+        guard !drawn.pages.isEmpty else { return }
+        root.layoutSubtreeIfNeeded()
+        drawn.layoutDone() // a terminal whose size went with that layout waits for its frame; one at its size answers
     }
 }

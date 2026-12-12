@@ -20,6 +20,10 @@ if [[ "$1 $2" == "toolchain list" ]]; then
   for t in $TOOLCHAINS; do echo "$t-aarch64-apple-darwin"; done
   exit 0
 fi
+if [[ "$1 $2" == "component list" ]]; then
+  for c in $COMPONENTS; do echo "$c-aarch64-apple-darwin"; done
+  exit 0
+fi
 if [[ "$1 $2" == "toolchain install" ]]; then
   count=$(( $(cat "$CALLS.adds" 2>/dev/null || echo 0) + 1 ))
   echo "$count" >"$CALLS.adds"
@@ -93,7 +97,9 @@ INSTALLED="" FAIL_ADDS=0 \
   check no-targets 0 ""
 
 # ensure_rust_toolchain: an installed toolchain makes no install call (no network); a missing one is
-# installed with a bounded retry; asking for a component always installs (rustup adds it).
+# installed with a bounded retry; a listed toolchain whose asked-for components are all installed makes
+# no install call either (run 46427683224: clippy,rustfmt sent 1.98.1 to the network); one
+# missing component installs (rustup adds it).
 HELPER_FN=ensure_rust_toolchain TOOLCHAINS="1.95.0 stable" FAIL_ADDS=0 \
   check toolchain-installed 0 "rustup toolchain list" 1.95.0 --profile minimal
 
@@ -108,7 +114,17 @@ rustup toolchain install 1.95.0
 rustup toolchain install 1.95.0
 rustup toolchain install 1.95.0" 1.95.0
 
-HELPER_FN=ensure_rust_toolchain TOOLCHAINS="1.95.0" FAIL_ADDS=0 \
-  check toolchain-component 0 "rustup toolchain install 1.95.0 --component clippy" 1.95.0 --component clippy
+HELPER_FN=ensure_rust_toolchain TOOLCHAINS="1.95.0" COMPONENTS="cargo clippy rustfmt rust-std" FAIL_ADDS=0 \
+  check toolchain-components-installed 0 "rustup toolchain list
+rustup component list --toolchain 1.95.0 --installed" 1.95.0 --profile minimal --component clippy,rustfmt
+
+HELPER_FN=ensure_rust_toolchain TOOLCHAINS="1.95.0" COMPONENTS="cargo clippy" FAIL_ADDS=0 \
+  check toolchain-component-missing 0 "rustup toolchain list
+rustup component list --toolchain 1.95.0 --installed
+rustup toolchain install 1.95.0 --component clippy -c=rustfmt" 1.95.0 --component clippy -c=rustfmt
+
+HELPER_FN=ensure_rust_toolchain TOOLCHAINS="1.950.0" COMPONENTS="clippy" FAIL_ADDS=0 \
+  check toolchain-component-other-version 0 "rustup toolchain list
+rustup toolchain install 1.95.0 -c clippy" 1.95.0 -c clippy
 
 exit "$fail"

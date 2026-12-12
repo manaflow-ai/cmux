@@ -1,0 +1,153 @@
+use super::*;
+
+const MIN: u64 = 60_000;
+const GIB: u64 = 1 << 30;
+
+fn s(at_min: u64, used_gib: u64) -> Sample {
+    Sample { at_ms: at_min * MIN, used: used_gib * GIB, total: 100 * GIB }
+}
+
+#[test]
+fn a_steady_fill_gives_its_rate_and_the_hours_to_each_line() {
+    // 1 GiB per hour for 12 h from 50 GiB.
+    let samples: Vec<Sample> = (0..13).map(|i| s(i * 60, 50 + i)).collect();
+    let now = 12 * 60 * MIN;
+    let rate = fill_rate(&samples, now).expect("rate");
+    assert!((rate / GIB as f64 - 1.0).abs() < 0.01, "{rate}");
+    let f = forecast(&samples, now, 62 * GIB, 100 * GIB);
+    let to_target = f.hours_to_target.expect("target");
+    assert!((to_target - 13.0).abs() < 0.1, "{to_target}");
+    assert!(f.hours_to_critical.expect("critical") > to_target);
+}
+
+#[test]
+fn a_disk_the_pressure_pass_keeps_level_is_not_filling() {
+    // Fills 1 GiB per 30 min; every 3 h a pass frees the 6 GiB again.
+    // The running sum of rises read this as 2 GiB/h.
+    let samples: Vec<Sample> = (0..25).map(|i| s(i * 30, 60 + i % 6)).collect();
+    let rate = fill_rate(&samples, 24 * 30 * MIN).unwrap_or(0.0) / GIB as f64;
+    assert!(rate < 0.1, "{rate}");
+}
+
+#[test]
+fn a_disk_flat_for_the_last_hours_has_no_rate() {
+    // Rose 20 GiB in its first 6 h, then flat for 6 h.
+    let mut samples: Vec<Sample> = (0..7).map(|i| s(i * 60, 40 + i * 3)).collect();
+    samples.extend((7..13).map(|i| s(i * 60, 58)));
+    assert_eq!(fill_rate(&samples, 12 * 60 * MIN), None);
+}
+
+#[test]
+fn too_few_or_too_short_samples_give_no_rate() {
+    assert_eq!(fill_rate(&[s(0, 10), s(10, 11)], 20 * MIN), None);
+    assert_eq!(fill_rate(&[s(0, 10), s(5, 11), s(10, 12)], 20 * MIN), None);
+    // Three points 2 h apart, rising: under 6 h of samples, no rate.
+    assert_eq!(fill_rate(&[s(0, 10), s(120, 15), s(240, 20)], 240 * MIN), None);
+    assert_eq!(fill_rate(&[], 0), None);
+}
+
+#[test]
+fn samples_older_than_a_day_are_left_out() {
+    let mut samples = vec![s(0, 90), s(10, 10), s(20, 10)];
+    samples.extend((0..13).map(|i| s(3000 + i * 30, 20)));
+    assert_eq!(fill_rate(&samples, 3360 * MIN), None);
+    let mut rising = vec![s(0, 90), s(10, 10)];
+    rising.extend((0..13).map(|i| s(3000 + i * 30, 20 + i)));
+    let rate = fill_rate(&rising, 3360 * MIN).expect("rate");
+    assert!((rate / GIB as f64 - 2.0).abs() < 0.01, "{rate}");
+}
+
+#[test]
+fn a_disk_over_a_line_is_zero_hours_from_it_and_a_flat_one_never() {
+    assert_eq!(hours_until(0.75, 80 * GIB, 100 * GIB, None), Some(0.0));
+    assert_eq!(hours_until(0.75, 50 * GIB, 100 * GIB, None), None);
+    assert_eq!(hours_until(0.75, 50 * GIB, 100 * GIB, Some(0.0)), None);
+    let h = hours_until(0.75, 50 * GIB, 100 * GIB, Some(5.0 * GIB as f64)).expect("hours");
+    assert!((h - 5.0).abs() < 1e-9);
+}
+
+#[test]
+fn passes_come_sooner_from_seventy_percent() {
+    assert_eq!(spacing_ms(0.10), 6 * 60 * MIN);
+    assert_eq!(spacing_ms(0.699), 6 * 60 * MIN);
+    assert_eq!(spacing_ms(0.70), 30 * MIN);
+    assert_eq!(spacing_ms(0.799), 30 * MIN);
+    assert_eq!(spacing_ms(0.80), 10 * MIN);
+    assert_eq!(spacing_ms(0.90), 3 * MIN);
+    assert_eq!(Settings::default().pressure(0.69), Pressure::Normal);
+    assert_eq!(Settings::default().pressure(0.70), Pressure::High);
+    assert_eq!(Settings::default().pressure(0.90), Pressure::Critical);
+}
+
+fn forecast_in(hours: Option<f64>) -> Forecast {
+    Forecast {
+        fill_bytes_per_hour: hours.map(|_| 1.0),
+        hours_to_target: hours,
+        hours_to_critical: None,
+        samples: 10,
+    }
+}
+
+#[test]
+fn a_predicted_crossing_within_the_interval_is_pressure_now() {
+    let settings = Settings::default();
+    // 60% used: the next look is 6 h away; a crossing in 2 h is acted on now.
+    let soon = plan(&settings, 0.60, &forecast_in(Some(2.0)));
+    assert!(soon.predicted && !soon.over_budget);
+    assert_eq!(soon.pressure, Pressure::High);
+    assert!(soon.budget_pressure());
+    assert_eq!(soon.spacing_ms, 30 * MIN);
+    let later = plan(&settings, 0.60, &forecast_in(Some(7.0)));
+    assert!(!later.predicted);
+    assert_eq!(later.pressure, Pressure::Normal);
+    assert!(!later.budget_pressure());
+    let flat = plan(&settings, 0.60, &forecast_in(None));
+    assert!(!flat.predicted);
+}
+
+#[test]
+fn an_automatic_pass_waits_while_the_host_is_past_its_cores_until_the_disk_is_critical() {
+    // 87% used at load 73 on 15 cores (2026-12-04): the pass waits.
+    assert!(waits_for_load(true, 0.87));
+    // The same disk on a quiet host: it runs.
+    assert!(!waits_for_load(false, 0.87));
+    // From 90% the disk comes first, whatever the load.
+    assert!(!waits_for_load(true, 0.90));
+    assert!(!waits_for_load(true, 0.97));
+}
+
+#[test]
+fn over_the_budget_is_pressure_and_under_seventy_is_not() {
+    let settings = Settings::default();
+    assert!(plan(&settings, 0.76, &forecast_in(None)).over_budget);
+    assert!(plan(&settings, 0.72, &forecast_in(None)).budget_pressure());
+    assert!(!plan(&settings, 0.50, &forecast_in(None)).budget_pressure());
+}
+
+#[test]
+fn a_projection_stops_once_it_is_under_the_line() {
+    let mut p = Projection::new(80 * GIB, 100 * GIB, 0.70);
+    assert!(!p.done());
+    p.add(5 * GIB);
+    assert!(!p.done(), "{}", p.fraction());
+    p.add(6 * GIB);
+    assert!(p.done(), "{}", p.fraction());
+    assert!(Projection::new(10, 0, 0.7).fraction() == 0.0);
+}
+
+#[test]
+fn the_ring_file_is_bounded_and_skips_same_minute_samples() {
+    let dir = crate::store::care_tests::scratch("budget-ring");
+    let samples = Samples::in_dir(&dir);
+    for i in 0..(2 * MAX_SAMPLES as u64 + 10) {
+        samples.record(Sample { at_ms: i * 2 * MIN, used: i, total: 1000 }).expect("record");
+    }
+    let loaded = samples.load();
+    assert!(loaded.len() <= 2 * MAX_SAMPLES, "{}", loaded.len());
+    assert!(loaded.len() >= MAX_SAMPLES);
+    assert_eq!(loaded.last().map(|s| s.used), Some(2 * MAX_SAMPLES as u64 + 9));
+    let before = loaded.len();
+    let last = loaded.last().copied().expect("last");
+    samples.record(Sample { at_ms: last.at_ms + 1000, ..last }).expect("record");
+    assert_eq!(samples.load().len(), before);
+}

@@ -11,7 +11,7 @@ package import Foundation
 @MainActor
 package struct PaidPlanUpgrade {
     /// Which paywall asked (logs only; every source takes the same path).
-    package enum Source: String, Sendable { case palette, cloudCreate, cloudRefusal, inference }
+    package enum Source: String, Sendable { case palette, cloudCreate, cloudRefusal, inference, settings }
 
     /// What opened.
     package enum Outcome: Equatable, Sendable {
@@ -44,10 +44,10 @@ package struct PaidPlanUpgrade {
 
     /// cmux NEXT's own plans: their checkout is cmux.com's page for the plan (`URL.billingCheckout(plan:)`),
     /// which signs the person in first.
-    package static let nextPlans = ["next_pro", "next_max"]
+    package static let nextPlans = ["next_plus", "next_pro", "next_max"]
 
-    /// The plan an upgrade action names (the pricing card's Subscribe, `cloud.plan.subscribe`): `max`, `next_pro` or
-    /// `next_max`, else `pro`.
+    /// The plan an upgrade action names (the pricing card's Subscribe, `cloud.plan.subscribe`): `max`, `next_plus`,
+    /// `next_pro` or `next_max`, else `pro`.
     package static func plan(_ named: String?) -> String {
         guard let named, named == "max" || nextPlans.contains(named) else { return "pro" }
         return named
@@ -69,13 +69,13 @@ package struct PaidPlanUpgrade {
         return .pricing(page)
     }
 
-    /// A test-mode Stripe page, or a cmux.com page (an already-active plan's dashboard). Never a live
-    /// session while real charges are off (``BillingLivePolicy``), nor a host the app does not know.
+    /// A Stripe Checkout page allowed by ``BillingLivePolicy/shipped``, or a cmux.com page
+    /// (an already-active plan's dashboard). Never a host the app does not know.
     package static func opens(_ url: URL) -> Bool {
         guard url.scheme?.lowercased() == "https", !BillingLivePolicy.shipped.refuses(url) else { return false }
         switch StripeCheckoutMode(url: url) {
         case .test: return true
-        case .live: return false
+        case .live: return BillingLivePolicy.shipped.liveCheckout
         case .unknown:
             let host = url.host?.lowercased() ?? ""
             return host == "cmux.com" || host.hasSuffix(".cmux.com")

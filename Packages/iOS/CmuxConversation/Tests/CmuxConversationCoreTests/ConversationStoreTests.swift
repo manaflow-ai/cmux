@@ -97,7 +97,10 @@ import Testing
 
     @Test func sendWithEffectCarriesTheEffectOnTheRowAndTheDraft() async throws {
         let backend = ScriptedBackend(total: 5)
-        let store = ConversationStore(backend: backend, pageSize: 30, makeClientMessageID: { "fx-1" })
+        // One client id per message: it is the message's idempotency key (a second send under an
+        // acknowledged key is that message again, ConversationSendOutbox).
+        let ids = ClientIDSequence(prefix: "fx")
+        let store = ConversationStore(backend: backend, pageSize: 30, makeClientMessageID: { ids.next() })
         store.apply(.connected(info: backend.info, meID: "me", lagged: false))
         try await waitUntil { store.hasLoadedNewest }
         let rowID = try #require(store.send(text: "boom", effect: .slam))
@@ -820,8 +823,68 @@ import Testing
         #expect(changes.count == 1)
     }
 
+    /// A burst of messages reaches observers as one `.live` change that names every new row,
+    /// with the read state worked out once. Before, each message was readied and applied by
+    /// itself: a transcript update a message, so a burst of a thousand took a quarter of a
+    /// minute to show.
+    @Test func aBurstOfMessagesIsOneChange() async throws {
+        let backend = ScriptedBackend(total: 5)
+        let store = ConversationStore(backend: backend, pageSize: 30)
+        var prepared = 0
+        store.prepareLiveMessage = { _ in
+            prepared += 1
+            return { await Task.yield() }
+        }
+        store.start()
+        backend.emit(.connected(info: backend.info, meID: "me", lagged: false))
+        try await waitUntil { store.hasLoadedNewest }
+        store.apply(.readState(ConversationReadState(lastReadSeq: 5, unreadCount: 0, headSeq: 5)))
+        store.setViewing(true)
+        var changes: [ConversationStoreChange] = []
+        store.addObserver { changes.append($0) }
+        for seq in 6...65 {
+            backend.emit(.message(backend.makeMessage(seq: seq, sender: "lc"), eventSeq: seq + 100))
+        }
+        try await waitUntil { store.messages.count == 65 }
+        #expect(prepared == 60)
+        #expect(store.messages.compactMap(\.seq) == Array(1...65))
+        let live = changes.compactMap { change -> [String]? in
+            if case let .live(insertedRowIDs, sentByMe: false) = change { return insertedRowIDs } else { return nil }
+        }
+        // A few changes at most (the first messages may apply while the rest are read), not sixty.
+        #expect(live.count <= 6)
+        #expect(live.flatMap { $0 } == (6...65).map { "s:m\($0)" })
+        #expect(changes.filter { $0 == .readState }.count <= live.count)
+        // Reading followed the newest message.
+        #expect(store.lastReadSeq == 65)
+        #expect(store.unreadCount == 0)
+    }
+
+    /// Inside one batch a change of another kind keeps its place: the messages before it go
+    /// out first, the ones after it follow.
+    @Test func aBatchKeepsTheOrderOfItsChanges() async throws {
+        let backend = ScriptedBackend(total: 5)
+        let store = ConversationStore(backend: backend, pageSize: 30)
+        store.apply(.connected(info: backend.info, meID: "me", lagged: false))
+        try await waitUntil { store.hasLoadedNewest }
+        var changes: [ConversationStoreChange] = []
+        store.addObserver { changes.append($0) }
+        store.apply(arrived: [
+            .message(backend.makeMessage(seq: 6, sender: "lc"), eventSeq: 10),
+            .message(backend.makeMessage(seq: 7, sender: "lc"), eventSeq: 11),
+            .typing(participantID: "aw", isTyping: true),
+            .message(backend.makeMessage(seq: 8, sender: "lc"), eventSeq: 12),
+        ])
+        #expect(changes.filter { $0 != .readState } == [
+            .live(insertedRowIDs: ["s:m6", "s:m7"], sentByMe: false),
+            .typing,
+            .live(insertedRowIDs: ["s:m8"], sentByMe: false),
+        ])
+        #expect(store.messages.compactMap(\.seq) == Array(1...8))
+    }
+
     /// A live message applies only once the work its observer readied for
-    /// it finished, one message at a time, in arrival order.
+    /// it finished, in arrival order.
     @Test func liveMessagesApplyAfterTheirPreparationInOrder() async throws {
         let backend = ScriptedBackend(total: 5)
         let store = ConversationStore(backend: backend, pageSize: 30)
@@ -871,6 +934,38 @@ import Testing
         gate.open()
         try await Task.sleep(for: .milliseconds(50))
         #expect(store.message(id: "m6") == nil)
+    }
+
+    /// A host holds the indicator for work it watches itself (a Chief's run): it outlasts the
+    /// 15 s a service's signal lasts and the service's own stop, and ends when the host says so.
+    @Test func heldTypingStaysUntilTheHostReleasesIt() async throws {
+        let backend = ScriptedBackend(total: 5)
+        let store = ConversationStore(backend: backend, pageSize: 30, clock: ImmediateClock())
+        store.apply(.connected(info: backend.info, meID: "me", lagged: false))
+        try await waitUntil { store.hasLoadedNewest }
+        store.holdTyping("lc", true)
+        #expect(store.typingParticipantIDs == ["lc"])
+        // With this clock a service's signal would have faded by now.
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(store.typingParticipantIDs == ["lc"])
+        store.apply(.typing(participantID: "lc", isTyping: false))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(store.typingParticipantIDs == ["lc"])
+        // The participant's message still replaces the indicator, in one change.
+        var changes: [ConversationStoreChange] = []
+        store.addObserver { changes.append($0) }
+        store.apply(.message(backend.makeMessage(seq: 6, sender: "lc"), eventSeq: 10))
+        #expect(store.typingParticipantIDs.isEmpty)
+        #expect(changes.contains(.typing) == false)
+        // Held again (the work goes on), then released.
+        store.holdTyping("lc", true)
+        #expect(store.typingParticipantIDs == ["lc"])
+        store.holdTyping("lc", false)
+        try await waitUntil { store.typingParticipantIDs.isEmpty }
+        // A release with nothing held changes nothing.
+        store.apply(.typing(participantID: "aw", isTyping: true))
+        store.holdTyping("aw", false)
+        #expect(store.typingParticipantIDs == ["aw"])
     }
 
     @Test func typingStopWithoutAMessageStillClears() async throws {
@@ -994,6 +1089,9 @@ final class ScriptedBackend: ConversationBackend, @unchecked Sendable {
         throw ConversationBackendError(code: -1, message: "choice refused")
     }
     var historyCount: Int { lock.withLock { _historyCount } }
+    /// Numbers with no message (the server let them go).
+    var missingSeqs: ClosedRange<Int>? { get { lock.withLock { _missingSeqs } } set { lock.withLock { _missingSeqs = newValue } } }
+    private var _missingSeqs: ClosedRange<Int>?
     func setHistoryMessage(_ message: ConversationMessage) {
         lock.withLock { _historyMessages[message.id] = message }
     }
@@ -1043,13 +1141,28 @@ final class ScriptedBackend: ConversationBackend, @unchecked Sendable {
             return true
         }
         if shouldFail { throw ConversationBackendError(code: -32001, message: "upstream timeout") }
-        let upper = (beforeSeq ?? (total + 1)) - 1
+        // As a server does: a page never holds a message past the newest one.
+        let upper = min(total, (beforeSeq ?? (total + 1)) - 1)
         let lower = max(1, upper - limit + 1)
         guard upper >= 1 else { return ConversationHistoryPage(messages: [], hasMore: false) }
-        let page = ConversationHistoryPage(
+        var page = ConversationHistoryPage(
             messages: (lower...upper).map { historyMessages["m\($0)"] ?? makeMessage(seq: $0, sender: $0 % 3 == 0 ? "me" : "lc") },
             hasMore: lower > 1
         )
+        if let hole = missingSeqs {
+            // Numbers the server no longer holds: the page is the `limit` messages below
+            // `beforeSeq` that exist.
+            var seqs: [Int] = []
+            var seq = upper
+            while seq >= 1, seqs.count < limit {
+                if !hole.contains(seq) { seqs.append(seq) }
+                seq -= 1
+            }
+            page = ConversationHistoryPage(
+                messages: seqs.reversed().map { historyMessages["m\($0)"] ?? makeMessage(seq: $0, sender: $0 % 3 == 0 ? "me" : "lc") },
+                hasMore: seq >= 1
+            )
+        }
         if let gate { await gate.wait() }
         return page
     }
@@ -1086,7 +1199,20 @@ final class ScriptedBackend: ConversationBackend, @unchecked Sendable {
         return message
     }
 
+    /// When set, a reaction is held until it opens and then answered with the message.
+    var reactionAnswerGate: PreparationGate? { get { lock.withLock { _reactionAnswerGate } } set { lock.withLock { _reactionAnswerGate = newValue } } }
+    private var _reactionAnswerGate: PreparationGate?
+    private var _reactionsAnswered = 0
+    var reactionsAnswered: Int { lock.withLock { _reactionsAnswered } }
+
     func react(messageID: String, reaction: ConversationReaction?) async throws -> ConversationMessage {
+        if let gate = reactionAnswerGate {
+            await gate.wait()
+            var message = makeMessage(seq: Int(messageID.dropFirst()) ?? 0, sender: "lc")
+            if let reaction { message.reactions = [ConversationReactionMark(participantID: "me", reaction: reaction)] }
+            lock.withLock { _reactionsAnswered += 1 }
+            return message
+        }
         try await refuseHeldLocalAction()
         throw ConversationBackendError(code: -1, message: "unsupported")
     }

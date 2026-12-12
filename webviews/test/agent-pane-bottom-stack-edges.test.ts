@@ -1,6 +1,6 @@
 // cmux-web-test-timeout: 900
 // l10n-allow-file: test labels, not shipped UI.
-// The chat's bottom stack (Leo, 2026-10-30: "the stupid fucking gap at the bottom plus the stupid
+// The chat's bottom stack (Leo, 2026-10-30: "the stupid gap at the bottom plus the stupid
 // right indent misalignemnt"):
 // - every card over the composer (the running tray, open or folded to its "Running in background"
 //   header) takes the composer card's left and right x to 1px, and stands one stack gap

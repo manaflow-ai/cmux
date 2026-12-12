@@ -5,13 +5,22 @@ import { Button } from "../../../ui/Button";
 import { useQuery } from "@tanstack/react-query";
 import { useStore } from "../context";
 import { sectionActionsQuery } from "../sectionQueries";
+import { useSeveralSpaces } from "../cardRows";
 
 const NONE: never[] = [];
 
 /** The section's buttons, from the query its route's loader (or a hover on its link) filled. */
 export function SectionActions({ section }: { section: string }) {
   const store = useStore();
-  const actions = useQuery(sectionActionsQuery(store, section)).data ?? NONE;
+  const all = useQuery(sectionActionsQuery(store, section)).data ?? NONE;
+  // With one space no button names spaces (New Space, Set Space Theme…); the palette still has them.
+  // Settings > Keyboard keeps only Open Keyboard Shortcuts (Search Keyboard Shortcuts stays in the palette/Help menu).
+  const severalSpaces = useSeveralSpaces();
+  const actions = all.filter(
+    (action) =>
+      (severalSpaces || !action.id.startsWith("space.")) &&
+      !(section === "keyboard" && action.id === "palette.searchShortcuts"),
+  );
   return (
     <div data-section-actions={section}>
       {actions.length > 0 && (

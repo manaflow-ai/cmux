@@ -74,7 +74,7 @@ import Testing
                 offByDepth[line.level, default: []].insert(line.frame.minX - bar.minX)
             }
             for (depth, offs) in offByDepth.sorted(by: { $0.key < $1.key }) {
-                #expect(offs == [SidebarStyle.groupRailInset], "\(c.testDescription): depth \(depth) rail starts \(offs.sorted()) pt from its header bar's left edge")
+                #expect(offs == [SidebarStyle.groupRailOffset()], "\(c.testDescription): depth \(depth) rail starts \(offs.sorted()) pt from its header bar's left edge")
             }
         }
     }
@@ -94,11 +94,11 @@ import Testing
             header.needsLayout = true
             header.layoutSubtreeIfNeeded()
             let mark = list.convert(header.leadingMarkFrame, from: header)
-            #expect(line.frame.minX == mark.minX + SidebarStyle.groupRailInset, "\(style.rawValue) depth \(line.level): rail \(line.frame.minX), mark \(mark.minX)")
+            #expect(line.frame.minX == mark.minX + SidebarStyle.groupRailOffset(), "\(style.rawValue) depth \(line.level): rail \(line.frame.minX), mark \(mark.minX)")
         }
     }
 
-    /// The header's name keeps its members' text column: the bar grows left, the text does not move.
+    /// The header's name keeps its members' text column: the bar and the rows share one pill edge.
     @Test(arguments: SidebarDensity.allCases)
     func theHeaderNameKeepsTheMembersTextColumn(_ density: SidebarDensity) throws {
         try Self.with(density, .off) {
@@ -107,7 +107,7 @@ import Testing
             for row in list.displayed.rows {
                 guard case let .group(id) = row.key, let header = list.rowViews[row.key] as? GroupHeaderRowView else { continue }
                 let name = list.convert(header.titleFrame, from: header).minX
-                let membersX = list.frame(for: row).minX + list.railReach(for: row)
+                let membersX = list.frame(for: row).minX
                 #expect(name == membersX + SidebarStyle.contentInset - Metrics.space1,
                         "\(density.rawValue) \(id.rawValue): name at \(name), members at \(membersX)")
             }
@@ -130,13 +130,8 @@ import Testing
             for level in 2...6 {
                 let x = try #require(headerX[level]?.first), above = try #require(headerX[level - 1]?.first)
                 #expect(headerX[level]?.count == 1)
-                // A top-level header keeps the edge padding (`groupEdgePadding`, b5400e7e342), so level 2 can sit
-                // less than one step right of it; from level 3 on each header is exactly one step in.
-                if level == 2 {
-                    #expect(x > above, "\(density.rawValue): level 2 header at \(x), level 1 at \(above)")
-                } else {
-                    #expect(x - above == list.indent.step, "\(density.rawValue): level \(level) header at \(x), level \(level - 1) at \(above)")
-                }
+                // A header shares its members' pill edge, so each level's header is exactly one step in.
+                #expect(x - above == list.indent.step, "\(density.rawValue): level \(level) header at \(x), level \(level - 1) at \(above)")
             }
         }
     }

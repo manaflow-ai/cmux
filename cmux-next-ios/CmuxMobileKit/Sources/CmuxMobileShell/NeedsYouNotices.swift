@@ -47,6 +47,8 @@ enum NeedsYouNotices {
     /// an ask it has not reloaded yet is not closed.
     static func sync(_ store: FeedStore) async {
         guard store.syncState == .live else { return }
+        // Only an app has a notification center: a test hosting the shell has none, and asking it throws.
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         let center = UNUserNotificationCenter.current()
         let delivered: [(identifier: String, payload: PushPayload)] = await center.deliveredNotifications().compactMap { notification in
             let identifier = notification.request.identifier

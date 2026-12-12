@@ -8,7 +8,7 @@ reads this repository's workflows live. So a pull request here that added a runs
 merged green and turned that repository red afterwards: cmux#40221 added vars.CI_NIGHTLY_MINI_SIGNER
 and vars.CI_NIGHTLY_MINI_PUBLISHER to nightly.yml, and only the policy test there caught it, after
 the merge. The declaration now lives here and the build-fleet test reads this file. The pre-push hook
-refuses a push that adds an undeclared name; CI only warns (no new CI gate, Lawrence 2026-10-23).
+refuses a push that adds an undeclared name; CI only warns (no new CI gate, Lawrence 2026-10-23, lifted 2026-11-18).
 This test is not in CI (tests/test-execution.d/ci.toml: manual); run it yourself.
 
 The scan is scripts/cmux-next/check-single-host-fallbacks.py (strict by default; CI passes --advisory, which
@@ -24,7 +24,9 @@ only warns; the pre-push gate runs it strictly). What is read, for every workflo
 
 The declaration itself must promise a bounded fallback: the same schema checks as the build-fleet
 test (fallback_policy in its tests/test_runner_label_policy.py), so a declaration it would refuse
-fails here first. Its nightly scan (nightly_terminal_labels, nightly_job_outputs) stays there.
+fails here first. Its full nightly scan (nightly_terminal_labels, nightly_job_outputs) stays there; the pull
+request step runs-on-fallbacks-declared (ci/steps.toml, `--new-since HEAD^1`) fails on each nightly label or
+picker output a change adds with no declaration here.
 """
 
 from __future__ import annotations
@@ -103,11 +105,26 @@ class SingleHostFallbacks(unittest.TestCase):
         bad = undeclared([WORKFLOWS], load_declaration())
         self.assertEqual(bad, [], "runs-on with no declared single-host fallback:\n" + "\n".join(bad))
 
+    def test_a_landing_head_runs_the_strict_scan_of_new_names(self) -> None:
+        # The build-fleet runner label policy test reads these workflows live; a name that lands undeclared turns it
+        # red after the merge (2026-12-06: 83 feat-cmux-next runs-on lines). The land gate, not only the pull request
+        # pipeline, must refuse it, with the strict --new-since scan (the shape guards' --advisory one only warns).
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import ci_steps  # noqa: PLC0415
+        table = ci_steps.load()
+        step = table.steps["runs-on-fallbacks-declared"]
+        self.assertTrue(step.land_gate and step.blocks, "runs-on-fallbacks-declared must be a blocking land_gate step")
+        self.assertIn("--new-since", step.run)
+        self.assertNotIn("--advisory", step.run)
+        for changed in (".github/workflows/x.yml", ".github/single-host-fallbacks.json"):
+            self.assertIn("runs-on-fallbacks-declared", ci_steps.controller_land_gates(table, [changed]), changed)
+
     def test_the_real_scan_is_not_vacuous(self) -> None:
         found, lines, bad = references([WORKFLOWS])
         self.assertEqual(bad, [])
         self.assertGreater(len(lines), 100, "the scan read almost no runs-on lines")
-        self.assertTrue({"RUNNER_POOLS", "LINUX_RUNNER", "CI_NIGHTLY_MINI"} <= set(found), sorted(found))
+        # LINUX_RUNNER and CI_NIGHTLY_MINI left the runs-on lines with the CI v2 picker deletions (#75163, #75635).
+        self.assertTrue({"RUNNER_POOLS", "CI_OVERFLOW_LINUX", "MACOS_RUNNER_26"} <= set(found), sorted(found))
 
     def test_a_new_runs_on_variable_fails_naming_it(self) -> None:
         findings = self.scan({"x.yml": "jobs:\n  a:\n    runs-on: ${{ vars.NEW_X }}\n"})
@@ -172,6 +189,21 @@ class SingleHostFallbacks(unittest.TestCase):
         caller = ("jobs:\n  c:\n    strategy:\n      matrix:\n        runner: ['${{ vars.NEW_X }}', ubuntu-24.04]\n"
                   "    uses: ./.github/workflows/callee.yml\n    with:\n      runner: ${{ matrix.runner }}\n")
         self.assert_names(self.scan({"callee.yml": self.CALLEE % "inputs.runner", "caller.yml": caller}), "NEW_X")
+
+    def test_review_f1_a_matrix_key_is_one_key_in_any_case(self) -> None:
+        """Codex on #41044: `${{ matrix.os }}-${{ matrix.OS }}` was expanded as two keys, so the cells were every
+        pairing of them (four with two axis values, two of them impossible). A context key is one key in any case:
+        each cell gives both reads the same value, as on base."""
+        wj = checker.load_workflow_jobs()
+        text = "${{ matrix.os }}-${{ matrix.OS }}"
+        for axis in ("os", "OS"):
+            with self.subTest(axis=axis):
+                job = wj.document(f"jobs:\n  a:\n    strategy:\n      matrix:\n        {axis}: [ubuntu, windows]\n"
+                                  f"    runs-on: {text}\n")["jobs"]["a"]
+                self.assertEqual(wj.expand_matrix(job, text), ["ubuntu-ubuntu", "windows-windows"])
+                self.assertEqual(wj.resolve(job, "a", "x.yml").runs_on_cells, ["ubuntu-ubuntu", "windows-windows"])
+                bracket = "${{ matrix['os'] }}-${{ MATRIX.Os }}"
+                self.assertEqual(wj.expand_matrix(job, bracket), ["ubuntu-ubuntu", "windows-windows"])
 
     def test_codex_repro_b_bracket_forms_are_read(self) -> None:
         """Codex on #40799: `matrix['runner']` and `inputs['runner']` are the same reads as the dot forms; the scan
@@ -493,20 +525,26 @@ class SingleHostFallbacks(unittest.TestCase):
         """The findings for one job whose runs-on is VALUE (written as JSON, so any quote or `: ` in it stays)."""
         return self.scan({"x.yml": f"jobs:\n  a:\n    runs-on: {json.dumps(value)}\n"}, policy)
 
+    def fixture_policy(self) -> dict:
+        policy = load_declaration()
+        policy["single_host_prefixes"].append("glaeda-runner-fixture-")
+        return policy
+
     def test_review_f1_a_constant_fromjson_label_is_read(self) -> None:
-        """Review F1 on #40894: `fromJSON('["glaeda-runner-cmux22-new"]')` stayed unresolved and the label loop
+        """Review F1 on #40894: a constant fromJSON label stayed unresolved and the label loop
         read only resolved values, so the undeclared label passed. A constant fromJSON is its labels now."""
-        label = "glaeda-runner-cmux22-new"
+        label = "glaeda-runner-fixture-new"
+        policy = self.fixture_policy()
         for value in (f"${{{{ fromJSON('[\"{label}\"]') }}}}", f"${{{{ fromJSON('\"{label}\"') }}}}",
                       f"${{{{ fromJSON('{{\"mac\": \"{label}\"}}').mac }}}}",
                       f"${{{{ fromJSON('{{\"mac\": \"{label}\"}}')['MAC'] }}}}",
                       f"${{{{ github.event_name == 'push' && fromJSON('[\"self-hosted\", \"{label}\"]') || 'ubuntu-24.04' }}}}"):
             with self.subTest(runs_on=value):
-                findings = self.runs_on(value)
+                findings = self.runs_on(value, policy)
                 self.assertTrue([f for f in findings if f"{label} is a single-host label" in f], findings)
-                policy = load_declaration()
                 policy["labels"][label] = {"fallback": "Blacksmith macOS", "after_minutes": 5}
                 self.assertEqual(self.runs_on(value, policy), [])
+                policy["labels"].pop(label)
 
     def test_review_f1_the_resolver_reads_a_constant_fromjson(self) -> None:
         wj = checker.load_workflow_jobs()
@@ -520,8 +558,8 @@ class SingleHostFallbacks(unittest.TestCase):
                 self.assertEqual(wj.expression_values(expression), expected)
 
     def test_review_f1_a_label_inside_an_unresolved_part_is_read(self) -> None:
-        label = "glaeda-runner-cmux22-new"
-        findings = self.runs_on(f"${{{{ fromJSON(needs.a.outputs.x || '[\"{label}\"]') }}}}")
+        label = "glaeda-runner-fixture-new"
+        findings = self.runs_on(f"${{{{ fromJSON(needs.a.outputs.x || '[\"{label}\"]') }}}}", self.fixture_policy())
         self.assertTrue([f for f in findings if f"{label} is a single-host label" in f], findings)
 
     def test_review_f1_an_expression_the_resolver_cannot_settle_fails(self) -> None:
@@ -549,10 +587,41 @@ class SingleHostFallbacks(unittest.TestCase):
             with self.subTest(runs_on=value):
                 self.assertEqual(self.runs_on(value), [])
 
+    def test_the_scheduler_granted_label_is_settled_and_nothing_like_it(self) -> None:
+        """CI v2 (cmuxterm-hq docs/design/ci-v2.md): the one label per run and attempt the scheduler grants a
+        one-job JIT runner is settled; any other format() stays a finding."""
+        grant = "format('cmux-{0}-{1}-linux', github.run_id, github.run_attempt)"
+        for value in (f"${{{{ {grant} }}}}",
+                      "${{ format('cmux-{0}-{1}-mac', github.run_id, github.run_attempt) }}",
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-sim-1\",\"cmux-size-6c\",\"cmux-mem-16g\"]', "
+                      "github.run_id, github.run_attempt)) }}",
+                      # RFD 0106 warm affinity (cmuxterm-hq#49137 sched/warm.go): `cmux-warm-<family>` after the grant.
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-warm-golden\"]', "
+                      "github.run_id, github.run_attempt)) }}",
+                      "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format("
+                      "'[\"cmux-{0}-{1}-mac\",\"cmux-size-6c\",\"cmux-mem-16g\",\"cmux-warm-ios-ffi\"]', "
+                      "github.run_id, github.run_attempt)) }}",
+                      "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                      "github.event_name == 'pull_request' && (vars.CI_OVERFLOW_LINUX != '' && "
+                      f"vars.CI_OVERFLOW_LINUX || {grant}) || fromJSON(vars.RUNNER_POOLS).linux_4 }}}}"):
+            with self.subTest(runs_on=value):
+                self.assertEqual([f for f in self.runs_on(value) if "cannot settle" in f], [])
+        for value in ("${{ format('cmux-{0}-{1}-linux', github.run_id, needs.a.outputs.x) }}",
+                      "${{ format('glaeda-{0}-{1}-linux', github.run_id, github.run_attempt) }}",
+                      "${{ format('cmux-{0}-{1}-linux-x', github.run_id, github.run_attempt) }}",
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"glaeda-mini-7\"]', github.run_id, github.run_attempt)) }}",
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"{2}\"]', github.run_id, github.run_attempt, vars.X)) }}",
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-warm-\"]', github.run_id, github.run_attempt)) }}",
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-warm-Golden\"]', github.run_id, github.run_attempt)) }}",
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-warm-golden\",\"glaeda-mini-7\"]', "
+                      "github.run_id, github.run_attempt)) }}"):
+            with self.subTest(runs_on=value):
+                self.assertTrue([f for f in self.runs_on(value) if "cannot settle" in f], value)
+
 
     def test_review_f3_a_literal_fromjson_runner_array_is_scanned(self) -> None:
-        label = "glaeda-runner-cmux22-review"
-        findings = self.runs_on(f"${{{{ fromJSON('[\"{label}\"]') }}}}")
+        label = "glaeda-runner-fixture-review"
+        findings = self.runs_on(f"${{{{ fromJSON('[\"{label}\"]') }}}}", self.fixture_policy())
         self.assertTrue([f for f in findings if f"{label} is a single-host label" in f], findings)
 
     def test_review_p2_an_unsettled_wrapped_reusable_input_is_not_accepted(self) -> None:
@@ -690,6 +759,114 @@ class SingleHostFallbacks(unittest.TestCase):
 
     def test_a_missing_workflow_directory_is_reported(self) -> None:
         self.assertTrue(undeclared([ROOT / "no-such-dir" / "workflows"], load_declaration()))
+
+
+class NewNightlyLabelsFailThePullRequest(unittest.TestCase):
+    """A pull request that adds a nightly runs-on label with no declared fallback fails here, not in build-fleet.
+
+    2026-11-27: cmux 6b9c53cd (and the PRs before it) put mac-gateway, mac-nightly and xcode-27.0 on nightly jobs and
+    an undeclared picker output on ios-internal-nightly.yml's archive; this repository's checks passed, and the
+    build-fleet runner label policy test, which reads these workflows live, went red on every build-fleet pull request
+    instead. `--new-since BASE` judges the nightly workflows' labels and picker outputs too, and fails on each the head
+    adds that the base did not have. The nightly half of the policy is split between this file and build-fleet's
+    (which declares its own pool labels, such as cmux-linux), so only what a change adds is judged here: a name the
+    base already used stays build-fleet's business.
+    """
+
+    POLICY = {
+        "schema": 1,
+        "labels": {"glaeda-runner-made-up": {"fallback": "x", "after_minutes": 5}},
+        "controller_labels": [], "single_host_prefixes": ["glaeda-runner-"], "variables": {},
+        "nightly_workflow_marker": "nightly",
+        "nightly_terminal_labels": {"mac-declared": {"fallback": "Blacksmith macOS", "after_minutes": 10,
+                                                     "served_by": "a pool"}},
+        "nightly_job_outputs": {},
+    }
+
+    def repo(self, tmp: str, base: str, head: str, policy: dict | None = None,
+             name: str = "made-up-nightly.yml") -> Path:
+        root = Path(tmp) / "repo"
+        (root / ".github" / "workflows").mkdir(parents=True)
+        env = git_fixture_env.write_env()
+        git = ["git", "-C", str(root)]
+        subprocess.run([*git, "init", "-q"], env=env, check=True)
+        subprocess.run([*git, "config", "user.email", "t@example.com"], env=env, check=True)
+        subprocess.run([*git, "config", "user.name", "t"], env=env, check=True)
+        (root / ".github" / "single-host-fallbacks.json").write_text(json.dumps(policy or self.POLICY), encoding="utf-8")
+        for text in (base, head):
+            (root / ".github" / "workflows" / name).write_text(text, encoding="utf-8")
+            subprocess.run([*git, "add", "-A"], env=env, check=True)
+            subprocess.run([*git, "commit", "-qm", "x", "--allow-empty"], env=env, check=True)
+        return root
+
+    def gate(self, root: Path) -> tuple[int, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = checker.main(["--root", str(root), "--new-since", "HEAD^1"])
+        return code, out.getvalue()
+
+    @staticmethod
+    def job(runs_on: str, name: str = "a") -> str:
+        return f"jobs:\n  {name}:\n    runs-on: {runs_on}\n    steps:\n      - run: true\n"
+
+    def test_a_new_undeclared_nightly_label_fails_naming_it_and_its_line(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp, self.job("mac-declared"),
+                             self.job("${{ github.repository_owner != 'manaflow-ai' && 'mac-declared' || 'mac-made-up' }}"))
+            code, out = self.gate(root)
+        self.assertEqual(code, 1, out)
+        self.assertIn("made-up-nightly.yml:3: job a: mac-made-up", out)
+        self.assertIn("nightly_terminal_labels", out)
+
+    def test_a_new_declared_or_blacksmith_label_passes(self) -> None:
+        for label in ("mac-declared", "blacksmith-6vcpu-macos-26"):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                code, out = self.gate(self.repo(tmp, self.job("mac-declared"), self.job(label, name="b")))
+                self.assertEqual(code, 0, out)
+
+    def test_a_label_the_base_already_used_is_not_this_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp, self.job("cmux-linux"), self.job("cmux-linux") + "  b:\n    runs-on: mac-declared\n")
+            code, out = self.gate(root)
+        self.assertEqual(code, 0, out)
+
+    def test_a_workflow_that_is_not_nightly_is_not_judged_for_terminal_labels(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp, self.job("mac-declared"), self.job("mac-made-up"), name="pr-checks.yml")
+            code, out = self.gate(root)
+        self.assertEqual(code, 0, out)
+
+    def test_a_new_undeclared_picker_output_fails(self) -> None:
+        head = ("jobs:\n  pick:\n    runs-on: mac-declared\n    outputs:\n      runner: x\n    steps:\n      - run: true\n"
+                "  a:\n    needs: pick\n    runs-on: ${{ needs.pick.outputs.runner || 'mac-declared' }}\n"
+                "    steps:\n      - run: true\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out = self.gate(self.repo(tmp, self.job("mac-declared"), head))
+            self.assertEqual(code, 1, out)
+            self.assertIn("made-up-nightly.yml:pick.runner", out)
+            policy = json.loads(json.dumps(self.POLICY))
+            policy["nightly_job_outputs"]["made-up-nightly.yml:pick.runner"] = {
+                "labels": ["mac-declared"], "constrained_by": "x", "empty_falls_back_to": "mac-declared"}
+            code, out = self.gate(self.repo(tmp + "/2", self.job("mac-declared"), head, policy))
+        self.assertEqual(code, 0, out)
+
+    def test_a_new_label_inside_a_fromjson_array_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp, self.job("mac-declared"), self.job(
+                "${{ fromJSON(needs.x.outputs.y != '' && needs.x.outputs.y || '[\"mac-declared\",\"xcode-99.0\"]') }}"))
+            code, out = self.gate(root)
+        self.assertEqual(code, 1, out)
+        self.assertIn("xcode-99.0", out)
+
+    def test_this_change_adds_nothing_against_its_own_tip(self) -> None:
+        env = git_fixture_env.without_redirects(dict(os.environ))
+        head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, env=env)
+        if head.returncode != 0:
+            self.skipTest("not a git checkout")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = checker.main(["--root", str(ROOT), "--new-since", "HEAD"])
+        self.assertEqual(code, 0, out.getvalue())
 
 
 class VarsReadOracle(unittest.TestCase):

@@ -8,6 +8,7 @@
 //! row, in session order.
 
 use super::*;
+use cmux_json::JsonSet as _;
 
 pub(super) fn list_workspaces(
     mux: &Arc<Mux>,
@@ -17,8 +18,11 @@ pub(super) fn list_workspaces(
     // session scope keeps every workspace (`SnapshotPathIndex::contains`).
     mux.resolve_resource_path(ResourceTarget::Session, &request.selectors)?;
     let listed = Value::Array(crate::resource_api::public_workspaces(mux)?);
-    let personal = match optional_string(&request.fields, "order")?.as_deref() {
-        Some("session") => return Ok(listed),
+    let pinned = request.fields.get("pinned").and_then(Value::as_bool);
+    let order = optional_string(&request.fields, "order")?;
+    let session_order = order.as_deref() == Some("session");
+    let personal = match order.as_deref() {
+        Some("session") => false,
         None => false,
         Some("personal") => true,
         Some(other) => {
@@ -55,6 +59,15 @@ pub(super) fn list_workspaces(
         workspaces.sort_by_key(|workspace| {
             workspace["id"].as_str().and_then(|id| rank.get(id).copied()).unwrap_or(usize::MAX)
         });
+    }
+    for (position, workspace) in workspaces.iter_mut().enumerate() {
+        workspace.set("sidebar_position", json!(position));
+    }
+    if session_order {
+        workspaces.sort_by_key(|workspace| workspace["index"].as_u64());
+    }
+    if let Some(pinned) = pinned {
+        workspaces.retain(|workspace| workspace["pinned"].as_bool().unwrap_or(false) == pinned);
     }
     Ok(Value::Array(workspaces))
 }

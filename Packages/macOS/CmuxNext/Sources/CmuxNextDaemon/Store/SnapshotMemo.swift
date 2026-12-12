@@ -34,6 +34,14 @@ struct SnapshotMemo {
     mutating func reset() {
         self = SnapshotMemo(revision: revision &+ 1)
     }
+
+    /// Releases ``list`` once the store's array diverges from the memo's buffer: `sharesStorage`
+    /// can never match again, and keeping the old array retains closed `WorkspaceModel` trees.
+    mutating func dropStaleList(comparing current: [WorkspaceModel]) {
+        if !list.isEmpty, !current.sharesStorage(with: list) {
+            list.removeAll(keepingCapacity: false)
+        }
+    }
 }
 
 extension Array {

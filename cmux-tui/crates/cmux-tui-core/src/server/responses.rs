@@ -133,14 +133,52 @@ pub(super) fn response_error_code(error: &anyhow::Error) -> Option<String> {
         .or_else(|| super::conversations::error_code(error))
         .or_else(|| super::cloud_conversations::error_code(error))
         .or_else(|| super::new_screen::error_code(error))
+        .or_else(|| super::stop_if_idle::error_code(error))
         .or_else(|| crate::state::home_error_code(error))
         .or_else(|| crate::mux::workspace_not_empty_code(error))
         .or_else(|| crate::state::frontend_browser_keys::error_code(error))
         .or_else(|| super::renderer_grant::error_code(error))
         .or_else(|| super::browser_host_command::error_code(error))
         .or_else(|| super::remote_host_command::error_code(error))
+        .or_else(|| super::computer_use_command::error_code(error))
         .or_else(|| super::tab_restart::error_code(error))
         .or_else(|| super::conversation_tabs_wire::error_code(error))
+        .or_else(|| surface_not_found_code(error))
+}
+
+/// `error_code` of a command that named a surface this daemon does not have:
+/// no runtime and no tab. It is definite: asking again gets the same answer,
+/// so a terminal view stops re-attaching and says its terminal was closed.
+pub(super) const SURFACE_NOT_FOUND_CODE: &str = "surface.not_found";
+
+/// A command named a surface with no runtime and no tab (it was closed, or
+/// this daemon never had it). The text is the one the untyped refusal had.
+#[derive(Debug)]
+pub(super) struct SurfaceNotFound(pub(super) crate::SurfaceId);
+
+impl std::fmt::Display for SurfaceNotFound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unknown surface {}", self.0)
+    }
+}
+
+impl std::error::Error for SurfaceNotFound {}
+
+/// The refusal of a command whose surface `id` has no live runtime. Typed
+/// ([`SURFACE_NOT_FOUND_CODE`]) only when no tab holds the surface either. A
+/// tab that is still placed (its shell ended, it is parked, or its start
+/// took longer than the wake wait) can run again, so its refusal keeps no
+/// code and a client keeps retrying as before.
+pub(super) fn unknown_surface(id: crate::SurfaceId, placed: bool) -> anyhow::Error {
+    if placed {
+        anyhow::anyhow!("unknown surface {id}")
+    } else {
+        anyhow::Error::new(SurfaceNotFound(id))
+    }
+}
+
+fn surface_not_found_code(error: &anyhow::Error) -> Option<String> {
+    error.downcast_ref::<SurfaceNotFound>().map(|_| SURFACE_NOT_FOUND_CODE.to_string())
 }
 
 /// `permanent-dock-v1`: a close, move or undo the permanent-column guard

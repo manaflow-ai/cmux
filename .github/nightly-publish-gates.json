@@ -1,0 +1,77 @@
+{
+ "why": "Every step that can stop a cmux NEXT nightly from publishing, by job and step name. A new gate lands advisory (it reports, it does not block: continue-on-error, or an `if` behind its switch variable) and becomes blocking only with green_runs naming 10 consecutive green real nightly-next runs of it, or an override that names who decided and why. tests/test_nightly_publish_gates.py enforces it on nightly.yml. Chief's default, 2026-12-04, after the macOS matrix gate blocked every nightly for 7 h on a host's disk (runs 47187656696..47231628853).",
+ "min_green_runs": 10,
+ "gates": [
+  {
+   "id": "webview-checks",
+   "job": "nightly-next-one",
+   "step": "Finish the webview checks before any signing secret",
+   "mode": "grandfathered",
+   "since": "before 2026-12-04"
+  },
+  {
+   "id": "signed-app-checks",
+   "job": "nightly-next-one",
+   "step": "Finish the signed-app checks",
+   "mode": "grandfathered",
+   "since": "before 2026-12-04"
+  },
+  {
+   "id": "syspolicy",
+   "job": "nightly-next-one",
+   "step": "Gate distribution with syspolicy_check",
+   "mode": "grandfathered",
+   "since": "before 2026-12-04"
+  },
+  {
+   "id": "launch-smoke",
+   "job": "nightly-next-one",
+   "step": "Launch smoke from a fresh home",
+   "mode": "grandfathered",
+   "since": "before 2026-12-04"
+  },
+  {
+   "id": "final-publication",
+   "job": "nightly-next-one",
+   "step": "Final publication gate",
+   "mode": "grandfathered",
+   "since": "before 2026-12-04"
+  },
+  {
+   "id": "final-publication-split",
+   "job": "publish-nightly",
+   "step": "Final publication gate",
+   "mode": "grandfathered",
+   "since": "before 2026-12-04"
+  },
+  {
+   "id": "app-ffi-op-pin",
+   "job": "nightly-next-one",
+   "step": "Build nightly app (Release)",
+   "mode": "blocking",
+   "since": "2026-12-03 (#72903)",
+   "override": {
+    "by": "Leo (#73593 keeps it blocking and pins the commit's own FFI release)",
+    "why": "a nightly that links an FFI behind a merged op broke move-to-cloud (#72273, 2026-12-02)"
+   }
+  },
+  {
+   "id": "macos-matrix",
+   "job": "nightly-next-one",
+   "step": "Wait for the macOS matrix job's verdict",
+   "mode": "advisory",
+   "switch": "vars.MACOS_MATRIX_BLOCKS",
+   "since": "2026-12-03 (a1418, Chief's subagent)",
+   "owner": "the VM pool lane (#73944)",
+   "green_runs": []
+  },
+  {
+   "id": "macos-matrix-split",
+   "job": "publish-nightly",
+   "step": "Refuse a build the macOS matrix did not check",
+   "mode": "grandfathered",
+   "since": "2026-12-03 (a1418, Chief's subagent)",
+   "note": "the split publish path (unused while decide's one_job is on); it is not behind MACOS_MATRIX_BLOCKS, which #73956 put on the one-job wait only"
+  }
+ ]
+}

@@ -1,0 +1,22 @@
+{
+  "id": "tab-bar-item-rests-after-press",
+  "title": "A page that opens while a finger is held on the root tab bar's selected item (a link, a notification, the launch restore, a row's page): the bar stays until the finger lifts or the system cancels the touch and the release settles (500 ms), then hides over the page; back on the list the selected item (icon, badge, title) is drawn at its resting size, never 1.16x and clipped by its pill; a press that slides off the bar or ends on another tab, and plain taps and presses with nothing opening, leave every item at rest; with no finger on the bar a pushed page hides it at once, as before; light and dark, with and without the Workspaces badge",
+  "source": [
+    "regression:tab-bar-item-rests-after-press"
+  ],
+  "kit": [
+    "CmuxMobileShellTests/TabBarPressTests"
+  ],
+  "ui": [
+    "TabBarPressHideUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/TabBarVisibility.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellTabs.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel+Navigation.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/TabBarPressRig.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/TabBarProbe.swift",
+    "cmux-next-ios/UITests/TabBarPressHideUITests.swift"
+  ]
+}

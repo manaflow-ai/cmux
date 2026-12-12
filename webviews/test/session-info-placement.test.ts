@@ -280,7 +280,7 @@ await requireBrowserLane("session-info-placement.test.ts", async () => {
     });
 
     // A dropdown that hugs its sections, never a full-height column of empty glass (Leo 2026-10-21:
-    // "this BECAME A FUCKING SIDEBAR FOR NO FUCKING REASON ALL THIS FUCKING DEAD SPACE"): floating or
+    // "this became a sidebar for no reason all this dead space"): floating or
     // pushing, the panel is under half the pane's height with this chat's few short sections, and
     // the foot of the column it takes is the chat's page, not the panel.
     for (const width of [1200, 1600]) {

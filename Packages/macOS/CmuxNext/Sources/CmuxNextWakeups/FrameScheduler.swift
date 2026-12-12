@@ -119,6 +119,9 @@ public final class FrameScheduler: NSObject {
     /// the budget's window, and render passes are timed only while it runs).
     var onRunningChange: (@MainActor (_ running: Bool) -> Void)?
     private let makeLinkOverride: LinkFactory?
+    /// The main screen's display, asked on each client activation (`NSScreen.main` is a Window Server round trip), and
+    /// whether the link goes when it changes: the real link, or a test's fake one with its own `mainDisplay`.
+    private let mainDisplay: MainScreenDisplay, followsMainDisplay: Bool
     private let ledger: WakeupLedger
     private let stall: DemandTimer
     private var stalls = 0
@@ -147,8 +150,9 @@ public final class FrameScheduler: NSObject {
 
     init(name: String, host: Host, clock: any Clock<Duration> = ContinuousClock(), ledger: WakeupLedger = .shared,
          mediaTime: @escaping @MainActor () -> CFTimeInterval = { CACurrentMediaTime() },
-         makeLink: LinkFactory? = nil, budget: MainFrameBudget?) {
+         makeLink: LinkFactory? = nil, mainDisplay: MainScreenDisplay? = nil, budget: MainFrameBudget?) {
         self.budget = budget
+        (self.mainDisplay, followsMainDisplay) = (mainDisplay ?? MainScreenDisplay(), makeLink == nil || mainDisplay != nil)
         self.mediaTime = mediaTime
         self.name = name
         switch host {
@@ -167,8 +171,8 @@ public final class FrameScheduler: NSObject {
     /// `clock` runs the stall timer; `mediaTime` stands in for `CACurrentMediaTime`, the timebase of frame timestamps.
     public static func testing(clock: any Clock<Duration> = ContinuousClock(), ledger: WakeupLedger = .shared,
                                mediaTime: @escaping @MainActor () -> CFTimeInterval = { CACurrentMediaTime() },
-                               makeLink: @escaping LinkFactory) -> FrameScheduler {
-        FrameScheduler(name: "test", host: .screen, clock: clock, ledger: ledger, mediaTime: mediaTime, makeLink: makeLink, budget: nil)
+                               mainDisplay: MainScreenDisplay? = nil, makeLink: @escaping LinkFactory) -> FrameScheduler {
+        FrameScheduler(name: "test", host: .screen, clock: clock, ledger: ledger, mediaTime: mediaTime, makeLink: makeLink, mainDisplay: mainDisplay, budget: nil)
     }
 
     /// Owners of the clients that are ticking now.
@@ -277,14 +281,9 @@ public final class FrameScheduler: NSObject {
     /// next client resumes it (the next link follows the main screen and its refresh rate). A window's
     /// link follows its window across screens.
     private func dropLinkOfAnotherScreen() {
-        guard isScreenHost, makeLinkOverride == nil, let link, link.isPaused,
-              linkDisplay != Self.displayID(of: NSScreen.main ?? NSScreen.screens.first) else { return }
+        guard isScreenHost, followsMainDisplay, let link, link.isPaused, linkDisplay != mainDisplay.id else { return }
         link.invalidate()
         self.link = nil
-    }
-
-    private static func displayID(of screen: NSScreen?) -> CGDirectDisplayID? {
-        (screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
     }
 
     private func makeLink() -> (any FrameLink)? {
@@ -293,18 +292,19 @@ public final class FrameScheduler: NSObject {
         let made: (any FrameLink)?
         if let makeLinkOverride {
             made = makeLinkOverride(self)
+            if followsMainDisplay { linkDisplay = mainDisplay.id }
         } else if !isScreenHost, let window {
             // concurrency-allow: the sanctioned display link (one per window)
             let display = window.displayLink(target: LinkTarget(self), selector: #selector(LinkTarget.tick(_:)))
             display.preferredFrameRateRange = Self.motionRange
             display.add(to: .main, forMode: .common)
             made = display
-        } else if let screen = NSScreen.main ?? NSScreen.screens.first {
+        } else if let screen = mainDisplay.screen {
             // concurrency-allow: the sanctioned display link (window-less work)
             let display = screen.displayLink(target: LinkTarget(self), selector: #selector(LinkTarget.tick(_:)))
             display.preferredFrameRateRange = Self.motionRange
             display.add(to: .main, forMode: .common)
-            linkDisplay = Self.displayID(of: screen)
+            linkDisplay = mainDisplay.id
             made = display
         } else {
             made = nil
@@ -415,9 +415,14 @@ public final class FrameScheduler: NSObject {
         }
     }
 
+    /// Each client's frame work runs in its own autorelease pool: the main run loop pops its pool only before it waits,
+    /// and under steady load (a frame every refresh, main-queue work always pending) it never waits, so what a frame's
+    /// work autoreleased (a row map's Foundation JSON and path objects, about 4.8 KB per sidebar row) piled up frame
+    /// after frame. The pool ends it with the client's work.
     private func fire(_ client: FrameClient, _ tick: FrameTick) {
         ledger.record(client.owner, reason: "frame")
-        if !client.fire(tick) { drop(ObjectIdentifier(client)) }
+        let keeps = autoreleasepool { client.fire(tick) }
+        if !keeps { drop(ObjectIdentifier(client)) }
     }
 
     private struct WeakScheduler {

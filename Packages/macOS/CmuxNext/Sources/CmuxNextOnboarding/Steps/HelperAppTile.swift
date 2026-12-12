@@ -27,11 +27,18 @@ final class HelperAppTile: NSView, NSDraggingSource {
     let name: ChromeLabel
     /// The icon and the name together: the drag lifts them out of the row, which stays empty
     /// until the drag ends.
-    private let content: NSStackView
+    let content: NSStackView
+    /// The drag this press started, from its start until it ends: one per press, and the row is
+    /// empty only while it runs (cmux#65903: a drag that never started left the row a blank box).
+    private(set) var dragging = false
+    /// The press started a drag already: later drag events of the same press start no second one.
+    private var pressDragged = false
 
     init(appURL: URL) {
         self.appURL = appURL
-        icon = NSImageView(image: NSWorkspace.shared.icon(forFile: appURL.path))
+        // Computer Use's tile (Lucas's midnight cursor), never the helper bundle's own icon: a copy an older build
+        // staged names none, and macOS draws the blank app for it.
+        icon = NSImageView(image: ComputerUseAppIcon.image(forApp: appURL))
         name = OnboardingLabel.make(Self.displayName(appURL), font: Typography.system(size: TypeScale.body))
         content = NSStackView(views: [icon, name])
         super.init(frame: .zero)
@@ -82,15 +89,21 @@ final class HelperAppTile: NSView, NSDraggingSource {
 
     override func mouseDown(with event: NSEvent) {
         hover.state.pressed = true
+        pressDragged = false
+        // A drag that never reported its end (its session never started) gives the row back.
+        if !dragging { content.alphaValue = 1 }
     }
 
     override func mouseDragged(with event: NSEvent) {
         hover.state.pressed = false
+        guard !pressDragged, !dragging else { return }
+        pressDragged = true
         let item = NSDraggingItem(pasteboardWriter: appURL as NSURL)
         // The whole row's content (icon and name) follows the pointer, as a row picked out of a list.
-        item.setDraggingFrame(content.frame, contents: snapshot(of: content) ?? NSWorkspace.shared.icon(forFile: appURL.path))
-        beginDraggingSession(with: [item], event: event, source: self)
-        content.alphaValue = 0
+        item.setDraggingFrame(content.frame, contents: snapshot(of: content) ?? icon.image ?? ComputerUseAppIcon.image(forApp: appURL))
+        let session = beginDraggingSession(with: [item], event: event, source: self)
+        // A cancelled drag slides back into the row, which then shows its content again.
+        session.animatesToStartingPositionsOnCancelOrFail = true
     }
 
     /// The view as an image, at the screen's scale.
@@ -102,14 +115,29 @@ final class HelperAppTile: NSView, NSDraggingSource {
         return image
     }
 
-    override func mouseUp(with event: NSEvent) { hover.state.pressed = false }
+    override func mouseUp(with event: NSEvent) {
+        hover.state.pressed = false
+        pressDragged = false
+        if !dragging { content.alphaValue = 1 }
+    }
+
+    /// The drag started: its image carries the row's content, so the row shows empty under it.
+    func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
+        dragging = true
+        content.alphaValue = 0
+    }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         context == .outsideApplication ? [.copy, .link, .generic] : []
     }
 
+    /// The drag ended (dropped, cancelled or refused): the row shows its content again and the next
+    /// press starts a new drag.
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        dragging = false
+        pressDragged = false
         content.alphaValue = 1
+        hover.state.pressed = false
         if !operation.isEmpty { onDrop?() }
     }
 

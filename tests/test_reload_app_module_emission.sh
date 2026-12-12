@@ -15,7 +15,7 @@ declare -F selected_xcode_version >/dev/null || fail "selected_xcode_version not
 declare -F reload_skips_app_module_emission >/dev/null \
   || fail "reload_skips_app_module_emission not found in reload.sh"
 
-unset CMUX_RELOAD_APP_EMIT_MODULE
+unset CMUX_RELOAD_APP_EMIT_MODULE CMUX_LIVE_CODE_BUILD
 for version in 26.2 26.2.1 26.3 26.3.1; do
   if reload_skips_app_module_emission "$version"; then
     fail "Xcode $version fails the module merge, so reload must emit the app's module there"
@@ -32,6 +32,13 @@ CMUX_RELOAD_APP_EMIT_MODULE=1 reload_skips_app_module_emission 26.1 \
 CMUX_RELOAD_APP_EMIT_MODULE=0 reload_skips_app_module_emission 26.3 \
   || fail "CMUX_RELOAD_APP_EMIT_MODULE=0 must keep the shortcut on an affected Xcode"
 
+# Live code needs the integrated driver's frontend commands even on Xcode versions that can skip.
+for emit_module in "" 0 1; do
+  if CMUX_LIVE_CODE_BUILD=1 CMUX_RELOAD_APP_EMIT_MODULE="$emit_module" reload_skips_app_module_emission 27.2; then
+    fail "a live code build must keep the driver that emits the frontend commands"
+  fi
+done
+
 # The version comes from the Xcode the build will use.
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 printf '#!/bin/sh\nprintf "Xcode 26.3\\nBuild version 17C529\\n"\n' > "$tmp/xcodebuild"
@@ -45,5 +52,14 @@ printf '#!/bin/sh\nexit 1\n' > "$tmp/xcodebuild"
 # The build must take its decision from the function.
 grep -Fq 'if reload_skips_app_module_emission "$(selected_xcode_version)"; then' "$ROOT/scripts/reload.sh" \
   || fail "reload.sh does not decide the app's module emission through reload_skips_app_module_emission"
+
+# The app's code is the CmuxNextApp package target, and the cmux target a stub: the
+# skip must name both, or an app edit still type-checks every declaration again.
+for target in cmux CmuxNextApp; do
+  for setting in "CMUX_RELOAD_INTEGRATED_DRIVER_${target}=NO" "CMUX_RELOAD_INSTALL_MODULE_${target}=NO" \
+    "CMUX_RELOAD_SWIFT_FLAGS_${target}=-no-emit-module-separately"; do
+    grep -Fq "$setting" "$ROOT/scripts/reload.sh" || fail "reload.sh does not set $setting"
+  done
+done
 
 echo "PASS: reload.sh emits the app's module on Xcode versions that fail the module merge"

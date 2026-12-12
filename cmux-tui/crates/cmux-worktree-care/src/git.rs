@@ -138,8 +138,11 @@ pub(crate) fn run_within(
     mut command: Command,
     limit: Duration,
 ) -> Result<std::process::Output, String> {
+    cmux_git::run::lower_command_if_background(&mut command);
+    // Bounded by the kernel too, so a git outliving this process still stops.
+    #[cfg(unix)]
+    cmux_git::run::bound_cpu(&mut command, limit);
     let child = command.spawn().map_err(|error| format!("could not run: {error}"))?;
-    cmux_git::run::lower_if_background(child.id());
     let (sender, receiver) = std::sync::mpsc::channel();
     let id = child.id();
     std::thread::spawn(move || {

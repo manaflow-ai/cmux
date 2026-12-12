@@ -30,15 +30,25 @@ public struct AgentTask: Hashable, Sendable {
     public var launch: TaskLaunch
     /// The agent's family (`claude`, `codex`): its CLI, for a terminal launch.
     public var family: String?
+    /// The effort level, or nil for the model's default.
+    public var effort: String?
+    /// The mode the chat starts in, or nil for the Mac's start mode.
+    public var mode: String?
+    /// The agent's other options, by option id.
+    public var options: [String: String]
 
     public init(prompt: String, images: [TaskImage] = [], files: [TaskFile] = [], model: String? = nil,
-                launch: TaskLaunch = .chat, family: String? = nil) {
+                launch: TaskLaunch = .chat, family: String? = nil, effort: String? = nil, mode: String? = nil,
+                options: [String: String] = [:]) {
         self.prompt = prompt
         self.images = images
         self.files = files
         self.model = model
         self.launch = launch
         self.family = family
+        self.effort = effort
+        self.mode = mode
+        self.options = options
     }
 
     /// The command a terminal launch types into the new workspace's shell (zsh or bash, the
@@ -55,10 +65,18 @@ public struct AgentTask: Hashable, Sendable {
         }
         let quoted = Self.ansiQuoted(text)
         let model = model.flatMap { $0.isEmpty || $0 == "default" ? nil : $0 }.map(Self.ansiQuoted)
+        let modelFlag = model.map { " --model=\($0)" } ?? ""
         let command: String
         switch family {
-        case "claude": command = "claude" + (model.map { " --model=\($0)" } ?? "") + " -- " + quoted
-        case "codex": command = "codex" + (model.map { " --model=\($0)" } ?? "") + " -- " + quoted
+        case "claude":
+            // The mode and effort as Claude Code's own flags.
+            let modeFlag = mode.map { " --permission-mode=\(Self.ansiQuoted($0))" } ?? ""
+            let effortFlag = effort.map { " --effort=\(Self.ansiQuoted($0))" } ?? ""
+            command = "claude" + modelFlag + effortFlag + modeFlag + " -- " + quoted
+        case "codex":
+            // The effort as Codex's config override (`-c key=value`).
+            let effortFlag = effort.map { " -c " + Self.ansiQuoted("model_reasoning_effort=\($0)") } ?? ""
+            command = "codex" + modelFlag + effortFlag + " -- " + quoted
         default: return nil
         }
         guard let folder else { return command + "\n" }
@@ -139,13 +157,23 @@ public struct TaskAgentPick: Hashable, Sendable, Identifiable, Codable {
     public var name: String?
     /// The agent's family (`claude`, `codex`): its CLI when the task opens in a terminal.
     public var family: String?
+    /// The effort level, or nil for the model's own default (as the Mac lists them).
+    public var effort: String?
+    /// The mode the chat starts in (one the Mac lets a phone start), or nil for the first.
+    public var mode: String?
+    /// The agent's other options (`fast-mode: on`), by option id; nil or empty: its defaults.
+    public var options: [String: String]?
     public var id: String { harness }
 
-    public init(harness: String, model: String? = nil, name: String? = nil, family: String? = nil) {
+    public init(harness: String, model: String? = nil, name: String? = nil, family: String? = nil, effort: String? = nil,
+                mode: String? = nil, options: [String: String]? = nil) {
         self.harness = harness
         self.model = model
         self.name = name
         self.family = family
+        self.effort = effort
+        self.mode = mode
+        self.options = options
     }
 }
 
@@ -207,7 +235,7 @@ public struct TaskDraft: Hashable, Sendable {
         case keptLast
         /// ``agentLimit`` agents are chosen already.
         case atLimit
-        /// A phone can't start this agent.
+        /// The Mac can't run this agent now (its launcher's `unavailable`).
         case unavailable
     }
 
@@ -267,6 +295,9 @@ public enum TaskDeliveryFailure: Hashable, Sendable {
 /// Why New Task's Start is off, in the composer's words; nil when it can start.
 public enum TaskStartBlocker: Hashable, Sendable {
     case noMac
+    /// A Mac is online, but none offers an agent this phone may start (I37: New Task stays,
+    /// and says what to do).
+    case noAgentSetUp
     case noPrompt
     case noAgent
     case noFolder
@@ -275,9 +306,10 @@ public enum TaskStartBlocker: Hashable, Sendable {
     public var message: String {
         switch self {
         case .noMac: "No Mac is online to start the task on."
+        case .noAgentSetUp: "Set up an agent in cmux on your Mac to start tasks from your iPhone."
         case .noPrompt: "Describe the task to start it."
         case .noAgent: "Choose an agent to run the task."
-        case .noFolder: "Agents start in a project folder that's open on the Mac. Open a workspace there first (New Workspace › Open Folder…)."
+        case .noFolder: "Choose a folder for the task: open a workspace in it first (New Workspace › Browse Folders…)."
         case .tooManyAgents: "Choose at most \(TaskDraft.agentLimit) agents."
         }
     }
@@ -299,15 +331,19 @@ extension WorkspaceCreator {
         return macs.first { $0.id == draft.macID } ?? macs.first { $0.id == targetMac?.id } ?? macs.first
     }
 
-    /// The folders a task may start in on `macID`: the Mac's workspace folders, never home.
+    /// The folders a task may start in on `macID`: the Mac's workspace folders, the home folder
+    /// too (T45: the phone refuses no folder; the Mac decides).
     public func taskFolders(on macID: String) -> [String] {
-        recentDirectories(on: macID).filter { $0 != "~" && $0 != "/" && !$0.isEmpty }
+        recentDirectories(on: macID).filter { !$0.isEmpty }
     }
 
-    /// The folder a draft starts in on `macID`: its own when listed, else the most recent.
+    /// The folder a draft starts in on `macID`: its own when listed, else the most recent one that
+    /// is not the home folder or above it (a default only, as a plain tap's: the person may pick
+    /// the home folder itself), else the home folder.
     public func taskFolder(for draft: TaskDraft, on macID: String) -> String? {
         let folders = taskFolders(on: macID)
-        return draft.directory.flatMap { folders.contains($0) ? $0 : nil } ?? folders.first
+        return draft.directory.flatMap { folders.contains($0) ? $0 : nil }
+            ?? folders.first(where: Self.isProjectFolder) ?? folders.first
     }
 
     /// The Mac's agents and models for New Task.
@@ -317,7 +353,7 @@ extension WorkspaceCreator {
 
     /// Why `draft` can't start now; nil when it can.
     public func taskBlocker(_ draft: TaskDraft) -> TaskStartBlocker? {
-        guard let mac = taskMac(for: draft) else { return .noMac }
+        guard let mac = taskMac(for: draft) else { return availableMacs.isEmpty ? .noMac : .noAgentSetUp }
         if draft.trimmedPrompt.isEmpty { return .noPrompt }
         if draft.picks.count > TaskDraft.agentLimit { return .tooManyAgents }
         if taskFolder(for: draft, on: mac.id) == nil { return .noFolder }
@@ -341,7 +377,8 @@ extension WorkspaceCreator {
             let start: NewWorkspaceStart = draft.launch == .terminal ? .terminal : .agent(pick.harness)
             let request = NewWorkspaceRequest(macID: mac.id, directory: folder, start: start,
                                               task: AgentTask(prompt: draft.trimmedPrompt, images: draft.images, files: draft.files,
-                                                              model: pick.model, launch: draft.launch, family: pick.family))
+                                                              model: pick.model, launch: draft.launch, family: pick.family,
+                                                              effort: pick.effort, mode: pick.mode, options: pick.options ?? [:]))
             // The agent first: a long task title truncates, and rows of one task differ only by agent.
             let base = picks.count > 1 ? "\(pick.name ?? Self.agentTitle(pick.harness)) · \(draft.title)" : draft.title
             let placeholder = Self.taskPlaceholder(for: request, title: Self.uniqueTitle(base, existing: titles), task: draft.title)
@@ -357,8 +394,9 @@ extension WorkspaceCreator {
         // an app kill, a kept copy could not tell which agents already have the task, and one
         // Start would run it twice (review 2026-11-14). A refusal saves it again at once.
         taskDrafts.delete([draft.id])
-        rememberTaskLaunch(draft.launch)
-        taskDraft = TaskDraft(picks: draft.picks, macID: draft.macID, directory: draft.directory, launch: draft.launch)
+        rememberAgentSettings(picks)
+        taskDraft = TaskDraft(picks: draft.picks, macID: mac.id, directory: folder, launch: draft.launch)
+        rememberTaskSetup()
         taskRefusal = nil
         restoredTask = nil
         return made
@@ -382,6 +420,7 @@ extension WorkspaceCreator {
     /// is never lost. `reason`: the Mac's refusal, shown in New Task.
     func restoreTaskDraft(after placeholderID: String, reason: String?) {
         guard let origin = taskOrigins.removeValue(forKey: placeholderID) else { return }
+        keepGivenBack(origin.id)
         var task = origin
         task.picks = []
         let why = reason?.isEmpty == false ? reason
@@ -441,6 +480,9 @@ extension WorkspaceCreator {
             draft.directory = draft.directory ?? taskFolder(for: draft, on: mac.id)
         }
         taskDrafts.save(draft)
+        // The composer holds only the agents given back to it: one still waiting on a trust
+        // question stays on the list too.
+        keepWaitingPicks(of: draft.id)
     }
 
     /// Whether leaving the composer now would lose something: it holds a task that the drafts
@@ -461,8 +503,8 @@ extension WorkspaceCreator {
     /// The composer's next task starts empty, with the same agents and place.
     public func leaveTaskComposer(keep: Bool) {
         if keep { saveTaskDraft() } else { taskDrafts.delete([taskDraft.id]) }
-        rememberTaskLaunch(taskDraft.launch)
         taskDraft = TaskDraft(picks: taskDraft.picks, macID: taskDraft.macID, directory: taskDraft.directory, launch: taskDraft.launch)
+        rememberTaskSetup()
         taskRefusal = nil
         restoredTask = nil
     }
@@ -486,14 +528,98 @@ extension WorkspaceCreator {
     }
 
     static let taskLaunchKey = "cmuxMobile.newTask.launch"
+    static let taskSetupKey = "cmuxMobile.newTask.setup"
+
+    /// The composer's setup as it is now: its agents, Mac, folder and Chat or Terminal (each
+    /// agent's model, effort, mode and options are kept per agent, `rememberAgentSettings`).
+    struct TaskSetup: Codable {
+        var picks: [TaskAgentPick]
+        var macID: String?
+        var directory: String?
+    }
+
+    /// Keeps the composer's setup for the next task, also after the app quits: the next task
+    /// starts with the same agents, Mac, folder and Chat or Terminal.
+    func rememberTaskSetup() {
+        rememberTaskLaunch(taskDraft.launch)
+        let setup = TaskSetup(picks: taskDraft.picks.map { TaskAgentPick(harness: $0.harness, name: $0.name, family: $0.family) },
+                              macID: taskDraft.macID, directory: taskDraft.directory)
+        defaults.set(try? JSONEncoder().encode(setup), forKey: Self.taskSetupKey)
+    }
+
+    /// The last setup (`rememberTaskSetup`), into an empty composer at launch.
+    func restoreTaskSetup() {
+        if let raw = defaults.string(forKey: Self.taskLaunchKey), let launch = TaskLaunch(rawValue: raw) { taskDraft.launch = launch }
+        guard let data = defaults.data(forKey: Self.taskSetupKey),
+              let setup = try? JSONDecoder().decode(TaskSetup.self, from: data) else { return }
+        taskDraft.picks = setup.picks
+        taskDraft.macID = setup.macID
+        taskDraft.directory = setup.directory
+    }
 
     /// Keeps where New Task opens for the next launch of the app.
     func rememberTaskLaunch(_ launch: TaskLaunch) {
         defaults.set(launch.rawValue, forKey: Self.taskLaunchKey)
     }
 
-    /// The drafts list's rows: the saved drafts but the one the composer holds.
-    public var otherTaskDrafts: [SavedTaskDraft] { taskDrafts.drafts.filter { $0.id != taskDraft.id } }
+    static let agentSettingsKey = "cmuxMobile.newTask.agentSettings"
+
+    /// Keeps each started agent's model, effort, mode and options: the next task's pickers start
+    /// on them (the person's last picks), by agent.
+    func rememberAgentSettings(_ picks: [TaskAgentPick]) {
+        var kept = (defaults.dictionary(forKey: Self.agentSettingsKey) as? [String: Data]) ?? [:]
+        for pick in picks where !pick.harness.isEmpty {
+            let settings = TaskAgentPick(harness: pick.harness, model: pick.model, effort: pick.effort, mode: pick.mode,
+                                         options: pick.options)
+            kept[pick.harness] = try? JSONEncoder().encode(settings)
+        }
+        defaults.set(kept, forKey: Self.agentSettingsKey)
+    }
+
+    /// `harness`'s last started model, effort, mode and options on this phone, or nil.
+    public func lastAgentSettings(_ harness: String) -> TaskAgentPick? {
+        guard let data = (defaults.dictionary(forKey: Self.agentSettingsKey) as? [String: Data])?[harness] else { return nil }
+        return try? JSONDecoder().decode(TaskAgentPick.self, from: data)
+    }
+
+    /// `pick` with every setting it leaves open filled in: the person's last pick for its agent
+    /// when the Mac still offers it, else the Mac's own default. What the pickers show, and what
+    /// Start sends, so the Mac runs what the phone showed.
+    public func settled(_ pick: TaskAgentPick, harness: AgentHarnessChoice, catalog: AgentCatalog) -> TaskAgentPick {
+        var pick = pick
+        let last = lastAgentSettings(harness.id)
+        if pick.model == nil {
+            let remembered = last?.model.flatMap { id in harness.model(id).flatMap { $0.unavailableReason == nil ? $0.id : nil } }
+            let start = catalog.resolve(AgentChatStart(harness: harness.id))?.model
+            // A release by its id: an alias the Mac picked last (`opus`) names its release.
+            pick.model = remembered ?? harness.model(start)?.id ?? start ?? harness.offeredDefaultModel
+        } else if let release = harness.model(pick.model)?.id {
+            pick.model = release
+        }
+        let efforts = harness.efforts(model: pick.model)
+        if pick.effort.map({ id in !efforts.contains { $0.id == id } }) ?? true {
+            pick.effort = last?.effort.flatMap { id in efforts.contains { $0.id == id } ? id : nil } ?? harness.defaultEffort(model: pick.model)
+        }
+        // Any mode the agent reports, a remembered Bypass permissions too (T45); none picked is the
+        // Mac's own start mode, as its New Agent Chat starts.
+        let modes = harness.modes
+        if pick.mode.map({ id in !modes.contains { $0.id == id } }) ?? true {
+            pick.mode = last?.mode.flatMap { id in modes.contains { $0.id == id } ? id : nil }
+        }
+        var options: [String: String] = [:]
+        for option in harness.configOptions {
+            let offered = { (value: String?) in value.flatMap { v in option.choices.contains { $0.id == v } ? v : nil } }
+            if let value = offered(pick.options?[option.id]) ?? offered(last?.options?[option.id]) { options[option.id] = value }
+        }
+        pick.options = options.isEmpty ? nil : options
+        return pick
+    }
+
+    /// How many rows the drafts list has: the saved drafts but the one the composer holds. The
+    /// list itself reads them a page at a time (``TaskDraftStore/page(after:limit:excluding:)``).
+    public var otherTaskDraftCount: Int {
+        max(0, taskDrafts.count - (taskDrafts.entry(taskDraft.id) == nil ? 0 : 1))
+    }
 
     /// "Claude", "Codex", else the harness capitalized; "Agent" for the Mac's default.
     public static func agentTitle(_ harness: String) -> String {

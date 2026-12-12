@@ -6,16 +6,17 @@
 //     Wrap lines (every command's output; Verbose opens every Shell block, so it lives here once)
 //     and Text & Width…. It takes Text & Width's row, so the full-height menu grows by none and Archive
 //     stays on screen; the choice is two clicks away, the default beside it.
-//   B: the three views inline in the ··· menu under a "Transcript view" label: one click, but the
+//   B: the three views inline in the ··· menu under a "Transcript View" label: one click, but the
 //     menu grows by four rows that most opens never use.
 //   C: a segmented control in the Text & Width popover: beside the other look settings, but a
 //     transcript view is not a look, and the popover is three clicks away.
 import type { ReactNode } from "react";
 import { componentEntry } from "../../../gallery/format";
+import { KeyHint } from "../../../ui/KeyHint";
 
 type Layout = "submenu" | "inline" | "popover";
 
-const MENU = ["Rename", "Pin", "—", "New side chat", "Fork", "—", "Copy", "—"];
+const MENU = ["Rename", "Pin", "—", "New Side Chat", "Fork", "—", "Copy", "—"];
 const VIEWS = ["Normal", "Thinking", "Verbose"];
 
 const surface = {
@@ -67,7 +68,7 @@ function Layouts({ layout }: { layout: Layout }) {
           <div style={rule} />
           <div style={item}>
             <span>Archive</span>
-            <kbd>A</kbd>
+            <KeyHint keys="A" />
           </div>
         </Menu>
         <div className="text-body" style={surface}>

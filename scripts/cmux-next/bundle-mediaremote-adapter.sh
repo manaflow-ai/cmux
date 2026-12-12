@@ -23,7 +23,7 @@ framework="$app/Contents/Frameworks/MediaRemoteAdapter.framework"
 resources="$app/Contents/Resources/MediaRemoteAdapter"
 work="${TARGET_TEMP_DIR:-${DERIVED_FILE_DIR:?}}/mediaremote-adapter"
 minimum="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
-read -r -a archs <<< "${ARCHS:-arm64}"
+read -r -a archs < <(printf '%s\n' "${ARCHS:-arm64}")
 
 sources=(
   src/adapter/env.m src/adapter/get.m src/adapter/globals.m src/adapter/keys.m

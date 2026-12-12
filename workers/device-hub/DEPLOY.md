@@ -179,3 +179,37 @@ curl -fsS http://cmux15.tail137216.ts.net:8799/v1/health
 This is plain HTTP on the tailnet. The cmux apps' App Transport Security
 allows insecure loads only for `cmux-loopback.localtest.me`, so apps need the
 https dev deployment above, not this server.
+
+## Our own relay (TURN_SELF_*, hq RFD 0088)
+
+Besides Cloudflare, the hub can hand out a relay we run: a coturn host in
+REST-secret mode (`use-auth-secret`). Its credentials are `<expiry>:cmux` with
+a base64 HMAC-SHA1 under one shared secret, the scheme `src/turn.ts`
+`selfTurn` mints. All three settings are Worker secrets, so the relay's address
+is not in this public repo; the host and its runbook are in the hq goal record
+screen-share-any-joined-machine.
+
+- `TURN_SELF_URLS`: the relay's `turn:`/`turns:` URLs, comma separated.
+- `TURN_SELF_SECRET`: the relay's `static-auth-secret`.
+- `TURN_SELF_ACCOUNTS`: who gets it, comma list of hub user ids, `*` for every
+  paid user. Unset or empty: nobody, so the relay stays inert until one is
+  named.
+
+Put the secret straight from the relay host, so it never lands in a file or a
+transcript (RELAY is the relay host's ssh address):
+
+```sh
+ssh "$RELAY" sudo -n cat /etc/cmux-turn/secret \
+  | npx wrangler secret put TURN_SELF_SECRET --env=""
+printf %s "$URLS" | npx wrangler secret put TURN_SELF_URLS --env=""
+printf %s "$IDS" | npx wrangler secret put TURN_SELF_ACCOUNTS --env=""
+```
+
+Check the relay with hub-shaped credentials on its host (`turnutils_uclient`
+ships with coturn):
+
+```sh
+S=$(sudo cat /etc/cmux-turn/secret); U="$(( $(date +%s) + 600 )):cmux"
+P=$(printf %s "$U" | openssl dgst -sha1 -hmac "$S" -binary | base64)
+turnutils_uclient -y -n 3 -c -u "$U" -w "$P" "$RELAY_IP"
+```

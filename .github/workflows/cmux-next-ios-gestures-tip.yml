@@ -1,0 +1,56 @@
+name: cmux-next iOS gesture conflicts (tip)
+
+# The gesture matrix (cmux-next-ios-gestures.yml) on the feat-cmux-next tip, at most once per 30-minute window
+# (base-coalesce.yml), in place of one run at each land's ready-to-land event. Same cut as the screenshot loop
+# (#65721). RFD 0023 tier B (Leo, 2026-11-21: "everything else runs once post-merge, batched"); Leo, 2026-11-26:
+# "de facto, im asking for 99% fewer minutes of ci time, period." At land the suite ran 59 times in 4 h
+# (5,948 runner-min, 13Z..17Z 11-28, NOW ci_minutes); here it runs at most 48 times a day, and only when a push
+# touched the app's Swift. A red names the window's tip; the gesture cell it names points at the merge.
+# CI_IOS_GESTURES_COALESCE=0 runs it on every tip push that touches these paths.
+
+on:
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - "cmux-next-ios/**/*.swift"
+      - "cmux-next-ios/project.yml"
+      - "scripts/ci/cmux-next-ios-sim.sh"
+      - ".github/workflows/cmux-next-ios-gestures.yml"
+      - ".github/workflows/cmux-next-ios-gestures-tip.yml"
+      # Scripts its steps run: a fix to one re-runs this workflow on the base.
+      - "scripts/ci/ios_sim_run.py"
+
+permissions: {}
+
+concurrency:
+  # Each tip push's run is its own group, keyed on the pushed sha (a re-push of one sha queues behind its run): the
+  # next push (whose run the window skips) must not cancel it (tests/test_ci_workflow_concurrency.py).
+  group: cmux-next-ios-gestures-tip-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  # The first push of each 30-minute window runs the suite; the window's other pushes skip it, no runner taken.
+  coalesce:
+    if: ${{ github.repository_owner == 'manaflow-ai' }}
+    # actions: read: base-coalesce lists this workflow's runs to re-run a window whose run failed.
+    permissions:
+      actions: read
+    uses: ./.github/workflows/base-coalesce.yml
+    with:
+      key: cmux-next-ios-gestures-tip
+      hold_minutes: 30
+      no_coalesce: ${{ format('{0}', vars.CI_IOS_GESTURES_COALESCE) == '0' }}
+
+  gestures:
+    needs: [coalesce]
+    if: ${{ !cancelled() && needs.coalesce.result == 'success' && needs.coalesce.outputs.run != 'false' }}
+    permissions:
+      contents: read
+      id-token: write  # its callee's packed-slot job submits by OIDC on the public route; GitHub checks the callee's permissions at startup
+    uses: ./.github/workflows/cmux-next-ios-gestures.yml
+    with:
+      sha: ${{ github.sha }}

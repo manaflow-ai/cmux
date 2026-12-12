@@ -229,7 +229,6 @@ fn a_stalled_journal_commit_does_not_block_terminal_input_or_output() {
     assert!(echoed, "terminal input or output waited for the stalled journal commit");
     flush_terminal_lane(&mux);
     drop(surface);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(root);
 }

@@ -4,6 +4,7 @@ import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextLayout
+import CmuxNextTabs
 import CmuxNextWindowRules
 
 /// Pane and split actions (category `.pane` except columns and screens):
@@ -71,11 +72,22 @@ enum PaneHandlers {
     /// that side. A shown workspace focuses the new pane.
     static func split(_ ctx: AppActionContext, _ invocation: ActionInvocation, direction: PaneDirection, insertion: DividerInsertion? = nil) {
         guard let pane = ctx.daemonPane(invocation) else { return }
+        let controller = ctx.services.paneController(for: pane)
+        // A person's split of a browser tab, the New Tab page or a chat opens the New Tab page (cx-jfo7),
+        // unless it asked for a terminal (the chat header's Terminal).
+        // A divider's Insert New ▸ (DividerInsertion) is always a plain split between its two panes.
+        let page = insertion == nil && !invocation.opensTerminal && NewTabPage.splitsToPage(controller, direction: direction, byPerson: invocation.origin == .user)
+        // A person's terminal split of a Cloud tab is a terminal on its machine, never a split of this Mac's pane
+        // (cmux#57249); a divider's Insert New names its place. Cmd-D and Cmd-Shift-D from a Cloud chat open the New
+        // Tab page as from any chat, its chips on that chat's agent and Cloud (NewTabPage.startAs; Austin, 2026-12-02:
+        // "it should open the gui chat with whatever is selected's settings").
+        let splitDirection: SplitDirection = (direction == .down || direction == .up) ? .down : .right
+        if !page, CloudChatFocus.openOnCloud(.terminal, pane: pane, invocation: invocation, namesPlace: insertion != nil,
+                                             cwd: invocation["cwd"]?.stringValue, split: splitDirection, services: ctx.services) { return }
         // The pane's own daemon: a CLI run can target a pane of a machine
         // other than the active window's.
         let daemon = ctx.services.daemon(for: pane)
         guard daemon.connection != nil else { return ctx.refuse(MiscHandlerStrings.daemonOffline) }
-        let controller = ctx.services.paneController(for: pane)
         let content = controller?.workspace
         let handle = pane.handle
         let workspace = ctx.services.workspaceKey(of: pane)
@@ -84,10 +96,6 @@ enum PaneHandlers {
         // The one tool-split rule (AppServices.toolSplit, cx-yihq): never a new column; from the
         // docked chat, a person's terminal opens as a tab in the strip (its cwd the explicit one,
         // else the chat's, else the daemon's resolver, NEW-TERMINAL-INHERITS-CWD).
-        // A person's split of a browser tab, the New Tab page or a chat opens the New Tab page (cx-jfo7),
-        // unless it asked for a terminal (the chat header's Terminal).
-        // A divider's Insert New ▸ (DividerInsertion) is always a plain split between its two panes.
-        let page = insertion == nil && !invocation.opensTerminal && NewTabPage.splitsToPage(controller, direction: direction, byPerson: invocation.origin == .user)
         let tool: ToolSplitDecision = insertion != nil ? .split : ctx.services.toolSplit(from: pane, edge: edge(direction), byPerson: invocation.origin == .user)
         // The plan is Rust's (cmux-window-rules `tabs::panes::split`): the folder is the explicit one,
         // else home when Ghostty's `split-inherit-working-directory` is false (NewTerminalStart), else the
@@ -109,11 +117,11 @@ enum PaneHandlers {
                                                                     page: page, shown: controller != nil)) else {
             return ctx.refuse(MiscHandlerStrings.daemonOffline)
         }
-        let cwd = plan.cwd
+        let cwd = plan.cwd ?? NewTerminalStart.fallbackFolder(in: pane, on: daemon)
         let planEdge = PaneEdge(rawValue: plan.edge) ?? edge(direction)
         switch (plan.action, tool) {
         case ("pageSplit", _):
-            if let controller { NewTabPage.split(controller, edge: planEdge) }
+            if let controller { NewTabPage.split(controller, edge: planEdge, startAs: NewTabPage.startAs(from: controller)) }
             return
         case ("refuse", .refused(let reason)):
             return ctx.refuse(reason)
@@ -123,23 +131,24 @@ enum PaneHandlers {
             return strip.newTerminalTab(cwd: plan.tabCwd, keep: keep, fromSelectedTab: true, daemonResolvesCwd: true)
         case ("dockPage", .besideDock(let dock)):
             // Every direction is a column on the dock's right: the pinned dock neither splits nor moves.
-            NewTabPage.split(dock, edge: planEdge)
+            NewTabPage.split(dock, edge: planEdge, startAs: NewTabPage.startAs(from: dock))
             return
         case ("dockColumn", .besideDock(let dock)):
-            dock.workspace?.newColumn(after: dock.layoutPaneID, options: SpawnOptions(cwd: cwd, workspace: workspace, keep: keep))
+            let size = dock.workspace.flatMap { workspaceProjectedNewColumnTerminalSize($0, after: dock.layoutPaneID) }
+            dock.workspace?.newColumn(after: dock.layoutPaneID, options: SpawnOptions(cwd: cwd, size: size, workspace: workspace, keep: keep))
             return
         default:
             break
         }
         let axis: SplitAxis = plan.horizontal ? .horizontal : .vertical
-        let sizing = insertion?.sizing ?? controller.flatMap { controller in
-            content?.layoutModel.splitSizingChanges(splitting: controller.layoutPaneID, axis: axis)
-        } ?? []
+        let sizingPolicy = insertion == nil ? LayoutSizingCoordinator.splitPolicy(daemon: daemon, layoutModel: content?.layoutModel) : nil
+        let sizing = sizingPolicy != nil ? [] : (insertion?.sizing ?? controller.flatMap { content?.layoutModel.splitSizingChanges(splitting: $0.layoutPaneID, axis: axis) } ?? [])
         let daemonDirection = SplitDirection(rawValue: plan.daemonDirection) ?? .right
         let swapTowards = plan.swapTowards.flatMap(PaneDirection.init(rawValue:))
         let intent = content?.beginFocusIntent()
+        let splitSize = controller.flatMap { paneProjectedSplitTerminalSize($0, axis: axis, insertFirst: swapTowards != nil) }
         let command = PaneSplitCommand(pane: handle, direction: daemonDirection,
-                                       options: SpawnOptions(cwd: cwd, workspace: workspace, keep: keep), swapTowards: swapTowards, around: insertion?.around)
+                                       options: SpawnOptions(cwd: cwd, size: splitSize, workspace: workspace, keep: keep, sizing: sizingPolicy), swapTowards: swapTowards, around: insertion?.around)
         // Cmd+D (and Split Left/Up with `split-before-v1`) on a daemon with client keys: the new pane shows and takes focus
         // in this frame (plans/cmux-next/remote-state-ownership.md S3); otherwise after the reply.
         let provisional = command.isOptimistic(on: daemon) ? ProvisionalPane() : nil
@@ -151,12 +160,9 @@ enum PaneHandlers {
         let keys = ctx.services.keyRouter.creationInputCoordinator.begin(in: window, generation: intent, earlyTab: daemon.queuesCreatingInput ? provisional?.tabID : nil, tab: provisional?.tabID, machine: daemon.machineID)
         // The provisional pane is in the store now, and the window lays it out and mounts it in this
         // turn, so it draws in the key's frame (instant-new-surfaces), not after a main-actor hop.
-        // The split and the even sizing of its chain are one gesture: hold the chain's target
-        // before waiting for the daemon even on the compatibility path. Optimistic splits also
-        // show their provisional pane in this frame; older daemons cannot show that pane until
-        // the reply, but their existing chain must not wait for a second sizing phase. The ratio
-        // intents go once the daemon made the split.
-        let shownSizing = content?.layoutModel.showSplitSizing(sizing)
+        // On daemons with `split-sizing-policy-v1` (non-divider splits), `ProvisionalSplit` equalizes the
+        // optimistic tree and the daemon commits the sizing atomically, skipping the 2-RPC dance entirely.
+        let shownSizing = sizing.isEmpty ? nil : content?.layoutModel.showSplitSizing(sizing)
         if provisional == nil { content?.layoutView.syncWithModel() }
         let intended = provisional.map { provisional in
             defer { BenchSpans.measure("split.layout") { content?.applyCurrent() } }
@@ -169,6 +175,7 @@ enum PaneHandlers {
         let work: ActionWork = Task {
             var landed = false
             defer { ctx.services.keyRouter.creationInputCoordinator.resolve(keys, landed: landed, in: window) }
+            defer { content?.layoutModel.settleSplitSizing(shownSizing, landed: landed) } // sent once the split landed, else dropped
             await previous?.value
             do {
                 let created = if let intended {
@@ -179,13 +186,10 @@ enum PaneHandlers {
                 BenchSpans.mark(provisional == nil ? "split.reply" : "split.reply.optimistic")
                 if provisional == nil { content?.expectFocus(on: created.surface, generation: intent) }
                 landed = true
-                if let shownSizing { content?.layoutModel.commitSplitSizing(shownSizing) }
                 return nil
             } catch is PaneSplitCancelled {
-                if let shownSizing { content?.layoutModel.cancelSplitSizing(shownSizing) }
                 return nil // the person closed the new pane first
             } catch {
-                if let shownSizing { content?.layoutModel.cancelSplitSizing(shownSizing) }
                 logger.error("split failed: \(String(describing: error), privacy: .public)")
                 return .create("split", error)
             }

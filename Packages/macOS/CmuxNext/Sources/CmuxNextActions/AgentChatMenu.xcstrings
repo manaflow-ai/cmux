@@ -656,6 +656,137 @@
         }
       }
     },
+    "refusal.agentChat.noRecap": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يعمل %@ في الدردشات التي يقدّم وكيلها ملخصات الجلسة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ funktioniert in Chats, deren Agent Sitzungszusammenfassungen hat."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ works in chats whose agent has session recaps."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ funciona en chats cuyo agente tiene resúmenes de sesión."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ fonctionne dans les chats dont l’agent propose des récapitulatifs de session."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ はセッション要約に対応したエージェントのチャットで使えます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 기능은 에이전트가 세션 요약을 지원하는 채팅에서 작동합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 适用于其代理支持会话回顾的聊天。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 適用於其代理支援工作階段回顧的聊天。"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ radi u četovima čiji agent ima sažetke sesije."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ virker i chats, hvis agent har sessionsopsummeringer."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ funziona nelle chat il cui agente offre riepiloghi di sessione."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ដំណើរការក្នុងការជជែកដែលភ្នាក់ងាររបស់វាមានការសង្ខេបវគ្គ។"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ fungerer i chatter der agenten har øktsammendrag."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ działa w czatach, których agent ma podsumowania sesji."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ funciona em chats cujo agente tem resumos de sessão."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ работает в чатах, где агент поддерживает сводки сеанса."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ใช้ได้ในแชตที่เอเจนต์มีสรุปเซสชัน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ yalnızca aracısı oturum özeti sunan sohbetlerde çalışır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ працює в чатах, агент яких має підсумки сеансу."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ hoạt động trong các cuộc trò chuyện có tác tử hỗ trợ tóm tắt phiên."
+          }
+        }
+      }
+    },
     "refusal.agentChat.needsValue": {
       "extractionState": "manual",
       "localizations": {

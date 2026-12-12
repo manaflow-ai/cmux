@@ -1,0 +1,128 @@
+// The model picker's Add account on this Mac (cmux#68911: "doing this sign in process doesn't
+// work"): a new Claude or ChatGPT account signs in in place through the daemon's own sign-in
+// (`_acpmux/account/sign_in {family, name}`, server/account_sign_in.rs), the one Settings > Accounts
+// and onboarding run, never a bare route nobody signed in to. The daemon lists the account only once
+// its sign-in finished, so a cancelled or refused one leaves nothing behind. One click starts it;
+// that click's gesture lets the start open the provider's page beside the chat
+// (AgentPaneTransport `signInPageCredit`), and the shared DeviceSignInCard shows the code. The code
+// lives in the card's state only (useAccountSignIn.ts): this transport never keeps or logs it.
+import {
+  ACCOUNT_ACTIONS,
+  parseSignInStart,
+  type AccountRunParams,
+  type AccountRunResult,
+  type SignInFinishWire,
+  type SignInStartWire,
+} from "../../pages/shared/signIn/accountSignIn";
+import type { AccountSignInTransport } from "../../pages/shared/signIn/useAccountSignIn";
+import { autoSignIn } from "./cloudAgentLogin";
+
+/// The families this Mac's daemon adds an account of by signing it in (account_sign_in.rs `agent_of`).
+export const IN_PLACE_FAMILIES = ["claude", "codex"] as const;
+export type InPlaceFamily = (typeof IN_PLACE_FAMILIES)[number];
+
+export function signsInInPlace(family: string): family is InPlaceFamily {
+  return (IN_PLACE_FAMILIES as readonly string[]).includes(family);
+}
+
+/// The acpmux calls the transport makes (AcpmuxDirectClient's, with no chat named: an account here is
+/// this Mac's, whatever chat the menu opened from).
+export type LocalSignInClient = {
+  accountSignInStart(family: InPlaceFamily, sessionId?: string, name?: string): Promise<unknown>;
+  accountSignInFinish(loginId: string, sessionId?: string, code?: string): Promise<unknown>;
+  accountSignInCancel(loginId: string, sessionId?: string): Promise<unknown>;
+};
+
+type Options = {
+  client: () => LocalSignInClient | undefined;
+  /// Opens the provider's page beside the chat (the start that took the click may open it).
+  openURL(url: string): void;
+  /// A finished sign-in: acpmux checks the harnesses again and the model list reads again.
+  onSignedIn?(): void;
+};
+
+/// A refusal meaning this daemon has no in-place sign-in: the dialog keeps its older way (a route).
+function methodMissing(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === -32601 || code === "transport.method_refused";
+}
+
+/// The page a start opens: Claude's automatic page when the card waits for an approval there
+/// (its redirect is this Mac's localhost, where Claude's own listener runs), else the start's page.
+export function pageToOpen(reply: unknown): string | undefined {
+  const started = parseSignInStart(reply);
+  if (!started) return undefined;
+  if (started.way.kind === "approve") return autoSignIn((reply as SignInStartWire).autoUrl)?.url ?? started.url;
+  return started.url;
+}
+
+export function localAccountSignIn({ client, openURL, onSignedIn }: Options): AccountSignInTransport {
+  const call = async (step: (live: LocalSignInClient) => Promise<unknown>) => {
+    const live = client();
+    if (!live) return { ok: false as const, error: { reason: "other" } };
+    try {
+      return { ok: true as const, reply: await step(live) };
+    } catch (error) {
+      return methodMissing(error) ? { ok: "missing" as const } : { ok: false as const, error };
+    }
+  };
+  return {
+    async run(params: AccountRunParams): Promise<AccountRunResult> {
+      switch (params.action) {
+        case ACCOUNT_ACTIONS.start: {
+          const family = params.family;
+          if (!family || !signsInInPlace(family) || params.account)
+            return { ok: false, error: { reason: "unsupported" } };
+          const step = await call((live) => live.accountSignInStart(family, undefined, params.name));
+          if (step.ok === false) return step;
+          // An older daemon: no sign-in, so the dialog adds the route as it did before.
+          if (step.ok === "missing") return { ok: true, value: {} };
+          const page = pageToOpen(step.reply);
+          if (page) openURL(page);
+          return { ok: true, value: { signIn: step.reply as SignInStartWire } };
+        }
+        case ACCOUNT_ACTIONS.finish: {
+          const loginId = params.loginId;
+          if (!loginId) return { ok: false, error: { reason: "unknown_login" } };
+          const step = await call((live) => live.accountSignInFinish(loginId, undefined, params.code));
+          if (step.ok === false) return step;
+          if (step.ok === "missing") return { ok: false, error: { reason: "unsupported" } };
+          const finished = step.reply as SignInFinishWire;
+          if (finished?.signedIn) onSignedIn?.();
+          return { ok: true, value: { finished } };
+        }
+        case ACCOUNT_ACTIONS.cancel: {
+          const loginId = params.loginId;
+          if (loginId) await call((live) => live.accountSignInCancel(loginId));
+          return { ok: true, value: {} };
+        }
+        default:
+          return { ok: false, error: { reason: "unsupported" } };
+      }
+    },
+  };
+}
+
+/// The login command acpmux names for `key` (a harness id, or a family whose harness the catalog
+/// has: "antigravity" is `agy`'s), from its harness health rows (`login`: the account home's own
+/// when it has one). Undefined when acpmux names none.
+export function loginFor(
+  rows: readonly unknown[],
+  catalog: readonly { id: string; family?: string; auth?: { login?: string } }[],
+  key: string,
+): string | undefined {
+  const ids = [key, ...catalog.filter((entry) => entry.id === key || entry.family === key).map((entry) => entry.id)];
+  for (const id of ids) {
+    const row = rows.find((candidate) => (candidate as { id?: unknown } | null)?.id === id) as
+      | { login?: unknown }
+      | undefined;
+    if (typeof row?.login === "string" && row.login.trim()) return row.login.trim();
+  }
+  for (const id of ids) {
+    const login = catalog.find((entry) => entry.id === id)?.auth?.login?.trim();
+    if (login) return login;
+  }
+  // The picker can open before the first health snapshot arrives.
+  if (key === "copilot" || key === "github-copilot-cli") return `cmux harness login ${key}`;
+  return undefined;
+}
