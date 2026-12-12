@@ -180,16 +180,36 @@ struct AgentPaneChromiumMoveTests {
     @Test func aFrameAtThePreviousWidthCannotRevealAPageBeforeItsNextLayout() async throws {
         let (view, page) = try await parkedChromiumPage()
         var resized = false
+        var moves = 0
+        // Read at the page's second size wait, the one its next layout asks for at the new width: is the page still
+        // held, how often has it moved, where does it lie.
+        var heldAtNewWidthWait: Bool?
+        var movesAtNewWidthWait: Int?
+        var frameAtNewWidthWait: NSRect?
         page.answer = { method, params in
-            guard method == "Runtime.evaluate",
-                  (params["expression"] as? String)?.contains("innerWidth") == true, !resized else { return nil }
-            // Cmd-N can give the page its workspace's width while a frame requested at the split's width returns.
-            resized = true
-            view.frame.size.width = 1400
+            guard method == "Runtime.evaluate", (params["expression"] as? String)?.contains("innerWidth") == true else { return nil }
+            guard resized else {
+                // Cmd-N can give the page its workspace's width while a frame requested at the split's width returns.
+                resized = true
+                view.frame.size.width = 1400
+                return nil
+            }
+            if heldAtNewWidthWait == nil {
+                heldAtNewWidthWait = view.holdsPageAway
+                movesAtNewWidthWait = moves
+                frameAtNewWidthWait = view.pageContent.frame
+            }
             return nil
         }
-        var moves = 0
-        view.placeMovedChromiumPage { moves += 1 }
+        // Read when the page moves into view (its second move): how often it had been asked for its frame, and where it lay.
+        var sizeWaitsAtReveal: Int?
+        var frameAtReveal: NSRect?
+        view.placeMovedChromiumPage {
+            moves += 1
+            guard moves == 2 else { return }
+            sizeWaitsAtReveal = sizeWaits(page)
+            frameAtReveal = view.pageContent.frame
+        }
         let window = pane(NSSize(width: 1000, height: 700))
         defer { window.close() }
         window.contentView?.addSubview(view)
@@ -200,14 +220,19 @@ struct AgentPaneChromiumMoveTests {
         let deadline = Date().addingTimeInterval(5)
         while !resized, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
         try #require(resized, "the page never answered the first size wait")
-        try await Task.sleep(for: .milliseconds(200)) // let the fake's old-size answer return before the next layout
-        #expect(view.holdsPageAway, "the old-width frame revealed the page at the workspace's new width")
-        #expect(moves == 1, "the page moved into view before it drew at the new width")
 
+        // No pause here, and the hold is not read after one: the old-width answer asks for the pane's next layout
+        // itself (`askFrame`), so that layout may have run already and the page may rightly be back in place at the
+        // new width. What the old-width frame must not do is read at the two moments that do not move: the page's
+        // second size wait (still held, not moved, away at the new width) and its move into view (asked twice by then).
         view.layoutSubtreeIfNeeded()
         let final = pagePlace(view, in: view.bounds)
-        #expect(view.pageContent.frame == AgentPaneView.awayFrame(of: final))
         while view.holdsPageAway, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(heldAtNewWidthWait == true, "the old-width frame revealed the page at the workspace's new width")
+        #expect(movesAtNewWidthWait == 1, "the page moved into view before it drew at the new width")
+        #expect(frameAtNewWidthWait == AgentPaneView.awayFrame(of: final))
+        #expect(sizeWaitsAtReveal == 2, "the page moved into view before it was asked for its frame at the new width")
+        #expect(frameAtReveal == final, "the page moved into view before it lay at the new width")
         #expect(sizeWaits(page) == 2)
         #expect(!view.holdsPageAway)
         #expect(view.pageContent.frame == final)
