@@ -381,7 +381,18 @@ def replay(jobs: list[Job], runners: list[dict], durations: Mapping[str, float],
            seed: int = 7, background_busy: bool = True) -> dict[str, Any]:
     """Faster-than-real-time queue replay of HOURS of pushes at PUSH_RATE an hour. Runners are grouped by their
     label signature; a job starts on any free online runner that carries its labels, oldest waiting job first."""
-    rng = random.Random(seed)
+    # Common random numbers: the push times, each job's draw and the census's busy runners each read their own stream,
+    # so a head that adds, drops or reweights one job replays every other job's arrivals exactly as the base does. With
+    # one shared stream (cmux#79390, 2026-12-12), a head whose only change was an elastic nscloud job's weight
+    # (40.2 -> 34.4 a push) shifted every later draw and read as cmux-mac p95 1439 s -> 3213 s on unchanged jobs.
+    rng = random.Random(f"{seed}|busy")
+    push_rng = random.Random(f"{seed}|pushes")
+    seen: dict[tuple, int] = defaultdict(int)
+    job_rngs: list[random.Random] = []
+    for j in jobs:
+        key = (j.workflow, j.job, j.labels)
+        job_rngs.append(random.Random(f"{seed}|{j.workflow}|{j.job}|{' '.join(j.labels)}|{seen[key]}"))
+        seen[key] += 1
     sigs: dict[frozenset, int] = defaultdict(int)
     busy0: dict[frozenset, int] = defaultdict(int)
     for r in runners:
@@ -415,11 +426,11 @@ def replay(jobs: list[Job], runners: list[dict], durations: Mapping[str, float],
             heapq.heappush(events, (rng.uniform(0, 600), n, "free", i))
     t = 0.0
     while t < end:
-        t += rng.expovariate(push_rate / 3600.0) if push_rate > 0 else end
+        t += push_rng.expovariate(push_rate / 3600.0) if push_rate > 0 else end
         if t >= end:
             break
-        for j in jobs:
-            if j.weight < 1 and rng.random() >= j.weight:
+        for j, jrng in zip(jobs, job_rngs):
+            if j.weight < 1 and jrng.random() >= j.weight:
                 continue
             reps = int(j.weight) if j.weight >= 1 else 1
             for _ in range(reps):
