@@ -517,6 +517,9 @@
         "Look up the nightly app compiled on the same inputs": {
           "nightly_only": "reuses only records of nightly-next push runs; a pull request never reads or writes them (tests/test_nightly_release_product_reuse.py)"
         },
+        "Look up nightly-next arm64 app for RC reuse": {
+          "nightly_only": "reuses the arm64 nightly-next product for an RC build; pull requests do not publish nightly products"
+        },
         "Stop when the run can no longer publish (before the compile)": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly build stops once its run cannot publish"
         },
@@ -589,6 +592,9 @@
         },
         "Sign the SSH daemon provenance offline": {
           "nightly_only": "signs the daemon assets' build provenance with the run's OIDC identity (attest-offline/sign.mjs); a pull request has no id-token to sign with"
+        },
+        "Mint the cmux-bot token for the daemon attestation": {
+          "nightly_only": "mints the GitHub App token used to store the daemon attestation; pull requests write no attestation"
         },
         "Store the daemon attestation (one try, no budget wait)": {
           "nightly_only": "stores the signed bundle through the attestations API with a write token (attest-store.sh); a pull request writes no attestation"
@@ -1576,6 +1582,9 @@
         },
         "Pick the dedicated builder, else an idle owned Mac, else a moving Blacksmith label": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next build takes an idle owned Mac or a moving Blacksmith label"
+        },
+        "Pick an idle xl builder for an Intel RC": {
+          "nightly_only": "selects an idle Intel builder for RC compilation; pull requests do not run the nightly RC route"
         },
         "Mint the owned-pool routing token": {
           "nightly_only": "mints a glaeda-route GitHub App token from GLAEDA_ROUTE_APP_KEY, only on nightly-next push and dispatch runs (any attempt) with owned pools on; its guard is checked by tests/test_nightly_build_runner.py"
