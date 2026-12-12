@@ -283,6 +283,10 @@ helper is listening at the socket), a version mismatch, a protocol error, a help
 
 - A helper is a separate process. A crash is an exit the kernel reports to cmux; nothing a helper does runs in cmux.
 - A started helper gets its own process group, so a signal sent to cmux's group never reaches it.
+- A started helper answers for its own privacy permissions. cmux starts it with responsibility disclaimed, so macOS
+  checks Screen Recording, Accessibility, the camera, the microphone and protected files as the helper's, and asks
+  for them in the helper's name. It never gets cmux's grants (cmux holds Screen Recording and Accessibility for
+  Computer Use). A helper that needs one asks for it itself, as any app does.
 - Only descriptors 0 to 3 reach a started helper. cmux's own descriptors are close-on-exec. `CMUX_REMOTE_LAYER_LISTEN`
   is removed from its environment.
 - Writes never block either side. Unread messages queue up to 4 MiB (`RemoteLayerChannel.maxPending`); past that the

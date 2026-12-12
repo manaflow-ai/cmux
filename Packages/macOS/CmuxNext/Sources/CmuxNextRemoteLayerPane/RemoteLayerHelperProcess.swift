@@ -84,6 +84,8 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         case spawn(Int32)
         case connect(String, Int32)
         case notSameUser(String)
+        /// macOS cannot start it apart from cmux's privacy permissions (``DisclaimedSpawn``), so it is not started.
+        case disclaimUnavailable
 
         public var description: String {
             switch self {
@@ -92,6 +94,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             case .spawn(let error): "could not start the helper (\(String(cString: strerror(error))))"
             case .connect(let path, let error): "no helper is listening at \(path) (\(String(cString: strerror(error))))"
             case .notSameUser(let path): "the helper at \(path) runs as another user"
+            case .disclaimUnavailable: "could not start the helper apart from cmux's privacy permissions"
             }
         }
     }
@@ -122,36 +125,29 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw Failure.socket(errno) }
         _ = fcntl(pair[0], F_SETFD, FD_CLOEXEC)
         Self.noSigPipe(pair[0])
-        var actions: posix_spawn_file_actions_t?
-        posix_spawn_file_actions_init(&actions)
-        defer { posix_spawn_file_actions_destroy(&actions) }
-        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
-        posix_spawn_file_actions_addinherit_np(&actions, 1)
-        posix_spawn_file_actions_addinherit_np(&actions, 2)
-        posix_spawn_file_actions_adddup2(&actions, pair[1], 3)
-        var attributes: posix_spawnattr_t?
-        posix_spawnattr_init(&attributes)
-        defer { posix_spawnattr_destroy(&attributes) }
-        // Only fds 0-3 reach the helper; its own process group, so a signal to cmux's group never reaches it.
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETPGROUP))
-        posix_spawnattr_setpgroup(&attributes, 0)
         var environment = ProcessInfo.processInfo.environment
         environment["CMUX_REMOTE_LAYER_FD"] = "3"
         environment.removeValue(forKey: "CMUX_REMOTE_LAYER_LISTEN")
-        let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
-        let argv = ([executable] + arguments).map { strdup($0) } + [nil]
-        defer {
-            envp.forEach { free($0) }
-            argv.forEach { free($0) }
-        }
-        var pid: pid_t = 0
-        let result = blockingPosixSpawn(&pid, executable, &actions, &attributes, argv, envp)
-        Darwin.close(pair[1])
-        guard result == 0 else {
+        // The helper has its own copy of its end.
+        defer { Darwin.close(pair[1]) }
+        do {
+            let pid = try Self.spawn(executable: executable, arguments: arguments, socket: pair[1], environment: environment).spawn()
+            return RemoteLayerHelperHandle(fd: pair[0], pid: pid)
+        } catch {
             Darwin.close(pair[0])
-            throw Failure.spawn(result)
+            if case DisclaimedSpawn.Failure.spawn(let status) = error { throw Failure.spawn(status) }
+            throw Failure.disclaimUnavailable
         }
-        return RemoteLayerHelperHandle(fd: pair[0], pid: pid)
+    }
+
+    /// How a helper starts: `socket` as its fd 3, stdin `/dev/null`, stdout and stderr cmux's, no other descriptor
+    /// (cmux's own are close-on-exec), its own process group (a signal to cmux's group never reaches it), and
+    /// responsibility disclaimed (``DisclaimedSpawn``): macOS checks the helper's privacy permissions (Screen
+    /// Recording, Accessibility, camera, microphone, files) as its own, never as cmux's. cmux holds Screen Recording
+    /// and Accessibility for Computer Use; a helper started without the disclaim would get both.
+    static func spawn(executable: String, arguments: [String], socket: Int32, environment: [String: String]) -> DisclaimedSpawn {
+        DisclaimedSpawn(executable: executable, arguments: arguments, environment: environment,
+                        descriptors: [0: .nullInput, 1: .inherit, 2: .inherit, 3: .copy(socket)], ownProcessGroup: true)
     }
 
     private func attach(socket path: String) throws -> RemoteLayerHelperHandle {
