@@ -914,12 +914,13 @@ export type AcpmuxRow = {
   /// A prompt sent into a running turn: `waiting` until the agent reads it (when its current step ends),
   /// then `landed`.
   steer?: "waiting" | "landed";
-  /// The steer came while the reply streamed, and acpmux never said the agent read it (`steer_read`,
-  /// direct.ts `landSteer`): the reply held open over it is the one it came into, so an ended turn draws
-  /// the bubble over the whole reply (turns.ts `lateSteersLast`).
+  /// The steer came while the agent's reply streamed, and acpmux never said the agent read it there
+  /// (`steer_read`, direct.ts `landSteer`): the reply held open over it is the one the steer came
+  /// into, so an ended turn draws the bubble over the whole reply (turns.ts `lateSteersLast`).
   steerOverReply?: true;
-  /// A prompt sent now that ended its turn (acpmux cancels, or the agent `end_turn`s) and runs next:
-  /// accepted, drawn inside that turn (turnStart.ts ``continuesTurn``), with no mark of its own.
+  /// A prompt sent now that ended the turn it went into (acpmux cancels it, or the agent ends it
+  /// with `end_turn`) and runs next: accepted, drawn inside that turn (turnStart.ts
+  /// ``continuesTurn``), with no mark of its own.
   continues?: boolean;
   /// A hidden prompt row opening the turn acpmux carried the person's unread steer into: that steer's
   /// row id, which keeps its place in the turn before (direct.ts `openCarriedTurn`).

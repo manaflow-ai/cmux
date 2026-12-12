@@ -10896,19 +10896,21 @@ export class AcpmuxDirectClient {
             this.queue = this.queue.filter((entry) => entry.id !== fallbackPromptId);
         }
         this.subagents.closeBatch();
-        // Claude Code reads a steer once the reply being written ends: the rest of that reply streams
-        // after the steer's row but stays in its row above, and the next message starts below
-        // (cx-f51kv). A prompt landing mid-reply is the same: Claude Code woke on its own (background
-        // task notice) and acpmux took the chat for idle, so it's no steer, yet the message continues.
-        // Leo 2026-10-31: "why was i able to cut my prompt in between your messages? that's s***
-        // rendering". A steer to an agent without message ids (Codex) keeps its text in the row until
-        // its next step, the only place it reads the steer: a reply cut in two reads worse than a
-        // steer's answer running on (Leo, 2026-11-05: "If your text is streaming, I shouldn't be able
-        // to interrupt it"). A turn-opening prompt is answered from its first word, so without message
-        // ids the text after it is that answer. A reply paused by its background turn's end (that end
-        // came for this prompt) is held likewise: the rest goes on in its row above the prompt (Leo,
-        // 2026-11-22 08:25Z: "ok, well. this happened again. you need to help decide what goes on in
-        // this case and perfect it.").
+        // An agent reads a steer once the reply it writes ends (Claude Code): the rest of that
+        // reply still streams after the steer's row and stays in its row above it, and the next
+        // message's text starts below (cx-f51kv). A prompt is the same when it lands while a reply
+        // streams: Claude Code woke on its own (a background task's notice) and acpmux took the
+        // chat for idle, so the prompt is no steer, yet the message goes on after it. Leo
+        // 2026-10-31: "why was i able to cut my prompt in between your messages? that's s***
+        // rendering". A steer into an agent that sends no message ids (Codex) keeps its text in the
+        // row until its next step, since the agent reads the steer only there: a reply cut in two
+        // reads worse than a steer's answer run on (Leo, 2026-11-05: "If your text is streaming, I
+        // shouldn't be able to interrupt it"). A prompt that opens a turn is answered from its
+        // first word, so without message ids the text after it is that answer. A reply its background
+        // turn's end paused (that end came for this prompt) is held the same way: the rest of its
+        // message goes on in its row above the prompt (Leo, 2026-11-22 08:25Z: "ok, well. this
+        // happened again. you need to help decide what goes on in this case and perfect it.").
+        // A steer that came while the agent's reply streamed: that reply is held open over it.
         const overReply = msg.steer === true && this.streamingAssistant !== undefined;
         if (msg.steer === true || this.streamingAssistantMessageId || this.pausedReply) this.holdAssistantSegment();
         else this.endAssistantSegment();
@@ -11181,17 +11183,26 @@ export class AcpmuxDirectClient {
           }
         }
       } else if (event.kind === "steer_read") {
-        // The agent read this steer (acpmux `steer_end.rs`): its row is read, so it offers no X acpmux would
-        // refuse. The agent's next words can come a minute later or never (tool-call-only reply); an X said
-        // "Read after this step" meanwhile (Leo, 2026-11-06: "I can't ... cancel and edit these messages").
-        if (typeof msg.promptId === "string") this.landSteer(msg.promptId, true);
-        // What the agent writes after reading the steer answers it, below the steer: a reply held open past
-        // it (`holdAssistantSegment`) ends here, even with no message id or the same one, which would run the
-        // answer on above the steer (Leo, 2026-11-17: "and the message you sent after my steer... shot up.
-        // instead of landing after my steer prompt"). Words before the read stay above.
-        // Only the person's steer: a notice's or another agent's read leaves the same message in its row;
-        // only another message starts below (`assistantCut`, cmux#65928).
-        if (this.assistantCut && this.personCut) {
+        // The agent read this steer (acpmux `steer_end.rs`): its row is read now, so it offers no X
+        // acpmux would refuse. Its next words, which said so before, can come a minute later or
+        // never (a reply that is only a tool call); meanwhile an X said "Read after this step" of
+        // a message already read (Leo, 2026-11-06: "I can't ... cancel and edit these messages").
+        // `midReply`: acpmux says the agent read it while its model call still wrote the reply
+        // (claude_stdio `reply_streaming`): the rest of that reply was written before the read, so
+        // it runs on in its row and, the turn ended, the whole reply draws under the steer
+        // (`steerOverReply`, turns.ts `lateSteersLast`; Leo, 2026-11-25: "i steer RIGHT before you
+        // finish a turn but your completed sent message goes above mine").
+        const midReply = msg.midReply === true;
+        if (typeof msg.promptId === "string") this.landSteer(msg.promptId, !midReply);
+        // What the agent writes once it read the steer answers it, below the steer: a reply held
+        // open past it (`holdAssistantSegment`) ends here, even when its chunks carry no message id
+        // or the same one, which would run the answer on in the row above the steer (Leo,
+        // 2026-11-17: "and the message you sent after my steer... shot up. instead of landing after
+        // my steer prompt"). The words before the read stay in their row above.
+        // Only the person's steer: a notice's or another agent's read leaves the rest of the same message
+        // in its row, and only another message starts below (`assistantCut`, cmux#65928). A `midReply`
+        // read leaves it too: that reply runs on whole, under the steer.
+        if (this.assistantCut && this.personCut && !midReply) {
           this.endAssistantSegment();
           this.streamingActivity = undefined;
         }
@@ -12030,7 +12041,8 @@ export class AcpmuxDirectClient {
   }
 
   /// The waiting steers (or the one `promptId` names) were read: their rows say so.
-  /// `readHere`: acpmux's `steer_read` said so, not a guess from what came next.
+  /// `readHere`: acpmux's `steer_read` said the agent read it now, after the reply it came under, not a guess
+  /// from what came next (one read mid-reply, `steer_read.midReply`, is not: that reply stays over it).
   private landSteer(promptId?: string, readHere = false): void {
     const read = this.waitingSteers.filter((waiting) => promptId === undefined || waiting.promptId === promptId);
     if (!read.length) return;
@@ -12038,7 +12050,7 @@ export class AcpmuxDirectClient {
     for (const waiting of read) {
       const row = this.rows.get(waiting.rowId);
       if (row?.steer !== "waiting") continue;
-      // Read where acpmux said: the words over it predate the read, so they stay there.
+      // Read where acpmux said: the words over it were written before the read, so they stay there.
       const { steerOverReply, ...rest } = row;
       this.rows.set(row.id, {
         ...rest,
