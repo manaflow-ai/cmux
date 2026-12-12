@@ -15,6 +15,19 @@
 use super::*;
 use crate::store::ForkStart;
 
+/// An incomplete fork is discoverable while its history and account binding are
+/// being written. Never start it (or fork from it) before that work has finished.
+/// The same guard protects a partially written fork recovered after a restart.
+pub(super) fn require_complete(meta: &SessionMeta) -> Result<(), RpcError> {
+    if meta.fork_start.as_ref().is_some_and(|s| !s.made) {
+        return Err(super::fork_before::refused(
+            "fork.incomplete",
+            "the fork has not finished; retry after it completes, or fork the original chat again",
+        ));
+    }
+    Ok(())
+}
+
 impl Session {
     /// Keeps what the fork's first start needs (`fork_from`, `rehydrate` and its note) in its
     /// meta, the next save writes it. `made`: the fork is whole (a chat that adopts or watches

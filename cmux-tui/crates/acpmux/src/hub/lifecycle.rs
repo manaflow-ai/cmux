@@ -841,6 +841,7 @@ impl Hub {
         self.touch(session);
         let _using = session.harness_use.read().await;
         let _spawning = self.spawn_lease(session).await;
+        session.read_meta(super::fork_start::require_complete)?;
         if session.read_meta(super::credentials::claude_login_needs_restart) {
             let child = session.child.lock().await.clone();
             if let Some(child) = child
@@ -1384,6 +1385,7 @@ impl Hub {
         session: &Arc<Session>,
         stops: u64,
     ) -> Result<Arc<ChildAgent>, RpcError> {
+        session.read_meta(super::fork_start::require_complete)?;
         // A live full-access harness may execute tools without permission RPCs.
         // Wait before handing it a new prompt, including the already-live path; one that gates
         // every tool on the sync itself gets its prompt at the repository's head (repo_sync.rs).
