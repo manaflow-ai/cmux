@@ -49,7 +49,9 @@ export const HELD_RISE_QUIET_MS = 1200;
 
 /// The list as the stack's motion needs it: whether the view follows the latest row, and the reader's
 /// move of `delta` px made for them (listEngine.ts `moveBy`), which returns how far the view went.
-export type DockMotionView = { follows: () => boolean; moveBy: (delta: number) => number };
+/// `floor`: the empty room the list keeps under a sent turn (TanStackTranscript.tsx `sendTopRoom`); the
+/// stack's room is taken from it first, so a growth or shrink inside it moves no row.
+export type DockMotionView = { follows: () => boolean; moveBy: (delta: number) => number; floor?: () => number };
 
 /// The stack's motion as the measure reads it. `resized`: the stack's observer heard of a resize.
 /// `toGrow`: what the prompt field has yet to grow, in px (under 0: to shrink), 0 once it rests.
@@ -318,6 +320,10 @@ export function watchDockMotion(
   /// inside the view. Else the room is taken at once (the rows' move read off the render).
   const riseFirst = (rise: number) => {
     if (!list?.follows() || Math.abs(rise) < 0.5) return false;
+    // A sent turn's floor takes the stack's change, not the scroll: a rise would draw the rows down (or
+    // up) and the room would bring them back as it lands, the follow reversing (chat-flow-shift-budget
+    // `clear draft`). The render then reads the rows' real move, which is none.
+    if ((list.floor?.() ?? 0) > 0) return false;
     if (view.scrollHeight - view.clientHeight - view.scrollTop > 1) return false;
     if (view.scrollHeight - view.clientHeight < Math.abs(rise) + 1) return false;
     const stack = dock.getBoundingClientRect();

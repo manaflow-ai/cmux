@@ -3,10 +3,57 @@
 // 2026-10-19): one chat of `turns` finished turns, and optionally a last turn still running two
 // commands. Real Chromium from Playwright.
 import path from "node:path";
-import type { Browser, Page } from "playwright";
+import type { Browser, Page, Request } from "playwright";
 import type { PluginOption } from "vite";
 import { installPaintedFrames } from "./paintedFrames";
+
+/** How long a pane waits for its chat's first row before it fails, naming what the page showed. */
+const FIRST_ROW_MS = 120_000;
+/** How often `open` looks for a load that ERR_NETWORK_CHANGED broke, and how many times it loads one again. */
+const NETWORK_POLL_MS = 5_000;
+const NETWORK_RELOADS = 3;
 import { warmViteServer } from "./warmDevServer";
+
+/// Waits for `ready` (given the ms it may take) on a page that is loading, and loads the page again when
+/// Chromium failed its loads with net::ERR_NETWORK_CHANGED. A runner whose network interfaces change
+/// while a page loads (a container or tunnel coming up) fails the page's module loads that way and the
+/// page never boots (rows 0, no scroller, no text): chat-flow-shift-budget's chromium compaction-steer,
+/// typing and reload each sat out a whole 120 s on it. At most NETWORK_RELOADS loads again, as
+/// bench/chat-100k-flat.bench.ts does; any other stall still waits `timeoutMs` and throws `ready`'s error.
+/// `load` starts the load (`goto`, `reload`) once the watch is on, so no failure goes unseen.
+export async function loadThroughNetworkChange(
+  page: Page,
+  load: () => Promise<unknown>,
+  ready: (timeout: number) => Promise<unknown>,
+  timeoutMs: number,
+  note: (line: string) => void = () => {},
+): Promise<void> {
+  let changes = 0;
+  const failed = (request: Request) => {
+    if (request.failure()?.errorText.includes("ERR_NETWORK_CHANGED")) changes += 1;
+  };
+  page.on("requestfailed", failed);
+  try {
+    await load();
+    const deadline = Date.now() + timeoutMs;
+    for (let reloads = 0; ;) {
+      try {
+        await ready(Math.max(1, Math.min(NETWORK_POLL_MS, deadline - Date.now())));
+        return;
+      } catch (error) {
+        if (Date.now() >= deadline) throw error;
+        if (changes > 0 && reloads < NETWORK_RELOADS) {
+          reloads += 1;
+          changes = 0;
+          note(`reload ${reloads}: the page load failed with net::ERR_NETWORK_CHANGED`);
+          await page.reload();
+        }
+      }
+    }
+  } finally {
+    page.off("requestfailed", failed);
+  }
+}
 
 export const PAPERCUT_CHAT = "0190a000-0000-7000-8000-00000000fc01";
 const START = Date.UTC(2026, 9, 19, 9, 0, 0);
@@ -380,26 +427,61 @@ export async function papercutPane(
     prepare?: (page: Page) => Promise<void>,
   ): Promise<Page> => {
     const { scale, colorScheme, ...size } = viewport;
-    const page = await browser().newPage({ viewport: size, deviceScaleFactor: scale, colorScheme });
+    // PAPERCUT_VIDEO_DIR: each page is filmed there (a webm per page, written when it closes), for a
+    // before/after of a flow.
+    const videoDir = process.env.PAPERCUT_VIDEO_DIR;
+    const page = await browser().newPage({
+      viewport: size,
+      deviceScaleFactor: scale,
+      colorScheme,
+      ...(videoDir ? { recordVideo: { dir: videoDir, size } } : {}),
+    });
+    // What the page said while it opened: named when its first row never arrives.
+    const said: string[] = [];
+    const hear = (line: string) => said.length < 40 && said.push(line.slice(0, 240));
+    page.on("pageerror", (error) => hear(`pageerror ${error.message}`));
+    page.on("console", (message) => {
+      if (message.type() === "error" || message.type() === "warning") hear(`${message.type()} ${message.text()}`);
+    });
+    page.on("crash", () => hear("crash"));
+    page.on("requestfailed", (request) => hear(`requestfailed ${request.url()} ${request.failure()?.errorText ?? ""}`));
     await installPaintedFrames(page);
     await prepare?.(page);
     const port = pagePort;
     const endpoint = `ws://127.0.0.1:${daemon.port}/`;
-    await page.goto(
-      `http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${PAPERCUT_CHAT}`,
-    );
     // The chat is up once its last seeded answer is in the DOM. Attached, not visible: a chat that
     // grew past one window below it shelves that row (content-visibility: hidden, #58987
     // conversation/shelvedRows.ts), which Playwright reads as hidden though the chat drew.
-    if (options.ready)
-      await (options.readyNewest
-        ? page.locator(options.ready).last().waitFor({ state: "attached", timeout: 120_000 })
-        : page.locator(options.ready).first().waitFor({ timeout: 120_000 }));
-    else
-      await page
-        .getByText(`Answer ${options.turns}:`, { exact: false })
-        .first()
-        .waitFor({ state: "attached", timeout: 120_000 });
+    const firstRow = options.ready ?? `text "Answer ${options.turns}:"`;
+    const arrived = (timeout: number) =>
+      options.ready
+        ? options.readyNewest
+          ? page.locator(options.ready).last().waitFor({ state: "attached", timeout })
+          : page.locator(options.ready).first().waitFor({ timeout })
+        : page.getByText(`Answer ${options.turns}:`, { exact: false }).first().waitFor({ state: "attached", timeout });
+    try {
+      await loadThroughNetworkChange(
+        page,
+        () =>
+          page.goto(
+            `http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${PAPERCUT_CHAT}`,
+          ),
+        arrived,
+        FIRST_ROW_MS,
+        hear,
+      );
+    } catch (error) {
+      const shown = await page
+        .evaluate(() => ({
+          rows: document.querySelectorAll(".acpmux-row[data-row-id]").length,
+          scroller: document.querySelector(".acpmux-scroll") !== null,
+          text: document.body.innerText.slice(0, 300),
+        }))
+        .catch((reason: unknown) => String(reason));
+      throw new Error(
+        `papercut pane: the chat's first row (${firstRow}) never arrived in ${FIRST_ROW_MS / 1000} s; the page showed ${JSON.stringify(shown)}; it said:\n  ${said.join("\n  ") || "(nothing)"}\n${String(error).slice(0, 300)}`,
+      );
+    }
     // Rows place by their drawn heights a frame after they mount: wait until no animation runs and
     // the transcript has held its scroll position over three painted frames.
     await page.evaluate(async () => {
