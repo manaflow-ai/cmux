@@ -161,6 +161,7 @@ Result<Json> Codec<AgentPresenceActivity>::encode(const AgentPresenceActivity& v
         case AgentPresenceActivity::running: return Json(std::string("running"));
         case AgentPresenceActivity::browsing: return Json(std::string("browsing"));
         case AgentPresenceActivity::computer_use: return Json(std::string("computer_use"));
+        case AgentPresenceActivity::phone_use: return Json(std::string("phone_use"));
         case AgentPresenceActivity::waiting: return Json(std::string("waiting"));
     }
     return make_error(ErrorCode::invalid_argument, "invalid enum value");
@@ -173,6 +174,7 @@ Result<AgentPresenceActivity> Codec<AgentPresenceActivity>::decode(const Json& v
     if (value == Json(std::string("running"))) return AgentPresenceActivity::running;
     if (value == Json(std::string("browsing"))) return AgentPresenceActivity::browsing;
     if (value == Json(std::string("computer_use"))) return AgentPresenceActivity::computer_use;
+    if (value == Json(std::string("phone_use"))) return AgentPresenceActivity::phone_use;
     if (value == Json(std::string("waiting"))) return AgentPresenceActivity::waiting;
     return make_error(ErrorCode::decode, "unknown AgentPresenceActivity value");
 }

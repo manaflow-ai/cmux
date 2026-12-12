@@ -5,6 +5,9 @@
 //! - `remote-host-call {method, params}`: one host request (`status`,
 //!   `refresh`, `request`, `open_settings`, `restart`, `screen.share`,
 //!   `screen.access`, `screen.stop_session`, `computer_use.session`,
+//!   `computer_use.iphone_mirroring`, `computer_use.iphone_bluetooth` (the
+//!   verified app only; iPhone Mirroring and Bluetooth go to the daemon's own
+//!   Computer Use worker where it runs one, as `computer_use.session` does),
 //!   `computer_use.preview`: where a live preview card sits and whether it
 //!   shows, kept by the daemon and never sent to the host;
 //!   `restart {worker: computer-use}` restarts the daemon's own Computer Use
@@ -228,6 +231,22 @@ pub(super) fn call(mux: &Mux, client: u64, method: &str, params: Value) -> anyho
                     });
             }
         }
+        "computer_use.iphone_mirroring" => {
+            computer_use_iphone_mirroring(&caller, &params)?;
+            // This daemon runs the Computer Use worker itself (a Mac build with no cmux Remote:
+            // the Screen Sharing helper's `__computer-use-worker`): it serves the request.
+            if let Some(answer) = own_iphone_mirroring(&mux.computer_use, params.clone()) {
+                return answer;
+            }
+        }
+        "computer_use.iphone_bluetooth" => {
+            computer_use_iphone_bluetooth(&caller, &params)?;
+            // A Mac build with no cmux Remote: the daemon's own worker (the Screen Sharing
+            // helper's) is the Bluetooth keyboard and pointer.
+            if let Some(answer) = own_iphone_bluetooth(&mux.computer_use, params.clone()) {
+                return answer;
+            }
+        }
         // The preview card's place lives in the daemon: it never reaches the host.
         "computer_use.preview" => {
             let event = host
@@ -331,6 +350,77 @@ fn computer_use_session(caller: &Caller, params: &Value) -> Result<(), RemoteRef
                 .into(),
         }),
     }
+}
+
+/// `computer_use.iphone_mirroring {op, ...}`: iPhone Use's mirroring driver, run by the
+/// Computer Use worker under the grants it already holds (it captures the iPhone Mirroring
+/// window, posts input to it and may write a screenshot file). It drives a real phone and
+/// writes files, so only the verified app asks; the app applies iPhone Use's own policy first.
+fn computer_use_iphone_mirroring(caller: &Caller, params: &Value) -> Result<(), RemoteRefused> {
+    let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
+    if !matches!(op, "window" | "screenshot" | "perform" | "launch") {
+        return Err(RemoteRefused {
+            code: "bad_request",
+            message: "computer_use.iphone_mirroring op is window, screenshot, perform or launch"
+                .into(),
+        });
+    }
+    if !caller.verified_app {
+        return Err(forbidden("drives iPhone Mirroring for the cmux app only"));
+    }
+    Ok(())
+}
+
+/// `computer_use.iphone_mirroring` in the daemon's own Computer Use worker; None where this
+/// daemon runs none (a build with cmux Remote, whose worker serves it). A refusal reads as cmux
+/// Remote's does (`remote_host_unavailable`, "<code>: <message>"), so the app's driver parses
+/// both the same way.
+fn own_iphone_mirroring(
+    own: &crate::computer_use_host::ComputerUseHost,
+    params: Value,
+) -> Option<anyhow::Result<Value>> {
+    if !own.configured() {
+        return None;
+    }
+    Some(
+        own.iphone_mirroring(params, crate::computer_use_host::IPHONE_MIRRORING_WAIT)
+            .map_err(|(code, message)| unavailable(format!("{code}: {message}"))),
+    )
+}
+
+/// `computer_use.iphone_bluetooth` in the daemon's own Computer Use worker; None where this
+/// daemon runs none (a build with cmux Remote, whose worker serves it). A refusal reads as cmux
+/// Remote's does ("<code>: <message>"), which the app's driver parses (BluetoothHostError).
+fn own_iphone_bluetooth(
+    own: &crate::computer_use_host::ComputerUseHost,
+    params: Value,
+) -> Option<anyhow::Result<Value>> {
+    if !own.configured() {
+        return None;
+    }
+    Some(
+        own.iphone_bluetooth(params, crate::computer_use_host::IPHONE_BLUETOOTH_WAIT)
+            .map_err(|(code, message)| unavailable(format!("{code}: {message}"))),
+    )
+}
+
+/// `computer_use.iphone_bluetooth {op, ...}`: iPhone Use's bluetooth driver, whose Bluetooth
+/// keyboard and pointer and screen capture device run in the Computer Use worker under the
+/// grants it holds (Bluetooth, Camera), so the person is never asked twice. It types and taps
+/// on a real phone and writes files, so only the verified app asks; the app applies iPhone
+/// Use's own policy first.
+fn computer_use_iphone_bluetooth(caller: &Caller, params: &Value) -> Result<(), RemoteRefused> {
+    let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
+    if !matches!(op, "start" | "connect" | "write" | "capture") {
+        return Err(RemoteRefused {
+            code: "bad_request",
+            message: "computer_use.iphone_bluetooth op is start, connect, write or capture".into(),
+        });
+    }
+    if !caller.verified_app {
+        return Err(forbidden("drives an iPhone over Bluetooth for the cmux app only"));
+    }
+    Ok(())
 }
 
 pub(super) fn config(

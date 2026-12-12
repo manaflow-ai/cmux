@@ -212,3 +212,13 @@ fn seeded_fleet_drops_reorders_duplicates_expires_and_resyncs() {
         }
     }
 }
+
+#[test]
+fn phone_use_activity_has_its_wire_names() {
+    assert_eq!(AgentActivity::PhoneUse.as_str(), "phone_use");
+    assert_eq!(AgentActivity::ComputerUse.as_str(), "computer_use");
+    let doing = Doing::from(AgentActivity::PhoneUse);
+    assert_eq!(doing, Doing::PhoneUse);
+    assert_eq!(serde_json::to_value(doing).unwrap(), serde_json::json!("phoneUse"));
+    assert_eq!(serde_json::from_value::<Doing>(serde_json::json!("phoneUse")).unwrap(), doing);
+}

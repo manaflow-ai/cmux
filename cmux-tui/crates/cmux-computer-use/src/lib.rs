@@ -35,6 +35,8 @@ pub mod desktop;
 pub mod displays;
 pub mod engine;
 pub mod frame;
+pub mod iphone_bluetooth;
+pub mod iphone_mirroring;
 pub mod keys;
 pub mod leases;
 pub mod locked;

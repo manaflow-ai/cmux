@@ -253,6 +253,25 @@ fn the_default_phone_is_the_ready_simulator() {
 }
 
 #[test]
+fn a_new_simulator_pane_shows_a_simulator_no_tab_shows() {
+    let devices = simulators();
+    let first = ask(json!({"op": "pane_device", "devices": devices, "shown": []}));
+    assert_eq!(first["device"]["name"], "iPhone 18 Pro", "no tab yet: the ready simulator");
+    let shown = first["device"]["id"].clone();
+    let second = ask(json!({"op": "pane_device", "devices": devices, "shown": [shown.clone()]}));
+    assert_ne!(second["device"]["id"], shown, "a second pane shows another simulator");
+    assert!(second["device"]["id"].as_str().unwrap().starts_with("sim:"));
+    let all: Vec<Value> =
+        devices.as_array().unwrap().iter().map(|device| device["id"].clone()).collect();
+    let every = ask(json!({"op": "pane_device", "devices": devices, "shown": all}));
+    assert_eq!(every["device"]["id"], shown, "every simulator shown: the default phone");
+    assert_eq!(
+        ask(json!({"op": "pane_device", "devices": []})),
+        json!({"error": "unknown_device", "id": "(none)"})
+    );
+}
+
+#[test]
 fn input_the_device_cannot_take_fails_before_any_command_runs() {
     let reply = ask(json!({"op": "input_check", "id": "dev:00008140-0000000000000001",
         "capabilities": caps("dev"), "input": {"kind": "open_url", "url": "https://cmux.com"}}));
@@ -295,6 +314,26 @@ fn capabilities_follow_the_backend_tables() {
             "location",
             "locale",
             "apps"
+        ])
+    );
+    assert_eq!(
+        names(json!({"op": "capabilities", "mode": "sim", "live_input": true})),
+        json!([
+            "boot",
+            "screenshot",
+            "record",
+            "log",
+            "open-url",
+            "pasteboard",
+            "touch",
+            "keyboard",
+            "live",
+            "buttons",
+            "appearance",
+            "location",
+            "locale",
+            "apps",
+            "ui"
         ])
     );
     assert_eq!(

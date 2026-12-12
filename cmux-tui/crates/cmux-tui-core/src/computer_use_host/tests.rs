@@ -16,6 +16,8 @@ fn fake() -> Result<Platform, String> {
         desktop: Arc::new(FakeDesktop::standard()),
         cursor: Arc::new(cmux_computer_use::cursor::NoCursor),
         takeover: Arc::new(cmux_computer_use::engine::NoTakeover),
+        iphone_mirroring: None,
+        iphone_bluetooth: None,
     })
 }
 
@@ -27,6 +29,10 @@ struct InProcess {
     executable: Option<PathBuf>,
     /// Where its workers draw the agent cursor (None: no cursor).
     cursor: Option<Arc<dyn cmux_computer_use::cursor::CursorSink>>,
+    /// Its workers' iPhone Mirroring (None: a machine without one).
+    mirroring: Option<Arc<dyn cmux_computer_use::iphone_mirroring::Backend>>,
+    /// Its workers' Bluetooth keyboard and pointer (None: a machine without one).
+    bluetooth: Option<Arc<dyn cmux_computer_use::iphone_bluetooth::Backend>>,
 }
 
 impl Launcher for InProcess {
@@ -39,11 +45,15 @@ impl Launcher for InProcess {
         let (out_r, out_w) = std::io::pipe().map_err(|e| e.to_string())?;
         let executable = self.executable.clone();
         let cursor = self.cursor.clone();
+        let mirroring = self.mirroring.clone();
+        let bluetooth = self.bluetooth.clone();
         let platform = move || {
             let mut platform = fake()?;
             if let Some(cursor) = cursor {
                 platform.cursor = cursor;
             }
+            platform.iphone_mirroring = mirroring;
+            platform.iphone_bluetooth = bluetooth;
             Ok(platform)
         };
         let worker = std::thread::spawn(move || {
@@ -502,4 +512,221 @@ fn revoke_sessions_and_restart_clear_stopped_activity_and_idle_sessions_auto_exp
     until("s3 active", &|e| e["sessions"][0]["session"] == "s3");
     until("s3 auto-expires", &|e| e["sessions"] == json!([]));
     assert_eq!(f.host.activity(), json!([]));
+}
+
+/// A stand-in iPhone Mirroring for the daemon's path: running or not, one window.
+struct Mirroring {
+    running: bool,
+}
+
+impl cmux_computer_use::iphone_mirroring::Backend for Mirroring {
+    fn running_pid(&self) -> Option<i32> {
+        self.running.then_some(77)
+    }
+    fn windows(&self) -> Vec<cmux_computer_use::iphone_mirroring::WindowEntry> {
+        let frame =
+            cmux_computer_use::desktop::Rect { x: 10.0, y: 20.0, width: 300.0, height: 650.0 };
+        vec![cmux_computer_use::iphone_mirroring::WindowEntry {
+            id: 5,
+            pid: 77,
+            layer: 0,
+            frame,
+            on_screen: false,
+        }]
+    }
+    fn ax_main_window(&self, _pid: i32) -> Option<cmux_computer_use::iphone_mirroring::AxWindow> {
+        None
+    }
+    fn screen_capture_granted(&self) -> bool {
+        true
+    }
+    fn accessibility_granted(&self) -> bool {
+        true
+    }
+    fn capture(&self, _window: u32) -> Result<cmux_computer_use::desktop::RawFrame, String> {
+        Err("no capture here".into())
+    }
+    fn post(
+        &self,
+        _pid: i32,
+        _window: u32,
+        _event: &cmux_computer_use::iphone_mirroring::Event,
+    ) -> Result<(), cmux_computer_use::iphone_mirroring::Failure> {
+        Ok(())
+    }
+    fn press_menu(
+        &self,
+        _pid: i32,
+        _key: &str,
+        _modifiers: i64,
+    ) -> Result<(), cmux_computer_use::iphone_mirroring::Failure> {
+        Ok(())
+    }
+    fn launch(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// iPhone Use's mirroring requests reach the daemon's own worker (a Mac build with no cmux
+/// Remote), which starts for them, answers with the window, and refuses with the Swift
+/// handler's codes.
+#[test]
+fn iphone_mirroring_requests_reach_the_workers_mirroring() {
+    let running = InProcess {
+        mirroring: Some(Arc::new(Mirroring { running: true })),
+        ..InProcess::default()
+    };
+    let f = fixture("mirror", Mode::FullAccess, running);
+    let window = f.host.iphone_mirroring(json!({"op": "window"}), IPHONE_MIRRORING_WAIT).unwrap();
+    assert_eq!(window["pid"], 77, "{window}");
+    assert_eq!(window["window"], 5);
+    assert_eq!(window["frame"]["height"], 650.0);
+    assert_eq!(window["connected"], false);
+    assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 1);
+    let posted = f
+        .host
+        .iphone_mirroring(
+            json!({"op": "perform", "steps": [{"kind": "down", "x": 1, "y": 2}, {"kind": "up", "x": 1, "y": 2}]}),
+            IPHONE_MIRRORING_WAIT,
+        )
+        .unwrap();
+    assert_eq!(posted, json!({"posted": 2, "pid": 77}));
+    let refused = f
+        .host
+        .iphone_mirroring(
+            json!({"op": "screenshot", "path": "relative.png"}),
+            IPHONE_MIRRORING_WAIT,
+        )
+        .unwrap_err();
+    assert_eq!(refused.0, "bad_request");
+
+    let stopped = InProcess {
+        mirroring: Some(Arc::new(Mirroring { running: false })),
+        ..InProcess::default()
+    };
+    let f = fixture("mirroff", Mode::FullAccess, stopped);
+    let refused =
+        f.host.iphone_mirroring(json!({"op": "window"}), IPHONE_MIRRORING_WAIT).unwrap_err();
+    assert_eq!(refused, ("mirroring_not_running".into(), "iPhone Mirroring is not running".into()));
+    let launched = f.host.iphone_mirroring(json!({"op": "launch"}), IPHONE_MIRRORING_WAIT).unwrap();
+    assert_eq!(launched, json!({"launched": true}));
+}
+
+/// A worker with no iPhone Mirroring (Linux, Windows) refuses rather than leaving the app waiting;
+/// Computer Use off starts no worker for it.
+#[test]
+fn iphone_mirroring_without_mirroring_or_with_computer_use_off_is_refused() {
+    let f = fixture("nomirror", Mode::FullAccess, InProcess::default());
+    let refused =
+        f.host.iphone_mirroring(json!({"op": "window"}), IPHONE_MIRRORING_WAIT).unwrap_err();
+    assert_eq!(refused.0, "failed", "{refused:?}");
+    let f = fixture("mirroroff", Mode::Off, InProcess::default());
+    let refused =
+        f.host.iphone_mirroring(json!({"op": "window"}), IPHONE_MIRRORING_WAIT).unwrap_err();
+    assert_eq!(refused.0, "unavailable");
+    assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 0);
+}
+
+/// A stand-in Bluetooth HID device for the daemon's path: connected or not; the reports it got.
+#[derive(Default)]
+struct Bluetooth {
+    connected: bool,
+    written: std::sync::Mutex<Vec<Vec<u8>>>,
+}
+
+impl cmux_computer_use::iphone_bluetooth::Backend for Bluetooth {
+    fn start(&self, _record: &[u8]) -> Result<(), cmux_computer_use::iphone_bluetooth::StartError> {
+        Ok(())
+    }
+    fn connect(&self, _address: &str) {}
+    fn is_connected(&self) -> bool {
+        self.connected
+    }
+    fn write(&self, report: &[u8]) -> Result<(), cmux_computer_use::iphone_bluetooth::WriteError> {
+        if !self.connected {
+            return Err(cmux_computer_use::iphone_bluetooth::WriteError::NotConnected);
+        }
+        self.written.lock().unwrap().push(report.to_vec());
+        Ok(())
+    }
+    fn sleep(&self, _duration: Duration) {}
+}
+
+/// iPhone Use's Bluetooth requests reach the daemon's own worker (a Mac build with no cmux
+/// Remote), which starts for them, writes the reports, and refuses with the Swift handler's codes.
+#[test]
+fn iphone_bluetooth_requests_reach_the_workers_hid_device() {
+    let device = Arc::new(Bluetooth { connected: true, ..Bluetooth::default() });
+    let backend: Arc<dyn cmux_computer_use::iphone_bluetooth::Backend> = device.clone();
+    let f = fixture(
+        "bt",
+        Mode::FullAccess,
+        InProcess { bluetooth: Some(backend), ..InProcess::default() },
+    );
+    let wait = IPHONE_BLUETOOTH_WAIT;
+    let started = f.host.iphone_bluetooth(json!({"op": "start", "record": "0a0b"}), wait).unwrap();
+    assert_eq!(started, json!({"started": true}));
+    assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 1);
+    let connected = f
+        .host
+        .iphone_bluetooth(json!({"op": "connect", "address": "AA:BB:CC:DD:EE:FF"}), wait)
+        .unwrap();
+    assert_eq!(connected, json!({"connected": true}));
+    let written = f
+        .host
+        .iphone_bluetooth(
+            json!({"op": "write", "steps": [{"report": "a10201", "after_ms": 40}, {"report": "a10200"}]}),
+            wait,
+        )
+        .unwrap();
+    assert_eq!(written, json!({"written": 2}));
+    assert_eq!(
+        *device.written.lock().unwrap(),
+        vec![vec![0xA1, 0x02, 0x01], vec![0xA1, 0x02, 0x00]]
+    );
+    let capture = f
+        .host
+        .iphone_bluetooth(
+            json!({"op": "capture", "udid": "u", "device_name": "iPhone", "path": "/tmp/x.png"}),
+            wait,
+        )
+        .unwrap_err();
+    assert_eq!(capture.0, "capture_no_frame");
+    let refused =
+        f.host.iphone_bluetooth(json!({"op": "connect", "address": "nope"}), wait).unwrap_err();
+    assert_eq!(refused.0, "bad_request");
+
+    let off = Arc::new(Bluetooth::default());
+    let f = fixture(
+        "btoff",
+        Mode::FullAccess,
+        InProcess { bluetooth: Some(off), ..InProcess::default() },
+    );
+    let refused = f
+        .host
+        .iphone_bluetooth(json!({"op": "write", "steps": [{"report": "a1"}]}), wait)
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        ("bluetooth_not_connected".into(), "no Bluetooth HID channel to the iPhone is open".into())
+    );
+}
+
+/// A worker with no Bluetooth HID device (Linux, Windows) refuses as Bluetooth unavailable rather
+/// than leaving the app waiting; Computer Use off starts no worker for it.
+#[test]
+fn iphone_bluetooth_without_a_device_or_with_computer_use_off_is_refused() {
+    let f = fixture("nobt", Mode::FullAccess, InProcess::default());
+    let refused = f
+        .host
+        .iphone_bluetooth(json!({"op": "start", "record": "01"}), IPHONE_BLUETOOTH_WAIT)
+        .unwrap_err();
+    assert_eq!(refused.0, "bluetooth_unavailable", "{refused:?}");
+    let f = fixture("btoff2", Mode::Off, InProcess::default());
+    let refused = f
+        .host
+        .iphone_bluetooth(json!({"op": "start", "record": "01"}), IPHONE_BLUETOOTH_WAIT)
+        .unwrap_err();
+    assert_eq!(refused.0, "unavailable");
+    assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 0);
 }
