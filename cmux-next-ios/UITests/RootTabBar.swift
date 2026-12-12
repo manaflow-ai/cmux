@@ -1,6 +1,9 @@
 import XCTest
 
 extension XCUIApplication {
+    /// The device name stays the same when the window narrows.
+    @MainActor var expectedDeviceName: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+
     /// The floating iPad bar exposes its tabs as individual buttons. Use a tab
     /// with a unique label while waiting for the shell to finish launching.
     @MainActor var shellMarker: XCUIElement {

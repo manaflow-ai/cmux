@@ -19,7 +19,11 @@ final class AdaptiveWorkspaceUITests: XCTestCase {
         }
         device.orientation = .portrait
         device.appearance = look == "dark" ? .dark : .light
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
         let app = XCUIApplication()
+        // Simulate remounting the split with a hidden list after closing the last
+        // page in a compact window. With no detail, a row must be tappable.
+        if isPad { app.launchArguments.append("-cmux-mobile-workspaces-list-hidden") }
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
                                 "-cmuxMobile.settings.appearance", look, "-cmuxMobile.setupComplete", "YES",
@@ -43,7 +47,6 @@ final class AdaptiveWorkspaceUITests: XCTestCase {
         let tabs = app.buttons["workspace.tabs"]
         let teams = app.buttons["Teams"].firstMatch
         let workspace = app.descendants(matching: .any)["workspace.ws-cmux"].firstMatch
-        let isPad = UIDevice.current.userInterfaceIdiom == .pad
         ready(row)
         capture("list")
         row.tap()

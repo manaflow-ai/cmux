@@ -32,15 +32,6 @@ public enum CmuxMobileLayoutClass: Sendable, Equatable {
     }
 }
 
-/// The device named in local actions. Unlike the layout class this stays the same when
-/// the window narrows on iPad or the user opens an iPhone Duo.
-@MainActor
-public enum CmuxMobileDevice {
-    public static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
-    public nonisolated static let name = String(localized: "mobile.device.name", defaultValue: "iPhone", bundle: .module)
-    public static var symbol: String { isPad ? "ipad" : "iphone" }
-}
-
 extension EnvironmentValues {
     /// This view's layout class, from its size classes (``CmuxMobileLayoutClass``).
     public var cmuxMobileLayoutClass: CmuxMobileLayoutClass {

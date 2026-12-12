@@ -163,7 +163,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         let asking = launch(Self.at("pairMac", Self.approval("asking")))
         let cta = asking.buttons["setup.pair-mac.cta"]
         XCTAssertTrue(cta.waitForExistence(timeout: 20), "Connect your Mac\n\(asking.debugDescription)")
-        XCTAssertTrue(C.label(asking, contains: "Allow this iPhone on").waitForExistence(timeout: 5), "the page says the Mac is asking")
+        XCTAssertTrue(C.label(asking, contains: "Allow this \(asking.expectedDeviceName) on").waitForExistence(timeout: 5), "the page says the Mac is asking")
         XCTAssertEqual(cta.label, "Not now", "no Continue while the Mac asks")
         asking.terminate()
 
@@ -219,7 +219,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         let cta = app.buttons["setup.pair-mac.cta"]
         XCTAssertTrue(cta.waitForExistence(timeout: 20), "Connect your Mac\n\(app.debugDescription)")
         XCTAssertTrue(C.label(app, contains: "Waiting for your Mac").waitForExistence(timeout: 5), "no Mac yet")
-        XCTAssertTrue(C.label(app, contains: "Allow this iPhone on").waitForExistence(timeout: 10), "the Mac asks")
+        XCTAssertTrue(C.label(app, contains: "Allow this \(app.expectedDeviceName) on").waitForExistence(timeout: 10), "the Mac asks")
         XCTAssertEqual(cta.label, "Not now")
         XCTAssertTrue(C.label(app, contains: "is ready").waitForExistence(timeout: 10), "the Mac allowed the phone")
         XCTAssertEqual(cta.label, "Continue")

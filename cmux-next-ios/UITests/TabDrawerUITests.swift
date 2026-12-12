@@ -282,7 +282,7 @@ final class TabDrawerUITests: XCTestCase {
         "fork-conversation": { app, _ in anyText(app, ["Fork Conversation"]) },
         "Continue in…": { app, _ in anyText(app, ["Continue in", "Continue In"]) },
         "agentChat.toggleNotificationMute": { app, test in
-            guard anyText(app, ["This chat's notifications arrive quietly on this iPhone."]) == nil else { return "no line saying the chat is quiet now" }
+            guard anyText(app, ["This chat's notifications arrive quietly on this \(app.expectedDeviceName)."]) == nil else { return "no line saying the chat is quiet now" }
             test.shot(app, "muted-line")
             // Muted at once: the drawer's row now unmutes, and does.
             test.pause(2.5)

@@ -309,7 +309,7 @@ struct OnboardingPlansPage: View {
         case .awaitingServer: "Purchase complete. Your plan updates as soon as cmux confirms it. You don't need to buy again."
         case .failed(let failure):
             failure == .purchasesNotAllowed
-                ? "Purchases aren't allowed on this iPhone. You can start on Free."
+                ? "Purchases aren't allowed on this \(CmuxMobileDevice.name). You can start on Free."
                 // retry-prompt-ok: buying again re-sends a paid request, the person's choice.
                 : "The purchase didn't go through. Try again, or start on Free."
         }

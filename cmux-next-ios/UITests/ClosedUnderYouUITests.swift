@@ -43,6 +43,30 @@ final class ClosedUnderYouUITests: XCTestCase {
         }
     }
 
+    /// A real split can hide the list. The simulated Mac waits for a draft,
+    /// so the close arrives while the sidebar is hidden and the keyboard is up.
+    @MainActor func testIPadRevealsHiddenListWhenTheWorkspaceCloses() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Requires an iPad split")
+        let app = launch("closed-workspace-draft", dark: true)
+        defer { app.terminate() }
+        let toggle = app.buttons["workspace.sidebarToggle"]
+        let row = app.buttons["workspace.row.ws-cmux"]
+        let field = app.textViews["terminal.composer.field"]
+        XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 30))
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        toggle.tap()
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: false, timeout: 10))
+        XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        field.tap()
+        field.typeText("unsent")
+        attach(app, "hidden-list-before-close")
+        XCTAssertTrue(waitGone(app.descendants(matching: .any)["workspace.ws-strip"].firstMatch, 15))
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription)
+        attach(app, "restored-list-after-close")
+        row.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["workspace.ws-cmux"].firstMatch.waitForExistence(timeout: 10))
+    }
+
     /// The shown terminal is the first tab of its pane and the Mac closes it: the page lands on the
     /// next tab of that pane (as the Mac's close does), and that tab's page draws (its composer and
     /// key row are there and can be tapped), not a black page under the top bar until another tab

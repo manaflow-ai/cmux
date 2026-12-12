@@ -128,61 +128,16 @@ import UIKit
         #expect(!shell.sidebar.isOpen)
     }
 
-    private func firstController<T: UIViewController>(_ type: T.Type, in controller: UIViewController) -> T? {
+    /// The tab bar enforcers in `controller`'s tree, with their tab bar controller.
+    func enforcers(in controller: UIViewController) -> [TabBarVisibilityEnforcer.Controller] {
+        var found: [TabBarVisibilityEnforcer.Controller] = []
         var queue = [controller]
         while let next = queue.popLast() {
-            if let match = next as? T { return match }
+            if let enforcer = next as? TabBarVisibilityEnforcer.Controller { found.append(enforcer) }
             queue.append(contentsOf: next.children)
             if let presented = next.presentedViewController { queue.append(presented) }
         }
-        return nil
-    }
-
-    private func settle(_ window: UIWindow, until done: () -> Bool) async throws {
-        for _ in 0..<300 where !done() {
-            window.layoutIfNeeded()
-            try await Task.sleep(for: .milliseconds(10)) // test: lets SwiftUI's update and the enforcer's next turn run
-        }
-    }
-
-    /// A split can first appear empty after a pop in the compact stack. A selected detail can
-    /// still hide the list until the workspace closes.
-    @Test func closingTheLastWorkspaceRevealsTheList() async throws {
-        try await checkListRestoration(startsSelected: true)
-    }
-
-    @Test func anEmptyIPadSplitRevealsTheListWhenRemounted() async throws {
-        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
-        try await checkListRestoration(startsSelected: false)
-    }
-
-    private func checkListRestoration(startsSelected: Bool) async throws {
-        let shell = makeShell()
-        shell.tab = .workspaces
-        if startsSelected { try openWorkspace(shell) }
-        let host = UIHostingController(rootView: WorkspacesScreen(shell: shell, initialColumns: .detailOnly))
-        host.traitOverrides.horizontalSizeClass = .regular
-        host.traitOverrides.verticalSizeClass = .regular
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1180, height: 820))
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-
-        func mode() -> UISplitViewController.DisplayMode? {
-            firstController(UISplitViewController.self, in: host)?.displayMode
-        }
-        if startsSelected {
-            // UIKit reports secondaryOnly before SwiftUI has mounted the detail.
-            // Close a workspace that has actually appeared, as a remote close does.
-            let selected = try #require(shell.workspacesPath.last?.id)
-            try await settle(window) { mode() == .secondaryOnly && shell.store.workspaceOnScreen == selected }
-            try #require(shell.store.workspaceOnScreen == selected)
-            try #require(mode() == .secondaryOnly)
-            shell.workspacesPath = []
-        }
-        try await settle(window) { mode() == .oneBesideSecondary || mode() == .oneOverSecondary }
-        let finalMode = try #require(mode())
-        #expect(finalMode == .oneBesideSecondary || finalMode == .oneOverSecondary, "split display mode: \(finalMode.rawValue)")
+        return found
     }
 
     /// The real tab view with a workspace open, folded and unfolded by its size classes, as
@@ -201,18 +156,24 @@ import UIKit
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
-        try await settle(window) { shell.workspacesSplit && firstController(TabBarVisibilityEnforcer.Controller.self, in: host) != nil }
+        func settle(until done: () -> Bool) async throws {
+            for _ in 0..<300 where !done() {
+                window.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(10)) // test: lets SwiftUI's update and the enforcer's next turn run
+            }
+        }
+        try await settle { shell.workspacesSplit && !enforcers(in: host).isEmpty }
         #expect(shell.workspacesSplit)
-        let tabs = try #require(firstController(TabBarVisibilityEnforcer.Controller.self, in: host)?.tabBarController)
+        let tabs = try #require(enforcers(in: host).first?.tabBarController)
         #expect(!tabs.isTabBarHidden, "beside the list, the bar stays")
 
         layout(false)
-        try await settle(window) { tabs.isTabBarHidden }
+        try await settle { tabs.isTabBarHidden }
         #expect(tabs.isTabBarHidden, "folded, the workspace is pushed over the list and hides the bar")
         #expect(shell.workspacesPath.count == 1, "the workspace stays open folded")
 
         layout(true)
-        try await settle(window) { !tabs.isTabBarHidden }
+        try await settle { !tabs.isTabBarHidden }
         #expect(!tabs.isTabBarHidden, "unfolded, the workspace is beside the list and the bar is back")
         #expect(shell.workspacesPath.count == 1, "the workspace stays open unfolded")
     }

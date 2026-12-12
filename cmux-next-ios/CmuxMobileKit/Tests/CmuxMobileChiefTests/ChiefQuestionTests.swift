@@ -1,6 +1,7 @@
 import CmuxAgentQuestion
 import CmuxConversationCore
 import CmuxMobileAgentChat
+import CmuxMobileDesign
 import CmuxMobileTransport
 import Foundation
 import Testing
@@ -43,16 +44,16 @@ import Testing
         var flow = ChiefAnswerFlow()
         _ = flow.begin()
         flow.failed(ChiefApprovalUnavailable())
-        #expect(flow.state == .failed("Not sent: this iPhone isn't paired with the Mac yet."))
+        #expect(flow.state == .failed("Not sent: this \(CmuxMobileDevice.name) isn't paired with the Mac yet."))
         #expect(!flow.isBusy)
         let began4 = flow.begin()
         #expect(began4)
         flow.approved()
         flow.failed(ConversationBackendError(code: -32000, message: "conversation_rejected: question_closed"))
         #expect(flow.state == .failed("Chief no longer needs this answer."))
-        #expect(ChiefAnswerFlow.text(ChiefApprovalUnavailable()) == "Not sent: this iPhone isn't paired with the Mac yet.")
+        #expect(ChiefAnswerFlow.text(ChiefApprovalUnavailable()) == "Not sent: this \(CmuxMobileDevice.name) isn't paired with the Mac yet.")
         #expect(ChiefAnswerFlow.text(ConversationBackendError(code: -32000, message: "forbidden: bad signature"))
-            == "Not sent: your Mac didn't accept this iPhone's approval.")
+            == "Not sent: your Mac didn't accept this \(CmuxMobileDevice.name)'s approval.")
     }
 
     /// R2-5: a lost reply after sending is "couldn't confirm", never "Not

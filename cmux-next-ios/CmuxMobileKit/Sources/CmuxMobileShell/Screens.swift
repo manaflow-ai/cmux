@@ -82,16 +82,11 @@ struct WorkspacesScreen: View {
     @Environment(\.cmuxMobileLayoutClass) private var layoutClass
     /// The split's sidebar: shown, or hidden by the page's sidebar toggle. DEBUG captures start
     /// it hidden with `-cmux-mobile-workspaces-list-hidden`.
-    @State private var columns: NavigationSplitViewVisibility
+    @State private var columns: NavigationSplitViewVisibility = Self.initialColumns
     /// The list's refresh over its rows has run the quiet bound: "Updating…" in the top toast,
     /// when no connection banner applies (``WorkspacesList/updatingNotice``).
     @State private var listUpdating = false
     @Environment(\.scenePhase) private var scenePhase
-
-    init(shell: ShellModel, initialColumns: NavigationSplitViewVisibility = Self.initialColumns) {
-        self.shell = shell
-        _columns = State(initialValue: initialColumns)
-    }
 
     private struct CloseNoticeClock: Equatable {
         var id: UUID?
@@ -197,8 +192,6 @@ struct WorkspacesScreen: View {
         let open = shell.workspacesPath.last
         // As in the stack: a page code shows over the open one is built again in place.
         let page = shell.workspacePage
-        // Keep the same two-way binding when the last detail disappears. Replacing it
-        // with a constant while the sidebar is hidden loses the reveal transition.
         return NavigationSplitView(columnVisibility: $columns) {
             list(selected: open?.id) { shell.workspacesPath = [$0] }
                 .toolbar {

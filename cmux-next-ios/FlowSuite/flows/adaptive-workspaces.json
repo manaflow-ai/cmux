@@ -23,6 +23,7 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/SidebarContainer.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/LayoutClass.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/MobileDevice.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileScreenSharing/ScreenSharingOrientation.swift",
     "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift",
     "cmux-next-ios/UITests/AdaptiveWorkspaceUITests.swift",
