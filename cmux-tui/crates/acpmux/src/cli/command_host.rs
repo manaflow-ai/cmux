@@ -514,6 +514,22 @@ pub enum PeerCmd {
         #[arg(long)]
         create: bool,
     },
+    /// Leave the caller record an update's daemon swap names (`update_caller.rs`) in this
+    /// build's acpmux home (`ACPMUX_HOME`, else its own) and each Chief's: run by an updater that
+    /// is about to replace acpmux's executable (the app's, before Sparkle installs). Evidence,
+    /// never a gate: a home that cannot be written is skipped.
+    #[command(name = "update-caller", hide = true)]
+    UpdateCaller {
+        /// What updates, as the swap names it after the host ("app updater").
+        #[arg(long)]
+        tool: String,
+        /// The build replaced.
+        #[arg(long)]
+        from: Option<String>,
+        /// The build installed.
+        #[arg(long)]
+        to: Option<String>,
+    },
     /// Claude Code and Codex on MACHINE (a machine name or ssh host): installed, signed
     /// in, and what can be offered. Nothing installs or signs in unless a flag asks.
     Agents {
