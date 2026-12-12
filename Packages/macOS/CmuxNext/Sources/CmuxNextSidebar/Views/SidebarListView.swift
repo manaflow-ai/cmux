@@ -474,7 +474,7 @@ final class SidebarListView: NSView {
                 hoverCards.geometryChanged(in: window)
             }
         }
-        guard drag == nil, let window else { return setHovered(nil) }
+        guard drag == nil, external == nil, let window else { return setHovered(nil) } // a carried drag lights no row either
         let point = convert(windowPoint ?? window.convertPoint(fromScreen: hoverCards.currentPointer()), from: nil)
         guard visibleRect.contains(point) else { return setHovered(nil) }
         setHovered(hoverHit(at: point)?.key)

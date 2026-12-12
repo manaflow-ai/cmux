@@ -39,8 +39,9 @@ extension SidebarViewComponents {
     /// - Parameter sourceMachine: the tab's daemon; drops stay on that machine.
     /// - Parameter slotDwell: how long the pointer rests between two rows before that slot opens
     ///   a new-workspace gap; before that the row under the pointer takes the tab.
+    /// - Parameter betweenRows: the drag carries workspaces, not a tab: no row takes it, every point answers a slot.
     public func tabDragUpdate(screenPoint: CGPoint, sourceMachine: MachineID?,
-                              slotDwell: CFTimeInterval = 0, wholeGroup: Bool = false) -> SidebarTabDropHit? {
+                              slotDwell: CFTimeInterval = 0, wholeGroup: Bool = false, betweenRows: Bool = false) -> SidebarTabDropHit? {
         guard let window, model.presentation != .hidden, !isHiddenOrHasHiddenAncestor else { return nil }
         let windowPoint = window.convertPoint(fromScreen: screenPoint)
         let local = convert(windowPoint, from: nil)
@@ -65,7 +66,7 @@ extension SidebarViewComponents {
         }
         guard let nearest = nearestListPoint(windowPoint),
               let (drop, rect) = list.externalDragMoved(windowPoint: nearest, sourceMachine: sourceMachine,
-                                                        slotDwell: slotDwell, wholeGroup: wholeGroup) else {
+                                                        slotDwell: slotDwell, wholeGroup: wholeGroup, betweenRows: betweenRows) else {
             return nil
         }
         showDropOutline(list.convert(rect, to: nil), refused: false)

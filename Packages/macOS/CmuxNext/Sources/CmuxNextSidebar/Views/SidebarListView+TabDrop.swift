@@ -10,6 +10,9 @@ extension SidebarListViewComponents {
         var sourceMachine: MachineID?
         /// `externalDragMoved`'s slot dwell, kept for autoscroll's re-hit.
         var wholeGroup = false
+        /// A workspace carried in (the window drag), not a tab: its drop is a slot between rows, never a row
+        /// (`externalDragMoved`'s `betweenRows`).
+        var betweenRows = false
         var groupBlocks: [SidebarGroupDragPlan.Block]?
         var slotDwell: CFTimeInterval = 0
         var springTarget: WorkspaceID?
@@ -19,7 +22,7 @@ extension SidebarListViewComponents {
         /// the drop goes into (a drag never changes a group's fold for good, Leo 2026-10-20).
         var springOpened: [GroupID] = []
         /// The drag's base layout and tab drop rules (`SidebarListView.tabDragBase`), made once per row set, look and source machine.
-        var base: (key: SidebarDragBaseKey, machine: MachineID?, layout: SidebarLayout, rules: DropResolver.TabDragRules?)?
+        var base: (key: SidebarDragBaseKey, machine: MachineID?, betweenRows: Bool, layout: SidebarLayout, rules: DropResolver.TabDragRules?)?
         /// The slot between two rows the pointer is in, and since when (its gap opens after the dwell).
         var slot: (drop: SidebarTabDrop, since: CFTimeInterval)?
         /// When the slot under a resting pointer opens its gap; nil when none is pending.
@@ -35,9 +38,12 @@ extension SidebarListViewComponents {
     /// the slot between two rows opens its new-workspace gap only after the
     /// pointer has stayed in it this long; before that the row under the
     /// pointer takes the tab, so a hand crossing the slot on its way to the
-    /// row does not slide the row away from under it (cx-8g6ez).
+    /// row does not slide the row away from under it (cx-8g6ez). `betweenRows`: a workspace carried in by the window
+    /// drag, not a tab: no row takes it, so the list proposes a slot between rows (a gap, as its own drag opens), never
+    /// an outline around a row (a workspace row cannot hold a workspace: the window drag turned such a drop into "the
+    /// window", or nothing in the drag's own window).
     func externalDragMoved(windowPoint: NSPoint, sourceMachine: MachineID?,
-                           slotDwell: CFTimeInterval = 0, wholeGroup: Bool = false) -> (SidebarTabDrop, NSRect)? {
+                           slotDwell: CFTimeInterval = 0, wholeGroup: Bool = false, betweenRows: Bool = false) -> (SidebarTabDrop, NSRect)? {
         guard drag == nil, !model.isFiltering else { return nil }
         let point = convert(windowPoint, from: nil)
         guard visibleRect.contains(point) else {
@@ -48,6 +54,7 @@ extension SidebarListViewComponents {
         external.windowPoint = windowPoint
         external.sourceMachine = sourceMachine
         external.slotDwell = slotDwell
+        external.betweenRows = betweenRows
         if self.external == nil {
             self.external = external
             setHovered(nil)
@@ -102,11 +109,14 @@ extension SidebarListViewComponents {
     /// look or the tab's machine change, so a move lays out nothing and crosses into Rust with its y only.
     private func tabDragBase(_ external: ExternalDrag) -> (layout: SidebarLayout, rules: DropResolver.TabDragRules?) {
         let key = SidebarDragBaseKey(content: model.contentRevision, reloads: reloads, width: bounds.width, metrics: metrics, ungroupedFirst: false)
-        if let base = external.base, base.key == key, base.machine == external.sourceMachine { return (base.layout, base.rules) }
+        if let base = external.base, base.key == key, base.machine == external.sourceMachine, base.betweenRows == external.betweenRows {
+            return (base.layout, base.rules)
+        }
         let layout = SidebarLayout.make(sections: listSections, metrics: metrics, options: options(includeGap: false))
-        let rules = DropResolver.TabDragRules(base: layout, sections: model.sections, sourceMachine: external.sourceMachine)
+        let rules = DropResolver.TabDragRules(base: layout, sections: model.sections, sourceMachine: external.sourceMachine,
+                                              betweenRows: external.betweenRows)
         external.groupBlocks = nil
-        external.base = (key, external.sourceMachine, layout, rules)
+        external.base = (key, external.sourceMachine, external.betweenRows, layout, rules)
         return (layout, rules)
     }
     /// When the slot under a resting pointer opens its gap (`externalDragMoved`'s dwell).

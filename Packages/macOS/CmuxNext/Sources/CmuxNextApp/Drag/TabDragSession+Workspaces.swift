@@ -53,7 +53,7 @@ extension TabDragSession {
             let adapter = adapters(for: controller, drag: drag).sidebar
             adapter.sourceMachine = MachineID(ids.first.flatMap { services.machines.daemon(forWorkspace: $0)?.machineID } ?? MachineRegistry.localID)
             drag.touched[ObjectIdentifier(adapter)] = adapter
-            if let hit = adapter.hit(screenPoint: point, wholeGroup: group != nil && controller !== drag.source.window) {
+            if let hit = adapter.hit(screenPoint: point, wholeGroup: group != nil && controller !== drag.source.window, betweenRows: true) {
                 sidebar = adapter
                 sidebarHit = WorkspaceDragResolver.target(for: hit.drop)
                 highlight = hit.highlightFrame
