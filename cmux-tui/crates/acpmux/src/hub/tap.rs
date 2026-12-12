@@ -410,11 +410,16 @@ impl Hub {
                         }
                         // The model request failed and Claude Code tries again (`turn_retry.rs`).
                         if let Some(retry) = retry {
+                            // Logged first: an answered retry (a status) restarts the stalled
+                            // count, which moves `stalled_gen`. An early end below reads it
+                            // after, so this very retry does not call its own end off.
+                            tap_hub.turn_retrying(&tap_session, retry.clone());
                             // A sign-in the model API refuses ends the turn at its second retry.
                             tap_hub.end_sign_in_refused(&tap_session, &retry);
                             // A route that never answered ends it at its fifth.
                             tap_hub.end_route_unanswered(&tap_session, &retry);
-                            tap_hub.turn_retrying(&tap_session, retry);
+                            // A busy model (429, 529) ends it at its third, with its words.
+                            tap_hub.end_model_busy(&tap_session, &retry);
                         }
                         return logged;
                     }

@@ -136,6 +136,10 @@ impl Hub {
         if let Some(e) = result.as_ref().ok().and_then(Self::route_unanswered_error) {
             result = Err(e);
         }
+        // acpmux ended a turn whose model kept refusing it as busy (`turn_retry.rs`).
+        if let Some(e) = result.as_ref().ok().and_then(Self::model_busy_error) {
+            result = Err(e);
+        }
         if let Some(e) = result.as_ref().ok().and_then(Self::capacity_retry_error) {
             result = Err(e);
         }
