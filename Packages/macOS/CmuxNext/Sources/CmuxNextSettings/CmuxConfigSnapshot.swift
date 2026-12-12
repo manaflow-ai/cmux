@@ -393,7 +393,8 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
         _ root: JSONValue,
         validDensities: Set<String>,
         validMetrics: Set<String>,
-        configDirectory: URL = CmuxConfigFile.defaultURL().deletingLastPathComponent()
+        configDirectory: URL = CmuxConfigFile.defaultURL().deletingLastPathComponent(),
+        mark: (String) -> Void = { _ in }
     ) -> CmuxConfigSnapshot {
         var snapshot = CmuxConfigSnapshot(root: root, density: nil, metrics: [:], shortcuts: [:], diagnostics: [])
         guard case .object = root else {
@@ -402,6 +403,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
         }
         snapshot.retiredKeys = SettingsSchema.retiredKeys.keys.filter { root.value(at: $0.split(separator: ".").map(String.init)) != nil }.sorted()
         snapshot.diagnostics += Self.chatDiagnostics(root) + Self.imessageDiagnostics(root)
+        mark("settings_read.snapshot.schema")
         let tabBar = SurfaceTabBarParser.parse(root, configDirectory: configDirectory)
         snapshot.tabBar = tabBar.tabBar
         snapshot.commandActions = tabBar.actions
@@ -437,6 +439,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
         snapshot.take(TextEditorSetting.parse(root), \.textEditor)
         snapshot.take(EditorDefaultSetting.parse(root), \.editorDefault)
         snapshot.take(RemoteLocalhostSetting.parse(root), \.remoteLocalhost)
+        mark("settings_read.snapshot.browser_terminal")
         let paneChrome = PaneChromeConfigParser.parse(root)
         snapshot.paneChrome = paneChrome.overrides
         snapshot.diagnostics += paneChrome.diagnostics
@@ -466,6 +469,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
         ColumnLayoutSettings.parse(root, into: &snapshot)
         CmuxConfigSnapshot.parsePanePlacement(root, into: &snapshot)
         CmuxConfigSnapshot.parseWorkspaceList(root, into: &snapshot)
+        mark("settings_read.snapshot.motion_layout")
         snapshot.focusRing = PaneRingConfigParser.focusRing(root, diagnostics: &snapshot.diagnostics)
         snapshot.attention = PaneRingConfigParser.attention(root, diagnostics: &snapshot.diagnostics)
         snapshot.windowBackground = WindowBackgroundSetting.parse(root, diagnostics: &snapshot.diagnostics)
@@ -487,12 +491,14 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
         snapshot.agentSignature = AgentSignatureSetting().parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.appearanceTuning = AppearanceTuningSetting.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.statusIndicator = StatusIndicatorConfigParser.parse(root, diagnostics: &snapshot.diagnostics)
+        mark("settings_read.snapshot.backgrounds")
         DiffViewerSetting.parse(root, diagnostics: &snapshot.diagnostics)
         ChatSettings.validate(root, diagnostics: &snapshot.diagnostics)
         CmuxConfigSnapshot.parseBrowser(root, into: &snapshot)
         CmuxConfigSnapshot.parseAgentPane(root, into: &snapshot)
         snapshot.agentPaneZoom = AgentPaneZoomSetting.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.statusBehavior = StatusIndicatorConfigParser.behavior(root, diagnostics: &snapshot.diagnostics)
+        mark("settings_read.snapshot.agent_pane")
         let styleBorders: BorderMode? = snapshot.chromeStyle.drawsLines.map { $0 ? .default : .none }
         let (borders, bordersDiagnostic) = BordersSetting.parse(root, defaultMode: styleBorders ?? BordersSetting.fallback)
         snapshot.borders = borders
@@ -555,6 +561,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
         snapshot.macScreenDebug = MacScreenDebugSettings.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.deviceHub = DeviceHubSettings.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.take(AppThemeSetting().parse(root), \.appTheme)
+        mark("settings_read.snapshot.services")
         snapshot.take(ChromeThemeSetting().parse(root), \.chromeTheme)
         snapshot.themeEdits = ThemeEditsSetting().parse(root, diagnostics: &snapshot.diagnostics)
         let (highlight, highlightDiagnostic) = HighlightColorSetting().parse(root)
@@ -572,6 +579,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
         let (fontSize, fontSizeDiagnostic) = TerminalFontSetting().parseSize(root)
         snapshot.terminalFontSize = fontSize
         if let fontSizeDiagnostic { snapshot.diagnostics.append(fontSizeDiagnostic) }
+        mark("settings_read.snapshot.theme_fonts")
         snapshot.uiScale = UIScaleSetting().parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.interfaceScale = InterfaceScaleSetting().parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.customDensities = CustomDensitiesSetting().parse(root, diagnostics: &snapshot.diagnostics)
@@ -627,6 +635,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
             }
         }
 
+        mark("settings_read.snapshot.densities")
         if let shortcuts = root["shortcuts"] {
             guard case .object(let section) = shortcuts else {
                 snapshot.diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "shortcuts", message: "expected an object"))

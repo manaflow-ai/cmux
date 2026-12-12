@@ -530,7 +530,7 @@ public final class SettingsController {
         effective.root = look.root
         mark("settings_read.sidebar_look")
         var snapshot = CmuxConfigSnapshot.parse(
-            effective.root, validDensities: valid.densities, validMetrics: valid.metrics, configDirectory: configDirectory
+            effective.root, validDensities: valid.densities, validMetrics: valid.metrics, configDirectory: configDirectory, mark: mark
         )
         mark("settings_read.snapshot")
         snapshot.themeDensity = themes.density
