@@ -585,6 +585,7 @@ jobs:
       - name: App token (read-token-bot)
         id: read-token-bot
         if: ${{ (steps.checkout.outcome == 'success' && vars.CMUX_BOT_APP_ID != '') && vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
         env:
           POOL: ${{ steps.read-token-bot-pool.outputs.token }}
           MINT: ${{ steps.read-token-bot-mint.outputs.token }}
