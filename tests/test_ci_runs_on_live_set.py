@@ -61,8 +61,10 @@ class RunsOnLiveSet(unittest.TestCase):
 
     def test_a_size_word_no_runner_carries_fails(self):
         # 2026-12-09: acpmux-sim's [cmux-linux, cmux-l] fallback waited past 2 h (job 148708349163) with 0 online runners
-        # carrying cmux-l. A vocabulary word (.github/runner-vocabulary.json) is not live until a runner serves it.
-        self.assertIn("cmux-l", dead_labels({"cmux-l": {"cmux-tui-spec.yml acpmux-sim runs-on"}}, live_set()))
+        # carrying cmux-l. A vocabulary word (.github/runner-vocabulary.json) is not live until a runner serves it; cmux-l
+        # and cmux-m are live since the elastic server carries them (cmux-ci #532), cmux-xl is not listed live.
+        self.assertIn("cmux-xl", dead_labels({"cmux-xl": {"x.yml j runs-on"}}, live_set()))
+        self.assertEqual(dead_labels({"cmux-l": {"cmux-tui-spec.yml acpmux-sim runs-on"}}, live_set()), {})
 
     def test_namespace_overflow_shapes_are_live_and_nothing_else_vendor(self):
         # 2026-12-10: #80167 made cmux-need-secret jobs spill to nscloud-ubuntu-24.04-amd64-2x4 on a re-run; Namespace
