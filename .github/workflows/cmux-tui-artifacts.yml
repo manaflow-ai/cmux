@@ -349,6 +349,7 @@ jobs:
             scripts/cmux-next/rc_tui_reuse.py
             scripts/ci/cmux-tui-tree-claim.sh
             scripts/ci/cmux_tui_publisher_testing.py
+            scripts/ci/cmux_tui_rerun_daemon_policy.py
             scripts/ci/nightly_tree_source.py
             scripts/ci/job_input_fingerprint.py
             scripts/ci/ci_steps.py
@@ -385,6 +386,7 @@ jobs:
             scripts/cmux-next/rc_tui_reuse.py
             scripts/ci/cmux-tui-tree-claim.sh
             scripts/ci/cmux_tui_publisher_testing.py
+            scripts/ci/cmux_tui_rerun_daemon_policy.py
             scripts/ci/nightly_tree_source.py
             scripts/ci/job_input_fingerprint.py
             scripts/ci/ci_steps.py
@@ -432,6 +434,7 @@ jobs:
             scripts/cmux-next/rc_tui_reuse.py
             scripts/ci/cmux-tui-tree-claim.sh
             scripts/ci/cmux_tui_publisher_testing.py
+            scripts/ci/cmux_tui_rerun_daemon_policy.py
             scripts/ci/nightly_tree_source.py
             scripts/ci/job_input_fingerprint.py
             scripts/ci/ci_steps.py
@@ -528,6 +531,7 @@ jobs:
           # no .git, so `git log HEAD` here exited 128 and failed every nightly-next push's preflight from #68568 on.
           HEAD_MESSAGE: ${{ github.event.head_commit.message }}
           CMUX_TUI_RERUN_DAEMON_TESTS: ${{ vars.CMUX_TUI_RERUN_DAEMON_TESTS }}
+          CMUX_TUI_RERUN_TEST_BEHIND_MIN: ${{ vars.CMUX_TUI_RERUN_TEST_BEHIND_MIN }}
         run: |
           set -euo pipefail
           daemon_tests=true
@@ -535,10 +539,18 @@ jobs:
           if [[ "$EVENT_NAME" == push && "$REF" == refs/heads/feat-cmux-next && "${RUN_ATTEMPT:-1}" -gt 1 && "${CMUX_TUI_RERUN_DAEMON_TESTS:-}" != 1 ]]; then
             tip="$(timeout 60 git ls-remote "$CMUX_TUI_REF_REMOTE" refs/heads/feat-cmux-next 2>/dev/null | awk 'NR==1{print $1}' || true)"
           fi
+          # A stalled channel (no tested tree for CMUX_TUI_RERUN_TEST_BEHIND_MIN, default 120; 0 turns it off) means
+          # tip runs are not testing, so a non-tip re-run tests its tree: 2026-12-08/09 the feat-cmux-next channel sat
+          # a day on 50f2741973ba while every tree's publisher was such a re-run (scripts/ci/cmux_tui_rerun_daemon_policy.py).
+          rerun_verdict=skip
+          if [[ "$tip" =~ ^[0-9a-f]{40}$ && "$tip" != "$SHA" ]]; then
+            rerun_verdict="$(timeout 30 python3 scripts/ci/cmux_tui_rerun_daemon_policy.py || echo test)"
+            echo "rerun policy: $rerun_verdict"
+          fi
           if [[ "${STALE:-}" == true ]]; then
             daemon_tests=false
             echo "A newer push superseded this one; its daemon tests are not run."
-          elif [[ "$tip" =~ ^[0-9a-f]{40}$ && "$tip" != "$SHA" ]]; then
+          elif [[ "$tip" =~ ^[0-9a-f]{40}$ && "$tip" != "$SHA" ]] && [[ "$rerun_verdict" != test ]]; then
             daemon_tests=false
             echo "::notice title=daemon tests skipped::attempt $RUN_ATTEMPT re-runs feat-cmux-next commit $SHA for its tree (the tip is $tip); the tip's window run tests the daemon. vars.CMUX_TUI_RERUN_DAEMON_TESTS = '1' tests re-runs again"
           elif [[ "$EVENT_NAME" == workflow_dispatch && "${DISPATCH_DAEMON_TESTS:-}" == false ]]; then
