@@ -14,10 +14,12 @@ public struct SidebarPriorityMachine {
     /// server reached at a Unix socket here), whose rows follow this Mac's tag.
     public var name: String?
     public var store: DaemonStore
+    public var machineID: String?
 
-    public init(name: String?, store: DaemonStore) {
+    public init(name: String?, store: DaemonStore, machineID: String? = nil) {
         self.name = name
         self.store = store
+        self.machineID = machineID
     }
 
     /// The tree is that daemon's current one: connected, past its first snapshot. Only then may

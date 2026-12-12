@@ -307,16 +307,15 @@ public final class SidebarModel {
     /// sidebar: cmux-tui keeps no slot for one after a group), so a drag
     /// never offers a slot past the first group.
     @ObservationIgnored public var ungroupedFirst = false
-    /// Shown or hidden. Setting it notifies `onPresentationChange`
-    /// synchronously, before any animation, so focus can leave a hiding
-    /// sidebar in the same turn.
+    /// Shown or hidden; notifies `onPresentationChange` synchronously before animating.
     public var presentation: SidebarPresentation = .shown {
         didSet {
-            // Shown, the sidebar has its place beside the content: nothing floats.
             if presentation == .shown, isFloating { isFloating = false }
+            if presentation == .hidden, drawer.isOpen { drawer.isOpen = false }
             if presentation != oldValue { onPresentationChange?(presentation) }
         }
     }
+    public let drawer = SidebarDrawerState()
     /// Width when shown, clamped to `widthRange`. Hiding keeps it, so the
     /// sidebar comes back at the user's width.
     public var width: CGFloat = Metrics.sidebarWidth {
@@ -373,7 +372,7 @@ public final class SidebarModel {
     /// Width the sidebar should occupy for the current presentation.
     public var displayWidth: CGFloat {
         switch presentation {
-        case .shown: style == .rail && !isRailOpen ? SidebarRailLayout.Metrics().railWidth : width
+        case .shown: style == .rail && !isRailOpen ? SidebarRailLayout.Metrics().railWidth : (drawer.isOpen ? drawer.resolvedWidth(baseSidebarWidth: width) : width)
         case .hidden: isFloating ? width : 0
         }
     }
