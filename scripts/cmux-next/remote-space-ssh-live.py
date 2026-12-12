@@ -68,12 +68,12 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             A host reboot (the tab comes back with its name and scrollback) is the `host-reboot` row of
             scripts/cmux-next/remote-host-matrix.py (`--reboot`, a disposable host), not this script: this script never
             reboots the shared test host, where another tag's proof may run at the same time.
-            R16 a window in the Space of a host the person removed never waits with no end. A Forget removes the host's
-            record with its pins and follows, and also the GUI Mac's peers that reach the host, so the run makes the
-            same state without one: a new Space bound to the host by its default session only, entered with the host
-            offline (the window waits), then bound to a session no record names (`room update --default-session`). The
-            window leaves for a Space that shows a workspace within 30 s, with the app running and again after a
-            relaunch (the bind made while the app is down).
+            R16 (last) a window in the Space of a host the person removed (a real `remote.forget`) never waits with no
+            end and never shows a workspace of This Mac there: the run's window in a Space that follows the host and a
+            new window with no workspace in another Space, in a Space bound by its default session only, leave for a
+            Space of This Mac with a workspace within 30 s; a switch into the Space is refused, before and after a
+            relaunch. The host comes back through `remote.connect`. With an acpmux peer of the GUI Mac that reaches the
+            host (only enroll adds one back) R16 does not forget: UNVERIFIED.
             `--lanes reconnect` runs only the setup (T1-T4) and R1-R16, for repeat runs of the reconnect checks. R14 and
             R15 run after R3 (the host connected again) and before R13, which ends with the host disconnected; R16 last.
             `--lanes chat` runs the setup, the browser lane (the host's server), the link drop and C1-C8, and judges
@@ -173,7 +173,7 @@ LANES = {
                   "R13": "a launch with the window in the host's Space and the host offline draws no workspace of This Mac",
                   "R14": "a launch with the window in the host's Space and the host connected stays in that Space; no This Mac workspace shows",
                   "R15": "the host daemon restarts with output in flight: same terminal and tab name, no line lost or doubled, the dev server kept",
-                  "R16": "a window in the Space of a removed host leaves it for a Space with a workspace (running and at launch)"},
+                  "R16": "after a real Forget, windows in the removed host's Spaces leave for This Mac with a workspace; entering is refused (running and after a launch)"},
 }
 NOT_CONNECTED = "the machine is not connected"
 results, steps = {}, open(os.path.join(opts.out, "steps.jsonl"), "a")
@@ -1811,9 +1811,13 @@ def enter_empty_space_then(check_id, prefix, press, exactly=None, shown_before=N
     box = {}
 
     def enter_then_cmd_n():
+        marks = {"t_switch": round(time.time(), 2), "log_line_at_switch": len(app_log_lines())}
         switched = act("space.switch", {"space": space})
         listed = sorted(set(workspaces()) - before)
-        return {"switch": switched, "listed_at_press": listed, **press(space)}
+        marks.update(t_press=round(time.time(), 2), log_line_at_press=len(app_log_lines()))
+        pressed = press(space)
+        marks.update(t_press_answered=round(time.time(), 2), log_line_at_answer=len(app_log_lines()))
+        return {"switch": switched, "listed_at_press": listed, "marks": marks, **pressed}
     sample, _ = drop_carrier(check_id, after=lambda: box.update(job=in_background(enter_then_cmd_n)))
     thread, reply = box["job"]
     thread.join(60)
@@ -1829,8 +1833,24 @@ def enter_empty_space_then(check_id, prefix, press, exactly=None, shown_before=N
     check("reconnect", check_id, counted and not here, count=len(on_host) + len(here),
           made_after_press=sorted(set(on_host) - listed), new_on_host=on_host,
           new_on_this_mac=here, listed_at_press=got.get("listed_at_press"), shown_before_press=shown, bound=bound[:1],
-          replies={k: v for k, v in got.items() if k != "listed_at_press"}, carrier=sample)
+          replies={k: v for k, v in got.items() if k != "listed_at_press"}, carrier=sample, trail=workspace_trail(on_host, got))
     act("space.switch", {"space": S["space"]})
+
+
+def workspace_trail(on_host, got):
+    """R6-R8's evidence for a double create (rs-int-15's R7 made two with no claim line): each new host workspace's id,
+    key and whether the press's reply names it, the app log's lines that name it, and the claim lines from the switch
+    on, each with its line number. The log has no clock: `marks` give the time and the log's line count at the switch,
+    at the press and at the press's answer, which place each line."""
+    lines, made = app_log_lines(), press_made(got)
+    start = (got.get("marks") or {}).get("log_line_at_switch", 0)
+    trail = {"marks": got.get("marks"), "log": S.get("app_log", "app.log"), "workspaces": {}}
+    for wid, w in on_host.items():
+        names = [n for n in (wid, (w or {}).get("key")) if n]
+        trail["workspaces"][wid] = {"key": (w or {}).get("key"), "made_by_press": wid in made,
+                                    "lines": [(i, l[:240]) for i, l in enumerate(lines) if any(n in l for n in names)][:10]}
+    trail["claims"] = [(i, l[:240]) for i, l in enumerate(lines[start:], start) if "claim" in l][:16]
+    return trail
 
 
 def t5_summary():
@@ -2053,77 +2073,106 @@ def relaunch_connected():
     check("reconnect", "R14", not bad, **evidence)
 
 
-def left_space(space, windows, seconds):
-    """Samples `windows` until each is out of `space` and selects a workspace (`seconds` at most): the samples, and
-    whether the last sample of each window is so."""
-    def gone(samples):
-        last = {x["window"]: x for x in samples}
-        return all(w in last and last[w]["space"] != space and last[w]["selected"] for w in windows)
-    samples = drawn_samples(space, seconds, windows=windows, until=gone, tail=1.0)
-    return samples, gone(samples)
-
-
 @owns("R16")
 def removed_host():
-    """R16, the reviewer's case: a window in the Space of a host that was removed waits with no end (no connect can come).
-    A Forget removes the host's record with its pins and follows; the Space keeps its default session. R16 makes that
-    state without a Forget (which also removes the GUI Mac's peers that reach the host): a new Space bound to the host
-    by its default session only (no follow, no pin: it shows nothing, as R5-R9's Spaces), entered with the host offline
-    (the window waits there), then bound to a session no record names. First with the app running, then at a launch: a
-    second such Space, entered, the app quits keeping its sessions, the bind to the unknown session is made while the
-    app is down (its daemon keeps running), the app launches. Each time the window leaves the Space for one that shows a
-    workspace within 30 s. The CLI's credential is a local terminal's: an earlier step's relaunch can end that terminal
-    (`credential_closed`), so R16 takes a new one first, in the Default Space."""
+    """R16, the reviewer's case: a window in the Space of a host the person removed never waits with no end and never
+    shows a workspace of This Mac there (D3). A real Forget (`remote.forget`, written at once for automation): it removes
+    the host's record with its pins and follows (the Spaces keep their default session), and the GUI Mac's acpmux peers
+    that reach the host, which only the person's Add (enroll) adds back: with such a peer R16 does not forget
+    (UNVERIFIED). The host connected first (R13 leaves it disconnected); Space A follows the host's session (the Create a
+    Space page's bind) and holds the run's window W1, Space B is bound by its default session only (`room update`) and
+    holds a new window W2 whose only workspace is the host's (its own first one closed: a window with no workspace in
+    another Space, which has no Space to fall back to). After the Forget both leave for a Space of This Mac that shows a
+    workspace within 30 s, never selecting or drawing one of This Mac in A or B; a switch into A is refused. Then the
+    app quits keeping its sessions and launches: no window shows a workspace of This Mac in A or B and a switch into A is
+    still refused. Last, the host comes back through the product's own add path (`remote.connect`, as T1), never a
+    hand edit of keys or known hosts. The CLI's credential is a local terminal's: an earlier relaunch can end that
+    terminal (`credential_closed`), so R16 takes a new one first, in the Default Space."""
     act("space.switch", {"space": "default"})
     capture_cli_env()
-    real = S.get("host_session_id") or (machine() or {}).get("session_id")
-    unknown = str(uuid.uuid4())
+    act("remote.connect", {"destination": opts.host, "session": HOST_SESSION})
+    row = wait(linked, "the host connected for R16", 120) or {}
+    real = row.get("session_id")
     if not real:
-        return record("reconnect", "R16", "UNVERIFIED", why="the host's session id is not known")
-    if linked():
-        act("remote.disconnect", target={"kind": "machine", "id": (machine() or {}).get("id")})
-        wait(lambda: not linked(), "offline before R16", 30)
-    window = S.get("main_window") or (rpc("debug.windows").get("recency") or [None])[0] or next(iter(window_ids()), None)
-
-    def waiting_in_new_space(label):
-        """A new Space bound to the host by its default session, entered by the run's window; (space, None) once the
-        window waits there (in it, nothing selected or the waiting view), else (space, why)."""
+        return record("reconnect", "R16", "UNVERIFIED", why="the host did not connect before the Forget", machine=machine())
+    code, out, err = cli(["acp", "host", "ls", "--json"])
+    try:
+        peers = json.loads(out).get("peers") or [] if code == 0 else None
+    except (ValueError, AttributeError):
+        peers = None
+    host_of = lambda url: (re.match(r"ssh://(?:[^@/]*@)?([^:/]+)", str(url or "")) or [None, None])[1]  # noqa: E731
+    reaching = [p for p in peers or [] if str(host_of(p.get("url"))).lower() == opts.host.lower()]
+    if peers is None or reaching:
+        return record("reconnect", "R16", "UNVERIFIED", why="the GUI Mac's acpmux peers could not be read, or one reaches the host: a "
+                      "Forget removes it and only the person's Add (enroll) adds it back, so R16 does not forget", peers=out[:400], err=err[:200])
+    w1 = S.get("main_window") or (rpc("debug.windows").get("recency") or [None])[0] or next(iter(window_ids()), None)
+    evidence = {"session": real, "w1": w1, "peers_before": len(peers)}
+    if not w1:
+        return record("reconnect", "R16", "UNVERIFIED", why="the run's window is not known", **evidence)
+    spaces = {}
+    for label, follow in (("a", True), ("b", False)):
         name = f"rs-proof-removed-{label} {opts.tag} {RUN}"
         cli(["room", "create", "--name", name])
-        space = wait(lambda: find_space(name), f"the R16 {label} space", 20)
-        if not space or cli(["room", space, "update", "--default-session", real])[0] != 0:
-            return space, "the Space could not be made or bound to the host"
-        act("space.switch", {"space": space}, target={"kind": "window", "id": window} if window else None)
-        def waits():
-            shows = {w.get("id"): w.get("shows") for w in rpc("debug.daemon").get("windows") or []}
-            row = next((w for w in rpc("debug.windows").get("windows") or [] if w.get("id") == window), {})
-            return row.get("space") == space and (not row.get("selected") or shows.get(window) == "connecting")
-        return space, None if wait(waits, f"the window waiting in the R16 {label} space", 30) else "the window did not wait in the new Space"
-
-    evidence = {"unknown_session": unknown, "window": window}
-    if not window:
-        return record("reconnect", "R16", "UNVERIFIED", why="the run's window is not known", **evidence)
-    space, why = waiting_in_new_space("running")
-    evidence["running_space"] = space
+        space = spaces[label] = wait(lambda: find_space(name), f"the R16 Space {label}", 20)
+        bound = space and cli(["room", space, "update", "--default-session", real])[0] == 0
+        if not bound or (follow and cli(["room", space, "follow", "--sessions", real])[0] != 0):
+            return record("reconnect", "R16", "UNVERIFIED", why=f"Space {label} could not be made or bound to the host", **evidence)
+    a, b = spaces["a"], spaces["b"]
+    evidence.update(space_a=a, space_b=b)
+    row_of = lambda w: next((x for x in rpc("debug.windows").get("windows") or [] if x.get("id") == w), {})  # noqa: E731
+    first = set(window_ids())
+    act("newWindow")
+    w2 = wait(lambda: next(iter(set(window_ids()) - first), None), "the R16 new window", 20)
+    own = wait(lambda: row_of(w2).get("selected"), "the new window's own first workspace", 30) if w2 else None
+    evidence.update(w2=w2, w2_own=own)
+    if not w2 or not own:
+        return record("reconnect", "R16", "UNVERIFIED", why="newWindow opened no window with its own workspace", **evidence)
+    act("space.switch", {"space": a}, target={"kind": "window", "id": w1})
+    act("space.switch", {"space": b}, target={"kind": "window", "id": w2})
+    in_host = lambda w, space: (lambda r: r.get("space") == space and r.get("selected") and r.get("selected") in host_keys())(row_of(w))  # noqa: E731
+    if not wait(lambda: in_host(w1, a) and in_host(w2, b), "W1 and W2 each show a host workspace in their Space", 60):
+        return record("reconnect", "R16", "UNVERIFIED", why="W1 or W2 did not show a host workspace in A or B", w1_row=row_of(w1), w2_row=row_of(w2), **evidence)
+    own_id = next((wid for wid, w in workspaces().items() if (w or {}).get("key") == own), None)
+    closed = act("closeWorkspace", {"confirm": True}, target={"kind": "workspace", "id": own_id}, focus=False) if own_id else None
+    if not own_id or not wait(lambda: own not in {(w or {}).get("key") for w in workspaces().values()} and w2 in window_ids(), "W2's own workspace closed", 20):
+        return record("reconnect", "R16", "UNVERIFIED", why="W2's own first workspace did not close, or W2 closed with it", closed=closed, **evidence)
+    forgot = act("remote.forget", {"confirm": True}, target={"kind": "machine", "id": row.get("id")}, focus=False)
+    gone = wait(lambda: machine() is None, "the host's machine row gone after the Forget", 30)
+    evidence.update(forget=str(forgot)[:300], row_gone=gone is not None)
+    out_of_removed = lambda samples: (lambda last: all(w in last and last[w]["space"] not in (a, b) and last[w]["selected"] for w in (w1, w2)))(  # noqa: E731
+        {x["window"]: x for x in samples})
+    samples = drawn_samples(None, 30.0, windows=[w1, w2], until=out_of_removed, tail=1.0)
+    left = out_of_removed(samples)  # one sampling of both windows: each out of A and B, selecting a workspace
+    keys_here = this_mac_keys()
+    bad = [x for x in samples if x["space"] in (a, b) and (x["selected"] in keys_here or (x["drawn"] not in ("absent", None) and x["drawn"] in keys_here))]
+    last = {x["window"]: x for x in samples}
+    landed = all(last.get(w, {}).get("selected") in keys_here for w in (w1, w2))
+    evidence.update(left=left, landed_on_this_mac=landed, this_mac_in_removed=bad[:4], last=list(last.values()),
+                    waiting=sum(1 for x in samples if x["shows"] == "connecting"))
+    refused = act("space.switch", {"space": a}, target={"kind": "window", "id": w1})
+    entered = drawn_samples(a, 5.0, windows=[w1])
+    evidence.update(refusal=str(refused)[:300], entered_after_refusal=[x for x in entered if x["space"] == a][:3])
+    why = relaunch("app-relaunch-removed.log", [w1, w2])
     if why:
-        return record("reconnect", "R16", "UNVERIFIED", why=why, **evidence)
-    if cli(["room", space, "update", "--default-session", unknown])[0] != 0:
-        return record("reconnect", "R16", "UNVERIFIED", why="the Space could not be bound to an unknown session", **evidence)
-    samples, ok = left_space(space, [window], 30.0)
-    evidence.update(running_ok=ok, running_first=samples[:3], running_last=samples[-3:])
-    space, why = waiting_in_new_space("launch")
-    evidence["launch_space"] = space
-    if why:
-        return record("reconnect", "R16", "UNVERIFIED", why=why, **evidence)
-    bound = []
-    why = relaunch("app-relaunch-removed.log", [window],
-                   between=lambda: bound.append(cli(["room", space, "update", "--default-session", unknown])[0] == 0))
-    if why or not all(bound):
-        return record("reconnect", "R16", "UNVERIFIED", why=why or "the bind while the app was down failed", **evidence)
-    samples, launch_ok = left_space(space, [window], 30.0)
-    evidence.update(launch_ok=launch_ok, launch_seen_in_space=any(x["space"] == space for x in samples),
-                    launch_first=samples[:3], launch_last=samples[-3:], waiting=sum(1 for x in samples if x["shows"] == "connecting"))
-    check("reconnect", "R16", ok and launch_ok, **evidence)
+        evidence["relaunch"] = why
+    else:
+        after = drawn_samples(None, 20.0, windows=[w1, w2])
+        keys_here = this_mac_keys()
+        evidence.update(launch_in_removed=[x for x in after if x["space"] in (a, b)][:4],
+                        launch_this_mac_in_removed=[x for x in after if x["space"] in (a, b) and (x["selected"] in keys_here or x["drawn"] in keys_here)][:4],
+                        launch_last={x["window"]: x for x in after})
+        refused = act("space.switch", {"space": a}, target={"kind": "window", "id": w1})
+        evidence.update(launch_refusal=str(refused)[:300], launch_entered=[x for x in drawn_samples(a, 5.0, windows=[w1]) if x["space"] == a][:3])
+    capture_cli_env()  # the relaunch ended the CLI's terminal
+    act("remote.connect", {"destination": opts.host, "session": HOST_SESSION})
+    back = wait(linked, "the host back through remote.connect", 120) or {}
+    evidence.update(restored=back.get("session_id") == real, restored_session=back.get("session_id"),
+                    peers_after=(lambda r: r[1][:200])(cli(["acp", "host", "ls", "--json"])))
+    if not evidence["restored"]:
+        note("R16: the host did not come back through remote.connect; the next run's T1 adds it again", machine=machine())
+    ok = (gone is not None and left and landed and not bad and not evidence["entered_after_refusal"] and not why
+          and not evidence.get("launch_this_mac_in_removed") and not evidence.get("launch_entered"))
+    check("reconnect", "R16", ok, **evidence)
 
 
 R15_AFTER = 10  # the numbered lines the program prints once the link is back
@@ -2304,7 +2353,8 @@ try:
     # R14 and R15 need the host connected: after offline (R3 connects it again, as a person does, so connect at launch
     # stays on), R14 first (a relaunch that ends with the host connected), then R15 (a host daemon restart: a failed
     # one leaves the link down, which R13 does on purpose anyway), R13 (it ends with the host disconnected), and R16
-    # last (it needs the host offline and ends with the Space bound as it was).
+    # last (a real Forget removes the host's record and its follows, so no check runs after it; it ends with the host
+    # added back through remote.connect).
     reconnect_steps = (carrier_repeats, empty_space, empty_space_at_once, empty_space_cli_at_once, empty_space_close_then_new,
                        two_windows_one_waits, offline, relaunch_connected, daemon_restart, relaunch_offline, removed_host)
     for step in ((setup_and_terminal,) + reconnect_steps if only_reconnect else
