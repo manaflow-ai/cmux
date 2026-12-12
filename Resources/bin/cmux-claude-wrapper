@@ -321,6 +321,79 @@ cmux_claude_wrapper_target_looks_like_reexec_shim() {
     # the real-binary side of the boundary.
     if [[ "$target_is_custom" == true ]]; then
         cmux_claude_wrapper_custom_target_is_direct_absolute_claude "$snippet" && return 1
+        # A configured Node launcher that resolves a platform binary without
+        # naming the bare `claude` command is the boundary where the real Claude
+        # binary starts (issue #79357): it
+        # resolves and execs a platform binary itself, so no wrapper pass
+        # follows it. It must take the non-shim branch below, which clears the
+        # re-entry guard variables before exec. Classified as a shim instead,
+        # the guard was exported into the launched Claude process, and every
+        # nested `claude` from a child shell hit the inherited target history
+        # and exited 126. Keep the re-entry classification when the launcher
+        # names the bare `claude` command anywhere, including a fallback such
+        # as `process.env.AGENT || "claude"` that a later spawn line resolves.
+        # Scan the whole file: the snippet stops at line 160 and misses a late
+        # fallback.
+        case "$first_line" in
+            *node*|*Node*)
+                local bare_claude='(^|[^[:alnum:]_-])claude([^[:alnum:]_-]|$)'
+                local launcher_text
+                launcher_text="$(cat "$target" 2>/dev/null || true)"
+                # A token-free launcher is that boundary only when it names the
+                # platform binary it resolves (`process.platform`) and no
+                # spawn/exec call takes an env lookup as its target. One whose
+                # target is `process.env.AGENT` resolves no binary and re-enters
+                # through PATH. The platform reference must belong to the
+                # spawn, so a bare `process.platform` mention elsewhere (a log
+                # line) is not the boundary. The platform binary form
+                # `spawnSync(binPath, { env: { ...process.env } })` has no
+                # `process.env` in the call's first argument and stays
+                # non-shim. Whitespace is stripped before the match so a
+                # space or newline after that parenthesis cannot hide the lookup;
+                # `[^()]*` keeps the match on the call's own parenthesis, so an
+                # unrelated `log(process.env)` line does not match; one nested
+                # paren pair is allowed inside the first argument so
+                # `spawnSync(resolveTarget() || process.env.AGENT, ...)` still
+                # matches while a comma before the lookup keeps the platform
+                # options form out.
+                local env_lookup_spawn=false
+                local launcher_flat
+                launcher_flat="$(tr -d '[:space:]' < "$target" 2>/dev/null || true)"
+                /usr/bin/grep -Eq '(spawn|exec)[^()]*\([^()]*(\([^()]*\))?[^(),]*process\.env' <<< "$launcher_flat" && env_lookup_spawn=true
+                # The lookup can be assigned to a name first (`const target =
+                # process.env.AGENT; spawnSync(target, ...)`) or destructured
+                # (`const { AGENT } = process.env`) and still resolve the shim
+                # through PATH. Only an assignment whose own name is the spawn's
+                # target counts, so a platform binary launcher that just reads
+                # an unrelated env var (`const verbose =
+                # process.env.CMUX_LAUNCHER_VERBOSE` with `spawnSync(bin, ...)`)
+                # stays non-shim.
+                # Whitespace is already stripped, so a keyword declaration
+                # (`const target =` flattens to `consttarget=`) merges the
+                # keyword into the extracted name; the keyword-stripped name
+                # is checked too so both spellings find their spawn target,
+                # and a name that genuinely begins with a keyword still
+                # matches by its full spelling.
+                local env_assignment_match assigned_name spawn_name
+                while IFS= read -r env_assignment_match; do
+                    [[ -n "$env_assignment_match" ]] || continue
+                    assigned_name="${env_assignment_match%%=*}"
+                    assigned_name="${assigned_name%\}}"
+                    [[ -n "$assigned_name" ]] || continue
+                    for spawn_name in "$assigned_name" "${assigned_name#const}" "${assigned_name#let}" "${assigned_name#var}"; do
+                        [[ -n "$spawn_name" ]] || continue
+                        /usr/bin/grep -Eq "(spawn|exec)[^()]*\(${spawn_name}([^[:alnum:]_]|$)" <<< "$launcher_flat" && env_lookup_spawn=true && break
+                    done
+                done <<< "$(/usr/bin/grep -Eo '[[:alnum:]_}]+=process\.env\.?[[:alnum:]_]*' <<< "$launcher_flat")"
+                # The lookup keeps the shim classification wherever it sits in
+                # the file: the launcher-line checks below read only the first
+                # 160 lines (snippet) and must not downgrade a launcher whose
+                # full text shows an env lookup.
+                [[ "$env_lookup_spawn" == true ]] && return 0
+                [[ "$launcher_text" =~ $bare_claude ]] && return 0
+                [[ "$launcher_text" != *'process.platform'* ]] || return 1
+                ;;
+        esac
         local launcher_line
         while IFS= read -r launcher_line; do
             if [[ "$launcher_line" == *'exec "'*'/claude" '* ||
