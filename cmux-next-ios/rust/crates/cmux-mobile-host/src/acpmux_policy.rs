@@ -255,8 +255,13 @@ pub fn filter_response(message: &str, state: &SessionExposure, bound: &HashSet<S
     fn filter_lists(value: &mut Value, state: &SessionExposure, bound: &HashSet<String>) {
         match value {
             Value::Object(object) => {
-                if let Some(Value::Array(rows)) = object.get_mut("sessions") {
-                    rows.retain(|row| !contains_blocked_session(row, state, bound));
+                // A list's rows, and the rows a follow says went (`_acpmux/watch {afterSeq}`'s
+                // `gone`): a hidden chat that was purged is left out, not a reason to drop the
+                // whole reply, which left the phone's watch unanswered.
+                for list in ["sessions", "gone"] {
+                    if let Some(Value::Array(rows)) = object.get_mut(list) {
+                        rows.retain(|row| !contains_blocked_session(row, state, bound));
+                    }
                 }
                 for child in object.values_mut() {
                     filter_lists(child, state, bound);
@@ -489,6 +494,26 @@ mod tests {
         assert!(filtered.contains("00000000-0000-7000-8000-000000000002"));
         assert!(!filtered.contains("00000000-0000-7000-8000-000000000001"));
         assert!(filter_response("not-json", &state, &HashSet::new()).is_none());
+    }
+
+    /// A follow of the chat list (`_acpmux/watch {afterSeq}`) names the rows that went by id. A
+    /// hidden chat purged meanwhile used to drop the whole reply (its id is a blocked session),
+    /// so the phone's watch was never answered; now that row alone is left out.
+    #[test]
+    fn a_follow_that_names_a_hidden_chat_gone_still_reaches_the_phone() {
+        let state = exposure(&["00000000-0000-7000-8000-000000000001"]);
+        let reply = r#"{"jsonrpc":"2.0","id":2,"result":{"follow":true,"listEpoch":"e","listSeq":9,"more":false,"gone":[{"sessionId":"00000000-0000-7000-8000-000000000001"},{"sessionId":"00000000-0000-7000-8000-000000000003"}],"sessions":[{"sessionId":"00000000-0000-7000-8000-000000000002"},{"sessionId":"00000000-0000-7000-8000-000000000001"}]}}"#;
+        let filtered: Value =
+            serde_json::from_str(&filter_response(reply, &state, &HashSet::new()).unwrap()).unwrap();
+        assert_eq!(
+            filtered["result"]["gone"],
+            serde_json::json!([{"sessionId":"00000000-0000-7000-8000-000000000003"}])
+        );
+        assert_eq!(
+            filtered["result"]["sessions"],
+            serde_json::json!([{"sessionId":"00000000-0000-7000-8000-000000000002"}])
+        );
+        assert_eq!(filtered["result"]["listSeq"], 9);
     }
 
     #[test]

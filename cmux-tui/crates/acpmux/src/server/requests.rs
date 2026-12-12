@@ -21,6 +21,7 @@ pub(super) use initialize::note_initialize;
 pub(crate) mod last;
 #[path = "requests/mailbox.rs"]
 mod mailbox;
+mod opencode_access;
 mod permission_respond;
 pub(super) mod person_stop;
 mod prompt_sender;
@@ -2325,6 +2326,9 @@ async fn dispatch_method(
             let s = resolved_session(hub, resolved.as_ref(), &params)?;
             let mode = str_param(&params, "modeId")
                 .ok_or_else(|| RpcError::invalid_params("modeId is required"))?;
+            if let Some(policy) = opencode_access::pick(mode) {
+                return heap(|| opencode_access::apply(hub, conn, &s, policy)).await;
+            }
             // The person's pick of a mode that does not ask widens a narrower policy first
             // (`policy_mode.rs`, user 20336); so does the owner's phone's (T45).
             if conn.picks_as_person(hub) {

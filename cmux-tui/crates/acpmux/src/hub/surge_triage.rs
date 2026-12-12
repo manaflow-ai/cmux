@@ -1047,7 +1047,7 @@ pub(crate) fn consensus_enabled() -> bool {
 #[path = "surge_triage_tests.rs"]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(all(test, acpmux_tests_hub))]
 mod gap_tests {
     use super::digest_gap_wait;
     use std::time::{Duration, Instant};
@@ -1065,7 +1065,7 @@ mod gap_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod read_skip_tests {
     use super::unread_lines;
     use crate::surge_triage::Line;

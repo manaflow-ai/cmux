@@ -15,6 +15,7 @@
 
 use crate::bg_run::{self, GRACE, Record, Spec, Spool, TASK_MARK};
 use anyhow::{Context as _, anyhow};
+use cmux_file_lock::{FileLock, Kind, LockError};
 use std::cell::Cell;
 use std::fs::File;
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -22,6 +23,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::unix::AsyncFd;
 use tokio::sync::watch;
@@ -53,7 +55,7 @@ pub(crate) struct Wakes {
 pub(crate) struct Started {
     spec: Spec,
     mark: String,
-    lock: File,
+    lock: Arc<FileLock>,
     control: OwnedFd,
     spool: Spool,
     reader: OwnedFd,
@@ -99,10 +101,11 @@ pub(crate) fn start(spec: Spec, mark: String) -> anyhow::Result<Started> {
     use std::os::unix::process::CommandExt;
     let (dir, id) = (spec.dir.clone(), spec.id.clone());
     let lock = crate::home_fs::create_file(bg_run::lock_path(&dir, &id))?;
-    // SAFETY: flock on a descriptor this process owns (close-on-exec: the task never holds it).
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        anyhow::bail!("task {id} already runs");
-    }
+    let lock = match FileLock::try_take(lock, Kind::Exclusive) {
+        Ok(lock) => Arc::new(lock),
+        Err(LockError::Busy(_)) => anyhow::bail!("task {id} already runs"),
+        Err(error) => return Err(error.into()),
+    };
     let ctl = bg_run::ctl_path(&dir, &id);
     let undo = || {
         let _ = crate::home_fs::remove_file(&ctl);
@@ -195,7 +198,7 @@ pub(crate) fn start(spec: Spec, mark: String) -> anyhow::Result<Started> {
         let mut started = Started {
             spec: spec.clone(),
             mark: mark.clone(),
-            lock: lock.try_clone()?,
+            lock: Arc::clone(&lock),
             control,
             spool,
             reader,
@@ -298,6 +301,10 @@ pub(crate) async fn supervise(started: Started, mut wakes: Wakes, stop_now: bool
     let mut unsignalable = false;
     let mut exited = look(pid, &mut unsignalable);
     let mut phase = Phase::Running;
+    let deadline = spec
+        .timeout_seconds
+        .map(|seconds| tokio::time::Instant::now() + std::time::Duration::from_secs(seconds));
+    let mut timed_out = false;
     let mut stop_wanted = stop_now || *wakes.stop_all.borrow_and_update();
     loop {
         if stop_wanted {
@@ -350,7 +357,8 @@ pub(crate) async fn supervise(started: Started, mut wakes: Wakes, stop_now: bool
         let wake_at = match phase {
             Phase::Term(deadline) => Some(deadline.min(tokio::time::Instant::now() + GRACE_LOOK)),
             Phase::Kill(deadline) => Some(deadline),
-            _ => None,
+            Phase::Running => deadline,
+            Phase::Killed => None,
         };
         tokio::select! {
             ready = async { match reader.as_ref() { Some(r) => r.readable().await, None => std::future::pending().await } },
@@ -418,14 +426,26 @@ pub(crate) async fn supervise(started: Started, mut wakes: Wakes, stop_now: bool
                     Some(at) => tokio::time::sleep_until(at).await,
                     None => std::future::pending().await,
                 }
-            } => {}
+            } => {
+                if matches!(phase, Phase::Running) {
+                    timed_out = true;
+                    stop_wanted = true;
+                }
+            }
         }
     }
     drop(reader);
     drop(control);
     let status = child.wait().ok();
     record.ended_at = Some(crate::store::now_ms());
-    record.exit_code = status.and_then(|s| s.code());
+    record.exit_code = if timed_out {
+        let message =
+            format!("\nWait timed out after {} s.\n", spec.timeout_seconds.unwrap_or_default());
+        let _ = spool.write(message.as_bytes());
+        Some(124)
+    } else {
+        status.and_then(|s| s.code())
+    };
     record.signal = status.and_then(|s| s.signal());
     let _ = bg_run::write_record(&dir, &record);
     let _ = crate::home_fs::remove_file(bg_run::ctl_path(&dir, &id));
@@ -439,7 +459,7 @@ fn wakes() -> anyhow::Result<(Wakes, watch::Sender<bool>)> {
     let (chld_tx, chld) = watch::channel(0u64);
     let (stop_tx, stop_all) = watch::channel(false);
     let mut sigchld = signal(SignalKind::child())?;
-    let mut term = signal(SignalKind::terminate())?;
+    let mut term = crate::worker_term::WorkerTerm::install()?;
     let mut int = signal(SignalKind::interrupt())?;
     let mut hup = signal(SignalKind::hangup())?;
     tokio::task::spawn_local(async move {
@@ -451,7 +471,7 @@ fn wakes() -> anyhow::Result<(Wakes, watch::Sender<bool>)> {
     tokio::task::spawn_local(async move {
         loop {
             tokio::select! {
-                _ = term.recv() => { let _ = stop.send(true); }
+                _ = term.stopped() => { let _ = stop.send(true); }
                 _ = int.recv() => { let _ = stop.send(true); }
                 _ = hup.recv() => {}
             }
@@ -521,12 +541,15 @@ pub fn main(args: &[std::ffi::OsString]) -> anyhow::Result<()> {
     let socket = PathBuf::from(args.get(1).context("usage: __bg-supervisor SOCKET")?);
     ignore_sigpipe_default_sigchld();
     let lock = crate::home_fs::create_file(socket.with_extension("lock"))?;
-    // SAFETY: flock on a descriptor this process owns.
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        // Another supervisor of this build serves the socket, or is about to.
-        println!("ready");
-        return Ok(());
-    }
+    let lock = match FileLock::try_take(lock, Kind::Exclusive) {
+        Ok(lock) => lock,
+        Err(LockError::Busy(_)) => {
+            // Another supervisor of this build serves the socket, or is about to.
+            println!("ready");
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
     let _ = std::fs::remove_file(&socket);
     let listener = std::os::unix::net::UnixListener::bind(&socket)
         .with_context(|| format!("bind {}", socket.display()))?;
