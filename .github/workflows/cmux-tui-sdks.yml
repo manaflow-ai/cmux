@@ -1684,13 +1684,20 @@ jobs:
               sudo apt-get install -y bubblewrap
             fi
           fi
-          # Only when the host still restricts them: an owned elastic runner host already
-          # has 0 and gives its runner user no sudo, so an unconditional sudo failed the job.
-          userns=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
-          if [ -e "$userns" ] && [ "$(cat "$userns")" != 0 ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # bwrap needs an unprivileged user namespace. Probe it first: a host that already allows it
+          # (an owned host's /etc/sysctl.d entry or the bwrap AppArmor profile) needs no sudo, and an
+          # owned runner user has none (run 48967517599: "sudo: a password is required").
+          # sudo only where the probe fails and sudo needs no password; else the machine's failure, named.
+          if ! bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
+            userns=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+            if [ -e "$userns" ] && [ "$(cat "$userns")" != 0 ] && sudo -n true 2>/dev/null; then
+              sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            fi
+            if ! bwrap --unshare-all --ro-bind / / true; then
+              echo "::error::runner ${RUNNER_NAME:-?} cannot start bwrap (user namespaces refused) and has no passwordless sudo: set kernel.apparmor_restrict_unprivileged_userns=0 in the host's /etc/sysctl.d or install build-fleet/swift-linux-builder/pool/image/bwrap-userns.sh; the machine's failure, not the tests'"
+              exit 1
+            fi
           fi
-          bwrap --unshare-all --ro-bind / / true
 
       - name: A cancelled cmux_exec returns and leaves no process behind
         run: python3 tests/test_cmux_code_mode_mcp.py

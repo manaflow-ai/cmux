@@ -314,7 +314,9 @@ impl App {
                 }
                 let first = range.start.saturating_sub(pane_rows.start);
                 let last = (range.end - pane_rows.start).min(pane.tabs.len());
-                for (offset, tab) in pane.tabs[first..last].iter().enumerate() {
+                for (offset, tab) in
+                    pane.tabs.get(first..last).unwrap_or_default().iter().enumerate()
+                {
                     let tab_index = first + offset;
                     let name = tab
                         .name
@@ -518,10 +520,11 @@ impl App {
             return false;
         };
         let next = index as isize + delta;
-        let Some(next) = usize::try_from(next).ok().filter(|next| *next < order.len()) else {
+        let Some(next) = usize::try_from(next).ok().and_then(|next| order.get(next).copied())
+        else {
             return false;
         };
-        self.focus_rail(order[next]);
+        self.focus_rail(next);
         true
     }
 

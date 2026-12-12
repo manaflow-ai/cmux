@@ -21,7 +21,7 @@ pub(super) fn capture_status_output(
     let Some(program) = argv.first() else { return (Vec::new(), None) };
     let mut command = std::process::Command::new(program);
     command
-        .args(&argv[1..])
+        .args(argv.get(1..).unwrap_or_default())
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
@@ -87,7 +87,7 @@ pub(super) fn capture_status_output(
                     }
                     Ok(read) => {
                         drained += read;
-                        captured.extend_from_slice(&chunk[..read]);
+                        captured.extend_from_slice(chunk.get(..read).unwrap_or_default());
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
                     Err(_) => {
@@ -149,7 +149,7 @@ pub(super) fn capture_status_output(
     let Ok(file) = std::fs::File::create(&path) else { return (Vec::new(), None) };
     let mut command = std::process::Command::new(program);
     command
-        .args(&argv[1..])
+        .args(argv.get(1..).unwrap_or_default())
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::from(file))
         .stderr(std::process::Stdio::null());
