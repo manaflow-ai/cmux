@@ -165,10 +165,10 @@ extension TabContentCache {
             let page = RemoteViewPageTab(
                 id: BrowserTabID(rawValue: key), engine: engine, profile: profile, url: url, decision: decision,
                 closeTab: { [weak self] in self?.pageRequests.closeTab(key) },
-                connect: { [weak self] confirmedURL in
-                    // The Connect button: a person confirmed this record (view mode).
+                connect: { [weak self, weak tab] confirmedURL in
+                    // The Connect button: a person confirmed this record (view mode); its own tab if the lookup misses.
                     pages.confirm(key, url: confirmedURL)
-                    guard let self, let tab = tabModel(key) else { return }
+                    guard let self, let tab = tabModel(key) ?? tab else { return }
                     showAppPage(confirmedURL, in: tab)
                 },
                 cloudRd: { _ in nil },
