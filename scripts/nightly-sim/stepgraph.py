@@ -134,16 +134,13 @@ def code(text: str) -> str:
     return text
 
 
-BIN_DIR: Path | None = None  # the one-Mac runner's bin (build-fleet/nightly-one-mac), for "$BIN/x.sh" in an overlay
-
-
-def bin_text(run: str) -> str:
+def bin_text(run: str, bin_dir: Path | None = None) -> str:
     """The code of the one-Mac runner's own scripts an overlay runs ("$BIN/x.sh"), when --overlay-bin names them."""
-    if BIN_DIR is None:
+    if bin_dir is None:
         return ""
     out = []
     for name in dict.fromkeys(re.findall(r"\$\{?BIN\}?/([\w.-]+\.(?:sh|py))", run)):
-        path = BIN_DIR / name
+        path = bin_dir / name
         if path.is_file():
             out.append(code("\n".join(ln for ln in path.read_text(errors="replace").splitlines()
                                        if "usage" not in ln.lower())))
@@ -192,7 +189,8 @@ def overlay_for(overlay: dict, name: str) -> tuple[str | None, str, str, dict]:
     return (over[0] if over else None), "\n".join(before), "\n".join(after), env
 
 
-def steps_of(wf: dict, job: str, root: Path, overlay: dict | None = None) -> list[Step]:
+def steps_of(wf: dict, job: str, root: Path, overlay: dict | None = None,
+             overlay_bin: Path | None = None) -> list[Step]:
     jdef = wf["jobs"][job]
     job_env = {k: str(v) for k, v in (jdef.get("env") or {}).items()}
     base_env = {k: str(v) for k, v in ((overlay or {}).get("base_env") or {}).items()}
@@ -210,8 +208,8 @@ def steps_of(wf: dict, job: str, root: Path, overlay: dict | None = None) -> lis
             run = over if over is not None else run
             env.update(oenv)
         run, before, after = code(run), code(before), code(after)
-        before, after = before + "\n" + bin_text(before), after + "\n" + bin_text(after)
-        run = run + "\n" + bin_text(run)
+        before, after = before + "\n" + bin_text(before, overlay_bin), after + "\n" + bin_text(after, overlay_bin)
+        run = run + "\n" + bin_text(run, overlay_bin)
         env.setdefault("PUBLISH_TOOLING", "scripts")
         body = run + "\n" + script_text(root, run)
         text = "\n".join(x for x in (before, body, after) if x)
@@ -447,10 +445,11 @@ def simulate(steps: list[Step], wins: list[Window], table: dict, trials: int = 2
 
 
 # -------------------------------------------------------------------------------------------------------- cli --
-def load(root: Path, workflow: Path | None, job: str, overlay_path: Path | None):
+def load(root: Path, workflow: Path | None, job: str, overlay_path: Path | None,
+         overlay_bin: Path | None = None):
     wf = load_yaml(workflow or root / WORKFLOW)
     overlay = json.loads(overlay_path.read_text()) if overlay_path else None
-    steps = steps_of(wf, job, root, overlay)
+    steps = steps_of(wf, job, root, overlay, overlay_bin)
     return steps, *check(steps)
 
 
@@ -476,6 +475,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--overlay", type=Path, help="the one-Mac runner's config (step_overrides, step_before, "
                                                  "step_hooks, step_env_overrides, skip_steps, base_env) as JSON")
     ap.add_argument("--overlay-bin", type=Path, help="the one-Mac runner's directory, for its \"$BIN/x.sh\" scripts")
+    ap.add_argument("--base-overlay-bin", type=Path,
+                    help="compare: the base tree's directory for its \"$BIN/x.sh\" scripts")
     ap.add_argument("--baseline-rev", help="check: fail only on violations new over this commit of ROOT")
     ap.add_argument("--known", type=Path, help="check: a JSON list of violation keys already accepted")
     ap.add_argument("--durations", type=Path, help="time/compare: per-step {name: {p50, p90}} (private data)")
@@ -485,10 +486,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--json", action="store_true")
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args(argv)
-    global BIN_DIR
-    BIN_DIR = a.overlay_bin.resolve() if a.overlay_bin else None
     root = a.root.resolve()
-    steps, findings, wins = load(root, a.workflow, a.job, a.overlay)
+    steps, findings, wins = load(root, a.workflow, a.job, a.overlay,
+                                 a.overlay_bin.resolve() if a.overlay_bin else None)
 
     if a.cmd == "show":
         for s in steps:
@@ -516,7 +516,10 @@ def main(argv: list[str] | None = None) -> int:
             head = model(steps, wins)
             print(json.dumps(head, indent=1))
             return 0
-        bsteps, _, bwins = load((a.base_root or root).resolve(), a.base_workflow, a.job, a.base_overlay or a.overlay)
+        base_overlay_bin = a.base_overlay_bin or a.overlay_bin
+        bsteps, _, bwins = load((a.base_root or root).resolve(), a.base_workflow, a.job,
+                                a.base_overlay or a.overlay,
+                                base_overlay_bin.resolve() if base_overlay_bin else None)
         base = model(bsteps, bwins)
         base_starts = {bsteps_i.name for bsteps_i in bsteps if any(w.start == bsteps_i.idx for w in bwins)}
         moved = {s.name: MOVED_START_S for s in steps
