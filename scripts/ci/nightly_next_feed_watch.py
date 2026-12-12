@@ -12,7 +12,7 @@ commit's own push (cmux-next guards runs on every such push), so a quiet spell
 never alarms however old the feed is, and a push that landed while the
 published build ran still counts. Past --max-lag-hours it keeps ONE open
 `nightly-next-feed-stale` issue, updated in place, naming the last published
-commit and the stage that is stuck; it comments only when that reason changes,
+commit and the stage that is stuck (the body only: no comment per stage change),
 and closes the issue once nothing has waited that long.
 
 usage: nightly_next_feed_watch.py --repo OWNER/NAME [--max-lag-hours 4] [--dry-run]
@@ -377,9 +377,9 @@ def sync_issue(gh: GitHub, stage: Stage, body: str, max_lag_hours: float, run_ur
         gh.call("POST", "/issues", {"title": title, "body": body, "labels": [LABEL]})
         return "stale; opened an issue"
     keep, *duplicates = open_issues
+    # The body carries the stage, updated in place; no comment per stage change. A red nightly starts an automated
+    # fixer (hq base_red_now), and a person hears only an FYI, so these comments were noise on the issue (#73737).
     gh.call("PATCH", f"/issues/{keep['number']}", {"title": title, "body": body})
-    if stage.reason not in (keep.get("body") or ""):
-        gh.call("POST", f"/issues/{keep['number']}/comments", {"body": stage.reason})
     for issue in duplicates:
         gh.call("POST", f"/issues/{issue['number']}/comments", {"body": f"Duplicate of #{keep['number']}."})
         gh.call("PATCH", f"/issues/{issue['number']}", {"state": "closed"})
