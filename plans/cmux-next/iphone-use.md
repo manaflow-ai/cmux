@@ -125,6 +125,14 @@ and `Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Drivers/Bluetooth/` (Swift gl
   delivers no frames: Apple's `iOSScreenCaptureAssistant` logs "StartStream throwing valeria connection not seen".
   The driver falls back to `devicectl device capture screenshot`: 0.65 to 0.83 s per screenshot, 1290x2796.
   `devicectl device capture screen-record` is refused for this phone ("Screen Recording is not supported").
+- **Developer Mode and devicectl** (2026-12-11): `devicectl device process launch` and `devicectl device capture
+  screenshot` are both served from the developer disk image: its launchd plists list `dtappserviced`
+  (`com.apple.coredevice.feature.launchapplication`) and `dtscreencaptured` (`...capturescreenshot`) as
+  `RemoteServices`, and iOS mounts that image only with Developer Mode on. So both need Developer Mode; without
+  it the bluetooth driver's screen is the capture device alone (no frames on iOS 27.2 above) and apps open by
+  keyboard: `bluetooth_launch.rs` (`bluetooth_hid_launch_plan`: Home, Escape, tap the Search pill 160 pt above the
+  bottom, Command-A, Delete, the name, Return; a page: Safari, Command-L, the URL). The driver tries devicectl's
+  launch first (about a second) and replays that plan when it is refused.
 - **Setup steps (readiness)**: (1) the phone is wired and trusted (lockdown), (2) Bluetooth-paired with this Mac
   once (the phone's Bluetooth settings; a human tap), (3) AssistiveTouch on for the pointer (Settings >
   Accessibility > Touch > AssistiveTouch; the keyboard can drive this with VoiceOver on, which `devicectl device
@@ -160,7 +168,12 @@ Still open:
 1. The pinned signed cmux Remote (`scripts/cmux-next/cmux-remote-dev.pin.json`) predates the mirroring and bluetooth
    ops: a DEV build embeds the old helper, which answers `unknown_method` (the drivers read "Turn on Computer Use")
    until the helper is rebuilt, signed and re-pinned (`build-cmux-remote-dev.sh`, `sign-cmux-remote-dev.sh`).
-2. Release builds run Computer Use in `cmux-screen-sharing __computer-use-worker` (`cmux-rd-host`), which has no
-   `iphone-mirroring` or `iphone-bluetooth` handler yet.
+2. Done for bluetooth (2026-12-11): builds with no cmux Remote (fleet dev, NIGHTLY, Release) run Computer Use in
+   `cmux-screen-sharing __computer-use-worker`, whose worker now serves `iphone-bluetooth`
+   (`cmux-computer-use/src/iphone_bluetooth.rs`, the wire; `platform/macos/iphone_bluetooth.rs`, the same
+   `CBClassicManager` calls as `ClassicHIDDevice`, CoreBluetooth loaded at run time), and the daemon sends
+   `computer_use.iphone_bluetooth` to its own worker when it runs one. The Bluetooth grant is the helper's
+   (`NSBluetoothAlwaysUsageDescription` in `bundle-screen-sharing-helper.sh`). Its `capture` answers
+   `capture_no_frame` (no capture device stream there), so the app takes `devicectl`'s screenshot.
 3. Bluetooth and Camera do not yet show as rows in `PermissionKind` and the Computer Use setup; macOS asks the helper
    on first use.

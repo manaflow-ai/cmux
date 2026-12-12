@@ -209,7 +209,7 @@ fn a_real_phone_with_a_ready_driver_takes_touches_keys_buttons_and_has_a_tree() 
     };
     let without = names(false);
     let with = names(true);
-    for name in ["touch", "keyboard", "buttons", "ui"] {
+    for name in ["touch", "keyboard", "buttons", "ui", "open-url", "apps"] {
         assert!(!without.iter().any(|n| n == name), "{name} without a driver: {without:?}");
         assert!(with.iter().any(|n| n == name), "{name} with a driver: {with:?}");
     }

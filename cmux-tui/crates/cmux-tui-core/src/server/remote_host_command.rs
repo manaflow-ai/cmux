@@ -6,8 +6,8 @@
 //!   `refresh`, `request`, `open_settings`, `restart`, `screen.share`,
 //!   `screen.access`, `screen.stop_session`, `computer_use.session`,
 //!   `computer_use.iphone_mirroring`, `computer_use.iphone_bluetooth` (the
-//!   verified app only; iPhone Mirroring goes to the daemon's own Computer
-//!   Use worker where it runs one, as `computer_use.session` does),
+//!   verified app only; iPhone Mirroring and Bluetooth go to the daemon's own
+//!   Computer Use worker where it runs one, as `computer_use.session` does),
 //!   `computer_use.preview`: where a live preview card sits and whether it
 //!   shows, kept by the daemon and never sent to the host;
 //!   `restart {worker: computer-use}` restarts the daemon's own Computer Use
@@ -239,7 +239,14 @@ pub(super) fn call(mux: &Mux, client: u64, method: &str, params: Value) -> anyho
                 return answer;
             }
         }
-        "computer_use.iphone_bluetooth" => computer_use_iphone_bluetooth(&caller, &params)?,
+        "computer_use.iphone_bluetooth" => {
+            computer_use_iphone_bluetooth(&caller, &params)?;
+            // A Mac build with no cmux Remote: the daemon's own worker (the Screen Sharing
+            // helper's) is the Bluetooth keyboard and pointer.
+            if let Some(answer) = own_iphone_bluetooth(&mux.computer_use, params.clone()) {
+                return answer;
+            }
+        }
         // The preview card's place lives in the daemon: it never reaches the host.
         "computer_use.preview" => {
             let event = host
@@ -377,6 +384,22 @@ fn own_iphone_mirroring(
     }
     Some(
         own.iphone_mirroring(params, crate::computer_use_host::IPHONE_MIRRORING_WAIT)
+            .map_err(|(code, message)| unavailable(format!("{code}: {message}"))),
+    )
+}
+
+/// `computer_use.iphone_bluetooth` in the daemon's own Computer Use worker; None where this
+/// daemon runs none (a build with cmux Remote, whose worker serves it). A refusal reads as cmux
+/// Remote's does ("<code>: <message>"), which the app's driver parses (BluetoothHostError).
+fn own_iphone_bluetooth(
+    own: &crate::computer_use_host::ComputerUseHost,
+    params: Value,
+) -> Option<anyhow::Result<Value>> {
+    if !own.configured() {
+        return None;
+    }
+    Some(
+        own.iphone_bluetooth(params, crate::computer_use_host::IPHONE_BLUETOOTH_WAIT)
             .map_err(|(code, message)| unavailable(format!("{code}: {message}"))),
     )
 }

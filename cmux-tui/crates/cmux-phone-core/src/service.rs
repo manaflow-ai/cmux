@@ -34,7 +34,8 @@ pub mod caps {
 /// which loads with the same Xcode).
 /// `android`: the Android SDK was found (else Android phones can do nothing).
 /// `device_driver`: a real-iPhone driver (xctest, bluetooth or mirroring) is
-/// ready for this phone, so it takes touches, keys and buttons and has a tree.
+/// ready for this phone, so it takes touches, keys and buttons, has a tree, and opens
+/// apps and web pages (the driver's own way: devicectl's launch, else its keyboard).
 pub fn capabilities(mode: PhoneMode, live_input: bool, android: bool, device_driver: bool) -> u64 {
     use caps::*;
     match mode {
@@ -56,7 +57,7 @@ pub fn capabilities(mode: PhoneMode, live_input: bool, android: bool, device_dri
             }
         }
         PhoneMode::Device if device_driver => {
-            SCREENSHOT | RECORD_VIDEO | TOUCH | KEYBOARD | BUTTONS | ACCESSIBILITY
+            SCREENSHOT | RECORD_VIDEO | TOUCH | KEYBOARD | BUTTONS | ACCESSIBILITY | OPEN_URL | APPS
         }
         PhoneMode::Device => SCREENSHOT | RECORD_VIDEO,
         PhoneMode::VirtualMachine => 0,
