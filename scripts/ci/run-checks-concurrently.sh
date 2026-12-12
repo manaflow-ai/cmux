@@ -135,18 +135,14 @@ run_one() {
 # command. A slot frees when any command ends, never only when the oldest does: waiting on the oldest held
 # every other slot behind a 250 s command, so the 4-wide pool of job 150670283691 ran its 2474 s of checks in
 # 1457 s with the last ones queued past the deadline (by its durations: 1469 s waiting on the oldest, 823 s
-# waiting on any). bash 4.3+ has `wait -n` (its only children here are the workers); an older bash (macOS
-# /bin/bash 3.2) polls them.
+# waiting on any). It polls its workers every 0.2 s on every bash: the Macs run it under /bin/bash 3.2, and
+# check-bash32-parse.sh refuses bash 4.3's wait-for-any even behind a version test (job 150719044475).
 run_pool() {
   local work="$1" index pid
   local -a pids=() alive
   while IFS= read -r index; do
     while [ "${#pids[@]}" -ge "$jobs" ]; do
-      if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 3) )); then
-        wait -n 2>/dev/null || true
-      else
-        sleep 0.2
-      fi
+      sleep 0.2
       alive=()
       for pid in "${pids[@]}"; do
         if kill -0 "$pid" 2>/dev/null; then alive+=("$pid"); else wait "$pid" 2>/dev/null || true; fi

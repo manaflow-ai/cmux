@@ -80,7 +80,17 @@ new_reds() {
   b="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-b.XXXXXX")"
   red_lines "$1" "$PWD" > "$h"
   red_lines "$3" "$2" > "$b"
-  awk 'FILENAME == ARGV[1] { have[$0]++; next } { if (seen[$0]++ >= have[$0]) print "  " $0 }' "$b" "$h"
+  # A runner's per-file line "FAILED path (exit N)" cut short on either side (exit 124 or 137, the lane's timeout)
+  # matches the other side's per-file line for the same path whatever its exit: the file is red on the base too,
+  # and a timeout says nothing more. The test ids inside it are still compared, so a head id the base lacks fails.
+  # Why: cmux#81253 (run 48980740060, 2026-12-12) timed out tests/test_cmux_next_checks_workflow.py at 359 s on
+  # the head, the base failed the same file with exit 1 in 214 s, and "(exit 124)" read as a new failure.
+  awk 'function file(l) { sub(/ \(exit -?[0-9]+\)$/, "", l); return l }
+       function cut(l) { return l ~ / \(exit (124|137)\)$/ }
+       FILENAME == ARGV[1] { have[$0]++; if ($0 ~ /^FAILED [^ ]+ \(exit -?[0-9]+\)$/) { based[file($0)] = 1; if (cut($0)) basecut[file($0)] = 1 }; next }
+       { if (seen[$0]++ < have[$0]) next
+         if ($0 ~ /^FAILED [^ ]+ \(exit -?[0-9]+\)$/ && based[file($0)] && (cut($0) || basecut[file($0)])) next
+         print "  " $0 }' "$b" "$h"
   rm -f "$h" "$b"
 }
 
@@ -169,6 +179,20 @@ trap cleanup EXIT
 if ! git worktree add --detach "$tree" "$base" >/dev/null 2>&1; then
   echo "::error title=$name::red (exit $rc); the base $base could not be checked out to compare"
   exit "$rc"
+fi
+# The base runs the same cmux-infra overlay as the head. In a GitHub job, ci.yml lays cmux-infra's scripts/ci and
+# tests over the commit (the ci-infra-overlay-* and ci-infra-tests-* artifacts): files that differ from HEAD or are
+# not tracked. The pull request's own change is committed, so none of these is it. A bare worktree of the base ran
+# the base's older committed copies instead, and every difference read as the change's red: cmux#81253 (run
+# 48980740060, 2026-12-12) changed no scripts/ci file, yet tests/test_ci_no_bare_urlopen.py and
+# tests/test_ci_sparse_checkout_imports.py passed on the base and failed on the head, with the overlay alone.
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  laid=0
+  while IFS= read -r -d '' p; do
+    [[ -f "$p" ]] || continue
+    mkdir -p "$tree/$(dirname "$p")" && cp -p "$p" "$tree/$p" && laid=$((laid + 1))
+  done < <(git diff -z --name-only --diff-filter=d HEAD -- scripts/ci tests; git ls-files -z -o --exclude-standard -- scripts/ci tests)
+  (( laid == 0 )) || echo "$name: laid the head's cmux-infra overlay ($laid file(s) under scripts/ci and tests) on the base"
 fi
 echo "--- $name is red here (exit $rc); the same check on the base ${base:0:12}:"
 # The base run reads what the head run read: a changed-files guard (tests/guard_delta.py) takes its paths from the

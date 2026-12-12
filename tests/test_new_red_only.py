@@ -38,16 +38,23 @@ def git(cwd, *args):
 
 
 class WrapperTest(unittest.TestCase):
-    def run_pair(self, base_out, head_out, env=None):
-        """base_out/head_out: the checker's output at each commit ('' is green). Returns (rc, output)."""
+    def run_pair(self, base_out, head_out, env=None, overlay=None):
+        """base_out/head_out: the checker's output at each commit ('' is green). overlay: files laid over the head's
+        checkout after its commit, as ci.yml lays cmux-infra's; the checker also prints scripts/ci/finding.
+        Returns (rc, output)."""
         d = Path(tempfile.mkdtemp(prefix="nro-test."))
         self.addCleanup(shutil.rmtree, d, True)
         git(d, "init", "-q")
-        (d / "check.sh").write_text('#!/usr/bin/env bash\nf="$(dirname "$0")/out"\n[ -s "$f" ] || exit 0\ncat "$f"\nexit 1\n')
+        (d / "check.sh").write_text(
+            '#!/usr/bin/env bash\nf="$(dirname "$0")/out"\ng="$(dirname "$0")/scripts/ci/finding"\n'
+            '[ -s "$f" ] || [ -s "$g" ] || exit 0\ncat "$f"\n[ ! -f "$g" ] || cat "$g"\nexit 1\n')
         for text in (base_out, head_out):
             (d / "out").write_text(text)
             git(d, "add", "-A")
             git(d, "commit", "-q", "--allow-empty", "-m", "c")
+        for path, text in (overlay or {}).items():
+            (d / path).parent.mkdir(parents=True, exist_ok=True)
+            (d / path).write_text(text)
         p = subprocess.run(["bash", str(WRAPPER), "chk", "--", "bash", "check.sh"], cwd=d, capture_output=True,
                            text=True, env={**ENV, **(env or {})}, stdin=subprocess.DEVNULL)
         return p.returncode, p.stdout + p.stderr
@@ -160,6 +167,39 @@ class WrapperTest(unittest.TestCase):
         base = "noise 1\nred: src/a.swift: forbidden\n"
         self.assertEqual(self.run_pair(base, "noise 2\nred: src/a.swift: forbidden\n")[0], 0)
         self.assertNotEqual(self.run_pair(base, base + "red: src/b.swift: forbidden\n")[0], 0)
+
+    def test_a_head_timeout_on_a_file_the_base_fails_is_the_bases_red_81253(self):
+        base = "FAIL: test_a (m.C)\nFAILED: tests/test_a.py (exit 1)\n"
+        for cut in (124, 137):
+            with self.subTest(exit=cut):
+                rc, out = self.run_pair(base, f"FAILED: tests/test_a.py (exit {cut})\n")
+                self.assertEqual(rc, 0, out)
+
+    def test_a_head_failure_on_a_file_the_base_timed_out_is_the_bases_red(self):
+        rc, out = self.run_pair("FAILED: tests/test_a.py (exit 124)\n", "FAILED: tests/test_a.py (exit 1)\n")
+        self.assertEqual(rc, 0, out)
+
+    def test_a_timeout_still_fails_a_file_the_base_passes_or_a_new_id(self):
+        rc, out = self.run_pair("FAILED: tests/test_a.py (exit 1)\n",
+                                "FAILED: tests/test_a.py (exit 1)\nFAILED: tests/test_b.py (exit 124)\n")
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("FAILED tests/test_b.py (exit 124)", out)
+        rc, out = self.run_pair("FAILED: tests/test_a.py (exit 124)\n",
+                                "FAIL: test_new (m.C)\nFAILED: tests/test_a.py (exit 1)\n")
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("test_new", out.split("adds failures the base lacks", 1)[-1])
+        # Two exits that are not a timeout stay distinct lines, as before.
+        self.assertNotEqual(self.run_pair("FAILED: tests/test_a.py (exit 1)\n", "FAILED: tests/test_a.py (exit 2)\n")[0], 0)
+
+    def test_the_base_runs_the_heads_cmux_infra_overlay_81253(self):
+        overlay = {"scripts/ci/finding": "FAIL: test_overlay (m.C)\n", "tests/test_new_infra.py": "x\n"}
+        rc, out = self.run_pair("FAIL: test_a (m.C)\n", "FAIL: test_a (m.C)\n", {"GITHUB_ACTIONS": "true"}, overlay)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("laid the head's cmux-infra overlay (2 file(s)", out)
+        # Outside a GitHub job nothing is laid: a local edit is the change's own.
+        rc, out = self.run_pair("FAIL: test_a (m.C)\n", "FAIL: test_a (m.C)\n", {"GITHUB_ACTIONS": ""}, overlay)
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("test_overlay", out.split("adds failures the base lacks", 1)[-1])
 
     def test_fixing_one_of_two_reds_passes(self):
         self.assertEqual(self.run_pair("FAIL: test_a (m.C)\nFAIL: test_b (m.C)\n", "FAIL: test_a (m.C)\n")[0], 0)

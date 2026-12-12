@@ -151,10 +151,14 @@ elif [ -n "$mirror_ok" ] && [ -x "$mirror_tool" ]; then
 fi
 fetch_retry="$RUNNER_TEMP/git_fetch_retry.py"
 rm -f "$fetch_retry"
+# git_fetch_retry.py imports ci_process_tree from beside itself, so the helper goes to the same folder first.
+git -C "$git_work" show "$WORKFLOW_SHA:scripts/ci/ci_process_tree.py" > "$RUNNER_TEMP/ci_process_tree.py" 2>/dev/null \
+  || cp scripts/ci/ci_process_tree.py "$RUNNER_TEMP/" 2>/dev/null \
+  || rm -f "$RUNNER_TEMP/ci_process_tree.py"
 git -C "$git_work" show "$WORKFLOW_SHA:scripts/ci/git_fetch_retry.py" > "$fetch_retry" 2>/dev/null \
   || { [ -n "$mirror_ok" ] && git --git-dir="$mirror" show "$WORKFLOW_SHA:scripts/ci/git_fetch_retry.py" > "$fetch_retry" 2>/dev/null; } \
   || git -C "$git_work" show "$BUILD_SHA:scripts/ci/git_fetch_retry.py" > "$fetch_retry" 2>/dev/null \
-  || cp scripts/ci/git_fetch_retry.py "$fetch_retry" 2>/dev/null \
+  || cp scripts/ci/git_fetch_retry.py scripts/ci/ci_process_tree.py "$RUNNER_TEMP/" 2>/dev/null \
   || rm -f "$fetch_retry"
 retry() {
   if [ -s "$fetch_retry" ]; then python3 "$fetch_retry" --tries 3 --timeout 600 --repo "$git_work" -- "$@"
