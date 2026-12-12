@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
 //
 // Leo, 2026-11-11: "why are only some chats forkable". His Claude Code chat runs a profile under its
-// own family name (`claude-sr2`), and the pane read "forks every turn" from the family alone
+// own family name (`my-claude`), and the pane read "forks every turn" from the family alone
 // (`claude` or `codex`), so after a restart, reloading the chat from its history, only the latest
 // message offered Fork and none offered Edit. acpmux forks such a chat through any completed turn
 // (its harness is Claude Code: `config::turn_cut`, by kind). It now says so on the chat's row
@@ -27,7 +27,7 @@ import { TurnActionsContext, type TurnActions } from "../src/agent-session/acpmu
 import { UserBubble } from "../src/agent-session/acpmux/conversation/UserBubble";
 
 const START = Date.UTC(2026, 10, 11, 9, 0, 0);
-const CHAT = "sr2-chat";
+const CHAT = "custom-profile-chat";
 const scope = globalThis as Record<string, unknown>;
 const saved = new Map<string, unknown>();
 let dom: JSDOM | undefined;
@@ -210,7 +210,7 @@ async function bubbles(snapshot: AcpmuxSnapshot) {
 }
 
 test("after a restart, every answered message of a Claude Code chat under its own family forks and edits", async () => {
-  const snapshot = await reload({ harness: "claude-sr2", family: "claude-sr2", forksAnyTurn: true });
+  const snapshot = await reload({ harness: "my-claude", family: "my-claude", forksAnyTurn: true });
   expect(forksAnyTurn(snapshot)).toBe(true);
   const prompts = snapshot.rows.filter((row) => row.kind === "user");
   // Right-click Fork, on every prompt.
@@ -233,14 +233,14 @@ test("an agent that forks only from its end keeps Fork on earlier messages, sayi
 
 test("an older acpmux that does not say is read by the chat's family", async () => {
   expect(forksAnyTurn(await reload({ harness: "claude", family: "claude" }))).toBe(true);
-  expect(forksAnyTurn(await reload({ harness: "claude-sr2", family: "claude-sr2" }))).toBe(false);
+  expect(forksAnyTurn(await reload({ harness: "my-claude", family: "my-claude" }))).toBe(false);
 });
 
 test("a row acpmux built during a config write (no forksAnyTurn) keeps the chat's last answer", () => {
   const snapshot = (forks: boolean | undefined) =>
     ({
       sessionId: "contended-chat",
-      summary: { sessionId: "contended-chat", family: "claude-sr2" },
+      summary: { sessionId: "contended-chat", family: "my-claude" },
       sessions: [{ sessionId: "contended-chat", ...(forks !== undefined && { forksAnyTurn: forks }) }],
     }) as unknown as AcpmuxSnapshot;
   expect(forksAnyTurn(snapshot(true))).toBe(true);
