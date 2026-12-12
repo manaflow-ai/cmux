@@ -89,3 +89,24 @@ fn a_ledger_line_is_checked_again_on_the_way_back() {
     let bad = SessionModel::from_ledger_line("antigravity", &json!({"model": "-x", "effort": "X"}));
     assert_eq!(bad, SessionModel::default());
 }
+
+#[test]
+fn opencode_preserves_model_and_auto_on_resume() {
+    let short = SessionModel::read(
+        "opencode",
+        &json!({}),
+        &argv(&["opencode", "-m", "morph/deepseek", "--auto"]),
+        None,
+    );
+    assert_eq!(short.model.as_deref(), Some("morph/deepseek"));
+    assert_eq!(short.resume_flags("opencode"), ["--model", "morph/deepseek", "--auto"]);
+
+    let long = SessionModel::read(
+        "opencode",
+        &json!({}),
+        &argv(&["opencode", "--model=morph/kimi"]),
+        None,
+    );
+    assert_eq!(long.model.as_deref(), Some("morph/kimi"));
+    assert_eq!(long.resume_flags("opencode"), ["--model", "morph/kimi"]);
+}
