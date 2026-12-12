@@ -1,6 +1,7 @@
 import AppKit
 import Testing
 @testable import CmuxRemoteLayerKit
+import CmuxRemoteLayerWire
 
 // These make a borderless window that is never shown (no NSApplication, no CAContext).
 
@@ -119,6 +120,32 @@ struct RemoteLayerHoverTests {
         #expect(zone.entered == 1)
         hover.moved(to: NSPoint(x: 150, y: 80), flags: [], timestamp: 0)  // above it, same column
         #expect(zone.exited == 1)
+    }
+
+    @Test("while a menu is open hover waits, then catches up to where the pointer went")
+    func waitsForATrackingLoop() {
+        let zone = CountingView()
+        let window = Self.window(with: zone)
+        zone.frame = NSRect(x: 120, y: 10, width: 60, height: 30)
+        let hover = RemoteLayerHover(window: window)
+        var cursors: [String] = []
+        hover.onCursor = { cursors.append($0.name) }
+
+        hover.frozen = true  // the helper opened a menu
+        hover.moved(to: NSPoint(x: 150, y: 25), flags: [], timestamp: 0)
+        #expect(zone.entered == 0)
+        #expect(cursors.isEmpty)
+        hover.frozen = false  // it closed with the pointer over the zone
+        #expect(zone.entered == 1)
+        #expect(cursors == [RemoteLayerCursorName.arrow.rawValue])
+
+        hover.frozen = true
+        hover.moved(to: NSPoint(x: 40, y: 60), flags: [], timestamp: 0)
+        hover.exited(flags: [], timestamp: 0)  // and the pointer left the pane before it closed
+        #expect(zone.exited == 0)
+        hover.frozen = false
+        #expect(zone.exited == 1)
+        #expect(zone.entered == 1)
     }
 
     @Test("a view in a scroll view's clip covers only the part the clip shows")

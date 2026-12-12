@@ -87,6 +87,8 @@ public final class RemoteLayerHelper {
 
     public init(name: String, view: NSView) {
         _ = RemoteLayerApplication.shared
+        // Before the view's scroll views pick how they scroll.
+        RemoteLayerScrolling.useMainThreadScrolling()
         self.name = name
         self.view = view
         window = RemoteLayerWindow(size: NSSize(width: 400, height: 300))

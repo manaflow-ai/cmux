@@ -88,21 +88,42 @@ final class RemoteLayerInput {
         return 0
     }
 
+    /// Scrolls go to the view under the point, never through the window server, so the helper's scroll views take
+    /// each one on the main thread (``RemoteLayerScrolling``).
     func scroll(_ s: RemoteLayerMessage.Scroll) {
+        RemoteLayerScrolling.useMainThreadScrolling()
         let point = window.windowPoint(x: s.x, y: s.y)
+        guard let event = Self.scrollEvent(s, at: point, in: window) else { return }
+        target(at: point)?.scrollWheel(with: event)
+    }
+
+    /// cmux's scroll as a real scroll event at `point` in `window`. Real, not a subclass that overrides the public
+    /// properties: AppKit's scroll handling reads the event's own storage through private methods, and a subclass has
+    /// none (2026-12-11: a trackpad scroll over a text view aborted the helper in
+    /// `-[NSEvent _unacceleratedScrollingDeltaX]`, "Invalid message sent to event NullEvent"). An event made from a
+    /// CGEvent names no window, and no public field gives it one; the window goes in through `_window` when NSEvent has
+    /// that ivar, the location is the window point, which such an event reports as `locationInWindow` (a location on
+    /// screen would be reported as is). Without the ivar the event has no window and the same `locationInWindow`.
+    static func scrollEvent(_ s: RemoteLayerMessage.Scroll, at point: NSPoint, in window: NSWindow) -> NSEvent? {
         guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: s.precise ? .pixel : .line, wheelCount: 2,
-                               wheel1: Int32(s.dy.rounded()), wheel2: Int32(s.dx.rounded()), wheel3: 0) else { return }
+                               wheel1: Int32(s.dy.rounded()), wheel2: Int32(s.dx.rounded()), wheel3: 0) else { return nil }
         cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: s.precise ? 1 : 0)
         // Fractional deltas: the fixed-point and point fields carry what the integer wheel fields round away.
         cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: s.dy)
         cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: s.dx)
         cg.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: s.dy)
         cg.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: s.dx)
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Self.cgScrollPhase(NSEvent.Phase(rawValue: s.phase)))
-        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Self.cgMomentumPhase(NSEvent.Phase(rawValue: s.momentum)))
+        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: cgScrollPhase(NSEvent.Phase(rawValue: s.phase)))
+        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: cgMomentumPhase(NSEvent.Phase(rawValue: s.momentum)))
         cg.flags = CGEventFlags(rawValue: UInt64(s.modifiers))
-        guard let event = NSEvent(cgEvent: cg) else { return }
-        target(at: point)?.scrollWheel(with: RemoteLayerLocatedEvent(event, at: point, in: window, number: window.windowNumber))
+        // Core Graphics' space runs down from the top of the main screen, Cocoa's up from its bottom: the event turns
+        // it back into `point`.
+        cg.location = CGPoint(x: point.x, y: (NSScreen.screens.first?.frame.height ?? 0) - point.y)
+        cg.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
+        cg.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.windowNumber))
+        guard let event = NSEvent(cgEvent: cg) else { return nil }
+        if class_getInstanceVariable(NSEvent.self, "_window") != nil { event.setValue(window, forKey: "_window") }
+        return event
     }
 
     // MARK: Gestures
@@ -180,8 +201,11 @@ final class RemoteLayerInput {
 
     /// The text state cmux needs to run its input method for the helper: does the first responder take text, and
     /// where is its caret (points from the pane's top left).
-    /// AppKit runs a tracking loop on the main thread (a menu the view opened, a control tracking the mouse).
-    var tracking = false
+    /// AppKit runs a tracking loop on the main thread (a menu the view opened, a control tracking the mouse). Hover
+    /// waits for it to end, as the window under an open menu does in an app.
+    var tracking = false {
+        didSet { hover.frozen = tracking }
+    }
 
     func textState() -> RemoteLayerMessage.TextState {
         // While a menu is open its loop takes the keys: cmux then sends them raw (``key(_:)`` posts them to that loop)
@@ -203,41 +227,6 @@ final class RemoteLayerInput {
         if window.firstResponder?.tryToPerform(selector, with: nil) == true { return }
         _ = (window.delegate as? NSResponder)?.tryToPerform(selector, with: nil)
     }
-}
-
-/// A scroll event that reports the helper window's point: one made from a CGEvent has no window.
-final class RemoteLayerLocatedEvent: NSEvent {
-    private let base: NSEvent
-    private let point: NSPoint
-    private weak var target: NSWindow?
-
-    private let number: Int
-
-    init(_ base: NSEvent, at point: NSPoint, in window: NSWindow, number: Int) {
-        self.base = base
-        self.number = number
-        self.point = point
-        target = window
-        super.init()
-    }
-
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var type: NSEvent.EventType { base.type }
-    override var locationInWindow: NSPoint { point }
-    override var window: NSWindow? { target }
-    override var windowNumber: Int { number }
-    override var modifierFlags: NSEvent.ModifierFlags { base.modifierFlags }
-    override var timestamp: TimeInterval { base.timestamp }
-    override var scrollingDeltaX: CGFloat { base.scrollingDeltaX }
-    override var scrollingDeltaY: CGFloat { base.scrollingDeltaY }
-    override var deltaX: CGFloat { base.deltaX }
-    override var deltaY: CGFloat { base.deltaY }
-    override var hasPreciseScrollingDeltas: Bool { base.hasPreciseScrollingDeltas }
-    override var phase: NSEvent.Phase { base.phase }
-    override var momentumPhase: NSEvent.Phase { base.momentumPhase }
-    override var isDirectionInvertedFromDevice: Bool { base.isDirectionInvertedFromDevice }
-    override var cgEvent: CGEvent? { base.cgEvent }
 }
 
 /// A trackpad gesture event: AppKit has no public initializer for magnify, rotate, swipe, smart magnify or pressure

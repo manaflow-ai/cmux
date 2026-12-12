@@ -23,6 +23,29 @@ final class RemoteLayerHover {
         self.window = window
     }
 
+    /// AppKit is in a tracking loop (a menu the helper opened). The loop has the pointer, as in an app: the window's
+    /// tracking areas neither enter nor exit and its cursor stays, until the loop ends; then they catch up to where the
+    /// pointer went meanwhile (2026-12-11: with the sample's popup menu open, a move lit its hover zone).
+    var frozen = false {
+        didSet {
+            guard oldValue, !frozen, let pending = held else { return }
+            held = nil
+            let timestamp = ProcessInfo.processInfo.systemUptime
+            switch pending {
+            case .moved(let point, let flags): moved(to: point, flags: flags, timestamp: timestamp)
+            case .exited(let flags): exited(flags: flags, timestamp: timestamp)
+            }
+        }
+    }
+
+    /// The pointer's last move or exit while ``frozen``.
+    private enum Held {
+        case moved(NSPoint, NSEvent.ModifierFlags)
+        case exited(NSEvent.ModifierFlags)
+    }
+
+    private var held: Held?
+
     /// AppKit asks views for their tracking areas (`updateTrackingAreas`) only in windows the real pointer can reach,
     /// and the helper's window never is under it, so the hover asks them: every view when the window's size changes
     /// (`all`), else each view it has not asked yet (one added since).
@@ -44,6 +67,10 @@ final class RemoteLayerHover {
     }
 
     func moved(to point: NSPoint, flags: NSEvent.ModifierFlags, timestamp: TimeInterval) {
+        if frozen {
+            held = .moved(point, flags)
+            return
+        }
         lastPoint = point
         let cursorBefore = cursors.serial
         guard let content = window.contentView else { return }
@@ -69,6 +96,10 @@ final class RemoteLayerHover {
     }
 
     func exited(flags: NSEvent.ModifierFlags, timestamp: TimeInterval) {
+        if frozen {
+            held = .exited(flags)
+            return
+        }
         let point = lastPoint ?? .zero
         for entry in inside.values { send(.mouseExited, to: entry, at: point, flags: flags, timestamp: timestamp) }
         inside = [:]

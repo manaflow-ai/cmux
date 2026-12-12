@@ -347,7 +347,12 @@ most once a refresh (see [Showing each frame](#showing-each-frame)). It replays
 input as AppKit would deliver it: clicks and drags are posted to the app's event queue so control tracking loops
 work, keys go to the window, text goes to the first responder's `NSTextInputClient`, scrolls and gestures go to the
 view under the point, hover drives your tracking areas and cursor rects, and drops reach views registered for the
-dragged types.
+dragged types. Scrolls are real scroll events, and the helper's scroll views scroll on the main thread, one event at a
+time: the SDK turns AppKit's responsive scrolling off for the process (`NSScrollView.isCompatibleWithResponsiveScrolling`
+is false), because a responsive scroll view takes a trackpad gesture over and waits for the rest of it from the window
+server, which never sends the helper's window any. Momentum and the rubber band at the edges work as in any app. A
+scroll view subclass that overrides `isCompatibleWithResponsiveScrolling` to return true would wait that way; don't. While
+a menu the view opened is open, hover waits, as it does under a menu in an app, and catches up when the menu closes.
 
 Hooks and calls:
 
