@@ -1,4 +1,4 @@
-//! The voice-mode relay state machine.
+//! The voice-mode relay state machine and dictation provider catalog.
 //!
 //! Voice mode keeps the chat agent as the only brain. The voice provider hears
 //! the person and reads the agent's text, while this reducer emits the one
@@ -18,6 +18,8 @@
         clippy::exit
     )
 )]
+
+pub mod providers;
 
 /// The visible lifecycle of a voice relay session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
