@@ -1277,6 +1277,7 @@ async fn acp_steps(
                     libc::killpg(pid as libc::pid_t, libc::SIGKILL);
                 }
             }
+            // timeout: reap after SIGKILL to the group; a killed child exits at once, 5 s only bounds a stuck reap.
             let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
             drain.abort();
             return;
