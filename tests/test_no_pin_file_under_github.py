@@ -39,6 +39,13 @@ class NoPinFile(unittest.TestCase):
         self.assertEqual(pins, [], f"{GUARD} a pin file under .github (RFD 0284: CI reads cmux-infra at ci-stable; "
                          "freeze it with vars.CI_INFRA_PIN, not a file): " + ", ".join(pins))
 
+    def test_no_infra_manifest_under_github(self) -> None:
+        # The copy's digest manifest went with the pin (RFD 0284 step 3, cmux#79953). Lanes hand-synced it to ci-stable
+        # as late as cmux#81119 (2026-12-12 07:24Z); such a sync after the delete would quietly bring it back.
+        manifests = [p for p in tracked(".github") if p.endswith(".manifest")]
+        self.assertEqual(manifests, [], f"{GUARD} a cmux-infra copy manifest under .github (RFD 0284: CI reads "
+                         "cmux-infra at ci-stable; nothing here keeps digests of it): " + ", ".join(manifests))
+
     def test_nothing_names_a_pin_file(self) -> None:
         excludes = [f":(exclude){p}" for p in (*EXEMPT_PREFIXES, *EXEMPT)]
         # --cached: what cmux commits. CI's ci-infra overlay lays cmux-infra's tests over the working tree only

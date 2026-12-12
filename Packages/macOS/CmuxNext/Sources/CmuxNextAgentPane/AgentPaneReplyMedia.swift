@@ -115,6 +115,24 @@ final class AgentPaneMediaGrants {
         name(of: url).flatMap { files[$0] }
     }
 
+    /// The URL the page plays the private snapshot `copy` by, or nil, with `copy` removed, when it
+    /// is refused: a reference movie (``AgentPaneVideoInfo/isSelfContained(_:)``, as Quick Look
+    /// refuses it) is refused before any URL exists, so the page gets `mediaRefused`, never a URL
+    /// that 404s later. `wanted` (the chat still here) is read after the check, in the same
+    /// main-actor turn as the grant, so nothing moves between the check and the grant. The copy's
+    /// removal is owned here, by the snapshot: every refusal removes it, whatever the chat did.
+    /// `selfContained` stands in for the track check in tests; nil runs the real one.
+    func grant(
+        snapshot copy: URL, wanted: () -> Bool, selfContained: (@Sendable (URL) async -> Bool)? = nil
+    ) async -> String? {
+        let passed = if let selfContained { await selfContained(copy) } else { await AgentPaneVideoInfo.isSelfContained(copy) }
+        guard passed, wanted() else {
+            await AgentPaneVideoInfo.discard(copy)
+            return nil
+        }
+        return grant(copy)
+    }
+
     /// The token a media URL names, on either page origin.
     private func name(of url: URL) -> String? {
         guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(),
@@ -173,13 +191,12 @@ extension AgentPaneModel {
         // does, never the path: every range request reopens what it was granted, so a file rewritten
         // or a folder swapped for a link after this check never reaches the player. A reference
         // movie is refused, as Quick Look refuses it: the player would play the media it points at.
+        // The snapshot's grant owns its removal (``AgentPaneMediaGrants/grant(snapshot:wanted:selfContained:)``).
         if attached {
-            guard let copy = await videoSnapshot(src) else { return Self.replyFailure(.mediaRefused) }
-            guard await AgentPaneVideoInfo.isSelfContained(copy), !chatIsElsewhere else {
-                await AgentPaneVideoInfo.discard(copy)
-                return Self.replyFailure(.mediaRefused)
-            }
-            return mediaReply(AgentPaneMediaGrants.shared.grant(copy))
+            guard let copy = await videoSnapshot(src),
+                  let granted = await AgentPaneMediaGrants.shared.grant(snapshot: copy, wanted: { !chatIsElsewhere })
+            else { return Self.replyFailure(.mediaRefused) }
+            return mediaReply(granted)
         }
         return mediaReply(AgentPaneMediaGrants.shared.grant(file))
     }
