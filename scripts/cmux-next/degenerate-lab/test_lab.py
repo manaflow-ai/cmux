@@ -313,16 +313,59 @@ class PrivateTmp(unittest.TestCase):
                 self.assertIn("owned by uid", lab.ancestor_refused(Path(d)) or "")
         finally:
             lab.os.getuid = real
+        real_mkdtemp = tempfile.mkdtemp
+        tried = []
+
+        def mkdtemp(*args, **kwargs):
+            tried.append(str(kwargs.get("dir")))
+            return real_mkdtemp(*args, **kwargs)
+
         with tempfile.TemporaryDirectory() as d:
             calls = []
             orig = lab.ancestor_refused
             lab.ancestor_refused = lambda p: calls.append(p) or "owned by uid 1"
+            tempfile.mkdtemp = mkdtemp
             try:
                 got = lab.private_tmp(Path(d) / "out")
             finally:
+                tempfile.mkdtemp = real_mkdtemp
                 lab.ancestor_refused = orig
-            self.assertEqual(got.parent, Path("/tmp"))
+            # /tmp first; a host whose /tmp refuses mkdir is the next test's.
+            self.assertEqual(tried[0], "/tmp")
+            if os.access("/tmp", os.W_OK | os.X_OK):
+                self.assertEqual(got.parent, Path("/tmp"))
+            else:
+                self.assertEqual(str(got.parent), tried[-1])
             self.assertEqual(got.stat().st_mode & 0o777, 0o700)
+            got.rmdir()
+
+    def test_a_refused_tmp_moves_to_another_private_folder(self):
+        """Nightly-next run 48693603497 (fixtures-x0.1-idle): the runner's /tmp refused mkdir, so the
+        fallback raised PermissionError instead of finding a folder the store takes."""
+        real_mkdtemp = tempfile.mkdtemp
+        tried = []
+
+        def mkdtemp(*args, **kwargs):
+            where = kwargs.get("dir")
+            tried.append(str(where))
+            if str(where) == "/tmp":
+                raise PermissionError(13, "Permission denied", "/tmp/degenerate-lab-x")
+            return real_mkdtemp(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as d:
+            orig = lab.ancestor_refused
+            lab.ancestor_refused = lambda p: "owned by uid 1"
+            tempfile.mkdtemp = mkdtemp
+            try:
+                got = lab.private_tmp(Path(d) / "out")
+            finally:
+                tempfile.mkdtemp = real_mkdtemp
+                lab.ancestor_refused = orig
+            self.assertEqual(tried[0], "/tmp")
+            self.assertNotEqual(got.parent, Path("/tmp"))
+            self.assertTrue(got.is_dir())
+            self.assertEqual(got.stat().st_mode & 0o777, 0o700)
+            self.assertTrue(got.name.startswith("degenerate-lab-"))
             got.rmdir()
 
 

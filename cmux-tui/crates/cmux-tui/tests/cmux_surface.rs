@@ -545,7 +545,7 @@ fn welcome_prints_cmux_next_shortcuts_and_supports_help_and_json() {
         "Show/Hide Chief",
         "⇧⌘P",
         "Command Palette…",
-        "https://cmux.com/docs",
+        "https://cmux.com/next/docs",
         "https://discord.gg/xsgFEVrWCZ",
         "https://github.com/manaflow-ai/cmux",
         "founders@cmux.com",
