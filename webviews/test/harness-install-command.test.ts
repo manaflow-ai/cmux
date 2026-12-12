@@ -28,7 +28,7 @@ function run(command: string, withNpm: boolean, curlExit = 0, drops = 0): { code
     chmodSync(join(dir, name), 0o755);
   };
   const curlScript = curlExit
-    ? `echo "curl: simulated download failure" >&2; exit ${curlExit}`
+    ? `echo "echo partial"; echo "curl: simulated download failure" >&2; exit ${curlExit}`
     : "echo 'echo installer'";
   writeFileSync(join(dir, "downs"), String(drops));
   writeFileSync(join(dir, "fails"), drops ? "1" : "0");
@@ -115,3 +115,21 @@ test("without npm, a download the network dropped waits for the network, then in
     expect(result.log.at(-1)).toMatch(/^(bash|sh) <echo installer>/);
   }
 });
+
+const vendorScripts = ["claude", "codex", "opencode", "antigravity", "openclaw", "grok", "kiro"] as const;
+
+for (const harness of vendorScripts) {
+  test(`${harness} never starts an installer from a partial download`, () => {
+    const result = run(INSTALL_COMMANDS[harness]!, false, 18);
+    expect(result.code).toBe(18);
+    expect(result.log.filter((line) => /^(bash|sh) </.test(line))).toEqual([]);
+  });
+
+  test(`${harness} starts the installer exactly once after the network recovers`, () => {
+    const result = run(INSTALL_COMMANDS[harness]!, false, 0, 2);
+    expect(result.code).toBe(0);
+    const starts = result.log.filter((line) => /^(bash|sh) </.test(line));
+    expect(starts).toHaveLength(1);
+    expect(starts[0]).toContain("<echo installer>");
+  });
+}
