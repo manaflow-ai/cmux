@@ -17,6 +17,9 @@ on:
       - scripts/ci/cmux_tui_artifacts_retry.py
       - scripts/ci/github_job_log.py
       - tests/test_cmux_tui_artifacts_retry.py
+      - .github/workflows/stable-feed-watch.yml
+      - scripts/ci/verify_stable_feed.py
+      - tests/test_verify_stable_feed.py
   workflow_dispatch:
 
 permissions:
@@ -41,3 +44,4 @@ jobs:
       # finalize-release.py runs only at real publish time; at least prove it loads.
       - run: python3 scripts/ci/finalize-release.py publish --help && python3 scripts/ci/finalize-release.py download --help && python3 scripts/ci/finalize-release.py adopt --help
       - run: python3 tests/test_cmux_tui_artifacts_retry.py
+      - run: python3 tests/test_verify_stable_feed.py
