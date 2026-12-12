@@ -196,6 +196,10 @@ public struct BrowserPageService: Sendable {
             let sent = try await run(engine, .input(.key(key: key.key, code: key.code, keyCode: key.keyCode, kind: .press, modifiers: [])), tab)
             guard sent["native"]?.boolValue == true else { break }
             index += 1
+            if index < characters.count {
+                let still = try await run(engine, .evaluate(BrowserPageScripts.typeGuard), tab)["value"] ?? .null
+                if still["error"] != nil { return still }
+            }
         }
         if index < characters.count {
             let rest = try await run(engine, .evaluate(BrowserPageScripts.typeEvents(String(characters[index...]))), tab)["value"] ?? .null

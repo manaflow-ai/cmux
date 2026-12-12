@@ -140,8 +140,8 @@ enum BrowserPageScripts {
 
     /// Focuses the element and puts the caret at its end; answers its rect. What a keyed `type` starts from.
     static func focusForTyping(_ selector: String) -> String {
-        wrap(find(selector) + """
-        const editable = (e) => !!e && !e.disabled && !e.readOnly && (e.isContentEditable || e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && !/^(button|submit|reset|checkbox|radio|image|file|range|color|hidden)$/i.test(e.type || 'text')));
+        wrap(find(selector) + editableCheck + """
+        const editable = cmuxEditable;
         let target = el;
         if (!editable(target)) { const inner = cmuxAll(target.shadowRoot || target, [], 0).find(editable); if (inner) target = inner; }
         if (!editable(target)) { return { error: 'Element takes no text: ' + raw + ' (it is not an input, textarea or editable area; click it, snapshot, and type into the field that opens)', code: 'not_editable' }; }
@@ -199,7 +199,9 @@ enum BrowserPageScripts {
     /// selector after a re-render), and every frame the page cannot see into. A watcher masks what the page
     /// adds meanwhile; masks are counted so two shots cannot unmask each other. Every masked element is
     /// checked in its computed style; a failure unmasks and answers an error, and the shot is refused.
-    static let captureMask = wrap(deepQuery + locators + """
+    static func captureMask(again: Bool = false) -> String {
+        wrap(deepQuery + locators + """
+        const again = \(again);
         const st = window.__cmuxMask = window.__cmuxMask || { n: 0, saved: new Map(), seen: new WeakSet(), obs: [] };
         const sensitive = (e) => { if (st.seen.has(e)) return true; if (e.hasAttribute && e.hasAttribute('data-cmux-secret')) return true;
           if (e.tagName !== 'INPUT' && e.tagName !== 'TEXTAREA') return false;
@@ -218,21 +220,38 @@ enum BrowserPageScripts {
             o.observe(r, { subtree: true, childList: true, attributes: true, attributeFilter: ['type', 'autocomplete', 'data-cmux-secret', 'style'] }); st.obs.push([o, r]); } };
         const undo = () => { for (const [o, r] of st.obs) { o.disconnect(); r.__cmuxMaskWatched = false; } st.obs = [];
           for (const [e, was] of st.saved) { if (was[0]) e.style.setProperty('visibility', was[0], was[1]); else e.style.removeProperty('visibility'); } st.saved = new Map(); };
-        st.n++;
-        if (st.n === 1) { pass(); watch(); }
+        const token = location.href + '|' + performance.timeOrigin;
+        if (again) { if (st.n < 1) { return { error: 'Screenshot refused: the mask is gone', code: 'capture_unmasked' }; } pass(); watch(); }
+        else { st.n++; if (st.n === 1) { pass(); watch(); } }
         let bad = tooMany ? 'more than 64 frames' : '';
         if (!bad) { for (const [e] of st.saved) { let v = ''; try { v = e.ownerDocument.defaultView.getComputedStyle(e).visibility; } catch (_) {} if (v !== 'hidden') { bad = 'a masked field is still visible'; break; } } }
-        if (bad) { st.n = 0; undo(); return { error: 'Screenshot refused: ' + bad, code: 'capture_unmasked' }; }
+        if (bad) { return { error: 'Screenshot refused: ' + bad, code: 'capture_unmasked' }; }
+        return { value: true, token };
+        """)
+    }
+
+    static let captureUnmask = wrap("""
+        const token = location.href + '|' + performance.timeOrigin;
+        const st = window.__cmuxMask; if (!st || st.n === 0) { return { value: true, token }; }
+        st.n--; if (st.n > 0) { return { value: true, token }; }
+        for (const [o, r] of st.obs) { o.disconnect(); r.__cmuxMaskWatched = false; } st.obs = [];
+        for (const [e, was] of st.saved) { if (was[0]) e.style.setProperty('visibility', was[0], was[1]); else e.style.removeProperty('visibility'); } st.saved = new Map();
+        return { value: true, token };
+        """)
+
+    /// Before each native key of a keyed `type`: the focused element must still take text, or a key could
+    /// reach a page shortcut (a field that closed or lost focus mid-word).
+    static let typeGuard = wrap(editableCheck + """
+        let el = document.activeElement; while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+        while (el && el.tagName === 'IFRAME') { let d = null; try { d = el.contentDocument; } catch (_) {} if (!d || !d.activeElement) break; el = d.activeElement; }
+        if (!cmuxEditable(el)) { return { error: 'The field stopped taking text, so typing stopped', code: 'not_editable' }; }
         return { value: true };
         """)
 
-    static let captureUnmask = wrap("""
-        const st = window.__cmuxMask; if (!st || st.n === 0) { return { value: true }; }
-        st.n--; if (st.n > 0) { return { value: true }; }
-        for (const [o, r] of st.obs) { o.disconnect(); r.__cmuxMaskWatched = false; } st.obs = [];
-        for (const [e, was] of st.saved) { if (was[0]) e.style.setProperty('visibility', was[0], was[1]); else e.style.removeProperty('visibility'); } st.saved = new Map();
-        return { value: true };
-        """)
+    static let editableCheck = """
+        const cmuxEditable = (e) => !!e && !e.disabled && !e.readOnly && (e.isContentEditable || e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && !/^(button|submit|reset|checkbox|radio|image|file|range|color|hidden)$/i.test(e.type || 'text')));
+
+        """
 
     static func text(_ selector: String, _ text: String?) -> String {
         wrap(find(selector) + "return { value: el.innerText ?? el.textContent ?? '' };")
