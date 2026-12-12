@@ -253,4 +253,18 @@ public nonisolated struct AgentHomeFill: Sendable, Equatable {
         self.home = home
         self.workspace = workspace
     }
+
+    /// The folder id of a page no workspace holds (``unheld(in:)``). Never a workspace key: those
+    /// are lowercased UUIDs and `home`.
+    public static let unheldID = "no-workspace"
+
+    /// The agent-home fill of a page no tab store wired (a prewarmed New Tab spare, parked before
+    /// any tab adopts it): `<base>/no-workspace`. Such a page still starts the hidden Cloud
+    /// sessions its New Tab context reads (GitHub picker, Cloud catalog, Cloud machines, Cloud
+    /// prewarm: `session/new` with `noProject`). With no workspace there was no folder to fill and
+    /// the relay refused each one with `path.no_start_folder` (Leo's NIGHTLY, 2026-12-05 and 06: dozens
+    /// per launch, which the nightly updater counted as a broken build). Nil when `home` is nil.
+    public static func unheld(in home: AgentHome?) -> AgentHomeFill? {
+        home.map { AgentHomeFill(home: $0, workspace: unheldID) }
+    }
 }

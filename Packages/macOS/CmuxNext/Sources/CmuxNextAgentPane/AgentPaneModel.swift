@@ -336,6 +336,17 @@ public final class AgentPaneModel {
     /// The workspace's agent-home folder (AGENT-CWD-FOR-FOLDERLESS-WORKSPACE): a root once it
     /// exists, and where a new chat starts when the workspace has no folder (no other root).
     @ObservationIgnored public var workspaceAgentHome: (@MainActor () -> AgentHomeFill?)?
+
+    /// The agent-home fill the relay gives a `session/new` with no folder: the store's answer,
+    /// else the workspace's. A page no tab store wired (``workspaceAgentHome`` nil: a parked New Tab
+    /// spare) gets the shared ``AgentHomeFill/unheld(in:)`` folder, never nil, so its hidden
+    /// project-less Cloud starts are not refused with `path.no_start_folder`. A wired page keeps
+    /// its workspace's own folder (or nil, refused, while no workspace holds it). Never the home folder.
+    func startAgentHome(standard: AgentHome? = AgentHome.standard) -> AgentHomeFill? {
+        if let answer = startFolders.answer?.agentHomeFill { return answer }
+        guard let workspaceAgentHome else { return AgentHomeFill.unheld(in: standard) }
+        return workspaceAgentHome()
+    }
     /// Where this pane's new chat starts: the store's answer and its rules (cx-9aps).
     @ObservationIgnored public let startFolders = AgentPaneStartFolders()
     /// Makes and keeps the JSON text of the New Tab context's shared part (``AgentPaneNewTabText``): the app gives
@@ -479,7 +490,7 @@ public final class AgentPaneModel {
         transport.gestureRoots = { [weak self] in self?.gestureRoots() ?? [] }
         transport.primaryRoot = { [weak self] in self?.primaryRoot() }
         transport.inheritedFolders = { [weak self] in self?.inheritedFolders() ?? [] }
-        transport.agentHome = { [weak self] in self?.startFolders.answer?.agentHomeFill ?? self?.workspaceAgentHome?() }
+        transport.agentHome = { [weak self] in self?.startAgentHome() }
         if let sessionId { transport.sessions.add(sessionId) }
         transport.requestModeConfirmation = { [weak self] asked, answer in
             guard let onConfirmMode = self?.onConfirmMode else { return answer(false) }
