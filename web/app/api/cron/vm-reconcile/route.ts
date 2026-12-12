@@ -26,12 +26,22 @@ export async function GET(request: Request): Promise<Response> {
     try {
       // Machines the provider reports gone get their coderouter tokens revoked.
       const result = await runVmWorkflow(reconcileVmProviderStatuses({ modelPlane: vmModelPlaneRevoker(), teamDirectory: vmTeamDirectory() }));
-      return Response.json({
+      const teamTunnels = result.teamTunnelReconciliation;
+      const revocationIncomplete = teamTunnels !== undefined && (teamTunnels.failed > 0 || teamTunnels.incomplete);
+      if (revocationIncomplete) {
+        reportCronFailure("vm-reconcile", new Error("Team tunnel reconciliation incomplete"), teamTunnels, {
+          stage: "team_tunnel_reconcile",
+        });
+      }
+      const response = Response.json({
         ok: true,
         ...result,
         staleTunnels: await reapTunnels(),
         stackSessionRevocations: await retryStackSessionRevocations(),
       });
+      // A partial revocation must fail the monitor even though the other VM
+      // reconciliation work completed and the HTTP response remains available.
+      return revocationIncomplete ? { response, checkInStatus: "error" as const } : response;
     } catch (err) {
       reportCronFailure("vm-reconcile", err);
       return Response.json({ error: "vm_reconcile_failed" }, { status: 500 });
