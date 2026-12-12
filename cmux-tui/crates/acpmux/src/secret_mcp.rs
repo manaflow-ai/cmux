@@ -45,12 +45,15 @@ fn all_tools() -> Value {
     json!([
         {
             "name": "request_secret",
-            "description": "Ask the user for a secret (an API key, a token, a password) on a private card in cmux. The user types it there; you never see the value. The call waits until the user fills or declines the card (it closes after 15 minutes, or with your turn); inside a cmux_exec script it waits at most 10 minutes, so call it in a script of its own. Returns a one-use secretRef for this chat's folder, good for an hour: pass it to run_with_secret to run one command with the secret in an environment variable. When the user also kept it as a key, keptAs names it: later commands get it with `cmux keys use NAME -- CMD`, without asking again. Never ask for a secret in chat.",
+            "description": "Ask the user for a secret (an API key, a token, a password) on a private card in cmux. The user pastes it there; you never see the value. Use this instead of asking the user to copy a token or reading the clipboard. To have it land in a file your tools read, pass saveTo. The call waits until the user fills or declines the card (it closes after 15 minutes, or with your turn); inside a cmux_exec script it waits at most 10 minutes, so call it in a script of its own. Returns a one-use secretRef for this chat's folder, good for an hour: pass it to run_with_secret to run one command with the secret in an environment variable. When the user also kept it as a key, keptAs names it: later commands get it with `cmux keys use NAME -- CMD`, without asking again. Never ask for a secret in chat.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "name": {"type": "string", "description": "The environment variable the secret goes in, e.g. STRIPE_API_KEY."},
-                    "reason": {"type": "string", "description": "One sentence the card shows: what you will use it for."}
+                    "reason": {"type": "string", "description": "One sentence the card shows: what you will use it for."},
+                    "saveTo": {"type": "string", "description": "An env file in your machine's home folder (e.g. ~/.secrets/slack.env) the value is written into as NAME=value (mode 0600, an older NAME line replaced). The card shows the file; you get savedTo and a fingerprint back, never the value. Then source the file in the command that needs it."},
+                    "hint": {"type": "string", "description": "One line the card shows: where the user finds the value, e.g. \"Slack app > Basic Information > App-Level Tokens\"."},
+                    "url": {"type": "string", "description": "The https page where the user gets the value; the card offers to open it."}
                 },
                 "required": ["name", "reason"]
             }
@@ -173,6 +176,8 @@ async fn call(daemon: &Client, session: &str, params: &Value) -> Value {
             method::MUX_SECRET_REQUEST,
             json!({
                 "name": arguments["name"], "reason": arguments["reason"],
+                "saveTo": field(&arguments, "saveTo"), "hint": field(&arguments, "hint"),
+                "url": field(&arguments, "url"),
             }),
         ),
         Some("request_elevation") => (
@@ -216,6 +221,15 @@ async fn call(daemon: &Client, session: &str, params: &Value) -> Value {
                 "The user declined to connect this server.".to_owned()
             } else if result["declined"] == true {
                 "The user declined to give this secret.".to_owned()
+            } else if let Some(file) = field(&result, "savedTo").as_str() {
+                format!(
+                    "The user gave {name}; it is saved in {file} as {name}=… (fingerprint {print}). \
+                     Use it from that file in the command that needs it (`set -a; . {file}; set +a`); \
+                     never print it. secretRef {secret_ref} also runs one command with it.",
+                    name = field(&result, "name").as_str().unwrap_or("the secret"),
+                    print = field(&result, "fingerprint").as_str().unwrap_or("?"),
+                    secret_ref = field(&result, "secretRef").as_str().unwrap_or("?"),
+                )
             } else if *field(&result, "connect") == "signInNeeded" {
                 format!(
                     "The user approved {} (scope {}). The server needs a sign-in before it lists tools: \

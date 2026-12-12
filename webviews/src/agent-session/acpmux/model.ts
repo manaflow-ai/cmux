@@ -1144,6 +1144,12 @@ export type AcpmuxSecretAsk = {
   secretId: string;
   name: string;
   reason: string;
+  /// Where the person finds it (one line) and the https page that gives it, when the agent named them.
+  hint?: string;
+  url?: string;
+  /// The env file on the agent's machine (`host`) the value is written to (`request_secret`'s saveTo).
+  saveTo?: string;
+  host?: string;
   /// A sudo card (acpmux `hub/elevation.rs`, `elevation_request`): exact argv, machine, time limit.
   /// Answered by the same `secret_submit`, with the password.
   elevation?: { argv: string[]; host: string; timeoutSecs?: number };

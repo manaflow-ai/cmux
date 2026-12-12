@@ -9863,6 +9863,10 @@ export class AcpmuxDirectClient {
         secretId: String(msg.secretId ?? ""),
         name: String(msg.name ?? ""),
         reason: String(msg.reason ?? ""),
+        ...(typeof msg.hint === "string" && msg.hint ? { hint: msg.hint } : {}),
+        ...(typeof msg.url === "string" && msg.url.startsWith("https://") ? { url: msg.url } : {}),
+        ...(typeof msg.saveTo === "string" && msg.saveTo ? { saveTo: msg.saveTo } : {}),
+        ...(typeof msg.host === "string" && msg.host ? { host: msg.host } : {}),
       };
     else if (event.kind === "elevation_request")
       this.pendingSecret = {

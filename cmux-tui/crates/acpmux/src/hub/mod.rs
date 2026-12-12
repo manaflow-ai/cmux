@@ -422,6 +422,7 @@ mod route_switch;
 pub(crate) mod row_log;
 mod rows_source;
 pub mod rules;
+mod secret_save;
 mod secrets;
 mod seen;
 #[cfg(test)]

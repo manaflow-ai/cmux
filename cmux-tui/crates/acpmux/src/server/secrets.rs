@@ -121,7 +121,7 @@ async fn handle(
             refuse_unless_unix(conn, "asking for a secret")?;
             let name = str_param(params, "name").unwrap_or_default();
             let reason = str_param(params, "reason").unwrap_or_default();
-            hub.request_secret(&session, name, reason).await
+            hub.request_secret(&session, name, reason, params).await
         }
         // A sudo card (`hub/elevation.rs`): the agent asks over the unix socket, and the person
         // answers it with `secret_submit` like any private card.
@@ -155,11 +155,25 @@ async fn handle(
             if !conn.is_person() && !hub.card_answer_signed(&session, id, value.is_some(), params) {
                 return Err(crate::hub::person::person_required("filling a secret card"));
             }
-            // Kept before the card is answered: a store that refuses leaves the card open.
+            // Saved to the card's file (`saveTo`) and kept before the card is answered: a file or a
+            // store that refuses leaves the card open.
+            let saved = match &value {
+                Some(value) => hub.save_card_value(&session, id, value).await?,
+                None => None,
+            };
+            // A save already on disk when the answer then fails stays there: the error says so,
+            // so the person knows where their value is.
+            let said = |e: RpcError| match &saved {
+                Some(file) => RpcError::invalid_params(format!(
+                    "{} (the value was already written to {file})",
+                    e.message
+                )),
+                None => e,
+            };
             if let (Some(key), Some(value)) = (keep_as, &value) {
-                hub.keep_card_value(&session, id, key, value).await?;
+                hub.keep_card_value(&session, id, key, value).await.map_err(said)?;
             }
-            hub.submit_secret(&session, id, value)?;
+            hub.submit_secret(&session, id, value).map_err(said)?;
             Ok(json!({}))
         }
         _ => {
