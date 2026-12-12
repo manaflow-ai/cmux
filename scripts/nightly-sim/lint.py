@@ -21,6 +21,8 @@ Rules (each one a class of break the expression evaluator in expr.py makes preci
 - Every other .github/workflows/nightly*.yml or nightly*.yaml is read for script-missing and action-missing too (sibling_findings):
   a PR that removes or moves a script any nightly workflow starts fails here, not at the next nightly.
 - label-not-live (with --runners or --runners-gh): a literal runs-on label no live runner carries.
+- cms-default-keychain, git-net-unbounded (hazards.py): host-environment breaks in the text the steps run (a profile
+  decode that needs a default keychain; a git network read with no time bound in a step with no timeout-minutes).
 - actionlint (with --actionlint BIN): actionlint's findings for this file, reported; they fail the lint only with
   --actionlint-strict (workflow-file-lint.yml already gates new actionlint findings).
 
@@ -41,6 +43,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import expr  # noqa: E402
+import hazards  # noqa: E402
 import sim  # noqa: E402
 
 NEEDS_REF = re.compile(r"\bneeds\.([A-Za-z0-9_-]+)(?:\.outputs\.([A-Za-z0-9_-]+))?")
@@ -485,6 +488,7 @@ def main(argv=None) -> int:
         if live is None:
             print("label-not-live: not checked (gh could not list the repository's runners)", file=sys.stderr)
     findings = lint(wf, args.root.resolve(), live)
+    findings += hazards.hazards(wf, args.root.resolve())
     # The reusable workflows it calls, each read the same way.
     for job_name, job in wf["jobs"].items():
         uses = job.get("uses") if isinstance(job, dict) else None

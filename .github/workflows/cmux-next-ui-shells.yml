@@ -311,7 +311,7 @@ jobs:
         with:
           name: ui-gallery-shots
           path: ${{ steps.shoot.outputs.shots }}
-          retention-days: 30
+          retention-days: 7  # retention-class: publish
 
       - name: Diff against the base's newest shots
         if: ${{ steps.shoot.outputs.shots != '' && github.event_name != 'push' }}
@@ -339,4 +339,4 @@ jobs:
         with:
           name: ui-gallery-diff
           path: ${{ env.diff }}
-          retention-days: 14
+          retention-days: 3  # retention-class: report
