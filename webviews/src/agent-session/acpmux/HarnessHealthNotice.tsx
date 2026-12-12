@@ -5,7 +5,14 @@ import type { CloudSignIn as CloudSignInActions } from "./cloudAgentLogin";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { useT } from "./i18n";
 import { useNoticeTurn } from "./noticeSlotModel";
-import { type HarnessHealth, needsLogin, skip, type UpdateOffer, skipped } from "./harnessHealthNoticeModel";
+import {
+  type HarnessHealth,
+  needsLogin,
+  skip,
+  type UpdateOffer,
+  skipped,
+  updatedVersion,
+} from "./harnessHealthNoticeModel";
 
 type Open = (params: { kind: "terminal"; text: string; cwd?: string; run: true }) => void;
 /// The host's calls (`callNative`): `harness.update {id}` -> `{ok, version?, error?}` (it waits for
@@ -132,7 +139,6 @@ function HarnessHealthNoticeView({
   if (!(kind || state) || !key || key === dismissed) return null;
   const run = (text: string) => open({ kind: "terminal", text, ...(cwd ? { cwd } : {}), run: true });
   const id = health.id;
-  const latest = health.latest ?? "";
   // The updater's own words are Details; none is no Details, never a stand-in sentence there.
   const failed = (error: string) => setProgress({ key, phase: "failed", error });
   // `reply`: an update the model menus' Update all already asked of the host, for this agent.
@@ -141,11 +147,12 @@ function HarnessHealthNoticeView({
     (reply ?? native("harness.update", { id })).then(
       (value) => {
         const reply = record(value);
-        if (reply.ok === true)
+        const version = updatedVersion(reply, offerVersion);
+        if (version)
           setProgress({
             key,
             phase: "updated",
-            version: typeof reply.version === "string" && reply.version ? reply.version : latest,
+            version,
           });
         else failed(typeof reply.error === "string" ? reply.error.trim() : "");
       },
@@ -177,7 +184,7 @@ function HarnessHealthNoticeView({
   actions.current = {
     start: startUpdate,
     skip: () => {
-      skip(id, latest);
+      skip(id, offerLatest);
       setDismissed(key);
     },
   };

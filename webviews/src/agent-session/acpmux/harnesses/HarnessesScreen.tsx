@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEscapeCloses } from "../../../ui/escapeDismiss";
 import { AgentMark } from "../../shared/AgentMark";
 import { WaitSpinner } from "../conversation/WaitSpinner";
-import { type HarnessHealth, needsLogin } from "../harnessHealthNoticeModel";
+import { confirmedLogin, type HarnessHealth } from "../harnessHealthNoticeModel";
 import { type StringKey, useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import type { AcpmuxSnapshot } from "../model";
@@ -163,6 +163,7 @@ export function HarnessesScreen({
     const ids = waiting.split("\n");
     const checked = (id: string) => needsOf[id] ?? id;
     const ends = Date.now() + SIGN_IN_WAIT_MS;
+    let live = true;
     let busy = false;
     const timer = setInterval(() => {
       if (busy) return;
@@ -175,18 +176,23 @@ export function HarnessesScreen({
         ids.map((id) =>
           callNative("harness.health", { id: checked(id), refresh: true })
             .then((reply) => {
-              if (!needsLogin(remember(checked(id), reply)?.auth)) mark(id, undefined);
+              const health = (reply as { health?: HarnessHealth } | null)?.health;
+              if (!live || !confirmedLogin(health, checked(id))) return;
+              remember(checked(id), reply);
+              mark(id, undefined);
             })
             .catch(() => {
-              remember(checked(id), { health: { id: checked(id), auth: "unknown" } });
-              mark(id, undefined);
+              // Keep the last signed-out evidence and retry within the same bounded wait.
             }),
         ),
       ).finally(() => {
         busy = false;
       });
     }, signInPollMs);
-    return () => clearInterval(timer);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
   }, [callNative, mark, needsOf, remember, waiting, signInPollMs]);
   useEscapeCloses(true, onClose);
   /// The harness a row's checks ask about: the one it needs, else its own.
