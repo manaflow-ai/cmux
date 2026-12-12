@@ -241,6 +241,14 @@ Main’s rolling rule defaults to one slot. Enable `NIGHTLY_NEXT_SLOTS=2` only a
 
 The pick accepts a census up to 50 min old (CENSUS_MAX_AGE_SECONDS), not the pool's 5 min: vars are read when the run starts and the pick runs after resolve (~13 min), so on 2026-11-22 runs 44990363506, 44992267457 and 44993740115 read censuses 30, 36 and 23 min old, every pick fell back to the label alone in nightly-next-one-push-cmux15, and the second build waited for the first (run 44992267457 waited 6 min at the slot, left it, and its retry fed 8ff8e496 56 min after landing). Who holds each host still comes from the live jobs listing.
 
+
+A fresh manual NEXT publish uses the same source reservation as pushes and loop retries.
+It reserves the resolved SHA after packaging the unsigned app, then holds it through
+split signing and publication. A failed-job rerun reacquires for its current attempt
+and checks the required public appcasts before signing. The `force` dispatch input
+allows rebuilding a source the appcasts already carry. The `ManualSourceAdmission`
+tests in `tests/test_nightly_trusted_routing.py` exercise the route and the rerun.
+
 ## note-34
 
 Above `run-name: >-` in `.github/workflows/nightly.yml`.
