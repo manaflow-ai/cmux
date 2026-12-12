@@ -22,7 +22,7 @@ Common keys:
 | The person says | Key | Values |
 | --- | --- | --- |
 | dark mode, light mode | `appearance.mode` | `dark`, `light`, `system` |
-| theme, colors | `appearance.theme` | `light:<theme>,dark:<theme>`; one theme name goes into its own light or dark slot (`cmux settings explain appearance.theme`) |
+| theme, colors | `appearance.theme` | a theme name (`cmux settings explain appearance.theme`) |
 | terminal font size | `terminal.fontSize` | points, 4-96 |
 | terminal font | `terminal.fontFamily` | a font name |
 | app or chat font | `appearance.appFont`, `agentPane.display.font.size` | see explain |
