@@ -939,6 +939,18 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let heldNewest = newerEdge == .end
         edge = newEdge
         newerEdge = newNewerEdge
+        // A list follows its newest row only while it holds it (the rule a person's move applies in
+        // `scrollViewDidScroll`): a windowed model that left its newest rows on disk has a newer-edge
+        // spinner at the end of the rows shown, not the newest row. Still following then, an update
+        // took no anchor and the `.up` list stayed on the end of the rows shown, so rows the window
+        // brought back below the reader moved them by their whole height (PagedList stress run
+        // 48981473317, STRESS-up-fast-huge: `@n`, the reader moved 5398 pt, follows=true, rows=300).
+        // The update keeps the reader instead; a jump to the newest rows (`jumpToNewest`) lands
+        // with the newest edge held, so it still follows.
+        if newerEdge != .end, followsNewest {
+            followsNewest = false
+            heldHeight = 0
+        }
         guard newOrder != order || newShape != shape || !changed.isEmpty || !changedHeads.isEmpty
             || edgeChanged || newerEdgeChanged || !loaded else { return }
         let rowsChanged = newOrder != order || newShape != shape
