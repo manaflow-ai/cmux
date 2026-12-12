@@ -454,6 +454,19 @@ def test_publish_nightly_variant_parallel_download_has_rc_budget():
         else:
             assert step_minutes == 10, (track, step_minutes)
 
+def test_case_arm_patterns_are_not_script_invocations():
+    # ci.yml's router lists paths in case arms (`a|scripts/ci/x.py|b)`); a pattern starts nothing (PR 80605).
+    w = wf({"name": "Route", "run": (
+        'case "$path" in\n'
+        '  scripts/ci/not-here.py|scripts/ci/not-here-either.sh)\n'
+        '    routed=true\n'
+        '    ;;\n'
+        'esac\n')})
+    assert "script-missing" not in rules(w), rules(w)
+    w = wf({"name": "Run", "run": "true && scripts/ci/not-here.sh\n"})
+    assert "script-missing" in rules(w), rules(w)
+
+
 if __name__ == "__main__":
     import time
 

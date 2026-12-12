@@ -3186,6 +3186,55 @@ def test_workflow_only_pr_uses_trusted_base_without_product_work() -> None:
     ]
 
 
+def test_trusted_router_stages_pbx_reader_only_from_base() -> None:
+    script = detect_step_script()
+    start = script.index("# The PBX reader is a sibling")
+    end = script.index("# The router derives macOS", start)
+    stage = script[start:end]
+    for has_parser in (False, True):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            env = git_fixture_env.fixture_env()
+            repo = git_fixture_env.init_repo(root / "repo", env=env)
+            trusted = root / "trusted"
+            (trusted / "scripts/ci").mkdir(parents=True)
+            parser = repo / "scripts/ci/xcode_pbx.py"
+            parser.parent.mkdir(parents=True, exist_ok=True)
+            (repo / "scripts/ci/router.py").write_text("# base router\n")
+            if has_parser:
+                parser.write_text("# base parser\n")
+
+            def git(*args: str) -> str:
+                return subprocess.check_output(["git", *args], cwd=repo, env=env, text=True).strip()
+
+            git("add", ".")
+            git("-c", "user.name=CI", "-c", "user.email=ci@example.test", "commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            parser.write_text("# head parser\n")
+            git("add", ".")
+            git("-c", "user.name=CI", "-c", "user.email=ci@example.test", "commit", "-qm", "head")
+            result = subprocess.run(
+                ["bash", "-eu", "-c", stage + '\nprintf "%s" "$trusted_ok"'],
+                cwd=repo, env={**env, "trusted_ok": "true", "trusted_base": base,
+                               "trusted_root": str(trusted)},
+                check=True, capture_output=True, text=True,
+            )
+            assert result.stdout == "true"
+            staged = trusted / "scripts/ci/xcode_pbx.py"
+            assert staged.exists() == has_parser
+            if has_parser:
+                assert staged.read_text() == "# base parser\n"
+
+
+def test_pbx_reader_only_change_is_routing_policy() -> None:
+    result, outputs = run_detect_step_for_paths(["scripts/ci/xcode_pbx.py"])
+    assert "CI routing-policy-only PR; skipping product-area CI." in result.stdout
+    assert outputs == [
+        "macos=false", "web=false", "agent_session_web=false",
+        "swift_packages=false", "release_build=false",
+    ]
+
+
 # PR #14141's diff: the detector, its tests, and the detect step of ci.yml's
 # `changes` job. Run 35956687867 queued the Mac standalone lanes, among them
 # `remote-daemon-macos-tests`, on the Mac pool for it.
