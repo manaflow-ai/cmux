@@ -145,7 +145,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { appStartDetail } from "./cloud-chat-matrix.ts";
-import { startV2First, V2_SIZE, v2CallAs, v2CreateThread, v2Delete, v2Exec, v2FirstTextMarks, v2Prewarm, v2Reply, v2Serves, v2WaitThread, v2ClaimReady, v2WriteFile } from "./cloud-journey-v2-start.ts";
+import { startV2First, V2_SIZE, v2CallAs, v2CreateThread, v2Delete, v2Exec, v2FirstTextMarks, v2Prewarm, v2StageMarks, v2Reply, v2Serves, v2WaitThread, v2ClaimReady, v2WriteFile } from "./cloud-journey-v2-start.ts";
 import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMPT as MEMORY_PROMPT, push as memoryPush, PUSH_STEP as MEMORY_PUSH_STEP, REPLY_STEP as MEMORY_REPLY_STEP, replyNamesCodeword } from "./cloud-memory-codeword.ts";
 import { collectGuestDiagnostics, guestFailedStep, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
 import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkJobReading, FORK_JOB, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
@@ -330,7 +330,7 @@ export type Status = "pass" | "fail" | "skip";
  * (stub_replay_ttft_ms, journeyStubScript) the model term is the captured real one, so our_path_ms is judged hourly
  * with no Claude login; the real leg checks the model term.
  */
-export type FirstTextFields = { create_marks_ms?: Record<string, number>; create_to_first_text_ms?: number; our_path_ms?: number; model_ms?: number; stub_replay_ttft_ms?: number; guest_ms?: Record<string, number>; route_ms?: Record<string, number>; reserved_hit?: boolean };
+export type FirstTextFields = { create_marks_ms?: Record<string, number>; create_to_first_text_ms?: number; our_path_ms?: number; model_ms?: number; stub_replay_ttft_ms?: number; guest_ms?: Record<string, number>; route_ms?: Record<string, number>; stage_marks?: Record<string, number | string | boolean>; reserved_hit?: boolean };
 export type Step = { step: string; status: Status; ms: number; detail: string; fields?: FirstTextFields; call?: StepCall };
 
 /** One runner monotonic clock, from the create call. Reused machines have no create measurement. */
@@ -340,6 +340,7 @@ export class FirstTextTiming {
   private onGuest: Record<string, number> = {};
   private onRoute: Record<string, number> = {};
   private replayTtft: number | undefined;
+  private onStages: Record<string, number | string | boolean> = {};
   constructor(private readonly clock = () => performance.now()) {}
   /** A part as the guest timed it (its own clock, without the exec route's trip): `guest_ms` beside the marks. */
   guest(part: string, ms: number | null): void {
@@ -353,12 +354,17 @@ export class FirstTextTiming {
   stubReplay(ttftMs: number | null | undefined): void {
     if (typeof ttftMs === "number" && Number.isFinite(ttftMs) && ttftMs > 0) this.replayTtft = Math.round(ttftMs);
   }
+  /** The server's split of the machine's make (v2StageMarks): `stage_marks` beside the marks. */
+  stages(split: Record<string, number | string | boolean>): void {
+    for (const [k, v] of Object.entries(split)) if (!(k in this.onStages)) this.onStages[k] = v;
+  }
   /** Forget every mark: a create the team's machine cap refused (createWithRoom) is asked again, and the clock starts at that ask. */
   reset(): void {
     this.start = undefined;
     this.marks = {};
     this.onGuest = {};
     this.onRoute = {};
+    this.onStages = {};
   }
   /** A mark timed elsewhere and placed on this clock (a v2 start's server marks, v2FirstTextMarks): ms since create. */
   at(phase: string, ms: number): void {
@@ -385,6 +391,7 @@ export class FirstTextTiming {
       ...(this.replayTtft !== undefined ? { stub_replay_ttft_ms: this.replayTtft } : {}),
       ...(Object.keys(this.onGuest).length ? { guest_ms: { ...this.onGuest } } : {}),
       ...(Object.keys(this.onRoute).length ? { route_ms: { ...this.onRoute } } : {}),
+      ...(Object.keys(this.onStages).length ? { stage_marks: { ...this.onStages } } : {}),
     };
   }
 }
@@ -4322,7 +4329,7 @@ export type ProbeExtra = {
   /** How the chat started: "v2" (the cloud-v2 standby claim, cloud-journey-v2-start.ts) or "v1" (the machine create). */
   start_via?: "v2" | "v1";
   /** The v2 start's own facts: its control-plane path (pool, warm, cold), whether it took the standby it asked for, the wait. */
-  v2_start?: { path: string | null; took_standby: boolean; standby_state: string; standby_wait_ms: number; stub_ms?: number; claim_readback?: boolean; fallback?: string } | null;
+  v2_start?: { path: string | null; took_standby: boolean; standby_state: string; standby_wait_ms: number; stub_ms?: number; claim_readback?: boolean; fallback?: string; stages?: Record<string, number | string | boolean> } | null;
   spare_fallback?: string | null;
   spare_skips?: Record<string, number> | null;
   claimed_spare?: boolean | null;
@@ -8192,13 +8199,18 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const { marks, first_token, stub_ms } = v2FirstTextMarks({ created, claim: claimed.marks, claimed: claimedAt, stubbed, startSent, startAnswered, chat: firstText.marks });
         for (const [phase, ms] of Object.entries(marks)) J.firstText.at(phase, ms);
         if (first_token !== null) J.firstText.guest("first_token", first_token);
+        // The driver's make split lands on the thread that took the machine at its session start, after the claim read
+        // back: read thread one again now (never fatal), then thread two's, which carries it if thread one's did not.
+        const claimAfter = await v2WaitThread(call, claim.id, () => true, { budgetMs: 0 }).catch(() => null);
+        const stages = v2StageMarks(claimAfter?.marks, claimed.marks, firstText.marks);
+        J.firstText.stages(stages);
         const path = claimed.marks.path ?? null;
         const tookStandby = Boolean(standby.machineId && standby.machineId === v2Machine);
         probeExtra.start_via = "v2";
         // stub_ms: the journey's stub write, outside the first-text clock; wall time from create is first_text + stub_ms.
-        probeExtra.v2_start = { path, took_standby: tookStandby, standby_state: standby.state, standby_wait_ms: standby.waited_ms, stub_ms, claim_readback: readback };
+        probeExtra.v2_start = { path, took_standby: tookStandby, standby_state: standby.state, standby_wait_ms: standby.waited_ms, stub_ms, claim_readback: readback, stages };
         probeExtra.claimed_spare = tookStandby;
-        pending.push({ step: "create machine", status: "pass", ms: created, detail: `v2 start: POST /v1/threads answered in ${created} ms; machine claimed ${claimed.marks.machine_claimed ?? "?"} ms, ready ${claimed.marks.machine_ready ?? "?"} ms, path ${path ?? "?"}${tookStandby ? ", the standby it asked for" : standby.machineId ? ", not the standby it asked for" : ""}` });
+        pending.push({ step: "create machine", status: "pass", ms: created, detail: `v2 start: POST /v1/threads answered in ${created} ms; machine claimed ${claimed.marks.machine_claimed ?? "?"} ms, ready ${claimed.marks.machine_ready ?? "?"} ms, path ${path ?? "?"}${tookStandby ? ", the standby it asked for" : standby.machineId ? ", not the standby it asked for" : ""}; stages ${Object.entries(stages).map(([k, v]) => `${k}=${v}`).join(" ") || "unsaid"}` });
         pending.push({ step: "model stub on the machine", status: "pass", ms: stubbed - claimedAt, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, written through v2 exec after the claim; ${stub_ms} ms outside the first-text clock (v2_start.stub_ms)` });
         pending.push({ step: "send chat", status: "pass", ms: startAnswered - startSent, detail: `${prompt.slice(0, 80)} (v2 POST /v1/threads on the claimed machine, prompt with the start)` });
         pending.push({ step: "reply", status: "pass", ms: replyAt - startAnswered, detail: reply.text.slice(0, 280) });

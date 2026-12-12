@@ -180,6 +180,29 @@ export async function v2Delete(call: V2Call, threads: string[], machine: string 
   return out;
 }
 
+/** The control plane's own marks of a thread: everything else on its marks is the driver's split of the machine's make. */
+const CONTROL_MARKS = new Set(["received", "machine_claimed", "machine_ready", "session_sent", "session_ready", "prompt_sent", "first_text", "turn_end", "path"]);
+
+/**
+ * Where a v2 start's machine time went, as the server split it: the platform driver copies what it measured making
+ * (or waking) the machine onto the thread that took it (cmux-platform cmux-cloud-v2 prewarm.ts beforeSessionStart:
+ * reserve_ms, ensure_ms, exec_wait_ms, install_ms and their parts, spare, boot) and the standby feature says what the
+ * claim found (standby_state). Before this the journey kept only its first-text marks, so a start that waited on a
+ * standby still being made said when it ran and nothing about which stage held it. The first thread to name a
+ * key wins; numbers are rounded, short words and flags kept, anything else dropped.
+ */
+export function v2StageMarks(...marks: (V2Marks | Record<string, unknown> | null | undefined)[]): Record<string, number | string | boolean> {
+  const out: Record<string, number | string | boolean> = {};
+  for (const m of marks)
+    for (const [k, v] of Object.entries(m ?? {})) {
+      if (CONTROL_MARKS.has(k) || k in out) continue;
+      if (typeof v === "number" && Number.isFinite(v)) out[k] = Math.round(v);
+      else if (typeof v === "boolean") out[k] = v;
+      else if (typeof v === "string" && v.length <= 80) out[k] = v;
+    }
+  return out;
+}
+
 /**
  * The first-text marks of a v2 start, on the journey's clock (ms since the first thread's POST went out): the server's
  * marks are ms since it received each thread's POST, so a mark of thread two is placed at its own POST's send.
