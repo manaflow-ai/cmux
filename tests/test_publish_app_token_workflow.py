@@ -79,6 +79,15 @@ APP_TOKEN_EXEMPT = {
         "releases that R2 reservation with the nightly-next R2 keys when the signer did not adopt it; "
         "it writes nothing to a release"
     ),
+    "admit-manual-nightly-next-source": (
+        "the manual twin of admit-nightly-next-source (#77825): same reserve step under release-next with the "
+        "nightly-next R2 keys, for a manual publish that signs and publishes in separate jobs; it writes nothing "
+        "to a release"
+    ),
+    "release-manual-nightly-next-source": (
+        "releases the manual reservation with the nightly-next R2 keys after split publication "
+        "(nightly_next_signer_admission.py release); it writes nothing to a release"
+    ),
 }
 RELEASE_APP_SECRETS = ("CMUX_RELEASE_APP_ID", "CMUX_RELEASE_APP_KEY")
 # nightly-next-one builds before it publishes: its build steps' gh calls already wait through a rate limit
