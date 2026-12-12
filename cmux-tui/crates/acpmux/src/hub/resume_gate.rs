@@ -23,7 +23,7 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 /// The longest an orphan end waits for the chat's subagents before it goes anyway.
 const ORPHAN_WAIT: Duration = Duration::from_secs(45);
 /// How often the wait looks at the chat again.
-const TICK: Duration = Duration::from_millis(250);
+const TICK: Duration = Duration::from_millis(250); // timeout: orphan-resume polling stays responsive between checks
 
 static GATES: OnceLock<Mutex<HashMap<String, Arc<AsyncMutex<()>>>>> = OnceLock::new();
 

@@ -329,6 +329,6 @@ pub fn config_dir(env: &std::collections::BTreeMap<String, String>) -> Option<st
         })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hook_owned_settings_tests.rs"]
 mod tests;
