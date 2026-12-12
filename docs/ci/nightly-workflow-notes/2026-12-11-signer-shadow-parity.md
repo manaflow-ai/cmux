@@ -4,7 +4,7 @@ The signer design's step 3, "parity in shadow": the fleet's sign worker signs a 
 the signer, and the nightly compares it with the app its live step signed. Everything stays behind
 `vars.NIGHTLY_SIGNER_SHADOW == 'on'`, and nothing the shadow makes ships.
 
-- "Sign a copy on the fleet's sign workers (shadow)" (`mode: submit`, before any signing secret) uploads the
+- "Sign a copy on the fleet's sign workers (shadow)" (`mode: start`, joined by `mode: join` before any signing secret) uploads the
   unsigned app and submits `scripts/ci/nightly-sign-shadow.sh`. That script runs the live
   `scripts/sign-cmux-bundle.sh` with `CMUX_CODESIGN_TOOL` set to the signer's `codesign-via-signer`, so every
   `codesign --sign` call (one per helper, framework and app, with the same per-helper entitlements) is made by the
