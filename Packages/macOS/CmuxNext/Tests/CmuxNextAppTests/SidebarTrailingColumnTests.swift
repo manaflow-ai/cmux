@@ -109,6 +109,9 @@ import Testing
         }
     }
 
+    /// A compact or comfortable row's glyph centers on the whole row; an expanded row's centers on its title's
+    /// line, so a summary arriving late never moves it (Leo 2026-11-24: "we need to have more things decoupled
+    /// from possible shifts"; `WorkspaceRowView.textMetrics(head:)`).
     @Test(arguments: looks)
     func eachGlyphCentersVerticallyInItsRow(_ look: Look) throws {
         try Self.withDensity(look.density, textSize: look.textSize) {
@@ -117,8 +120,12 @@ import Testing
                 let row = try #require(sidebar.list.rowViews[.workspace(id)] as? WorkspaceRowView)
                 let glyph = try Self.glyph(sidebar, id)
                 let rowFrame = row.convert(row.bounds, to: sidebar.list)
-                #expect(abs(glyph.midY - rowFrame.midY) <= 0.5,
-                        "\(look.testDescription): \(id) glyph center y \(glyph.midY), row center y \(rowFrame.midY)")
+                let full = row.layoutBounds
+                let head = NSRect(x: full.minX, y: full.minY, width: full.width, height: full.height - row.statusHeight)
+                let titleLine = row.convert(NSPoint(x: 0, y: row.textMetrics(head: head).center), to: sidebar.list).y
+                let expected = look.density == .expanded ? titleLine : rowFrame.midY
+                #expect(abs(glyph.midY - expected) <= 0.5,
+                        "\(look.testDescription): \(id) glyph center y \(glyph.midY), expected \(expected) (row center y \(rowFrame.midY))")
             }
         }
     }
