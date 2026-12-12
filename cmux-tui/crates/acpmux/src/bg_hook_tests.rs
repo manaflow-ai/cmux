@@ -529,3 +529,16 @@ fn in_auto_mode_the_hook_changes_no_bash_call() {
     assert_eq!(pre("auto", send), None, "runs as asked");
     assert_eq!(pre("auto", json!({"tool_input": {"command": "git status"}})), None);
 }
+
+#[test]
+fn a_bg_reference_names_the_same_task_as_its_id() {
+    use super::task_id_from_ref;
+    assert_eq!(task_id_from_ref("bg:3f2a9c1d0e4b"), "bg-3f2a9c1d0e4b");
+    assert_eq!(task_id_from_ref(" bg-3f2a9c1d0e4b "), "bg-3f2a9c1d0e4b");
+    assert_eq!(task_id_from_ref("bg:bg-3f2a9c1d0e4b"), "bg-3f2a9c1d0e4b");
+    assert_eq!(task_id_from_ref("bg:"), "bg:");
+    assert_eq!(task_id_from_ref("helper:fix-ci"), "helper:fix-ci");
+    let stop = super::task_stop_answer(&serde_json::json!({
+        "tool_name": "TaskStop", "tool_input": {"task_id": "bg:3f2a9c1d0e4b"}}));
+    assert!(stop.is_some(), "TaskStop on a bg: reference gets the acpmux bg stop answer");
+}
