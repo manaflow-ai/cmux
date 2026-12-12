@@ -31,8 +31,34 @@ fn exported(rows: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// The app's `ActionID.paletteOnly` (ActionID+PaletteOnly.swift): no menu row, palette only.
-const PALETTE_ONLY: &[&str] = &["macScreen.open"];
+/// The app's `ActionID.paletteOnly`, read from the Swift source that owns it: actions with no menu
+/// row, offered only in the palette.
+fn palette_only() -> Vec<String> {
+    // affected-reads: Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionID+PaletteOnly.swift
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../../Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionID+PaletteOnly.swift",
+    );
+    let source = std::fs::read_to_string(&path).expect("ActionID+PaletteOnly.swift");
+    let line = source
+        .lines()
+        .find(|line| line.contains("static let paletteOnly: Set<ActionID> = ["))
+        .expect("ActionID+PaletteOnly.swift declares `static let paletteOnly: Set<ActionID> = [...]`");
+    let list = &line[line.find('[').expect("[") + 1..line.rfind(']').expect("]")];
+    list.split(',')
+        .map(|id| id.trim().trim_matches('"').to_owned())
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
+/// The palette-only read above finds the app's list, so the comparison below cannot drift from it.
+#[test]
+fn palette_only_reads_the_apps_list() {
+    let ids = palette_only();
+    assert!(!ids.is_empty(), "no id parsed from ActionID.paletteOnly");
+    for id in &ids {
+        assert!(cmux_action_catalog::find(id).is_some(), "palette-only {id} is not a catalog action");
+    }
+}
 
 const MARKERS: &str = "tests/awaiting-repin";
 
@@ -103,7 +129,7 @@ fn rust_menus_match_the_swift_export() {
     // Palette-only actions keep their rows in these trees, and the app hides them where it
     // renders a menu (`ActionRegistry+Menus`), but the Swift export never wrote them
     // (`ContextMenuCatalog`, ``ActionID/paletteOnly``, #76650): the rule, not the data, hides them.
-    hidden.extend(PALETTE_ONLY.iter().map(|id| (*id).to_owned()));
+    hidden.extend(palette_only());
     let mut rust_names = Vec::new();
     for menu in &menus {
         if menu.entries.is_empty() {
