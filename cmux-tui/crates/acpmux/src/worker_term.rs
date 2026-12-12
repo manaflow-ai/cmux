@@ -12,10 +12,12 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 /// macOS `loginwindow` executable path. Genuine logout or shutdown stops processes from `launchd`
 /// (pid 1), never `loginwindow`.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 const MACOS_LOGINWINDOW_PATH: &str =
     "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow";
 
 /// Whether a `ps` command string belongs to macOS `loginwindow`.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub(crate) fn is_loginwindow_command(command: &str) -> bool {
     let trimmed = command.trim();
     trimmed == MACOS_LOGINWINDOW_PATH
@@ -42,8 +44,11 @@ pub(crate) fn is_app_exit_subordinate_sweep(pid: i32) -> bool {
 
 #[cfg(target_os = "macos")]
 fn ps_command(pid: i32) -> Option<String> {
+    // bounded: /bin/ps -o command= -p <pid> reads one kernel process-table row and exits immediately.
     let output = std::process::Command::new("/bin/ps")
         .args(["-o", "command=", "-p", &pid.to_string()])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .output()
         .ok()?;
     if !output.status.success() {
