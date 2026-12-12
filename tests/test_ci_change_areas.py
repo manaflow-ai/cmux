@@ -6494,7 +6494,30 @@ def test_the_helper_walk_widens_a_narrow_sparse_checkout_before_it_searches() ->
     module._tree_is_complete.cache_clear()
 
 
+def _share_the_tree_index() -> None:
+    """Builds this repository's name index once, before the tests fork, and answers every classification of
+    this tree from it. The detector keeps an index only for a clean worktree; the fleet and CI lay cmux-infra's
+    scripts/ci over the checkout, so the tree reads dirty and each of ~100 tests that classify real paths
+    rebuilt it (661 test-seconds a run, mostly these reads, in forked workers that start cold). The tree does
+    not change during the run; a test's own fixture repository still builds its own."""
+    build = getattr(module, "_build_name_index", None)
+    if build is None:
+        return
+    index = build(str(ROOT))
+    if index is None:
+        return
+    unshared = module._name_index
+
+    def shared(root: str):
+        if root == str(ROOT) and module._naming_cache is not None:
+            return index
+        return unshared(root)
+
+    module._name_index = shared
+
+
 def _main() -> int:
+    _share_the_tree_index()
     names = sorted(name for name, value in globals().items() if name.startswith("test_") and callable(value))
     # Most of these tests wait on git and the router in subprocesses, so they
     # overlap well. Each runs in its own forked worker: a test that patches
