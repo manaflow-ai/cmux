@@ -323,13 +323,18 @@ class BaseRerunBoundTest(unittest.TestCase):
         self.assertIn("ci-step: no verdict: chk: base unknown", out)
 
     def test_a_file_the_cut_base_run_passed_is_still_the_changes_red(self):
-        base = "#!/usr/bin/env bash\necho '==> tests/test_a.py ok in 0.1s'\nsleep 30\nexit 1\n"
-        d = self.repo(base, self.HEAD)
-        p = self.run_wrapper(d, 12)
-        out = p.stdout + p.stderr
-        self.assertEqual(p.returncode, 1, out)
-        self.assertIn("tests/test_a.py", out)
-        self.assertNotIn("ci-step: no verdict", out)
+        # The preceding test retains a real deadline canary. Here exercise both
+        # watchdog terminal statuses with partial output, without another wait.
+        for status in (124, 137):
+            with self.subTest(status=status):
+                base = f"#!/usr/bin/env bash\necho '==> tests/test_a.py ok in 0.1s'\nexit {status}\n"
+                d = self.repo(base, self.HEAD)
+                p = self.run_wrapper(d, 120)
+                out = p.stdout + p.stderr
+                self.assertEqual(p.returncode, 1, out)
+                self.assertIn("this change turns these red", out)
+                self.assertIn("tests/test_a.py", out)
+                self.assertNotIn("ci-step: no verdict", out)
 
     def test_no_time_left_skips_the_base_rerun(self):
         d = self.repo("#!/usr/bin/env bash\necho ran > ran-on-base\nexit 1\n", self.HEAD)
@@ -358,7 +363,9 @@ class BaseRerunBoundTest(unittest.TestCase):
     def test_the_step_table_reads_no_verdict_as_a_skipped_step(self):
         sys.path.insert(0, str(ROOT / "scripts" / "ci"))
         import ci_steps  # noqa: PLC0415
-        d = self.repo("#!/usr/bin/env bash\nsleep 30\nexit 1\n", self.HEAD)
+        # The real timeout is covered above; this tests how the step runner
+        # interprets the wrapper's timeout verdict and required marker.
+        d = self.repo("#!/usr/bin/env bash\nexit 124\n", self.HEAD)
         # The margin leaves the wrapper time to say "no verdict" before the step's own kill at 30 s.
         step = ci_steps.Step(name="chk", job="linux", timeout=30,
                              run=f"cd {shlex.quote(str(d))} && NEW_RED_ONLY_MARGIN_S=12 bash {shlex.quote(str(WRAPPER))} "

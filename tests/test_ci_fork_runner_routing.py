@@ -1071,15 +1071,18 @@ def pull_request_only_job_lines(text: str) -> set[int]:
     except StopIteration:
         return set()
     found: set[int] = set()
-    job = None
+    excluded = False
     for index, line in enumerate(lines[start + 1:], start=start + 2):
         match = re.match(r"^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$", line)
         if match:
-            job = match.group(1)
+            # A job-level condition is constant throughout its source block.
+            # Prove exclusion once at the header; do not reparse its JSON
+            # event list for every line of an inline script.
+            excluded = never_outsider_condition(conditions.get(match.group(1), ""))
             continue
         if line and not line.startswith(" ") and not line.startswith("#"):
             break
-        if job is not None and never_outsider_condition(conditions.get(job, "")):
+        if excluded:
             found.add(index)
     return found
 
@@ -1791,6 +1794,32 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             with self.subTest(condition=condition):
                 self.assertEqual([e.split(" ", 1)[0] for e in outsider_runner_errors("x.yml", workflow(condition))],
                                  ["x.yml:6"])
+
+    def test_outsider_line_scan_proves_each_job_once_without_exempting_siblings(self) -> None:
+        insider = ("${{ inputs.enabled && (github.event_name == 'pull_request' || vars.X == '1' && "
+                   "contains(fromJSON('[\"push\",\"schedule\"]'), github.event_name)) }}")
+        text = ("on:\n  pull_request_target:\njobs:\n"
+                "  private:\n"
+                f"    if: {insider}\n"
+                "    runs-on: self-hosted\n"
+                "    steps:\n"
+                "      - run: |\n"
+                + "          echo fixture\n" * 1000
+                + "  public:\n"
+                "    runs-on: self-hosted\n"
+                "  uncertain:\n"
+                f"    if: {insider.replace('schedule', 'issue_comment')}\n"
+                "    runs-on: self-hosted\n"
+                "permissions:\n"
+                "  contents: read\n")
+        lines = text.splitlines()
+        first = lines.index("  private:") + 1
+        last = lines.index("  public:") + 1
+        with patch(__name__ + ".never_outsider_condition", wraps=never_outsider_condition) as prove:
+            self.assertEqual(pull_request_only_job_lines(text), set(range(first + 1, last)))
+            self.assertEqual(prove.call_count, 3)
+        self.assertEqual([e.split(" ", 1)[0] for e in outsider_runner_errors("x.yml", text)],
+                         [f"x.yml:{last + 1}", f"x.yml:{lines.index('  uncertain:') + 3}"])
 
     def test_outsider_workflow_may_select_owned_runners_only_when_every_job_is_gated(self) -> None:
         """A job that no fork-started run can start may use owned capacity.

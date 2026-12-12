@@ -424,23 +424,31 @@ def unresolved(files, hit) -> bool:
     return n in marks and what == line.strip()
 
 
+def classify_scratch_found(files, found) -> tuple[dict[str, list[int]], set[str]]:
+    """Report unresolved lines and flagged paths from one completed scratch scan.
+
+    An unresolved hit flags a path only when UNRESOLVED_ROWS names exactly those
+    lines; a real write always flags its path. Preserve each hit's order and
+    multiplicity in the unresolved report.
+    """
+    marks: dict[str, list[int]] = {}
+    flagged_paths: set[str] = set()
+    for hit in found:
+        if unresolved(files, hit):
+            marks.setdefault(hit[0], []).append(hit[1])
+        else:
+            flagged_paths.add(hit[0])
+    flagged_paths.update(p for p, lines in marks.items() if lines == UNRESOLVED_ROWS.get(p))
+    return marks, flagged_paths
+
+
 def unresolved_lines(files, found) -> dict[str, list[int]]:
-    """Per path of FILES, the lines of FOUND's unresolved hits."""
-    out: dict[str, list[int]] = {}
-    for h in found:
-        if unresolved(files, h):
-            out.setdefault(h[0], []).append(h[1])
-    return out
+    return classify_scratch_found(files, found)[0]
 
 
 def scratch_hits(files) -> set[str]:
-    """The paths of FILES flagged in a scratch repository: by a write the scan found, or by unresolved hits only
-    where UNRESOLVED_ROWS names that path with exactly those lines. An unresolved hit anywhere else flags nothing, so
-    a file read as unresolved by mistake is a miss (its row fails), never a pass."""
-    found = scratch_found(files)
-    marks = unresolved_lines(files, found)
-    return ({h[0] for h in found if not unresolved(files, h)}
-            | {p for p, lines in marks.items() if lines == UNRESOLVED_ROWS.get(p)})
+    """The paths flagged by a real scratch scan, with unresolved rows checked exactly."""
+    return classify_scratch_found(files, scratch_found(files))[1]
 
 
 # Where the bash oracle's mktemp makes its names, told by the oracle's own fake mktemp, never by watching the shared
@@ -485,6 +493,24 @@ def oracle_names():
         names.outside = sorted(n for n in names.made if not os.path.realpath(n).startswith(inside))
     finally:
         shutil.rmtree(private, ignore_errors=True)
+
+
+class ScratchClassificationTests(unittest.TestCase):
+    def test_each_hit_is_classified_once_without_weakening_unresolved_rows(self):
+        files = []
+        hits = [("scripts/shebang-unresolved", 1, "unresolved", "unresolved", 1),
+                ("scripts/extglob-only.sh", 2, "unresolved", "unresolved", 1),
+                ("scripts/env-split-expands", 1, "unresolved", "unresolved", 1),
+                ("scripts/env-split-expands", 1, "unresolved", "unresolved", 2),
+                ("scripts/mixed.sh", 1, "unresolved", "unresolved", 1),
+                ("scripts/mixed.sh", 2, "write", "write", 1)]
+        with mock.patch.object(sys.modules[__name__], "unresolved",
+                               side_effect=lambda _, hit: hit[2] == "unresolved") as classify:
+            marks, paths = classify_scratch_found(files, hits)
+        self.assertEqual(classify.call_args_list, [mock.call(files, hit) for hit in hits])
+        self.assertEqual(marks, {"scripts/shebang-unresolved": [1], "scripts/extglob-only.sh": [2],
+                                 "scripts/env-split-expands": [1, 1], "scripts/mixed.sh": [1]})
+        self.assertEqual(paths, {"scripts/shebang-unresolved", "scripts/mixed.sh"})
 
 
 class NoclobberSweep(unittest.TestCase):
@@ -586,8 +612,8 @@ class NoclobberSweep(unittest.TestCase):
         documents, continued lines, quotes across lines, case, arrays, a workflow's run block) in a scratch repo."""
         files = shell_tree.FILES
         # Which rows are unresolved, and at which line, is pinned: a row read as unresolved by mistake fails here.
-        self.assertEqual(unresolved_lines(files, scratch_found(files)), UNRESOLVED_ROWS)
-        found = scratch_hits(files)
+        marks, found = classify_scratch_found(files, scratch_found(files))
+        self.assertEqual(marks, UNRESOLVED_ROWS)
         self.assertEqual([p for p, _, unsafe in files if (p in found) != unsafe], [], "files the sweep got wrong")
 
     def test_a_bash_timeout_is_a_named_unavailable_answer(self):
