@@ -208,7 +208,7 @@ impl Holder {
 /// daemon to exit to bind it. A daemon from before the hand-over sends none: [`bind_kept`] waits.
 #[cfg(unix)]
 fn handed(port: u16) -> Option<TcpListener> {
-    let listener = crate::daemon::listener_handover::take_mcp_gateway()?;
+    let listener = crate::daemon_parts::listener_slots::take_mcp_gateway()?;
     let addr = listener.local_addr().ok()?;
     if addr.port() != port || !addr.ip().is_loopback() {
         return None;
@@ -607,7 +607,7 @@ pub async fn bind_at(
     };
     let port = listener.local_addr()?.port();
     #[cfg(unix)]
-    crate::daemon::listener_handover::offer_mcp_gateway(std::os::fd::AsFd::as_fd(&listener));
+    crate::daemon_parts::listener_slots::offer_mcp_gateway(std::os::fd::AsFd::as_fd(&listener));
     // The record is one daemon's memory and can be short, stale or lost; the configs the daemon
     // wrote are what the live harnesses dial. Both, so a chat whose port fell off the record is
     // served again.

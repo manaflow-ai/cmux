@@ -9,7 +9,7 @@
 //! - Every stop is counted with its cause in `daemon.stops.json`, per day. A stop it makes itself
 //!   writes its end first (`daemon.end.json`); a previous owner that wrote none and is gone died
 //!   (a crash, a kill, a power loss), and its death goes to `daemon.deaths.jsonl` naming what it
-//!   owned. Deaths and self-stops count against [`BUDGET_PER_DAY`]; meant stops and update
+//!   owned. Deaths and self-stops count against [`crate::daemon_parts::supervision_files::BUDGET_PER_DAY`]; meant stops and update
 //!   handovers do not. Above it, `_acpmux/status` reads `restart-budget-exceeded` with the causes.
 //!   The service manager (launchd `KeepAlive`, systemd `Restart=always`) still starts it: a held
 //!   daemon would turn a loop into an outage of every chat on the machine, so here the budget is
@@ -21,15 +21,7 @@ use std::sync::Mutex;
 use cmux_supervise_core::{Files, OwnerRecord, StopCause, ends, record};
 use serde_json::{Value, json};
 
-/// Faults (deaths, self-stops) a day before the daemon reads `restart-budget-exceeded`. A daemon
-/// that never crashes and never stops itself spends none (leo-workspace `daemon_stops.py` keeps
-/// 0 outside installs); a few are a bad day, more is a loop.
-pub(crate) const BUDGET_PER_DAY: u32 = 3;
-
-/// This daemon's files in `home`.
-pub(crate) fn files(home: &Path) -> Files {
-    Files::new(home, "daemon", BUDGET_PER_DAY)
-}
+pub(crate) use crate::daemon_parts::supervision_files::{files, owner};
 
 /// The record this daemon wrote at its start, while it runs.
 static OWNER: Mutex<Option<OwnerRecord>> = Mutex::new(None);
@@ -206,9 +198,4 @@ mod shutdown_cause_tests {
         assert!(matches!(shutdown_cause("handover: another daemon", false), StopCause::Update(_)));
         assert!(matches!(shutdown_cause("cli: acpmux shutdown", false), StopCause::Intentional(_)));
     }
-}
-
-/// The owner record in `home`, if any.
-pub(crate) fn owner(home: &Path) -> Option<OwnerRecord> {
-    record::load(&files(home).owner).record().cloned()
 }
