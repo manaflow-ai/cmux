@@ -1,3 +1,4 @@
+// split-measure: a Swift-only edit (measurement branch, not for merge).
 import AppKit
 import CmuxNextAgentPane
 import CmuxNextBrowser
