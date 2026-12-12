@@ -166,10 +166,14 @@ detach_mounted_dmg() {
   MOUNT_DIR=""
 }
 RESTAPLE_KEYCHAIN_OPEN=false
+verify_pids=()
 cleanup() {
   # Keep the script's own exit status: the trap must never turn a failure into
   # a success.
-  local status=$?
+  local status=$? pid
+  for pid in ${verify_pids[@]+"${verify_pids[@]}"}; do
+    kill "$pid" 2>/dev/null || true
+  done
   if [ -n "$MOUNT_DIR" ]; then
     detach_mounted_dmg || true
   fi
@@ -468,9 +472,26 @@ save_notary_output() {
   umask 077
   /bin/cp "$NOTARY_SUBMIT_OUTPUT" "$NOTARY_OUTPUT_FILE"
   if [ -n "$DMG_SUBMIT_ID" ] && [ "${CMUX_SKIP_NOTARY_LOG:-false}" != true ]; then
+    local cached_log="$NOTARY_DIR/dmg-ticket.json"
     {
       printf '\n--- notarytool log for submission %s ---\n' "$DMG_SUBMIT_ID"
-      "$XCRUN_TOOL" notarytool log "$DMG_SUBMIT_ID" "${NOTARY_AUTH_ARGS[@]}" || true
+      if "$XCRUN_TOOL" notarytool log "$DMG_SUBMIT_ID" "${NOTARY_AUTH_ARGS[@]}" >"$cached_log.tmp" 2>&1; then
+        cat "$cached_log.tmp"
+        # Keep valid Accepted JSON so the helper-slice check reuses it without a second Apple API call.
+        if python3 - "$cached_log.tmp" <<'PY' >/dev/null 2>&1
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+assert isinstance(data, dict) and data.get("status") == "Accepted"
+PY
+        then
+          /bin/mv -f "$cached_log.tmp" "$cached_log"
+        else
+          rm -f "$cached_log.tmp"
+        fi
+      else
+        cat "$cached_log.tmp" || true
+        rm -f "$cached_log.tmp"
+      fi
     } >> "$NOTARY_OUTPUT_FILE" 2>&1
   fi
   )
@@ -777,38 +798,81 @@ if [ -z "$MOUNTED_APP" ]; then
   echo "No app found in mounted $CHANNEL DMG" >&2
   exit 1
 fi
-# Every user on the Mac must be able to read the shipped app (detector for
-# owner-only bundles, hq handbook
-# step-run-as-another-user-handed-a-dir-it-cannot-enter.md).
-unreadable="$(find "$MOUNTED_APP" ! -type l \( ! -perm -o=r -o \( -type d ! -perm -o=x \) \) -print -quit)"
-if [ -n "$unreadable" ]; then
-  printf 'Shipped app has entries other users cannot read, first: %s\n' "$unreadable" >&2
-  exit 1
-fi
+# Run the read-only mounted-app verification checks concurrently: on a universal
+# DMG (650 MB), spctl (~20 s), metadata/codesign (~12 s), and licenses (~11 s)
+# are independent read-only scans against the mounted volume.
+verify_mount_dir="$DMG_TMP_DIR/verify-mounted"
+mkdir -p "$verify_mount_dir"
+verify_pids=()
+verify_logs=()
+start_mount_check() {
+  local name="$1" log="$verify_mount_dir/$1.log"
+  shift
+  verify_logs+=("$log")
+  "$@" >"$log" 2>&1 &
+  verify_pids+=("$!")
+}
+
+check_mounted_readable() {
+  # Every user on the Mac must be able to read the shipped app (detector for
+  # owner-only bundles, hq handbook
+  # step-run-as-another-user-handed-a-dir-it-cannot-enter.md).
+  local unreadable
+  unreadable="$(find "$MOUNTED_APP" ! -type l \( ! -perm -o=r -o \( -type d ! -perm -o=x \) \) -print -quit)"
+  if [ -n "$unreadable" ]; then
+    printf 'Shipped app has entries other users cannot read, first: %s\n' "$unreadable" >&2
+    return 1
+  fi
+}
+
+check_mounted_gatekeeper() {
+  local assessment
+  if [ "$STAPLE_APP_IN_DMG" = false ]; then
+    # One-round mode packages the DMG before Apple's ticket exists, so the app
+    # inside it was copied unstapled and a DMG staple cannot change it: only the
+    # source app and the DMG carry the ticket. nightly-next run 48510828754
+    # (2026-12-10) failed here with exit 65 ("does not have a ticket stapled to
+    # it") when this asked the mounted app for a staple. Gatekeeper must still
+    # call the delivered app notarized, Apple's online answer for its hash, the
+    # same check as verify-dmg-artifact.sh --app-ticket-online.
+    assessment="$("$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP" 2>&1)" || { printf '%s\n' "$assessment" >&2; return 1; }
+    printf '%s\n' "$assessment"
+    if ! grep -Fq 'source=Notarized Developer ID' < <(printf '%s\n' "$assessment"); then
+      echo "Gatekeeper accepted $MOUNTED_APP, but not as notarized (an app without its own ticket must be)" >&2
+      return 1
+    fi
+  else
+    "$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP"
+  fi
+}
+
+start_mount_check readable check_mounted_readable
 if [ "$STAPLE_APP_IN_DMG" = true ] && [ "$STAPLED_APP_FALLBACK" != true ]; then
   # The shipped app has its own ticket, not only the DMG's.
-  "$XCRUN_TOOL" stapler validate "$MOUNTED_APP"
+  start_mount_check stapler "$XCRUN_TOOL" stapler validate "$MOUNTED_APP"
 fi
-if [ "$STAPLE_APP_IN_DMG" = false ]; then
-  # One-round mode packages the DMG before Apple's ticket exists, so the app
-  # inside it was copied unstapled and a DMG staple cannot change it: only the
-  # source app and the DMG carry the ticket. nightly-next run 48510828754
-  # (2026-12-10) failed here with exit 65 ("does not have a ticket stapled to
-  # it") when this asked the mounted app for a staple. Gatekeeper must still
-  # call the delivered app notarized, Apple's online answer for its hash, the
-  # same check as verify-dmg-artifact.sh --app-ticket-online.
-  assessment="$("$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP" 2>&1)" || { printf '%s\n' "$assessment" >&2; exit 1; }
-  printf '%s\n' "$assessment"
-  if ! grep -Fq 'source=Notarized Developer ID' < <(printf '%s\n' "$assessment"); then
-    echo "Gatekeeper accepted $MOUNTED_APP, but not as notarized (an app without its own ticket must be)" >&2
-    exit 1
+start_mount_check gatekeeper check_mounted_gatekeeper
+start_mount_check metadata "$VERIFY_METADATA_TOOL" "$MOUNTED_APP" "$CHANNEL"
+start_mount_check licenses "$VERIFY_LICENSES_TOOL" "$MOUNTED_APP"
+
+verify_failed=false
+for verify_idx in "${!verify_pids[@]}"; do
+  set +e
+  wait "${verify_pids[$verify_idx]}"
+  verify_rc=$?
+  set -e
+  if [ "$verify_rc" -ne 0 ]; then
+    cat "${verify_logs[$verify_idx]}" >&2 || true
+    verify_failed=true
+  else
+    cat "${verify_logs[$verify_idx]}" || true
   fi
-else
-  "$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP"
+done
+verify_pids=()
+if [ "$verify_failed" = true ]; then
+  exit 1
 fi
 launch_smokes "$MOUNTED_APP"
-"$VERIFY_METADATA_TOOL" "$MOUNTED_APP" "$CHANNEL"
-"$VERIFY_LICENSES_TOOL" "$MOUNTED_APP"
 detach_mounted_dmg
 
 if [ "$FINAL_DMG" != "$DMG_RELEASE" ]; then

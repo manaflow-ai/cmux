@@ -65,13 +65,16 @@ SELF_PATH = ".github/workflows/ci-pr-superseded-cancel.yml"
 # Workflows whose superseded pull request runs are kept on purpose (tests/test_ci_pr_runs_cancel_superseded.py
 # ALLOWED has each reason): debounce runs that end themselves, opt-in measurements a new head runs beside.
 KEEP_PATHS = frozenset({
-    ".github/workflows/cmux-next-batch.yml",
     # A running image bake is never cancelled, so its always() cleanup removes its staging VM and image.
     ".github/workflows/cloud-vm-image-canary.yml",
     # Kill-mid-move drills on real staging machines (PR #51760): its group queues a newer head behind a live run
     # (cancel-in-progress: false), since a drill cancelled mid-move uploads nothing and leaves its machines behind.
     ".github/workflows/cloud-move-kill.yml",
     ".github/workflows/chat-open-perf-report.yml",
+    # Debounce runs end themselves (next_batch.py `superseded`); kept until cmux#76370 deletes the workflow.
+    ".github/workflows/cmux-next-batch.yml",
+    # A cancelled private-names check reads as a red to the approve gate and the land queue; each run is ~10 s.
+    ".github/workflows/private-names.yml",
 })
 
 

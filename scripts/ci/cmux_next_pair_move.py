@@ -32,6 +32,10 @@ import subprocess
 import tempfile
 import threading
 import time
+import sys  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import terminate as terminate_tree  # noqa: E402
 
 HARNESS = "movefake"
 HARNESS_DIRS = ("cmux-next", "cmux")
@@ -248,7 +252,7 @@ def app_log_lines(side, out):
     move-applog-<side>.txt; returns how many and the last few, redacted."""
     if not side.pid:
         return "no pid"
-    done = subprocess.run(["/usr/bin/log", "show", "--last", "20m", "--info", "--style", "compact", "--predicate",
+    done = run_bounded(["/usr/bin/log", "show", "--last", "20m", "--info", "--style", "compact", "--predicate",
                            f"processID == {side.pid}"], capture_output=True, text=True, timeout=120)
     keep = [l for l in done.stdout.splitlines()
             if re.search(r"enroll|signed.?in|machine_signed|join|hub|sign-in|signIn|auth|cloud env|Cloud environment",
@@ -260,7 +264,7 @@ def app_log_lines(side, out):
 
 def _run(argv, env, timeout):
     try:
-        done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        done = run_bounded(argv, env=env, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return 124, {}, f"timed out after {timeout:.0f}s"
     except OSError as error:
@@ -309,7 +313,7 @@ def tail(side, sid):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CMUX", "ACPMUX"))}
     env.update(ACPMUX_HOME=home, ACPMUX_SOCKET=acpmux_socket(home))
     try:
-        done = subprocess.run([side.acpmux, "session", "tail", sid], env=env, capture_output=True, text=True,
+        done = run_bounded([side.acpmux, "session", "tail", sid], env=env, capture_output=True, text=True,
                               timeout=60, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         return ""
@@ -365,7 +369,7 @@ class Frames(threading.Thread):
             if not ffmpeg:
                 break
             dest = os.path.join(out, f"move-{s.name}.mp4")
-            done = subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-framerate", "2", "-pattern_type", "glob",
+            done = run_bounded([ffmpeg, "-y", "-loglevel", "error", "-framerate", "2", "-pattern_type", "glob",
                                    "-i", os.path.join(self.folder, f"{s.name}-*.png"), "-vf",
                                    "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p", dest],
                                   capture_output=True, timeout=300)
@@ -483,7 +487,7 @@ def move_leg(*, mac_app, tag, mac_bundle, sock, rpc, exe_env, account, token_sto
             sender = subprocess.Popen([a.cli, "chat", "send", sid, "--json", TICKS],
                                       env={**{k: v for k, v in os.environ.items() if not k.startswith("CMUX")},
                                            "CMUX_SOCKET_PATH": a.sock, "CMUX_BUNDLE_ID": a.bundle, "CMUX_QUIET": "1"},
-                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, start_new_session=True)
             time.sleep(6)  # the turn streams
             note(f"- move: A mid-turn ({TICKS}) {a.shot(screens, 'move-2-a-midturn')}")
             t1 = time.monotonic()
@@ -504,7 +508,7 @@ def move_leg(*, mac_app, tag, mac_bundle, sock, rpc, exe_env, account, token_sto
             try:
                 sender.wait(5)
             except subprocess.TimeoutExpired:
-                sender.terminate()
+                terminate_tree(sender)
 
             # Back: B's own Move to <machine> when B shows the chat, else the same session move by CLI.
             _wait_for(lambda: not (b.rpc("debug.agent_pane", {"action": "chat_state"}) or {}).get("isWorking"), 90)

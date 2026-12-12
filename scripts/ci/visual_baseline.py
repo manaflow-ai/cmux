@@ -33,6 +33,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gallery_select import verdict, visual_changes  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 STATUS_CONTEXT = "cmux/visual-baseline"
 SCHEMA = "cmux.visual-baseline.v1"
@@ -58,7 +59,7 @@ def measure(review: dict, root: Path, shotdiff: str, timeout: int = 60) -> dict:
             row["error"] = "missing render"
         else:
             try:
-                out = subprocess.run([shotdiff, "compare", str(base), str(head), "--json", "/dev/stdout"],
+                out = run_bounded([shotdiff, "compare", str(base), str(head), "--json", "/dev/stdout"],
                                      capture_output=True, text=True, timeout=timeout)
                 cmp = json.loads(out.stdout)
                 row.update(passed=bool(cmp["pass"]), reasons=cmp.get("reasons") or [],

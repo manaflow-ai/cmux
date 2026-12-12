@@ -356,7 +356,7 @@ def _git_compare(repo: str, older: str, base: str, *, files: bool, remote: str =
            "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {auth}", "GIT_TERMINAL_PROMPT": "0"}
     with tempfile.TemporaryDirectory(prefix="receipt-compare-") as scratch:
         def git(*argv: str) -> subprocess.CompletedProcess:
-            return subprocess.run(["git", "-C", scratch, *argv], env=env, capture_output=True, text=True,
+            return run_bounded(["git", "-C", scratch, *argv], env=env, capture_output=True, text=True,
                                   timeout=GIT_COMPARE_DEADLINE_S)
         try:
             if git("init", "-q", "--bare").returncode:
@@ -434,6 +434,7 @@ LANE_JOBS = ("fast-gates",)
 LANE_ENDPOINT = "https://gh-events.cmux.com/github/lane-receipt"
 LANE_AUDIENCE = "cmux-ci-lane-receipt"
 import fleet_config  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 LANE_CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 
 

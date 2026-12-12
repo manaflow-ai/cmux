@@ -66,9 +66,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from urllib.parse import unquote
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 SWIFTPM_VERBS = ("build", "test")
 SWIFTPM_TOOLS = ("swift-build", "swift-test")
@@ -251,7 +254,7 @@ def remote_pins(package: Path) -> list[tuple[str, str]]:
 
 
 def dump_package(path: Path, swift: str = "swift", env: dict[str, str] | None = None) -> dict:
-    done = subprocess.run([swift, "package", "dump-package", "--package-path", str(path)],
+    done = run_bounded([swift, "package", "dump-package", "--package-path", str(path)],
                           capture_output=True, text=True, timeout=600, env={**os.environ, **(env or {})})
     if done.returncode != 0:
         raise RuntimeError(f"dump-package {path} exited {done.returncode}: {done.stderr.strip()[-400:]}")
@@ -259,12 +262,12 @@ def dump_package(path: Path, swift: str = "swift", env: dict[str, str] | None = 
 
 
 def pin_manifest_blobs(git: list[str], ref: str, env: dict[str, str], *, local_timeout: int = 0) -> dict[str, bytes]:
-    names = subprocess.run(git + ["ls-tree", "--name-only", ref], check=True, env=env, timeout=local_timeout or 120,
+    names = run_bounded(git + ["ls-tree", "--name-only", ref], check=True, env=env, timeout=local_timeout or 120,
                            capture_output=True, text=True).stdout.split()
     manifests = [name for name in names if MANIFEST.fullmatch(name)]
     if "Package.swift" not in manifests:
         raise ValueError(f"{ref} has no Package.swift")
-    return {name: subprocess.run(git + ["show", f"{ref}:{name}"], check=True, env=env, timeout=local_timeout or 300,
+    return {name: run_bounded(git + ["show", f"{ref}:{name}"], check=True, env=env, timeout=local_timeout or 300,
                                  capture_output=True).stdout for name in manifests}
 
 
@@ -293,8 +296,8 @@ def pin_manifests(location: str, revision: str, into: Path) -> None:
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0",
                    GIT_HTTP_LOW_SPEED_LIMIT=os.environ.get("GIT_HTTP_LOW_SPEED_LIMIT", GIT_HTTP_LOW_SPEED_LIMIT),
                    GIT_HTTP_LOW_SPEED_TIME=os.environ.get("GIT_HTTP_LOW_SPEED_TIME", GIT_HTTP_LOW_SPEED_TIME))
-        subprocess.run(git + ["init", "-q"], check=True, env=env, timeout=60)
-        subprocess.run(git + ["fetch", "-q", "--depth=1", "--filter=blob:none", "--no-tags", location, revision],
+        run_bounded(git + ["init", "-q"], check=True, env=env, timeout=60)
+        run_bounded(git + ["fetch", "-q", "--depth=1", "--filter=blob:none", "--no-tags", location, revision],
                        check=True, env=env, timeout=600, capture_output=True)
         blobs = pin_manifest_blobs(git, "FETCH_HEAD", env)
     for name, body in blobs.items():
@@ -321,10 +324,11 @@ def pin_artifacts(location: str, revision: str, store: Path, swift: str = "swift
 
 def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str, str] | None = None,
                     jobs: int = 8, visited: list[Path] | None = None,
-                    problems: list[str] | None = None) -> list[tuple[str, str]]:
+                    problems: list[str] | None = None, identity: str | None = None) -> list[tuple[str, str]]:
     """Every remote zip binary target of root's package graph: its local packages and its pins. Pins are
     evaluated without `env`: a dependency's manifest at a fixed revision does not read cmux's variables.
-    `visited` gets every local package evaluated, `problems` every package or pin skipped."""
+    `visited` gets every local package evaluated, `problems` every package or pin skipped. With the toolchain's
+    `identity`, each local package's dump is kept in the store by its own inputs (memo_dump_package)."""
     found: dict[str, str] = {}
     seen: set[Path] = set()
     problems = problems if problems is not None else []
@@ -341,7 +345,8 @@ def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str
             batch = [path for path in dict.fromkeys(frontier) if path not in seen]
             seen.update(batch)
             frontier = []
-            for path, future in [(path, pool.submit(dump_package, path, swift, env)) for path in batch]:
+            for path, future in [(path, pool.submit(memo_dump_package, path, store, swift, env, identity))
+                                 for path in batch]:
                 try:
                     dump = future.result()
                 except Exception as error:  # noqa: BLE001 - reported, and SwiftPM fetches what is missed
@@ -395,9 +400,44 @@ def graph_digest(packages: list[Path], env: dict[str, str]) -> str | None:
     return digest.hexdigest()
 
 
+# A miss of the whole-graph memo re-ran `swift package dump-package` on every local package, 43 s on the NIGHTLY
+# publisher (run 48701561068) when one pin file of one package changed. Each package's dump is kept too, keyed by
+# what that dump reads (graph_digest of the one package), so a miss re-evaluates only the packages that changed.
+DUMP_CACHE_VERSION = "1"
+
+
+def memo_dump_package(path: Path, store: Path, swift: str = "swift", env: dict[str, str] | None = None,
+                      identity: str | None = None) -> dict:
+    """dump_package, answered from the store when none of the package's top-level files, the variables its
+    manifests read, or the toolchain changed since a dump of it."""
+    if identity is None:
+        return dump_package(path, swift, env)
+    try:
+        digest = graph_digest([path], {**os.environ, **(env or {})})
+    except OSError:
+        digest = None
+    if digest is None:
+        return dump_package(path, swift, env)
+    key = hashlib.sha256(f"{DUMP_CACHE_VERSION}\0{identity}\0{digest}".encode()).hexdigest()
+    record = store / "dumps" / f"{key}.json"
+    try:
+        return json.loads(record.read_text())
+    except (OSError, ValueError):
+        pass
+    dump = dump_package(path, swift, env)
+    try:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        tmp = record.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_text(json.dumps(dump))
+        tmp.replace(record)
+    except OSError as error:
+        warn(f"could not keep the dump of {path}: {error}")
+    return dump
+
+
 def toolchain_identity(swift: str) -> str:
     found = shutil.which(swift)
-    version = subprocess.run([swift, "--version"], capture_output=True, text=True, timeout=120).stdout
+    version = run_bounded([swift, "--version"], capture_output=True, text=True, timeout=120).stdout
     return f"{os.path.realpath(found) if found else swift} {os.environ.get('DEVELOPER_DIR', '')} {version.strip()}"
 
 
@@ -421,7 +461,10 @@ def memo_graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dic
         pass
     visited: list[Path] = []
     problems: list[str] = []
-    found = collect(root, store, swift, env, visited=visited, problems=problems)
+    if collect is graph_artifacts:
+        found = collect(root, store, swift, env, visited=visited, problems=problems, identity=identity)
+    else:
+        found = collect(root, store, swift, env, visited=visited, problems=problems)
     try:
         digest = graph_digest(visited, merged) if visited and not problems else None
         if digest:
@@ -585,10 +628,22 @@ def install_built_zip(url: str, blob: Path, checksum: str, cache: Path, store: P
                 partial.unlink(missing_ok=True)
     named = blob.with_name(f"{checksum}.zip")
     if named != blob:
-        if named.exists():
-            named.unlink()
-        shutil.copyfile(blob, named)
-        blob = named
+        # A shared toolchain-store entry (read only to this user: the NIGHTLY publisher is not its owner) already
+        # carries `<checksum>.zip`; unlinking or rewriting it died with Errno 13 and failed every publish 2026-12-11.
+        # Use a matching file as it is; else write beside the blob; else in a directory this user owns.
+        if named.is_file() and sha256(named) == checksum:
+            blob = named
+        else:
+            try:
+                if named.exists():
+                    named.unlink()
+                shutil.copyfile(blob, named)
+                blob = named
+            except OSError:
+                own = cache.parent / ".built-zips"
+                own.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(blob, own / f"{checksum}.zip")
+                blob = own / f"{checksum}.zip"
     return link_into_cache(blob, cache, url)
 
 

@@ -350,6 +350,8 @@ LAG_ALARM_HINTS = {
                "tests and build legs (a red there on every run is a base red to fix, not a rerun)"),
     "Cloud machine": "; newer builds exist: read the point job of the newest cmux-machine-channel run, rerun it or dispatch",
 }
+# A channel without its own hint still names the next step (cmux#78707's alarm text).
+LAG_ALARM_DEFAULT_HINT = "; read the point job of the newest run, rerun it or dispatch"
 
 
 def lag_alarm_lines(lags: dict[str, float | None], bounds: dict[str, float]) -> list[str]:
@@ -364,7 +366,7 @@ def lag_alarm_lines(lags: dict[str, float | None], bounds: dict[str, float]) -> 
             out.append(f"::warning title={name} channel lag unknown::the channel's commit is not in the fetched history")
         elif lag >= bound:
             out.append(f"::error title={name} channel behind::the {name} channel lacks a change {lag / 60:.1f} h old "
-                       f"(alarm at {bound / 60:.1f} h){LAG_ALARM_HINTS.get(name, '')}")
+                       f"(alarm at {bound / 60:.1f} h){LAG_ALARM_HINTS.get(name, LAG_ALARM_DEFAULT_HINT)}")
     return out
 
 

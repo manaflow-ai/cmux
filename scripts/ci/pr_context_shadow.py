@@ -26,12 +26,15 @@ import subprocess
 import sys
 from collections import Counter, defaultdict
 from typing import Iterable
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 SKIPPED = "skipped"
 
 
 def gh_json(args: list[str]) -> object:
-    out = subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True, timeout=120).stdout
+    out = run_bounded(["gh", "api", *args], check=True, capture_output=True, text=True, timeout=120).stdout
     return json.loads(out) if out.strip() else None
 
 
@@ -123,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "heads":
         shas = args.shas
     else:
-        out = subprocess.run(["gh", "pr", "list", "-R", args.repo, "--state", "merged", "--base", args.base,
+        out = run_bounded(["gh", "pr", "list", "-R", args.repo, "--state", "merged", "--base", args.base,
                               "--limit", str(args.last), "--json", "headRefOid", "--jq", ".[].headRefOid"],
                              check=True, capture_output=True, text=True, timeout=120).stdout
         shas = out.split()

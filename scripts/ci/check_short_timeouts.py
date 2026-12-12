@@ -266,7 +266,13 @@ def source_files(root: Path) -> Iterable[tuple[str, Path]]:
 
 
 def scan_tree(root: Path = ROOT) -> dict[str, int]:
-    counts: dict[str, int] = {}
+    return {key: len(lines) for key, lines in scan_tree_lines(root).items()}
+
+
+def scan_tree_lines(root: Path = ROOT) -> dict[str, list[int]]:
+    """Like scan_tree, but each file:pattern key maps to the line numbers of its hits."""
+
+    counts: dict[str, list[int]] = {}
     for rel, path in source_files(root):
         try:
             hits = scan_source(path.read_text(encoding="utf-8"), rel)
@@ -274,7 +280,7 @@ def scan_tree(root: Path = ROOT) -> dict[str, int]:
             continue
         for hit in hits:
             key = f"{rel}:{hit['pattern']}"
-            counts[key] = counts.get(key, 0) + 1
+            counts.setdefault(key, []).append(hit["line"])
     return dict(sorted(counts.items()))
 
 
@@ -284,13 +290,22 @@ def load(path: Path = ALLOWLIST) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def problems(found: dict[str, int], allow: dict) -> list[str]:
+PLACEMENT_HINT = (
+    "put a `// timeout: <reason>` comment on that line or in the unbroken comment block directly above it "
+    "(a reason above an enclosing call, such as `tokio::time::timeout(`, a few lines higher does not count)"
+)
+
+
+def problems(found: dict[str, int], allow: dict, lines: dict[str, list[int]] | None = None) -> list[str]:
     entries = allow.get("allow", {})
     errors: list[str] = []
     for key, count in found.items():
         entry = entries.get(key)
         if entry is None:
-            errors.append(f"{key}: {count} new short timeout(s); add a reason or remove the timeout")
+            where = f" at line(s) {', '.join(map(str, lines[key]))}" if lines and lines.get(key) else ""
+            errors.append(
+                f"{key}: {count} new short timeout(s){where}; remove the timeout, or {PLACEMENT_HINT}"
+            )
             continue
         expected = entry.get("count")
         if not isinstance(expected, int) or expected < 1:
@@ -355,13 +370,14 @@ def main() -> int:
     parser.add_argument("--allowlist", type=Path, default=ALLOWLIST)
     parser.add_argument("--update", action="store_true", help="regenerate the baseline from the current tree")
     args = parser.parse_args()
-    found = scan_tree(args.root)
+    hit_lines = scan_tree_lines(args.root)
+    found = {key: len(v) for key, v in hit_lines.items()}
     allow = load(args.allowlist)
     if args.update:
         update(args.allowlist, found, allow)
         print(f"updated {args.allowlist} with {len(found)} entries")
         return 0
-    errors = problems(found, allow)
+    errors = problems(found, allow, hit_lines)
     if errors:
         print("short timeout guard failed:")
         print("\n".join(f"  {error}" for error in errors))

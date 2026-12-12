@@ -45,6 +45,7 @@ from pathlib import Path
 # cmux-next.yml runs this with -I, which leaves its own directory off sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 SCHEMA = "cmux-next-dev-release-product/v1"
 # Bump to invalidate every recorded product (a change to how the product is built or packed that
@@ -196,7 +197,7 @@ class Api:
         command = ["curl", "-fsSL", "--retry", "2", "--connect-timeout", "10",
                    "--max-time", str(int(self.left())), "-H", "@-", "-o", str(dest), url]
         try:
-            result = subprocess.run(command, input=f"Authorization: Bearer {self.token}\n", text=True,
+            result = run_bounded(command, input=f"Authorization: Bearer {self.token}\n", text=True,
                                     capture_output=True, timeout=self.left() + 5)
         except (OSError, subprocess.TimeoutExpired) as error:
             raise Miss(f"download failed: {error}") from error

@@ -19,6 +19,8 @@ import os
 import re
 import sys
 import subprocess
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 LABEL = "nightly-next-feed-stale"
 # This run's own bookkeeping jobs: they fail because the build did, never first.
@@ -38,7 +40,7 @@ class GitHub:
     def _gh(self, args: list[str], body: dict | None = None) -> str:
         # Past the wrapper's longest rate-limit wait (GH_BUDGET_WAIT_MAX_SECONDS, 3600); the job's own timeout bounds it too.
         try:
-            done = subprocess.run(["gh", "api", *args], input=json.dumps(body) if body is not None else None,
+            done = run_bounded(["gh", "api", *args], input=json.dumps(body) if body is not None else None,
                                   capture_output=True, text=True, errors="replace", timeout=3900)
         except subprocess.TimeoutExpired as error:
             raise OSError(f"gh api {' '.join(args)}: timed out after 3900 s") from error

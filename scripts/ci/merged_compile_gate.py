@@ -71,6 +71,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gh_pages  # noqa: E402
 import pr_head_ref  # noqa: E402  (a missing refs/pull/N/head falls back to the head commit)
 from cmux_next_fast_gates import RUST_COMPILE_PATHS, SWIFT_COMPILE_PATHS  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 SWIFT = re.compile(SWIFT_COMPILE_PATHS)
 RUST = re.compile(RUST_COMPILE_PATHS)
@@ -193,14 +194,14 @@ class NoCheckout(RuntimeError):
 class Merger:
     """Makes the merge commit of a head with the tip when GitHub's is old, and shares it with the build fleet: a
     custom ref (MERGE_REF, one per commit), which starts no workflow (workflows run on branch and tag pushes) and
-    needs no force push; `drop` deletes it after the compile. The commit has fixed dates, so the same tip and head
-    make the same commit, and a rerun finds the fleet's stored result for it."""
+    needs no force push; `drop` deletes it after the compile. Fixed dates let reruns with the same Git identity,
+    tip and head reuse the stored compile result."""
 
     def __init__(self, repo_dir: str, remote: str = "origin"):
         self.repo_dir, self.remote = repo_dir, remote
 
     def git(self, *args: str, timeout: int = 300, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "-C", self.repo_dir, *args], capture_output=True, text=True, timeout=timeout,
+        return run_bounded(["git", "-C", self.repo_dir, *args], capture_output=True, text=True, timeout=timeout,
                               stdin=subprocess.DEVNULL, env=env)
 
     def make(self, number: int, base: str, tip: str, head: str) -> str:
@@ -221,9 +222,7 @@ class Merger:
             raise Conflict(tree.stdout.strip().splitlines()[1:4] if tree.stdout else [])
         if tree.returncode:
             raise RuntimeError(f"git merge-tree: {tree.stderr.strip()[:300]}")
-        env = {**os.environ, "GIT_AUTHOR_NAME": "cmux merge check", "GIT_AUTHOR_EMAIL": "merge-check@cmux.invalid",
-               "GIT_COMMITTER_NAME": "cmux merge check", "GIT_COMMITTER_EMAIL": "merge-check@cmux.invalid",
-               "GIT_AUTHOR_DATE": "1700000000 +0000", "GIT_COMMITTER_DATE": "1700000000 +0000"}
+        env = {**os.environ, "GIT_AUTHOR_DATE": "1700000000 +0000", "GIT_COMMITTER_DATE": "1700000000 +0000"}
         made = self.git("commit-tree", tree.stdout.split()[0], "-p", tip, "-p", head, "-m",
                         f"merge check: #{number} head {head[:12]} on {base} {tip[:12]}", env=env)
         commit = made.stdout.strip()
@@ -389,7 +388,7 @@ def finish(repo: str, base: str, head: str, changed: list[str], routes: Mapping[
 
 
 def gh_api(route: str) -> Any:
-    done = subprocess.run(["gh", "api", route], capture_output=True, text=True, timeout=60)
+    done = run_bounded(["gh", "api", route], capture_output=True, text=True, timeout=60)
     if done.returncode != 0:
         raise RuntimeError(f"gh api {route}: {done.stderr.strip()[:300]}")
     return json.loads(done.stdout or "null")
@@ -398,7 +397,7 @@ def gh_api(route: str) -> Any:
 def fleet_runner(cmux_ci: str) -> Compile:
     def run(args: Sequence[str]) -> tuple[int, str]:
         try:
-            done = subprocess.run([cmux_ci, *args], capture_output=True, text=True, timeout=COMPILE_TIMEOUT_S)
+            done = run_bounded([cmux_ci, *args], capture_output=True, text=True, timeout=COMPILE_TIMEOUT_S)
         except (OSError, subprocess.SubprocessError) as error:
             return 124, f"{cmux_ci} {' '.join(args)}: {error}"
         return done.returncode, done.stdout + done.stderr
@@ -423,7 +422,7 @@ def checkout(given: str | None) -> str:
     """The clone to make merge commits in: GIVEN, else the checkout this script is in ("" when there is none)."""
     if given is not None:
         return given
-    top = subprocess.run(["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "--show-toplevel"],
+    top = run_bounded(["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "--show-toplevel"],
                          capture_output=True, text=True, timeout=30)
     return top.stdout.strip() if top.returncode == 0 else ""
 

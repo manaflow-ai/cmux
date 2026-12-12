@@ -23,6 +23,9 @@ import re
 import subprocess
 import time
 import urllib.parse
+import sys  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ADMIT = "admit-nightly-next-source"
 SIGNER = "nightly-next-one"
@@ -33,7 +36,7 @@ DEAD = 3
 
 
 def api(path):
-    output = subprocess.run(
+    output = run_bounded(
         ["gh", "api", path],
         env={**os.environ, "GH_BUDGET_WAIT_MAX_SECONDS": "0"},
         check=True, capture_output=True, text=True, timeout=API_TIMEOUT_SECONDS,

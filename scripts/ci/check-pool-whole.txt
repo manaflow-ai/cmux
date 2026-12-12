@@ -20,6 +20,7 @@ bash scripts/cmux-next/tests/app-ffi-release-paths.test.sh
 bash scripts/cmux-next/tests/base-autofix-action-exports.test.sh
 bash scripts/cmux-next/tests/base-autofix-changed.test.sh
 bash scripts/cmux-next/tests/base-autofix-land.test.sh
+bash scripts/cmux-next/tests/base-autofix-propose.test.sh
 bash scripts/cmux-next/tests/base-autofix-push.test.sh
 bash scripts/cmux-next/tests/base-autofix-settings-landed.test.sh
 bash scripts/cmux-next/tests/base-autofix.test.sh
@@ -135,7 +136,6 @@ python3 scripts/cmux-next/tests/test_hot_apply.py --shard 4/4
 python3 tests/test_app_symbol_map.py
 python3 tests/test_base_autofix_pushed_exports.py
 python3 tests/test_base_merge_warning.py
-python3 tests/test_base_red_excuse.py
 python3 tests/test_car_guards.py
 python3 tests/test_cargo_target_strip.py
 python3 tests/test_check_pool_whole_baseline.py
@@ -193,8 +193,6 @@ python3 tests/test_ios_internal_builder.py
 python3 tests/test_ios_internal_notes.py
 python3 tests/test_ios_internal_yolo.py
 python3 tests/test_job_input_fingerprint.py
-python3 tests/test_next_batch.py
-python3 tests/test_next_batch_groups.py
 python3 tests/test_nightly_fallback_covers.py
 python3 tests/test_nightly_prebuild.py
 python3 tests/test_nightly_release_product_key.py

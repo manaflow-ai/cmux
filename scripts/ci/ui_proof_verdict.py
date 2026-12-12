@@ -88,6 +88,7 @@ sys.path.insert(0, str(HERE))
 import gh_http  # noqa: E402
 import gate_read  # noqa: E402
 import proof_record  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 STATUS_CONTEXT = "cmux/ui-proof"
 GATE_JOB = "ui proof status"
@@ -240,6 +241,8 @@ def swift_draws(texts, path: str = "", modules: "SwiftModules | None" = None) ->
     when SwiftModules.file_draws says so: it imports a framework that draws, or names something in our modules (its
     own included) that can draw. Without MODULES, or for a file outside every target, any such import draws."""
     own = modules.module_of(path) if modules is not None and path else None
+    if len(texts) == 2 and same_code(*texts):
+        return False
     for text in texts:
         mods = {m.group("mod") for m in SWIFT_IMPORT.finditer(re.sub(r"/\*.*?\*/", "", text, flags=re.S))}
         if mods and mods <= NON_UI_IMPORTS:
@@ -325,6 +328,15 @@ _PKG_PATH = re.compile(r"\bpath:\s*\"([^\"]+)\"")
 
 
 _CODE: dict[str, str] = {}  # a file's text -> swift_code(text), for a process that judges many heads (a replay)
+
+
+def same_code(head: str, base: str) -> bool:
+    """Whether HEAD and BASE (one Swift file's two texts) differ only in comments and trailing spaces: no pixel can
+    change. cmux#80531 added only trailing `// timeout:` reasons to five CmuxNext files; the gate read them as a visual
+    change, a look shot Chief Home and failed, and the red held the PR and the PRs queued behind it (2026-12-11)."""
+    def norm(text: str) -> list[str]:
+        return [line.rstrip() for line in swift_code(text).splitlines()]
+    return head != base and norm(head) == norm(base)
 
 
 def swift_code(text: str) -> str:
@@ -577,7 +589,7 @@ class GitTree:
 
     def __init__(self, rev: str = "HEAD", timeout: float = 120):
         self.rev, self.deadline = rev, time.monotonic() + timeout
-        out = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", rev], check=True, capture_output=True,
+        out = run_bounded(["git", "ls-tree", "-r", "-z", "--full-tree", rev], check=True, capture_output=True,
                              timeout=timeout).stdout.decode("utf-8", "replace")
         self.blobs = {}
         for entry in out.split("\0"):
@@ -597,11 +609,11 @@ class GitTree:
             return
         env = dict(os.environ, GIT_NO_LAZY_FETCH="1")
         try:
-            check = subprocess.run(["git", "cat-file", "--batch-check"], input="\n".join(oids) + "\n", env=env,
+            check = run_bounded(["git", "cat-file", "--batch-check"], input="\n".join(oids) + "\n", env=env,
                                    capture_output=True, text=True, timeout=self._left()).stdout
             missing = [line.split()[0] for line in check.splitlines() if line.endswith(" missing")]
             if missing:
-                subprocess.run(["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", "origin", "--no-tags",
+                run_bounded(["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", "origin", "--no-tags",
                                 "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin"],
                                input="\n".join(missing) + "\n", capture_output=True, text=True, timeout=self._left())
         except (OSError, subprocess.SubprocessError):
@@ -619,7 +631,7 @@ class GitTree:
             raise OSError(path)
         self._left()
         if self._proc is None:
-            self._proc = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            self._proc = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
         self._proc.stdin.write(oid.encode() + b"\n")
         self._proc.stdin.flush()
         header = self._proc.stdout.readline().split()
@@ -698,7 +710,7 @@ def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: lis
     m = DECLARED_NONE.search(body or "")
     if m:
         why = m.group("why").strip(" )") or "no reason given"
-        return "success", f"Declared no visual change: {why}"[:140]
+        return "success", f"{DECLARED_PREFIX}: {why}"[:140]
     preview = PREVIEW.format(pr=pr)
     got = [r for s in suites_for(need) if (r := records.get(s))]
     passing = [r for r in got if r.get("verdict") == "pass"]
@@ -1094,7 +1106,7 @@ def changed_files() -> list[str] | None:
 def show(path: str) -> str:
     """PATH's text at HEAD (a sparse checkout has not got it on disk; the blob filter fetches it)."""
     try:
-        return subprocess.run(["git", "show", f"HEAD:{path}"], check=True, capture_output=True, text=True,
+        return run_bounded(["git", "show", f"HEAD:{path}"], check=True, capture_output=True, text=True,
                               errors="replace", timeout=60).stdout
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
         raise OSError(str(e)) from e
@@ -1105,7 +1117,7 @@ def show_both(path: str) -> list[str]:
     out = []
     for rev in ("HEAD", "HEAD^1"):
         try:
-            out.append(subprocess.run(["git", "show", f"{rev}:{path}"], check=True, capture_output=True, text=True,
+            out.append(run_bounded(["git", "show", f"{rev}:{path}"], check=True, capture_output=True, text=True,
                                       errors="replace", timeout=60).stdout)
         except subprocess.CalledProcessError:
             continue  # absent at that rev: added or deleted
@@ -1215,6 +1227,19 @@ def settled_success(status: dict | None) -> bool:
     "queue was full" 08:03Z, "pictures came without a receipt" 09:49Z; the newest status won and refused the merge).
     A pending or absent status is not settled: the look failure still bounds a real UI PR's unanswered look."""
     return bool(status and status.get("state") == "success")
+
+
+DECLARED_PREFIX = "Declared no visual change"
+
+
+def keeps_declared(state: str, status: dict | None) -> bool:
+    """Whether a route `pending` for this head must not be posted: the head's cmux/ui-proof already reads the PR
+    body's declared no visual change. The route's pending (pr_router.ui_status) is posted on every event, and the
+    gate job after it reposts the verdict, so the declared success flapped success -> pending -> success within
+    ~60 s on cmux#80531 (334fde8736ab, 23:41Z 2026-12-11) and land-judge read the pending: red_not_excused. The
+    gate job still runs after the route and rewrites the status if the declaration was removed."""
+    return bool(state == "pending" and status and status.get("state") == "success"
+                and (status.get("description") or "").startswith(DECLARED_PREFIX))
 
 
 def kept_look_failure(status: dict | None) -> tuple[str, str] | None:
@@ -1785,6 +1810,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "status":
         tokens = [t for t in os.environ.get("TOKENS", "").split() if t]
+        if args.state == "pending":
+            for token in tokens:
+                try:
+                    current = current_status(os.environ.get("REPO", ""), os.environ.get("SHA", ""), token)
+                except Exception:  # noqa: BLE001 - an unread status posts the pending as before
+                    continue
+                if keeps_declared(args.state, current):
+                    print(f"{STATUS_CONTEXT}: keeps success ({current.get('description')}); the pending is not posted")
+                    return 0
+                break
         ok = post_status(args.state, args.description, os.environ.get("REPO", ""), os.environ.get("SHA", ""), tokens,
                          os.environ.get("RUN_URL", ""))
         print(f"{STATUS_CONTEXT}: {args.state}: {args.description}" + ("" if ok else " (NOT posted)"))

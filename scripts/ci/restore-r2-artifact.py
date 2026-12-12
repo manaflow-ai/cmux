@@ -17,6 +17,9 @@ import time
 import zipfile
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+import sys  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 REPOSITORY = "manaflow-ai/cmux"
 OIDC_AUDIENCE = "cmux-ci-artifacts"
@@ -26,10 +29,10 @@ ARCHIVES = {"app-host-products.tar.gz", "app-host-products.aar"}
 
 
 def github_metadata(artifact_id: int) -> dict:
-    raw = subprocess.check_output(
+    raw = run_bounded(
         ["gh", "api", f"repos/{REPOSITORY}/actions/artifacts/{artifact_id}"],
         text=True, timeout=20,
-    )
+     stdout=subprocess.PIPE, check=True).stdout
     return json.loads(raw)
 
 
@@ -57,10 +60,10 @@ def actions_identity(work: Path) -> str:
     url = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query), ""))
     config = work / "oidc-curl.conf"
     _secret_curl_config(config, f"Authorization: Bearer {request_token}")
-    raw = subprocess.check_output([
+    raw = run_bounded([
         "curl", "--fail", "--silent", "--show-error", "--proto", "=https",
         "--connect-timeout", "5", "--max-time", "10", "--config", str(config), url,
-    ], text=True, timeout=15)
+    ], text=True, timeout=15, stdout=subprocess.PIPE, check=True).stdout
     if len(raw) > 32 * 1024:
         raise ValueError("Actions OIDC response too large")
     token = json.loads(raw).get("value", "")
@@ -74,7 +77,7 @@ def download(url: str, target: Path, size: int, identity: str, work: Path) -> di
     config = work / "broker-curl.conf"
     headers = work / "broker-headers"
     _secret_curl_config(config, f"Authorization: Bearer {identity}")
-    result = subprocess.run([
+    result = run_bounded([
         "curl", "--fail", "--silent", "--show-error", "--proto", "=https",
         "--connect-timeout", "5", "--max-time", "175", "--max-filesize", str(size),
         "--config", str(config), "--dump-header", str(headers),

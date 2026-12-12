@@ -87,6 +87,7 @@ SHORT = re.compile(r"<sparkle:shortVersionString>\s*([^<]*?)\s*</sparkle:shortVe
 MINIMUM = re.compile(r"<sparkle:minimumSystemVersion>\s*([^<]*?)\s*</sparkle:minimumSystemVersion>")
 CHANNEL = re.compile(r"<sparkle:channel>\s*([^<]*?)\s*</sparkle:channel>")
 PUBDATE = re.compile(r"<pubDate>\s*([^<]*?)\s*</pubDate>")
+SOURCE_COMMIT = re.compile(r"<cmux:sourceCommit\b[^>]*>\s*([0-9a-f]{40})\s*</cmux:sourceCommit>")
 ENCLOSURE = re.compile(r"<enclosure\b[^>]*>")
 ATTR = re.compile(r'([\w:]+)="([^"]*)"')
 
@@ -183,6 +184,11 @@ def read_verdict(source: str | None, build: int) -> str | None:
     return json.loads(path.read_text()).get("verdict") if path.is_file() else None
 
 
+def source_commit_of(item: str) -> str:
+    match = SOURCE_COMMIT.search(item)
+    return match.group(1) if match else ""
+
+
 def pulled_builds_text(text: str | None) -> set[int]:
     doc = json.loads(text) if text and text.strip() else []
     entries = doc if isinstance(doc, list) else [doc]
@@ -216,7 +222,7 @@ def pick(feed: str, stable: str | None, pulled: set[int], verdict_of, build: int
     # 47503262052, 2026-12-05), though the build before it was a candidate. An explicit --build is still refused.
     passed, refused, found, verdict = [], [], None, None
     for match, candidate in offered:
-        if has_notes is not None and not has_notes(candidate):
+        if has_notes is not None and not source_commit_of(match.group(0)) and not has_notes(candidate):
             passed.append(candidate)
             continue
         if candidate in pulled:
@@ -251,6 +257,7 @@ def pick(feed: str, stable: str | None, pulled: set[int], verdict_of, build: int
         # nightly.yml's build number is <run id><two-digit attempt>.
         "run_id": str(chosen)[:-2],
         "short_version": short.group(1) if short else "",
+        "source_commit": source_commit_of(item),
         "url": url,
         "length": length,
         "minimum_system_version": minimum.group(1) if minimum else "",

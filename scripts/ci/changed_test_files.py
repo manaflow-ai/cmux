@@ -26,9 +26,12 @@ import functools
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 # --- per repository -------------------------------------------------------------------------------------------------
 ROOT_GUESS = Path(__file__).resolve().parents[2]
@@ -61,11 +64,13 @@ def _registry(read) -> dict[str, dict]:
     import tomllib  # noqa: PLC0415
 
     cached = _registry.__dict__.get("memo")
-    key = id(read)
-    if cached and cached[0] == key:
+    # Keep the reader itself alive: a numeric id can be reused after the
+    # previous reader is collected. Disk readers enumerate their own checkout.
+    if cached and cached[0] is read:
         return cached[1]
     out: dict[str, dict] = {}
-    d = ROOT_GUESS / "tests" / "test-execution.d"
+    root = read.root if isinstance(read, _DiskReader) else ROOT_GUESS
+    d = root / "tests" / "test-execution.d"
     names = sorted(p.name for p in d.glob("*.toml")) if d.is_dir() else []
     for name in names:
         text = read(f"tests/test-execution.d/{name}")
@@ -76,12 +81,14 @@ def _registry(read) -> dict[str, dict]:
                 out[t["path"]] = t
         except (tomllib.TOMLDecodeError, KeyError, TypeError):
             continue
-    _registry.memo = (key, out)
+    _registry.memo = (read, out)
     return out
 
 
 def _route(path: str, kind: str, read):
     """Route tests owned by the Python registry, webview CI, and the PR pipeline."""
+    if path == "tests/test_ci_workflow_growth_warn.py":
+        return ("routed", "ci-guards.yml runs it beside the ci-stable workflow-growth script")
     if kind == "py" and path.startswith("tests/"):
         entry = _registry(read).get(path)
         lane = (entry or {}).get("lane", "")
@@ -158,6 +165,7 @@ def allow_reason(allow: dict[str, str], path: str) -> str | None:
     return next((why for p, why in allow.items() if p.endswith("/") and path.startswith(p)), None)
 
 
+@functools.lru_cache(maxsize=8192)
 def _glob_regex(pattern: str) -> re.Pattern:
     """GitHub's path-filter glob: ** crosses folders, * and ? do not."""
     out, i = "", 0
@@ -227,16 +235,22 @@ def pr_filters(text: str):
     return out
 
 
-def disk(root: Path):
-    def read(f: str) -> str | None:
-        p = root / f
+class _DiskReader:
+    def __init__(self, root: Path):
+        self.root = root
+
+    def __call__(self, f: str) -> str | None:
+        p = self.root / f
         if p.is_file() and not p.is_symlink():
             try:
                 return p.read_text(errors="replace")
             except OSError:
                 return None
         return None
-    return read
+
+
+def disk(root: Path):
+    return _DiskReader(root)
 
 
 def tracked(root: Path) -> list[str]:
@@ -268,6 +282,11 @@ def route(changed: list[str], root: Path = ROOT, exists=None, read=None, files=N
     allow = allowed(read(config["allow"]) or "")
     r = {"run": [], "suites": {}, "routed": {}, "allowed": {}, "unmapped": []}
     flows = None
+    # Each workflow's text and runner pattern stay fixed for this route.
+    # Cache the regex scan (including misses); pr_filters already caches YAML.
+    @functools.cache
+    def has_runner(pattern: str, text: str) -> bool:
+        return re.search(pattern, text) is not None
     for path in dict.fromkeys(p.strip() for p in changed):
         kind = kind_of(path) if path else None
         if kind is None or not exists(path):
@@ -301,19 +320,25 @@ def route(changed: list[str], root: Path = ROOT, exists=None, read=None, files=N
             r["run"].append(path)
             continue
         if flows is None:
-            flows = [(f, t, pr_filters(t)) for f, t in pr_workflows(read, files if files is not None else tracked(root))]
+            flows = pr_workflows(read, files if files is not None else tracked(root))
         why = None
         runner = config.get("runners", {}).get(kind)
-        for wf, text, filters in flows:
+        for wf, text in flows:
+            # Only a literal test path or the kind's runner can make this
+            # workflow qualify. Avoid parsing unrelated workflow YAML and
+            # compiling its path globs; preserve original workflow order.
+            named = path in text
+            if not named and not (runner and has_runner(runner, text)):
+                continue
+            filters = pr_filters(text)
             if not filters or not any(f is None or admits(f[1], path, ignore=f[0] == "paths-ignore")
                                       for f in filters.values()):
                 continue
-            if path in text:
+            if named:
                 why = f"{wf} names it and starts for it"
-                break
-            if runner and re.search(runner, text):
+            else:
                 why = f"{wf} starts for it and runs {kind} tests"
-                break
+            break
         if why:
             r["routed"][path] = why
         else:
@@ -337,7 +362,10 @@ def command(path: str, root: Path = ROOT, config=None) -> tuple[list[str], Path]
     if kind_of(path) == "sh":
         return ["bash", rel], cwd
     src = (root / path).read_text(errors="replace")
-    if "__main__" in src:
+    # A script-style test (top-level checks, no unittest and no pytest `def test_`) runs as a script: under
+    # unittest discover it ran at import, found no TestCase and exited 5 "NO TESTS RAN" after printing PASS
+    # (tests/test_nightly_next_delta_check.py in cmux#76341's run 47753758767).
+    if "__main__" in src or not (UNITTEST.search(src) or PYTEST_FUNCTION.search(src)):
         return [sys.executable, rel], cwd
     d = os.path.dirname(rel) or "."
     return [sys.executable, "-m", "unittest", "discover", "-s", d, "-t", d, "-p", os.path.basename(rel), "-v"], cwd
@@ -345,12 +373,13 @@ def command(path: str, root: Path = ROOT, config=None) -> tuple[list[str], Path]
 
 RAN = re.compile(r"^Ran (\d+) tests? in ", re.M)
 UNITTEST = re.compile(r"^\s*(import .*\bunittest\b|from unittest[ .])", re.M)
+PYTEST_FUNCTION = re.compile(r"^(async )?def test_", re.M)
 
 
 def run_one(path: str, root: Path, timeout: int) -> tuple[str, bool, str]:
     cmd, cwd = command(path, root)
     try:
-        p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout,
+        p = run_bounded(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout,
                            stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired as e:
         out = (e.stdout or "") + (e.stderr or "") if isinstance(e.stdout, str) else ""
@@ -407,9 +436,29 @@ def base_worktree(root: Path, base: str) -> Path | None:
     """A detached worktree of ROOT at BASE, or None when git cannot make one (BASE not fetched)."""
     import tempfile
     where = Path(tempfile.mkdtemp(prefix="changed-tests-base-"))
-    made = subprocess.run(["git", "-C", str(root), "worktree", "add", "--detach", str(where / "tree"), base],
-                          capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    return where / "tree" if made.returncode == 0 else None
+    try:
+        made = subprocess.run(["git", "-C", str(root), "worktree", "add", "--detach", str(where / "tree"), base],
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    except OSError:
+        shutil.rmtree(where, ignore_errors=True)
+        raise
+    if made.returncode != 0:
+        shutil.rmtree(where, ignore_errors=True)
+        return None
+    return where / "tree"
+
+
+def remove_base_worktree(root: Path, tree: Path) -> None:
+    """Release only this invocation's detached checkout, even if replay made untracked files."""
+    try:
+        removed = subprocess.run(["git", "-C", str(root), "worktree", "remove", "--force", str(tree)],
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        if removed.returncode != 0:
+            print(f"::warning::could not remove base replay worktree {tree}: {removed.stderr.strip()}")
+            return
+        tree.parent.rmdir()
+    except OSError as exc:
+        print(f"::warning::could not clean base replay worktree {tree}: {exc}")
 
 
 def same_at_base(path: str, head_out: str, base_root: Path | None, timeout: int) -> tuple[bool, str]:
@@ -439,20 +488,26 @@ def run(paths: list[str], root: Path = ROOT, jobs: int = 4, timeout: int = 600, 
             print(shown(out))
             print("::endgroup::")
             results.append((path, ok, out))
-    base_root = base_worktree(root, base) if base and any(not ok for _, ok, _ in results) else None
-    for path, ok, out in results:
-        if ok:
-            continue
-        if base:
-            shared, why = same_at_base(path, out, base_root, timeout)
-            if shared:
-                print(f"::warning file={path}::changed test file fails the same way at the merge parent {base}, "
-                      f"a base red, not this pull request's: {why}")
-                base_reds.append(path)
+    # Crashes, timeouts and import failures without a named failing test can never
+    # be excused as a base red. Do not materialize the entire base for those alone.
+    base_root = base_worktree(root, base) if base and any(not ok and failing_tests(out) for _, ok, out in results) else None
+    try:
+        for path, ok, out in results:
+            if ok:
                 continue
-            print(f"changed test file {path} is not a base red at {base}: {why}")
-        print(f"::error file={path}::changed test file failed")
-        failed.append(path)
+            if base:
+                shared, why = same_at_base(path, out, base_root, timeout)
+                if shared:
+                    print(f"::warning file={path}::changed test file fails the same way at the merge parent {base}, "
+                          f"a base red, not this pull request's: {why}")
+                    base_reds.append(path)
+                    continue
+                print(f"changed test file {path} is not a base red at {base}: {why}")
+            print(f"::error file={path}::changed test file failed")
+            failed.append(path)
+    finally:
+        if base_root is not None:
+            remove_base_worktree(root, base_root)
     print(f"{len(paths) - len(failed) - len(base_reds)} of {len(paths)} changed test files passed"
           + (f"; red at the merge parent too: {base_reds}" if base_reds else "")
           + (f"; failed: {failed}" if failed else ""))

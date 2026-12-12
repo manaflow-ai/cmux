@@ -10,6 +10,9 @@ import re
 import subprocess
 import tempfile
 import time
+import sys  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ARTIFACT = 10610975375
 SIZE = 606055512
@@ -20,9 +23,9 @@ PATH = f"/v1/manaflow-ai/cmux/artifacts/{ARTIFACT}/{DIGEST}.zip"
 
 
 def metadata():
-    value = json.loads(subprocess.check_output([
+    value = json.loads(run_bounded([
         "gh", "api", f"repos/manaflow-ai/cmux/actions/artifacts/{ARTIFACT}"
-    ], text=True, timeout=20))
+    ], text=True, timeout=20, stdout=subprocess.PIPE, check=True).stdout)
     expiry = dt.datetime.fromisoformat(value["expires_at"].replace("Z", "+00:00"))
     if (value.get("id") != ARTIFACT or value.get("size_in_bytes") != SIZE
             or value.get("digest") != f"sha256:{DIGEST}" or value.get("expired") is not False
@@ -72,7 +75,7 @@ def request(origin, path, phase, receipt, work, limit, max_bytes):
     row = {"phase": phase, "curl_exit": None, "http_status": None}
     receipt["requests"].append(row)
     try:
-        result = subprocess.run([
+        result = run_bounded([
             "curl", "--config", str(config), "--silent", "--show-error", "--fail", "--proto", "=https",
             "--connect-timeout", "5", "--max-time", str(limit), "--max-filesize", str(max_bytes),
             "--dump-header", str(headers), "--output", str(blob),

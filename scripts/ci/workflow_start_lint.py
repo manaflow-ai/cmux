@@ -36,6 +36,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 IGNORED_KINDS = frozenset({"runner-label"})
@@ -80,8 +82,24 @@ def scope(changed: list[str], trees: list[Path]) -> list[str] | None:
 
 def changed_paths(base: str) -> list[str]:
     """The paths under .github/ that differ between BASE and the checkout's HEAD."""
-    return subprocess.run(["git", "diff", "--name-only", "--no-renames", base, "HEAD", "--", ".github"], cwd=ROOT,
-                          capture_output=True, text=True, check=True).stdout.split()
+    out = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--", ".github"],
+                         cwd=ROOT, capture_output=True, check=True).stdout
+    return [path for path in os.fsdecode(out).split("\0") if path]
+
+
+def head_scope_complete() -> bool:
+    """A complete, unchanged workflow checkout can supply both trees' caller scope.
+
+    A caller whose text differs or exists on only one side is itself in changed_paths.
+    Every unchanged caller has identical text on both sides. Fall back to scanning
+    both trees for local edits or a sparse checkout missing any HEAD workflow.
+    """
+    listed = subprocess.run(["git", "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", WORKFLOWS],
+                            cwd=ROOT, capture_output=True, check=True).stdout
+    if any(not (ROOT / p).is_file() for p in os.fsdecode(listed).split("\0") if is_workflow(p)):
+        return False
+    return subprocess.run(["git", "diff", "--quiet", "--no-ext-diff", "HEAD", "--", WORKFLOWS],
+                          cwd=ROOT, capture_output=True, check=False).returncode == 0
 
 
 def findings(actionlint: str, tree: Path, files: list[str] | None = None) -> list[dict]:
@@ -94,7 +112,7 @@ def findings(actionlint: str, tree: Path, files: list[str] | None = None) -> lis
         args = [path for path in files if (tree / path).is_file()]
         if not args:
             return []
-    proc = subprocess.run([actionlint, "-shellcheck=", "-pyflakes=", "-format", "{{json .}}", *args], cwd=tree,
+    proc = run_bounded([actionlint, "-shellcheck=", "-pyflakes=", "-format", "{{json .}}", *args], cwd=tree,
                           capture_output=True, text=True, timeout=300, check=False)
     # 0: none; 1: findings; anything else is actionlint failing to run.
     if proc.returncode not in (0, 1):
@@ -147,21 +165,31 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--all", action="store_true", help="lint every workflow, not only those the change reaches")
     args = parser.parse_args(argv)
     try:
+        changed = None if args.all else changed_paths(args.base)
+        if changed is not None and scope(changed, []) == []:
+            print(f"workflow_start_lint: no workflow, local action or lint config changed since {args.base}")
+            return 0
         with tempfile.TemporaryDirectory(prefix="workflow-start-lint-") as tmp:
-            has_base = base_tree(args.base, Path(tmp))
-            files = None if args.all else scope(changed_paths(args.base), [ROOT, Path(tmp)])
-            if files == []:
-                print(f"workflow_start_lint: no workflow, local action or lint config changed since {args.base}")
-                return 0
+            base_root = Path(tmp)
+            has_base = None
+            files = None if changed is None else scope(changed, [ROOT])
+            if files is not None and not head_scope_complete():
+                has_base = base_tree(args.base, base_root)
+                files = scope(changed, [ROOT, base_root])
             head = findings(args.actionlint, ROOT, files)
-            base = findings(args.actionlint, Path(tmp), files) if has_base else []
+            # New findings are a multiset difference. An empty head cannot add
+            # findings, so it needs neither the base archive nor base actionlint.
+            # This avoids a promisor fetch for BASE's .github in a partial clone.
+            if head and has_base is None:
+                has_base = base_tree(args.base, base_root)
+            base = findings(args.actionlint, base_root, files) if head and has_base else []
     except (RuntimeError, subprocess.SubprocessError, OSError, json.JSONDecodeError) as err:
         print(f"workflow_start_lint: could not lint: {err}", file=sys.stderr)
         return 2
     added = new_findings(head, base)
     linted = "every workflow" if files is None else f"{len(files)} workflow(s) the change reaches"
-    print(f"workflow_start_lint: {linted}; {len(head)} finding(s) at HEAD, {len(base)} at {args.base}, "
-          f"{len(added)} new")
+    base_report = f"{len(base)} at {args.base}" if head else "base lint unnecessary (clean HEAD)"
+    print(f"workflow_start_lint: {linted}; {len(head)} finding(s) at HEAD, {base_report}, {len(added)} new")
     for finding in added:
         print(annotate(finding))
         print(f"{finding.get('filepath')}:{finding.get('line')}:{finding.get('column')}: {finding.get('message')} "

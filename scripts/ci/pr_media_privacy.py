@@ -71,6 +71,8 @@ import sys
 import tempfile
 from typing import Callable, Iterable, Mapping, TextIO
 import unicodedata
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 BRANCH = "pr-media"
 REPOSITORY = "manaflow-ai/cmux"
@@ -250,7 +252,7 @@ def local_names(home: Path) -> list[str]:
         names += [host.split(".", 1)[0], host]
     if sys.platform == "darwin":
         with contextlib.suppress(Exception):
-            done = subprocess.run(["id", "-F"], capture_output=True, text=True, timeout=10)
+            done = run_bounded(["id", "-F"], capture_output=True, text=True, timeout=10)
             if done.returncode == 0:
                 names.append(done.stdout.strip())
     return [name for name in dict.fromkeys(name.strip() for name in names)
@@ -351,7 +353,7 @@ def ocr_file(ocr: str, local: Path) -> list[str]:
     # A nightly reel is up to 13+ clips of 60 s read at one frame a second in two modes on a 2-vCPU runner; its
     # read ran past the old fixed 600 s and the gate held it as unreadable (Finish run 46116773791, 2026-11-28:
     # publish-nightly-reel, "nightly-next/4611085251001/reel.mp4 could not be read").
-    done = subprocess.run([ocr, str(local)], capture_output=True, text=True,
+    done = run_bounded([ocr, str(local)], capture_output=True, text=True,
                           timeout=float(os.environ.get("PR_MEDIA_PRIVACY_OCR_TIMEOUT_SECONDS", "2400")))
     if done.returncode != 0:
         # The tool's own refusals (`pr-media-ocr: could not read reel.mp4 (TimeoutExpired)`) name a file and an
@@ -389,7 +391,7 @@ def ocr_binary(env: Mapping[str, str] = os.environ, out: TextIO | None = None) -
     partial = binary.with_name(f"ocr.{os.getpid()}.partial")
     print("pr-media privacy: compiling the OCR tool once (pr_media_ocr.swift)", file=out or sys.stderr, flush=True)
     try:
-        done = subprocess.run([swiftc, "-O", str(source), "-o", str(partial)],
+        done = run_bounded([swiftc, "-O", str(source), "-o", str(partial)],
                               capture_output=True, text=True, timeout=900)
     except (OSError, subprocess.SubprocessError):
         done = None

@@ -88,6 +88,31 @@ key="$prefix$window"
 
 free_gib() { df -Pk "$1" | awk 'NR == 2 { printf "%d", $4 / 1048576 }'; }
 
+# Pick the temp directory for r2-cache.sh downloads/staging. Elastic Linux runners often mount /tmp as a
+# 20 GiB tmpfs while RUNNER_TEMP sits on the workspace disk with hundreds of GiB free; preferring RUNNER_TEMP
+# when TMPDIR is unset avoids false <30 GiB restore misses and keeps r2-cache.sh off the small tmpfs.
+pick_r2_tmp() {
+  if [[ -n "${TMPDIR:-}" ]]; then
+    printf '%s\n' "$TMPDIR"
+    return 0
+  fi
+  local def="/tmp"
+  if [[ -n "${RUNNER_TEMP:-}" && -d "$RUNNER_TEMP" && -w "$RUNNER_TEMP" ]]; then
+    if [[ ! -d "$def" ]]; then
+      printf '%s\n' "$RUNNER_TEMP"
+      return 0
+    fi
+    local def_free rt_free
+    def_free="$(free_gib "$def" 2>/dev/null || true)"
+    rt_free="$(free_gib "$RUNNER_TEMP" 2>/dev/null || true)"
+    if [[ -n "$rt_free" && "$rt_free" =~ ^-?[0-9]+$ ]] && { [[ ! "$def_free" =~ ^-?[0-9]+$ ]] || ((rt_free > def_free)); }; then
+      printf '%s\n' "$RUNNER_TEMP"
+      return 0
+    fi
+  fi
+  printf '%s\n' "$def"
+}
+
 floor() {
   local here="$repo/cmux-tui" tmp="${TMPDIR:-/tmp}" free tmp_free
   free="$(free_gib "$here")"
@@ -150,16 +175,17 @@ restore() {
 # Returns 0 when the bucket's target landed in cmux-tui/target, 1 otherwise (cmux-tui/target then holds nothing).
 restore_r2() {
   mkdir -p "$target"
-  local free tmp_free
+  local tmp free tmp_free
+  tmp="$(pick_r2_tmp)"
   free="$(free_gib "$target")"
-  tmp_free="$(free_gib "${TMPDIR:-/tmp}")"
+  tmp_free="$(free_gib "$tmp")"
   if ((free < min_free_gib || tmp_free < min_free_gib)); then
-    say "miss (${free} GiB free here, ${tmp_free} GiB in ${TMPDIR:-/tmp}; under $min_free_gib); cold build"
+    say "miss (${free} GiB free here, ${tmp_free} GiB in $tmp; under $min_free_gib); cold build"
     return 1
   fi
   local started=$SECONDS status=0
   # r2-cache.sh treats every error as a miss; the bound is ours, and a cut unpack leaves nothing behind.
-  bash "$repo/scripts/ci/timeout.sh" 420 bash "$repo/scripts/ci/r2-cache.sh" restore "$target" "$key" "$prefix" || status=$?
+  TMPDIR="$tmp" bash "$repo/scripts/ci/timeout.sh" 420 bash "$repo/scripts/ci/r2-cache.sh" restore "$target" "$key" "$prefix" || status=$?
   if ((status != 0)); then
     say "restore ended with status $status after $((SECONDS - started)) s; removing what it unpacked, cold build"
     rm -rf -- "$target"
@@ -217,8 +243,10 @@ save() {
   else
     python3 -I "$repo/scripts/blacksmith-testbox-source-mtimes.py" record "$repo" "$manifest"
   fi
+  local tmp
+  tmp="$(pick_r2_tmp)"
   say "saving $(du -sxh "$target" | cut -f1) as $key"
-  bash "$repo/scripts/ci/timeout.sh" 900 bash "$repo/scripts/ci/r2-cache.sh" save "$target" "$key" || say "save ended with status $?; nothing more to do"
+  TMPDIR="$tmp" bash "$repo/scripts/ci/timeout.sh" 900 bash "$repo/scripts/ci/r2-cache.sh" save "$target" "$key" || say "save ended with status $?; nothing more to do"
 }
 
 "$command"

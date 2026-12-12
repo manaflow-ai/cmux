@@ -20,6 +20,8 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 SCHEMA = 1
 MACHO_MAGICS = {
@@ -45,7 +47,7 @@ def _toolchain() -> dict:
     out = {}
     for key, cmd in (("xcode", ["xcodebuild", "-version"]), ("sdk", ["xcrun", "--sdk", "macosx", "--show-sdk-version"])):
         try:
-            out[key] = subprocess.run(cmd, capture_output=True, text=True, timeout=30).stdout.strip()
+            out[key] = run_bounded(cmd, capture_output=True, text=True, timeout=30).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             out[key] = ""
     return out

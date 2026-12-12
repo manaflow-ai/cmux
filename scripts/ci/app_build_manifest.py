@@ -23,6 +23,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 UPLOADER = HERE / "upload-r2-object.py"
@@ -75,12 +77,12 @@ def put_if_absent(key: str, body: bytes, environ) -> str:
             command = override.split() + [str(path), key]
         else:
             bucket = environ["NIGHTLY_NEXT_R2_BUCKET"]
-            subprocess.run([sys.executable, str(GUARD), "r2-key", bucket, key], check=True, timeout=TIMEOUT)
+            run_bounded([sys.executable, str(GUARD), "r2-key", bucket, key], check=True, timeout=TIMEOUT)
             command = [sys.executable, str(UPLOADER), "--file", str(path), "--endpoint-url", environ["R2_ENDPOINT"],
                        "--bucket", bucket, "--key", key, "--content-type", "application/json",
                        "--cache-control", "public, max-age=31536000, immutable",
                        "--write-once", "--conflict-exit-code", str(EXISTS_CODE)]
-        result = subprocess.run(command, timeout=TIMEOUT, check=False)
+        result = run_bounded(command, timeout=TIMEOUT, check=False)
         if result.returncode == 0:
             return "written"
         if result.returncode == EXISTS_CODE:

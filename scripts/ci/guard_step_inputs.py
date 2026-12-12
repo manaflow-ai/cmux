@@ -47,6 +47,8 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 MAX_CHANGED = 400
@@ -1119,7 +1121,7 @@ def verify(tree: Tree, steps: list[tuple[str, str, str | None]], jobs: int, name
         # `python3 -I` ignores PYTHONPATH, so the tracer would never load and the run would show no reads at all.
         run_text = ISOLATED.sub("python3", run_text)
         try:
-            done = subprocess.run(["bash", "-eo", "pipefail", "-c", run_text], cwd=tree.root / (working_directory or ""),
+            done = run_bounded(["bash", "-eo", "pipefail", "-c", run_text], cwd=tree.root / (working_directory or ""),
                                   env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
             code = done.returncode
         except subprocess.TimeoutExpired:

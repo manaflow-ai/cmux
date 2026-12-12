@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""A cmux pull request's own edit of a guarded test runs once cmux-infra holds a staged copy of the same bytes.
+
+Leo, 2026-12-01: "you guys need to be more proactive and creative and just taking action". Since cmux#80017 every
+cmux job that runs tests lays ci-infra/stable's copy of the guarded tests (cmux-infra cmux/tests) over its checkout,
+so a pull request that legitimately edits one of them ran the old copy and went red. On 2026-12-10 cmux#79289 needed
+cmux-infra#4979 (a hand 3-way merge into cmux/tests) and a ci-stable advance before its own test edit could run.
+
+The rule: cmux-infra `cmux/staged/tests/X` is an infra-reviewed copy of a cmux test that a cmux pull request is about
+to land. Wherever the tree a job runs holds tests/X with exactly those bytes (sha256), the job keeps its own tests/X
+instead of laying ci-stable's cmux/tests/X. The staged copy reaches cmux only through ci-stable (cmux-infra main, the
+guards passed, then published to cmux's ci-infra/stable by publish_stable.py), so a cmux pull request can never bless
+its own test: it can only match bytes cmux-infra already merged.
+
+  staged_tests.py keep --root DIR (--git-sha SHA [--git-dir REPO] | --tree DIR)
+      In a ci-infra/stable checkout DIR (scripts/ci, tests, staged): drop DIR/tests/X from the copies to be laid for
+      each staged/tests/X whose sha256 equals that commit's (read in REPO, default DIR) or that tree's tests/X, and
+      name it. cmux's ci-infra-overlay.yml runs it before it uploads the tests artifact; a rerun's re-resolve runs it
+      against the job's own checkout (--git-sha HEAD --git-dir WORKSPACE).
+  staged_tests.py stage --pr N [--infra DIR] [--repo manaflow-ai/cmux] [--open]
+      In a cmux-infra checkout: write the pull request's version of each guarded test it changes to cmux/staged/tests
+      (only files cmux/tests carries and the PR changed to new bytes); --open commits it on a branch stage/cmux-N,
+      pushes and opens the cmux-infra pull request. That PR is the review.
+  staged_tests.py promote --cmux DIR [--infra DIR]
+      Once cmux holds a staged copy's bytes (the cmux PR landed), move it over cmux/tests/X and drop the staged file.
+
+Detectors: cmux-infra cmux/test_staged_tests.py, cmux tests/test_ci_changed_tests_lay_copied_tests.py.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
+
+STAGED = "staged"  # under a ci-infra/stable tree: staged/tests/X; under cmux-infra: cmux/staged/tests/X
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def staged_files(staged_root: Path) -> dict[str, str]:
+    """{"tests/X": sha256} for each regular file under STAGED_ROOT/tests (STAGED_ROOT is a `staged` folder)."""
+    base = staged_root / "tests"
+    out = {}
+    if not base.is_dir():
+        return out
+    for p in sorted(base.rglob("*")):
+        if p.is_file() and not p.is_symlink() and "__pycache__" not in p.parts:
+            out[str(Path("tests") / p.relative_to(base))] = sha256(p.read_bytes())
+    return out
+
+
+def tree_reader(tree: Path):
+    def read(rel: str) -> bytes | None:
+        p = tree / rel
+        return p.read_bytes() if p.is_file() and not p.is_symlink() else None
+    return read
+
+
+def git_reader(repo: Path, sha: str):
+    def read(rel: str) -> bytes | None:
+        p = run_bounded(["git", "-C", str(repo), "cat-file", "blob", f"{sha}:{rel}"], capture_output=True,
+                           timeout=120, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        return p.stdout if p.returncode == 0 else None
+    return read
+
+
+def kept(staged_root: Path, read) -> list[str]:
+    """The tests/X whose bytes (READ(rel)) equal their staged copy: the run keeps its own file for each."""
+    out = []
+    for rel, digest in staged_files(staged_root).items():
+        data = read(rel)
+        if data is not None and sha256(data) == digest:
+            out.append(rel)
+    return out
+
+
+def keep(root: Path, read) -> list[str]:
+    """Drop ROOT/tests/X from the copies to lay for each kept file; return them."""
+    rels = kept(root / STAGED, read)
+    for rel in rels:
+        p = root / rel
+        if p.is_file() or p.is_symlink():
+            p.unlink()
+        print(f"::notice::{rel}: this tree's copy runs, not ci-stable's (cmux-infra staged these bytes, "
+              f"sha256 {staged_files(root / STAGED)[rel][:12]})")
+    return rels
+
+
+def gh_json(*args: str):
+    p = run_bounded(["gh", "api", *args], capture_output=True, text=True, timeout=300)
+    if p.returncode:
+        raise SystemExit(f"staged_tests: gh api {' '.join(args)}: {p.stderr.strip()[-400:]}")
+    return json.loads(p.stdout or "null")
+
+
+def pr_test_versions(repo: str, pr: int, infra: Path | None = None) -> tuple[str, dict[str, bytes]]:
+    """(head sha, changed test bytes); with infra, read only guarded tests that differ from its copy."""
+    head = gh_json(f"repos/{repo}/pulls/{pr}")["head"]["sha"]
+    pages = gh_json("--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/files?per_page=100")
+    out = {}
+    blobs = {}
+    for page in pages:
+        for f in page:
+            name = f["filename"]
+            if not name.startswith("tests/") or f.get("status") == "removed":
+                continue
+            if infra is not None:
+                guarded = infra / "cmux" / name
+                if not guarded.is_file():
+                    continue
+                # GitHub's changed-file sha identifies the blob, not its raw SHA-1.
+                data = guarded.read_bytes()
+                oid = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+                if oid == f["sha"]:
+                    continue
+            oid = f["sha"]
+            if oid not in blobs:
+                blob = gh_json(f"repos/{repo}/git/blobs/{oid}")
+                blobs[oid] = base64.b64decode(blob["content"])
+            out[name] = blobs[oid]
+    return head, out
+
+
+def stage(infra: Path, versions: dict[str, bytes]) -> list[str]:
+    """Write each guarded test (one cmux/tests carries) whose PR bytes differ from it to cmux/staged/tests."""
+    wrote = []
+    for rel, data in sorted(versions.items()):
+        guarded = infra / "cmux" / rel
+        if not guarded.is_file():
+            continue
+        if guarded.read_bytes() == data:
+            continue
+        dest = infra / "cmux" / STAGED / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+        wrote.append(rel)
+    return wrote
+
+
+def promote(infra: Path, cmux: Path) -> list[str]:
+    """Move each staged copy whose bytes cmux now holds over cmux/tests and drop it from staged."""
+    root = infra / "cmux" / STAGED
+    done = []
+    for rel in kept(root, tree_reader(cmux)):
+        src = root / rel
+        shutil.copyfile(src, infra / "cmux" / rel)
+        src.unlink()
+        done.append(rel)
+    for d in sorted([*(p for p in root.rglob("*") if p.is_dir()), root], reverse=True) if root.is_dir() else []:
+        if not any(d.iterdir()):
+            d.rmdir()
+    return done
+
+
+def run(cmd: list[str], cwd: Path) -> None:
+    p = run_bounded(cmd, cwd=cwd, timeout=600)
+    if p.returncode:
+        raise SystemExit(f"staged_tests: {' '.join(cmd)} exited {p.returncode}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    k = sub.add_parser("keep")
+    k.add_argument("--root", type=Path, required=True)
+    src = k.add_mutually_exclusive_group(required=True)
+    src.add_argument("--git-sha")
+    src.add_argument("--tree", type=Path)
+    k.add_argument("--git-dir", type=Path, help="the repository --git-sha is read in (default --root)")
+    s = sub.add_parser("stage")
+    s.add_argument("--pr", type=int, required=True)
+    s.add_argument("--repo", default="manaflow-ai/cmux")
+    s.add_argument("--infra", type=Path, default=Path("."))
+    s.add_argument("--open", action="store_true")
+    p = sub.add_parser("promote")
+    p.add_argument("--cmux", type=Path, required=True)
+    p.add_argument("--infra", type=Path, default=Path("."))
+    a = ap.parse_args(argv)
+    if a.cmd == "keep":
+        read = git_reader(a.git_dir or a.root, a.git_sha) if a.git_sha else tree_reader(a.tree)
+        rels = keep(a.root, read)
+        print(f"staged_tests: {len(rels)} staged test(s) kept as the tree has them; "
+              f"{len(staged_files(a.root / STAGED))} staged in all")
+        return 0
+    infra = a.infra.resolve()
+    if not (infra / "cmux" / "guards.txt").exists():
+        print(f"staged_tests: {infra} is not a cmux-infra checkout (no cmux/guards.txt)", file=sys.stderr)
+        return 2
+    if a.cmd == "promote":
+        done = promote(infra, a.cmux.resolve())
+        print(f"staged_tests: promoted {len(done)}: {done}")
+        return 0
+    head, versions = pr_test_versions(a.repo, a.pr, infra)
+    wrote = stage(infra, versions)
+    if not wrote:
+        print(f"staged_tests: {a.repo}#{a.pr} changes no guarded test to new bytes; nothing to stage")
+        return 0
+    print(f"staged_tests: staged {len(wrote)} test(s) of {a.repo}#{a.pr} at {head[:12]}: {wrote}")
+    if a.open:
+        branch = f"stage/cmux-{a.pr}"
+        run(["git", "switch", "-C", branch], infra)
+        run(["git", "add", "--", *[f"cmux/{STAGED}/{r}" for r in wrote]], infra)
+        run(["git", "commit", "-q", "-m", f"cmux/staged: {a.repo}#{a.pr}'s guarded test edits at {head[:12]}"], infra)
+        run(["git", "push", "-q", "-u", "origin", branch], infra)
+        body = (f"Stages the guarded test edits of {a.repo}#{a.pr} (head {head}), so its own versions run in cmux CI "
+                f"(cmux/scripts/ci/staged_tests.py). Each file is the PR's exact bytes; review it against "
+                f"cmux/tests:\n\n" + "".join(f"- `{r}`\n" for r in wrote))
+        run(["gh", "pr", "create", "--head", branch, "--title",
+             f"cmux/staged: stage {a.repo}#{a.pr}'s guarded test edits", "--body", body], infra)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -69,6 +69,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import glaeda_log  # noqa: E402
 import pr_status  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 FAST_WORKFLOW = "CI fast guards"
@@ -503,7 +504,7 @@ def run_steps(runner_root: Path, tree_root: Path, steps: Iterable[str]) -> dict[
         env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
         env["CMUX_GUARDS_BASE_SHA"] = git(tree_root, "rev-parse", "HEAD~1", check=False)
         try:
-            out = subprocess.run(args, capture_output=True, text=True, env=env, timeout=PROBE_TIMEOUT_S)
+            out = run_bounded(args, capture_output=True, text=True, env=env, timeout=PROBE_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             return {step: None for step in steps}
         # Exit 3: no such step there. Exit 2 or no results: that checkout's plan
@@ -842,7 +843,7 @@ def verified_fixes(runner_root: Path, root: Path, head: str, failures: list[Step
                     if fix.edit:
                         fix.edit(tree)
                     if fix.command:
-                        subprocess.run(["bash", "-c", fix.command], cwd=scratch, capture_output=True, text=True,
+                        run_bounded(["bash", "-c", fix.command], cwd=scratch, capture_output=True, text=True,
                                        timeout=PROBE_TIMEOUT_S)
             patch = git(scratch, "diff")
             if patch:

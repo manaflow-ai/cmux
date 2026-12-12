@@ -105,15 +105,21 @@ def glob_regex(pattern: str) -> re.Pattern:
     return re.compile(out + r"\Z")
 
 
+@functools.lru_cache(maxsize=256)
+def compiled_filter(patterns: tuple[str, ...]) -> tuple[tuple[bool, re.Pattern], ...]:
+    """Compile the exact ordered filter once, newest pattern first."""
+    return tuple((p.startswith("!"), glob_regex(p[1:] if p.startswith("!") else p))
+                 for p in reversed(patterns))
+
+
 def admits(kind: str, patterns: list[str], path: str) -> bool:
     """Whether a change to `path` alone starts the event under this filter (later patterns win; `!` negates)."""
-    matched = False
-    for pattern in patterns:
-        pattern = str(pattern)
-        negated = pattern.startswith("!")
-        if glob_regex(pattern[1:] if negated else pattern).match(path):
-            matched = not negated
-    return not matched if kind == "paths-ignore" else matched
+    ignored = kind == "paths-ignore"
+    # The last matching pattern owns the verdict. Earlier patterns cannot change it.
+    for negated, regex in compiled_filter(tuple(map(str, patterns))):
+        if regex.match(path):
+            return negated if ignored else not negated
+    return ignored
 
 
 def triggers(document) -> dict:

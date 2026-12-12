@@ -26,12 +26,17 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import email.utils
+import errno
 import fnmatch
 import hashlib
+import http.client
 import json
 import os
+import shutil
+import stat
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -77,8 +82,25 @@ retry_deadline: float | None = None
 # held it forever. 30 minutes is far past any range that is moving (the whole 242 MB app takes about 10 s over
 # 16 ranges, and 611 s over download-artifact's one connection) and no tighter than the steps that run this,
 # which have no step timeout of their own.
-RANGE_STALL_SECONDS = 120
+# The stall bound is 30 s, not 120: a range that is moving sends bytes every few milliseconds, and a stalled one
+# held its whole attempt for the full bound. RC run 48262788994 (2026-12-09, build-sign-notarize-nightly):
+# all 32 ranges of the prepared app stalled for 120 s, twice, so the parallel step hit its 10 minute
+# timeout and the download-artifact fallback then fetched the same app in 30 s. At 30 s three stalled attempts
+# end in about 100 s and the fallback starts by then. CMUX_ARTIFACT_RANGE_STALL_SECONDS overrides it.
+RANGE_STALL_SECONDS = float(os.environ.get("CMUX_ARTIFACT_RANGE_STALL_SECONDS") or "30")
 RANGE_DEADLINE_SECONDS = 30 * 60
+PARENT_PID: int | None = None
+
+
+def _parent_gone(parent_pid: int | None = None) -> bool:
+    """Whether the step that spawned this process has exited."""
+    pid = PARENT_PID if parent_pid is None else parent_pid
+    return pid is not None and os.getppid() != pid
+
+
+def _abort_if_orphaned(phase: str, parent_pid: int | None = None) -> None:
+    if _parent_gone(parent_pid):
+        raise SystemExit(f"parent process exited {phase}; aborting")
 
 
 def retry_wait(error: urllib.error.HTTPError, attempt: int, now: float | None = None) -> float:
@@ -121,13 +143,21 @@ def explain(error: urllib.error.HTTPError, what: str) -> None:
 # gh_budget_wait.sh reads them). A call refused for a spent hour moves to the next spare at once, with no wait:
 # run 45823496118's generate-nightly-deltas and run 45825165164's keep-published-dsyms gave up on github.token's
 # spent hour ("the next try (1098s away) is past this download's 240s retry budget", 2026-11-26).
+_STATE_LOCK = threading.Lock()
+_token_generation = 0
 spares: list[str] = []
 # The token the calls use now: the job's own until a spare takes over.
 active: str | None = None
 
 
 def token_for(token: str) -> str:
-    return active or token
+    with _STATE_LOCK:
+        return active or token
+
+
+def _snapshot_token() -> tuple[str | None, int]:
+    with _STATE_LOCK:
+        return active, _token_generation
 
 
 def rate_limited(error: urllib.error.HTTPError) -> bool:
@@ -136,17 +166,25 @@ def rate_limited(error: urllib.error.HTTPError) -> bool:
     return error.code == 429 or (error.code == 403 and headers.get("X-RateLimit-Remaining") == "0")
 
 
-def next_spare(error: urllib.error.HTTPError, what: str) -> bool:
+def next_spare(error: urllib.error.HTTPError, what: str, *, seen_generation: int | None = None,
+               seen_active: str | None = None) -> bool:
     """Move to the next spare after a spent hour, or past a spare that cannot read (401, a 403 that is no limit)."""
-    global active, job_refusal
-    on_spare = active is not None
-    if not on_spare and rate_limited(error):
-        job_refusal = error
-    if not (rate_limited(error) or on_spare and error.code in (401, 403, 404)):
-        return False
-    while spares:
-        active = spares.pop(0)
-        print(f"{what}: HTTP {error.code}; the next try goes out on a spare token now ({len(spares)} left)",
+    global active, job_refusal, _token_generation
+    switched_left: int | None = None
+    with _STATE_LOCK:
+        on_spare = (active is not None) if seen_generation is None else (seen_active is not None)
+        if not (rate_limited(error) or on_spare and error.code in (401, 403, 404)):
+            return False
+        if seen_generation is not None and _token_generation != seen_generation:
+            return active is not None
+        if not on_spare and rate_limited(error):
+            job_refusal = error
+        if spares:
+            active = spares.pop(0)
+            _token_generation += 1
+            switched_left = len(spares)
+    if switched_left is not None:
+        print(f"{what}: HTTP {error.code}; the next try goes out on a spare token now ({switched_left} left)",
               file=sys.stderr)
         return True
     return False
@@ -156,19 +194,31 @@ def next_spare(error: urllib.error.HTTPError, what: str) -> bool:
 job_refusal: urllib.error.HTTPError | None = None
 
 
-def back_to_job_token(error: urllib.error.HTTPError, what: str) -> urllib.error.HTTPError:
+def back_to_job_token(error: urllib.error.HTTPError, what: str, *, seen_generation: int | None = None,
+                      seen_active: str | None = None) -> urllib.error.HTTPError:
     """Every spare is spent or cannot read: go back to the job's own token and wait for its hour's reset.
     2026-11-28 09:46Z (keep-published-dsyms, run 46125411693): github.token's hour was spent (403), both
     CI_POOL_TOKEN spares answered 401, and the 401 ended the download in 1 s with the reset under an hour away."""
-    global active
-    if active is None:
-        return error
-    if job_refusal is None or error.code not in (401, 403, 404) or rate_limited(error):
-        return error
-    active = None
-    print(f"{what}: HTTP {error.code} on the last spare; back on the job's token until its hour resets",
-          file=sys.stderr)
-    return job_refusal
+    global active, _token_generation
+    announced = False
+    with _STATE_LOCK:
+        if seen_generation is not None and _token_generation != seen_generation:
+            if (active is None and seen_active is not None and job_refusal is not None and
+                    error.code in (401, 403, 404) and not rate_limited(error)):
+                return job_refusal
+            return error
+        if active is None:
+            return error
+        if job_refusal is None or error.code not in (401, 403, 404) or rate_limited(error):
+            return error
+        active = None
+        _token_generation += 1
+        refusal = job_refusal
+        announced = True
+    if announced:
+        print(f"{what}: HTTP {error.code} on the last spare; back on the job's token until its hour resets",
+              file=sys.stderr)
+    return refusal
 
 
 def with_retries(call, what: str):
@@ -176,26 +226,47 @@ def with_retries(call, what: str):
     global retry_deadline
     attempt = 0
     while True:
+        _abort_if_orphaned(f"before {what}")
         attempt += 1
+        seen_active, seen_generation = _snapshot_token()
         try:
             return call()
         except urllib.error.HTTPError as error:
-            if next_spare(error, what):
+            if next_spare(error, what, seen_generation=seen_generation, seen_active=seen_active):
                 continue
-            error = back_to_job_token(error, what)
+            error = back_to_job_token(error, what, seen_generation=seen_generation, seen_active=seen_active)
             if not retryable(error.code) or attempt >= MAX_ATTEMPTS:
                 explain(error, what)
                 raise
-            if retry_deadline is None:
-                retry_deadline = clock() + RETRY_BUDGET_SECONDS
+            with _STATE_LOCK:
+                if retry_deadline is None:
+                    retry_deadline = clock() + RETRY_BUDGET_SECONDS
+                deadline = retry_deadline
             wait = retry_wait(error, attempt)
-            if clock() + wait > retry_deadline:
+            if clock() + wait > deadline:
                 print(f"{what}: HTTP {error.code}; the next try ({wait:.0f}s away) is past this download's "
                       f"{RETRY_BUDGET_SECONDS:.0f}s retry budget (CMUX_ARTIFACT_RETRY_BUDGET_SECONDS)", file=sys.stderr)
                 explain(error, what)
                 raise
+            _abort_if_orphaned(f"before retrying {what}")
             print(f"{what}: HTTP {error.code}; retrying in {wait:.0f}s (attempt {attempt})", file=sys.stderr)
             sleep(wait)
+            _abort_if_orphaned(f"while waiting to retry {what}")
+        except (OSError, urllib.error.URLError, http.client.HTTPException) as error:
+            if attempt >= MAX_ATTEMPTS:
+                print(f"{what}: gave up on transport error ({error})", file=sys.stderr)
+                raise
+            if retry_deadline is None:
+                retry_deadline = clock() + RETRY_BUDGET_SECONDS
+            wait = min(60.0, 2.0 * (2 ** (attempt - 1)))
+            if clock() + wait > retry_deadline:
+                print(f"{what}: {error}; the next try ({wait:.0f}s away) is past this download's "
+                      f"{RETRY_BUDGET_SECONDS:.0f}s retry budget (CMUX_ARTIFACT_RETRY_BUDGET_SECONDS)", file=sys.stderr)
+                raise
+            _abort_if_orphaned(f"before retrying {what}")
+            print(f"{what}: {error}; retrying in {wait:.0f}s (attempt {attempt})", file=sys.stderr)
+            sleep(wait)
+            _abort_if_orphaned(f"while waiting to retry {what}")
 
 
 def api_json(path: str, token: str) -> dict:
@@ -210,13 +281,22 @@ def api_json(path: str, token: str) -> dict:
     return with_retries(call, f"GET {path}")
 
 
+def artifact_order(artifact: dict) -> tuple[str, int]:
+    # REST timestamps have one-second resolution. Use the numeric artifact ID
+    # to break a tie, as the runtime-token downloader does.
+    return (artifact.get("created_at") or "", int(artifact.get("id") or 0))
+
+
 def find_artifact(repo: str, run_id: str, name: str, token: str) -> dict:
     data = api_json(f"/repos/{repo}/actions/runs/{run_id}/artifacts?name={urllib.request.quote(name)}&per_page=100", token)
-    matches = [a for a in data.get("artifacts", []) if a.get("name") == name and not a.get("expired")]
+    listed = data.get("artifacts", [])
+    if int(data.get("total_count", len(listed))) > len(listed):
+        raise SystemExit(f"run {run_id} has {data.get('total_count')} artifacts matching {name!r}, more than one listing reads")
+    matches = [a for a in listed if a.get("name") == name and not a.get("expired")]
     if not matches:
         raise SystemExit(f"artifact {name!r} not found in run {run_id}")
-    # A re-run attempt can leave more than one; the newest belongs to the attempt that feeds this job.
-    return max(matches, key=lambda a: a.get("created_at", ""))
+    # A re-run attempt can leave more than one; select the newest deterministically.
+    return max(matches, key=artifact_order)
 
 
 def find_artifacts(repo: str, run_id: str, pattern: str, token: str) -> list[dict]:
@@ -232,7 +312,7 @@ def find_artifacts(repo: str, run_id: str, pattern: str, token: str) -> list[dic
         name = artifact.get("name", "")
         if artifact.get("expired") or not fnmatch.fnmatchcase(name, pattern):
             continue
-        if name not in newest or artifact.get("created_at", "") > newest[name].get("created_at", ""):
+        if name not in newest or artifact_order(artifact) > artifact_order(newest[name]):
             newest[name] = artifact
     if not newest:
         raise SystemExit(f"no artifact matching {pattern!r} in run {run_id}")
@@ -264,23 +344,54 @@ def blob_url(artifact: dict, token: str) -> str:
     return with_retries(call, "artifact redirect")
 
 
-def fetch_range(url: str, fd: int, lo: int, hi: int) -> None:
+class RangeInterrupted(OSError):
+    """A range failed after writing an exact prefix; retry from next_offset."""
+
+    def __init__(self, next_offset: int, error: BaseException):
+        super().__init__(str(error))
+        self.next_offset = next_offset
+
+
+def fetch_range(url: str, fd: int, lo: int, hi: int, size: int) -> None:
+    _abort_if_orphaned(f"before range {lo}-{hi}")
     req = urllib.request.Request(url, headers={"Range": f"bytes={lo}-{hi}"})
-    with deadline_http.stream(req, RANGE_DEADLINE_SECONDS, stall=RANGE_STALL_SECONDS, raise_errors=True) as resp:
-        if resp.status != 206:
-            raise OSError(f"range {lo}-{hi}: HTTP {resp.status}, expected 206")
-        offset = lo
-        while True:
-            chunk = resp.read(1 << 20)
-            if not chunk:
-                break
-            os.pwrite(fd, chunk, offset)
-            offset += len(chunk)
-    if offset != hi + 1:
-        raise OSError(f"range {lo}-{hi}: short read ending at {offset}")
+    offset = lo
+    try:
+        with deadline_http.stream(req, RANGE_DEADLINE_SECONDS, stall=RANGE_STALL_SECONDS, raise_errors=True) as resp:
+            if resp.status != 206:
+                raise OSError(f"range {lo}-{hi}: HTTP {resp.status}, expected 206")
+            # A renewed signed URL must describe the same recorded archive and
+            # exact interval. Never write a shifted response over another range.
+            expected = f"bytes {lo}-{hi}/{size}"
+            if resp.headers.get("content-range") != expected:
+                raise OSError(f"range {lo}-{hi}: missing or incorrect Content-Range")
+            while offset <= hi:
+                _abort_if_orphaned(f"during range {lo}-{hi}")
+                chunk = resp.read(min(1 << 20, hi + 1 - offset))
+                if not chunk:
+                    raise OSError(f"range {lo}-{hi}: short read ending at {offset}")
+                if len(chunk) > hi + 1 - offset:
+                    raise OSError(f"range {lo}-{hi}: response exceeds requested interval")
+                view = memoryview(chunk)
+                while view:
+                    _abort_if_orphaned(f"writing range {lo}-{hi}")
+                    written = os.pwrite(fd, view, offset)
+                    if written <= 0 or written > len(view):
+                        raise OSError(f"range {lo}-{hi}: incomplete positional write")
+                    offset += written
+                    view = view[written:]
+    except (OSError, urllib.error.URLError, http.client.HTTPException) as error:
+        # Only bytes successfully written under a matching Content-Range count.
+        # The archive's recorded SHA-256 is still checked before extraction.
+        if offset <= hi:
+            raise RangeInterrupted(offset, error) from error
+        raise
 
 
-def download(artifact: dict, token: str, dest: str, connections: int) -> None:
+def download(artifact: dict, token: str, dest: str, connections: int, *, range_attempts: int = 3) -> None:
+    if not 1 <= range_attempts <= 3:
+        raise ValueError("range_attempts must be between 1 and 3")
+    _abort_if_orphaned("before download")
     size = int(artifact["size_in_bytes"])
     url = blob_url(artifact, token)
     part = max(1, -(-size // connections))
@@ -289,23 +400,29 @@ def download(artifact: dict, token: str, dest: str, connections: int) -> None:
     try:
         os.ftruncate(fd, size)
         pending = ranges
-        for attempt in range(1, 4):
+        for attempt in range(1, range_attempts + 1):
+            _abort_if_orphaned(f"before attempt {attempt}")
             failed = []
             with concurrent.futures.ThreadPoolExecutor(len(pending)) as pool:
-                futures = {pool.submit(fetch_range, url, fd, lo, hi): (lo, hi) for lo, hi in pending}
+                futures = {pool.submit(fetch_range, url, fd, lo, hi, size): (lo, hi) for lo, hi in pending}
                 for future in concurrent.futures.as_completed(futures):
                     try:
                         future.result()
                     except (OSError, urllib.error.URLError) as error:
-                        print(f"attempt {attempt}: {error}", file=sys.stderr)
-                        failed.append(futures[future])
+                        lo, hi = futures[future]
+                        resume = error.next_offset if isinstance(error, RangeInterrupted) else lo
+                        print(f"attempt {attempt}: {error}; range {resume}-{hi} remains", file=sys.stderr)
+                        failed.append((resume, hi))
             if not failed:
                 return
             pending = failed
-            time.sleep(2 * attempt)
-            # The signed blob URL is short-lived; resolve a fresh one for retries.
-            url = blob_url(artifact, token)
-        raise SystemExit(f"{len(pending)} range(s) failed after retries")
+            if attempt < range_attempts:
+                _abort_if_orphaned(f"before retry backoff after attempt {attempt}")
+                sleep(2 * attempt)
+                _abort_if_orphaned(f"before refreshing blob URL after attempt {attempt}")
+                # The signed blob URL is short-lived; resolve a fresh one for retries.
+                url = blob_url(artifact, token)
+        raise SystemExit(f"{len(pending)} range(s) still incomplete after {range_attempts} attempt(s)")
     finally:
         os.close(fd)
 
@@ -320,13 +437,91 @@ def verify(path: str, artifact: dict) -> None:
     sha = hashlib.sha256()
     with open(path, "rb") as handle:
         for chunk in iter(lambda: handle.read(1 << 20), b""):
+            _abort_if_orphaned("while verifying archive")
             sha.update(chunk)
     if sha.hexdigest() != digest.removeprefix("sha256:"):
         raise SystemExit(f"sha256 {sha.hexdigest()} != recorded {digest}")
     print(f"verified {digest}")
 
 
+def _staging_dir(out_dir: Path) -> tempfile.TemporaryDirectory[str]:
+    parent = out_dir.resolve().parent
+    try:
+        return tempfile.TemporaryDirectory(prefix=f".{out_dir.name}.", dir=parent)
+    except OSError:
+        return tempfile.TemporaryDirectory(prefix=".download-run-artifact.")
+
+
+def _publish_file_exclusive(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(src, dst)
+        return
+    except FileExistsError as error:
+        raise SystemExit(f"destination file {dst} already exists; leaving it untouched") from error
+    except OSError as error:
+        if error.errno not in (errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EMLINK):
+            raise
+    mode = stat.S_IMODE(src.lstat().st_mode)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(dst, flags, mode)
+    except FileExistsError as error:
+        raise SystemExit(f"destination file {dst} already exists; leaving it untouched") from error
+    try:
+        with os.fdopen(fd, "wb") as sink, open(src, "rb") as source:
+            shutil.copyfileobj(source, sink, 1 << 20)
+    except BaseException:
+        try:
+            os.unlink(dst)
+        except OSError:
+            pass
+        raise
+
+
+def _publish_extracted(staging: Path, out: Path) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    for root, dirs, files in os.walk(staging):
+        rel_root = Path(root).relative_to(staging)
+        for name in dirs:
+            _abort_if_orphaned("while publishing extracted directories")
+            (out / rel_root / name).mkdir(parents=True, exist_ok=True)
+        for name in files:
+            _abort_if_orphaned("while publishing extracted files")
+            src = Path(root) / name
+            dst = out / rel_root / name
+            if src.is_symlink():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.symlink(os.readlink(src), dst)
+                except FileExistsError as error:
+                    raise SystemExit(f"destination file {dst} already exists; leaving it untouched") from error
+            else:
+                _publish_file_exclusive(src, dst)
+
+
+def default_range_attempts(pattern: str | None) -> int:
+    """Jobs with an immediate actions/download-artifact fallback try ranges once on stall.
+
+    RC publish-nightly (pattern download) and build-nightly-deltas (all 3 variants can land on one
+    host with 96 concurrent blob connections, causing Azure resets/stalls as on RC run 48912746720
+    where every variant burned its 10m step timeout before download-artifact finished in 1.5-3m)
+    hand off after one attempt instead of spending minutes retrying stalled ranges.
+    """
+    if os.environ.get("GITHUB_REPOSITORY") != "manaflow-ai/cmux":
+        return 3
+    job = os.environ.get("GITHUB_JOB")
+    if pattern and job == "publish-nightly" and os.environ.get("NIGHTLY_TRACK") == "rc":
+        return 1
+    if job == "build-nightly-deltas":
+        return 1
+    return 3
+
+
 def main() -> None:
+    global PARENT_PID
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     which = parser.add_mutually_exclusive_group(required=True)
     which.add_argument("--name")
@@ -335,36 +530,54 @@ def main() -> None:
     parser.add_argument("--out", required=True)
     parser.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID"))
     parser.add_argument("--connections", type=int, default=16)
+    parser.add_argument("--range-attempts", type=int, choices=(1, 2, 3),
+                        help="Attempts per artifact (RC publisher variants: 1; otherwise: 3).")
     args = parser.parse_args()
+    range_attempts = args.range_attempts if args.range_attempts is not None else default_range_attempts(args.pattern)
+    if range_attempts != 3:
+        print(f"parallel artifact download: {range_attempts} range attempt(s) per artifact", flush=True)
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     spares.extend(t for t in (os.environ.get("GH_TOKEN_SPARES") or "").split() if t != token)
     repo, run_id = os.environ.get("GITHUB_REPOSITORY"), args.run_id
     if not (token and repo and run_id):
         raise SystemExit("GH_TOKEN, GITHUB_REPOSITORY and GITHUB_RUN_ID (or --run-id) are required")
 
-    if args.name:
-        artifacts = [find_artifact(repo, run_id, args.name, token)]
-    elif args.pattern:
-        artifacts = find_artifacts(repo, run_id, args.pattern, token)
-    else:
-        # One id, or several comma-separated (dsyms-find-attempt.sh's `artifacts` output).
-        artifacts = [find_artifact_by_id(repo, run_id, i.strip(), token) for i in args.artifact_id.split(",") if i.strip()]
-    os.makedirs(args.out, exist_ok=True)
-    for artifact in artifacts:
-        with tempfile.TemporaryDirectory() as tmp:
-            archive = os.path.join(tmp, "artifact.zip")
-            started = time.monotonic()
-            download(artifact, token, archive, max(1, args.connections))
-            elapsed = time.monotonic() - started
-            print(f"downloaded {artifact['name']} ({artifact['size_in_bytes']} bytes) in {elapsed:.1f}s")
-            verify(archive, artifact)
+    previous_parent_pid = PARENT_PID
+    PARENT_PID = os.getppid()
+    try:
+        if args.name:
+            artifacts = [find_artifact(repo, run_id, args.name, token)]
+        elif args.pattern:
+            artifacts = find_artifacts(repo, run_id, args.pattern, token)
+        else:
+            # One id, or several comma-separated (dsyms-find-attempt.sh's `artifacts` output).
+            artifacts = [find_artifact_by_id(repo, run_id, i.strip(), token) for i in args.artifact_id.split(",") if i.strip()]
+        _abort_if_orphaned("before creating output directory")
+        os.makedirs(args.out, exist_ok=True)
+        for artifact in artifacts:
+            _abort_if_orphaned(f"before downloading {artifact['name']}")
             # download-artifact puts an artifact-ids download (no name, no merge-multiple) in <path>/<name>/;
             # match it, so the files land where the fallback would put them.
-            out = os.path.join(args.out, artifact["name"]) if args.artifact_id else args.out
-            with zipfile.ZipFile(archive) as bundle:
-                bundle.extractall(out)
-                for info in bundle.infolist():
-                    print(f"extracted {info.filename}")
+            out = Path(os.path.join(args.out, artifact["name"]) if args.artifact_id else args.out)
+            with _staging_dir(Path(args.out)) as tmp:
+                archive = os.path.join(tmp, "artifact.zip")
+                staging = Path(tmp) / "extracted"
+                started = time.monotonic()
+                download(artifact, token, archive, max(1, args.connections), range_attempts=range_attempts)
+                elapsed = time.monotonic() - started
+                print(f"downloaded {artifact['name']} ({artifact['size_in_bytes']} bytes) in {elapsed:.1f}s")
+                verify(archive, artifact)
+                _abort_if_orphaned(f"before extracting {artifact['name']}")
+                staging.mkdir()
+                with zipfile.ZipFile(archive) as bundle:
+                    names = [info.filename for info in bundle.infolist()]
+                    bundle.extractall(staging)
+                _abort_if_orphaned(f"before publishing {artifact['name']}")
+                _publish_extracted(staging, out)
+                for filename in names:
+                    print(f"extracted {filename}")
+    finally:
+        PARENT_PID = previous_parent_pid
 
 
 if __name__ == "__main__":

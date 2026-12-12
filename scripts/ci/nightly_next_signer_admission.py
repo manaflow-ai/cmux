@@ -19,6 +19,7 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 import r2_cas  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 
 GUARD = Path(__file__).with_name("nightly-next-guard.py")
@@ -75,7 +76,7 @@ def github_json(path, *, paginate=False):
         raise AdmissionError("GitHub owner jobs exceeded the page limit")
     args = ["gh", "api", path]
     try:
-        result = subprocess.run(
+        result = run_bounded(
             args, check=True, capture_output=True, timeout=15,
             env={**os.environ, "GH_BUDGET_WAIT_MAX_SECONDS": "0"},
         )

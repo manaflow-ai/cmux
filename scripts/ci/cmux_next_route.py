@@ -449,8 +449,8 @@ NATIVE_SCRIPT_INPUTS = (
     # scripts/live-code/seed.sh runs seed_derived_data.py, which reads these two: the app build reads them.
     "scripts/ci/seed_derived_data.py", "scripts/ci/owned_build_state.py", "scripts/ci/r2-cache.sh",
     # reload.sh builds through run-xcodebuild-with-diagnostics.sh, which sources github-egress-direct.sh for the
-    # package fetches xcodebuild resolves before it builds.
-    "scripts/ci/run-xcodebuild-with-diagnostics.sh", "scripts/ci/github-egress-direct.sh",
+    # package fetches xcodebuild resolves before it builds, and swiftpm-binary-module-guard.sh (fetch retries).
+    "scripts/ci/run-xcodebuild-with-diagnostics.sh", "scripts/ci/github-egress-direct.sh", "scripts/ci/swiftpm-binary-module-guard.sh",
     "scripts/ci/nightly_version.py", "scripts/ci/swift_incremental_diagnostics.py",
     # The job deadline pin-cmux-tui.sh sources for its rate-limit waits (#67214).
     "scripts/ci/job_deadline.sh",
@@ -758,6 +758,7 @@ def tree_input_paths(root: Path) -> list[str]:
 
 
 import re  # noqa: E402 - the Cargo and Xcode project readers below
+from ci_process_tree import run_bounded  # noqa: E402
 
 CMUX_TUI = "cmux-tui/"
 # The routing replay (cmux_next_route_replay.py) accepts dropped native and scheme tiers with this reason.
@@ -1243,7 +1244,7 @@ def base_workflow_text(root: Path, rev: str) -> str | None:
     """The workflow at `rev`, or None when git cannot show it (every tier then runs for a change to it)."""
     import subprocess  # noqa: PLC0415
     try:
-        return subprocess.run(["git", "-C", str(root), "show", f"{rev}:{WORKFLOW}"], check=True,
+        return run_bounded(["git", "-C", str(root), "show", f"{rev}:{WORKFLOW}"], check=True,
                               capture_output=True, text=True, timeout=60).stdout
     except (OSError, subprocess.SubprocessError):
         return None
@@ -1275,7 +1276,7 @@ def pure_ffi_repin(root: Path, changed: list[str] | None, base_rev: str | None) 
         import app_ffi_pin  # noqa: PLC0415 - scripts/ci, beside this file
 
         def git(*args: str) -> subprocess.CompletedProcess:
-            return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=120)
+            return run_bounded(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=120)
 
         base_pin, base_manifest = (git("show", f"{base_rev}:{path}") for path in (REPIN_PIN_FILE, REPIN_MANIFEST))
         if base_pin.returncode != 0 or base_manifest.returncode != 0:
