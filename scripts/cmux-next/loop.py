@@ -2381,6 +2381,21 @@ def lease_allows(lease: dict | None, lease_id: str | None, holder: str | None) -
     return not lease or (bool(lease_id) and lease_id == lease.get("id")) or (bool(holder) and holder == lease.get("holder"))
 
 
+def is_remote_prebuild(cmd: str, owner: str) -> bool:
+    """Recognize the exact slot-side argv constructed by remote(), not arbitrary command text."""
+    try:
+        argv = shlex.split(cmd)
+    except ValueError:
+        return False
+    match = re.fullmatch(r"prebuild pr/([0-9]+)", owner)
+    if match is None or len(argv) != 8:
+        return False
+    interpreter, script, verb, action, slot_flag, _slot, pr_flag, pr = argv
+    return bool(re.fullmatch(r"python3(?:\.[0-9]+)?", Path(interpreter).name)
+                and re.search(r"(?:^|/)\.cache/cmux-loop/loop-[0-9a-f]{16}\.py$", script)
+                and (verb, action, slot_flag, pr_flag, pr) == ("remote", "prebuild", "--slot", "--pr", match[1]))
+
+
 def preempt_keep_warm(p, wait_s: float = 60) -> str | None:
     """A lease outranks keep-warm's background build: stop that build (its process group: the loop process, its
     xcodebuild or cargo and their compilers; incremental state survives a kill) and wait for the slot's lock. Only a
@@ -2393,8 +2408,14 @@ def preempt_keep_warm(p, wait_s: float = 60) -> str | None:
     if not pid or not pgid or pgid == os.getpgid(0):
         return None
     cmd = run(["ps", "-o", "command=", "-p", str(pid)], check=False).stdout
-    if "loop" not in cmd or not ("keep-warm" in cmd or "--after-release" in cmd or "--owner prebuild" in cmd):
-        return None
+    if not ("loop" in cmd and ("keep-warm" in cmd or "--after-release" in cmd or "--owner prebuild" in cmd)):
+        if not is_remote_prebuild(cmd, state["owner"]):
+            return None
+        try:
+            if os.getpgid(int(pid)) != int(pgid):
+                return None
+        except OSError:
+            return None
     # xcodebuild puts itself in a process group of its own, so the group alone misses it: the tree under the pid too.
     tree = descendants(int(pid))
     for target in tree:
