@@ -82,9 +82,13 @@ swift_dump() {
 }
 
 manifests_key() { # the tracked Package.swift files' paths and contents: what dump-package reads
-  local files
-  files="$(git -C "$1" ls-files -- '*Package.swift' '*Package@swift-*.swift')" && [[ -n "$files" ]] || return 1
-  (cd "$1" && while IFS= read -r f; do printf '%s\n' "$f"; cat -- "$f"; done < <(printf '%s\n' "$files")) | git hash-object --stdin
+  # The listing is package_manifests_stream.py's, which declares those reads (guard-inputs), so the pool tests of
+  # this script run on a change to them instead of on every pull request (tests/test_check_pool_whole_baseline.py).
+  local stream
+  stream="$(mktemp)" || return 1
+  if ! python3 "$here/package_manifests_stream.py" "$1" > "$stream"; then rm -f "$stream"; return 1; fi
+  git hash-object --stdin < "$stream"
+  rm -f "$stream"
 }
 
 package_dump() { # REPO: the package-dump job's dump while its manifests are REPO's, else a dump made here
