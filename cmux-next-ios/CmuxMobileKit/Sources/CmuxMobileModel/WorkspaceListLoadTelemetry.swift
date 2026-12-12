@@ -1,6 +1,8 @@
 public import CmuxTelemetryUplink
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 extension WorkspaceListLoad {
     /// The row shape the load read, as the `ttu` ops are keyed: `slim`, `omit` or `full`, with `_z`
