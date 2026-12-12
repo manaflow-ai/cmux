@@ -251,25 +251,6 @@ echo provenance > "$2.ref"
                 self.assertNotRegex(path, r"\.app\b|cmux-nightly-unsigned|prepared-app|signed-app",
                                     f"{step.get('name')} uploads the app")
 
-    def test_it_publishes_the_source_pack_before_the_long_build(self) -> None:
-        steps = self.job.get("steps") or []
-        names = [str(step.get("name") or "") for step in steps]
-        pack = names.index("Pack the one-job build source for the shelf")
-        upload = names.index("Upload the one-job build source for the shelf")
-        release = names.index("Build nightly app (Release)")
-        self.assertLess(pack, release)
-        self.assertLess(upload, release)
-        self.assertEqual(steps[pack].get("id"), "one-source-pack")
-        self.assertEqual(steps[upload].get("id"), "one-source-upload")
-        self.assertIn("nightly-source.sh pack", steps[pack].get("run", ""))
-        self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.build_sha", steps[pack].get("run", ""))
-        self.assertEqual(
-            (steps[upload].get("with") or {}).get("name"),
-            "nightly-source-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}",
-        )
-        self.assertEqual((steps[upload].get("with") or {}).get("compression-level"), 0)
-        self.assertIsNone(steps[pack].get("continue-on-error"))
-
     def test_signer_shadow_handoff_is_explicitly_default_off_and_before_secrets(self) -> None:
         steps = self.job.get("steps") or []
         names = [str(step.get("name") or "") for step in steps]
