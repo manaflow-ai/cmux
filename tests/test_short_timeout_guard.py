@@ -38,7 +38,7 @@ class ShortTimeoutGuardTests(unittest.TestCase):
                 guard.report_guard_checks(errors)
             self.assertEqual(results.read_text().splitlines(), [
                 "0\ta.rs:rust-duration: 3 hits, allowlist says 2; a new short timeout was added",
-                "0\tb.rs:rust-duration: 1 new short timeout(s); add a reason or remove the timeout",
+                "0\tb.rs:rust-duration: 1 new short timeout(s); remove the timeout, or " + guard.PLACEMENT_HINT,
             ])
         with mock.patch.dict(os.environ, {guard.GUARD_CHECK_RESULTS_ENV: ""}):
             guard.report_guard_checks(errors)  # no results file: nothing to write, no error
