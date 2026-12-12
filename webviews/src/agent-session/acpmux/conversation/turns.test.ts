@@ -423,6 +423,33 @@ test("a streamed token keeps the running turn's unchanged rows as the same objec
   const changed = shown.rows.filter((row) => before.get(row.id) !== row).map((row) => row.id);
   // The reply the token went to, and what holds it, may change; nothing earlier does.
   expect(changed.length).toBeLessThanOrEqual(3);
+  expect(shown.rows.find((row) => row.id === streamed[last]!.id)?.text).toBe(streamed[last]!.text);
+});
+
+test("a live projection redraws a revised reply before the newest tool", () => {
+  const prompt = user(1_000);
+  const first: AcpmuxRow = { id: "first", version: 1, at: 2_000, kind: "assistant", text: "First" };
+  const reply: AcpmuxRow = { id: "reply", version: 1, at: 3_000, kind: "assistant", text: "Before" };
+  const tool: AcpmuxRow = {
+    id: "tool",
+    version: 1,
+    at: 4_000,
+    kind: "activity",
+    items: [
+      {
+        kind: "tool",
+        text: "Read file",
+        tool: { id: "read", title: "Read file", kind: "execute", status: "completed" },
+      },
+    ],
+    toolCount: 1,
+  };
+  const folds = new Set<string>();
+  const options = { now: 10_000, working: true, turnStartedAtMs: 1_000 };
+  const previous = turnViewFrom([prompt, first, reply, tool], folds, options);
+  const revised = { ...reply, version: 2, text: "After" };
+  const shown = turnViewFrom([prompt, first, revised, tool], folds, options, previous);
+  expect(shown.rows.find((row) => row.id === reply.id)?.text).toBe("After");
 });
 
 // Leo: "i see this rush and barrage of tool calls and message on a sort of "renewed-load" of chats. but they get
