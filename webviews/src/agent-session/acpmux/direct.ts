@@ -1373,6 +1373,9 @@ export class AcpmuxDirectClient {
   /// Coalesces each frame's event snapshots; set by main.tsx (``nextFrame``), unset snapshots
   /// per event.
   static scheduleFrame: ((run: () => void) => (() => void) | void) | undefined;
+  /// Commits a frame's snapshot before that frame paints (frameCommit.ts `commitInFrame`); unset, the
+  /// renderer commits a task after the frame.
+  static commitInFrame: ((draw: () => void) => void) | undefined;
   /// Queued snapshot's state.
   private frameSnapshot?: string;
   /// Another chat changed while hidden.
@@ -2528,8 +2531,20 @@ export class AcpmuxDirectClient {
     if (this.frameSnapshot !== undefined) return;
     this.frameSnapshot = "connected";
     schedule(() => {
-      if (this.frameSnapshot !== undefined && !this.disposed) this.emit();
+      if (this.frameSnapshot !== undefined && !this.disposed) this.drawFrame(() => this.emit());
     });
+  }
+
+  /// Draws the frame's snapshot (`draw`) in the frame that delivers it, so a record is on screen in
+  /// the next frame and not the one after (CMUX-571). A turn's start or end is the exception: it draws
+  /// as the renderer schedules it, a task after the frame, because the send's motion and the turn
+  /// end's fold (conversation/turnEndFold.ts) read the rows drawn before the swap and start their
+  /// clocks on the frame after it; committed inside the frame, the fold's first frames went by in
+  /// the work that follows the swap (turn-end-fold-browser: the copy's fade skipped from 1 to 0).
+  private drawFrame(draw: () => void): void {
+    const commit = AcpmuxDirectClient.commitInFrame;
+    if (commit && this.workingNow() === this.drawnWorking) commit(draw);
+    else draw();
   }
 
   /// All transcript events, for replay.
@@ -9198,7 +9213,7 @@ export class AcpmuxDirectClient {
       schedule(() => {
         if (this.frameRequest === request) this.frameRequest = undefined;
         const pending = this.frameSnapshot;
-        if (pending !== undefined && !this.closed) this.emit(pending);
+        if (pending !== undefined && !this.closed) this.drawFrame(() => this.emit(pending));
       }) ?? undefined;
   }
 
@@ -14907,9 +14922,9 @@ export class AcpmuxDirectClient {
     }
   }
   /// Routes (`_acpmux/route/list`) with `sessionId`'s active one, for the composer's Account menu.
-  /// Each says whether it `serves` the session's harness family.
-  async routes(sessionId: string): Promise<unknown> {
-    return this.request("_acpmux/route/list", { sessionId });
+  /// Each says whether it `serves` the session's harness family; omitting `sessionId` reads global/family bindings.
+  async routes(sessionId?: string): Promise<unknown> {
+    return this.request("_acpmux/route/list", sessionId ? { sessionId } : {});
   }
   /// Chats' dot signatures (`session/signature`, cmux-wallpaper signature.rs): `{signatures: {<id>: Glyph}}`.
   /// Asked only while appearance.agentSignature is on (conversation/agentSignatureModel.ts), max 512 ids.
@@ -14922,8 +14937,9 @@ export class AcpmuxDirectClient {
     return this.request("_acpmux/chat/route.set", { sessionId, routeId, when: "after-turn" });
   }
   /// Makes `routeId` the route every new chat of `family` starts on (`_acpmux/route/default.set`
-  /// `family:<family>`, the binding Settings > Accounts shows as the family's default).
-  async setFamilyRoute(family: string, routeId: string): Promise<unknown> {
+  /// `family:<family>`, the binding Settings > Accounts shows as the family's default), or clears
+  /// the family binding when `routeId` is null.
+  async setFamilyRoute(family: string, routeId: string | null): Promise<unknown> {
     return this.request("_acpmux/route/default.set", { scope: `family:${family}`, routeId });
   }
   /// Edits a waiting prompt (`_acpmux/queue_edit`): `update` text, `move` to `index` (0 runs

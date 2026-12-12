@@ -100,13 +100,17 @@ const NOT_CARRIED: &[&str] = &[method::MUX_ATTACHMENT, method::MUX_QUEUE_TEXT];
 /// A cancel of the running turn (`session/cancel`) too: cancelling twice leaves the session as
 /// once, and a lane hung in a tool call for hours could not be stopped from another host (2026-11-25:
 /// `acpmux cancel gcp-agent-lane-10/NAME` answered "the mesh hub does not carry session/cancel").
-/// The sender needs the same lifecycle trust as a rename or retry.
+/// The sender needs the same lifecycle trust as a rename or retry. The session's model and
+/// config-option picks use this same authorized write route, so settings in the app can control a
+/// chat whose machine is reachable only through the hub.
 const WRITE_METHODS: &[&str] = &[
     method::MUX_RENAME,
     method::MUX_RETRY,
     method::MUX_SESSION_HOLD,
     method::MUX_TAG,
     method::SESSION_CANCEL,
+    method::SESSION_SET_MODEL,
+    method::SESSION_SET_CONFIG_OPTION,
 ];
 
 /// Whether `m` reads a page of events, so its params cross and its budget halves.
@@ -143,6 +147,8 @@ fn crossing(m: &str) -> &'static [&'static str] {
         method::MUX_LAST => &["count"],
         method::MUX_PERMISSION_GROUPS => &["groupId"],
         method::MUX_WAIT => hub_wait::CROSSING,
+        method::SESSION_SET_MODEL => &["modelId"],
+        method::SESSION_SET_CONFIG_OPTION => &["configId", "value"],
         _ => &[],
     }
 }

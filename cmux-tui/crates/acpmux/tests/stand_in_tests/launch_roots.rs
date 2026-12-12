@@ -2,7 +2,6 @@
 //! records in the session meta the chat store roots its env names, after
 //! `${cwd}` expansion, and the record survives a reload of the store file.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, HarnessProfile, ProfileMeta};

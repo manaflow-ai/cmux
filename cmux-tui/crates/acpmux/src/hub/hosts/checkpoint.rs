@@ -45,7 +45,7 @@ use crate::store::LinePos;
 use crate::subagents::SubagentTree;
 
 /// The checkpoint's format and the folds' meaning. Another one is not read.
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 
 /// The most a chat's turn-end checkpoint writes on average, bytes a second. A checkpoint is the
 /// whole fold state written whole (`write_atomic`), tens of MB for a long chat, and a turn-end

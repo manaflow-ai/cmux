@@ -19,7 +19,7 @@ use crate::localization::Catalog;
 /// right-side text all start at column 22.
 const LABEL_COL_WIDTH: usize = 20;
 
-const DOCS_URL: &str = "https://cmux.com/docs";
+const DOCS_URL: &str = "https://cmux.com/next/docs";
 const DISCORD_URL: &str = "https://discord.gg/xsgFEVrWCZ";
 const GITHUB_URL: &str = "https://github.com/manaflow-ai/cmux";
 const EMAIL_ADDR: &str = "founders@cmux.com";

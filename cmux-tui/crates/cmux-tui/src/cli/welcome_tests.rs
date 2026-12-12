@@ -99,7 +99,7 @@ fn human_banner_matches_classic_logo_gradient_and_theme_colors() {
     assert!(plain.contains("New Agent Chat"));
     assert!(plain.contains("Show/Hide Chief"));
     assert!(!plain.contains("Toggle Right Sidebar"));
-    assert!(plain.contains("https://cmux.com/docs"));
+    assert!(plain.contains("https://cmux.com/next/docs"));
     assert!(plain.contains("https://discord.gg/xsgFEVrWCZ"));
     assert!(plain.contains("https://github.com/manaflow-ai/cmux (please leave a star ⭐)"));
     assert!(plain.contains("founders@cmux.com"));
@@ -113,7 +113,7 @@ fn human_banner_matches_classic_logo_gradient_and_theme_colors() {
         "New Terminal Tab",
         "New Agent Chat",
         "Command Palette…",
-        "https://cmux.com/docs",
+        "https://cmux.com/next/docs",
         "https://discord.gg/xsgFEVrWCZ",
         "founders@cmux.com",
     ] {
@@ -143,7 +143,7 @@ fn json_payload_carries_shortcuts_links_and_commands() {
     let shortcuts = payload["shortcuts"].as_array().expect("shortcuts array");
     assert_eq!(shortcuts.len(), WELCOME_SHORTCUT_ACTIONS.len());
     assert_eq!(shortcuts[0], json!({"action": "newTab", "keys": "⌘N", "label": "New Workspace"}));
-    assert_eq!(payload["links"]["docs"], "https://cmux.com/docs");
+    assert_eq!(payload["links"]["docs"], "https://cmux.com/next/docs");
     assert_eq!(payload["links"]["email"], "founders@cmux.com");
     assert_eq!(payload["commands"]["shortcuts"], "cmux settings keyboard-shortcuts");
     assert_eq!(payload["commands"]["feedback"], "cmux feedback");

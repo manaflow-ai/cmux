@@ -674,6 +674,7 @@ export function SplashBezelBounceStage({
 
     let lastDomStateKey = "";
     let heroFrameBoundsKey = "";
+    let ctaReadySent = false;
 
     const updateDOMAt = (t: number) => {
       // During native Get Started expansion, leave Splash overlay DOM elements untouched so native
@@ -834,6 +835,10 @@ export function SplashBezelBounceStage({
         cta.style.opacity = cOp.toFixed(3);
         cta.style.transform = `translateX(-50%) translateY(${((1 - cOp) * 6).toFixed(2)}px)`;
         cta.style.pointerEvents = cOp > 0.5 ? "auto" : "none";
+      }
+      if (cOp > 0.5 && !ctaReadySent) {
+        ctaReadySent = true;
+        sendRef.current("splashCtaReady");
       }
       if (dotsWrapRef.current) {
         dotsWrapRef.current.style.opacity = "1";
@@ -1008,6 +1013,7 @@ export function SplashBezelBounceStage({
       renderAt(SPLASH_IDLE_AT);
       sendRef.current("splashIntroMounted");
       sendRef.current("splashTypingFinished");
+      sendRef.current("splashCtaReady");
       sendRef.current("splashSettled");
       return;
     }
@@ -1057,16 +1063,12 @@ export function SplashBezelBounceStage({
       loopRunning = false;
       if (!mountTs) mountTs = ts;
 
-      // Stay 100% idle during native Get Started expansion so WebKit does zero main-thread
-      // layout/paint work while `RealWindowOpticalScaler` runs at 120Hz.
+      // Stay 100% idle during native Get Started expansion so WebKit does zero layout/paint work at 120Hz.
       if (expandingRef.current) {
         wallOriginTs = 0;
         return;
       }
-
-      // Wait for WebKit to commit frame 0 AND CoreAudio to be warm (typically already true before
-      // mount, capped at 250ms) before swapping off the empty native terminal shell. That way the
-      // cursor wakes live on the very first visible frame with 0ms audio or visual lag.
+      // Wait for WebKit to commit frame 0 and CoreAudio to warm (capped at 250ms) so cursor wakes at 0ms lag.
       if (!introHandedOff) {
         if (introCommitFrames < 2) {
           introCommitFrames += 1;
