@@ -1743,21 +1743,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         }
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self, weak cover] in
-            if let self, self.scrollView.layer.animation(forKey: Self.topSwapKey) == nil { self.scrollView.layer.mask = nil }
+            self?.hideTopVeil()
             guard motion.coverTravels else { return }
             cover?.removeFromSuperview()
             if let self, self.topCover === cover { self.topCover = nil }
             self?.topCoverLeaving = false
         }
-        if listArrives, motion.arrive > 0 {
-            // The page arriving shows from the top bar's bottom edge down while it travels: the system's
-            // scroll edge is the list's own sublayer and travels with it.
-            let under = max(0, headerBottom - scrollView.frame.minY)
-            let shown = CALayer()
-            shown.backgroundColor = UIColor.black.cgColor
-            shown.frame = scrollView.bounds.inset(by: UIEdgeInsets(top: under, left: 0, bottom: 0, right: 0))
-            scrollView.layer.mask = shown
-        }
+        if motion.arrive > 0 || motion.coverTravels { showTopVeil() }
         if listArrives, motion.arrive > 0, motion.coverTravels {
             // The page and the picture of the rows left move as one sheet, edge to edge, along the scroll's path.
             let arrive = CAKeyframeAnimation(keyPath: "sublayerTransform.translation.y")
@@ -1806,9 +1798,40 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 lastOffsetY = scrollView.contentOffset.y
             }
         }
-        scrollView.layer.mask = nil
+        hideTopVeil(at: true)
         topCover?.removeFromSuperview()
         topCover = nil
+    }
+
+    /// While the jump's motion runs, the strip under the top bar is the page's ground, fading out at the
+    /// bar's bottom edge: rows that travel are not under the system's scroll edge (it belongs to the list at
+    /// rest), and passed sharp under the clock and the bar's buttons (frame sheets, 2026-12-12).
+    private var topVeil: EdgeFadeView?
+
+    private func showTopVeil() {
+        guard topVeil == nil, let host = scrollView.superview, headerBottom > 0 else { return }
+        let veil = EdgeFadeView(edge: .top)
+        veil.ground = bottomFade.ground
+        veil.isUserInteractionEnabled = false
+        veil.isAccessibilityElement = false
+        veil.frame = host.convert(CGRect(x: 0, y: 0, width: view.bounds.width, height: headerBottom + 10), from: view)
+        if let cover = topCover, cover.superview === host {
+            host.insertSubview(veil, aboveSubview: cover)
+        } else {
+            host.insertSubview(veil, aboveSubview: scrollView)
+        }
+        topVeil = veil
+    }
+
+    private func hideTopVeil(at once: Bool = false) {
+        guard let veil = topVeil else { return }
+        topVeil = nil
+        guard !once else { return veil.removeFromSuperview() }
+        UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+            veil.alpha = 0
+        } completion: { _ in
+            veil.removeFromSuperview()
+        }
     }
 
     /// The picture of the rows left dissolves where it is.
@@ -2186,7 +2209,11 @@ extension ChatTranscriptController {
                 guard let self else { return }
                 if toTop { self.scrollTranscript(toTop: true, animated: true) } else { self.surface.scrollToBottom() }
             },
-            animateJumps: { [weak self] in self?.reducesMotion = { false } },
+            // `CMUX_MOBILE_CHAT_BENCH_REDUCE_MOTION=1`: the jumps go as they do under Reduce Motion.
+            animateJumps: { [weak self] in
+                let still = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_REDUCE_MOTION"] == "1"
+                self?.reducesMotion = { still }
+            },
             statusBarTap: { [weak self] in self?.benchStatusBarTap() ?? "gone" },
             goesToTop: { [weak self] in self?.topIntent ?? false },
             topBusy: { [weak self] in
