@@ -13,7 +13,7 @@ import Foundation
 struct NewTabPageMachine {
     let cwd: String?, home: String?, remoteFolders: [String]? // home: nil on another machine; remoteFolders: nil on this Mac (cx-k21v)
     @MainActor init(_ services: AppServices, selected: TabModel?, pane: PaneController? = nil) {
-        guard let daemon = selected.map(services.machines.daemon(forTab:)) ?? pane?.daemon, !daemon.isLocal else {
+        let own = selected.map(services.machines.daemon(forTab:)) ?? pane?.daemon; if let own, case .machine(let machine, _, let folder) = services.remoteTerminals.origin(of: selected, home: own) { (cwd, home, remoteFolders) = (folder, nil, machine.daemon.store.tabFolders); return }; guard let daemon = own, !daemon.isLocal else { // a host's tab in a workspace of This Mac (a reference, D3): that host's page, never This Mac's folder (rs-int-17 run 10, T9)
             (cwd, home, remoteFolders) = (NewTerminalStart.inherited(besides: selected, in: pane?.pane ?? selected.flatMap { services.locateTab(model: $0)?.1 }, services: services) ?? selected?.cwd, NSHomeDirectory(), nil); return
         }
         let store = daemon.store, workspace = selected.flatMap { store.pane(containing: $0.surface) }.flatMap { store.workspace(containing: $0.handle) } ?? pane.flatMap { store.workspace(containing: $0.pane.handle) }

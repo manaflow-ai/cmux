@@ -1493,6 +1493,9 @@ def d3_page_pick():
                    kinds=chat("query", tab=page_tab["id"], selector=".acpmux-newtab-kind").get("elements"))
             return
         decoy_before, mark = len(gets(S["decoy_log"])), time.time()
+        # The page's folder chip: a page beside a host terminal shows the host's folder, never This Mac's (run 10: "fun",
+        # with This Mac's Trust card, and the typed address never reached the field).
+        page_folder = chat("query", tab=page_tab["id"], selector=".acpmux-trust-card, [class*='folder']").get("elements")
         browsers = {t["id"] for t in all_tabs() if t.get("kind") == "browser"}
         typed = [rpc("debug.key", {"key": c, "window": S.get("main_window")} if S.get("main_window") else {"key": c}).get("error") for c in [*url, "return"]]
         typed = [e for e in typed if e]
@@ -1515,7 +1518,7 @@ def d3_page_pick():
         where = pane_origin(tab.get("pane"), tab.get("id"))
         made = new_browsers()
         check("terminal", "T9", f"chat link host={host_name}" in page and "DECOY" not in page and by_daemon and not decoy_new and len(made) == 1
-              and shown == tab.get("id"), selected_before_focus=shown, host_tab=remote_tab, host_tab_selected=selected, page_tab=page_tab, classic_page=classic, kind_click=kind, field_click=focus, key_errors=typed[:3], browser_tab=tab, page=page[:160],
+              and shown == tab.get("id"), page_folder=(page_folder or [])[:4], selected_before_focus=shown, host_tab=remote_tab, host_tab_selected=selected, page_tab=page_tab, classic_page=classic, kind_click=kind, field_click=focus, key_errors=typed[:3], browser_tab=tab, page=page[:160],
               hops=hops[-2:], decoy_gets=decoy_new[:3], origin=where.get("tabs"), href=eval_reply,
               new_browser_tabs=[{k: t.get(k) for k in ("id", "url", "pane", "workspace")} for t in made][:4],
               field=chat("query", tab=page_tab["id"], selector=".nt-field, .acpmux-newtab-field").get("elements"))
@@ -2022,6 +2025,17 @@ def offline():
                "acts of R1, R2, T6 and T7 asked for lands later, and the loss makes nothing")
 
 
+def room_ids():
+    """The ids of every Space the app's daemon has (`cmux room list --json`)."""
+    code, out, _ = cli(["room", "list", "--json"])
+    try:
+        rows = json.loads(out) if code == 0 else []
+    except ValueError:
+        rows = []
+    rows = (rows.get("rooms") or rows.get("profiles") or []) if isinstance(rows, dict) else rows
+    return {r.get("id") for r in rows if isinstance(r, dict)}
+
+
 def this_mac_keys():
     """The store keys of This Mac's workspaces (a workspace of This Mac names no machine)."""
     return {(w or {}).get("key") for w in workspaces().values() if not (w or {}).get("machine")}
@@ -2194,10 +2208,11 @@ def removed_host():
     Space page's bind) and holds the run's window W1, Space B is bound by its default session only (`room update`) and
     holds W2, made by New Window in Space B, whose only workspace is a new one there (a window with no workspace in
     another Space, which has no Space to fall back to). W3 is a window of another Space instance (New Window) in Space C
-    of its instance, bound to the host, holding a host workspace and its workspace of This Mac moved into C (so it has no
-    Space to fall back to and does not close). After the Forget, within 30 s, W1 leaves for a Space of This Mac that
-    shows a workspace, W2 does the same or closes with its last workspace, and W3 leaves for its own instance's first
-    Space (W3 closing: UNVERIFIED); no window selects or draws one of This Mac in A, B or C; a switch into A, and W3's
+    of its instance, bound to the host, holding a host workspace and its workspaces of This Mac moved into C; its first
+    Space S3 is then deleted, so its instance has no Space of This Mac left. After the Forget, within 30 s, W1 leaves
+    for a Space of This Mac that shows a workspace, W2 does the same or closes with its last workspace, W3 goes to the
+    Default Space (W3 closing: UNVERIFIED), and the workspaces of This Mac moved into C are listed in the sidebar of a
+    window in a Space of This Mac (the Forget unpins them from C); no window selects or draws one of This Mac in A, B or C; a switch into A, and W3's
     into C (which holds its workspace of This Mac), is refused. Then the
     app quits keeping its sessions and launches: no open window is in A, B or C, W1 (W2 and W3 unless closed) is back, and a
     switch into A is still refused. Last, the host comes back through the product's own add path (`remote.connect`, as T1), never a
@@ -2278,11 +2293,10 @@ def removed_host():
     # own first Space S3; the app's New Space with W3 in front puts Space C in that instance (the CLI's `room create`
     # writes the daemon's record only: the main instance; W3 entering C proves it, since a switch into another
     # instance's Space leaves the window where it is). W3's workspace of This Mac moves from S3 into C (Move to Space:
-    # a pin to C) once W3 is in C, bound to the host, so after the Forget W3 still holds a workspace
-    # (it does not close with its last one, as W2 does) and none that another Space lists: no Space to fall back to, so
-    # the removed host's Space sends it away (`spaceAway`). It must leave C for a Space of its own instance (S3, never
-    # the Default Space of the main instance, where a switch shows that Space in another window and leaves W3 in C), and
-    # C never shows it a workspace of This Mac. W3 closing instead leaves the instance case not exercised: UNVERIFIED.
+    # a pin to C) once W3 is in C, bound to the host, so after the Forget W3 still holds a workspace (it does not close
+    # with its last one, as W2 does). The Forget unpins it from C (round 19), and with S3 deleted the instance has no
+    # Space of This Mac: W3 must go to the Default Space, and C never shows it a workspace of This Mac. W3 closing
+    # instead leaves the instance case not exercised: UNVERIFIED.
     before3 = set(window_ids())
     act("newWindow")
     w3 = wait(lambda: next(iter(set(window_ids()) - before3), None), "the R16 window of a new instance", 30)
@@ -2306,6 +2320,12 @@ def removed_host():
     if not wait(kept3, "W3 in C, holding its moved workspace", 30):
         return record("reconnect", "R16", "UNVERIFIED", why="W3 left C or lost its workspace of This Mac on the move to C",
                       w3_row={k: row_of(w3).get(k) for k in ("space", "selected", "workspaces")}, **evidence)
+    # Round 19: W3's instance keeps no Space of This Mac (S3, now empty, is deleted), so after the Forget W3 must go to the
+    # Default Space, and the workspaces of This Mac moved into C must show there (the Forget unpins them from C).
+    evidence["s3_deleted"] = str(act("space.delete", {"space": s3}, focus=False))[:160]
+    if not wait(lambda: s3 not in room_ids(), "S3 deleted", 20):
+        return record("reconnect", "R16", "UNVERIFIED", why="S3 (W3's first Space, emptied) could not be deleted", **evidence)
+    moved_keys = [(workspaces().get(w) or {}).get("key") or w for w in s3_workspaces]
     bring_to_front(w1)
     forgot = act("remote.forget", {"confirm": True}, target={"kind": "machine", "id": row.get("id")}, focus=False)
     gone = wait(lambda: machine() is None, "the host's machine row gone after the Forget", 30)
@@ -2314,7 +2334,7 @@ def removed_host():
     # (as with a close of its last one), or it leaves like W1. W1 must leave for a Space of This Mac with a workspace.
     out = lambda x: x["space"] not in (a, b, c) and x["selected"]  # noqa: E731
     w2_done = lambda last: w2 not in window_ids() or (w2 in last and out(last[w2]))  # noqa: E731
-    w3_done = lambda last: w3 not in window_ids() or (w3 in last and out(last[w3]) and last[w3]["space"] == s3)  # noqa: E731
+    w3_done = lambda last: w3 not in window_ids() or (w3 in last and out(last[w3]) and last[w3]["space"] == "default")  # noqa: E731
     out_of_removed = lambda samples: (lambda last: w1 in last and out(last[w1]) and w2_done(last) and w3_done(last))(  # noqa: E731
         {x["window"]: x for x in samples})
     samples = drawn_samples(None, 30.0, windows=[w1, w2, w3], until=out_of_removed, tail=1.0)
@@ -2327,6 +2347,13 @@ def removed_host():
         and (w3_closed or last.get(w3, {}).get("selected") in keys_here)
     evidence.update(w2_closed_with_its_workspaces=w2_closed, w3_closed=w3_closed,
                     w3_last={k: last.get(w3, {}).get(k) for k in ("space", "selected", "shows")})
+    # The moved workspaces of This Mac: each listed in the sidebar of a window in a Space of This Mac (never hidden).
+    def moved_listed():
+        shown = {r.get("window"): {str(x.get("key")) for x in r.get("rows") or []} for r in rpc("debug.sidebar_rows").get("windows") or []}
+        here = [w for w, x in last.items() if x["space"] not in (a, b, c)]
+        return [k for k in moved_keys if not any(f"workspace({k})" in shown.get(w, set()) for w in here)] or None
+    missing = None if wait(lambda: moved_listed() is None or None, "the moved workspaces of This Mac listed in a Space of This Mac", 15) else moved_listed()
+    evidence.update(moved_keys=moved_keys, moved_not_listed=missing)
     evidence.update(left=left, landed_on_this_mac=landed, this_mac_in_removed=bad[:4], last=list(last.values()),
                     waiting=sum(1 for x in samples if x["shows"] == "connecting"))
     removed_text = "computer was removed"  # RemoteStrings.spaceComputerRemoved (the app runs in English here)
@@ -2360,7 +2387,7 @@ def removed_host():
     if not evidence["restored"]:
         note("R16: the host did not come back through remote.connect; the next run's T1 adds it again", machine=machine())
     ok = (gone is not None and left and landed and not bad and evidence["refused"] and not evidence["entered_after_refusal"] and not why
-          and evidence.get("refused_c", True) and not evidence.get("entered_c")
+          and evidence.get("refused_c", True) and not evidence.get("entered_c") and not evidence["moved_not_listed"]
           and not evidence["launch_in_removed"] and not evidence["launch_windows_missing"] and evidence["launch_refused"]
           and not evidence["launch_entered"])
     for made_here in (w2, w3):  # the run's window stays; W2 and W3 were made here

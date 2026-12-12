@@ -19,7 +19,7 @@ extension WindowManager {
     /// in it (the last one shown there is selected), else the profile's
     /// workspaces no open window showing that profile holds, else a new
     /// workspace created in it: a person's a chat (the New Tab page, David Beyer 2026-11-20), automation's a terminal.
-    func switchProfile(_ profile: ProfileID, in state: WindowState, keepingHomes: Bool = false, opensNewTabPage: Bool = ActionRunScope.isPersonsAction()) {
+    func switchProfile(_ profile: ProfileID, in state: WindowState, keepingHomes: Bool = false, opensNewTabPage: Bool = ActionRunScope.isPersonsAction(), acrossInstances: Bool = false) {
         guard profile != state.profileID else { return }
         // An incognito space lives in its incognito window (spaces-overhaul-DESIGN.md rule 2): switching another
         // window to it shows that window instead, and an incognito space's window never shows a normal space.
@@ -29,7 +29,7 @@ extension WindowManager {
             return
         }
         // A space of another instance shows in a window of its own instance (`SpaceInstances`): this window keeps its view.
-        if spaceInstances.instance(of: profile) != instance(ofWindow: state.id) { return showSpaceOfOtherInstance(profile) }
+        if !acrossInstances, spaceInstances.instance(of: profile) != instance(ofWindow: state.id) { return showSpaceOfOtherInstance(profile) } // across: a removed host's Space sends its window to the Default Space (`spaceAway`)
         if !spacesShown { state.switchesSpaces = true }
         defer { if let shown = controller(for: state.id) { shown.sidebar.sameTurn.showing(space: state.profileID.rawValue) { shown.showWorkspace(requested: state.workspaceID) } } } // content and sidebar rows in this turn, not on observation hops
         let machines = services.machines

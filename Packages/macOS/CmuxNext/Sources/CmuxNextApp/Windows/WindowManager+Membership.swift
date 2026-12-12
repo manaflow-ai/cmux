@@ -95,7 +95,7 @@ extension WindowManager {
                 (controller(for: window.id)?.sidebar.model).map { [$0.drawnWorkspaceOrder().map(\.rawValue), $0.allWorkspaces.map(\.id.rawValue)] } ?? []) { select($0, in: state, keepsCreation: true, keepsPage: gone && !wanted.contains($0 ?? ""), via: gesture ? "repair" : "reconcile-repair") }
         }
         for state in leaving { Task { [weak self, weak state] in // task-owner: one switch, next turn (switchProfile's transition would run this repair inside itself); asked again then: the window open, still in that Space
-            guard let self, let state, registry.value.window(state.id)?.isOpen == true, states[state.id] === state, let away = services.remoteSpaces.coordinator.spaceAway(from: state.profileID, instance: spaceInstances.instance(of:)) else { return }; switchProfile(away, in: state) } }
+            guard let self, let state, registry.value.window(state.id)?.isOpen == true, states[state.id] === state, let away = services.remoteSpaces.coordinator.spaceAway(from: state.profileID, instance: spaceInstances.instance(of:)) else { return }; switchProfile(away, in: state, acrossInstances: true) } }
     }
 
     /// Makes the first open receiver key, else our frontmost window.
