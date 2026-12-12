@@ -80,7 +80,11 @@ import CmuxNextWakeups
     /// Calls made (tests).
     private(set) var calls = 0
     /// Told how much of the pane anyone can see, on each change its probe sees (``AgentPaneTransport/pageSight``).
-    public var onSightChange: (@MainActor (_ sight: AgentPaneSight) -> Void)?
+    /// Its probe may look before the pane sets this (it looks as it enters the pane's window): the next report
+    /// tells the new listener whatever was looked at before.
+    public var onSightChange: (@MainActor (_ sight: AgentPaneSight) -> Void)? {
+        didSet { reportedSight = nil }
+    }
     /// What ``onSightChange`` was last told; nil before the first report.
     private var reportedSight: AgentPaneSight?
 
@@ -161,10 +165,15 @@ import CmuxNextWakeups
         pending = true
         // Frames the page waits on stay waiting until a call takes them.
         self.urgent = self.urgent || urgent
+        // Frames coming are a look at the pane's sight too: a pane shown again while its probe said nothing (a Space
+        // switch read before `isOnActiveSpace` turned true) kept its stream left out and its frames held, so its
+        // chat showed as it was when it went away until a click's reply took them (AgentPaneMissedSightTests).
+        // Only once the pane made its first report, so a frame before it cannot take that report's place.
+        if reportedSight != nil { reportSight() }
         // Only frames the page waits on reach a held pacer (the socket wakes it for no others);
-        // the rest go when the pane shows (``visibilityChanged()``).
+        // the rest go when the pane shows (``visibilityChanged()``), or with these once it shows.
         if held {
-            guard urgent else { return }
+            guard urgent || !isHidden() else { return }
             held = false
         }
         // A reply cuts a running hidden wait short.
