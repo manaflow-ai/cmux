@@ -57,7 +57,9 @@ pub(crate) fn permission_modes(
     modes: Option<&Value>,
     config_options: Option<&Value>,
 ) -> Option<Value> {
-    let modes = modes.filter(|m| !m.is_null())?;
+    let Some(modes) = modes.filter(|m| !m.is_null()) else {
+        return config_modes(config_options);
+    };
     let ids: Vec<&str> = modes
         .get("availableModes")
         .and_then(Value::as_array)
@@ -70,6 +72,30 @@ pub(crate) fn permission_modes(
             !is_mode_option(option) && same_values(&choice_values(option.get("options")), &ids)
         });
     (!copied).then(|| modes.clone())
+}
+
+pub(super) fn start_id(modes: Option<&Value>, options: Option<&Value>) -> Option<String> {
+    permission_modes(modes, options)?.get("currentModeId")?.as_str().map(str::to_owned)
+}
+
+/// Newer ACP agents (OpenCode 1.19) may send only the mode select.
+/// Only the literal mode id goes through the guarded config write path.
+/// Never infer a default or expose an unrelated select as permissions.
+pub(crate) fn config_modes(options: Option<&Value>) -> Option<Value> {
+    let option = options?.as_array()?.iter().find(|o| {
+        o["id"] == "mode"
+            && o["type"] == "select"
+            && (o["category"].is_null() || o["category"] == "mode")
+    })?;
+    let current = option["currentValue"].as_str().filter(|id| !id.is_empty())?;
+    let rows: Vec<_> = crate::model_catalog::choices(option)
+        .into_iter()
+        .filter(|(id, _)| !id.is_empty())
+        .map(|(id, name)| serde_json::json!({"id":id,"name":name}))
+        .collect();
+    rows.iter()
+        .any(|row| row["id"] == current)
+        .then(|| serde_json::json!({"currentModeId":current,"availableModes":rows}))
 }
 
 fn is_mode_option(option: &Value) -> bool {

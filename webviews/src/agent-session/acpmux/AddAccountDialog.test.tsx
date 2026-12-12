@@ -501,3 +501,38 @@ test("AddAccountPanel resets sending lock when add throws synchronously so retry
   expect(attempts).toBe(2);
   expect(addedIds).toEqual(["chatgpt-2"]);
 });
+
+for (const [family, text] of [
+  ["grok", "grok login --device-auth"],
+  ["gemini", "gemini"],
+  ["pi", "pi-acp --terminal-login"],
+  ["cursor", "cursor-agent login"],
+  ["opencode", "opencode auth login"],
+  ["opencode-v2", "opencode2 auth login"],
+  ["copilot", "cmux harness login copilot"],
+  ["github-copilot-cli", "cmux harness login github-copilot-cli"],
+  ["github-copilot", "opencode auth login --provider github-copilot"],
+  ["openrouter", "opencode auth login --provider openrouter"],
+  ["kiro", "kiro-cli login"],
+  ["openclaw", "openclaw onboard"],
+  ["hermes", "hermes model"],
+  ["omp", "omp login"],
+  ["muse", "muse login"],
+  ["antigravity", "agy acp --login"],
+] as const) {
+  test(`Add account runs the ${family} login in a terminal before health loads`, async () => {
+    const { openAccountLogin } = await import("./localAccountSignIn");
+    const added: NewChatAccount[] = [];
+    const events: unknown[] = [];
+    const sheet = await render(family, added, [], undefined, {
+      logIn: () =>
+        openAccountLogin([], [], family, "/work", async (method, params) => {
+          events.push([method, params]);
+        }),
+      onClose: () => events.push("close"),
+    });
+    await submit(sheet);
+    expect(events).toEqual([["tab.open", { kind: "terminal", text, cwd: "/work", run: true }], "close"]);
+    expect(added).toEqual([]);
+  });
+}

@@ -3,7 +3,7 @@
 
 use super::*;
 
-use crate::harness_health::{REFRESH_EVERY, Subject};
+use crate::harness_health::{REFRESH_EVERY, Subject, probe::advanced};
 use cmux_json::JsonSet as _;
 
 // The model picker's rule over the daemon RPC, declared here: `hub/mod.rs` is past its size bound.
@@ -111,20 +111,28 @@ impl Hub {
         let (rows, ran) = self.health.run_updates(check, ids.as_ref()).await;
         use crate::harness_health::auto::Requested;
         let any_ran = ran.iter().any(|(_, r)| matches!(r, Requested::Ran { .. }));
+        let before = rows;
         let rows = if any_ran {
-            let updated: std::collections::BTreeSet<_> = ran
-                .iter()
-                .filter(|(_, r)| matches!(r, Requested::Ran { ok: true, .. }))
-                .map(|(id, _)| id.clone())
-                .collect();
-            if !updated.is_empty() {
-                self.move_to_installed(&updated);
-                self.probe_live_models(false, Some(updated)).await;
-            }
             self.health.check(self.health_subjects().await, false).await
         } else {
-            rows
+            before.clone()
         };
+        // A zero exit can mean the updater changed another copy on PATH.
+        // Only restart sessions after the running install has advanced.
+        let updated: std::collections::BTreeSet<_> = ran
+            .iter()
+            .filter(|(_, r)| matches!(r, Requested::Ran { ok: true, .. }))
+            .filter_map(|(id, _)| {
+                let old = before.iter().find(|r| r.id == *id)?;
+                let new = rows.iter().find(|r| r.id == *id)?;
+                (!new.outdated && advanced(old.version.as_deref(), new.version.as_deref()))
+                    .then(|| id.clone())
+            })
+            .collect();
+        if !updated.is_empty() {
+            self.move_to_installed(&updated);
+            self.probe_live_models(false, Some(updated.clone())).await;
+        }
         let row = |id: &str| rows.iter().find(|r| r.id == id);
         let version = |id: &str| row(id).and_then(|r| r.version.clone());
         let results: Vec<Value> = ran
@@ -133,12 +141,12 @@ impl Hub {
                 let (ok, error) = match requested {
                     // An updater that exits 0 but leaves the old version on PATH (an npm
                     // prefix other than the one PATH finds) did not update it.
-                    Requested::Ran { ok: true, .. } if row(&id).is_some_and(|r| r.outdated) => (
+                    Requested::Ran { ok: true, .. } if !updated.contains(&id) => (
                         false,
                         Some(format!(
                             "the update ran, but {} still reports {}",
                             row(&id).map_or(id.as_str(), |r| r.program.as_str()),
-                            version(&id).unwrap_or_default()
+                            version(&id).unwrap_or_else(|| "no version".into())
                         )),
                     ),
                     Requested::Ran { ok: true, .. } | Requested::Current => (true, None),
@@ -192,7 +200,9 @@ impl Hub {
                 .filter(|row| {
                     ran.contains(&row.id)
                         && row.last_auto_update.as_ref().is_some_and(|update| {
-                            update.ok && row.version.is_some() && update.version != row.version
+                            update.ok
+                                && !row.outdated
+                                && advanced(update.version.as_deref(), row.version.as_deref())
                         })
                 })
                 .map(|row| row.id.clone())

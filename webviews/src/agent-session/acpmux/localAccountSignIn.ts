@@ -105,7 +105,7 @@ export function localAccountSignIn({ client, openURL, onSignedIn }: Options): Ac
 
 /// The login command acpmux names for `key` (a harness id, or a family whose harness the catalog
 /// has: "antigravity" is `agy`'s), from its harness health rows (`login`: the account home's own
-/// when it has one). Undefined when acpmux names none.
+/// when it has one). Known CLI families can start while discovery is loading.
 export function loginFor(
   rows: readonly unknown[],
   catalog: readonly { id: string; family?: string; auth?: { login?: string } }[],
@@ -124,5 +124,46 @@ export function loginFor(
   }
   // The picker can open before the first health snapshot arrives.
   if (key === "copilot" || key === "github-copilot-cli") return `cmux harness login ${key}`;
-  return undefined;
+  const entry = catalog.find((candidate) => candidate.id === key);
+  if (entry?.family && entry.family !== key) return undefined;
+  return terminalLogins.get(key);
+}
+
+// Only known catalog ids may start a command before the daemon answers.
+// Custom profiles and OpenCode provider aliases need their own login route.
+const terminalLogins = new Map([
+  ["antigravity", "agy acp --login"],
+  ["grok", "grok login --device-auth"],
+  ["gemini", "gemini"],
+  ["pi", "pi-acp --terminal-login"],
+  ["opencode", "opencode auth login"],
+  ["opencode-v2", "opencode2 auth login"],
+  // These two are OpenCode provider profiles, distinct from the Copilot CLI.
+  ["github-copilot", "opencode auth login --provider github-copilot"],
+  ["openrouter", "opencode auth login --provider openrouter"],
+  ["cursor", "cursor-agent login"],
+  ["kiro", "kiro-cli login"],
+  ["openclaw", "openclaw onboard"],
+  ["hermes", "hermes model"],
+  ["omp", "omp login"],
+  ["muse", "muse login"],
+]);
+
+/// Spend the click on tab.open immediately. Only the host accepting the tab
+/// closes the form. Returning to the chat triggers the normal auth refresh.
+export async function openAccountLogin(
+  rows: Parameters<typeof loginFor>[0],
+  catalog: Parameters<typeof loginFor>[1],
+  family: string,
+  cwd: string | undefined,
+  native: (method: string, params: Record<string, unknown>) => Promise<unknown>,
+): Promise<"opened" | "none" | "refused"> {
+  const text = loginFor(rows, catalog, family);
+  if (!text) return "none";
+  try {
+    await native("tab.open", { kind: "terminal", text, ...(cwd ? { cwd } : {}), run: true });
+    return "opened";
+  } catch {
+    return "refused";
+  }
 }

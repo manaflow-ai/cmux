@@ -227,6 +227,15 @@ pub(crate) fn which(bin: &str) -> Option<String> {
         .or_else(|| image_install(bin))
 }
 
+/// True when the program at `path` resolves (through links) to Cursor's
+/// `cursor-agent` binary.
+pub(crate) fn cursor_agent_launcher(path: &str) -> bool {
+    std::fs::canonicalize(path)
+        .ok()
+        .and_then(|real| real.file_name().map(|n| n == "cursor-agent"))
+        .unwrap_or(false)
+}
+
 /// Where a Cloud machine's image puts its harnesses (`claude`, `codex`, ...): only a login shell
 /// lists it on PATH, and the daemon's unit PATH does not. When the 3 s login-shell read timed out
 /// on a just-booted machine, the daemon found no `claude`, and the start was refused as
@@ -368,7 +377,10 @@ fn native_install_in(home: Option<&std::path::Path>, system: &[&str], bin: &str)
     }
     let under_home =
         home.into_iter().flat_map(|h| HOME_INSTALL_DIRS.iter().map(move |d| h.join(d)));
-    let dirs = under_home.chain(system.iter().map(std::path::PathBuf::from));
+    // The unified Grok installer publishes its own link before ~/.local/bin.
+    // Never discover its other aliases (notably agent) as another harness.
+    let grok = home.filter(|_| bin == "grok").map(|h| h.join(".grok/bin"));
+    let dirs = under_home.chain(system.iter().map(std::path::PathBuf::from)).chain(grok);
     for dir in dirs {
         let candidate = dir.join(bin);
         // A stale or non-executable file there is no installed CLI (as `harness install` checks).
@@ -382,6 +394,22 @@ fn native_install_in(home: Option<&std::path::Path>, system: &[&str], bin: &str)
 #[cfg(all(test, acpmux_tests_rest, unix))]
 mod tests {
     use super::{native_install_from, which_in};
+
+    #[test]
+    fn grok_is_found_before_its_public_link_appears() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".grok/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for name in ["grok", "agent"] {
+            let file = bin.join(name);
+            std::fs::write(&file, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let find = |name| super::native_install_in(Some(home.path()), &[], name);
+        assert_eq!(find("grok"), Some(bin.join("grok").to_string_lossy().into_owned()));
+        assert_eq!(find("agent"), None);
+    }
 
     /// A launchd app's bare PATH and a scratch `$HOME` (a from-zero side copy): a CLI in the account's
     /// own `~/.local/bin` is still found, and Homebrew's too.

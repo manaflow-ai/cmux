@@ -78,6 +78,13 @@ fn is_on(path: Option<&Path>, id: &str) -> bool {
 /// The updater cmux may run for an outdated row, if any: a plan that needs
 /// no elevated rights and whose program does not raise them.
 pub fn updatable(row: &HarnessHealth) -> Option<Vec<String>> {
+    if !probe::compatible_update(
+        row.package.as_deref(),
+        row.version.as_deref(),
+        row.latest.as_deref(),
+    ) {
+        return None;
+    }
     let plan = row.update.as_ref().filter(|p| !p.elevated)?;
     if row.channel == super::channel::Channel::Npm
         && !super::channel::npm_update_matches(plan, row.package.as_deref())

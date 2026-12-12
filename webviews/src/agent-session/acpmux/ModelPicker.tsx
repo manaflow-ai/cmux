@@ -1,3 +1,4 @@
+import { loginFor as terminalLoginFor } from "./localAccountSignIn";
 import { acpmuxPerf } from "./perf";
 import { useRefreshOnPickerOpen } from "./catalog";
 import { useSameRows, useStableProps } from "./stableProps";
@@ -748,9 +749,19 @@ export function ModelPicker(given: ModelPickerProps) {
     },
     [pickerState],
   );
-  const missingHere = useCallback(
-    (entry: HarnessChoice) => pickerState(entry) === undefined && entry.notInstalled === true,
+  // A gateway is configured in Models. It has no local executable.
+  const connectProvider = useCallback(
+    (entry: HarnessChoice) =>
+      pickerState(entry) === undefined &&
+      !entry.folder &&
+      ((entry.id === "vercel-ai-gateway" && entry.notInstalled) ||
+        (entry.id === "openrouter" && !!entry.unavailable?.includes("Connect OpenRouter in Models"))),
     [pickerState],
+  );
+  const missingHere = useCallback(
+    (entry: HarnessChoice) =>
+      pickerState(entry) === undefined && entry.notInstalled === true && !connectProvider(entry),
+    [pickerState, connectProvider],
   );
   const staleHere = useCallback(
     (entry: HarnessChoice) => pickerState(entry) === undefined && !!entry.unavailable,
@@ -758,13 +769,34 @@ export function ModelPicker(given: ModelPickerProps) {
   );
   /// The local login command; Cloud readiness replaces local install and sign-in when known.
   const loginFor = useCallback(
-    (entry: HarnessChoice) =>
-      pickerState(entry) === undefined ? signedOut?.[entry.acpmuxHarness ?? entry.id] : undefined,
-    [pickerState, signedOut],
+    (entry: HarnessChoice) => {
+      if (pickerState(entry) !== undefined || entry.notInstalled) return undefined;
+      const id = entry.acpmuxHarness ?? entry.id;
+      if (signedOut?.[id]) return signedOut[id];
+      // OpenCode can start without a Copilot account. Its unrelated free
+      // models are not evidence of a connected Copilot provider.
+      if (id === "github-copilot" && entry.top?.length === 0 && !entry.models.length && !entry.unavailable)
+        return entry.login ?? terminalLoginFor([], catalog, id);
+      if (!entry.unavailable || (props.harnessFixed && entry.ids.includes(harness ?? ""))) return undefined;
+      if (
+        !/authentication required|not logged in|sign[ -]?in required|not signed in|login required/i.test(
+          entry.unavailable,
+        )
+      )
+        return undefined;
+      return entry.login ?? terminalLoginFor([], catalog, id);
+    },
+    [pickerState, signedOut, catalog, props.harnessFixed, harness],
   );
   const needsSetup = useCallback(
-    (entry: HarnessChoice) => missingHere(entry) || cloudNeedsConnection(entry) || loginFor(entry) !== undefined,
-    [cloudNeedsConnection, loginFor, missingHere],
+    (entry: HarnessChoice) =>
+      connectProvider(entry) || missingHere(entry) || cloudNeedsConnection(entry) || loginFor(entry) !== undefined,
+    [cloudNeedsConnection, loginFor, missingHere, connectProvider],
+  );
+  const blockedProbe = useCallback(
+    (entry: HarnessChoice) =>
+      staleHere(entry) && !launchSuffix(entry.id) && !(props.harnessFixed && entry.ids.includes(harness ?? "")),
+    [staleHere, props.harnessFixed, harness],
   );
   /// A family Cloud can run with no connection yet. It lists models, levels and Fast as locally,
   /// with saved picks, plus a Connect row, matching the local picker.
@@ -774,13 +806,16 @@ export function ModelPicker(given: ModelPickerProps) {
   );
   /// Whether `entry`'s models list: set up here, or a Cloud family awaiting connection.
   const listsModels = useCallback(
-    (entry: HarnessChoice) => !needsSetup(entry) || cloudDisconnected(entry),
-    [cloudDisconnected, needsSetup],
+    (entry: HarnessChoice) => (!needsSetup(entry) && !blockedProbe(entry)) || cloudDisconnected(entry),
+    [cloudDisconnected, needsSetup, blockedProbe],
   );
   /// A harness the search and rail offer: set up here, or one a pick sets up (onSetUpPick).
   const offered = useCallback(
-    (entry: HarnessChoice) => !needsSetup(entry) || (pickerState(entry) === undefined && onSetUpPick !== undefined),
-    [needsSetup, onSetUpPick, pickerState],
+    (entry: HarnessChoice) =>
+      !connectProvider(entry) &&
+      !blockedProbe(entry) &&
+      (!needsSetup(entry) || (pickerState(entry) === undefined && onSetUpPick !== undefined)),
+    [needsSetup, onSetUpPick, pickerState, blockedProbe, connectProvider],
   );
   /// A pick of `model` on a harness needing setup goes to the composer, which installs, signs in
   /// and starts the chat on it. False when the harness is set up.
@@ -839,14 +874,17 @@ export function ModelPicker(given: ModelPickerProps) {
     (entry: HarnessChoice) =>
       cloudNeedsConnection(entry)
         ? t(cloudPickerReason(cloudServed, entry.id))
-        : loginFor(entry) !== undefined
+        : connectProvider(entry) || loginFor(entry) !== undefined
           ? t("harnesses.signedOut")
           : undefined,
-    [cloudNeedsConnection, cloudServed, loginFor, t],
+    [cloudNeedsConnection, cloudServed, loginFor, t, connectProvider],
   );
   const signInActionFor = useCallback(
     (entry: HarnessChoice) => {
       const id = entry.acpmuxHarness ?? entry.id;
+      if (connectProvider(entry) && addAgent) {
+        return { label: t("picker.cloud.connectFamily", { name: entry.name }), run: addAgent };
+      }
       if (!cloudNeedsConnection(entry) && !offersLinkedClaudeConnect(entry)) {
         const login = loginFor(entry);
         return login && onLogIn ? { run: () => onLogIn(id, login) } : undefined;
@@ -858,7 +896,17 @@ export function ModelPicker(given: ModelPickerProps) {
         run: () => openConnectionSettings(family),
       };
     },
-    [cloudNeedsConnection, cloudServed, loginFor, offersLinkedClaudeConnect, onLogIn, openConnectionSettings, t],
+    [
+      cloudNeedsConnection,
+      cloudServed,
+      loginFor,
+      offersLinkedClaudeConnect,
+      onLogIn,
+      openConnectionSettings,
+      t,
+      addAgent,
+      connectProvider,
+    ],
   );
   const modelRowId = (id: string) => `${menuId}-model-${encodeURIComponent(id)}`;
   const [open, setOpen] = useState(false);
@@ -1031,7 +1079,7 @@ export function ModelPicker(given: ModelPickerProps) {
       const picked: { model: ModelChoice; entry: HarnessChoice; running: boolean }[] = [];
       const seen = new Map<string, number>();
       for (const entry of harnesses) {
-        if (entry.folder || needsSetup(entry)) continue;
+        if (entry.folder || needsSetup(entry) || blockedProbe(entry)) continue;
         const running = entry.ids.includes(harness ?? "");
         for (const model of choicesFor(entry, lang)) {
           if (!favorites.has(model.id)) continue;
@@ -1060,6 +1108,7 @@ export function ModelPicker(given: ModelPickerProps) {
   }, [
     modelsNeeded,
     favorites,
+    blockedProbe,
     harnesses,
     olderOpen,
     parsed,
@@ -1330,13 +1379,7 @@ export function ModelPicker(given: ModelPickerProps) {
   const carriedEffort = (model: ModelChoice) => carriedEffortForModel(props.effort, model);
   const selectModel = (model: ModelChoice) => {
     const owner = owners.get(model);
-    if (
-      model.unavailable ||
-      model.defaultChoice ||
-      !owner?.pickable ||
-      cloudDisconnected(owner) ||
-      (staleHere(owner) && !owner.ids.includes(harness ?? "") && owner.models.length === 0)
-    )
+    if (model.unavailable || model.defaultChoice || !owner?.pickable || cloudDisconnected(owner) || blockedProbe(owner))
       return;
     // A typed effort/fast mode, or a model of another harness, lands as one combo. A plain pick of another
     // model keeps the chat's nearest level and its Fast where supported (#48444: model, reasoning and Fast
@@ -1546,7 +1589,7 @@ export function ModelPicker(given: ModelPickerProps) {
       const ownModelless = !missing && !signInNote && picksOwnModel(entry.family);
       // A failed local probe means stale models. A started chat keeps its working route; a named
       // launch setup can still start from its tab.
-      const unavailable = staleHere(entry) && !(forkHarnesses && entry.ids.includes(harness ?? ""));
+      const unavailable = blockedProbe(entry) && !signInNote;
       const unavailableHere = unavailable && !missing && !signInNote && !launchSuffix(entry.id);
       const tabRow = (model: ModelChoice) => (locked ? { ...row(entry, model), disabled: true } : row(entry, model));
       // The level a new chat of this harness starts on: the one picked last on it (acpmux's saved
@@ -1567,6 +1610,9 @@ export function ModelPicker(given: ModelPickerProps) {
         ...(unavailable ? { unavailable: true } : {}),
         ...(ownModelless ? { note: t("picker.chiefOwnModel") } : {}),
         ...(unavailableHere ? { note: unavailableText } : {}),
+        ...(unavailableHere && catalogRefresh
+          ? { logIn: () => void catalogRefresh.refresh(), logInLabel: t("picker.refreshCatalog") }
+          : {}),
         ...(missing ? { note: t("harnesses.notInstalled"), notInstalled: true } : {}),
         // Install runs the CLI's installer in place when the composer can (harnessSetup.ts: install,
         // look again, sign in), with no model picked yet: the tab then lists its models
@@ -1705,6 +1751,9 @@ export function ModelPicker(given: ModelPickerProps) {
     signedOut,
     claudeConnect,
     unavailableText,
+    catalog,
+    catalogRefresh,
+    blockedProbe,
   ]);
   /// A compact-menu pick: this harness's model lands in place; another harness's starts a chat there.
   /// A searched row with effort or fast mode lands as one combo. Returns true when the pick sets its
@@ -1713,9 +1762,7 @@ export function ModelPicker(given: ModelPickerProps) {
     const owner = harnesses.find((entry) => entry.id === model.family);
     if (!owner || model.disabled || !owner.pickable) return false;
     const here = owner.ids.includes(harness ?? "");
-    // A stale entry that still lists models picks like any other (switchTargets): only one with nothing
-    // to run is refused here, so a listed row never draws its check and does nothing.
-    if (staleHere(owner) && !here && owner.models.length === 0) return false;
+    if (blockedProbe(owner)) return false;
     if (needsSetup(owner)) return setUpPick(owner, model.id, model.effort, model.fast);
     const harnessId = owner.acpmuxHarness ?? owner.id;
     if (onCombo && (model.effort || model.fast || !here)) {
@@ -2617,12 +2664,17 @@ export function ModelPicker(given: ModelPickerProps) {
                 {selected && !searching && !starredView && missingHere(selected) ? (
                   <>
                     <div className={emptyNote}>{t("harnesses.notInstalledNamed", { agent: selected.name })}</div>
-                    {onAddAgent && (
+                    {(installHere(selected) ?? onAddAgent) && (
                       <Button
                         bare
                         type="button"
                         className={`acpmux-mp-row acpmux-mp-login ${modelRow} ${rowFill(false)}`}
-                        onClick={addHarness}
+                        onClick={() => {
+                          const install = installHere(selected);
+                          if (!install) return addHarness();
+                          close();
+                          install();
+                        }}
                       >
                         <span className="acpmux-menu-label flex-1 truncate">{t("harnesses.install")}</span>
                       </Button>
@@ -2678,6 +2730,15 @@ export function ModelPicker(given: ModelPickerProps) {
                       <div className={emptyNote} data-cloud-coming-soon="">
                         {t("picker.cloud.comingSoon")}
                       </div>
+                    )}
+                  </>
+                ) : selected && !searching && !starredView && blockedProbe(selected) ? (
+                  <>
+                    <div className={emptyNote}>{unavailableText}</div>
+                    {catalogRefresh && (
+                      <Button bare type="button" className={modelRow} onClick={refreshCatalog}>
+                        {t("picker.refreshCatalog")}
+                      </Button>
                     )}
                   </>
                 ) : selectedOther && blockedProfile(selected) ? (

@@ -3,6 +3,7 @@
 // Start Chat, Sign In (the CLI's login in a terminal tab) or Install… (its setup page). Custom
 // harness… starts the `cmux harness guide` chat in this tab, in the chat's folder. The New Tab
 // tools row no longer carries Integrate a harness.
+import { startHarnessSetup, useHarnessSetup, clearHarnessSetup } from "../src/agent-session/acpmux/harnessSetup";
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -390,16 +391,12 @@ test("a pending Start Chat cannot duplicate a launch or close the page early", a
   expect(closed).toEqual(["closed"]);
 });
 
-test("Install… opens the setup page of a harness with no install command in a browser tab", async () => {
+test("Pi installs its CLI and adapter from the Harnesses page", async () => {
   const calls: Call[] = [];
   const container = await renderPage(calls);
   await act(async () => row(container, "Pi")!.querySelector<HTMLButtonElement>("button")!.click());
-  expect(calls.filter((call) => call.method === "tab.open")).toEqual([
-    {
-      method: "tab.open",
-      params: { kind: "browser", text: "https://github.com/earendil-works/pi", keep: true },
-    },
-  ]);
+  expect(calls.find((call) => call.method === "shell.run")?.params.command).toBe(INSTALL_COMMANDS.pi);
+  expect(calls.some((call) => call.method === "tab.open")).toBe(false);
 });
 
 test("Install runs the install command in place, shows its progress, then checks the harness again", async () => {
@@ -721,4 +718,97 @@ test("Chief's row signs in Claude Code when Claude Code is signed out, and is Re
 
   const ready = await renderPage([], [], { acpmux: withChief(true) });
   expect(row(ready, "Chief")!.dataset.harnessStatus).toBe("ready");
+});
+
+test("a temporary loss of login evidence does not stop the Harnesses page polling", async () => {
+  let checks = 0;
+  const container = await renderPage([], [], {
+    healthReply: async (id) => {
+      if (id !== "codex") return { health: { id, auth: "signedIn" } };
+      checks++;
+      if (checks === 1) return { health: { id, auth: "signedOut", login: "codex login" } };
+      if (checks === 2) throw new Error("host reconnecting");
+      if (checks === 3) return { health: { id, auth: "unknown", verdict: "ready" } };
+      return { health: { id, auth: "signedIn" } };
+    },
+  });
+  await act(async () => row(container, "Codex")!.querySelector<HTMLButtonElement>("button")!.click());
+  await until(() => checks >= 4, "confirmation from the login check");
+  expect(row(container, "Codex")!.dataset.harnessStatus).toBe("ready");
+});
+
+function SetupStatus() {
+  return <span>{useHarnessSetup()?.phase.kind}</span>;
+}
+
+async function runSetup(answers: unknown[], install: boolean) {
+  const container = installDom();
+  let index = 0;
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<SetupStatus />);
+    startHarnessSetup(
+      { harness: "grok", name: "Grok", model: "test" },
+      {
+        ...(install ? { install: "install" } : { login: "grok login --device-auth" }),
+        native: async (method) => {
+          if (method === "shell.run") return { id: "run" };
+          if (method === "shell.read") return { exit: { code: 0 } };
+          const answer = answers[Math.min(index++, answers.length - 1)];
+          if (answer instanceof Error) throw answer;
+          return { health: answer };
+        },
+        logIn: async () => true,
+        pollMs: 1,
+        waitMs: 30,
+      },
+    );
+  });
+  await until(() => ["failed", "signIn", "ready"].includes(container.textContent ?? ""), "setup to settle");
+  const phase = container.textContent;
+  await act(async () => clearHarnessSetup());
+  return phase;
+}
+
+for (const health of [
+  null,
+  new Error("offline"),
+  { id: "grok", verdict: "missing" },
+  { id: "other", auth: "signedIn" },
+]) {
+  test(`installer exit zero needs a matching rescan: ${String(health)} ${JSON.stringify(health)}`, async () => {
+    expect(await runSetup([health], true)).toBe("failed");
+  });
+}
+
+test("a fresh install can still need sign-in", async () => {
+  expect(
+    await runSetup([{ id: "grok", verdict: "installed-signed-out", login: "grok login --device-auth" }], true),
+  ).toBe("signIn");
+});
+
+for (const auth of ["unknown", "signedIn"]) {
+  test(`login polling after a signed-out report requires positive evidence: ${auth}`, async () => {
+    expect(
+      await runSetup(
+        [
+          { id: "grok", auth: "signedOut" },
+          { id: "grok", auth },
+        ],
+        false,
+      ),
+    ).toBe(auth === "signedIn" ? "ready" : "signIn");
+  });
+}
+
+test("an install waits for discovery when the first rescan is still missing", async () => {
+  expect(
+    await runSetup(
+      [
+        { id: "grok", verdict: "missing" },
+        { id: "grok", verdict: "installed-signed-out", login: "grok login --device-auth" },
+      ],
+      true,
+    ),
+  ).toBe("signIn");
 });

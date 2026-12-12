@@ -2138,8 +2138,8 @@ pub use nested_env::{
     CHIEF_TOOL_SCOPE_ENV, daemon_start_scrub, is_caller_scoped_key, is_nested_claude_key,
 };
 mod launchers;
+pub(crate) use launchers::{cursor_agent_launcher, user_program, which, which_in};
 pub use launchers::{is_subrouter_proxy, subrouter_route, verify_launchers, verify_launchers_with};
-pub(crate) use launchers::{user_program, which, which_in};
 mod codex_adapter;
 mod discover;
 pub use codex_adapter::{CODEX_ACP_PACKAGE, adapter_package_launch, resolve_adapter_package_bin};

@@ -448,3 +448,73 @@ fn a_routing_codex_wrapper_is_signed_in_without_a_chatgpt_login() {
 
     let _ = std::fs::remove_dir_all(home);
 }
+
+#[test]
+fn discovered_harnesses_have_terminal_sign_in_commands() {
+    for (family, command) in [
+        ("grok", "grok login --device-auth"),
+        ("pi", "pi-acp --terminal-login"),
+        ("opencode", "opencode auth login"),
+        ("opencode-v2", "opencode2 auth login"),
+        ("antigravity", "agy acp --login"),
+        ("kiro", "kiro-cli login"),
+        ("openclaw", "openclaw onboard"),
+        ("gemini", "gemini"),
+        ("copilot", "copilot login"),
+    ] {
+        assert_eq!(super::builtin_login(family), Some(command), "{family}");
+    }
+    assert_eq!(super::builtin_login("github-copilot"), None);
+}
+
+#[test]
+fn an_update_needs_a_newer_version_on_the_rescan() {
+    let old = Some("1.2.3");
+    for after in [None, Some(""), Some("0.0.0"), Some("1.2.3"), Some("1.2.2")] {
+        assert!(!super::probe::advanced(old, after));
+    }
+    assert!(super::probe::advanced(old, Some("1.2.4")));
+}
+
+#[test]
+fn opencode_updates_stay_in_the_installed_generation() {
+    for package in ["opencode-ai", "@opencode/cli", "opencode"] {
+        assert!(!super::probe::compatible_update(Some(package), Some("1.19.6"), Some("2.5.1")));
+        assert!(super::probe::compatible_update(Some(package), Some("2.5.0"), Some("2.5.1")));
+    }
+    assert!(super::probe::compatible_update(Some("openclaw"), Some("1.9"), Some("2.0")));
+}
+
+#[cfg(unix)]
+#[test]
+fn cursor_login_uses_only_its_verified_agent_symlink() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let agent = temp.path().join("agent");
+    let target = temp.path().join("cursor-agent");
+    std::fs::write(&target, "").unwrap();
+    let profile = serde_json::from_value(json!({"argv": [agent, "acp"]})).unwrap();
+    assert_eq!(Subject::of("cursor", &profile, None).unwrap().login, None);
+    symlink(&target, &agent).unwrap();
+    let login = Subject::of("cursor", &profile, None).unwrap().login.unwrap();
+    assert_eq!(login, format!("'{}' login", agent.display()));
+}
+
+#[cfg(unix)]
+#[test]
+fn pi_checks_the_cli_behind_the_adapter() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let adapter = dir.join("pi-acp");
+    let cli = dir.join("pi");
+    for (file, script) in [(&adapter, "exit 1"), (&cli, "echo 1.10.0")] {
+        std::fs::write(file, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let profile = serde_json::from_value(json!({"argv": [adapter], "env":{"PATH":dir}})).unwrap();
+    let row = super::local(Subject::of("pi", &profile, None).unwrap(), dir);
+    assert_eq!(row.version.as_deref(), Some("1.10.0"));
+    assert_eq!(row.path.as_deref(), cli.to_str());
+    assert_eq!(row.program, adapter.to_string_lossy());
+}

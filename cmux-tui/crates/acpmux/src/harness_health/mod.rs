@@ -131,7 +131,14 @@ impl Subject {
             family: crate::config::derive_family(id, profile),
             check: auth.map(|a| a.check.clone()).unwrap_or_default(),
             env: resolved.into_iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-            login: auth.and_then(|a| a.login.clone()).or(copilot),
+            login: auth.and_then(|a| a.login.clone()).or(copilot).or_else(|| {
+                let path = profile.argv.first()?;
+                (id == "cursor"
+                    && Path::new(path).is_absolute()
+                    && Path::new(path).file_name()? == "agent"
+                    && crate::config::cursor_agent_launcher(path))
+                .then(|| format!("{} login", crate::run_elsewhere::shell_quote(path)))
+            }),
             unresolved: unresolved.into_iter().map(|(k, _)| k.clone()).collect(),
             probe_error: None,
         })
@@ -197,6 +204,9 @@ pub(crate) fn builtin_login(family: &str) -> Option<&'static str> {
         // cards and `cmux harness login muse`.
         "muse" => "muse login",
         "opencode" => "opencode auth login",
+        "opencode-v2" => "opencode2 auth login",
+        "grok" => "grok login --device-auth",
+        "pi" => "pi-acp --terminal-login",
         // Cursor's CLI prints one cursor.com sign-in link (`agent_login`'s Cursor).
         "cursor" => "cursor-agent login",
         "antigravity" => "agy acp --login",
@@ -595,7 +605,7 @@ impl HealthService {
                 // A copy saved before this binary's version rules (a dev build's
                 // placeholder `0.0.0-next` read as older than a release) says
                 // outdated by this binary's comparison only.
-                row.outdated = matches!((&row.latest, &row.version), (Some(l), Some(v)) if probe::is_newer(l, v));
+                row.refresh_outdated();
             }
             self.replace_rows(rows);
         }
@@ -751,8 +761,7 @@ impl HealthService {
                 }
                 _ => {}
             }
-            row.outdated =
-                matches!((&row.latest, &row.version), (Some(l), Some(v)) if probe::is_newer(l, v));
+            row.refresh_outdated();
         }
         self.apply_acp_auth(&mut rows);
         // Private registries can distribute a different binary for the same version.
@@ -899,11 +908,7 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
             crate::codex_bundle::resolve_now(&[s.program.clone(), "app-server".into()]).health()
         })
         .flatten();
-    let mut found = if Path::new(&s.program).is_absolute() {
-        Path::new(&s.program).is_file().then(|| s.program.clone())
-    } else {
-        crate::config::which(&s.program)
-    };
+    let mut found = probe::installed_program(&s);
     let real = found.as_deref().and_then(|p| std::fs::canonicalize(p).ok());
     let install = channel::detect(&s.program, real.as_deref(), home);
     let mut problem = None;

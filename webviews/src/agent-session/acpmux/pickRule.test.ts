@@ -223,3 +223,28 @@ test("an acpmux lost while it answers the rule is asked again on the next client
   expect(started).toEqual(["opus-5"]);
   expect(harnessSwitch.view().intent?.config.model).toBe("opus-5");
 });
+
+test("an unavailable profile still offers Install when the health verdict says missing", () => {
+  for (const id of ["grok", "gemini", "opencode", "pi", "kiro", "openclaw", "antigravity"]) {
+    const missing = { [id]: { id, verdict: "missing" as const } };
+    const stale = {
+      harnesses: [
+        {
+          id,
+          name: id,
+          installed: true,
+          pickable: false,
+          acpmuxHarness: id,
+          unavailable: "missing executable",
+          models: [],
+        },
+      ],
+    } as unknown as PickerCatalog;
+    const entry = composerPickerEntries(raw, stale, true, missing).find((candidate) => candidate.id === id);
+    expect(entry?.notInstalled).toBe(true);
+    expect(entry?.unavailable).toBeUndefined();
+    const row = harnessRows(stale, [], missing).find((candidate) => candidate.harness === id);
+    expect(row?.status).toBe("notInstalled");
+    expect(row?.install).toBeTruthy();
+  }
+});

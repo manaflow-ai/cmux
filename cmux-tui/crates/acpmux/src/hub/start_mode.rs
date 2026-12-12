@@ -1287,8 +1287,8 @@ impl Hub {
         // `default`, which a new chat's Mode chip names where acpmux has no start mode for it.
         if let Some(own) = probed
             .as_ref()
-            .and_then(|(modes, _)| {
-                modes.as_ref()?.get("currentModeId")?.as_str().map(str::to_owned)
+            .and_then(|(modes, options)| {
+                super::permission_modes::start_id(modes.as_ref(), options.as_ref())
             })
             .filter(|own| modes.iter().any(|m| m.get("id").and_then(Value::as_str) == Some(own)))
         {

@@ -213,6 +213,13 @@ impl Hub {
         mode_id: &str,
         granted: bool,
     ) -> Result<Value, RpcError> {
+        let config_only = session.read_meta(|meta| {
+            meta.modes.as_ref().is_none_or(Value::is_null)
+                && super::permission_modes::config_modes(meta.config_options.as_deref()).is_some()
+        });
+        if config_only {
+            return self.set_config_as(session, "mode", json!(mode_id), granted).await;
+        }
         // The mode the chat already records (a start's, a wake's or a policy's set of the same
         // mode), read before the harness's answer writes it: the harness is still told, but the
         // log gets no `mode` record (idle-gpu-disk). Only a declared mode: a harness's undeclared

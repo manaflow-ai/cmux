@@ -6,7 +6,7 @@
 // model (ComposerPickers). One setup at a time, page-wide, so the model menu and its chip show the
 // same progress however often the menu opens and closes; a new pick replaces it.
 import { useSyncExternalStore } from "react";
-import { type HarnessHealth, needsLogin } from "./harnessHealthNoticeModel";
+import { confirmedLogin, discoverAfterInstall, type HarnessHealth, needsLogin } from "./harnessHealthNoticeModel";
 import { HostCommandFailed, runHostCommand } from "./harnesses/hostCommand";
 
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
@@ -104,7 +104,7 @@ async function health(run: number, setup: SetupDeps, id: string, rescan: boolean
     })) as {
       health?: HarnessHealth | null;
     } | null;
-    return reply?.health ?? { id, auth: "unknown" };
+    return reply?.health?.id === id ? reply.health : undefined;
   } catch {
     return undefined;
   } finally {
@@ -140,18 +140,42 @@ async function setUp(run: number, setup: SetupDeps, id: string, gesture: boolean
   }
   if (!alive(run)) return;
   phase(run, { kind: "checking" });
-  const checked = await health(run, setup, id, setup.install !== undefined);
+  const checked = setup.install
+    ? await discoverAfterInstall(
+        () => health(run, setup, id, true),
+        () => alive(run),
+        setup.pollMs,
+      )
+    : await health(run, setup, id, false);
   if (!alive(run)) return;
-  // Signed out by this check, or by acpmux's last one when this one went unanswered (a harness
-  // acpmux found signed out never starts a chat on no evidence). An unanswered check of a harness
-  // with no such report is no evidence of a problem: the chat's own start says.
-  const signedOut = checked ? needsLogin(checked.auth) : !setup.install && setup.login !== undefined;
+  // A successful installer exit can leave the executable outside the host's PATH.
+  // Older hosts omit verdict, but can still provide a path or an explicit auth check.
+  if (
+    checked?.verdict === "missing" ||
+    (setup.install &&
+      !checked?.verdict &&
+      !checked?.path &&
+      !checked?.version &&
+      !confirmedLogin(checked, id) &&
+      !needsLogin(checked?.auth))
+  ) {
+    phase(run, { kind: "failed", reasonKey: "harnesses.stillCannotRun" });
+    return;
+  }
+  const signedOut =
+    checked?.verdict === "installed-signed-out" ||
+    needsLogin(checked?.auth) ||
+    (!!setup.login && !confirmedLogin(checked, id));
   if (!signedOut) {
     phase(run, { kind: "ready" });
     return;
   }
   login = checked?.login?.trim() || setup.login;
-  if (gesture && login) await signIn(run, setup, id);
+  if (!login) {
+    phase(run, { kind: "failed", reasonKey: "harnesses.stillCannotRun" });
+    return;
+  }
+  if (gesture) await signIn(run, setup, id);
   else phase(run, { kind: "signIn" });
 }
 
@@ -170,7 +194,7 @@ async function signIn(run: number, setup: SetupDeps, id: string) {
     if (!alive(run)) return;
     // Only an answered check ends the wait: an unanswered one is no sign-in.
     const checked = await health(run, setup, id, false);
-    if (checked && !needsLogin(checked.auth)) {
+    if (confirmedLogin(checked, id)) {
       phase(run, { kind: "ready" });
       return;
     }

@@ -1,3 +1,4 @@
+import { missingInstaller } from "./harnesses/harnessRows";
 import { installedHere, type HarnessHealth } from "./harnessHealthNoticeModel";
 import type { AcpmuxSnapshot } from "./model";
 import { picksOwnModel } from "./agents";
@@ -37,7 +38,10 @@ export function composerPickerEntries(
         ...pickerCatalog.harnesses
           .filter(
             (entry) =>
-              !entry.unavailable || entry.probeFailed || (entry.acpmuxHarness ?? entry.id) === summary?.harness,
+              !entry.unavailable ||
+              entry.probeFailed ||
+              (entry.acpmuxHarness ?? entry.id) === summary?.harness ||
+              (listed && missingInstaller(entry.acpmuxHarness ?? entry.id, health?.[entry.acpmuxHarness ?? entry.id])),
           )
           // The Chief is no harness to pick a model on (Lucas 2026-11-25: "remove chief as a
           // harness"): it picks its own model and lives on Home. A chat that already runs on it keeps
@@ -46,6 +50,9 @@ export function composerPickerEntries(
           .map((entry) => {
             const id = entry.acpmuxHarness ?? entry.id;
             const kind = kindByHarness.get(id);
+            const missing =
+              listed &&
+              (missingInstaller(id, health?.[id]) || (entry.pickable && !installedHere(entry.installed, health?.[id])));
             return {
               id,
               ...(entry.endpoint ? { endpoint: true as const } : {}),
@@ -54,12 +61,10 @@ export function composerPickerEntries(
               models: !listed && LISTS_ONCE_HARNESSES_LISTED.has(entry.id) ? [] : entry.models,
               auth: authByHarness.get(id),
               ...(entry.family ? { family: entry.family } : {}),
-              ...(entry.unavailable ? { unavailable: entry.unavailable } : {}),
-              pickable: entry.pickable && (entry.acpmuxHarness !== null || !listed),
+              ...(!missing && entry.unavailable ? { unavailable: entry.unavailable } : {}),
+              pickable: !missing && entry.pickable && (entry.acpmuxHarness !== null || !listed),
               // The picker lists it anyway, with its Install… row (Leo 2026-10-26: "show all harnesses").
-              ...(listed && !installedHere(entry.installed, health?.[id]) && entry.pickable
-                ? { notInstalled: true as const }
-                : {}),
+              ...(missing ? { notInstalled: true as const } : {}),
               ...(entry.topModels ? { top: entry.topModels } : {}),
             };
           }),

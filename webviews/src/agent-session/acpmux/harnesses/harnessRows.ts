@@ -2,22 +2,41 @@
 // found on this Mac, each with its state here. The installed ones first, then the rest, each in
 // the catalog's order: a sign-in check that answers later changes a row's state, never its place.
 import { type HarnessHealth, type HarnessVerdict, needsLogin } from "../harnessHealthNoticeModel";
+import { loginFor } from "../localAccountSignIn";
 import type { AcpmuxSnapshot } from "../model";
 import type { PickerCatalog } from "../modelCatalogData";
 import { withNetworkRetry } from "./installRetry";
 
 export type HarnessStatus = "ready" | "signIn" | "unavailable" | "notInstalled" | "checking";
 
-/// npm where this machine has it (an npm setup keeps its channel), else the vendor's own installer,
-/// which needs no Node. Bash ships with macOS; pipefail (``withNetworkRetry``) preserves a failed
-/// download's exit status even when the installer reading the empty pipe exits successfully. The
-/// explicit shell also works when the user's login shell is fish. A network that drops during the
-/// install is waited for, and the install runs again by itself (first-run finding 6); `probe` is
-/// the server whose answer means the network is back.
-const npmOrNative = (npmPackage: string, native: string, probe: string) =>
+/// Keep the script private to this attempt. A pipe can run a partial script before curl
+/// reports a dropped connection, then run those steps again on retry. Only fixed commands
+/// from INSTALL_COMMANDS reach this helper.
+function vendorScript(url: string, interpreter: string): string {
+  // l10n-allow: shell command, never displayed
+  return [
+    "(",
+    `file=$(mktemp "\${TMPDIR:-/tmp}/cmux-installer.XXXXXX") || exit 1`,
+    `cleanup() { rm -f "$file"; }`,
+    "trap cleanup EXIT",
+    `curl -fsSL ${url} > "$file" && ${interpreter} < "$file"`,
+    ")",
+  ].join("\n");
+}
+
+/// Probe the executable in the prefix npm just wrote. A different copy on PATH
+/// can mask a failed postinstall. These package and program names are fixed below.
+function npmInstall(packages: string, program: string): string {
+  // l10n-allow: fixed shell command
+  return `npm install -g ${packages} && prefix=$(npm prefix -g) && [[ "$prefix" = /* ]] && "$prefix/bin/${program}" --version`;
+}
+
+/// Keep an existing npm setup on its channel, otherwise use the native installer.
+/// The probe tells withNetworkRetry when the installer's server is reachable again.
+const npmOrNative = (program: string, npmPackage: string, native: string, probe: string) =>
   withNetworkRetry(
     // l10n-allow: a shell command Install runs, never shown as text
-    `if command -v npm >/dev/null 2>&1; then npm install -g ${npmPackage}; else ${native}; fi`,
+    `if command -v npm >/dev/null 2>&1; then ${npmInstall(npmPackage, program)}; else ${native}; fi`,
     { probeUrl: probe },
   );
 
@@ -25,37 +44,51 @@ const npmOrNative = (npmPackage: string, native: string, probe: string) =>
 /// page). Keyed by the acpmux harness id.
 export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   claude: npmOrNative(
+    "claude",
     "@anthropic-ai/claude-code",
-    "curl -fsSL https://claude.ai/install.sh | bash",
+    vendorScript("https://claude.ai/install.sh", "bash"),
     "https://claude.ai",
   ),
   // No tty here: never ask to start Codex or to remove another install.
   codex: npmOrNative(
+    "codex",
     "@openai/codex",
-    "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
+    vendorScript("https://chatgpt.com/codex/install.sh", "CODEX_NON_INTERACTIVE=1 sh"),
     "https://chatgpt.com",
   ),
-  opencode: npmOrNative("opencode-ai", "curl -fsSL https://opencode.ai/install | bash", "https://opencode.ai"),
-  gemini: npmOrNative("@google/gemini-cli", "brew install gemini-cli", "https://registry.npmjs.org"),
+  opencode: npmOrNative(
+    "opencode",
+    "opencode-ai",
+    vendorScript("https://opencode.ai/install", "bash"),
+    "https://opencode.ai",
+  ),
+  gemini: npmOrNative("gemini", "@google/gemini-cli", "brew install gemini-cli", "https://registry.npmjs.org"),
+  // The adapter speaks ACP over stdin. Probe its CLI and check the adapter separately.
+  pi: withNetworkRetry(
+    `${npmInstall("@earendil-works/pi-coding-agent pi-acp", "pi")} && test -x "$prefix/bin/pi-acp"`,
+    { probeUrl: "https://registry.npmjs.org" },
+  ),
   // Google's own Antigravity CLI installer: puts `agy` in ~/.local/bin (acpmux harness_install.rs).
   antigravity: withNetworkRetry(
     // l10n-allow: a shell command Install runs, never shown as text
-    "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    vendorScript("https://antigravity.google/cli/install.sh", "bash"),
     { probeUrl: "https://antigravity.google" },
   ),
   openclaw: npmOrNative(
     "openclaw",
-    "curl -fsSL https://openclaw.ai/install.sh | bash -s -- --runtime bun",
+    "openclaw",
+    vendorScript("https://openclaw.ai/install.sh", "bash -s -- --runtime bun"),
     "https://openclaw.ai",
   ),
+  cursor: withNetworkRetry(vendorScript("https://cursor.com/install", "bash"), { probeUrl: "https://cursor.com" }),
   grok: withNetworkRetry(
     // l10n-allow: a shell command Install runs, never shown as text
-    "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+    vendorScript("https://x.ai/cli/unified/install.sh", "bash"),
     { probeUrl: "https://x.ai" },
   ),
   kiro: withNetworkRetry(
     // l10n-allow: a shell command Install runs, never shown as text
-    "curl -fsSL https://cli.kiro.dev/install | bash -s -- --force",
+    vendorScript("https://cli.kiro.dev/install", "bash -s -- --force"),
     { probeUrl: "https://cli.kiro.dev" },
   ),
 };
@@ -113,6 +146,12 @@ function verdictStatus(verdict: HarnessVerdict, unavailable: string | undefined)
   return unavailable ? "unavailable" : "ready";
 }
 
+/// A failed launch can leave an installed, unpickable catalog row even after
+/// discovery reports the binary missing. Only known installers can repair it.
+export function missingInstaller(id: string, health: HarnessHealth | undefined): boolean {
+  return health?.verdict === "missing" && Object.hasOwn(INSTALL_COMMANDS, id);
+}
+
 export function harnessRows(
   catalog: PickerCatalog,
   acpmux: AcpmuxSnapshot["catalog"],
@@ -122,14 +161,16 @@ export function harnessRows(
 ): HarnessRow[] {
   const rows = catalog.harnesses
     // A routing entry (a terminal harness) is not something to connect.
-    .filter((entry) => entry.pickable || !entry.installed)
+    .filter((entry) => {
+      const id = entry.acpmuxHarness ?? entry.id;
+      return entry.pickable || !entry.installed || missingInstaller(id, health[id]);
+    })
     .map((entry): HarnessRow => {
       const harness = entry.acpmuxHarness ?? entry.id;
       const checked = health[harness];
       // Health carries the account-home-qualified command; catalog auth.login
       // is the unqualified fallback while health has not answered.
-      const login =
-        checked?.login?.trim() || acpmux.find((candidate) => candidate.id === harness)?.auth?.login || undefined;
+      const login = checked?.login?.trim() || loginFor([], acpmux, harness);
       const verdict = checked?.verdict;
       const status: HarnessStatus = verdict
         ? verdictStatus(verdict, entry.unavailable)
