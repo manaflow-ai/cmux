@@ -6,6 +6,7 @@
 
 import { planAlerts, type Fired } from "./alerts.ts"
 import { isStale, nextTextChange } from "./format.ts"
+import { normalizeMeter, type MeterSnapshot } from "./meter.ts"
 import { normalizeHistory, normalizeUsage, snapshotOf, type Snapshot, type Usage } from "./model.ts"
 import { notifyAlerts } from "./notify.ts"
 import { MIN_BASELINE_MS, pickBaseline, providerPace, type ProviderPace } from "./pace.ts"
@@ -22,8 +23,12 @@ const [baseline, setBaseline] = signal<Snapshot | null>(null)
 const [state, setState] = signal<LoadState>("loading")
 const [problem, setProblem] = signal<{ code: string; message: string; scope?: string } | null>(null)
 const [now, setNow] = signal(Date.now())
+const [meter, setMeter] = signal<MeterSnapshot | null>(null)
+const [meterState, setMeterState] = signal<"loading" | "fresh" | "stale" | "error">("loading")
+const [meterProblem, setMeterProblem] = signal<{ code: string; message: string } | null>(null)
+const [meterUpdatedAt, setMeterUpdatedAt] = signal<number | null>(null)
 
-export { baseline, now, problem, state, usage }
+export { baseline, meter, meterProblem, meterState, meterUpdatedAt, now, problem, state, usage }
 
 export const settings = () => cmux.app.settings()
 export const staleMs = () => Math.max(1, Number(settings().staleMinutes ?? 30)) * 60_000
@@ -141,6 +146,14 @@ function requestClock() {
  */
 export function attach(demand: Demand): void {
   setNow(Date.now())
+  const meterWatch = cmux.watch("usage.meter")
+  effect(() => {
+    setMeter(normalizeMeter(meterWatch.value()))
+    setMeterState(meterWatch.status())
+    const error = meterWatch.error()
+    setMeterProblem(error ? { code: error.code, message: error.message } : null)
+    setMeterUpdatedAt(meterWatch.updatedAt())
+  })
   cmux.events.on("account.watch", () => void load(), { demand })
   effect(() => {
     now()

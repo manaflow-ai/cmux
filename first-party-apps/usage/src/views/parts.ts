@@ -1,11 +1,12 @@
 // Building blocks shared by the variants: tones, the meter, per-account text,
 // the dropdown menu items, the notice line and the empty/problem states.
 
-import { accountPaceText, pctText, providerInitial, providerTitle, ratioText, staleText, stateText, summaryText, verdictText, windowText } from "../format.ts"
+import { accountPaceText, durationText, pctText, providerInitial, providerTitle, ratioText, staleText, stateText, summaryText, verdictText, windowText } from "../format.ts"
 import { t } from "../l10n.ts"
+import type { MeterProvider } from "../meter.ts"
 import type { Account, AccountState, Provider } from "../model.ts"
 import { sessionPace, weeklyPace, type ProviderPace } from "../pace.ts"
-import { now, paceOf, paces, problem, providers, readingAt, stale, state, usage } from "../store.ts"
+import { meter, meterProblem, meterState, meterUpdatedAt, now, paceOf, paces, problem, providers, readingAt, stale, state, usage } from "../store.ts"
 
 export interface Actions {
   refresh: () => unknown
@@ -84,7 +85,94 @@ export const providerLine = (p: ProviderPace) => `${providerTitle(p.provider)} �
 
 export function statusHelp(): string {
   const list = meteredPaces()
-  return list.length ? list.map(providerLine).join("\n") : t("menu.noData", "No usage data")
+  const lines = list.map(providerLine)
+  const summary = meterSummary()
+  if (summary) lines.push(summary)
+  return lines.length ? lines.join("\n") : t("menu.noData", "No usage data")
+}
+
+const numberText = (value: number | null, digits = 0) => {
+  if (value === null) return "—"
+  return new Intl.NumberFormat(undefined, { maximumFractionDigits: digits }).format(value)
+}
+
+const tokenText = (value: number | null) => {
+  if (value === null) return "—"
+  if (value >= 1_000_000) return `${numberText(value / 1_000_000, 1)}M`
+  if (value >= 1_000) return `${numberText(value / 1_000, 1)}K`
+  return numberText(value)
+}
+
+const moneyText = (value: number | null) => (value === null ? "—" : `$${value.toFixed(2)}`)
+const windowTitle = (id: string) => id.replace(/[_-]+/g, " ")
+
+export function meterSummary(): string | null {
+  const current = meter()
+  if (!current) return null
+  const totals = current.totals
+  return t("meter.summary", "24h {tokens} tokens · {cost} · {calls} calls · {working}/{chats} working", {
+    tokens: tokenText(totals.tokens24h),
+    cost: moneyText(totals.costUsd24h),
+    calls: numberText(totals.calls24h),
+    working: totals.working,
+    chats: totals.chats
+  })
+}
+
+function meterProvider(provider: MeterProvider) {
+  const limits = provider.limits
+  return VStack({ spacing: 2 }, [
+    HStack({ spacing: 6 }, [
+      Text(() => providerTitle(provider.provider)).font("caption").weight("semibold"),
+      Spacer(),
+      Text(`${provider.working}/${provider.chats} ${t("meter.chats", "working")}`).font("caption2").secondary()
+    ]),
+    Text(
+      t("meter.providerSummary", "{tokens} tokens · {cost} · {calls} calls", {
+        tokens: tokenText(provider.tokens24h),
+        cost: moneyText(provider.costUsd24h),
+        calls: numberText(provider.calls24h)
+      })
+    )
+      .font("caption2")
+      .secondary(),
+    ...(limits
+      ? [
+          Text(() => {
+            const plan = limits.plan ? ` · ${limits.plan}` : ""
+            return `${t("meter.limits", "limits")}${plan}`
+          })
+            .font("caption2")
+            .secondary(),
+          ForEach({ items: limits.windows, key: (window) => window.id }, (window) =>
+            Text(() => {
+              const reset = window.resetsAtMs === null ? "" : ` · ${durationText(Math.max(0, window.resetsAtMs - now()))}`
+              return `${windowTitle(window.id)} ${Math.round(window.usedPercent)}% ${t("meter.used", "used")}${reset}`
+            })
+              .font("caption2")
+              .secondary()
+          )
+        ]
+      : [])
+  ])
+    .padding({ top: 4, leading: 12, bottom: 4, trailing: 12 })
+    .background("secondarySystemBackground")
+    .cornerRadius(6)
+}
+
+/** Shared live audit card. It is independent of the router account server. */
+export function MeterOverview() {
+  const current = meter()
+  if (!current) {
+    const status = meterState()
+    if (status === "loading") return HStack({ spacing: 5 }, [ProgressView(), Text(t("meter.loading", "Reading live agent usage…")).secondary()]).padding({ top: 4, leading: 12, bottom: 4, trailing: 12 })
+    const error = meterProblem()
+    return error ? Text(t("meter.error", "Live agent usage unavailable: {message}", { message: error.message || error.code })).font("caption2").color("warning").padding({ top: 4, leading: 12, bottom: 4, trailing: 12 }) : null
+  }
+  return VStack({ spacing: 4 }, [
+    Text(() => meterSummary() ?? "").font("caption").secondary().padding({ top: 4, leading: 12, bottom: 0, trailing: 12 }),
+    ForEach({ items: current.providers, key: (provider) => provider.provider }, (provider) => meterProvider(provider))
+  ])
 }
 
 /** "5h 78% · 2h 10m · wk 67% · 2d 4h · pace ×0.48". */
@@ -143,6 +231,8 @@ export function menuItems(actions: Actions) {
   const u = usage()
   if (u && stale()) items.push(Button(staleText(u, now())).disabled())
   for (const p of list) items.push(Button(providerLine(p)).disabled())
+  const audit = meterSummary()
+  if (audit) items.push(Button(audit).disabled())
   items.push(Divider(), Button(t("menu.refresh", "Refresh Now"), actions.refresh), Button(t("menu.show", "Show Usage"), actions.show))
   return items
 }
@@ -187,6 +277,7 @@ const problemSpec = computed(() => {
 
 /** A dynamic child: the loading row or an EmptyState, or nothing when there are providers to list. */
 export function ProblemView() {
+  if (meter() !== null) return null
   const spec = JSON.parse(problemSpec()) as ProblemSpec
   if (!spec) return null
   if ("loading" in spec) return HStack({ spacing: 6 }, [ProgressView(), Text(t("loading", "Loading…")).secondary()]).padding(8)
