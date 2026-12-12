@@ -5,8 +5,8 @@ Save the workflows' run metadata as runs.json (a workflow_runs array) and save
 each selected run's jobs as RUN_ID.jobs.json beside it. Use the same API for
 both samples, keeping every jobs page and fixing the run attempt on reruns:
 
-    cmux-gh gh api --paginate "repos/OWNER/REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \\
-        | jq -s '{jobs: [.[].jobs[]]}' > "$RUN.jobs.json"
+    python3 scripts/ci/gh_pages.py "repos/OWNER/REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" \\
+        | jq '{jobs: .}' > "$RUN.jobs.json"
 
 Replay the saved timestamps:
     python3 scripts/measure/nightly-workflow-timings.py runs.json --build 100 101 102 --finish 103 104 105

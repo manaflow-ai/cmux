@@ -21,6 +21,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gh_pages  # noqa: E402
+
 STALL_SECONDS = 15 * 60
 POLL_SECONDS = 60
 # The reusable build's legs (build) and the Linux legs' own call (build-linux).
@@ -56,16 +59,20 @@ def verdict(jobs: list[dict], now: float, stall_seconds: float = STALL_SECONDS) 
     return "stalled", stalled
 
 
+def gh_get(url: str):
+    """One bounded `gh api` GET, parsed."""
+    done = subprocess.run(["gh", "api", url], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+                          check=True)
+    return json.loads(done.stdout)
+
+
 def read_jobs(repo: str, run_id: str, attempt: str) -> list[dict] | None:
+    """The attempt's jobs, one bounded page per `gh api` call (scripts/ci/gh_pages.py; the gh quota wrapper
+    refuses an unbounded paginating call). None when a page can't be read or the list is past the page cap."""
     try:
-        done = subprocess.run(["gh", "api", "--paginate", f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}"
-                               "/jobs?per_page=100", "--jq", ".jobs[]"], capture_output=True, text=True,
-                              timeout=60, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
+        return gh_pages.items(gh_get, f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs")
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError):
         return None
-    if done.returncode != 0:
-        return None
-    return [json.loads(line) for line in done.stdout.splitlines() if line.strip()]
 
 
 def describe(job: dict, now: float) -> str:
