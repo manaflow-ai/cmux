@@ -23,7 +23,8 @@ What one fixture holds (``plan``; every count is fixed by the workspace count, n
               (changelog, keybindings, app store, automations, settings, cloud, the native New Tab page)
   sidebar     40 groups holding 3 of 4 workspaces, 1 in 100 pinned, 1 in 10 archived
 
-Cache: `$CI_SHARED_CACHE_DIR/session-fixtures/<key>` (else `~/.cache/cmux-session-fixtures`). The key is a hash of
+Cache: `$SESSION_FIXTURE_CACHE_DIR/<key>`, else `$CI_SHARED_CACHE_DIR/session-fixtures/<key>`, else
+`~/.cache/cmux-session-fixtures/<key>`. The key is a hash of
 the plan's inputs (the version of this file's mix, the workspace count, the tag) and the daemon's schema versions read
 from this checkout's cmux-tui sources (``schema_versions``), so a schema change builds a new fixture and nothing else
 does. A fixture is `session_real.py`'s saved-session folder (`state/` and `session-real.json`), so `session_real.py
@@ -484,6 +485,9 @@ class Filler:
 # ---------------------------------------------------------------- the cache
 
 def cache_root():
+    """SESSION_FIXTURE_CACHE_DIR, else the fleet worker's shared cache, else ~/.cache/cmux-session-fixtures."""
+    if os.environ.get("SESSION_FIXTURE_CACHE_DIR"):
+        return os.environ["SESSION_FIXTURE_CACHE_DIR"]
     base = os.environ.get("CI_SHARED_CACHE_DIR")
     return os.path.join(base, "session-fixtures") if base else os.path.join(sr.pwd.getpwuid(os.getuid()).pw_dir,
                                                                              ".cache", "cmux-session-fixtures")
@@ -494,10 +498,11 @@ def du_mb(path):
     return round(int(out[0]) / 1024, 1) if out and out[0].isdigit() else None
 
 
-def build(app, workspaces, to, threads=6, batch=10):
+def build(app, workspaces, to, threads=6, batch=10, tag=None):
     """Makes the fixture of `workspaces` for the bundle `app` in the new folder `to` (session_real's saved-session
-    folder) with no app: its daemon headless as the app's session, filled by ``Filler``, stopped keeping the layout."""
-    tag = sr.tag_of_app(app)
+    folder) with no app: its daemon headless as the app's session, filled by ``Filler``, stopped keeping the layout.
+    `tag`: the session of another tag's app (the bundle's daemon makes it; only that tag's app can launch on it)."""
+    tag = sr.check_tag(tag) if tag else sr.tag_of_app(app)
     binary = os.path.join(os.path.realpath(app), "Contents/Resources/bin/cmux-tui")
     if not os.path.isfile(binary):
         raise SystemExit(f"session_fixture: no daemon in {app} ({binary})")
@@ -580,10 +585,10 @@ def build(app, workspaces, to, threads=6, batch=10):
     return result
 
 
-def ensure(app, workspaces, root=None, threads=6, rebuild=False):
+def ensure(app, workspaces, root=None, threads=6, rebuild=False, tag=None):
     """The fixture folder of `workspaces` for `app`: from the cache when its key is there, else built into it.
-    {key, path, cached, build_seconds, size_mb, ...}."""
-    tag = sr.tag_of_app(app)
+    {key, path, cached, build_seconds, size_mb, ...}. `tag`: as ``build``'s."""
+    tag = sr.check_tag(tag) if tag else sr.tag_of_app(app)
     inputs = key_inputs(tag, workspaces)
     key = fixture_key(inputs)
     root = root or cache_root()
@@ -601,7 +606,7 @@ def ensure(app, workspaces, root=None, threads=6, rebuild=False):
         # A build that did not finish (no `ok`), or --rebuild: set aside, never reused, removed by `evict`.
         os.rename(path, f"{path}.stale-{uuid.uuid4().hex[:8]}")
     stage = os.path.join(root, f"{key}.building-{os.getpid()}-{uuid.uuid4().hex[:6]}")
-    result = build(app, workspaces, stage, threads=threads)
+    result = build(app, workspaces, stage, threads=threads, tag=tag)
     os.rename(stage, path)
     with open(ok, "w", encoding="utf-8") as handle:
         json.dump({"build_seconds": result["build_seconds"], "size_mb": result["size_mb"], "host": sr.host_facts().get("host"),
@@ -815,6 +820,7 @@ def main(argv=None):
             p.add_argument("--threads", type=int, default=6)
         if name == "ensure":
             p.add_argument("--rebuild", action="store_true", help="build again even when the cache has the key")
+            p.add_argument("--tag", help="build the session of another tag's app with this bundle's daemon")
         if name in ("launch", "fleet"):
             p.add_argument("--out", required=True)
             p.add_argument("--socket-only", action="store_true")
@@ -830,10 +836,10 @@ def main(argv=None):
     sr.stop_on_signals()
     app = os.path.realpath(args.app)
     if args.command == "key":
-        inputs = key_inputs(sr.tag_of_app(app), args.workspaces)
+        inputs = key_inputs(getattr(args, "tag", None) or sr.tag_of_app(app), args.workspaces)
         out = {"key": fixture_key(inputs), "inputs": inputs, "counts": plan_counts(args.workspaces)}
     elif args.command == "ensure":
-        out = ensure(app, args.workspaces, threads=args.threads, rebuild=args.rebuild)
+        out = ensure(app, args.workspaces, threads=args.threads, rebuild=args.rebuild, tag=args.tag)
     elif args.command == "install":
         out = prepare(app, args.workspaces, threads=args.threads)
     elif args.command == "uninstall":
