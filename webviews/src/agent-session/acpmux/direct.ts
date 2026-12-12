@@ -12758,6 +12758,11 @@ export class AcpmuxDirectClient {
   get selectedSession(): string | undefined {
     return this.selectedSessionId;
   }
+  /// A held send must still own the selected chat and the chat the pane acts on.
+  /// During an attach hold these can differ, so neither is sufficient alone.
+  matchesForkSource(sessionId: string): boolean {
+    return this.selectedSessionId === sessionId && this.actingSessionId === sessionId;
+  }
   /** `send`'s `shown`; none mid-start. */
   get startedSession(): string | undefined {
     return this.creating ? undefined : this.selectedSessionId;

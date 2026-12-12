@@ -56,9 +56,11 @@ SCRIPTS: dict[str, tuple[int, str]] = {
         "install's own first write, `sudo -n mkdir`, both pass; otherwise installs job-locally"),
     "scripts/cmux-next/cloud-github-main-path.py": (3, "safe: names GitHub's sudo page, runs no sudo"),
     "tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py": (2, "safe: sudo in test data, runs none"),
+    "scripts/cmux-next/bench_memory.py": (
+        6, "safe: FsUsage only; every call is `sudo -n`, run only after `sudo -n -l /usr/bin/fs_usage` passes, else "
+        "the idle window records `traced: False` with its reason (one docstring names it)"),
     "scripts/ci/frame-pacing/console-session.sh": (
         6, "safe: hops to the console user only when `sudo -n -l launchctl` passes, else warns"),
-    "scripts/ci/nightly-steps/ensure-gh.sh": (8, "safe: apt-get, reached only on Linux when gh is missing"),
     "scripts/ci/macos-tailnet-keep-dns.sh": (
         4, "safe: reached only when tailscale/github-action already set the tailnet resolver with its own sudo "
         "networksetup on this job, so the job has root there; with no 100.100.100.100 service it runs no sudo (#73868)"),
