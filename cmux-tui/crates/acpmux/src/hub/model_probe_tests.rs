@@ -904,12 +904,12 @@ async fn acp_disk_cache_restores_efforts_and_binary_identity() {
 /// hardcodes. The reply below is agy 1.5.16's own `session/new` (trimmed to the model fields):
 /// two Gemini releases (its High/XHigh/Medium/Low variants are the `thought_level` option, the
 /// effort picker) plus the Claude and GPT-OSS models agy runs itself. Every one answered a prompt
-/// through `agy acp` on 2026-11-25, so none is hidden. The harness draws the Gemini mark.
+/// through `agy acp` on 2026-11-25, so none is hidden. The harness draws its own mark (#81247).
 #[tokio::test]
 async fn antigravity_lists_agys_own_models_under_the_gemini_mark() {
     let profile: toml::Value =
         toml::from_str(include_str!("../../harnesses/antigravity.toml")).unwrap();
-    assert_eq!(profile["icon"].as_str(), Some("gemini"));
+    assert_eq!(profile["icon"].as_str(), Some("antigravity"));
     assert!(profile.get("models").is_none(), "Antigravity's models come from agy, not the profile");
 
     let reported = json!({
