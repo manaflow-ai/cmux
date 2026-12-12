@@ -1519,14 +1519,32 @@ test("QuickModelMenu deduplicates duplicate-email accounts, enables family-scope
                 family: "codex",
                 active: "work-sub",
                 scope: "family",
-                builtins: { codex: { email: "lucas@cmux.dev", signedIn: true } },
+                builtins: {
+                  codex: {
+                    email: "lucas@cmux.dev",
+                    accountKey: "lucas@cmux.dev/personal",
+                    org: "Personal",
+                    signedIn: true,
+                  },
+                },
                 accounts: [
                   {
                     id: "chatgpt-dup",
-                    name: "ChatGPT 2",
+                    name: "ChatGPT",
                     kind: "direct-subscription",
                     email: "lucas@cmux.dev",
+                    accountKey: "lucas@cmux.dev/personal",
+                    org: "Personal",
                     signedIn: false,
+                  },
+                  {
+                    id: "chatgpt-team",
+                    name: "ChatGPT",
+                    kind: "direct-subscription",
+                    email: "lucas@cmux.dev",
+                    accountKey: "lucas@cmux.dev/team",
+                    org: "Manaflow",
+                    signedIn: true,
                   },
                   {
                     id: "work-sub",
@@ -1560,16 +1578,32 @@ test("QuickModelMenu deduplicates duplicate-email accounts, enables family-scope
     await act(async () => container.querySelector<HTMLButtonElement>("button[data-menu='model']")!.click());
     await settle();
     const accountItems = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"].acpmux-quick-item')].filter(
-      (el) => el.textContent === "lucas@cmux.dev" || el.textContent === "Work Sub" || el.textContent === "ChatGPT 2",
+      (el) =>
+        el.textContent?.includes("lucas@cmux.dev") || el.textContent === "Work Sub" || el.textContent === "ChatGPT",
     );
-    // Duplicate lucas@cmux.dev collapses into ONE row (not ChatGPT 2 + CLI login).
-    expect(accountItems.map((el) => el.textContent)).toEqual(["lucas@cmux.dev", "Work Sub"]);
+    // One email can represent two organizations. The personal CLI/subscription pair collapses, while
+    // the Team account remains a separate selectable row with an organization disambiguator.
+    expect(accountItems.map((el) => el.textContent)).toEqual([
+      "lucas@cmux.dev · Personal",
+      "lucas@cmux.dev · Manaflow",
+      "Work Sub",
+    ]);
     // Built-in lucas@cmux.dev row is NOT disabled under scope: "family".
     expect(accountItems[0]!.hasAttribute("data-disabled")).toBe(false);
     await act(async () => accountItems[0]!.click());
     await settle();
     expect(sets).toEqual([null]);
     expect(defaults).toEqual(["codex:null"]);
+    await act(async () => container.querySelector<HTMLButtonElement>("button[data-menu='model']")!.click());
+    await settle();
+    const teamAccount = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"].acpmux-quick-item')].find(
+      (el) => el.textContent === "lucas@cmux.dev · Manaflow",
+    );
+    expect(teamAccount).toBeDefined();
+    await act(async () => teamAccount!.click());
+    await settle();
+    expect(sets).toEqual([null, "chatgpt-team"]);
+    expect(defaults).toEqual(["codex:null", "codex:chatgpt-team"]);
     // Add account opener is registered in QuickModelMenu mode (non-dead UnsignedTopStrip).
     let openedAdd = false;
     await act(async () => {

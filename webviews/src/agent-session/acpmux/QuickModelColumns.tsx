@@ -1904,7 +1904,7 @@ function Columns({
       : [];
   // The rows keep the order they had when the menu opened: a pick moves only the check, and the
   // picked account goes first the next time the menu opens.
-  const activeKey = activeGroup ? groupKey(activeGroup) : "active";
+  const activeKey = activeGroup ? pickerAccountGroupKey(activeGroup) : "active";
   const rowOrder = useRef<{ family?: string; keys: string[] } | undefined>(undefined);
   if (!open || rowOrder.current?.family !== addFamily) rowOrder.current = undefined;
   if (open && !rowOrder.current && showAccountsForOwner && accounts.list)

@@ -91,7 +91,9 @@ fn enrich_route_view(
         routes::RouteKind::ChatgptPlan => {
             if let Some(meta) = crate::chatgpt::store::metadata(state, &route.id) {
                 obj.insert("signedIn".into(), json!(meta.signed_in()));
-                if let Some(account_key) = super::accounts::account_key(meta.email.as_deref(), meta.workspace.as_deref()) {
+                if let Some(account_key) =
+                    super::accounts::account_key(meta.email.as_deref(), meta.workspace.as_deref())
+                {
                     obj.insert("accountKey".into(), json!(account_key));
                 }
                 if let Some(email) = meta.email {
