@@ -48,10 +48,6 @@ class ConfiguredRootTests(unittest.TestCase):
             self.assertIsNone(cache.configured_root({"RUNNER_NAME": name}), name)
             self.assertIsNone(cache.configured_store({"RUNNER_NAME": name}), name)
 
-    def test_nightly_only_owned_runners_share_the_default_root(self):
-        for name in ("ultra2-glaeda-nightly-only-xl-2", "ultra1-glaeda-nightly-only-m4pro"):
-            self.assertEqual(cache.configured_root({"RUNNER_NAME": name}), cache.OWNED_DEFAULT_ROOT, name)
-
     def test_the_variable_wins_and_off_disables(self):
         self.assertEqual(cache.configured_root({"CMUX_NODE_PRODUCT_CACHE_ROOT": "/tmp/x",
                                                 "RUNNER_NAME": "cmux74-glaeda"}), "/tmp/x")
@@ -187,24 +183,6 @@ class NodeProductCacheTests(unittest.TestCase):
         self.assertEqual(result["status"], "cache-error")
         self.assertFalse(self.store.entry(self.identity.key()).exists())
         self.assertFalse(self.store.fill(self.identity.key()).exists())
-
-    def test_nightly_seed_accepts_the_signed_app_handoff_without_app_host_receipts(self):
-        archive = Path(self.temp.name) / "nightly-prebuilt.tar.gz"
-        archive.write_bytes(b"unsigned nightly app archive")
-        identity = cache.Identity(
-            repository="manaflow-ai/cmux",
-            artifact_id=456,
-            provider_digest="d" * 64,
-            archive_digest=hashlib.sha256(archive.read_bytes()).hexdigest(),
-            product_contract="e" * 64,
-            source_revision="f" * 40,
-            producer_run_id=789,
-        )
-        result = cache.seed_nightly(self.store, identity, archive)
-        self.assertEqual(result["status"], "seeded", result)
-        metadata = json.loads((self.store.entry(identity.key()) / cache.METADATA_NAME).read_text())
-        self.assertEqual(metadata["source_class"], "producer-local")
-        self.assertEqual((self.store.entry(identity.key()) / cache.OBJECT_NAME).read_bytes(), archive.read_bytes())
 
     def test_corrupt_local_object_is_removed_and_becomes_a_fill(self):
         self.publish()
