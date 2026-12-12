@@ -10,7 +10,9 @@ This checks:
 - plan keeps planning --reads-only when the tier is the post-merge tier's none (other none tiers still plan nothing);
 - no run workspace reads the whole tree (a CARGO_MANIFEST_DIR root join needs a `// affected-reads:` list), so
   that plan stays a few workspaces, not every one on every landing head;
-- the two specs plan cmux-next-ios/rust.
+- the two specs plan every workspace whose sources list them in `// affected-reads:` (the phone contract test was
+  one; #73277 took the phone's host back to 2026-11-22, which has no `api` module, so its phone_api_contract
+  test went with it), and the phone contract test, while it exists, is one of those readers.
 
 Run: python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
 """
@@ -68,9 +70,34 @@ class ReadsPastPostMergeTier(unittest.TestCase):
 
     def test_phone_contract_inputs_plan_the_ios_workspace(self):
         module = planner()
-        for path in ("cmux-tui/spec/sdk-schema.json", "cmux-tui/crates/acpmux/spec/acpmux-protocol.json"):
-            roots = [job["root"] for job in module.plan_paths(ROOT, [path], reads_only=True)]
-            self.assertIn("cmux-next-ios/rust", roots, path)
+        tree = module.Tree(ROOT)
+        specs = ("cmux-tui/spec/sdk-schema.json", "cmux-tui/crates/acpmux/spec/acpmux-protocol.json")
+        # The readers come from the tree, not a fixed root: the workspace whose own sources name the spec in a
+        # `// affected-reads:` list. A reader that names it must be planned when it changes.
+        readers: dict[str, set[str]] = {spec: set() for spec in specs}
+        for entry in module.load_list(ROOT):
+            if entry.get("run") is not True:
+                continue
+            own = tree.members(entry["root"]) | {entry["root"]}
+            for source in tree.sources:
+                if not any(tree.owns(d, source) for d in own) or not (ROOT / source).is_file():
+                    continue
+                listed = " ".join(module.AFFECTED_READS.findall((ROOT / source).read_text(errors="replace"))).split()
+                for spec in specs:
+                    # The file itself or a directory above it (cmux-api-compat's registry test lists cmux-tui).
+                    if any(spec == path or spec.startswith(path.rstrip("/") + "/") for path in listed):
+                        readers[spec].add(entry["root"])
+        for spec in specs:
+            self.assertTrue(readers[spec], f"no workspace lists {spec} in affected-reads: this test would check nothing")
+        # The reference resolves: the phone contract test, where it exists, lists both specs and is found above.
+        contract = ROOT / "cmux-next-ios/rust/crates/cmux-mobile-host/tests/phone_api_contract.rs"
+        if contract.is_file():
+            for spec in specs:
+                self.assertIn("cmux-next-ios/rust", readers[spec], f"{contract.name} reads {spec} but is not found")
+        for spec in specs:
+            roots = [job["root"] for job in module.plan_paths(ROOT, [spec], reads_only=True)]
+            for root in sorted(readers[spec]):
+                self.assertIn(root, roots, f"{root} lists {spec} in affected-reads but a change to it does not plan it")
 
 
 if __name__ == "__main__":
