@@ -644,11 +644,7 @@ async fn path1_under_load(mode: Path1) {
     if let Some(dir) = std::env::var_os("ACPMUX_HANDOFF_GAP_OUT") {
         let dir = PathBuf::from(dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join(file),
-            serde_json::to_vec_pretty(&result).unwrap(),
-        )
-        .unwrap();
+        std::fs::write(dir.join(file), serde_json::to_vec_pretty(&result).unwrap()).unwrap();
     }
 
     daemon.rpc().await.send("session/cancel", json!({"sessionId": watched})).await;
