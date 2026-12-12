@@ -170,6 +170,26 @@ pub static ACTIONS: &[Action] = &[
         ..Action::DEFAULT
     },
     Action {
+        id: "newLocalTerminal",
+        group: GROUP,
+        title: t("ActionCatalog", "action.newLocalTerminal", "New Terminal on This Mac"),
+        keywords: &["tab", "terminal", "local", "mac", "create", "cloud", "vm", "machine"],
+        category: "tab",
+        symbol: "laptopcomputer",
+        // New Terminal beside a Cloud chat opens on its machine; this row, right under it in the New Tab
+        // button's menu, opens one on this Mac instead, and is left out where New Terminal already does.
+        // Leo, 2026-12-01: "a new terminal would be inside that VM. Sort of like already SSH into it and
+        // whatever. And you can, of course, ... right-click the new terminal button or whatever it is to
+        // be able to make a l[ocal one]".
+        surfaces: PALETTE | CONTEXT_MENU,
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("newTab", "create", 0)], ..SurfacePlan::DEFAULT },
+        targets: &["tab"],
+        cli_name: "action new-local-terminal",
+        starts_terminal: true,
+        opens_workspace_content: true,
+        ..Action::DEFAULT
+    },
+    Action {
         id: "openBrowser",
         group: GROUP,
         title: t("ActionCatalog", "action.openBrowser", "New Browser Tab"),
