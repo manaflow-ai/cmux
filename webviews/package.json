@@ -149,8 +149,9 @@
     "seroval-plugins": "^1.6.9",
     "source-map-js": "^1.2.2",
     "toml": "^4.2.0",
-    "undici": "^7.29.1",
-    "vite": "npm:@voidzero-dev/vite-plus-core@1.3.0"
+    "undici": "^7.30.5",
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.3.0",
+    "ws": "^8.23.1"
   },
   "devEngines": {
     "packageManager": {
