@@ -284,6 +284,10 @@ final class PaletteContentView: NSView {
     }
 
     #if DEBUG
+    var captureDebugDescription: String {
+        "content=\(frame) search=\(searchBar.frame)/hidden=\(searchBar.isHidden) listHost=\(listHost.frame)/hidden=\(listHost.isHidden) \(list.captureDebugDescription)"
+    }
+
     /// AppKit bitmap capture does not composite the scroll mask and backdrop the way the window server does.
     /// Keep the real search bar and table, using the same frames and insets without those effects.
     func prepareForOffscreenCapture() {

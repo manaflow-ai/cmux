@@ -3,20 +3,20 @@
     "light",
     "dark"
   ],
-  "build_s": 112.54,
+  "build_s": 467.98,
   "files": [
     "palette-commands-light.png",
     "palette-commands-dark.png"
   ],
-  "host_total_ms": 1429.7,
+  "host_total_ms": 2519.3,
   "products": [
     "cmux-ui-palette"
   ],
-  "runner": "aws-m4pro-7",
+  "runner": "cmux31",
   "scenes": [
     "palette-commands"
   ],
-  "shoot_s": 1.58,
+  "shoot_s": 4.67,
   "shots": [
     {
       "appearance": "light",
@@ -24,7 +24,7 @@
         "palette-commands-light.png"
       ],
       "module": "CmuxNextPalette",
-      "ms": 830.661042,
+      "ms": 1483.192709,
       "product": "cmux-ui-palette",
       "scene": "palette-commands"
     },
@@ -34,11 +34,11 @@
         "palette-commands-dark.png"
       ],
       "module": "CmuxNextPalette",
-      "ms": 598.373334,
+      "ms": 1031.796166,
       "product": "cmux-ui-palette",
       "scene": "palette-commands"
     }
   ],
-  "step": "local-cmux34-29950252-1-2b9803bcfa8a",
+  "step": "palette-command-capture-011d124",
   "variant": null
 }

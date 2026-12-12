@@ -49,6 +49,12 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
     var onMiddleClick: ((String) -> Void)?
 
     private let table = PaletteTableView()
+    #if DEBUG
+    var captureDebugDescription: String {
+        let available = table.visibleRect
+        return "list=\(frame) hidden=\(isHidden) table=\(table.frame) rows=\(rows.count) tableRows=\(table.numberOfRows) visible=\(available) cells=\(cellsAsked)"
+    }
+    #endif
     /// The row a middle press went down on (`onMiddleClick`).
     private var middlePressID: String?
     private var rows: [DisplayRow] = []
