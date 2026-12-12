@@ -85,8 +85,15 @@ public final class AgentUnsentDrafts {
     /// (a host that failed before its handshake) cannot clear it with its empty prompt. Before
     /// (cmux#28204 review at 3da4b376), making the seed counted as delivered.
     public func seed(for key: String, session: String?, local: Bool = true) -> AgentPaneSeedSource? {
-        guard local, session == nil, let text = drafts[key] else { return nil }
-        let source = AgentPaneSeedSource(AgentPaneSeed(draft: text))
+        guard local, session == nil else { return nil }
+        return restoredSeed(for: key, preserving: AgentPaneSeed())
+    }
+
+    private func restoredSeed(for key: String, preserving seed: AgentPaneSeed) -> AgentPaneSeedSource? {
+        guard let text = drafts[key], seed.draft == nil else { return nil }
+        var seed = seed
+        seed.draft = text
+        let source = AgentPaneSeedSource(seed)
         source.onDraftTaken = { [weak self] in _ = self?.undelivered.removeValue(forKey: key) }
         return source
     }
@@ -98,7 +105,7 @@ public final class AgentUnsentDrafts {
     public func wire(_ model: AgentPaneModel, machine: @escaping () -> String? = { nil }, key: @escaping () -> String) {
         model.tabKey = { key() }
         let slotted = { [weak self] in self?.slot(key(), machine: machine()) ?? key() }
-        model.onUnsentDraft = { [weak self] text in self?.typed(text, for: slotted()) }
+        wireComposer(model, slot: slotted)
         model.onNewChatLeftover = { [weak self] text in
             guard let self, let window = window(ofSlot: slotted()) else { return }
             leave(text, inWindow: window)
@@ -107,10 +114,27 @@ public final class AgentUnsentDrafts {
             guard let self, let window = window(ofSlot: slotted()) else { return }
             tookLeftover(text, inWindow: window)
         }
+    }
+
+    /// Start Agent holds its unsent prompt in its own slot before it has a session.
+    public func standaloneModel(host: any AgentPaneHostProviding, attentionTabs: AgentPaneAttentionTabs? = nil,
+                                session: String?, seed: AgentPaneSeed) -> AgentPaneModel {
+        let slot = "quick-composer"
+        let keepsDraft = seed.surface == .quick && session == nil
+        let restored = keepsDraft ? restoredSeed(for: slot, preserving: seed) : nil
+        let model = AgentPaneModel(host: host, attentionTabs: attentionTabs, sessionId: session,
+                                   seed: restored ?? AgentPaneSeedSource(seed))
+        if keepsDraft { wireComposer(model) { slot } }
+        return model
+    }
+
+    /// Keeps a pre-session composer draft, including for a composer outside a tab.
+    private func wireComposer(_ model: AgentPaneModel, slot: @escaping () -> String) {
+        model.onUnsentDraft = { [weak self] text in self?.typed(text, for: slot()) }
         let started = model.onSessionChange
         model.onSessionChange = { [weak self] session in
-            self?.set("", for: slotted())
-            self?.queue("", for: slotted())
+            self?.set("", for: slot())
+            self?.queue("", for: slot())
             started?(session)
         }
     }
