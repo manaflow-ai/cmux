@@ -23,9 +23,7 @@ import Testing
         let design = DesignSettings.shared
         design.densityTokens = .compact
         design.chromeStyle = .shell
-        var paneChrome = design.paneChrome
-        paneChrome.cornerRadius = radius.map(CGFloat.init)
-        design.setPaneChrome(paneChrome)
+        design.setPaneChrome(PaneChromeOverrides(cornerRadius: radius.map(CGFloat.init)))
     }
 
     /// AppKit's titled-window corner per macOS major: 16 pt from macOS 26, 10 pt before.
