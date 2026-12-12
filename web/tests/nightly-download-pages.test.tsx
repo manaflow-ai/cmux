@@ -66,8 +66,8 @@ describe("nightly and NEXT landing pages", () => {
     expect(html).not.toContain("releases/download/nightly-next/");
     // The page never shows the NIGHTLY icon.
     expect(html).not.toContain('src="/next/icon-96.webp"');
-    // The hero carries the cmux logo, as on the home page; the tagline is the page heading.
-    expect(html).toContain('alt="cmux icon"');
+    // The cmux logo sits in the header, not the hero; the tagline is the page heading.
+    expect(html).not.toContain('alt="cmux icon"');
     expect(html.match(/<h1[\s\S]*?<\/h1>/)?.[0]).toContain(enMessages.next.landing.tagline);
     // The page closes on the home page's Download and GitHub buttons, with no NIGHTLY blurb.
     expect(html).toContain('id="download"');

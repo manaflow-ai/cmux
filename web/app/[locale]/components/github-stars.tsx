@@ -33,7 +33,9 @@ function loadGitHubStars(): Promise<number | null> {
     return pendingStarsRequest;
   }
 
-  pendingStarsRequest = fetch("/api/github-stars")
+  // A hung request would leave the count slot empty, so give up after a
+  // few seconds and let the slot collapse.
+  pendingStarsRequest = fetch("/api/github-stars", { signal: AbortSignal.timeout(6000) })
     .then((response) => response.json())
     .then((data) => {
       if (data.stars != null) {

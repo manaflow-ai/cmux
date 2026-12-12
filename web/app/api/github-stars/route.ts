@@ -14,6 +14,7 @@ export async function GET(request: Request) {
           {
             headers: { Accept: "application/vnd.github.v3+json" },
             next: { revalidate: 300 },
+            signal: AbortSignal.timeout(5000),
           }
         );
         setSpanAttributes(span, { "cmux.upstream.status_code": res.status });
