@@ -60,6 +60,7 @@ impl Hasher for Fx {
     }
 }
 
+pub mod agent_refs;
 pub mod ffi;
 
 /// A repository's index in [`Store::repos`].

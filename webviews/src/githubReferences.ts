@@ -1,4 +1,4 @@
-import { rememberRepository, resetGithubRefs, scanReferences } from "./githubRefsStore";
+import { commitContext, rememberRepository, resetGithubRefs, scanReferences } from "./githubRefsStore";
 
 /** GitHub issue and pull request references written in prose. */
 export type GithubReference = {
@@ -71,7 +71,12 @@ export function githubReferences(
       const shaped = /[A-Za-z]/.test(spaced) && REPOSITORY_SHAPED.test(spaced);
       // `owner/repo #N`; "and/or #12" and "PR/issue #12" are prose.
       if (spaced.includes("/") && (shaped || machineRepositories.has(spaced))) {
-        out.push({ start, end, text: match[0], href: `https://github.com/${spaced}/${kind}/${number}` });
+        out.push({
+          start,
+          end,
+          text: match[0],
+          href: `https://github.com/${spaced}/${kind}/${number}`,
+        });
       } else if (repository && !shaped) {
         // A prose word: the `#N` alone is a bare reference.
         const at = end - number.length - 1;
@@ -129,7 +134,12 @@ function knownReferences(text: string, repository: string | undefined, kind: "is
 }
 
 /** A commit written in prose: `owner/repo@<sha>`, or a bare SHA when the repository is known. */
-export type CommitReference = GithubReference & { sha: string };
+export type CommitReference = GithubReference & {
+  sha: string;
+  /** A bare hex run the prose does not write as a commit (githubRefsStore.ts `commitContext`):
+   *  a helper's or a task's id, kept only by `bare`, never linked. */
+  loose?: boolean;
+};
 
 // 7 to 40 lowercase hex characters with at least one digit and one letter (git's short and full
 // forms; `deadbeef`, `1234567` and `facade` stay words), not glued to a word, a path, a `#` color,
@@ -142,22 +152,33 @@ const COMMIT =
 export function commitReferences(text: string, repository?: string, bare = false): CommitReference[] {
   const out: CommitReference[] = [];
   for (const match of text.matchAll(COMMIT)) {
-    const repo = match.groups?.repository ?? repository;
+    const named = match.groups?.repository;
     const sha = match.groups!.sha!;
+    const start = match.index!;
+    const end = start + match[0].length;
+    // A bare hex run is a commit only where the prose says so: "helpers 012cdce and af6ac0a5" are
+    // agent ids, and a link to a commit that does not exist sends the reader nowhere.
+    const loose = !named && !commitContext(text, end - sha.length, end);
+    const repo = loose ? undefined : (named ?? repository);
     if (!repo && !bare) continue;
     out.push({
-      start: match.index!,
-      end: match.index! + match[0].length,
+      start,
+      end,
       text: match[0],
       sha,
       href: repo ? `https://github.com/${repo}/commit/${sha}` : "",
+      ...(loose ? { loose: true } : {}),
     });
   }
   return out;
 }
 
 /** A GitHub Actions run written in prose: `build N` (a nightly build number) or `run N`. */
-export type RunReference = GithubReference & { source: "build" | "run"; run: number; attempt: number };
+export type RunReference = GithubReference & {
+  source: "build" | "run";
+  run: number;
+  attempt: number;
+};
 
 /// The repository whose nightly workflow mints build numbers (`.github/workflows/nightly.yml`,
 /// "Fix this run's build number"): a build is that run's id followed by its attempt as two digits,
