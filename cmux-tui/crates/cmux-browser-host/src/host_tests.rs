@@ -379,7 +379,12 @@ fn tabs_use_takes_the_link_the_person_sent() {
     let root = std::env::temp_dir().join(format!("tab-link-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let app = Host::new(Arc::new(ListEngines(json!([tab_row(id)]))), root.display().to_string());
-    let links = [format!("cmux-nightly://tab/{id}"), format!("cmux://tab/{id}"), id.to_owned()];
+    let links = [
+        format!("cmux-nightly://tab/{id}"),
+        format!("cmux://tab/{id}/?from=chat"),
+        format!("cmux://tab/{id}#top"),
+        id.to_owned(),
+    ];
     for (n, link) in links.iter().enumerate() {
         let code = format!("const p = await tabs.use({link:?}); console.log(p.id === {id:?})");
         let params = json!({"session": format!("app{n}"), "code": code, "engine": "cef"});
@@ -387,6 +392,11 @@ fn tabs_use_takes_the_link_the_person_sent() {
         assert_eq!(out["error"], Value::Null, "{link}: {out}");
         assert_eq!(out["output"].as_str().map(str::trim), Some("true"), "{link}: {out}");
     }
+    // A longer path names something else, never this tab.
+    let code = format!("await tabs.use('cmux://tab/{id}/other')");
+    let params = json!({"session": "deeper", "code": code, "engine": "cef"});
+    let out = app.dispatch(&mcp(), "browser.repl.eval", &params).unwrap();
+    assert!(out["error"].as_str().is_some_and(|e| e.contains("No open tab")), "{out}");
     let headless_rows = json!([tab_row("8893831E0813AB30C524CC8990919D2E")]);
     let headless = Host::new(Arc::new(ListEngines(headless_rows)), root.display().to_string());
     let code = format!("await tabs.use('cmux-nightly://tab/{id}')");

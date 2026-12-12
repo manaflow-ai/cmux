@@ -445,7 +445,10 @@ pub(super) fn watch_app_events(
 pub(super) fn browser_host_socket() -> std::path::PathBuf {
     use cmux_tui_platform::browser_host_socket as host;
     let (socket, source) = host::resolve_current();
-    choose_browser_host(socket, &source, own_app_host, |path| path.exists())
+    // A crashed app leaves its socket file: only a host that answers wins.
+    let listening =
+        || own_app_host().filter(|own| std::os::unix::net::UnixStream::connect(own).is_ok());
+    choose_browser_host(socket, &source, listening, |path| path.exists())
 }
 
 /// [`browser_host_socket`]'s choice: `resolved` from the platform rule, else
