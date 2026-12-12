@@ -9163,9 +9163,11 @@ article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubbl
 /* A person's own message right over another of theirs: the two stick together, the footer gap apart
    (transcriptGrid.ts), so the upper one's action row has no gap to sit in. It sits beside its bubble
    instead, bottom-aligned at the bubble's inner edge (flipped when the look puts bubbles on the left), with
-   no layout room, so hovering still moves nothing. */
+   no layout room, so hovering still moves nothing. Only that row's bubble is named: an anchor-name
+   on every bubble in the pane made Chromium's style pass cost ~30% more per element in every row
+   (bench/transcript-scroll-up STYLE_PROBE), and no other row's action row reads the name. */
 @supports (anchor-name: --cv-user-bubble) {
-  .cv-user__bubble {
+  article.acpmux-row--before-own-message .cv-user__bubble {
     anchor-name: --cv-user-bubble;
   }
   /* The row sits beside the bubble, the footer gap to the next: no band under the bubble. */
