@@ -5,19 +5,22 @@ import Testing
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 @testable import CmuxConversationCore
+import CmuxConversationGeometry
 @testable import CmuxConversationUI
 
 /// Chief's and New Message's message box (one `ConversationComposerView`) on iOS 26: Liquid Glass
 /// draws a shape by its own height, and the field read fill 19 and rim 46-47 at one line, 28 and
 /// 58-60 at three, 16 and 54-55 from about nine on (iOS 26.5, over black). Over a dark background
-/// the field now draws the one-line glass's look itself (`fieldSurface`, the shared
-/// `ComposerFieldLook` the terminal's field draws too) with its glass off, at every height; over a
-/// light background, and on iOS 27, it keeps the system's glass. ComposerTallRimUITests reads the
-/// pixels at every line.
+/// a draft taller than the glass keeps that one-line look (`ConversationComposerBacking`, 64 pt: two
+/// lines) draws the look itself (`fieldSurface`, the shared `ComposerFieldLook` the terminal's field
+/// draws too) with its glass off; up to that height, over a light background, and on iOS 27, the
+/// field is the system's glass. Drawn at one line too, its even rim changed to the glass's own (lit
+/// at two corners) as soon as a message came behind the field (a phone on iOS 26, 2026-12-12).
+/// ComposerTallRimUITests reads the pixels at every line, ChiefComposerRimUITests around the corners.
 @MainActor
 @Suite(.serialized)
 struct ChiefComposerFieldSurfaceTests {
-    @Test func theConversationsFieldDrawsTheOneLineLookOverDark() {
+    @Test func theConversationsFieldIsGlassToTwoLinesAndDrawsATallerDraftOverDark() {
         let controller = ConversationViewController(store: ConversationStore(backend: SurfaceQuietBackend()))
         defer { controller.store.stop() }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
@@ -41,7 +44,7 @@ struct ChiefComposerFieldSurfaceTests {
         Self.expectSurface(controller.composer, layout: controller.view, dark: false)
     }
 
-    @Test func newMessagesFieldDrawsOverDarkAndKeepsTheGlassOverLight() {
+    @Test func newMessagesFieldDrawsATallDraftOverDarkAndKeepsTheGlassOverLight() {
         for dark in [true, false] {
             let compose = NewMessageScrollEdgeTests.sheet(chiefs: 4)
             let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
@@ -78,7 +81,7 @@ struct ChiefComposerFieldSurfaceTests {
                 return composer.traitCollection.userInterfaceStyle == style
             }
             controller.view.layoutIfNeeded()
-            Self.expectLook(composer, dark: style == .dark)
+            Self.expectLook(composer, dark: style == .dark, tall: true)
             #expect(composer.textView === textView && textView.isDescendant(of: composer.fieldGlass.contentView))
             #expect(composer.text == "one\ntwo\nthree")
         }
@@ -90,7 +93,8 @@ struct ChiefComposerFieldSurfaceTests {
     /// through, so a reader up in history saw an opaque box over the messages under it (a phone on
     /// iOS 26, 2026-12-09: "the composer bar here doesn't seem glassy anymore"). With messages
     /// behind the field it is the system's glass, on every system; back on the newest message, with
-    /// the plain background behind it, iOS 26 draws the one-line look again.
+    /// the plain background behind it, iOS 26 draws a tall draft's one-line look again. A draft of
+    /// one line is the system's glass in both places: nothing to swap, so its rim never changes.
     @Test(.timeLimit(.minutes(1))) func theFieldIsGlassWhileMessagesAreBehindIt() async throws {
         let messages = (1...60).map {
             ConversationMessage(id: "m\($0)", seq: $0, clientMessageID: nil, senderID: "chief", sentAt: Date(timeIntervalSince1970: Double($0)),
@@ -115,14 +119,25 @@ struct ChiefComposerFieldSurfaceTests {
         }
         let composer = controller.composer, transcript = controller.collectionView
         let textView = composer.textView
+
+        // One line: the system's glass on the newest message, a few points up, and back.
         composer.text = "a draft"
         controller.view.layoutIfNeeded()
+        for up in [0, 18, 300, 0] as [CGFloat] {
+            transcript.setContentOffset(CGPoint(x: 0, y: controller.bottomOffset.y - up), animated: false)
+            controller.view.layoutIfNeeded()
+            #expect(composer.messagesAreBehindField == (up > 0), "\(up) pt up")
+            Self.expectLook(composer, dark: true, tall: false)
+        }
 
-        // On the newest message: the content ends above the field.
+        // A tall draft. On the newest message: the content ends above the field.
+        let draft = "a draft\nof\nfour\nlines"
+        composer.text = draft
+        controller.view.layoutIfNeeded()
         transcript.setContentOffset(controller.bottomOffset, animated: false)
         controller.view.layoutIfNeeded()
         #expect(!composer.messagesAreBehindField)
-        Self.expectLook(composer, dark: true)
+        Self.expectLook(composer, dark: true, tall: true)
 
         // Up in history: messages pass behind the field, and it is glass.
         transcript.setContentOffset(CGPoint(x: 0, y: controller.bottomOffset.y - 300), animated: false)
@@ -133,17 +148,17 @@ struct ChiefComposerFieldSurfaceTests {
         }
         // The same field, with its draft.
         #expect(composer.textView === textView && textView.isDescendant(of: composer.fieldGlass.contentView))
-        #expect(composer.text == "a draft")
+        #expect(composer.text == draft)
 
         // Back on the newest message: the plain background again.
         transcript.setContentOffset(controller.bottomOffset, animated: false)
         #expect(!composer.messagesAreBehindField)
-        Self.expectLook(composer, dark: true)
+        Self.expectLook(composer, dark: true, tall: true)
         composer.text = ""
     }
 
     /// Increase Contrast turns the one-line glass opaque (fill 20, rims 48, 41, 33): the drawn field
-    /// does the same.
+    /// (a tall draft) does the same, and a one-line field is that glass.
     @Test func increaseContrastDrawsTheOpaqueLook() {
         guard #available(iOS 26.0, *) else { return }
         let controller = ConversationViewController(store: ConversationStore(backend: SurfaceQuietBackend()))
@@ -156,11 +171,16 @@ struct ChiefComposerFieldSurfaceTests {
         defer { window.isHidden = true }
         controller.view.layoutIfNeeded()
         let composer = controller.composer
+        #expect(composer.fieldSurface.look == nil, "one line: the system's glass")
+        composer.text = "a draft\nof\nfour\nlines"
+        controller.view.layoutIfNeeded()
+        composer.layoutIfNeeded()
         if #available(iOS 27.0, *) {
             #expect(composer.fieldSurface.look == nil)
         } else {
             #expect(composer.fieldSurface.look == ComposerFieldLook.glass26Opaque)
         }
+        composer.text = ""
     }
 
     /// A finger on the field lights it as on the terminal's field. Where the field keeps the system's
@@ -168,7 +188,8 @@ struct ChiefComposerFieldSurfaceTests {
     /// surface takes the finger from the field's touch watcher: its light follows it and the surface
     /// grows 1.6 pt a side (not with Reduce Motion), and both settle when it lifts.
     @Test func aFingerLightsTheField() {
-        for dark in [true, false] {
+        // Dark with a tall draft: the drawn surface on iOS 26. Dark at one line and light: the glass.
+        for (dark, draft) in [(true, "a draft\nof\nfour\nlines"), (true, ""), (false, "")] {
             let controller = ConversationViewController(store: ConversationStore(backend: SurfaceQuietBackend()))
             let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
             window.overrideUserInterfaceStyle = dark ? .dark : .light
@@ -176,7 +197,12 @@ struct ChiefComposerFieldSurfaceTests {
             window.isHidden = false
             controller.view.layoutIfNeeded()
             let composer = controller.composer
+            composer.text = draft
+            controller.view.layoutIfNeeded()
             composer.layoutIfNeeded()
+            if #unavailable(iOS 27.0), #available(iOS 26.0, *), dark {
+                #expect((composer.fieldSurface.look != nil) == !draft.isEmpty, "iOS 26 over dark: only the tall draft is drawn")
+            }
             let watcher = composer.fieldPressWatcher
             #expect(composer.fieldGlass.gestureRecognizers?.contains { $0 === watcher } == true, "the field watches its touches")
             #expect(!watcher.cancelsTouchesInView && !watcher.delaysTouchesBegan && !watcher.delaysTouchesEnded,
@@ -205,6 +231,7 @@ struct ChiefComposerFieldSurfaceTests {
             watcher.reset()
             #expect(!composer.fieldSurface.press.isDown && !composer.fieldSurface.isGrown)
             #expect(Self.same(composer.fieldSurface.frame, ComposerFieldSurfaceView.pixelAligned(field, scale: scale)))
+            composer.text = ""
             window.isHidden = true
             controller.store.stop()
         }
@@ -496,9 +523,9 @@ struct ChiefComposerFieldSurfaceTests {
         #expect(surface.isHidden, "no look: nothing drawn")
     }
 
-    /// The look for `composer`'s background and system: drawn (glass off) on iOS 26 over dark, else
-    /// the system's glass and nothing drawn.
-    static func expectLook(_ composer: ConversationComposerView, dark: Bool) {
+    /// The look for `composer`'s background, system and draft: drawn (glass off) on iOS 26 over dark
+    /// for a `tall` draft (three lines and more), else the system's glass and nothing drawn.
+    static func expectLook(_ composer: ConversationComposerView, dark: Bool, tall: Bool) {
         composer.updateTraitsIfNeeded()
         let backing = ConversationTheme.background.resolvedColor(with: composer.traitCollection)
         var white: CGFloat = 0, alpha: CGFloat = 0
@@ -508,7 +535,7 @@ struct ChiefComposerFieldSurfaceTests {
             #expect(composer.fieldSurface.look == nil && composer.fieldSurface.isHidden)
             return
         }
-        if #unavailable(iOS 27.0), dark {
+        if #unavailable(iOS 27.0), dark, tall {
             #expect(composer.fieldSurface.look != nil)
             #expect(composer.fieldSurface.look == ComposerFieldLook.glass26(over: backing), "the one-line glass over \(backing)")
             #expect(!composer.fieldSurface.isHidden)
@@ -521,14 +548,18 @@ struct ChiefComposerFieldSurfaceTests {
     }
 
     /// The look, and the drawn surface over the field's frame and corners at every draft length: empty,
-    /// one line, three, six and sixteen.
+    /// one line, two, three, six and sixteen, then back to two and to none (a draft that shrinks is the
+    /// system's glass again).
     static func expectSurface(_ composer: ConversationComposerView, layout: UIView, dark: Bool) {
-        for lines in [0, 1, 3, 6, 16] {
+        for lines in [0, 1, 2, 3, 6, 16, 2, 0] {
             composer.text = (0..<lines).map { "line \($0 + 1)" }.joined(separator: "\n")
             layout.setNeedsLayout()
             layout.layoutIfNeeded()
             composer.layoutIfNeeded()
-            expectLook(composer, dark: dark)
+            // Two lines are under the height the glass keeps one look at, three are over it.
+            #expect((composer.fieldGlass.frame.height > ConversationComposerBacking.steadyGlassHeight) == (lines >= 3),
+                    "\(lines) lines: the field is \(composer.fieldGlass.frame.height) pt tall")
+            expectLook(composer, dark: dark, tall: lines >= 3)
             #expect(composer.fieldSurface.superview === composer.fieldGlass.superview)
             // On the field, its edges on the pixel grid (within half a pixel of the field's).
             let surface = composer.fieldSurface.frame, field = composer.fieldGlass.frame

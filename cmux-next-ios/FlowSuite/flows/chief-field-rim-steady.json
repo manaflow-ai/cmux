@@ -1,0 +1,29 @@
+{
+  "id": "chief-field-rim-steady",
+  "title": "Chief's message box keeps one rim wherever the reader is: on the newest message, a few points up, far up and back, a draft of one or two lines is the system's glass throughout, so its stroke does not change as a message comes behind it",
+  "source": [
+    "regression:chief-field-rim-steady"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/ChiefComposerFieldSurfaceTests"
+  ],
+  "ui": [
+    "ChiefComposerRimUITests"
+  ],
+  "swift": [
+    {
+      "package": "Packages/iOS/CmuxConversation",
+      "filter": "ConversationComposerBackingTests"
+    }
+  ],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationComposerBacking.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposerView.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ComposerFieldLook.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ComposerFieldSurfaceView.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefComposerFieldSurfaceTests.swift",
+    "cmux-next-ios/UITests/ChiefComposerRimUITests.swift",
+    "cmux-next-ios/UITests/ChiefBenchUITests.swift"
+  ]
+}
