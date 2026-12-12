@@ -185,7 +185,10 @@ def cua(tool: str, args: dict, timeout: float = 90) -> dict:
     if CUA_DRIVER is None:
         return lkr.cua(tool, args, timeout=timeout)
     CUA_DRIVER.timeout = timeout
-    return CUA_DRIVER.call(tool, args)
+    reply = CUA_DRIVER.call(tool, args)
+    if reply.get("status") == "refused":
+        raise RigFailure(f"the driver refused {tool}")
+    return reply
 
 
 def markdown_nodes(markdown: str, window_id) -> list:
@@ -241,11 +244,12 @@ def nodes(pid: int, window_id=None) -> list:
         before = len(found)
         visit(state.get("elements") or [], window["window_id"])
         read["elements"] += len(found) - before
-        indexed = {(str(e.get("role")), text_of(e)) for e in found[before:]}
+        structured = {(str(row.get("role")), text_of(row)) for row in found[before:]}
+        indexed = {(str(row.get("role")), text_of(row)) for row in found[before:] if clickable(row)}
         markdown = state.get("tree_markdown") or state.get("markdown")
         if isinstance(markdown, str):
-            extra = [n for n in markdown_nodes(markdown, window["window_id"])
-                     if (n["role"], n["label"]) not in indexed]
+            extra = [row for row in markdown_nodes(markdown, window["window_id"])
+                     if (row["role"], row["label"]) not in (indexed if clickable(row) else structured)]
             found.extend(extra)
             read["markdown"] += len(extra)
         if window_id is not None and (snapshot_id := state.get("snapshot_id")):
@@ -791,12 +795,23 @@ def verdict(name: str, ok: bool, detail: str) -> None:
 
 
 def click_control(pid: int, window_id, label: str, role: str = "") -> None:
+    seen = []
+
     def control():
-        return find(nodes(pid, window_id), lambda text: text == label, role)
+        nonlocal seen
+        seen = nodes(pid, window_id)
+        return find(seen, lambda text: text == label, role)
+
     item = lkr.wait_for(control, 30, step=0.5)
     if item is None:
-        require_tree(nodes(pid, window_id), label)
-        raise ProductFailure(f"the composer never showed {label}")
+        require_tree(seen, label)
+        if LAST_READ.get("truncated"):
+            raise RigFailure(f"the driver returned an incomplete tree while looking for {label}")
+        if any(role.lower() in str(row.get("role", "")).lower() and label in texts(row) for row in seen):
+            raise RigFailure(f"the driver showed {label} without a click target")
+        markers = ("This Mac", "Other devices", "Cloud", "Sign in", "Upgrade")
+        visible = [marker for marker in markers if has_text(seen, marker, exact=True)]
+        raise ProductFailure(f"the composer never showed {label} ({len(seen)} AX nodes; markers: {visible})")
     result = press(pid, item)
     if result.get("error") or result.get("isError"):
         raise RigFailure(f"the driver could not click {label}")

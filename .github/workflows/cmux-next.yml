@@ -6122,6 +6122,9 @@ jobs:
           submodules: false
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      # Why: note-304
+      - name: Drop stale submodule checkouts (self-hosted reused workspace)
+        run: scripts/ci/reset-stale-submodules.sh
       # GitHub's workflow token shares one installation hour across the repository's jobs. The REF and
       # reuse lookups are reads, so use the CI pool's separate installation hours before that shared fallback.
       - name: Check out the CI pool mint for GitHub API reads
@@ -6160,9 +6163,6 @@ jobs:
           CI_POOL_PERMISSIONS: '{"actions":"read","contents":"read"}'
           GH_HTTP_DEADLINE_S: "45"
         run: python3 .ci-pool-mint/scripts/ci/ci_pool_tokens.py || true
-      # Why: note-304
-      - name: Drop stale submodule checkouts (self-hosted reused workspace)
-        run: scripts/ci/reset-stale-submodules.sh
 
       # Why: 2026-11-25-fleet-fallback.md
       - name: Say why this runs on a Mac (fleet fallback)
