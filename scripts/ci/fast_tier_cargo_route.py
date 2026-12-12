@@ -241,24 +241,24 @@ def _reached(path: str, prefix: str) -> bool:
 
 def reaches(changed: list[str], labels: set[str], root: Path) -> tuple[bool, str]:
     prefixes = inputs(root)
-    if labels & FORCE_LABELS and not tooling_only.tooling_only(changed):
+    full_ci = bool(labels & FORCE_LABELS) and not tooling_only.tooling_only(changed)
+    if prefixes is not None:
+        for path in changed:
+            for prefix in prefixes:
+                if _under(path, prefix):
+                    why = f"{path} (under {prefix})"
+                    return True, f"full-ci label: {why}" if full_ci else why
+    if full_ci:
         graph = graph_inputs(root) if changed and prefixes is not None else None
         if graph is None:
             return True, "full-ci label (the cargo graph could not be read)"
         for path in changed:
-            for prefix in prefixes:
-                if _under(path, prefix):
-                    return True, f"full-ci label: {path} (under {prefix})"
             for prefix in graph:
                 if _reached(path, prefix):
                     return True, f"full-ci label: {path} (the entries read {prefix})"
         return False, "full-ci label, but no changed path is in the cargo entries' crates, their dependencies or what they read"
     if prefixes is None:
         return True, f"could not read {REGISTRY}; running it"
-    for path in changed:
-        for prefix in prefixes:
-            if _under(path, prefix):
-                return True, f"{path} (under {prefix})"
     return False, "no changed path is in a cargo entry's own crate, the workspace root, a script entry or a job input"
 
 

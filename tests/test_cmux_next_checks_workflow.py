@@ -5241,6 +5241,15 @@ class FastTierCargoRoute(unittest.TestCase):
             self.assertTrue(self.route.reaches(["docs/x.md"], set(), Path(empty))[0])
             self.assertTrue(self.route.reaches(["webviews/src/app.tsx"], {"full-ci"}, Path(empty))[0])
 
+    def test_full_ci_direct_inputs_do_not_read_the_graph(self):
+        from unittest.mock import patch
+
+        with patch.object(self.route, "graph_inputs", return_value=[]) as graph_inputs:
+            for path in ("cmux-tui/crates/cmux-tui-core/src/lib.rs", "cmux-tui/Cargo.lock", "ghostty-next"):
+                with self.subTest(path=path):
+                    self.assertTrue(self.reaches("webviews/src/app.tsx", path, labels=["full-ci"]))
+            graph_inputs.assert_not_called()
+
     def test_full_ci_runs_it_for_what_the_entries_can_read(self):
         # ci-min-per-pr-14: full-ci follows the entries' crate graph (dependency crates, the files their sources
         # name, cmux-tui/spec/ and bindings/, unnamed tree inputs), not every change.
