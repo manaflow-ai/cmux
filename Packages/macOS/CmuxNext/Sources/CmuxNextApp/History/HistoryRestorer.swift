@@ -11,13 +11,12 @@ import Foundation
 struct HistoryRestorer {
     let services: AppServices
 
-    /// Runs the entry's primary action. `newTab` opens a page beside the
-    /// focused tab instead of in it.
-    func open(_ entry: HistoryEntry, newTab: Bool = false) {
+    /// Runs the entry's primary action, opening pages according to the requested disposition.
+    func open(_ entry: HistoryEntry, newTab: Bool = false, click: (button: Int, command: Bool, shift: Bool) = (0, false, false)) {
         // From a top page (History on top): the entry opens in the window's workspace.
         let leftPage = TopPages.leave(services)
         switch entry.payload {
-        case .page(let url, let profile): openPage(url, profile: profile, newTab: newTab || leftPage)
+        case .page(let url, let profile): openPage(url, profile: profile, newTab: newTab || leftPage, click: click)
         case .location(let location, _):
             if !services.locationTrail.goTo(location) { services.registry.refuse(HistoryAppStrings.entryGone) }
         case .closed(let item): reopen(item)
@@ -26,14 +25,15 @@ struct HistoryRestorer {
         }
     }
 
-    func openPage(_ text: String, profile: String?, newTab: Bool) {
+    func openPage(_ text: String, profile: String?, newTab: Bool, click: (button: Int, command: Bool, shift: Bool) = (0, false, false)) {
         guard let url = URL(string: text) else { return }
         let leftPage = TopPages.leave(services)
-        let newTab = newTab || leftPage
+        let disposition = BrowserHistoryEntryClick.opening(newTab: newTab || leftPage, button: click.button, command: click.command, shift: click.shift) // a middle or Cmd-click
         let window = services.windows.active
         let pane = window?.focusedPane ?? window?.content?.panes.values.first
-        if !newTab, let pane, let tab = pane.selectedTab, tab.kind == .browser,
+        if let pane, let tab = pane.selectedTab, tab.kind == .browser,
            let page = services.cache.existingBrowser(tab.id)?.tab {
+            if profile == nil, let disposition { return services.cache.pageRequests.browserTab(page, didRequest: .openURL(url, disposition)) }
             page.load(url)
             return
         }
@@ -41,17 +41,17 @@ struct HistoryRestorer {
             services.registry.refuse(RefusalStrings.noWindowOpen)
             return
         }
-        pane.newBrowserTab(url: url, profile: profile)
+        if profile == nil, let disposition, let page = pane.pane.tabs.lazy.compactMap({ services.cache.existingBrowser($0.id)?.tab }).first {
+            return services.cache.pageRequests.browserTab(page, didRequest: .openURL(url, disposition))
+        }
+        pane.newBrowserTab(url: url, background: disposition == .backgroundTab, profile: profile)
     }
 
-    /// Reopens a closed tab, screen or workspace from a history list, on the
-    /// daemon that recorded it (the only closed history).
+    /// Reopens a closed tab, screen or workspace on its recording daemon.
     func reopen(_ item: ClosedItem) {
         reopen(closedID: item.id)
     }
 
-    /// Reopens one closed item by its history id (`nil`: the newest one of
-    /// the key window, as Cmd-Shift-T picks it).
     func reopen(closedID: String?) {
         let entry: DaemonClosedHistory.Entry?
         if let closedID {
