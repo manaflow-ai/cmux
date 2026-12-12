@@ -405,7 +405,7 @@ struct ComputerUseSetupWindowTests {
         return (panel, reader, pace, screen)
     }
 
-    @Test func aMovedWindowMovesThePanelAndAStillOneSetsNoFrame() async {
+    @Test(.hasDisplay) func aMovedWindowMovesThePanelAndAStillOneSetsNoFrame() async {
         let (panel, reader, pace, _) = await dockedPanel()
         defer { panel.orderOut(nil) }
         #expect(panel.follower.windowID == 7)
@@ -430,7 +430,7 @@ struct ComputerUseSetupWindowTests {
         return SystemSettingsWindow.appKitFrame(bounds, primaryHeight: primary.frame.height).maxY - panel.frame.maxY
     }
 
-    @Test func screenshotsDocksUnderTheFirstList() async {
+    @Test(.hasDisplay) func screenshotsDocksUnderTheFirstList() async {
         let list = FakeListReader()
         list.bottom = 300
         let (panel, _, _, _) = await dockedPanel(list: list)
@@ -443,7 +443,7 @@ struct ComputerUseSetupWindowTests {
     }
 
     /// With no read of the list, a guess covered its rows (seen 2026-10-28 with six apps): dock at the bottom.
-    @Test func screenshotsWithoutASourceDocksAtTheBottom() async {
+    @Test(.hasDisplay) func screenshotsWithoutASourceDocksAtTheBottom() async {
         let list = FakeListReader()
         let (panel, _, _, _) = await dockedPanel(list: list)
         defer { panel.orderOut(nil) }
@@ -469,7 +469,7 @@ struct ComputerUseSetupWindowTests {
         #expect(panel.frame == bottom)
     }
 
-    @Test func followingKeepsThePanelUnderTheList() async {
+    @Test(.hasDisplay) func followingKeepsThePanelUnderTheList() async {
         let list = FakeListReader(), time = TestTime()
         list.bottom = 300
         let (panel, reader, pace, _) = await dockedPanel(list: list, time: time)
@@ -504,7 +504,7 @@ struct ComputerUseSetupWindowTests {
         #expect(panelTop(panel, under: moved) == 340 + gap)
     }
 
-    @Test func anOffScreenWindowHidesThePanelUntilItIsBack() async {
+    @Test(.hasDisplay) func anOffScreenWindowHidesThePanelUntilItIsBack() async {
         let (panel, reader, pace, _) = await dockedPanel()
         defer { panel.orderOut(nil) }
         reader.state = .offScreen
@@ -564,7 +564,7 @@ struct ComputerUseSetupWindowTests {
     }
 
     /// cmux#65901: the panel never shows before (or without) a System Settings window to dock to.
-    @Test func thePanelWaitsUnseenUntilItDocks() async {
+    @Test(.hasDisplay) func thePanelWaitsUnseenUntilItDocks() async {
         let reader = FakeSettingsReader(), pace = FakeFollowPace()
         let follower = SystemSettingsFollower(reader: reader, pace: pace)
         let panel = HelperDragPanel(appURL: URL(fileURLWithPath: "/Applications/cmux Computer Use.app"),
