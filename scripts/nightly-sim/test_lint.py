@@ -148,7 +148,7 @@ def test_sparse_checkout_checks_the_resolved_working_directory_path():
     }
     run = {
         "name": "Check webviews bindings",
-        "working-directory": "${{ env.WEB_SOURCE_ROOT }}/webviews",
+        "working-directory": "${{ github.workspace }}/webviews",
         "run": "node scripts/check-duplicate-bindings.mjs",
     }
     assert list(lint.not_checked_out(wf(checkout, run)["jobs"]["j"]))
