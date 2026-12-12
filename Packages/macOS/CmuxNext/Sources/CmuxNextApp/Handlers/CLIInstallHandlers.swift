@@ -1,8 +1,8 @@
 import AppKit
-import CmuxNextDesign
 import CmuxNextActions
 import CmuxNextCLIInstall
 import CmuxNextDaemon
+import CmuxNextDesign
 import os
 
 /// Install cmux CLI in PATH and Uninstall cmux CLI from PATH (the old app's
@@ -82,15 +82,14 @@ enum CLIInstallHandlers {
     }
 
     /// Once per channel, after the first-run steps, the first launch whose `cmux` would not run this app offers the fix
-    /// (`CLIInstallReport.launchOffer`); remembered once shown. Never in Debug (DEV) builds or captures.
+    /// (`CLIInstallReport.launchOffer`); remembered once shown. Never in Debug/DEV builds, side instances, or captures.
     @MainActor static func offerAtLaunch(skipsOnboarding: Bool, defaults: UserDefaults = .standard) async {
-        #if !DEBUG
-        guard !skipsOnboarding, !defaults.bool(forKey: offeredAtLaunchKey), Bundle.main.bundleIdentifier?.contains(".debug") != true,
+        guard !skipsOnboarding, !defaults.bool(forKey: offeredAtLaunchKey),
+              CLIInstallReport.allowsLaunchOffer(bundleID: Bundle.main.bundleIdentifier, isDebugBuild: AppEnvironment.isDebugCompile),
               let offer = CLIInstallReport.launchOffer(await pathCheck(CLIPathInstaller().source)) else { return }
         if show(offer.report.message, action: CmuxToast.Action(title: offer.button.title), in: nil, run: {
             Task { @MainActor in await install(.cmux, replacing: offer.replacing, in: nil) }
         }) { defaults.set(true, forKey: offeredAtLaunchKey) }
-        #endif
     }
 
     /// The `cmux` a new login shell runs, from the login `PATH` the app last captured.
