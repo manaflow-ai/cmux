@@ -75,6 +75,8 @@ final class SidebarRegionView: NSView {
     /// The view of an app section (`SectionContent.app`), from the sidebar's provider.
     var appView: ((LayoutSection) -> NSView?)?
     private(set) var appViews: [LayoutSectionID: NSView] = [:]
+    /// App rows in the last applied layout, including rows whose provider had no view.
+    private var appRowIDs = Set<LayoutSectionID>()
     /// The band's alpha at rest while minimal mode hides it: faded, unless it
     /// holds All chats, whose rows stay and whose header alone fades with the
     /// hover (cx-xub5; only the footer row then hides).
@@ -163,7 +165,8 @@ final class SidebarRegionView: NSView {
         // (`relayout` keeps it so), so the same inputs need no new layout.
         if content == self.content && width == self.width {
             // The same layout, but an app section's provider may hand a new view (its mount was made again).
-            if appViewsReplaced(content) { apply(displayed(content)) }
+            let shown = displayed(content)
+            if appViewsReplaced(shown) { apply(shown) }
             return
         }
         SidebarPerfCounters.add(.bandUpdates)
@@ -171,7 +174,7 @@ final class SidebarRegionView: NSView {
         let result = Self.layout(shown, width: width, meter: listWork)
         guard content != self.content || result != layoutResult else {
             self.width = width
-            if appViewsReplaced(content) { apply(shown) }
+            if appViewsReplaced(shown) { apply(shown) }
             return
         }
         self.content = content
@@ -247,13 +250,13 @@ final class SidebarRegionView: NSView {
         })
     }
 
-    /// Whether the provider now hands a different view for a shown app section than the band draws:
-    /// the section's old mount ended (its app left the list, or it failed and was mounted again).
+    /// Whether a laid-out app row's provider changed, including absent-to-present recovery.
+    /// Rows omitted from the layout (collapsed or zero height) need no provider refresh.
     private func appViewsReplaced(_ content: Content) -> Bool {
         guard let appView else { return false }
         return content.sections.contains { section in
-            guard section.content == .app, let drawn = appViews[section.id] else { return false }
-            return appView(section) !== drawn
+            guard section.content == .app, appRowIDs.contains(section.id) else { return false }
+            return appView(section) !== appViews[section.id]
         }
     }
 
@@ -288,6 +291,7 @@ final class SidebarRegionView: NSView {
         let realize = itemWindow?()
         let keep = realize.map { $0.isNull ? $0 : $0.insetBy(dx: 0, dy: -SidebarStyle.pruneMargin) }
         var liveItems = Set<LayoutItemID>(), liveHeaders = Set<LayoutSectionID>(), liveApps = Set<LayoutSectionID>()
+        appRowIDs.removeAll(keepingCapacity: true)
         for row in layoutResult.rows {
             switch row.kind {
             case let .header(id):
@@ -300,6 +304,7 @@ final class SidebarRegionView: NSView {
                 view.setAccessibilityIdentifier("cmux.sidebar.region.\(id.rawValue)")
                 place(view, row.frame, new: new)
             case let .app(id):
+                appRowIDs.insert(id)
                 // The provider's view now, not the first one drawn: a section mounted again gets a new
                 // view, and the old one is the dead mount's (its error, a "removed" app).
                 // A provider with no view now (its app was uninstalled or never existed here) draws nothing:
