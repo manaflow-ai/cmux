@@ -12,7 +12,7 @@ import { rowFrameStyle } from "../conversation/settledRowSkip";
 import { sendPopEnabled } from "../chatDisplay";
 import { holdEntranceForFirstFrame, watchStalledEntrances } from "../conversation/entranceClock";
 import { markRecapEntrance } from "../conversation/turnEndFold";
-import { NEXT_STEP } from "../conversation/turns";
+import { DATE, NEXT_STEP } from "../conversation/turns";
 import { type AcpmuxRow, type StatusEdge, rowFrameKey, isLineRow, SINCE_DIVIDER } from "../model";
 import { acpmuxPerf } from "../perf";
 import { useLiveToolRow } from "../liveToolOutput";
@@ -482,11 +482,13 @@ export const RowFrame = React.memo(function RowFrame({
       // from the thread's padding edge, not where an unset one sat, so it adds the padding.
       // Large CSS numeric offsets lose fractional bits in WebKit. Keep the integer offset and
       // its subpixel remainder separate so animated row heights remain adjacent in long chats.
-      // The unread line's row takes no height and draws its mark over the gap under it
-      // (conversation/unread.css), so it reads the gap's length. A shelved row (shelvedRows.ts) holds
-      // its height hidden; any other settled row may hold its indexed height while the browser skips
-      // it (settledRowSkip.ts); with both off its style is exactly `{top, marginTop}`.
+      // The unread and date lines take no height and draw over the gap under them
+      // (conversation/unread.css, conversation/conversation.css), so they read the gap's length.
+      // A shelved row (shelvedRows.ts) holds its height hidden; any other settled row may hold its
+      // indexed height while the browser skips it (settledRowSkip.ts); with both off its style is
+      // exactly `{top, marginTop}`.
       data-shelved={shelved > 0 ? "true" : undefined}
+      data-date-edge={row.kind === DATE && gapBelow <= 0 ? "top" : undefined}
       style={
         row.kind === SINCE_DIVIDER
           ? ({
@@ -494,9 +496,15 @@ export const RowFrame = React.memo(function RowFrame({
               marginTop: placedTop - integralTop,
               "--cv-since-gap": `${gapBelow}px`,
             } as React.CSSProperties)
-          : shelved > 0
-            ? { top: integralTop, marginTop: placedTop - integralTop, height: shelved, contentVisibility: "hidden" }
-            : rowFrameStyle(integralTop, placedTop, intrinsicHeight)
+          : row.kind === DATE
+            ? ({
+                top: integralTop,
+                marginTop: placedTop - integralTop,
+                "--cv-date-gap": `${gapBelow}px`,
+              } as React.CSSProperties)
+            : shelved > 0
+              ? { top: integralTop, marginTop: placedTop - integralTop, height: shelved, contentVisibility: "hidden" }
+              : rowFrameStyle(integralTop, placedTop, intrinsicHeight)
       }
       onFocus={() => onFocus(row.id)}
     >
