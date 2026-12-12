@@ -1059,6 +1059,18 @@ function chatOnPeer(snapshot: AcpmuxSnapshot): boolean {
   return snapshot.origin === "peer" || !!summary?.peer || !!listedPeer;
 }
 
+/// Settles when the answer on its way under `key` does: resolved once sent, rejected once it failed.
+const answerSettled = (key: string) =>
+  new Promise<void>((resolve, reject) => {
+    const stop = subscribeAnswers(() => {
+      const state = answerState(key);
+      if (state.sending !== undefined) return;
+      stop();
+      if (state.failed) reject(new Error("not sent"));
+      else resolve();
+    });
+  });
+
 /// Native label of the current mode when it is its family's highest (Claude Code's Bypass permissions, Codex's Full access), else nothing.
 function fullAccessModeName(summary: AcpmuxSnapshot["summary"]): string | undefined {
   const current = summary?.modes?.currentModeId;
@@ -1079,6 +1091,9 @@ function answerNextStep(question: HatQuestion, label: string, asker: string | un
   const key = question.answerKey;
   const text = answerPrompt(question.prompt, label, asker);
   if (!key) return answerThrough(callNative)(text);
+  // The card's answer is on its way: the hat's click settles with it, so a failed send frees the
+  // hat's buttons too and either copy can try again.
+  if (answerState(key).sending !== undefined) return answerSettled(key);
   if (givenAnswer(answerState(key)) !== undefined) return Promise.resolve();
   claimAnswer(key, label);
   setAnswerState(key, { sending: label });
