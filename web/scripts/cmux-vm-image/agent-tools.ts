@@ -679,9 +679,26 @@ const RD_SANDBOX = [
 ] as const;
 
 /**
+ * The OpenH264 unit's start bound: three tries (each at most a 30 s connect and 30 s reads,
+ * cmux-encode cisco.rs) and the backoff between them.
+ */
+export const RD_OPENH264_START_TIMEOUT_S = 210;
+
+/**
+ * `cmux-rd openh264-install`, tried three times with a 5 s then 15 s backoff: Cisco's license covers
+ * only a binary each machine downloads from Cisco, so it cannot be baked, and one failed download
+ * (roll 48852573583) left the host unable to start for that connection. No `$`, `%` or `'`: it is
+ * the single-quoted argument of the unit's `/bin/sh -c`, where systemd would expand them.
+ */
+export function rdOpenh264InstallCommand(hostBin: string, backoffSeconds: readonly [number, number] = [5, 15]): string {
+  const install = `${hostBin} openh264-install`;
+  return `${install} || { sleep ${backoffSeconds[0]}; ${install}; } || { sleep ${backoffSeconds[1]}; ${install}; }`;
+}
+
+/**
  * `cmux-rd openh264-install` as RD_USER into its state dir, once (the marker): Cisco's binary,
- * downloaded over HTTPS from Cisco, never bundled. The host itself opens no TCP socket, and UDP
- * only for a session's datagram link (rdUnit).
+ * downloaded over HTTPS from Cisco, never bundled, retried with a bound (rdOpenh264InstallCommand).
+ * The host itself opens no TCP socket, and UDP only for a session's datagram link (rdUnit).
  */
 export function rdOpenh264Unit(hostBin: string): string {
   return [
@@ -697,9 +714,9 @@ export function rdOpenh264Unit(hostBin: string): string {
     `Environment=XDG_DATA_HOME=${RD_STATE_DIR}`,
     `StateDirectory=${RD_USER}`,
     "StateDirectoryMode=0700",
-    `ExecStart=${hostBin} openh264-install`,
+    `ExecStart=/bin/sh -c '${rdOpenh264InstallCommand(hostBin)}'`,
     `ExecStartPost=/usr/bin/touch ${RD_OPENH264_MARKER}`,
-    "TimeoutStartSec=120",
+    `TimeoutStartSec=${RD_OPENH264_START_TIMEOUT_S}`,
     ...RD_SANDBOX,
     // HTTPS to Cisco (and the resolver).
     "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK",
