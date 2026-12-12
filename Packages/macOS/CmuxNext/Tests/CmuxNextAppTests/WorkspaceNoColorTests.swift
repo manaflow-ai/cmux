@@ -65,7 +65,9 @@ struct WorkspaceNoColorTests {
         #expect(group.tint.wire == "none", "a group stored with no color does not draw a picked palette color")
     }
 
-    /// The pointer menu trim (#76346) leaves the bulk action available from the palette and CLI.
+    /// Leo 2026-10-23 trimmed the workspace row menu: Remove All Workspace Colors is on a group's
+    /// menu and in the palette, not on every row. The pointer menu trim (#76346) then left the bulk
+    /// action available from the palette and CLI.
     @Test func removeAllWorkspaceColorsStaysAvailableInThePaletteAndCLI() throws {
         let catalog = ContextMenuCatalog.shared
         #expect(!catalog.referencedIDs(catalog.entries(for: .workspaceGroup)).contains("workspace.removeAllColors"))
