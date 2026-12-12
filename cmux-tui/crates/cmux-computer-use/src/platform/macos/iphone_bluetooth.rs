@@ -82,7 +82,7 @@ impl Queue {
 
     /// Runs `work` on the queue and returns its result (never called from the queue itself); None
     /// only if the queue did not run it.
-    fn sync<R>(&self, work: impl FnOnce() -> R) -> Option<R> {
+    fn sync<R, W: FnOnce() -> R>(&self, work: W) -> Option<R> {
         struct Job<F, R> {
             work: Option<F>,
             result: Option<R>,
@@ -96,7 +96,7 @@ impl Queue {
         }
         let mut job = Job { work: Some(work), result: None };
         // SAFETY: dispatch_sync_f runs `run` once before it returns.
-        unsafe { dispatch_sync_f(self.0, (&raw mut job).cast(), run::<_, R>) };
+        unsafe { dispatch_sync_f(self.0, (&raw mut job).cast(), run::<W, R>) };
         job.result
     }
 
@@ -308,7 +308,11 @@ fn attach(peer: &AnyObject, state: &Arc<Mutex<State>>) {
 /// Opens control, then interrupt (HID profile order). Runs on the queue.
 fn open_channels(peer: Obj, queue: Queue) {
     open_channel(&peer.0, PSM_CONTROL);
-    queue.after(INTERRUPT_AFTER, move || open_channel(&peer.0, PSM_INTERRUPT));
+    queue.after(INTERRUPT_AFTER, move || {
+        // The whole `Obj` moves in (it is the Send one), not just its field.
+        let peer = peer;
+        open_channel(&peer.0, PSM_INTERRUPT);
+    });
 }
 
 fn open_channel(peer: &AnyObject, psm: u16) {
