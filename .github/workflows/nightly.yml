@@ -7414,14 +7414,6 @@ jobs:
         if: "!cancelled() && steps.final-dmg-matrix-upload.outcome == 'failure' && (!env.LEFT_SLOT)"
         uses: *a-upload
         with: *w-fdmg
-      # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-bundle-size-budget-reads-only-the-fi-l7289.md
-      - name: Start the bundle size budget
-        if: ${{ !env.LEFT_SLOT }}
-        continue-on-error: true
-        env:
-          BUDGET_VARIANT: *same-budget-variant-75
-          GH_DOWNLOAD_TOKEN: ${{ github.token }}
-        run: python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$RUNNER_TEMP/nightly-helper-builds" size-budget -- bash "$PUBLISH_TOOLING/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh"
       - name: Launch smoke from a fresh home
         if: ${{ !env.LEFT_SLOT }}
         timeout-minutes: 12
@@ -7593,11 +7585,15 @@ jobs:
           TIP_SHA: *same-tip-sha-12
           REPOSITORY: ${{ github.repository }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/newer-push-waiting.sh"
+      # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-bundle-size-budget-reads-only-the-fi-l7289.md
       - name: Bundle size budget
-        if: ${{ !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING }}
+        if: ${{ steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING }}
         continue-on-error: true
         timeout-minutes: 5
-        run: bash scripts/ci/nightly-steps/inline-26-bundle-size-budget.sh
+        env:
+          BUDGET_VARIANT: *same-budget-variant-75
+          GH_DOWNLOAD_TOKEN: ${{ github.token }}
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh"
       # Why: docs/ci/nightly-workflow-notes/refuse-stray-processes-before-the-notary-key.md
       - name: Refuse stray processes before the notary key
         id: one-pkg-fence

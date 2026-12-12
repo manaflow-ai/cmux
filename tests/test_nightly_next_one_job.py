@@ -658,19 +658,6 @@ echo provenance > "$2.ref"
                 with self.subTest(name=name):
                     self.assertNotEqual(run(name).returncode, 0)
 
-    def test_bundle_size_budget_runs_in_the_foreground_after_the_feed(self) -> None:
-        steps = self.job["steps"]
-        budget = next(i for i, step in enumerate(steps) if step.get("name") == "Bundle size budget")
-        feed = next(i for i, step in enumerate(steps) if step.get("id") == "upload_next_appcasts")
-        fence = next(i for i, step in enumerate(steps) if step.get("id") == "one-pkg-fence")
-        self.assertLess(feed, budget)
-        self.assertLess(budget, fence)
-        self.assertEqual([i for i, step in enumerate(steps) if "size-budget" in step.get("run", "")], [budget])
-        self.assertEqual(steps[budget].get("run"),
-                         'bash "$PUBLISH_TOOLING/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh"')
-        self.assertIn("steps.upload_next_appcasts.outputs.feed_written == 'true'", one_line(steps[budget].get("if")))
-        self.assertIs(steps[budget].get("continue-on-error"), True)
-
     def test_a_newer_push_takes_the_mac_after_the_feed(self) -> None:
         # Leo, 2026-11-25: "Just keep the train going like 24/7, constantly." Once the feed is written and
         # nightly-next moved on, the size report and the deltas (6-7 min of the signing Mac) skip.

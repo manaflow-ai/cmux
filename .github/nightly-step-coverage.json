@@ -2964,14 +2964,11 @@
         "Verify final DMG artifact": {
           "nightly_only": "statically verifies the notarized stapled final DMG and records its exact digest without launching app code"
         },
-        "Start the bundle size budget": {
-          "nightly_only": "starts the size budget over the nightly's built app bundle in the background; continue-on-error, and a pull request builds no Release bundle"
-        },
         "Launch smoke from a fresh home": {
           "nightly_only": "launches the final notarized DMG from a fresh home in the console session; only a release run has one (gate tested by tests/test_nightly_next_launch_smoke.py)"
         },
         "Bundle size budget": {
-          "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
+          "nightly_only": "reports on the signed nightly DMG after the feed write; tests/test_nightly_next_pkg_in_one.py checks that it runs in the foreground before the notary fence"
         },
         "Wait for the build commit's tree-commit marker": {
           "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
