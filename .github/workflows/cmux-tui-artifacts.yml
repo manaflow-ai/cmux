@@ -1942,7 +1942,9 @@ jobs:
           needs.tree-preflight.result == 'success' && needs.tree-preflight.outputs.reuse_hit != 'true' &&
           needs.tree-preflight.outputs.red_known != 'true' }}
     needs: [tree-preflight, tree-owner-wait]
-    runs-on: cmux-linux
+    # The trunk run's own one-job label, never plain cmux-linux behind the bulk backlog
+    # (tests/test_ci_nightly_jobs_own_label.py), as mark-tree-commits routes; it mostly waits, so no XL slot.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || 'cmux-linux' }}
     timeout-minutes: 45
     permissions:
       actions: write # this attempt's jobs; cancel the run on a stalled leg
@@ -2542,8 +2544,9 @@ jobs:
     name: clear a stale linux-cross red
     if: ${{ !cancelled() && needs.build.result == 'success' && (!(startsWith(github.ref, 'refs/heads/rc/') && github.event_name != 'pull_request' && needs.tree-preflight.outputs.rc_build_mode == 'full') || needs.build-intel.result == 'success') && needs.tree-preflight.outputs.darwin_builder == 'linux' && github.run_attempt != '1' }}
     needs: [tree-preflight, build, build-intel]
-    # One API read and at most one post: the shared pool, never the nightly's reserved label.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    # One API read and at most one post. Pull requests take the shared pool; trunk runs take their own one-job
+    # label, never plain cmux-linux behind the bulk backlog (tests/test_ci_nightly_jobs_own_label.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || 'cmux-linux' }}
     timeout-minutes: 2
     permissions:
       statuses: write # read and post the non-required cmux-tui/linux-cross status
