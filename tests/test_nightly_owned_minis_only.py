@@ -157,7 +157,9 @@ CMUX_LINUX_JOBS = ("prepare-nightly-variant-primary", "prepare-nightly-variant",
 # A read-only lookup token a control may hold (#60803: quota-goblin's one-repo read token), job -> secrets.
 # None now: the Ghostty helper lookup, which held NIGHTLY_HELPER_LOOKUP_TOKEN here, takes decide's nightly-only route
 # (test_nightly_trusted_routing.py: no credential on cmux-linux, which pull request jobs share).
-CMUX_LINUX_READ_SECRETS: dict[str, set[str]] = {}
+# #81145: the hedge placement polls run state with the CI pool tokens (docs/ci/nightly-workflow-notes/2026-11-30-ci-pool-tokens.md),
+# read-only reads that keep the job token for its last call.
+CMUX_LINUX_READ_SECRETS: dict[str, set[str]] = {"place-nightly-next-hedge": {"CI_POOL_TOKEN_1", "CI_POOL_TOKEN_2"}}
 # The live-ref overlay step (cmux/live_ref_steps.py, #78289) follows each cmux checkout in every nightly.yml job with a
 # read-only token on cmux-infra's scripts/ci. It writes nothing and reaches nothing else, so it is no credential: a control
 # that holds only it still "holds no secret", and the claim gate still comes before the first real secret.
