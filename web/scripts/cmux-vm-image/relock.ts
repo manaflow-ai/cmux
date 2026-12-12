@@ -20,11 +20,28 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_LOCK_PATH, type BaseObservation, fingerprintProblems, parseInputsLock, withFingerprint } from "./lock";
+import {
+  DEFAULT_LOCK_PATH,
+  type BaseObservation,
+  type InputsLock,
+  fingerprintProblems,
+  parseDpkgList,
+  parseInputsLock,
+  withBaseObservation,
+} from "./lock";
 
 /** The same command bake.ts checkBase runs (its DPKG_LIST), so the digest is the one the bake compares. */
 export const FINGERPRINT_COMMAND = (dpkgList: string) =>
   `uname -r && ${dpkgList} > /root/base-dpkg.tsv && sha256sum /root/base-dpkg.tsv | cut -d' ' -f1 && wc -l < /root/base-dpkg.tsv`;
+
+const RUNTIME_COMMAND = [
+  "printf 'node=%s\\n' \"$(node --version)\"",
+  "printf 'npm=%s\\n' \"$(npm --version)\"",
+  "printf 'bun=%s\\n' \"$(bun --version)\"",
+  "printf 'python3=%s\\n' \"$(python3 --version 2>&1)\"",
+  "printf 'uv=%s\\n' \"$(uv --version)\"",
+  "printf 'docker=%s\\n' \"$(docker --version)\"",
+].join("; ");
 
 export function parseObservation(out: string): BaseObservation {
   const [kernelRelease, dpkgListSha256, count] = out.trim().split("\n").map((line) => line.trim());
@@ -35,6 +52,48 @@ export function parseObservation(out: string): BaseObservation {
   return { kernelRelease, dpkgListSha256: dpkgListSha256!, dpkgPackageCount };
 }
 
+function parseRuntimes(out: string): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const line of out.trim().split("\n")) {
+    const separator = line.indexOf("=");
+    if (separator > 0) values[line.slice(0, separator)] = line.slice(separator + 1).trim();
+  }
+  return values;
+}
+
+function basePackages(lock: InputsLock, dpkgText: string): Record<string, string> {
+  const dpkg = parseDpkgList(dpkgText);
+  return Object.fromEntries(Object.keys(lock.base.basePackages).flatMap((name) => {
+    const version = dpkg.get(name);
+    return version ? [[name, version]] : [];
+  }));
+}
+
+export function baseObservationProblems(lock: InputsLock, observed: BaseObservation): string[] {
+  const problems = fingerprintProblems(lock, observed);
+  if (observed.basePackages) {
+    for (const [name, expected] of Object.entries(lock.base.basePackages)) {
+      const actual = observed.basePackages[name];
+      if (actual !== expected) problems.push(`base package ${name}: lock ${expected}, base ${actual ?? "absent"}`);
+    }
+  }
+  if (observed.runtimes) {
+    for (const [name, expected] of Object.entries(lock.base.runtimes)) {
+      const actual = observed.runtimes[name];
+      if (!(actual ?? "").startsWith(expected)) problems.push(`base runtime ${name}: lock ${expected}, base ${actual ?? "absent"}`);
+    }
+  }
+  return problems;
+}
+
+function sameObservation(first: BaseObservation, second: BaseObservation): boolean {
+  return first.kernelRelease === second.kernelRelease &&
+    first.dpkgListSha256 === second.dpkgListSha256 &&
+    first.dpkgPackageCount === second.dpkgPackageCount &&
+    JSON.stringify(first.basePackages ?? {}) === JSON.stringify(second.basePackages ?? {}) &&
+    JSON.stringify(first.runtimes ?? {}) === JSON.stringify(second.runtimes ?? {});
+}
+
 export type RelockDecision =
   | { action: "match" }
   | { action: "unstable"; reason: string }
@@ -42,12 +101,11 @@ export type RelockDecision =
 
 /** `second` is read only when `first` differs from the lock; pass it lazily so a match costs one VM. */
 export async function decideRelock(lockText: string, first: BaseObservation, second: () => Promise<BaseObservation>): Promise<RelockDecision> {
-  const problems = fingerprintProblems(parseInputsLock(lockText), first);
+  const problems = baseObservationProblems(parseInputsLock(lockText), first);
   if (problems.length === 0) return { action: "match" };
   const again = await second();
-  const same = again.kernelRelease === first.kernelRelease && again.dpkgListSha256 === first.dpkgListSha256 && again.dpkgPackageCount === first.dpkgPackageCount;
-  if (!same) {
-    return { action: "unstable", reason: `two boots of the base measured different lists: ${first.dpkgListSha256} (${first.dpkgPackageCount}, kernel ${first.kernelRelease}) and ${again.dpkgListSha256} (${again.dpkgPackageCount}, kernel ${again.kernelRelease})` };
+  if (!sameObservation(first, again)) {
+    return { action: "unstable", reason: `two boots of the base measured different locked inputs: ${first.dpkgListSha256} (${first.dpkgPackageCount}, kernel ${first.kernelRelease}) and ${again.dpkgListSha256} (${again.dpkgPackageCount}, kernel ${again.kernelRelease})` };
   }
   return { action: "relock", observed: first, problems };
 }
@@ -79,7 +137,11 @@ async function measure(argv: string[]): Promise<number> {
       await firstExec(b.vm, b.t0);
       const r = await run(b.vm, FINGERPRINT_COMMAND(DPKG_LIST));
       if (r.code !== 0) throw new Error(`base fingerprint exited ${r.code}: ${r.stderr.slice(-300)}`);
-      return parseObservation(r.stdout);
+      const dpkg = await run(b.vm, "cat /root/base-dpkg.tsv");
+      if (dpkg.code !== 0) throw new Error(`base package list read exited ${dpkg.code}: ${dpkg.stderr.slice(-300)}`);
+      const runtimes = await run(b.vm, RUNTIME_COMMAND);
+      if (runtimes.code !== 0) throw new Error(`base runtime probe exited ${runtimes.code}: ${runtimes.stderr.slice(-300)}`);
+      return { ...parseObservation(r.stdout), basePackages: basePackages(lock, dpkg.stdout), runtimes: parseRuntimes(runtimes.stdout) };
     } finally {
       await deleteVm(b.vm, b.vmId, `relock-${suffix}`, ledger);
     }
@@ -98,18 +160,42 @@ async function measure(argv: string[]): Promise<number> {
     return 0;
   }
   const { observed, problems } = decision;
-  writeFileSync(lockPath, withFingerprint(lockText, observed, new Date().toISOString()));
+  writeFileSync(lockPath, withBaseObservation(lockText, observed, new Date().toISOString()));
   console.log(`RELOCK drift, stable on two boots; recorded in ${lockPath} for this bake: ${problems.join("; ")}`);
-  console.log(`::notice title=Base fingerprint::the base's package list changed; a lock pull request records it (relock-pr)`);
-  output({ relock: "true", relock_kernel: observed.kernelRelease, relock_sha: observed.dpkgListSha256, relock_count: String(observed.dpkgPackageCount) });
+  console.log(`::notice title=Base lock inputs::the base's fingerprint, packages and runtimes changed; a lock pull request records them (relock-pr)`);
+  output({
+    relock: "true",
+    relock_kernel: observed.kernelRelease,
+    relock_sha: observed.dpkgListSha256,
+    relock_count: String(observed.dpkgPackageCount),
+    relock_base_packages: JSON.stringify(observed.basePackages ?? {}),
+    relock_runtimes: JSON.stringify(observed.runtimes ?? {}),
+  });
   return 0;
 }
 
 function apply(argv: string[]): number {
   const lockPath = path.resolve(arg("--lock", argv) ?? DEFAULT_LOCK_PATH);
-  const observed = { kernelRelease: arg("--kernel", argv) ?? "", dpkgListSha256: arg("--sha", argv) ?? "", dpkgPackageCount: Number(arg("--count", argv)) };
+  const parseMap = (name: string): Record<string, string> | undefined => {
+    const raw = arg(name, argv);
+    if (!raw) return undefined;
+    const value: unknown = JSON.parse(raw);
+    if (!value || typeof value !== "object" || Array.isArray(value) || Object.values(value).some((item) => typeof item !== "string")) {
+      throw new Error(`${name} must be a JSON object of string values`);
+    }
+    return value as Record<string, string>;
+  };
+  const observed = {
+    kernelRelease: arg("--kernel", argv) ?? "",
+    dpkgListSha256: arg("--sha", argv) ?? "",
+    dpkgPackageCount: Number(arg("--count", argv)),
+    basePackages: parseMap("--base-packages-json"),
+    runtimes: parseMap("--runtimes-json"),
+  };
   parseObservation(`${observed.kernelRelease}\n${observed.dpkgListSha256}\n${observed.dpkgPackageCount}`);
-  writeFileSync(lockPath, withFingerprint(readFileSync(lockPath, "utf8"), observed, new Date().toISOString()));
+  const lockText = readFileSync(lockPath, "utf8");
+  if (baseObservationProblems(parseInputsLock(lockText), observed).length === 0) return 0;
+  writeFileSync(lockPath, withBaseObservation(lockText, observed, new Date().toISOString()));
   return 0;
 }
 
@@ -117,7 +203,7 @@ export async function main(argv = process.argv): Promise<number> {
   const command = argv[2];
   if (command === "measure") return measure(argv);
   if (command === "apply") return apply(argv);
-  throw new Error("usage: relock.ts measure [--lock P] [--out-dir D] | apply --kernel K --sha S --count N [--lock P]");
+  throw new Error("usage: relock.ts measure [--lock P] [--out-dir D] | apply --kernel K --sha S --count N [--base-packages-json JSON] [--runtimes-json JSON] [--lock P]");
 }
 
 // Bun-only `import.meta.main` is not in TypeScript's ImportMeta type (promote-record.ts).
