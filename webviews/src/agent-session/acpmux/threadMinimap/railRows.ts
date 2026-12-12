@@ -20,17 +20,25 @@ export class RailRows<T extends MinimapTick> {
     readonly earlier: PromptHeads = PromptHeads.EMPTY,
     readonly later: PromptHeads = PromptHeads.EMPTY,
   ) {
-    this.heldStart = pendingCount + earlier.length;
-    this.laterStart = this.heldStart + items.length;
-    this.length = this.laterStart + later.length;
+    const earlierTotal = PromptHeads.total(earlier);
+    const laterTotal = PromptHeads.total(later);
+    this.heldStart = pendingCount + earlierTotal;
+    this.laterStart = this.heldStart + items.length + (laterTotal - later.length);
+    this.length = pendingCount + earlierTotal + items.length + laterTotal;
   }
 
   at(index: number): T | undefined {
     const at = index < 0 ? this.length + index : index;
     if (at < 0 || at >= this.length) return undefined;
     if (at < this.pendingCount) return this.pending(this.sessionId, at);
-    if (at < this.heldStart) return indexedTurn(this.earlier, this.sessionId, at - this.pendingCount) as unknown as T;
-    if (at < this.laterStart) return this.items[at - this.heldStart];
+    const earlierPrefix = PromptHeads.total(this.earlier) - this.earlier.length;
+    if (at < this.pendingCount + earlierPrefix) return this.pending(this.sessionId, at);
+    if (at < this.heldStart)
+      return indexedTurn(this.earlier, this.sessionId, at - this.pendingCount - earlierPrefix) as unknown as T;
+    const heldEnd = this.heldStart + this.items.length;
+    if (at < heldEnd) return this.items[at - this.heldStart];
+    const laterPrefix = PromptHeads.total(this.later) - this.later.length;
+    if (at < this.laterStart) return this.pending(this.sessionId, at);
     return indexedTurn(this.later, this.sessionId, at - this.laterStart) as unknown as T;
   }
 
@@ -38,13 +46,19 @@ export class RailRows<T extends MinimapTick> {
     const prefix = `${this.sessionId}#pending:`;
     if (key.startsWith(prefix)) {
       const at = Number(key.slice(prefix.length));
-      if (Number.isInteger(at) && at >= 0 && at < this.pendingCount && key === `${prefix}${at}`) return at;
+      const earlierPrefix = PromptHeads.total(this.earlier) - this.earlier.length;
+      const inCountOnly =
+        Number.isInteger(at) &&
+        ((at >= 0 && at < this.pendingCount + earlierPrefix) ||
+          (at >= this.heldStart + this.items.length && at < this.laterStart));
+      if (inCountOnly && key === `${prefix}${at}`) return at;
     }
     this.keys ??= new Map(this.items.map((tick, index) => [tick.key, index + this.heldStart]));
     const held = this.keys.get(key);
     if (held !== undefined) return held;
     const indexed = indexedKeyIndex(this.earlier, this.sessionId, key);
-    if (indexed !== undefined) return indexed + this.pendingCount;
+    if (indexed !== undefined)
+      return indexed + this.pendingCount + (PromptHeads.total(this.earlier) - this.earlier.length);
     const later = indexedKeyIndex(this.later, this.sessionId, key);
     return later === undefined ? undefined : later + this.laterStart;
   }

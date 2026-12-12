@@ -831,7 +831,10 @@ export function minimapTurns(
     // ones, so the rail has its final length and every tick its final row on the first frame (Leo,
     // 2026-11-03: "mostly i just
     // don't like it when the thing shifts and whatnot trying to center itself").
-    const pending = Math.max(0, promptCount - earlier.length - loadedTurns.length - later.length);
+    const pending = Math.max(
+      0,
+      promptCount - PromptHeads.total(earlier) - loadedTurns.length - PromptHeads.total(later),
+    );
     return {
       rows,
       sessionId,
@@ -842,7 +845,7 @@ export function minimapTurns(
       ...(spare ? { spare } : {}),
       ...(earlier.length ? { earlier } : {}),
       ...(later.length ? { later } : {}),
-      loadedStart: earlier.length,
+      loadedStart: PromptHeads.total(earlier),
       pendingCount: pending,
     };
   };

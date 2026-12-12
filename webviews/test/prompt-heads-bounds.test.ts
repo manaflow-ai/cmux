@@ -118,3 +118,22 @@ test("a spliced merge equals the merge rebuilt from heads", () => {
     expect(structuredClone(merged).texts).toBe(rebuilt.texts);
   }
 });
+
+test("a bounded tail keeps logical count while range views drop omitted prefixes", () => {
+  const all = PromptHeads.of(heads(10, false));
+  const logical = { ...all, totalLength: 20 };
+  const tail = PromptHeads.tail(logical, 3);
+  expect(tail.length).toBe(3);
+  expect(PromptHeads.total(tail)).toBe(20);
+  expect(PromptHeads.seq(tail, 0)).toBe(heads(10, false)[7]!.seq);
+
+  const before = PromptHeads.before(tail, PromptHeads.seq(tail, 2));
+  expect(before.length).toBe(2);
+  expect(PromptHeads.total(before)).toBe(19);
+
+  const ranged = PromptHeads.merged(tail, [{ seq: 100, at: 100, text: "new" }], PromptHeads.seq(tail, 1));
+  expect(ranged.length).toBe(3);
+  expect(PromptHeads.total(ranged)).toBe(3);
+  expect(PromptHeads.seq(ranged, 0)).toBe(PromptHeads.seq(tail, 1));
+  expect(PromptHeads.seq(ranged, 2)).toBe(100);
+});

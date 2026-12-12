@@ -40,7 +40,7 @@ export function omitPromptSeqs(list: PromptHeads, omitSeqs: ReadonlySet<number>)
   if (!omit) return list;
   const kept: PromptHead[] = [];
   for (let i = 0; i < list.length; i += 1) if (!omit.has(i)) kept.push(PromptHeads.head(list, i));
-  return PromptHeads.of(kept);
+  return withOmittedTotal(PromptHeads.of(kept), list, omit.size);
 }
 
 export function omitPromptIds(list: PromptHeads, ids: ReadonlySet<string>): PromptHeads {
@@ -53,7 +53,12 @@ export function omitPromptIds(list: PromptHeads, ids: ReadonlySet<string>): Prom
   if (!omit) return list;
   const kept: PromptHead[] = [];
   for (let i = 0; i < list.length; i += 1) if (!omit.has(i)) kept.push(PromptHeads.head(list, i));
-  return PromptHeads.of(kept);
+  return withOmittedTotal(PromptHeads.of(kept), list, omit.size);
+}
+
+function withOmittedTotal(next: PromptHeads, prior: PromptHeads, removed: number): PromptHeads {
+  const total = Math.max(next.length, PromptHeads.total(prior) - removed);
+  return total === next.length ? next : { ...next, totalLength: total };
 }
 
 /// Merges `extra` into `base` on `[from, before)` while dropping any steer head in `extra` whose
