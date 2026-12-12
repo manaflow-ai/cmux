@@ -141,6 +141,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-pr-autofix
@@ -584,6 +585,7 @@ jobs:
       - name: App token (read-token-bot)
         id: read-token-bot
         if: ${{ (steps.checkout.outcome == 'success' && vars.CMUX_BOT_APP_ID != '') && vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
         env:
           POOL: ${{ steps.read-token-bot-pool.outputs.token }}
           MINT: ${{ steps.read-token-bot-mint.outputs.token }}

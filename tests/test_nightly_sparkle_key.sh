@@ -51,6 +51,8 @@ fi
 # only the scripts nightly.yml actually runs, and each one that signs must use it.
 step_scripts=()
 while IFS= read -r name; do
+  # Step scripts that exist only in cmux-infra (overlaid at CI time) are absent from a raw cmux checkout.
+  [ -f "$ROOT_DIR/scripts/ci/nightly-steps/$name" ] || continue
   step_scripts+=("$ROOT_DIR/scripts/ci/nightly-steps/$name")
 done < <(grep -oE 'scripts/ci/nightly-steps/[A-Za-z0-9_.-]+\.sh' "$WORKFLOW" | sed 's#.*/##' | sort -u)
 for script in "${step_scripts[@]}"; do

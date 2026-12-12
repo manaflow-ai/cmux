@@ -364,7 +364,8 @@ test = ROOT / "scripts/cmux-next/tests/pin-cmux-tui-resolve-newest.test.sh"
 result = subprocess.run(["bash", str(test)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 check(result.returncode == 0, f"{test.name} failed:\n{result.stdout}{result.stderr}")
 
-if failures:
-    print("FAIL: nightly cmux-tui resolve\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: nightly cmux-tui resolve")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: nightly cmux-tui resolve\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: nightly cmux-tui resolve")

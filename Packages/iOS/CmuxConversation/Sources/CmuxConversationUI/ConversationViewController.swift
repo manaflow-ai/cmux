@@ -2127,17 +2127,22 @@ public final class ConversationViewController: UIViewController {
         return false
     }
 
-    /// Loads the page above when `offsetY` (the current offset, or where a
+    /// Reads the page above ahead when `offsetY` (the current offset, or where a
     /// fling will come to rest) is within a few screens of the top-of-history
-    /// spinner (`ConversationHistoryPrefetch`). Messages checks the fling
+    /// spinner, and lands it near the top (`ConversationHistoryPrefetch`). Messages checks the fling
     /// target at release too, so a hard fling toward the top starts its
     /// fetch before the deceleration gets there.
     func maybeLoadOlder(targetOffsetY: CGFloat? = nil) {
-        guard hasPositionedInitially, store.hasLoadedNewest, !isScrollingToTop else { return }
+        guard hasPositionedInitially, store.hasLoadedNewest else { return }
+        // A status-bar tap's scroll ends at the top of what is loaded: the page above is read
+        // meanwhile, and lands when the scroll is over (`endScrollToTop`).
+        if isScrollingToTop { return store.prefetchOlder() }
         let fromTop = (targetOffsetY ?? collectionView.contentOffset.y) + collectionView.adjustedContentInset.top
         switch ConversationHistoryPrefetch.decision(distanceFromTop: fromTop, viewport: collectionView.bounds.height) {
         // A trim that waits has the next frames: the page is asked for after it.
         case .load: if !windowTrim.holdsPages { store.loadOlder() }
+        // Read and held; it lands nearer the top (`ConversationHistoryPrefetch.landWithin`).
+        case .prefetch: store.prefetchOlder()
         case .stop: store.olderNoLongerWanted()
         case .none: break
         }
@@ -2475,7 +2480,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
         guard hasPositionedInitially, !store.isAtNewest, !store.isLoadingNewer, !liveGate.isMeasuring,
               !windowTrim.holdsPages else { return }
         let fromBottom = bottomOffset.y - (targetOffsetY ?? collectionView.contentOffset.y)
-        if ConversationHistoryPrefetch.decision(distanceFromTop: fromBottom, viewport: collectionView.bounds.height) == .load {
+        if ConversationHistoryPrefetch.wantsPage(distance: fromBottom, viewport: collectionView.bounds.height) {
             store.loadNewer()
         }
     }

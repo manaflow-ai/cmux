@@ -64,7 +64,7 @@ public struct ChiefHome: View {
     private var session: ChiefSession { sources.primary }
 
     /// The listed Macs (every cmux build as its own Mac: ``MacRoster``).
-    private var macs: [MacDevice] { macText.roster(store.activeTeam).visible }
+    private var macs: [MacDevice] { macText.roster(store.activeTeam, connection: store.macConnection).visible }
 
     private var labels: HomeMacLabels {
         HomeMacLabels(macs: macs, scope: macFilter.scope(in: store.activeTeam), accountMacs: MacRoster.accountMacs(store.teams))

@@ -71,6 +71,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["media-tour","media-tour-mac","perf","performance"]'), github.event.label.name)) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: pr-body-checks

@@ -409,8 +409,9 @@ class Wiring(unittest.TestCase):
         else:
             # In parallel with the preflight, still behind the classic NIGHTLY handoff gate.
             self.assertEqual(decide.get("needs"), "nightly-handoff-gate")
-            self.assertEqual(runs_on,
-                             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}")
+            # Same owned route as decide, never cmux-need-xl (RFD 0021 step 2).
+            self.assertEqual(runs_on, workflow_jobs.single_runs_on(decide))
+        self.assertNotIn("cmux-need-xl", runs_on)
         # The failure incident, and (cmux#78538) contents: read for the preflight file it reads by the contents API.
         self.assertEqual(job["permissions"].get("issues"), "write")
         self.assertLessEqual(set(job["permissions"].items()), {("issues", "write"), ("contents", "read")})
@@ -450,10 +451,8 @@ class Wiring(unittest.TestCase):
         decide = self.JOBS["decide"]
         route = workflow_jobs.single_runs_on(decide)
         classic_and_rc = f"vars.CI_NIGHTLY_ONLY_RUNNER || '{preflight.DEDICATED}'"
-        if decide.get("needs") == "runner-preflight":
-            self.assertIn(classic_and_rc, route)
-        else:
-            self.assertIn(f"'refs/heads/nightly-next' && 'cmux-need-xl' || {classic_and_rc}", route)
+        self.assertIn(classic_and_rc, route)
+        self.assertNotIn("cmux-need-xl", route)
         self.assertNotIn("CI_NIGHTLY_MINI", route)
 
 

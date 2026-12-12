@@ -301,7 +301,8 @@ for ref, fast in (("nightly-next", False), ("main", False), ("rc/v2.0.0", False)
         failures.append(f"{ref} fast={fast}: Ghostty CLI helper does not follow the publish architectures")
 
 
-if failures:
-    print("FAIL: nightly-next arm64 only\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: nightly-next arm64 only")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: nightly-next arm64 only\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: nightly-next arm64 only")

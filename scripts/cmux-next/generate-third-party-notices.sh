@@ -116,7 +116,7 @@ if [[ "$TUI_SOURCE" == pin ]]; then
   # only when the pin has them. A cache made before they were archived (no
   # .archived-v2 stamp) is made again.
   if [[ ! -f "$tui_src/.archived-v2" ]]; then
-    git -C "$ROOT" cat-file -e "$pin^{commit}" 2>/dev/null || net_retry "fetch the cmux-tui pin $pin" git -C "$ROOT" fetch --no-recurse-submodules --quiet origin "$pin"
+    GIT_NO_LAZY_FETCH=1 git -C "$ROOT" cat-file -e "$pin^{commit}" 2>/dev/null || net_retry "fetch the cmux-tui pin $pin" git -C "$ROOT" fetch --no-recurse-submodules --quiet origin "$pin"
     tui_paths=(cmux-tui first-party-apps/cloud/server)
     if git -C "$ROOT" cat-file -e "$pin:workers/cmux-vm/cli" 2>/dev/null; then tui_paths+=(workers/cmux-vm/cli); fi
     rm -rf "$tui_src" "$tui_src.partial" && mkdir -p "$tui_src.partial"
@@ -205,7 +205,7 @@ if [[ "$TUI_SOURCE" == pin ]]; then
   fi
   local_src="$CACHE/cmux-notices-src-$local_rev"
   if [[ ! -f "$local_src/.archived-v1" ]]; then
-    git -C "$ROOT" cat-file -e "$local_rev^{commit}" 2>/dev/null || net_retry "fetch the local-src pin $local_rev" git -C "$ROOT" fetch --no-recurse-submodules --quiet origin "$local_rev"
+    GIT_NO_LAZY_FETCH=1 git -C "$ROOT" cat-file -e "$local_rev^{commit}" 2>/dev/null || net_retry "fetch the local-src pin $local_rev" git -C "$ROOT" fetch --no-recurse-submodules --quiet origin "$local_rev"
     rm -rf "$local_src" "$local_src.partial" && mkdir -p "$local_src.partial"
     git -C "$ROOT" archive "$local_rev" Native/DiffSidecar Native/OptChat cmux-next-ios/rust cmux-tui | tar -x -C "$local_src.partial"
     touch "$local_src.partial/.archived-v1"

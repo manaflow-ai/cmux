@@ -600,7 +600,8 @@ for name, verdicts, want in (
         failures.append(f"at the slot, {name}: {'build its own commit' if want == BUILDS else 'leave'} "
                         f"({want!r}), got {got!r}")
 
-if failures:
-    print("FAIL: nightly-next push slot at nightly-next-one\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: nightly-next push slot at nightly-next-one")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: nightly-next push slot at nightly-next-one\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: nightly-next push slot at nightly-next-one")

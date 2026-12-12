@@ -72,4 +72,4 @@ jobs:
         with:
           name: app-quota-reading
           path: reading/app-quota-reading.json
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff

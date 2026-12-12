@@ -1,9 +1,10 @@
-"""nightly-sim lint: script-before-checkout (inline-25 exited 127 on a self-hosted signer)."""
+"""Regression tests for nightly-sim lint rules."""
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hazards  # noqa: E402
 import lint  # noqa: E402
 
 SKIP = "runner.environment != 'self-hosted'"
@@ -16,6 +17,41 @@ def wf(*steps):
 
 def rules(w):
     return [f["rule"] for f in lint.lint(w, ROOT, None)]
+
+
+def test_profile_decode_requires_a_keychain_or_an_openssl_fallback():
+    decode = 'security cms -D -i "$profile"'
+    fallback = 'openssl smime -verify -noverify -inform der -in "$profile"'
+    w = wf({"run": decode})
+    assert [f["rule"] for f in hazards.hazards(w, ROOT)] == ["cms-default-keychain"]
+    w = wf(
+        {"run": decode + ' -k "$keychain"'},
+        {"run": decode + ' \\\n  || ' + fallback},
+        {"run": f"if ! {decode}; then\n  {fallback}\nfi"},
+    )
+    assert hazards.hazards(w, ROOT) == []
+
+
+def test_git_network_reads_need_a_command_or_step_timeout():
+    read = 'git -C "$repo" fetch "$url" "$ref"'
+    w = wf({"run": read})
+    assert [f["rule"] for f in hazards.hazards(w, ROOT)] == ["git-net-unbounded"]
+    w = wf({"run": "timeout 60 " + read}, {"run": read, "timeout-minutes": 1})
+    assert hazards.hazards(w, ROOT) == []
+
+
+def test_profile_decode_in_an_invoked_script_is_checked():
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        script = root / "scripts/ci/profile.sh"
+        script.parent.mkdir(parents=True)
+        script.write_text('security cms -D -i "$profile"\n', encoding="utf-8")
+        found = hazards.hazards(wf({"name": "Decode", "run": "bash scripts/ci/profile.sh"}), root)
+    assert len(found) == 1, found
+    assert found[0]["rule"] == "cms-default-keychain"
+    assert found[0]["message"].startswith("scripts/ci/profile.sh:")
 
 
 def test_bare_script_before_the_warm_checkout_is_flagged():
