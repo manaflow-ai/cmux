@@ -98,18 +98,15 @@ export type { FreestylePreconnectOptions } from "./freestyleWarmup";
 //
 // Every machine joins the one VPC that belongs to its owner, and the owner's
 // Mac joins the same VPC over a WireGuard tunnel, so the route is the VM's
-// *private* address: `ws://[<vpc ipv6>]:1337/v1/link`. Nothing on that path is
+// *private* address: `ws://<vpc ipv4>:1337/v1/link` when IPv4 is assigned.
+// Nothing on that path is
 // public — the machine opens no inbound port at all, and a caller with no
-// tunnel up simply cannot reach it. Machines created before private networking
-// (and any created while CMUX_VM_PRIVATE_NETWORK_ENABLED=0 rolls it back) keep
-// the older posture: inbound 1337 open to the Internet and the route pointed at
-// the stable public IPv6. Which posture a machine has is read from the machine
-// itself, never from the flag, so a rollback cannot strand a machine that is
-// already on a network.
+// tunnel up simply cannot reach it. Create and restore require the owner's VPC;
+// machines without a recorded private address cannot use this daemon route.
 //
-// The daemon's Noise handshake encrypts and authenticates the session end to
-// end either way (carrier TLS is not required and the route token only feeds
-// the lease ledger). The daemon must bind dual-stack: the baked systemd unit
+// The daemon's Noise handshake encrypts the session end to end. The trusted
+// carrier authenticates the VPC path, so no public daemon ingress is permitted.
+// The daemon must bind dual-stack: the baked systemd unit
 // sets CMUX_TUI_REMOTE_WS_BIND=[::]:1337, which is also what makes a VPC
 // address reachable, since it is neither loopback nor the public NIC. The
 // driver never re-asserts it; a wrong bind is an image bug, fixed by a rebake.
@@ -379,14 +376,11 @@ function buildFreestyleClient(timeoutMs: number, signal?: AbortSignal): Freestyl
  *   owner's other machines and the owner's attached tunnel and nothing else.
  *   Opening 1337 to the Internet as well would hand back exactly the exposure
  *   the VPC exists to remove.
- * - Without a VPC — a machine created before private networking, or one
- *   created while CMUX_VM_PRIVATE_NETWORK_ENABLED=0 rolls the feature back —
- *   inbound 1337 is opened publicly, because that is the only way such a
- *   machine is reachable at all. Session auth is the daemon's Noise device
- *   enrollment, the same posture the e2b driver builds by hand with iptables.
+ * Create and restore refuse a missing VPC before these rules are sent to the
+ * provider. The daemon uses trusted-carrier authentication and must not be
+ * exposed to public ingress.
  */
 export function freestyleFirewallRules(options?: {
-  publicDaemonIngress?: boolean;
   memberIngressNetworkId?: string;
   networkRules?: NetworkRulePlan;
 }) {
@@ -398,13 +392,6 @@ export function freestyleFirewallRules(options?: {
   }> = options?.networkRules
     ? inlineEgressFirewallRules(options.networkRules)
     : [{ action: "allow", source: {}, destination: { public: true } }];
-  if (options?.publicDaemonIngress) {
-    rules.push({
-      action: "allow",
-      source: { public: true },
-      destination: { port: CMUX_TUI_PORT, protocol: "tcp" },
-    });
-  }
   if (options?.memberIngressNetworkId) {
     rules.push({ action: "allow", source: { vpcId: options.memberIngressNetworkId }, destination: {} });
   }
@@ -438,15 +425,8 @@ type FreestyleNetworkAddress = {
 };
 
 /**
- * Where to dial the machine's daemon: its private VPC address when it has one,
- * otherwise its stable public IPv6.
+ * Where to dial the machine's daemon: its private VPC address.
  *
- * Private wins unconditionally, and deliberately never falls back: a machine on
- * a VPC has no public inbound rule, so a public route for it would not be a
- * degraded path but a guaranteed timeout with a misleading address in the
- * error.
- *
-
  * Within the network, IPv4 is preferred, because only the v4 path is reliable
  * over the WireGuard tunnel. The tunnel routes the VPC's v4 prefix as a subnet,
  * so it reaches any member the moment that member exists; its v6 path does not
@@ -457,8 +437,7 @@ type FreestyleNetworkAddress = {
  * and surfaced as "Command timed out"; only machines predating the tunnel
  * connected. Preferring v4 also matches the app's own `preferredPrivateAddress`
  * (v4 then v6), so the address a person copies from the sidebar is the address
- * the daemon is dialed on. The public fallback below stays v6 — Freestyle
- * allocates no public v4 at all.
+ * the daemon is dialed on.
  */
 export function freestyleCmuxRemoteRoute(addresses: FreestyleRouteAddresses, vmId: string): string {
   const networks = addresses.vpcs ?? addresses.networks ?? [];
@@ -470,28 +449,16 @@ export function freestyleCmuxRemoteRoute(addresses: FreestyleRouteAddresses, vmI
     const ipv6 = network.ipv6?.trim();
     if (ipv6) return `ws://[${ipv6}]:${CMUX_TUI_PORT}/v1/link`;
   }
-  if (networks.length > 0) {
-    throw new ProviderError(
-      "freestyle",
-      `VM ${vmId} is attached to a private network but holds no address on it, so its cmux-tui daemon is unreachable`,
-    );
-  }
-  const ipv6 = addresses.publicIpv6?.trim();
-  if (!ipv6) {
-    throw new ProviderError(
-      "freestyle",
-      `VM ${vmId} has no private network address and no public IPv6 address, so its cmux-tui daemon is unreachable (the platform has no HTTP ingress to arbitrary ports)`,
-    );
-  }
-  return `ws://[${ipv6}]:${CMUX_TUI_PORT}/v1/link`;
+  throw new ProviderError(
+    "freestyle",
+    `VM ${vmId} has no private network address, so its cmux-tui daemon is unreachable`,
+  );
 }
 
 /**
  * The address a machine's HTTP ports are opened at: its private VPC address,
  * v4 first for the same tunnel-routing reason the daemon route prefers it.
- * There is deliberately no public fallback, unlike the daemon route: the
- * daemon authenticates every session itself (Noise device enrollment), the
- * desktop and a dev server do not, so only the network may gate them. A
+ * The desktop and a dev server rely on the private network for access. A
  * machine without a private network therefore has no port to open.
  */
 export function freestylePortAddress(addresses: FreestyleRouteAddresses, vmId: string): string {
@@ -551,8 +518,7 @@ export function freestyleDesktopHealCommand(): string {
 /**
  * The persisted network addresses (see {@link freestyleNetworkAddressMetadata})
  * re-shaped for {@link freestyleCmuxRemoteRoute}, so attach on a private
- * machine needs no provider read. Null when the row carries none (a public
- * ingress machine, whose public IPv6 is only known to the provider).
+ * machine needs no provider read. Null when the row carries no private address.
  */
 export function freestyleRouteAddressesFromMetadata(
   metadata: Record<string, unknown> | undefined,
@@ -1269,6 +1235,10 @@ export class FreestyleProvider implements VMProvider {
     if (!image) {
       throw new ProviderError("freestyle", "create requires a resolved image");
     }
+    const networkId = options.network?.id?.trim();
+    if (!networkId) {
+      throw new ProviderError("freestyle", "create requires a private network id");
+    }
     const tlsRules = freestyleCreateTlsRules(options.edgeRules, options.networkRules);
     return withVmSpan(
       "cmux.vm.provider.create",
@@ -1286,7 +1256,6 @@ export class FreestyleProvider implements VMProvider {
           const fs = this.deps.client(CREATE_CALL_TIMEOUT_MS);
           const clientInitMs = Math.round((performance.now() - clientStartedAt) * 100) / 100;
           setSpanAttributes(span, { "cmux.vm.provider.client_init_ms": clientInitMs });
-          const networkId = options.network?.id;
           const providerStartedAt = performance.now();
           const { vm, vmId, data } = await createTrackedFreestyleVm(this.deps.client, fs, {
             snapshotId: image,
@@ -1304,14 +1273,14 @@ export class FreestyleProvider implements VMProvider {
               : {}),
             metadata: freestyleCloudMetadata(this.environment),
             ...freestyleCreateCustomer(options.customer),
-            firewall: { rules: freestyleFirewallRules({ publicDaemonIngress: !networkId, memberIngressNetworkId: options.network?.memberIngress ? networkId : undefined, networkRules: options.networkRules }) },
-            ...(networkId ? { vpcs: [{ vpcId: networkId, ipv4: true, ipv6: true }] } : {}),
+            firewall: { rules: freestyleFirewallRules({ memberIngressNetworkId: options.network?.memberIngress ? networkId : undefined, networkRules: options.networkRules }) },
+            vpcs: [{ vpcId: networkId, ipv4: true, ipv6: true }],
             ...(tlsRules ? { tls: { rules: tlsRules } } : {}),
           });
           const providerMs = Math.round((performance.now() - providerStartedAt) * 100) / 100;
           setSpanAttributes(span, {
             "cmux.vm.id": vmId,
-            "cmux.vm.network.private": !!networkId,
+            "cmux.vm.network.private": true,
             "cmux.vm.provider.api_provision_ms": providerMs,
             // `vms.create` resolves only after the SDK has decoded the id;
             // retain its wall-clock receipt as an explicit correlation point.
@@ -1324,7 +1293,7 @@ export class FreestyleProvider implements VMProvider {
             // guest-side announcement exec. The baked supervisor announces on
             // clone boot; attach performs the strict announcement before
             // handing out the private daemon route.
-            if (networkId) await this.announcePrivateAddresses(vm, data, { validateOnly: true });
+            await this.announcePrivateAddresses(vm, data, { validateOnly: true });
             // Every production create resolves to a size-specific snapshot. The
             // snapshot owns the guest CLI, browser integration, resource
             // reporter, prompt templates, hooks, and daemon. A create must only
@@ -1356,7 +1325,7 @@ export class FreestyleProvider implements VMProvider {
             providerMetadata: {
               ...(options.providerMetadata ?? {}),
               cmuxTuiContract: "snapshot-v2",
-              ...(networkId ? { networkId } : {}),
+              networkId,
               ...(freestyleNetworkAddressMetadata(data)),
             },
           };
@@ -1789,6 +1758,10 @@ export class FreestyleProvider implements VMProvider {
   }
 
   async restore(snapshotId: string, options?: RestoreOptions): Promise<VMHandle> {
+    const networkId = options?.network?.id?.trim();
+    if (!networkId) {
+      throw new ProviderError("freestyle", "restore requires a private network id");
+    }
     const tlsRules = freestyleCreateTlsRules(options?.edgeRules, options?.networkRules);
     return withVmSpan(
       "cmux.vm.provider.restore",
@@ -1803,7 +1776,6 @@ export class FreestyleProvider implements VMProvider {
       async (span) => {
         try {
           const fs = this.deps.client(CREATE_CALL_TIMEOUT_MS);
-          const networkId = options?.network?.id;
           const { vm, vmId, data } = await createTrackedFreestyleVm(this.deps.client, fs, {
             snapshotId,
             displayName: "cmux Cloud VM",
@@ -1811,19 +1783,19 @@ export class FreestyleProvider implements VMProvider {
             idleTimeoutSeconds: freestyleIdleTimeoutSeconds(this.environment),
             metadata: freestyleCloudMetadata(this.environment),
             ...freestyleCreateCustomer(options?.customer),
-            firewall: { rules: freestyleFirewallRules({ publicDaemonIngress: !networkId, memberIngressNetworkId: options?.network?.memberIngress ? networkId : undefined, networkRules: options?.networkRules }) },
-            ...(networkId ? { vpcs: [{ vpcId: networkId, ipv4: true, ipv6: true }] } : {}),
+            firewall: { rules: freestyleFirewallRules({ memberIngressNetworkId: options?.network?.memberIngress ? networkId : undefined, networkRules: options?.networkRules }) },
+            vpcs: [{ vpcId: networkId, ipv4: true, ipv6: true }],
             ...(tlsRules ? { tls: { rules: tlsRules } } : {}),
           });
           setSpanAttributes(span, {
             "cmux.vm.id": vmId,
-            "cmux.vm.network.private": !!networkId,
+            "cmux.vm.network.private": true,
           });
           // The snapshot carries the daemon, guest integration, reporter, and
           // prompt sync contract. Restore has the same no-guest-bootstrap
           // invariant as fresh create.
           try {
-            if (networkId) await this.announcePrivateAddresses(vm, data, { validateOnly: true });
+            await this.announcePrivateAddresses(vm, data, { validateOnly: true });
           } catch (err) {
             return await rollbackCreatedFreestyleVm(vm, vmId, err);
           }
@@ -1836,7 +1808,8 @@ export class FreestyleProvider implements VMProvider {
             providerMetadata: {
               ...(options?.providerMetadata ?? {}),
               cmuxTuiContract: "snapshot-v2",
-              ...(networkId ? { networkId, ...freestyleNetworkAddressMetadata(data) } : {}),
+              networkId,
+              ...freestyleNetworkAddressMetadata(data),
             },
           };
         } catch (err) {

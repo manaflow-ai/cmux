@@ -29,7 +29,7 @@ function recordingFreestyle(vm: { readonly customerId?: string; readonly failUpd
       id: VM_ID,
       state: "running",
       metadata: {},
-      vpcs: [],
+      vpcs: method === "POST" ? [{ ipv4: "10.4.0.7", ipv6: "fd00:4::7" }] : [],
       networks: [],
       firewallRules: [],
       tlsRules: [],
@@ -46,8 +46,8 @@ const updates = (sent: readonly Sent[]) => sent.filter((call) => call.method ===
 
 describe("Freestyle customer tag", () => {
   test.each([
-    ["create", (provider: FreestyleProvider) => provider.create({ image: "sh-image", customer: OWNER })],
-    ["restore", (provider: FreestyleProvider) => provider.restore("sh-snapshot", { customer: OWNER })],
+    ["create", (provider: FreestyleProvider) => provider.create({ image: "sh-image", customer: OWNER, network: { id: "vpc-test" } })],
+    ["restore", (provider: FreestyleProvider) => provider.restore("sh-snapshot", { customer: OWNER, network: { id: "vpc-test" } })],
   ] as const)("%s sends the owner as the VM's customer", async (_name, run) => {
     const { provider, sent } = recordingFreestyle();
     await run(provider);
@@ -61,7 +61,7 @@ describe("Freestyle customer tag", () => {
   test("an id Freestyle would refuse is left out instead of failing the create", async () => {
     for (const customer of [undefined, { customerId: "" }, { customerId: "has space" }, { customerId: "x".repeat(129) }, { customerId: "deleted-account" }]) {
       const { provider, sent } = recordingFreestyle();
-      await provider.create({ image: "sh-image", customer });
+      await provider.create({ image: "sh-image", customer, network: { id: "vpc-test" } });
       expect(creates(sent)).toHaveLength(1);
       expect(creates(sent)[0]?.body).not.toHaveProperty("customer");
     }
