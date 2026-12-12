@@ -3852,6 +3852,20 @@ class WorkflowRedStatusesHaveAReader(unittest.TestCase):
                            r"|\"state\":\"%s\"")
 
     @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._status_inventory = None
+        cls.addClassCleanup(setattr, cls, "_status_inventory", None)
+
+    @classmethod
+    def status_inventory(cls):
+        # The three read-only assertions inspect the same checkout. Keep one
+        # lazy snapshot per class run, without caching the fresh scan itself.
+        if cls._status_inventory is None:
+            cls._status_inventory = cls.scan()
+        return cls._status_inventory
+
+    @classmethod
     def scan(cls) -> tuple[dict[str, list[str]], list[str], set[str]]:
         """{context: [where]} for each step that can post a red status, the steps whose context the scan could not
         read, and every job name (each quoted alternative of a computed one)."""
@@ -3880,7 +3894,7 @@ class WorkflowRedStatusesHaveAReader(unittest.TestCase):
         return red, unread, jobs
 
     def test_every_red_status_a_workflow_posts_has_a_reader_rule(self):
-        red, unread, _ = self.scan()
+        red, unread, _ = self.status_inventory()
         self.assertEqual(unread, [], "a step posts a red status whose context this scan cannot read: name it in a "
                                      "literal (context=..., CONTEXT env) or teach CONTEXTS the new form")
         missing = {context: where for context, where in red.items() if context not in self.READERS}
@@ -3889,12 +3903,12 @@ class WorkflowRedStatusesHaveAReader(unittest.TestCase):
                                       "to status_job (or say FAIL_CLOSED, and why) in READERS")
 
     def test_the_scan_still_sees_every_known_poster(self):
-        red, _, _ = self.scan()
+        red, _, _ = self.status_inventory()
         self.assertEqual(sorted(set(self.READERS) - set(red)), [],
                          "READERS names a context no workflow posts red any more: drop it, or the scan went blind")
 
     def test_each_reader_rule_is_one_status_job_reads(self):
-        _, _, jobs = self.scan()
+        _, _, jobs = self.status_inventory()
         source = inspect.getsource(excuse.status_job)
         for context, rule in self.READERS.items():
             with self.subTest(context=context):
@@ -3923,6 +3937,27 @@ class WorkflowRedStatusesHaveAReader(unittest.TestCase):
         success_only = 'gh api --method POST "repos/$R/statuses/$SHA" -f state=success -f context=x'
         self.assertIsNone(self.RED_STATE.search(success_only))
 
+
+
+class WorkflowStatusInventoryReuse(unittest.TestCase):
+    def test_inventory_is_lazy_and_shared_only_within_one_class_run(self):
+        class Probe(WorkflowRedStatusesHaveAReader):
+            pass
+
+        first = ({"one": ["step"]}, [], {"job"})
+        second = ({}, ["unread"], set())
+        with unittest.mock.patch.object(Probe, "scan", side_effect=[first, second]) as scan:
+            for generation, expected in enumerate((first, second)):
+                Probe.setUpClass()
+                try:
+                    self.assertEqual(scan.call_count, generation)
+                    self.assertIs(Probe.status_inventory(), expected)
+                    self.assertIs(Probe.status_inventory(), expected)
+                    self.assertIs(Probe.status_inventory(), expected)
+                    self.assertEqual(scan.call_count, generation + 1)
+                finally:
+                    Probe.doClassCleanups()
+                self.assertIsNone(Probe._status_inventory)
 
 class BaseRedWindow(unittest.TestCase):
     """2026-11-01: the tip Swift suite's red set churns (runs 41282022128, 41298073172, 41303556638), so a failing
@@ -8883,16 +8918,20 @@ class Script(unittest.TestCase):
                 pass
 
             def wait(self, timeout=None):
-                if timeout is None:  # the reap after kill(), as GitHub.run does it
+                if timeout is None:  # the reap after terminate_tree(), as GitHub.run does it
                     return 0
                 raise subprocess.TimeoutExpired(cmd="gh", timeout=timeout)
 
             def kill(self):
                 pass
 
-        with unittest.mock.patch.object(evidence.subprocess, "Popen", Process):
+        stopped = []
+        with unittest.mock.patch.object(evidence.subprocess, "Popen", Process), \
+                unittest.mock.patch.object(evidence, "terminate_tree", stopped.append):
             with self.assertRaises(evidence.Unread) as caught:
                 evidence.GitHub().run(["api", "repos/x/y"])
+        # The timed-out gh is stopped with its whole tree (ci_process_tree), not left running.
+        self.assertEqual([type(p) for p in stopped], [Process])
         self.assertIn("90 seconds", str(caught.exception))
         # And it names the read, so the next timeout says which of the ~60 reads spent the 90 s.
         self.assertIn("gh api repos/x/y", str(caught.exception))
@@ -10219,7 +10258,7 @@ class ReadRetriedAtItsReset(unittest.TestCase):
     def read(self, answers, *, judgement=True):
         sent, waits = [], []
 
-        def gh(argv, *, stdout, stderr, env=None):
+        def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
             sent.append(argv)
             said = answers[min(len(sent), len(answers)) - 1]
             if isinstance(said, bytes):
@@ -10315,7 +10354,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 suites, fixture.run = fixture.run, excuse.GitHub().run
                 calls = []
 
-                def gh(argv, *, stdout, stderr, env=None):
+                def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
                     self.assertEqual(argv[:3], ["gh", "api", "graphql"])
                     calls.append(argv)
                     try:
@@ -10345,7 +10384,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 with self.subTest(rooted=rooted, reason=reason):
                     calls, waits = [], []
 
-                    def gh(argv, *, stdout, stderr, env=None):
+                    def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
                         calls.append(argv)
                         stderr.write(reason.encode())
                         return unittest.mock.Mock(returncode=1)
@@ -10379,7 +10418,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 fixture.run = excuse.GitHub().run
                 sent, waits = [], []
 
-                def gh(argv, *, stdout, stderr, env=None):
+                def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
                     self.assertEqual(argv[:3], ["gh", "api", "graphql"])
                     sent.append(next(arg for arg in argv if arg.startswith("query=")))
                     if "nodes(ids:" in sent[-1]:
@@ -10442,7 +10481,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 suites, fixture.run = fixture.run, excuse.GitHub().run
                 scopes = []
 
-                def gh(argv, *, stdout, stderr, env=None):
+                def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
                     self.assertEqual(argv[:3], ["gh", "api", "graphql"])
                     scope = (env or os.environ).get("GH_REPO")
                     scopes.append(scope)
@@ -10478,7 +10517,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 answer, fixture.run = fixture.run, excuse.GitHub().run
                 sent = []
 
-                def gh(argv, *, stdout, stderr, env=None):
+                def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
                     self.assertEqual(argv[:3], ["gh", "api", "graphql"])
                     query = next(arg for arg in argv if arg.startswith("query="))
                     sent.append(query)
@@ -10535,7 +10574,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 "(see GRAPHQL_ROOT_FIELDS, GRAPHQL_FIELDS)\n")
         calls = []
 
-        def gh(argv, *, stdout, stderr, env=None):
+        def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
             calls.append(argv)
             stderr.write(said.encode())
             return unittest.mock.Mock(returncode=1)
@@ -10562,7 +10601,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 ("gh: lane-gh call api manaflow-ai/cmux: refused: rate limited, retry after 02:28Z\n", False),
                 ("gh: HTTP 502: Bad Gateway (https://api.github.com/graphql)\n", False)):
             with self.subTest(said=said):
-                def gh(argv, *, stdout, stderr, env=None):
+                def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
                     stderr.write(said.encode())
                     return unittest.mock.Mock(returncode=1)
 
@@ -11119,10 +11158,17 @@ class StaleFfiPinOfAStepARustChange(unittest.TestCase):
                                              + [f"100644 blob {hashlib.sha1(text.encode()).hexdigest()}\t{path}\0".encode()
                                                 for path, text in sorted(files.items())])
             return answer
+        real_bounded = excuse.run_bounded
+
+        def bounded(argv, *args, **kwargs):
+            return run(argv, *args, **kwargs) if argv and argv[0] == "git" else real_bounded(argv, *args, **kwargs)
         cache = tempfile.TemporaryDirectory(prefix="bre-git-")
         self.addCleanup(cache.cleanup)
         for patch in (unittest.mock.patch.object(excuse, "git_text", REAL_GIT_TEXT),
                       unittest.mock.patch.object(subprocess, "run", run),
+                      unittest.mock.patch.object(excuse, "run_bounded", bounded),
+                      # The tree listing (git_tree_entries) runs git through git_tree's own run_bounded.
+                      unittest.mock.patch.object(git_tree, "run_bounded", bounded),
                       unittest.mock.patch.dict(os.environ, {excuse.SOURCE_CACHE_ENV: cache.name})):
             patch.start()
             self.addCleanup(patch.stop)
