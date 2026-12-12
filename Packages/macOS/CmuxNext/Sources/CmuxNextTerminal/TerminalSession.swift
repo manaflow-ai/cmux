@@ -1,5 +1,6 @@
 public import AppKit
 public import CmuxNextTerminalFind
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextWakeups
 import GhosttyNextKit
@@ -505,8 +506,10 @@ public final class TerminalSession {
                     ExpectedActivity.shared.note(.terminalOutput)
                     await lane.waitForCapacity()
                     lane.processOutput(data)
+                    TerminalStreamTrace.note("render source=\(String(describing: probeSource)) bytes=\(data.count) tail=\(TerminalStreamTrace.tail(data))")
                     continue
                 }
+                TerminalStreamTrace.note("session source=\(String(describing: probeSource)) event=\(String(describing: event).prefix(80))")
                 guard let session else { return }
                 lane = await session.handle(event)
             }

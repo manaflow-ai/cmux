@@ -43,13 +43,13 @@ enum DebugWindowsControl {
                 })
                 return .value(.object(report))
             },
-            // `text: true` adds each terminal mirror's viewport text, and each
+            // `text: true` adds each terminal mirror's viewport text (`scrollback: true`: with its scrollback), and each
             // terminal pane's `terminal_id` and `host_pid` (SurfaceHostReport).
             .async("debug.surfaces") { [weak services] call in
                 let includeText = call.params["text"]?.boolValue == true
                 let built: (JSONValue, [SurfaceHostReport.Target])? = await MainActor.run {
                     guard let services else { return nil }
-                    return (SurfaceDiagnosticsReport.make(services, includeText: includeText), SurfaceHostReport.targets(services))
+                    return (SurfaceDiagnosticsReport.make(services, includeText: includeText, scrollback: call.params["scrollback"]?.boolValue == true), SurfaceHostReport.targets(services))
                 }
                 guard let (report, targets) = built else { return .null }
                 return SurfaceHostReport.annotate(report, identities: await SurfaceHostReport.identities(targets))

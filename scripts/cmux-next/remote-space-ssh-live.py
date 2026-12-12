@@ -109,8 +109,10 @@ parser.add_argument("--app", required=True, help="the tagged DEBUG .app")
 parser.add_argument("--out", default=os.environ.get("NX_ARTIFACTS") or tempfile.mkdtemp(prefix="remote-space-"))
 parser.add_argument("--keep-host-files", action="store_true", help="leave the host's test folder (for a look after)")
 parser.add_argument("--port", type=int, default=0, help="dev server port (default: random 41000-48999)")
-parser.add_argument("--lanes", choices=("all", "reconnect", "chat"), default="all",
-                    help="reconnect: only the setup (T1-T4) and R1-R16; chat: the steps C1-C8 stand on, judging C1-C8 and T8-T11")
+parser.add_argument("--lanes", choices=("all", "reconnect", "chat", "r15"), default="all",
+                    help="reconnect: only the setup (T1-T4) and R1-R16; chat: the steps C1-C8 stand on, judging C1-C8 and T8-T11; "
+                    "r15: the setup and R15 alone, --r15-loop times, ending at the first FAIL")
+parser.add_argument("--r15-loop", type=int, default=20, help="with --lanes r15: how many host daemon restarts (default 20)")
 parser.add_argument("--host-session", help="the host's cmux-tui session this run uses (default: rs-proof-<tag>): another run "
                     "against the same host, on its own session, never adds to this run's workspace counts")
 opts = parser.parse_args()
@@ -314,8 +316,8 @@ def selected_tab_of(tab_id):
                  for p in sc.get("panes") or [] if any(t.get("id") == tab_id for t in p.get("tabs") or [])), None) if tab_id else None
 
 
-def terminal_text(tab_id):
-    for window in rpc("debug.surfaces", {"text": True}).get("windows") or []:
+def terminal_text(tab_id, scrollback=False):
+    for window in rpc("debug.surfaces", {"text": True, "scrollback": scrollback}).get("windows") or []:
         for pane in window.get("panes") or []:
             if pane.get("selected_tab") == tab_id:
                 return pane.get("text") or (pane.get("surface") or {}).get("text") or ""
@@ -591,6 +593,8 @@ def launch_app(log_name):
         "HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
         "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_NO_ACTIVATE": "1",
         "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_CONFIG_FILE": CONFIG,
+        # R15's evidence: each terminal attach stream's lines read, dropped and rendered (app-stream-trace.log).
+        "CMUX_NEXT_TERMINAL_STREAM_TRACE": "1",
         "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1400,860"},
         stdout=open(os.path.join(opts.out, log_name), "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
 
@@ -2257,9 +2261,46 @@ def session_daemons():
     return found, rows
 
 
-def r15_numbers(term, tag):
-    """The numbered lines (`<tag>-000123`) the app's terminal shows, in order."""
-    return [int(n) for n in re.findall(rf"{re.escape(tag)}-(\d{{6}})", terminal_text(term))]
+def r15_numbers(term, tag, scrollback=True):
+    """The numbered lines (`<tag>-000123`) the app's terminal holds, in order: its whole scrollback (coordinator, round
+    18: nothing lost on any cut), or only the viewport."""
+    return [int(n) for n in re.findall(rf"{re.escape(tag)}-(\d{{6}})", terminal_text(term, scrollback=scrollback))]
+
+
+def host_cli(args, timeout=30):
+    """The host's cmux-tui CLI on this run's host session (R15's host-side evidence: the host's own screen, output
+    offsets and attached clients)."""
+    return ssh("~/.local/bin/cmux-tui --session " + shlex.quote(HOST_SESSION) + " " + " ".join(shlex.quote(a) for a in args),
+               timeout=timeout)
+
+
+def r15_ends(term, terminal_id, tag):
+    """Both ends of R15's stream at one moment: the host daemon's screen and scrollback of the terminal (did the host
+    get the lines), its output stream's end offset and tail, and the clients attached to it (is the app's view
+    attached); the app's view of the pane (attach phase, link, its numbers in viewport and scrollback) and the input
+    journal's attach transitions of its surface (opened, replay, ended, reconnect)."""
+    host_lines = [int(n) for n in re.findall(rf"{re.escape(tag)}-(\d{{6}})", host_cli(["terminal", terminal_id, "screen", "read", "--lines", "400"]))]
+    try:
+        out = json.loads(host_cli(["--json", "terminal", terminal_id, "output", "read", "--max-bytes", "200"]) or "{}")
+    except ValueError:
+        out = {}
+    try:
+        clients = json.loads(host_cli(["--json", "client", "list"]) or "[]")
+    except ValueError:
+        clients = []
+    pane = next((p for w in rpc("debug.surfaces", {"text": False}).get("windows") or [] for p in w.get("panes") or []
+                 if p.get("selected_tab") == term), {})
+    surface = str(pane.get("surface") or pane.get("surface_id") or "")
+    journal = [e for e in (rpc("debug.journal", {"last": 400}).get("entries") or [])
+               if "attach" in json.dumps(e) and (not surface or surface in json.dumps(e))][-24:]
+    view = r15_numbers(term, tag, scrollback=False)
+    return {"host": {"first": host_lines[:1], "last": host_lines[-1:], "count": len(host_lines),
+                     "end_offset": out.get("end_offset"), "tail": str(out.get("text") or "")[-60:],
+                     "clients_attached": [c.get("id") for c in clients if terminal_id in (c.get("attached_terminal_ids") or [])],
+                     "clients": len(clients)},
+            "app": {"attach": pane.get("attach"), "link": pane.get("link"), "surface": surface or None,
+                    "viewport_last": view[-1:], "pane": {k: pane.get(k) for k in ("terminal_id", "host_pid", "status", "connection") if k in pane}},
+            "journal": journal}
 
 
 def tab_row(tab_id):
@@ -2292,7 +2333,7 @@ terminal hosts outlive it, session_shutdown.rs; a crash, SIGKILL, is not this ch
     before = wait(lambda: (lambda t: t if t and t.get("name") == name else None)(tab_row(term)), "the tab's new name", 20) or tab_row(term) or {}
     wait(lambda: terminal_text(term).strip(), "the host terminal's text", 20)
     token = f"{random.randint(16**5, 16**6):x}"
-    tag, folder = f"R15-{token}", f"{REMOTE_DIR}/r15"
+    tag, folder = f"R15-{token}", f"{REMOTE_DIR}/r15-{token}"  # one folder per restart (the R15 loop)
     files = {k: f"{folder}/{k}" for k in ("pid", "truth", "pause", "resume", "done")}
     script = f"{folder}/print.sh"
     program = "\n".join([
@@ -2350,12 +2391,15 @@ terminal hosts outlive it, session_shutdown.rs; a crash, SIGKILL, is not this ch
         back = wait(linked, "the link connected again", 120) if new_daemon else None
         renewed_after = round(time.time() - killed_at, 2) if back else None
         ssh(f"touch {shlex.quote(files['resume'])}")
+        resumed_at = time.time()
         done = wait(lambda: ssh(f"test -e {shlex.quote(files['done'])} && echo done || true", timeout=20) == "done", "the program's end", 30)
         server_after = serving() if serving else None
         truth = [int(n) for n in ssh(f"cat {shlex.quote(files['truth'])}").split() if n.isdigit()]
         last = truth[-1] if truth else None
+        S.setdefault("r15_started", killed_at)
         shown_last = wait(lambda: last is not None and last in r15_numbers(term, tag), "the app shows the last line", 60) if back else None
         nums, after = r15_numbers(term, tag), tab_row(term) or {}
+        ends = r15_ends(term, before.get("terminal") or "", tag)  # both ends, after the wait (where a missing line stopped)
         surfaces = [p for w in rpc("debug.surfaces", {"text": False}).get("windows") or [] for p in w.get("panes") or []
                     if p.get("selected_tab") == term]
         renewed = [l[:240] for l in app_log_lines()[log_from:] if "session-renewed" in l or "session-unavailable" in l]
@@ -2369,7 +2413,8 @@ terminal hosts outlive it, session_shutdown.rs; a crash, SIGKILL, is not this ch
                         shown_terminal=[p.get("terminal_id") for p in surfaces][:2], kill_at=kill_at, paused_at=paused_at,
                         printed_after_kill=paused_at - kill_at, truth_last=last, truth_whole=truth == list(range(1, len(truth) + 1)), program_done=bool(done),
                         shown=nums[:3] + ["..."] + nums[-3:] if len(nums) > 6 else nums, shown_count=len(nums),
-                        gaps=[(a, b) for a, b in zip(nums, nums[1:]) if b != a + 1][:6], shows_last=bool(shown_last),
+                        gaps=[(a, b) for a, b in zip(nums, nums[1:]) if b != a + 1][:6], shows_last=bool(shown_last), ends=ends,
+                        killed_at=round(killed_at, 2), resumed_at=round(resumed_at, 2),
                         dev_server={"pid": server or None, "before": server_before, "after": server_after})
         if not new_daemon or not back:
             return check("reconnect", "R15", False, why="the session's daemon or the link did not come back in 120 s", **evidence)
@@ -2408,7 +2453,21 @@ try:
     # added back through remote.connect).
     reconnect_steps = (carrier_repeats, empty_space, empty_space_at_once, empty_space_cli_at_once, empty_space_close_then_new,
                        two_windows_one_waits, offline, relaunch_connected, daemon_restart, relaunch_offline, removed_host)
-    for step in ((setup_and_terminal,) + reconnect_steps if only_reconnect else
+    if opts.lanes == "r15":  # R15 alone, again and again, until one FAILs (round 18: find the cause)
+        ssh(f"mkdir -p {REMOTE_DIR}")
+        setup_and_terminal()
+        loop = []
+        for i in range(opts.r15_loop):
+            results.pop(("reconnect", "R15"), None)
+            daemon_restart()
+            verdict = results.get(("reconnect", "R15"), ("UNVERIFIED",))[0]
+            loop.append(verdict)
+            note("R15 loop", run=i + 1, of=opts.r15_loop, verdict=verdict)
+            if verdict == "FAIL":
+                break
+        results[("reconnect", "R15")] = ("FAIL" if "FAIL" in loop else "PASS" if loop and all(v == "PASS" for v in loop) else "UNVERIFIED", {})
+        note("R15 loop result", verdicts=loop)
+    for step in (() if opts.lanes == "r15" else (setup_and_terminal,) + reconnect_steps if only_reconnect else
                  chat_steps if opts.lanes == "chat" else
                  chat_steps + reconnect_steps):
         step()
@@ -2429,6 +2488,17 @@ finally:
         unified = "log show timed out after 120 s\n"
     with open(os.path.join(opts.out, "app-unified.log"), "w") as f:
         f.write(unified)
+    if S.get("r15_started"):  # the stream trace from R15's first restart on (both ends of the stream: app-side lines)
+        try:
+            trace = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--start",
+                                    time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(S["r15_started"] - 30)), "--predicate",
+                                    f'processID IN {{{", ".join(str(p) for p in sorted(set(APP_PIDS + [app.pid])))}}} AND subsystem == "com.cmuxterm.app.next" AND '
+                                    'category IN {"terminal.stream", "app.terminal", "terminal", "daemon"}'],
+                                   capture_output=True, text=True, timeout=180).stdout
+        except subprocess.TimeoutExpired:
+            trace = "log show timed out after 180 s\n"
+        with open(os.path.join(opts.out, "app-stream-trace.log"), "w") as f:
+            f.write(trace)
     with open(os.path.join(opts.out, "host-slow-requests.txt"), "w") as f:
         f.write(ssh("find ~ -maxdepth 7 -name slow-requests.jsonl -mmin -360 "
                     "-exec sh -c 'for f; do echo \"== $f\"; tail -n 120 \"$f\"; done' sh {} + 2>/dev/null; true", timeout=90) + "\n")
@@ -2444,7 +2514,7 @@ finally:
         app.wait()
     teardown.end()
 
-RAN = LANES if opts.lanes == "all" else {  # the checks this run judges
+RAN = {"reconnect": {"R15": LANES["reconnect"]["R15"]}} if opts.lanes == "r15" else LANES if opts.lanes == "all" else {  # the checks this run judges
     "chat": LANES["chat"], "terminal": {c: LANES["terminal"][c] for c in ("T8", "T9", "T10", "T11")}} if opts.lanes == "chat" else {
     "terminal": {cid: what for cid, what in LANES["terminal"].items() if cid in ("T1", "T2", "T3", "T4")},
     "reconnect": LANES["reconnect"]}

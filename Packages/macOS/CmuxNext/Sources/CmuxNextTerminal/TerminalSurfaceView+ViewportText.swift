@@ -6,11 +6,14 @@ extension TerminalSurfaceView {
     /// (`debug.surfaces text:true`, relaunch-e2e.py): proves the view renders
     /// what the daemon holds. Takes Ghostty's surface lock; never call it on
     /// a typing or drawing path.
-    public func viewportText() -> String? {
+    /// `scrollback`: the whole screen with its scrollback (`GHOSTTY_POINT_SCREEN`), not only the viewport
+    /// (remote-space-ssh-live.py R15 reads every line the mirror holds).
+    public func viewportText(scrollback: Bool = false) -> String? {
         guard let surface else { return nil }
+        let tag = scrollback ? GHOSTTY_POINT_SCREEN : GHOSTTY_POINT_VIEWPORT
         let selection = ghostty_selection_s(
-            top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
-            bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
+            top_left: ghostty_point_s(tag: tag, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
+            bottom_right: ghostty_point_s(tag: tag, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
             rectangle: false
         )
         var text = ghostty_text_s()

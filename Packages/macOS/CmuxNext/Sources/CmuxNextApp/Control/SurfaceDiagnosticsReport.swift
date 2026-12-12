@@ -21,7 +21,7 @@ enum SurfaceDiagnosticsReport {
 
     /// `includeText` adds each terminal mirror's viewport text (`text`), so a
     /// script can check that a view renders what its daemon terminal shows.
-    static func make(_ services: AppServices, includeText: Bool = false) -> JSONValue {
+    static func make(_ services: AppServices, includeText: Bool = false, scrollback: Bool = false) -> JSONValue {
         let rows = statuses(services)
         var windows: [String: [JSONValue]] = [:]
         var order: [String] = []
@@ -52,7 +52,7 @@ enum SurfaceDiagnosticsReport {
                     if let fields = JSONValue(foundation: entry.session.diagnosticFields(diagnostics))?.objectValue {
                         object.merge(fields) { _, new in new }
                     }
-                    if includeText { object["text"] = entry.session.surfaceView.viewportText().map(JSONValue.string) ?? .null }
+                    if includeText { object["text"] = entry.session.surfaceView.viewportText(scrollback: scrollback).map(JSONValue.string) ?? .null }
                     #if DEBUG || CMUX_BENCH_HOOKS
                     if let grid = Self.grid(entry.session.surfaceView, window: row.window) { object["grid"] = grid }
                     // The font zoom the terminal draws at, as a scale of the configured
