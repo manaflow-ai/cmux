@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -251,6 +252,53 @@ class Wiring(unittest.TestCase):
         self.assertIn("schedule:", source)
         self.assertIn("cron:", source)
         self.assertIn(f"python3 {SCRIPT.relative_to(ROOT)}", source)
+
+
+class PerBranch(unittest.TestCase):
+    """Required checks are per branch: a guard checks the list of the branch its tree targets."""
+
+    CMUX = {"GITHUB_REPOSITORY": "manaflow-ai/cmux"}
+
+    def test_main_keeps_its_whole_list(self) -> None:
+        self.assertEqual(checks.REQUIRED_CHECKS_BY_BRANCH["main"], checks.REQUIRED_CHECKS)
+        self.assertLessEqual({"CLA Assistant", "CLA policy guard", "backend migrations applied", "web / Web status"},
+                             set(checks.REQUIRED_CHECKS_BY_BRANCH["main"]))
+
+    def test_a_ruleset_with_no_required_checks_rule_requires_nothing(self) -> None:
+        self.assertEqual(checks.required_contexts([{"type": "deletion"}, {"type": "pull_request"}]), frozenset())
+        self.assertEqual(checks.required_contexts(rules("a", "b")), frozenset({"a", "b"}))
+        with self.assertRaises(checks.DriftCheckError):
+            checks.required_contexts({"message": "Not Found"})
+
+    def test_the_branch_comes_from_the_run_then_the_tree_then_main(self) -> None:
+        with tempfile.TemporaryDirectory() as bare, tempfile.TemporaryDirectory() as marked:
+            (Path(marked) / ".github").mkdir()
+            (Path(marked) / checks.BRANCH_MARKER).write_text("feat-cmux-next\n", encoding="utf-8")
+            cases = [
+                (bare, {}, "main"),
+                (marked, {}, "feat-cmux-next"),
+                (bare, {**self.CMUX, "GITHUB_BASE_REF": "feat-cmux-next", "GITHUB_REF": "refs/pull/1/merge"},
+                 "feat-cmux-next"),
+                (bare, {**self.CMUX, "GITHUB_REF": "refs/heads/gh-readonly-queue/feat-cmux-next/pr-1-abc"},
+                 "feat-cmux-next"),
+                (marked, {**self.CMUX, "GITHUB_REF": "refs/heads/main"}, "main"),
+                # A stacked base names no listed branch: the tree's marker decides.
+                (marked, {**self.CMUX, "GITHUB_BASE_REF": "lane/x", "GITHUB_REF": "refs/pull/1/merge"},
+                 "feat-cmux-next"),
+                # Another repository's run (cmux-infra's guards) names its own branches, not the tree's.
+                (marked, {"GITHUB_REPOSITORY": "manaflow-ai/cmux-infra", "GITHUB_REF": "refs/heads/main"},
+                 "feat-cmux-next"),
+                (bare, {checks.BRANCH_OVERRIDE_ENV: "feat-cmux-next"}, "feat-cmux-next"),
+            ]
+            for root, environ, want in cases:
+                with self.subTest(root=root == marked, environ=environ):
+                    self.assertEqual(checks.checkout_branch(root, environ), want)
+            self.assertEqual(checks.required_checks_for(bare, {}), checks.REQUIRED_CHECKS)
+            with self.assertRaises(checks.DriftCheckError):
+                checks.checkout_branch(bare, {checks.BRANCH_OVERRIDE_ENV: "nope"})
+            (Path(marked) / checks.BRANCH_MARKER).write_text("nope\n", encoding="utf-8")
+            with self.assertRaises(checks.DriftCheckError):
+                checks.checkout_branch(marked, {})
 
 
 if __name__ == "__main__":
