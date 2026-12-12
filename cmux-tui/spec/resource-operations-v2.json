@@ -16399,6 +16399,67 @@
       },
       "extra": false
     },
+    "ChatLimitWindow": {
+      "kind": "object",
+      "fields": {
+        "id": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "string"
+          },
+          "description": "session (the 5-hour window), weekly, weekly_opus, weekly_sonnet, or a length such as 60m."
+        },
+        "used_percent": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "float64"
+          },
+          "description": "Percent of the window used, 0 to 100."
+        },
+        "resets_at": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "float64"
+            }
+          },
+          "description": "Unix seconds of the window's reset, when the harness gave one."
+        }
+      },
+      "extra": false
+    },
+    "ChatLimits": {
+      "kind": "object",
+      "fields": {
+        "plan": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "string"
+            }
+          },
+          "description": "The plan the harness named (Codex does; Claude Code does not)."
+        },
+        "windows": {
+          "required": true,
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "ChatLimitWindow"
+            }
+          },
+          "description": "Each limit window, at least one."
+        }
+      },
+      "extra": false
+    },
     "ChatState": {
       "kind": "enum",
       "values": [
@@ -16408,6 +16469,67 @@
         "failed",
         "lost"
       ]
+    },
+    "ChatUsage": {
+      "kind": "object",
+      "fields": {
+        "tokens_24h": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "float64"
+            }
+          },
+          "description": "Tokens of the last 24 hours, subagents included: input, output, cache read and cache write; null when acpmux could not read the whole day."
+        },
+        "cost_usd_24h": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "float64"
+            }
+          },
+          "description": "Those tokens at the model catalog's list prices, USD; null when no model they ran on has a price."
+        },
+        "calls_24h": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "float64"
+            }
+          },
+          "description": "Model calls of the last 24 hours, subagents included."
+        },
+        "context_tokens": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "float64"
+            }
+          },
+          "description": "The last call's context: input, cache read and cache write tokens."
+        },
+        "context_window": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "float64"
+            }
+          },
+          "description": "The model's context window."
+        }
+      },
+      "extra": false
     },
     "ChatSummary": {
       "kind": "object",
@@ -16626,6 +16748,39 @@
             }
           },
           "description": "Its last reply, one short line as acpmux keeps it (a New Tab card's message); null before the first reply. Kept fresh with updated_ms and, like it, no change signal of its own. Absent from a daemon older than the field."
+        },
+        "family": {
+          "required": false,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "string"
+            }
+          },
+          "description": "The agent family its harness belongs to (claude, codex, gemini, ...), which names the provider whose plan it spends; null when acpmux does not know."
+        },
+        "usage": {
+          "required": false,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "ref",
+              "name": "ChatUsage"
+            }
+          },
+          "description": "Its spend as its harness recorded it, subagents included; null until acpmux found the harness's records (Claude Code and Codex only)."
+        },
+        "limits": {
+          "required": false,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "ref",
+              "name": "ChatLimits"
+            }
+          },
+          "description": "The plan limits of the account it runs on, as its harness last reported them; null before the harness reported any (an API key reports none)."
         }
       },
       "extra": false
@@ -21587,6 +21742,18 @@
               ]
             },
             "description": "With workspace: pending before the app makes it, created once it exists, done once made."
+          },
+          "terminal_resumes": {
+            "required": false,
+            "type": {
+              "kind": "array",
+              "items": {
+                "kind": "ref",
+                "name": "JsonValue"
+              },
+              "max_items": 256
+            },
+            "description": "With workspace done, local terminals and their planned agent sessions. A replay never resumes them again."
           },
           "next_workspace": {
             "required": false,
@@ -45140,7 +45307,55 @@
           "machine": "required",
           "session": "required"
         },
-        "fields": {},
+        "fields": {
+          "part": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 64
+            },
+            "description": "With install_id and window_id: answer that record alone, its record holding one page of this list (an array of keys for workspace_keys, else an object) and parts_next, the key to pass as after for the next page or null (window-record-patch-v1). A record over 1 MiB is listed without its lists, with parts_omitted: {part: entries}."
+          },
+          "install_id": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 128
+            }
+          },
+          "window_id": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 128
+            }
+          },
+          "after": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 256
+            },
+            "description": "The key of the last entry of the page before; omit for the first page."
+          },
+          "limit": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "uint32",
+              "minimum": 1,
+              "maximum": 1024
+            }
+          }
+        },
         "extra": false
       },
       "result": {
@@ -45194,12 +45409,20 @@
             }
           },
           "record": {
-            "required": true,
+            "required": false,
             "type": {
               "kind": "ref",
               "name": "JsonValue"
             },
-            "description": "A JSON object of at most 64 KiB; replaces the stored record."
+            "description": "A JSON object of at most 1 MiB; replaces the stored record. A larger one is refused with operation.failed, details.extra {reason_code: record_too_large, bytes, limit}, and writes nothing; the same record is refused again. One of record and patch."
+          },
+          "patch": {
+            "required": false,
+            "type": {
+              "kind": "ref",
+              "name": "JsonValue"
+            },
+            "description": "What changed (window-record-patch-v1): {set: {field: value}, unset: [field], selected_tabs: {set: {pane: tab}, remove: [pane]}, workspace_keys: {remove: [key], insert: [{key, before: key or null}]}}. At most 64 KiB and 1024 list operations; the record's lists have no size limit. The result's record is the record without its lists."
           },
           "expected_revision": {
             "required": false,

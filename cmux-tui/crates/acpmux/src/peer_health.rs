@@ -191,11 +191,29 @@ pub(crate) fn wire(v: &Value) -> Value {
     // pick's skip (`placement::claude_signin_refusal`) never saw it and sent fleet-arm helpers
     // to hosts whose every turn failed `joined.remote_origin_no_sign_in` (2026-11-29 13:15Z,
     // two lane hosts). Only the one fixed shape, said only when so.
-    if v.pointer("/signIn/claude/remote") == Some(&Value::Bool(false)) {
+    //
+    // A Claude whose turns here fail on its sign-in or its model route (the census's `state`,
+    // `placement::sign_in`) travels as the same flag: the hub's `MeshHostHealth.signIn` takes
+    // only that shape, and a host whose turns all fail takes no Claude start either. 2026-12-06:
+    // `new --machine auto` put 7 Claude lanes on a hub-listed host whose model route refuses it
+    // (a 403 on every call); its census said `signedOut` after the first turn, but the book never
+    // carried it, so every later pick chose it again and every turn failed for an hour.
+    if claude_cannot_run(v) {
         out.insert("signIn".into(), json!({"claude": {"remote": false}}));
     }
     let out = Value::Object(out);
     if out.to_string().len() > WIRE_BYTES { Value::Object(Default::default()) } else { out }
+}
+
+/// Whether reading `v` says a Claude started here from another machine cannot run: no sign-in
+/// for it (`signIn.claude.remote: false`), or the census's fresh evidence that Claude's turns
+/// here fail on their sign-in or model route (`signIn.claude.state`, `placement::sign_in`).
+pub(crate) fn claude_cannot_run(v: &Value) -> bool {
+    v.pointer("/signIn/claude/remote") == Some(&Value::Bool(false))
+        || matches!(
+            v.pointer("/signIn/claude/state").and_then(Value::as_str),
+            Some("signedOut" | "expired")
+        )
 }
 
 /// A build id as the hub's `MeshHostHealth.build` takes it: each run of whitespace becomes one `+`

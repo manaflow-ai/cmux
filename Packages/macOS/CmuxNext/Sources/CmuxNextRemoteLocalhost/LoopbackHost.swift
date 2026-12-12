@@ -69,18 +69,77 @@ extension IPv4Address {
 }
 
 extension IPv6Address {
-    /// IPv6 loopback and unspecified, plus their IPv4-mapped forms
+    /// Extracts an embedded IPv4 address from IPv4-mapped (`::ffff:0:0/96`), IPv4-translated
+    /// (`::ffff:0:0:0/96`), NAT64 well-known (`64:ff9b::/96`), 6to4 (`2002::/16`), or deprecated
+    /// IPv4-compatible (`::/96`, excluding `::` and `::1`) forms.
+    fileprivate var embeddedIPv4: IPv4Address? {
+        if let mapped = asIPv4 { return mapped }
+        let b = [UInt8](rawValue)
+        guard b.count == 16 else { return nil }
+        let zero: (Int) -> Bool = { end in b.prefix(end).allSatisfy { $0 == 0 } }
+        if zero(10), b[10] == 0xFF, b[11] == 0xFF { return IPv4Address(Data(b[12..<16])) }
+        if zero(8), b[8] == 0xFF, b[9] == 0xFF, b[10] == 0, b[11] == 0 { return IPv4Address(Data(b[12..<16])) }
+        if b[0] == 0x00, b[1] == 0x64, b[2] == 0xFF, b[3] == 0x9B, b[4..<12].allSatisfy({ $0 == 0 }) {
+            return IPv4Address(Data(b[12..<16]))
+        }
+        if b[0] == 0x20, b[1] == 0x02 { return IPv4Address(Data(b[2..<6])) }
+        if zero(12), !(b[12] == 0 && b[13] == 0 && b[14] == 0 && b[15] <= 1) {
+            return IPv4Address(Data(b[12..<16]))
+        }
+        return nil
+    }
+
+    /// IPv6 loopback and unspecified, plus their embedded IPv4 forms
     /// (`IPv4Address.isLocalOnly`).
     var isLocalOnly: Bool {
         if isLoopback || self == .any { return true }
-        if let mapped = asIPv4 { return mapped.isLoopback || mapped == .any }
+        if let embedded = embeddedIPv4 { return embedded.isLocalOnly }
         return false
     }
 
     /// `::1`, or an IPv4-mapped `127.0.0.0/8` address.
-    fileprivate var isLoopbackOrMappedLoopback: Bool {
+    var isLoopbackOrMappedLoopback: Bool {
         if isLoopback { return true }
         if let mapped = asIPv4 { return mapped.rawValue.first == 127 }
         return false
+    }
+}
+
+extension IPv4Address {
+    /// A private-network or special-use address of this Mac's surroundings: RFC 1918, link-local,
+    /// shared address space (100.64.0.0/10, Tailscale), benchmarking/VPN (198.18.0.0/15),
+    /// special/documentation ranges, and the rest of ``isLocalOnly``. A Cloud machine's page that
+    /// loads other sites from this Mac (``CloudBrowserEgress/automatic``) never reaches these.
+    var isPrivateNetwork: Bool {
+        let b = [UInt8](rawValue)
+        guard b.count == 4 else { return false }
+        return isLocalOnly
+            || b[0] == 10
+            || (b[0] == 172 && (16...31).contains(b[1]))
+            || (b[0] == 192 && b[1] == 168)
+            || (b[0] == 169 && b[1] == 254)
+            || (b[0] == 100 && (64...127).contains(b[1]))
+            || (b[0] == 198 && (18...19).contains(b[1]))
+            || (b[0] == 192 && b[1] == 0 && (b[2] == 0 || b[2] == 2))
+            || (b[0] == 198 && b[1] == 51 && b[2] == 100)
+            || (b[0] == 203 && b[1] == 0 && b[2] == 113)
+            || b[0] >= 224
+    }
+}
+
+extension IPv6Address {
+    /// ``IPv4Address/isPrivateNetwork`` for IPv6: link-local fe80::/10, deprecated site-local
+    /// fec0::/10, unique local fc00::/7, multicast, NAT64 local-use 64:ff9b:1::/48, discard
+    /// 100::/64, and embedded IPv4 forms (mapped, translated, NAT64, 6to4).
+    var isPrivateNetwork: Bool {
+        if isLocalOnly { return true }
+        if let embedded = embeddedIPv4 { return embedded.isPrivateNetwork }
+        let b = [UInt8](rawValue)
+        guard b.count == 16 else { return false }
+        return (b[0] == 0xFE && (b[1] & 0xC0 == 0x80 || b[1] & 0xC0 == 0xC0))
+            || b[0] & 0xFE == 0xFC
+            || b[0] == 0xFF
+            || (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF && b[3] == 0x9B && b[4] == 0x00 && b[5] == 0x01)
+            || (b[0] == 0x01 && b[1] == 0x00 && b[2..<8].allSatisfy { $0 == 0 })
     }
 }

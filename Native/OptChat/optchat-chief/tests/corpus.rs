@@ -230,11 +230,13 @@ fn run_inbox(case: &Value) -> Result<Outcome, String> {
         h.settle();
     }
     let all: Vec<Message> = owner.lock().unwrap().messages.clone();
+    // A reply's line opens with its parent's excerpt (`[replying to #3 (mux): All
+    // green.]`): that quotes the parent, it is no wake of the parent's own.
     let logged: Vec<String> = h
         .log()
         .into_iter()
         .filter(|(k, _)| k == "user")
-        .map(|(_, t)| t)
+        .map(|(_, t)| without_reply_headers(&t))
         .collect();
     let woke: BTreeSet<String> = all
         .iter()
@@ -260,6 +262,22 @@ fn run_inbox(case: &Value) -> Result<Outcome, String> {
             detail: format!("woke {woke:?}"),
         }]
     })
+}
+
+/// `text` without its `[replying to ...]` headers (the excerpt inside one
+/// holds no `]`: `clean_reply_inline` strips brackets).
+fn without_reply_headers(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("[replying to ") {
+        out.push_str(&rest[..at]);
+        rest = match rest[at..].find(']') {
+            Some(end) => &rest[at + end + 1..],
+            None => "",
+        };
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `turn-text`: each turn (turn_started to turn_end or turn_error) of the

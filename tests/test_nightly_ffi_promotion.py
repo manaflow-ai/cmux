@@ -69,6 +69,54 @@ class WiringTest(unittest.TestCase):
         self.assertIn("--check-only", body)
         self.assertIn('--rev "$1"', body)
 
+    def test_golden_compile_is_asked_before_the_ffi_pin(self) -> None:
+        """The golden read is one cached status; the FFI pin walks two crate graphs (ask-5042ba4087).
+
+        Most commits a busy tick refuses have no golden compile yet, and each paid for the FFI check first.
+        """
+        text = REQUEST.read_text()
+        body = text[text.index("request() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertLess(body.index("golden_allows_promotion \"$1\""), body.index("ffi_pin_current \"$1\""))
+
+
+class TreeKeyCacheTest(unittest.TestCase):
+    """Every request call keyed each commit above nightly-next again; a tick asking ten commits did it ten times."""
+
+    def test_every_tree_key_goes_through_the_cached_helper(self) -> None:
+        text = REQUEST.read_text()
+        helper = text[text.index("tree_key() {"):]
+        helper = helper[:helper.index("\n}\n")]
+        rest = text.replace(helper, "")
+        calls = [l for l in rest.splitlines() if "cmux_tui_tree_key.py" in l and not l.lstrip().startswith("#")]
+        self.assertEqual([l for l in calls if "git hash-object" not in l], [])
+
+    def _run(self, cache: Path, repo: Path, sha: str) -> str:
+        text = REQUEST.read_text()
+        start = text.index('tree_key_cache=""')
+        end = text.index("\n}\n", text.index("tree_key() {")) + 3
+        script = f'repo_root={repo}\n' + text[start:end] + f'tree_key {sha}\n'
+        run = subprocess.run(["bash", "-c", script], capture_output=True, text=True, cwd=repo,
+                             env={**os.environ, "GH_TICK_CACHE": str(cache)})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run.stdout.strip()
+
+    def test_a_key_is_computed_once_per_commit_and_key_script(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo, cache, count = tmp_path / "repo", tmp_path / "cache", tmp_path / "count"
+            (repo / "scripts/ci").mkdir(parents=True)
+            key_script = repo / "scripts/ci/cmux_tui_tree_key.py"
+            key_script.write_text(f"open({str(count)!r}, 'a').write('x')\nprint('a' * 40)\n")
+            sha = "1" * 40
+            self.assertEqual(self._run(cache, repo, sha), "a" * 40)
+            self.assertEqual(self._run(cache, repo, sha), "a" * 40)
+            self.assertEqual(count.read_text(), "x")
+            # A key script that keys differently reads none of the old one's answers.
+            key_script.write_text(f"open({str(count)!r}, 'a').write('x')\nprint('b' * 40)\n")
+            self.assertEqual(self._run(cache, repo, sha), "b" * 40)
+            self.assertEqual(count.read_text(), "xx")
+
 
 class TipPinDeepenTests(unittest.TestCase):
     def test_a_shallow_checkout_deepens_only_its_own_commit(self) -> None:

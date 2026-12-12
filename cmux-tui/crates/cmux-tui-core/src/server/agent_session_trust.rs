@@ -35,16 +35,16 @@
 //! `agent_session.home_unconfirmed` otherwise), so one click never trusts a
 //! whole home folder.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::agent_session_link::{AcpmuxSocket, LinkError};
 use super::agent_session_start::app_tab::{app_host_valid, app_tab_startable};
-use super::agent_session_start::{connect, store_host, vm_word};
-use super::{MessageWriter, Refusal, SurfaceId, ok, refuse};
+use super::agent_session_start::{acpmux_reason, connect, store_host, vm_word};
+use super::{MessageWriter, Refusal, SurfaceId, ok, refuse, refuse_with_data};
 use crate::mux::Mux;
 use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
 use crate::server::remote_relay::MuxRemoteRelayExt;
@@ -121,7 +121,7 @@ pub(super) fn trust(
     mux: &Arc<Mux>,
     client: u64,
     id: Option<Value>,
-    socket: PathBuf,
+    socket: AcpmuxSocket,
     params: TrustParams,
     writer: &MessageWriter,
 ) -> bool {
@@ -148,7 +148,10 @@ pub(super) fn trust(
             drop(slot);
             match result {
                 Ok(data) => ok(&worker_writer, worker_id, data),
-                Err(refusal) => refuse(&worker_writer, worker_id, refusal),
+                Err(TrustRefused(refusal, Some(reason))) => {
+                    refuse_with_data(&worker_writer, worker_id, refusal, json!({"reason": reason}))
+                }
+                Err(TrustRefused(refusal, None)) => refuse(&worker_writer, worker_id, refusal),
             }
         });
     if spawned.is_err() {
@@ -182,20 +185,18 @@ pub(super) fn own_agent_tab(mux: &Mux, surface: SurfaceId) -> bool {
 /// shared with `agent-session-start`: `/` and the folders above this user's
 /// home folder are refused, the home folder needs `home_confirmed`. Fails
 /// closed: with no home folder known, every folder needs `home_confirmed`.
+/// The rule itself is `cmux_agent_pane_policy::home_rule`, which acpmux's
+/// `acp.trust.set` from a phone, a Web client or a peer also applies.
 pub(super) fn home_rule(cwd: &str, home_confirmed: bool) -> Result<(), Refusal> {
+    use cmux_agent_pane_policy::home_rule::{HomeRefusal, judge};
     let canonical = |path: &std::path::Path| std::fs::canonicalize(path).ok();
     // A folder that does not exist is acpmux's to refuse.
     let Some(cwd) = canonical(cwd.as_ref()) else { return Ok(()) };
-    if cwd.parent().is_none() {
-        return Err(Refusal::AboveHome);
-    }
-    let Some(home) = crate::platform::home_dir().and_then(|home| canonical(&home)) else {
-        return if home_confirmed { Ok(()) } else { Err(Refusal::HomeUnconfirmed) };
-    };
-    if cwd == home {
-        return if home_confirmed { Ok(()) } else { Err(Refusal::HomeUnconfirmed) };
-    }
-    if home.starts_with(&cwd) { Err(Refusal::AboveHome) } else { Ok(()) }
+    let home = crate::platform::home_dir().and_then(|home| canonical(&home));
+    judge(&cwd, home.as_deref(), home_confirmed).map_err(|refusal| match refusal {
+        HomeRefusal::AboveHome => Refusal::AboveHome,
+        HomeRefusal::HomeUnconfirmed => Refusal::HomeUnconfirmed,
+    })
 }
 
 /// Whether a call runs on the caller's own Cloud VM: the machine kind gate
@@ -336,11 +337,24 @@ pub(super) fn routed(
         return Err(fail(Refusal::UnknownTab));
     }
     let socket = mux.control_clients().agent_sessions.socket().ok_or(fail(Refusal::Unavailable))?;
+    // A phone's daemon lane sends this as a page request too: its link names the phone.
+    let socket = AcpmuxSocket::for_client(mux, client, socket);
     let Some(_slot) = CallSlot::take() else { return Err(fail(Refusal::Limit)) };
-    run(mux, &socket, &params).map_err(fail)
+    run(mux, &socket, &params).map_err(|TrustRefused(refusal, _)| fail(refusal))
 }
 
-fn run(mux: &Mux, socket: &std::path::Path, params: &TrustParams) -> Result<Value, Refusal> {
+/// A trust call's refusal, with acpmux's reason code when acpmux refused it (`data.reason`, as a
+/// start's refusal keeps it): `trust.remote` for a trust answer from a connection acpmux holds to
+/// the Web's rules, such as a paired phone's lane with Full access off (T45).
+struct TrustRefused(Refusal, Option<String>);
+
+impl From<Refusal> for TrustRefused {
+    fn from(refusal: Refusal) -> Self {
+        Self(refusal, None)
+    }
+}
+
+fn run(mux: &Mux, socket: &AcpmuxSocket, params: &TrustParams) -> Result<Value, TrustRefused> {
     if params.level.as_deref() == Some("trusted") {
         home_rule(&params.cwd, params.home_confirmed)?;
     }
@@ -354,7 +368,13 @@ fn run(mux: &Mux, socket: &std::path::Path, params: &TrustParams) -> Result<Valu
             link.call("acp.trust.set", json!({"cwd": params.cwd, "level": level}), CALL_TIMEOUT)
         }
     }
-    .map_err(Refusal::of);
+    .map_err(|error| {
+        let reason = match &error {
+            LinkError::Rpc(_, data) => acpmux_reason(data),
+            _ => None,
+        };
+        TrustRefused(Refusal::of(error), reason)
+    });
     link.close();
     result
 }

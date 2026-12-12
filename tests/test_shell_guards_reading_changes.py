@@ -18,6 +18,11 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import shell_guards_reading_changes as step  # noqa: E402
 
 
+def _workflows_checking_out(name: str) -> list[str]:
+    """The workflows whose checkouts still name the committed map `name`."""
+    return sorted(p.name for p in (ROOT / ".github" / "workflows").glob("*.yml") if name in p.read_text())
+
+
 def tree(files: dict[str, str]) -> Path:
     root = Path(tempfile.mkdtemp())
     for name, text in files.items():
@@ -85,9 +90,48 @@ class SelectTests(unittest.TestCase):
         self.assertTrue(all(g in r for g, r in step.reads().items()), "a guard must route on its own file")
 
     def test_the_step_inputs_are_exactly_the_derived_reads(self) -> None:
-        self.assertEqual((ROOT / step.INPUTS).read_text(), step.render(),
-                         f"{step.INPUTS} drifted from what the shell guards read: "
-                         "python3 scripts/ci/shell_guards_reading_changes.py --write")
+        """The table builds the step's `inputs_from` from the tree as it loads (ci_steps.BUILT_INPUTS): its inputs
+        are its own plus exactly what the guards read, with no committed copy to drift."""
+        import ci_steps
+        table_step = ci_steps.load().steps["shell-guards-reading-changes"]
+        self.assertEqual(table_step.inputs_from, step.INPUTS)
+        own = tuple(ci_steps.own_inputs("shell-guards-reading-changes"))
+        self.assertEqual(table_step.inputs, own + tuple(step.derived_inputs()))
+
+    def test_the_map_is_built_where_it_is_used_never_committed(self) -> None:
+        """Leo, 2026-10-21: "don't commit generatable files". The committed copy drifted on every base merge and
+        refused the pull request until someone ran --write by hand (cmux#75659 three times in six hours)."""
+        tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", step.INPUTS],
+                                 capture_output=True, text=True, check=True).stdout
+        readers = _workflows_checking_out(step.INPUTS)
+        self.assertEqual(readers, [], f"{step.INPUTS} is built by ci_steps.load; no workflow checks it out (BUILT_INPUTS_SPARSE)")
+        self.assertEqual(tracked, "", f"{step.INPUTS} is built by ci_steps.load; take it out of git")
+        ignored = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", "--no-index", step.INPUTS])
+        self.assertEqual(ignored.returncode, 0, f"{step.INPUTS} (--write's output) belongs in .gitignore")
+
+    def test_a_built_map_is_cached_by_the_tree_and_never_stale(self) -> None:
+        """ci_steps.built_inputs reads a tree it built before from BUILT_INPUTS_CACHE; any edit, committed or not,
+        is a new key, so the map is never older than the tree."""
+        import ci_steps
+        from unittest import mock
+        root = tree({".github/workflows/ci-guards.yml": WORKFLOW, "tests/test_a.sh": "cat docs/one.md\n",
+                     "tests/test_b.sh": "true\n", "docs/one.md": "x", "docs/two.md": "y",
+                     "scripts/ci/shell_guards_reading_changes.py":
+                         (ROOT / "scripts/ci/shell_guards_reading_changes.py").read_text()})
+        cache = Path(tempfile.mkdtemp())
+        name = "ci/shell-guard-reads.txt"
+        with mock.patch.object(ci_steps, "BUILT_INPUTS_CACHE", cache), \
+                mock.patch.dict(ci_steps._built_inputs, clear=True):
+            first = ci_steps.built_inputs(name, root)
+            self.assertIn("docs/one.md", first)
+            self.assertEqual(len(list(cache.glob("*.txt"))), 1)
+            ci_steps._built_inputs.clear()
+            self.assertEqual(ci_steps.built_inputs(name, root), first)
+            (root / "tests/test_a.sh").write_text("cat docs/two.md\n")  # not even staged
+            ci_steps._built_inputs.clear()
+            second = ci_steps.built_inputs(name, root)
+            self.assertIn("docs/two.md", second)
+            self.assertNotIn("docs/one.md", second)
 
     def test_the_step_routes_by_a_derived_read_on_a_pull_request(self) -> None:
         import ci_steps

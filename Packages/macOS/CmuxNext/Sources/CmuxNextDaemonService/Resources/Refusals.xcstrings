@@ -34350,6 +34350,138 @@
         }
       }
     },
+    "refusal.daemon.outOfTerminals": {
+      "comment": "A reason after '<action> did not apply: ': the machine (this Mac or a remote one) could not open a new terminal because all of its pseudo-terminals are in use. Lowercase fragment.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the machine has too many terminals open; close some and try again"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يحتوي الجهاز على عدد كبير جدًا من الطرفيات المفتوحة؛ أغلق بعضها وحاول مرة أخرى"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "na računaru je otvoreno previše terminala; zatvorite neke i pokušajte ponovo"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "maskinen har for mange terminaler åbne; luk nogle og prøv igen"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "auf dem Rechner sind zu viele Terminals geöffnet; schließe einige und versuche es erneut"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "la máquina tiene demasiadas terminales abiertas; cierra algunas e inténtalo de nuevo"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "la machine a trop de terminaux ouverts ; fermez-en quelques-uns et réessayez"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "la macchina ha troppi terminali aperti; chiudine alcuni e riprova"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このマシンで開いているターミナルが多すぎます。いくつか閉じてからもう一度お試しください"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ម៉ាស៊ីនមានទែមីណាល់បើកច្រើនពេក សូមបិទខ្លះ ហើយព្យាយាមម្ដងទៀត"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 컴퓨터에 열린 터미널이 너무 많습니다. 일부를 닫고 다시 시도하세요"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "maskinen har for mange terminaler åpne; lukk noen og prøv igjen"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "na maszynie jest otwartych zbyt wiele terminali; zamknij kilka i spróbuj ponownie"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a máquina tem terminais demais abertos; feche alguns e tente novamente"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "на машине открыто слишком много терминалов; закройте некоторые и повторите попытку"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เครื่องนี้เปิดเทอร์มินัลไว้มากเกินไป ปิดบางส่วนแล้วลองอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "makinede çok fazla terminal açık; bazılarını kapatıp yeniden deneyin"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "на машині відкрито забагато терміналів; закрийте деякі й спробуйте ще раз"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "máy có quá nhiều terminal đang mở; hãy đóng bớt rồi thử lại"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台机器打开的终端过多；请关闭一些后重试"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台機器開啟的終端機過多；請關閉一些後再試一次"
+          }
+        }
+      }
+    },
     "refusal.daemon.timedOut": {
       "comment": "A reason after '<action> did not apply: ': cmux-tui did not answer the request within its deadline, so the change may still apply later. Full sentence; no retry advice (a retry could apply it twice).",
       "extractionState": "manual",
@@ -36322,6 +36454,270 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "cmux 的背景服務比此 App 更新。請更新 cmux 以重新連線。"
+          }
+        }
+      }
+    },
+    "handlers.refusal.dockConfigBroken": {
+      "comment": "Refusal: the Dock sidebar's dock.json does not load (cmux#74660); the Dock opens one terminal instead.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dock.json has an error, so the Dock opened with one terminal."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يحتوي dock.json على خطأ، لذا فُتح Dock بطرفية واحدة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "dock.json sadrži grešku, pa se Dock otvorio s jednim terminalom."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "dock.json indeholder en fejl, så Dock åbnede med én terminal."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "dock.json enthält einen Fehler, daher wurde das Dock mit einem Terminal geöffnet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "dock.json tiene un error, así que el Dock se abrió con una sola terminal."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "dock.json contient une erreur : le Dock s’est ouvert avec un seul terminal."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "dock.json contiene un errore, quindi il Dock si è aperto con un solo terminale."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dock.json にエラーがあるため、Dock はターミナル 1 つで開きました。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "dock.json មានកំហុស ដូច្នេះ Dock បានបើកជាមួយទែមីណាល់មួយ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "dock.json에 오류가 있어 Dock이 터미널 하나로 열렸습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "dock.json inneholder en feil, så Dock åpnet med én terminal."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "dock.json zawiera błąd, więc Dock otworzył się z jednym terminalem."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O dock.json tem um erro, então o Dock abriu com um único terminal."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "В dock.json есть ошибка, поэтому Dock открылся с одним терминалом."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "dock.json มีข้อผิดพลาด Dock จึงเปิดพร้อมเทอร์มินัลเดียว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "dock.json bir hata içeriyor, bu yüzden Dock tek bir terminalle açıldı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "У dock.json є помилка, тому Dock відкрився з одним терміналом."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "dock.json có lỗi nên Dock đã mở với một terminal."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "dock.json 有错误，因此 Dock 仅打开了一个终端。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "dock.json 有錯誤，因此 Dock 只開啟了一個終端機。"
+          }
+        }
+      }
+    },
+    "windowDock.dockWorkspaceName": {
+      "comment": "Name of the workspace Toggle Right Dock (Cmd-Opt-B) opens as the Dock sidebar (cmux#74660). Dock is the feature's name, as classic cmux's right sidebar showed it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
           }
         }
       }

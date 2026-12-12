@@ -59,10 +59,10 @@ import Testing
         ((try? String(contentsOf: record, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
     }
 
-    static func until(_ condition: @MainActor () -> Bool) async {
+    static func until(_ condition: @MainActor () -> Bool) async throws {
         while !condition() {
             await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
+            try await Task.sleep(for: .milliseconds(10))
         }
     }
 
@@ -96,7 +96,7 @@ import Testing
         defer { host.stop() }
         host.follow(allowed: { toggle.on })
         host.accountChanged(account)
-        await until { host.phase == .online }
+        try await until { host.phase == .online }
         try await body(host, toggle, record, workspace)
     }
 
@@ -113,7 +113,7 @@ import Testing
     @Test func turningConnectionsOffSaysSoBeforeHostdStops() async throws {
         try await Self.serving { _, toggle, record, _ in
             toggle.on = false
-            await Self.until { Self.said(record).last == "EOF" }
+            try await Self.until { Self.said(record).last == "EOF" }
             #expect(Self.said(record) == ["going_offline:connections_off", "EOF"])
         }
     }
@@ -123,7 +123,7 @@ import Testing
         try await Self.serving { host, _, record, _ in
             host.signOutStarted()
             host.accountChanged(nil)
-            await Self.until { Self.said(record).last == "EOF" }
+            try await Self.until { Self.said(record).last == "EOF" }
             #expect(Self.said(record) == ["going_offline:signed_out", "EOF"])
         }
     }
@@ -146,7 +146,7 @@ import Testing
             await host.quitting()
             #expect(Self.said(record) == ["going_offline:quit"])
             host.stop()
-            await Self.until { Self.said(record).last == "EOF" }
+            try await Self.until { Self.said(record).last == "EOF" }
             #expect(Self.said(record) == ["going_offline:quit", "EOF"])
         }
     }
@@ -156,10 +156,10 @@ import Testing
     @Test func theMacGoingToSleepSaysSoAndKeepsHostd() async throws {
         try await Self.serving { host, _, record, workspace in
             workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
-            await Self.until { Self.said(record) == ["going_offline:sleep"] }
+            try await Self.until { Self.said(record) == ["going_offline:sleep"] }
             #expect(host.phase == .online)
             workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
-            await Self.until { Self.lines(record).contains(#"{"type":"network_changed"}"#) }
+            try await Self.until { Self.lines(record).contains(#"{"type":"network_changed"}"#) }
             #expect(Self.said(record) == ["going_offline:sleep"])
         }
     }

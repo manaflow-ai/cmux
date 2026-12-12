@@ -28,7 +28,7 @@ class Clock:
         self.t += s
 
 
-def run(answers, wait=1500, no_record=600, per_read=5):
+def run(answers, wait=1500, no_record=600, per_read=5, queued_max=0, phase=""):
     """answers: list of (code, body[, Retry-After[, seconds the read takes]]), the last repeated."""
     clock = Clock()
     urls = []
@@ -39,7 +39,8 @@ def run(answers, wait=1500, no_record=600, per_read=5):
         clock.t += answer[3] if len(answer) > 3 else per_read
         return answer[:3]
 
-    word, why = f.read(SHA, REPO, "12", wait, no_record, fetch=fetch, now=clock.now, sleep=clock.sleep)
+    word, why = f.read(SHA, REPO, "12", wait, no_record, fetch=fetch, now=clock.now, sleep=clock.sleep,
+                       queued_max=queued_max, phase=phase)
     return word, why, urls, clock.t
 
 
@@ -70,6 +71,26 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(word, "pending")
         self.assertIn("no verdict in 1500", why)
         self.assertGreaterEqual(t, 1490)
+
+    def test_a_record_queued_past_queued_max_hands_back_to_the_compile(self):
+        word, why, _, t = run([(200, rec("queued"))], wait=1200, no_record=60, queued_max=180)
+        self.assertEqual(word, "none")
+        self.assertIn("stayed queued", why)
+        self.assertLess(t, 300)
+
+    def test_a_running_record_is_still_waited_for_with_queued_max(self):
+        word, _, _, t = run([(200, rec("queued")), (200, rec("running"))], wait=1200, no_record=60, queued_max=180)
+        self.assertEqual(word, "pending")
+        self.assertGreaterEqual(t, 1190)
+
+    def test_queued_then_running_then_pass_is_the_verdict(self):
+        word, _, _, _ = run([(200, rec("queued")), (200, rec("running")), (200, rec("pass"))], queued_max=180)
+        self.assertEqual(word, "pass")
+
+    def test_without_queued_max_a_queued_record_waits_all_of_wait(self):
+        word, _, _, t = run([(200, rec("queued"))], wait=1200, no_record=60)
+        self.assertEqual(word, "pending")
+        self.assertGreaterEqual(t, 1190)
 
     def test_a_deadline_after_a_lost_record_is_none_not_pending(self):
         # cmux#67148 read "none (... (tip check running))" at the deadline and went red: running is pending, but a
@@ -159,6 +180,30 @@ class ReadTest(unittest.TestCase):
         word, _ = f.read(SHA, REPO, "12", 1500, 600, fetch=fetch, now=clock.now, sleep=sleep)
         self.assertEqual(word, "pass")
         self.assertEqual(sleeps, [45, 45])
+
+    def test_only_rust_fast_gate_has_short_busy_budget(self):
+        answers = [(503, None, 120)]
+        for phase in set(f.PHASES) - {"fast-compile-rust"}:
+            with self.subTest(phase=phase):
+                word, _, _, t = run(answers, wait=1200, per_read=0, phase=phase)
+                self.assertEqual((word, t), ("none", 960))
+        word, why, urls, t = run(answers, wait=1200, no_record=60, queued_max=180, per_read=0,
+                                 phase="fast-compile-rust")
+        self.assertEqual((word, t, len(urls)), ("none", 180, 2))
+        self.assertIn("busy for 180 s", why)
+
+    def test_transient_error_does_not_reset_short_busy_budget(self):
+        answers = [(503, None, 120), (502, None), (429, None, 120)]
+        word, why, _, t = run(answers, wait=1200, per_read=0, phase="fast-compile-rust")
+        self.assertEqual((word, t), ("none", 180))
+        self.assertIn("busy for 180 s", why)
+
+    def test_busy_does_not_trigger_short_fallback_after_running(self):
+        phase = "fast-compile-rust"
+        answers = [(200, rec("running", configuration=phase)), *([(503, None, 60)] * 4),
+                   (200, rec("fail", configuration=phase))]
+        word, _, _, t = run(answers, wait=1200, per_read=0, phase=phase)
+        self.assertEqual((word, t), ("fail", 270))
 
     def test_busy_without_retry_after_backs_off_to_two_minutes(self):
         clock, sleeps = Clock(), []
@@ -275,28 +320,19 @@ class ReadTest(unittest.TestCase):
             self.assertEqual(f.main(["--sha", SHA, "--repo", REPO, "--phase", "test-compile", "--wait", "0"]), 0)
         self.assertEqual(out.getvalue().strip(), "none")
 
-    def test_the_workflow_skips_only_a_push_whose_head_moved(self):
-        w = (Path(__file__).resolve().parents[3] / ".github/workflows/cmux-next.yml").read_text()
-        i = w.index('if [[ "$word" == superseded && -z "${PR:-}" ]]; then')
-        block = w[i:w.index("status=0", i)]
-        self.assertIn('"$head" != "$REF"', block)
-        self.assertIn("verdict=superseded", block)
-        self.assertIn("word=none", block)  # a head that did not move, or no answer, compiles as before
-
 class WorkflowCallsIt(unittest.TestCase):
     def test_every_stub_call_runs_without_gnu_timeout(self):
         # Mac runners have no GNU timeout: "timeout: command not found" made every stub word "none", so each
         # head compiled twice (2026-11-21 from 18Z). The script bounds its own wait (--wait) and the job has
         # timeout-minutes.
-        wf = Path(__file__).resolve().parents[3] / ".github/workflows/cmux-next.yml"
-        calls = [l for l in wf.read_text().splitlines() if "python3 scripts/ci/fleet_compile_result.py" in l]
+        # The calls left cmux-next.yml for the fast gates and fleet workflows, so every workflow is read.
+        wfs = (Path(__file__).resolve().parents[3] / ".github/workflows").glob("*.yml")
+        calls = [l for wf in wfs for l in wf.read_text().splitlines() if "scripts/ci/fleet_compile_result.py" in l]
         self.assertTrue(calls)
         for line in calls:
             self.assertNotRegex(line, r"\btimeout\s+\d", line.strip())
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class LandTierTest(unittest.TestCase):
@@ -330,3 +366,7 @@ class LandTierTest(unittest.TestCase):
         word, _why, urls, _took = self.read([(200, rec("pass", configuration="debug"), None)], tier=False)
         self.assertEqual(word, "pass")
         self.assertNotIn("tier=", urls[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -10,8 +10,14 @@ import Testing
 /// which holds them in memory with a TTL for that chat only (acpmux `chat_secrets.rs`, its own tests).
 @MainActor @Suite(.serialized)
 struct ChatSecretsDeliveryTests {
+    /// The app's services and an action context over them.
+    static func fixture() -> (services: AppServices, context: AppActionContext) {
+        let services = MachineIconTests.services()
+        return (services, AppActionContext(services: services))
+    }
+
     @Test func theActionIsACLIVerbOnOneChatThatAnswersWithItsResult() throws {
-        let descriptor = try #require(ActionRegistry(catalog: CloudCLITargetTests.fixture().services.registry.descriptors)
+        let descriptor = try #require(ActionRegistry(catalog: Self.fixture().services.registry.descriptors)
             .descriptor(for: "agentPane.deliverSecrets"))
         #expect(descriptor.cliName == "agent deliver-secrets")
         #expect(descriptor.targets.contains(.agentChat))
@@ -20,14 +26,14 @@ struct ChatSecretsDeliveryTests {
     }
 
     @Test func anAgentChatTargetNamesItsSession() {
-        let f = CloudCLITargetTests.fixture()
+        let f = Self.fixture()
         let target = ActionTargetRef(kind: .agentChat, id: "sess-42")
         #expect(CloudHandlers.chatSession(ActionInvocation(target: target, origin: .cli), f.context) == "sess-42")
         #expect(CloudHandlers.chatSession(ActionInvocation(target: ActionTargetRef(kind: .agentChat, id: ""), origin: .cli), f.context) == nil)
     }
 
     @Test func namesAreRequiredAndABadRepoIsRefusedBeforeAnythingIsRead() {
-        let f = CloudCLITargetTests.fixture()
+        let f = Self.fixture()
         let target = ActionTargetRef(kind: .agentChat, id: "sess-42")
         #expect(throws: ActionFailure(message: CloudStrings.secretNamesRequired)) {
             try CloudHandlers.deliverSecretsToChat(ActionInvocation(target: target, origin: .cli), f.context)

@@ -56,7 +56,7 @@ enum TabMoves {
         let id = StripTabID(tab.id), store = services.daemon(for: pane).store
         source.stripModel.departures.insert(id)
         return { closesPane, completion in
-            let close = closesPane && pane.tabs.isEmpty && !source.stripModel.tabs.contains { $0.id != id && store.tab(idOrResource: $0.id.rawValue) == nil } ? source.showPaneClose() : nil
+            let close = closesPane && pane.tabs.isEmpty && !source.stripModel.tabs.contains { $0.id != id && store.tab(idOrResource: $0.id.rawValue) == nil } ? source.showPaneClose(sizedByDaemon: false) : nil
             return { ok in
                 if !ok { source.stripModel.departures.remove(id) }
                 source.finishPaneClose(close, failed: !ok)
@@ -139,12 +139,12 @@ enum TabMoves {
             return .terminal(opts)
         }
         let completion = depart(tab, services: services)(false, completion)
+        // With `tab-split-client-pane-v1` the new pane shows in this turn, holding the tab, and the layout takes it before the handler returns (``TabSplitCommand``): a key's move and a drag's drop alike.
+        let send = TabSplitCommand(surface: surface, source: from, target: paneHandle, edge: edge, keepFocus: keepFocus, sizing: atomicPolicy, transaction: transaction)
+            .start(on: daemon, respawn: resolvedRespawn, waits: sizing != nil) { connection in try await fallbackSplit(surface, target: paneHandle, edge: edge, connection: connection) }
+        if send.shown { BenchSpans.measure("moveTabToSplit.layout") { services.paneController(for: pane)?.workspace?.applyCurrent() } }
         services.registry.track(Task {
-            let ok = await daemon.request("move-tab-to-split") { connection -> Void in
-                do {
-                    if let resolvedRespawn { try await MoveTabToSplitRespawnRequest(surface: surface, pane: paneHandle, edge: edge, respawn: resolvedRespawn, sizing: atomicPolicy, transaction: echoes ? transaction : nil).send(on: connection) } else { _ = try await connection.moveTabToSplit(surface, pane: paneHandle, edge: edge, keepFocus: keepFocus, sizing: atomicPolicy, transaction: echoes ? transaction : nil) }
-                } catch DaemonError.missingCapabilities where resolvedRespawn == nil { try await fallbackSplit(surface, target: paneHandle, edge: edge, connection: connection) }
-            } != nil
+            let ok = await send.run()
             if ok, let sizing { daemon.whenApplied(transaction) { sizing() } }
             completion(ok)
             return ok ? nil : "move-tab-to-split failed (see the app log)"

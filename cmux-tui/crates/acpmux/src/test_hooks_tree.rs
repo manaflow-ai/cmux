@@ -18,7 +18,7 @@ const KNOWN: &[&str] = &[];
 
 #[test]
 fn the_crate_adds_no_process_wide_test_hook() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = Path::new(crate::manifest_dir());
     let started = Instant::now();
     // A source the check cannot read fails here, naming it, rather than reading as clean.
     let files = rust_files(&dir.join("src")).unwrap_or_else(|e| panic!("{e}")).len();

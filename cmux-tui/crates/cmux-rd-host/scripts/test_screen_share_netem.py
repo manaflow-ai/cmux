@@ -2,6 +2,7 @@
 """Pure CLI-shape checks for the screen-sharing netem probe."""
 import importlib.util
 import io
+import os
 import pathlib
 import types
 import unittest
@@ -251,8 +252,45 @@ class ScreenShareNetemSetupTests(unittest.TestCase):
         root = PATH.parents[4]
         workflow = (root / ".github/workflows/screen-share-drop-gate.yml").read_text(encoding="utf-8")
         runs_on = next(line for line in workflow.splitlines() if line.strip().startswith("runs-on:"))
-        self.assertIn("fromJSON('[\"cmux-linux\",\"cmux-has-netem\"]')", runs_on)
+        route = runs_on.split(" #", 1)[0].strip()
+        self.assertTrue(route.endswith("|| 'cmux-has-netem' }}"), route)
+        self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", route)
         self.assertIn('"$status" -eq 3', workflow, "the step names a setup failure, not a failed drop")
+
+    def test_the_drop_gate_needs_no_password_for_root(self):
+        # AsRoot: the cmux-has-netem VM's sudo asks for a password for anything but tc (run 47981345666).
+        root = PATH.parents[4]
+        workflow = (root / ".github/workflows/screen-share-drop-gate.yml").read_text(encoding="utf-8")
+        for line in workflow.splitlines():
+            if line.strip().startswith("sudo") or " sudo " in line.split("#", 1)[0]:
+                self.fail(f"a sudo the cmux-has-netem VM would ask a password for: {line.strip()}")
+        self.assertIn("scripts/as-root.sh --net python3 cmux-tui/crates/cmux-rd-host/scripts/screen-share-netem.py", workflow)
+        self.assertIn('"$as_root" apt-get update', workflow)
+
+    def test_as_root_runs_the_command_with_its_status(self):
+        import subprocess, tempfile
+        script = PATH.parent / "as-root.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = pathlib.Path(tmp)
+            # No root, no passwordless sudo: the Docker route, with a docker that runs the chroot's command here.
+            (bin_dir / "id").write_text("#!/bin/sh\necho 1001\n")
+            (bin_dir / "sudo").write_text("#!/bin/sh\nexit 1\n")
+            (bin_dir / "docker").write_text(
+                "#!/bin/bash\n"
+                "[ \"$1\" = info ] && exit 0\n"
+                "while [ \"$1\" != chroot ]; do shift; done\n"
+                "shift 2\n"
+                "exec \"$@\"\n"
+            )
+            for name in ("id", "sudo", "docker"):
+                (bin_dir / name).chmod(0o755)
+            env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "KEEP": "two\nlines", "BASH_FUNC_x%%": "() { :; }"}
+            run = subprocess.run(
+                [str(script), "bash", "-c", 'printf "%s|%s|%s" "$KEEP" "$1" "$PWD"; exit 7', "-", "a b"],
+                cwd=tmp, env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(run.returncode, 7, run.stderr)
+            self.assertEqual(run.stdout, f"two\nlines|a b|{os.path.realpath(tmp)}")
 
 
 if __name__ == "__main__":

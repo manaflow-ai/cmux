@@ -159,5 +159,5 @@ test("a folder and a zip dropped on the New Tab page go with the prompt as links
     ["link", "/Users/you/src/app/assets"],
     ["link", "/Users/you/Downloads/build.zip"],
   ]);
-  setComposerSettings({ attachmentView: "strip" });
+  setComposerSettings({ attachmentView: "inline" });
 });

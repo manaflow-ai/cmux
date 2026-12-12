@@ -1398,9 +1398,9 @@ fn wait_for_exit(pid: u32, deadline: Instant) -> Result<(), String> {
         let Ok(pid) = libc::pid_t::try_from(pid) else {
             return Ok(());
         };
-        // SAFETY: signal 0 only checks that the pid exists. EPERM means
-        // another user's process holds the pid now: the owner is gone.
-        while unsafe { libc::kill(pid, 0) } == 0 {
+        // EPERM means another user's process holds the pid now: the owner
+        // is gone. So is a zombie.
+        while cmux_process::pid::running(pid) {
             if Instant::now() >= deadline {
                 return Err(crate::localization::catalog().local_server.stop_timeout.to_string());
             }

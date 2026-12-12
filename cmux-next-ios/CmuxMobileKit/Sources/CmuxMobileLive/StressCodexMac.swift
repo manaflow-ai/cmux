@@ -72,12 +72,18 @@ public actor StressCodexMac {
         /// message, 40 tokens a second for 8 s and then 150 a second (the chat scroll bench's
         /// `longstream` pass; a reader scrolling beside a fast answer).
         case long
+        /// One answer whose blocks are giant (`giant`): a 20 KB paragraph, a 1,200-line code block,
+        /// a 240-row table, a 150-item list and a 60 KB paragraph, about 8 KB a second (the chat
+        /// scroll bench's `giantstream` pass: what showing more of an answer costs as its last
+        /// block grows).
+        case giant
 
         public init(environment value: String?) {
             switch value {
             case "0", "off": self = .off
             case "1", "on": self = .continuous
             case "long": self = .long
+            case "giant": self = .giant
             default: self = .normal
             }
         }
@@ -99,8 +105,12 @@ public actor StressCodexMac {
     /// The folder the recorded turns worked in: each chat's own folder takes its place.
     let recordedCwd: String
     private let speed: Double
+    private static let pageDelay = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_PAGE_DELAY_MS"] ?? "") ?? 0
     /// Earlier turns a chat has when it first opens (`CMUX_MOBILE_STRESS_HISTORY`; nil: two).
     private let history: Int?
+    /// `CMUX_MOBILE_STRESS_PAGE_MS=N`: a read of older records (one with a `beforeSeq`) is answered N ms
+    /// late, as a Mac far away answers it. The chat's opening read is not.
+    private let pageDelayMs = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_PAGE_MS"].flatMap(Int.init) ?? 0
     private var stream: Stream
     /// A set history is a fixed-seed run: the same ids, times and pauses each launch.
     private var fixed: Bool { history != nil }
@@ -220,8 +230,20 @@ public actor StressCodexMac {
             ]))
             await opened(sessionID)
         case "_acpmux/events":
+            // `CMUX_MOBILE_STRESS_PAGE_DELAY_MS=N`: an older page takes that long to come, as it does
+            // from a Mac on a slow link (the transcript's top spinner, `ChatEdgeSpinners`).
+            if Self.pageDelay > 0 { try? await Task.sleep(for: .milliseconds(Self.pageDelay)) }
             let page = self.page(sessionID, params)
-            reply(id, .object(["events": .array(page.events), "hasMore": .bool(page.hasMore)]))
+            let result = JSONValue.object(["events": .array(page.events), "hasMore": .bool(page.hasMore)])
+            if pageDelayMs > 0, params["beforeSeq"]?.numberValue != nil {
+                let wait = pageDelayMs
+                Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(wait))
+                    await self?.reply(id, result)
+                }
+            } else {
+                reply(id, result)
+            }
         case "session/prompt":
             guard sessions[sessionID] != nil else { return fail(id, "no session \(sessionID)") }
             let text = (params["prompt"]?.arrayValue ?? []).compactMap { $0["text"]?.stringValue }.joined(separator: "\n")
@@ -330,8 +352,8 @@ public actor StressCodexMac {
         guard let session = sessions[sessionID], session.turn == nil, session.queue.isEmpty, session.ask == nil,
               !turns.isEmpty else { return }
         // One after another: only turns that end by themselves (an approval would wait for a person).
-        if stream == .long {
-            let turn = Self.longAnswer()
+        if stream == .long || stream == .giant {
+            let turn = stream == .giant ? Self.giantAnswer() : Self.longAnswer()
             start(turn, text: turn.prompt, promptID: nil, reply: nil, in: sessionID)
             return
         }
@@ -445,6 +467,58 @@ public actor StressCodexMac {
             reply(replyID, .object(["stopReason": .string(cancelled ? "cancelled" : "end_turn")]))
         }
         startNext(sessionID)
+    }
+
+    /// One message of five giant blocks, streamed 40 bytes or so at a time, 200 times a second.
+    static func giantAnswer() -> Turn {
+        let words = ["the", "retry", "budget", "is", "**per host**,", "with", "*full jitter*", "between", "attempts;", "`frame.rs`",
+                     "costs", "$5", "and", "$6", "a", "turn,", "a_1", "+", "a_2", "holds,", "snake_case", "stays,", "[the policy](https://example.com/retry)",
+                     "says", "~~never~~", "once."]
+        func prose(_ bytes: Int) -> String {
+            var out = ""
+            var index = 0
+            while out.utf8.count < bytes {
+                out += words[index % words.count] + (index % 23 == 22 ? "\n" : " ")
+                index += 1
+            }
+            return out
+        }
+        var text = "## One answer, five giant blocks\n\n" + prose(20_000) + "\n\n```swift\n"
+        for line in 1...1200 {
+            text += "    let value\(line) = store.rows[\(line)].height + measure(rows[\(line)], width: width) // line \(line)\n"
+        }
+        text += "```\n\n| File | Before | After | Note |\n| --- | ---: | ---: | --- |\n"
+        for row in 1...240 {
+            text += "| `src/store/row\(row).rs` | \(row * 3) ms | \(row) ms | **kept** in place, *row \(row)* |\n"
+        }
+        text += "\n"
+        for item in 1...150 {
+            text += "\(item). The list keeps `row \(item)` where it is, with **one** stable identity and *no* shift.\n"
+            if item % 5 == 0 { text += "   - A nested point under \(item): an update never moves a row the person reads.\n" }
+        }
+        text += "\n" + prose(60_000) + "\n"
+        var records: [JSONValue] = []
+        var chunk = ""
+        func emit() {
+            guard !chunk.isEmpty else { return }
+            let update: JSONValue = .object([
+                "content": .object(["text": .string(chunk), "type": .string("text")]),
+                "messageId": .string("giant_1"), "sessionUpdate": .string("agent_message_chunk"),
+            ])
+            records.append(.object([
+                "dir": .string("in"), "kind": .string("agent_message_chunk"), "pauseMs": .number(5),
+                "msg": .object(["jsonrpc": .string("2.0"), "method": .string("session/update"),
+                                "params": .object(["sessionId": .string(""), "update": update])]),
+            ]))
+            chunk = ""
+        }
+        for character in text {
+            chunk.append(character)
+            if chunk.utf8.count >= 40, character == " " || character == "\n" { emit() }
+        }
+        emit()
+        return Turn(prompt: "bench: one giant answer", records: records, result: .object(["status": .string("completed")]),
+                    afterAllow: nil, afterDecline: nil)
     }
 
     /// One message of `parts` sections streamed a word at a time: 40 a second for 8 s, then 150.
@@ -723,7 +797,8 @@ public enum StressCodexLink {
         _ = NotificationCenter.default.addObserver(forName: StressCodexMac.streamNotification, object: nil, queue: .main) { note in
             let on = note.userInfo?["on"] as? Bool ?? false
             let long = note.userInfo?["long"] as? Bool ?? false
-            Task { @MainActor in await StressCodexLink.mac?.setStream(on ? (long ? .long : .continuous) : .off) }
+            let giant = note.userInfo?["giant"] as? Bool ?? false
+            Task { @MainActor in await StressCodexLink.mac?.setStream(on ? (giant ? .giant : long ? .long : .continuous) : .off) }
         }
         makeMac = {
             StressCodexMac.recorded(speed: speed, history: history, stream: stream) { tabID, activity in

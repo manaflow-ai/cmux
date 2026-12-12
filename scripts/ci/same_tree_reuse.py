@@ -27,6 +27,8 @@ Which jobs may reuse (scripts/ci/same_tree_reuse.json): every job of a pull-requ
 eligible only when its pass is a pure function of the key (`blockers`): no pull_request_target, reusable workflow,
 matrix, outputs, dependents, secrets, write permission, pull request metadata or base ref, checkout of another ref,
 publish/release/live/cloud work, or `always()` judging of other jobs.
+`same_tree_reuse.py check --write --root CMUX` brings the list up to cmux's workflows (`synced`), keeping each
+reason a person wrote.
 
 Cost (last 52 merged PRs before this change, cmux#47096's stack): 6,234 finished PR job-runs, 13,305 job-minutes;
 only 22 minutes ran on a merge tree that already had a green run of the same job (21 of them metadata-triggered
@@ -285,6 +287,34 @@ def check(root: Path, config: dict) -> list[str]:
     return errors
 
 
+ELIGIBLE = "pure, not wired: no host job of this workflow runs the same-tree lookup and record steps yet"
+
+
+def synced(root: Path, config: dict) -> dict:
+    """CONFIG brought up to ROOT's workflows (`check --write`): a wired entry stays while its workflow still runs on
+    pull requests and its job is there; a deny reason a person wrote stays while its job is there; an entry for a
+    workflow or job that is gone is dropped; a job neither wired nor denied is denied with its first blocker, or with
+    ELIGIBLE when it has none (wire it to reuse its pass). Running it twice changes nothing."""
+    workflows = pr_workflows(root)
+    wired = {}
+    for name, entry in (config.get("wired") or {}).items():
+        jobs = [j for j in entry.get("jobs", []) if j in ((workflows.get(name) or {}).get("jobs") or {})]
+        if jobs:
+            wired[name] = {**entry, "jobs": jobs}
+    deny = {}
+    old = config.get("deny") or {}
+    for name in sorted(workflows):
+        entries = {}
+        for job_id in workflows[name].get("jobs") or {}:
+            if job_id in wired.get(name, {}).get("jobs", []):
+                continue
+            reason = str(old.get(name, {}).get(job_id, "")).strip()
+            entries[job_id] = reason or (blockers(workflows[name], job_id) or [ELIGIBLE])[0]
+        if entries:
+            deny[name] = entries
+    return {**config, "wired": wired, "deny": deny}
+
+
 # ------------------------------------------------------------------------------------------------- cli
 
 
@@ -308,6 +338,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", required=True)
     p = sub.add_parser("check")
     p.add_argument("--root", default=str(Path(__file__).resolve().parents[2]))
+    p.add_argument("--write", action="store_true",
+                   help="rewrite same_tree_reuse.json to ROOT's workflows first (drop gone entries, deny new jobs)")
     args = parser.parse_args(argv)
 
     if args.command == "keys":
@@ -360,6 +392,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     config = json.loads(CONFIG.read_text())
+    if args.write:
+        config = synced(Path(args.root), config)
+        CONFIG.write_text(json.dumps(config, indent=1, ensure_ascii=False) + "\n")
     errors = check(Path(args.root), config)
     for error in errors:
         print(error)

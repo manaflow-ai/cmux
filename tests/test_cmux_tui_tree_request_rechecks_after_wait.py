@@ -62,7 +62,7 @@ class RechecksAfterWait(unittest.TestCase):
             def run(published: str, served: str) -> int:
                 env = {**os.environ, "PATH": f"{d / 'bin'}:{os.environ['PATH']}", "RUNNER_TEMP": tmp,
                        "GITHUB_RUN_ID": "1", "BODY": str(d / "body.json"), "PUBLISHED": published, "KEY_SERVED": served}
-                return subprocess.run(["bash", "-c", prog], env=env, capture_output=True).returncode
+                return subprocess.run(["bash", "-c", prog], env=env, capture_output=True, stdin=subprocess.DEVNULL).returncode
             self.assertEqual(run("1", key), 0)
             self.assertNotEqual(run("", key), 0)
             self.assertNotEqual(run("1", "d" * 40), 0)

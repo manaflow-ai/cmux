@@ -113,18 +113,12 @@ public struct StreamedBrowserPage: View {
         .padding(.top, insets.top)
         .padding(.bottom, insets.bottom)
         // Between the screen's side insets (iPhone Duo's vertical bar): the streamed viewport is
-        // that wide, and the Keyboard button stays clear of the bar; the black runs under it.
+        // that wide, and the Keyboard button stays clear of the bar; the page's color runs under it.
         .padding(.leading, insets.leading)
         .padding(.trailing, insets.trailing)
-        // Above the page, under the toolbar: the page's own top color, set with each frame it
-        // belongs to (`BrowserVideoDecoder.topEdge`), not a drawn band.
-        .background(alignment: .top) {
-            StreamTopEdge(edge: model.decoder.topEdge)
-                .frame(height: insets.top)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        .background(Color.black)
+        // Around the page (above it under the toolbar and status bar, below and beside it): the
+        // page's own background, one steady color (`StreamedBrowserModel.topColor`), not a band.
+        .background { StreamPageFill(color: model.topColor) }
         .onAppear {
             model.setVisible(true)
             model.reconnect()
@@ -306,15 +300,16 @@ public struct StreamedBrowserCard: View {
         ZStack(alignment: .top) {
             Color(uiColor: .systemBackground)
             if fit, let image = model.snapshot?.image {
-                Color.black
+                StreamPageFill.color(model.topColor)
                 Image(decorative: image, scale: 1).resizable().interpolation(.medium).scaledToFit()
                     // Centred between the page's sides: a card on iPhone Duo's inner display shows
                     // the band between them (TabsKit's `wholePageCards`).
                     .padding(.leading, insets?.leading ?? 0)
                     .padding(.trailing, insets?.trailing ?? 0)
             } else if let image = model.snapshot?.image, let insets {
-                // The page's layer: the picture fitted in the area between the insets, on black.
-                Color.black
+                // The page's layer: the picture fitted in the area between the insets, on the
+                // page's background (as the live page draws it).
+                StreamPageFill.color(model.topColor)
                 Image(decorative: image, scale: 1).resizable().interpolation(.medium).scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.top, insets.top)
@@ -339,41 +334,24 @@ public struct StreamedBrowserCard: View {
     }
 }
 
-/// Hosts the decoder's top edge layer: the area between the page and the top of the screen.
-struct StreamTopEdge: UIViewRepresentable {
-    let edge: CALayer
+/// The page's background around its picture (`StreamedBrowserModel.topColor`), black until the
+/// page has one. It cross-fades when the page's background changes (a new page, a theme switch).
+struct StreamPageFill: View {
+    let color: CGColor?
 
-    func makeUIView(context: Context) -> EdgeView {
-        let view = EdgeView()
-        view.isUserInteractionEnabled = false
-        view.edge = edge
-        return view
-    }
+    /// The cross-fade between two of a page's backgrounds.
+    static let crossFade: TimeInterval = 0.25
+    static let black = CGColor(gray: 0, alpha: 1)
 
-    func updateUIView(_ view: EdgeView, context: Context) {
-        if view.edge !== edge { view.edge = edge }
-    }
+    static func color(_ color: CGColor?) -> Color { Color(cgColor: color ?? black) }
 
-    final class EdgeView: UIView {
-        var edge: CALayer? {
-            didSet {
-                oldValue?.removeFromSuperlayer()
-                if let edge {
-                    // One page view at a time shows it (a page rebuilt takes it over).
-                    edge.removeFromSuperlayer()
-                    layer.addSublayer(edge)
-                    setNeedsLayout()
-                }
-            }
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            edge?.frame = bounds
-            CATransaction.commit()
-        }
+    var body: some View {
+        Rectangle()
+            .fill(Self.color(color))
+            // motion: allow a 0.25 s color cross-fade in place (nothing moves): the dissolve Reduce Motion itself uses.
+            .animation(.easeInOut(duration: Self.crossFade), value: color)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -399,6 +377,7 @@ struct StreamSurface: UIViewRepresentable {
     func updateUIView(_ view: StreamView, context: Context) {
         view.reportScroll = reportScroll
         view.controls = controls
+        view.pageColor = model.topColor
         view.fieldChanged()
         switch Self.focus(isActive: isActive, keyboard: keyboard, holdsKeyboard: view.isFirstResponder) {
         case .take:
@@ -460,12 +439,27 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
     var controls = StreamedBrowserPage.Controls() {
         didSet { if controls != oldValue { keyBar?.controls = controls } }
     }
+    /// The page's background (`StreamedBrowserModel.topColor`): what shows around the picture inside
+    /// the page (below a picture shorter than the page, while it changes size), as `StreamPageFill`
+    /// draws it outside.
+    var pageColor: CGColor? {
+        didSet {
+            guard pageColor != oldValue else { return }
+            let color = UIColor(cgColor: pageColor ?? StreamPageFill.black)
+            held.backgroundColor = color.cgColor
+            // A page view made for a page that has its color takes it at once (a page rebuilt, a
+            // tab shown again), as `StreamPageFill` does; only a change on screen cross-fades.
+            guard window != nil, oldValue != nil else { backgroundColor = color; return }
+            // motion: allow the same color cross-fade as `StreamPageFill` (nothing moves).
+            UIView.animate(withDuration: StreamPageFill.crossFade) { self.backgroundColor = color }
+        }
+    }
     private var keyBar: StreamKeyBar?
     /// The picture that was on the layer, held in its frame while the layer changes to a
     /// picture of a new size: the layer draws an enqueued picture a frame or more after the
     /// layout commits, and for that long the old picture, fitted into the new frame, lost
-    /// width (I30: 227 of 390 pt in a UI test on an iPhone 16e). Its black backing covers the
-    /// new frame too, so nothing else shows around it.
+    /// width (I30: 227 of 390 pt in a UI test on an iPhone 16e). Its backing (the page's
+    /// background) covers the new frame too, so nothing else shows around it.
     private let held = CALayer()
     private let heldPicture = CALayer()
     /// The size of the picture the layer is changing to, while `held` shows.
@@ -579,7 +573,7 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
         return CGRect(x: 0, y: 0, width: width, height: (width * picture.height / picture.width).rounded())
     }
 
-    /// Holds `previous` in the frame the layer showed it in, over a black backing as tall as
+    /// Holds `previous` in the frame the layer showed it in, over a backing (the page's color) as tall as
     /// the frame of a picture of `size`, until the layer shows that picture.
     fileprivate func hold(_ previous: BrowserVideoDecoder.PictureImage?, until size: CGSize) {
         guard let previous, video.frame.width > 0 else { return }

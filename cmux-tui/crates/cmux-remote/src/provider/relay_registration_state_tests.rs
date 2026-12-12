@@ -247,6 +247,93 @@ async fn a_registration_told_its_vm_pauses_pings_once_then_goes_quiet() {
     relay.abort();
 }
 
+/// Just before a VM pauses, the registration also drops its open Standby sockets so the relay
+/// cannot idle-close them mid-freeze and wake the VM (cmux#77188).
+#[tokio::test(flavor = "current_thread")]
+async fn a_registration_told_its_vm_pauses_closes_its_standbys() {
+    use crate::identity::AuthDatabase;
+    use crate::session::SessionLimits;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (ready_tx, ready_rx) = oneshot::channel::<()>();
+    let (closed_tx, mut closed_rx) = mpsc::unbounded_channel::<()>();
+    let (extra_tx, mut extra_rx) = mpsc::unbounded_channel::<()>();
+    let relay = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (mut control, _) = accept_with_authorization(stream).await;
+        let RelayControl::Register { .. } = receive_test_control(&mut control).await else {
+            panic!("the daemon's first control was not a Register");
+        };
+        send_test_control(&mut control, &RelayControl::Registered { lease_seconds: 30 }).await;
+        let control_task = tokio::spawn(async move {
+            while let Some(Ok(message)) = control.next().await {
+                if let Message::Text(text) = message
+                    && let Ok(RelayControl::Ping { nonce, .. }) = serde_json::from_str(&text)
+                {
+                    send_test_control(&mut control, &RelayControl::Pong { nonce }).await;
+                }
+            }
+        });
+        let mut standby_tasks = Vec::new();
+        for _ in 0..standby::STANDBY_SOCKETS {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (mut ws, _) = accept_with_authorization(stream).await;
+            let RelayControl::Standby { .. } = receive_test_control(&mut ws).await else {
+                panic!("expected Standby after Register");
+            };
+            send_test_control(&mut ws, &RelayControl::Registered { lease_seconds: 30 }).await;
+            let closed_tx = closed_tx.clone();
+            standby_tasks.push(tokio::spawn(async move {
+                while let Some(Ok(msg)) = ws.next().await {
+                    if matches!(msg, Message::Close(_)) {
+                        break;
+                    }
+                }
+                let _ = closed_tx.send(());
+            }));
+        }
+        let _ = ready_tx.send(());
+        // Any further connection during the pause hold would mean a Standby reopened.
+        if listener.accept().await.is_ok() {
+            let _ = extra_tx.send(());
+        }
+        control_task.abort();
+        for task in standby_tasks {
+            task.abort();
+        }
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let auth =
+        AuthDatabase::load_or_create(directory.path(), "relay-standby-pausing", true).unwrap();
+    let (daemon, _clients) = RemoteDaemon::new(auth, SessionLimits::default());
+    let credentials = RelayCredentialSource::callback(|| async {
+        Ok::<_, ()>(signed_ticket(unix_wall(), 3_600))
+    });
+    let registration =
+        register_relay_daemon_with_credentials(daemon, test_daemon_config(address), credentials)
+            .await
+            .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(5), ready_rx)
+        .await
+        .expect("all Standby sockets registered")
+        .unwrap();
+
+    assert!(announce_registrations_pausing(Duration::from_secs(2)).await >= 1);
+    for _ in 0..standby::STANDBY_SOCKETS {
+        tokio::time::timeout(Duration::from_secs(2), closed_rx.recv())
+            .await
+            .expect("Standby socket closed on pause")
+            .unwrap();
+    }
+    let reopened = tokio::time::timeout(Duration::from_millis(400), extra_rx.recv()).await;
+    assert!(reopened.is_err(), "Standby socket reopened during pause hold");
+
+    registration.shutdown().await;
+    relay.abort();
+}
+
 /// The daemon config these tests register with.
 fn test_daemon_config(address: std::net::SocketAddr) -> RelayDaemonConfig {
     RelayDaemonConfig {

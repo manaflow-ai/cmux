@@ -85,7 +85,7 @@ public final class SettingsCustomizeLibrary: PageProvider {
         let verb = params?["verb"]?.stringValue ?? arguments.dropFirst(3).first ?? ""
         guard let binary = await cli() else { throw PageError(code: "cmux.page.unavailable", message: "no cmux CLI") }
         let environment = Self.environment(ProcessInfo.processInfo.environment, settingsFile: settingsFile())
-        let (status, stdout, stderr) = try await runCLI(binary, arguments, environment)
+        let (status, stdout, stderr) = try await awaitConcurrently({ try await runCLI(binary, arguments, environment) })
         // A change can turn a PR's pages on or off: the sidebar's experiments mark reads the library again.
         if status == 0, Self.changes.contains(verb) {
             WebDevOverrideWatcher.shared.libraryChanged()
@@ -182,9 +182,14 @@ public final class SettingsCustomizeLibrary: PageProvider {
     /// Reset Customization Library (`customize.library.reset`, person-only): `cmux --json customize library
     /// reset` with the card's environment, so it resets the library the card lists. The CLI's answer, or
     /// its refusal (`code`, `message`) as the thrown error's text.
-    public static func reset(cli: URL, settingsFile: URL?, runCLI: Runner = { try await SettingsCustomizeLibrary.run($0, $1, $2) }) async throws -> JSONValue {
+    public static func reset(cli: URL, settingsFile: URL?, runCLI: Runner? = nil) async throws -> JSONValue {
+        // nil: the bundled CLI as a child process. Made here, not as a closure in the default argument: a calling
+        // module's copy of a default-argument async closure does not hop back to its caller's actor (#76652), so
+        // the palette's reset went on off the main actor. `BrowserHostProvider.init` has the whole account.
+        let runCLI = runCLI ?? { try await SettingsCustomizeLibrary.run($0, $1, $2) }
         let environment = environment(ProcessInfo.processInfo.environment, settingsFile: settingsFile)
-        let (status, stdout, stderr) = try await runCLI(cli, try arguments(.object(["verb": .string("reset")])), environment)
+        let resetArguments = try arguments(.object(["verb": .string("reset")]))
+        let (status, stdout, stderr) = try await awaitConcurrently({ try await runCLI(cli, resetArguments, environment) })
         guard status == 0 else {
             let refusal = try? JSONValue.parse(stderr)
             throw PageError(code: refusal?["code"]?.stringValue ?? "cmux.customize.failed",
@@ -267,7 +272,7 @@ public final class SettingsLooks: PageProvider {
         }
         guard let binary = await cli() else { throw PageError(code: "cmux.page.unavailable", message: "no cmux CLI") }
         let environment = SettingsCustomizeLibrary.environment(ProcessInfo.processInfo.environment, settingsFile: settingsFile())
-        let (status, stdout, stderr) = try await runCLI(binary, arguments, environment)
+        let (status, stdout, stderr) = try await awaitConcurrently({ try await runCLI(binary, arguments, environment) })
         return (try? JSONValue.parse(status == 0 ? stdout : stderr)) ?? .object([:])
     }
 

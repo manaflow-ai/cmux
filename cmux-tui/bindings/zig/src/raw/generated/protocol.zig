@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "c5f279ee3bf1e432c74e58694943730ecc2b9f608fcf8175500a1b22b1835129";
+pub const ir_sha256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -1571,6 +1571,9 @@ pub const ListWorkspacesSince = struct {
     epoch: []const u8,
     seq: u64,
 };
+
+/// true to take a snapshot on the first page, false for none, or the snapshot id string the first page named.
+pub const ListWorkspacesSnapshot = wire.Value;
 
 pub const LivePane = struct {
     active_tab: u64,
@@ -3902,11 +3905,16 @@ pub const Tree = struct {
     lines_written_before_read: ?u64 = null,
     next: ?u64 = null,
     order: ?[]const Id = null,
+    page_tree_revision: ?[]const u8 = null,
     pane_revision: ?u64 = null,
     registry_id: ?[]const u8 = null,
     removed: ?[]const Id = null,
     seq: ?u64 = null,
+    since_stale: ?bool = null,
+    snapshot: ?[]const u8 = null,
+    snapshot_expired: ?bool = null,
     terminal_revision: ?u64 = null,
+    too_large: ?bool = null,
     total: ?u64 = null,
     tree_revision: ?[]const u8 = null,
     unchanged: ?bool = null,
@@ -3922,11 +3930,16 @@ pub const Tree = struct {
         "lines_written_before_read",
         "next",
         "order",
+        "page_tree_revision",
         "pane_revision",
         "registry_id",
         "removed",
         "seq",
+        "since_stale",
+        "snapshot",
+        "snapshot_expired",
         "terminal_revision",
+        "too_large",
         "total",
         "tree_revision",
         "unchanged",
@@ -7815,6 +7828,7 @@ pub const ListWorkspacesRequest = struct {
     known: wire.Field(ListWorkspacesKnown) = .absent,
     limit: wire.Field(u64) = .absent,
     since: wire.Field(ListWorkspacesSince) = .absent,
+    snapshot: wire.Field(ListWorkspacesSnapshot) = .absent,
 };
 
 pub const ListWorkspacesResult = Tree;
@@ -7832,6 +7846,7 @@ pub fn listWorkspaces(client: anytype, request: ListWorkspacesRequest) !wire.Dec
                 .{ .name = "known", .since = 12, .capability = "list-workspaces-known-v1" },
                 .{ .name = "limit", .since = 12, .capability = "list-workspaces-limit-v1" },
                 .{ .name = "since", .since = null, .capability = "workspace-list-delta-v1" },
+                .{ .name = "snapshot", .since = null, .capability = "list-workspaces-snapshot-v1" },
             },
         },
         request,
@@ -8297,6 +8312,7 @@ pub const MoveTabToSplitRequest = struct {
     edge: []const u8,
     keep_focus: ?bool = null,
     pane: Id,
+    pane_id: wire.Field([]const u8) = .absent,
     ratio: wire.Field(f32) = .absent,
     respawn: wire.Field(SplitRespawn) = .absent,
     /// Atomic split sizing policy applied in the same layout commit (even or halve).
@@ -8321,6 +8337,7 @@ pub fn moveTabToSplit(client: anytype, request: MoveTabToSplitRequest) !wire.Dec
             .capability = "tab-drag-v1",
             .fields = &.{
                 .{ .name = "keep_focus", .since = 12, .capability = "tab-split-keep-focus-v1" },
+                .{ .name = "pane_id", .since = 12, .capability = "tab-split-client-pane-v1" },
                 .{ .name = "respawn", .since = 12, .capability = "tab-split-respawn-v1" },
                 .{ .name = "sizing", .since = null, .capability = "split-sizing-policy-v1" },
             },
@@ -10799,6 +10816,7 @@ pub const ShutdownDaemonRequest = struct {
     end_terminals: ?bool = null,
     force: ?bool = null,
     generation: []const u8,
+    hand_listener_to: wire.Field([]const u8) = .absent,
     if_idle: ?bool = null,
     keep_layout: ?bool = null,
     pid: u32,
@@ -10823,6 +10841,7 @@ pub fn shutdownDaemon(client: anytype, request: ShutdownDaemonRequest) !wire.Dec
             .fields = &.{
                 .{ .name = "end_terminals", .since = 12, .capability = "terminal-reap-v1" },
                 .{ .name = "force", .since = 10, .capability = "daemon-handoff-force-v1" },
+                .{ .name = "hand_listener_to", .since = 12, .capability = "daemon-takeover-v1" },
                 .{ .name = "if_idle", .since = 12, .capability = "daemon-stop-if-idle-v1" },
                 .{ .name = "keep_layout", .since = 12, .capability = "end-terminals-keep-layout-v1" },
                 .{ .name = "restart", .since = 12, .capability = null },

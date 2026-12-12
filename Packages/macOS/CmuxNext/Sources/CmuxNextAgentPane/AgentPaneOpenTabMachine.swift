@@ -2,9 +2,9 @@ import Foundation
 
 /// `tab.open {kind: "browser", machine: {...}}`: the browser tab's localhost is a machine that an authenticated
 /// proxy on this Mac reaches, the Cloud browser of a Cloud v2 chat (cloud-ts apps/cmux-bridge/src/browser.ts runs the
-/// proxy; the chat's `_meta["cmux.cloud"].browser` names it). The tab is the Cloud's browser: every page of it
-/// loads through the machine (`everyHost`), and none from this Mac. Against a control plane or machine that carries
-/// only the machine's own ports, a public page of the tab is an error in the tab, not a load from this Mac.
+/// proxy; the chat's `_meta["cmux.cloud"].browser` names it). The tab is the Cloud's browser (`everyHost`): all of it
+/// in the machine's store, its localhost the machine's and other sites from this Mac unless its omnibar's egress
+/// switch says otherwise (remote-localhost.md 2.1).
 public nonisolated struct AgentPaneOpenTabMachine: Equatable, Sendable {
     /// The machine's id at its control plane.
     public var id: String

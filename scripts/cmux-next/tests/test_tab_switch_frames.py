@@ -28,10 +28,48 @@ class SidebarScroll(unittest.TestCase):
         windows = {"windows": [{"window_id": 1, "is_on_screen": False}, {"window_id": 2, "is_on_screen": True}]}
         driver.tool.side_effect = [windows, {"tree_markdown": "Loading chat"},
                                    windows, {"elements": [{"label": marker}]}]
-        self.assertFalse(harness.chat_tail_rendered(marker))
-        self.assertTrue(harness.chat_tail_rendered(marker))
+        with mock.patch.object(harness, "chat_tail_in_screenshot", return_value=False) as screenshot:
+            self.assertFalse(harness.chat_tail_rendered(marker))
+            self.assertTrue(harness.chat_tail_rendered(marker))
+        screenshot.assert_called_once_with(marker, {"pid": 12, "window_id": 2, "timeout_ms": 8000})
         self.assertEqual(driver.tool.call_args.args[0], "get_window_state")
         self.assertEqual(driver.tool.call_args.args[1]["window_id"], 2)
+
+    def test_long_chat_falls_back_to_fresh_window_pixels_when_accessibility_is_unavailable(self):
+        marker = "tab-switch-fixture-end-100000"
+        driver = mock.Mock()
+        app = types.SimpleNamespace(control=None, process=types.SimpleNamespace(pid=12))
+        with tempfile.TemporaryDirectory() as folder:
+            harness = tsf.Harness(types.SimpleNamespace(out=folder), app, types.SimpleNamespace(session=driver), folder)
+
+            def tool(name, params):
+                if name == "list_windows":
+                    return {"windows": [{"window_id": 2, "pid": 12, "is_on_screen": True}]}
+                self.assertEqual(params["window_id"], 2)
+                if params["include_accessibility_tree"]:
+                    raise tsf.capture.CaptureError("no accessibility tree")
+                self.assertTrue(params["include_screenshot"])
+                with open(params["screenshot_out_file"], "wb") as handle:
+                    handle.write(b"new screenshot")
+                return {}
+
+            ocr = os.path.join(folder, "chat-tail-ocr")
+            with open(ocr, "w", encoding="utf-8"):
+                pass
+            driver.tool.side_effect = tool
+            output = types.SimpleNamespace(stdout=marker, stderr="", returncode=0)
+            with mock.patch.object(tsf.subprocess, "run", return_value=output) as run:
+                self.assertTrue(harness.chat_tail_rendered(marker))
+            screenshot = os.path.join(folder, "chat-tail", "window.png")
+            self.assertEqual(run.call_args.args[0], [ocr, screenshot])
+            with open(os.path.join(folder, "chat-tail", "readback.json"), encoding="utf-8") as handle:
+                self.assertEqual(json.load(handle)["text"], marker)
+
+            driver.tool.side_effect = lambda name, params: {} if params.get("include_screenshot") else tool(name, params)
+            with mock.patch.object(tsf.subprocess, "run", return_value=output) as run:
+                with self.assertRaisesRegex(tsf.Unmeasurable, "no screenshot of chat window 2"):
+                    harness.chat_tail_rendered(marker)
+            run.assert_not_called()
 
     def test_counts_only_stream_chunks_inside_each_window(self):
         events = [stream_event(99), stream_event(100), stream_event(110, kind="user_message"),

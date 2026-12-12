@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextDaemon
 
 /// One store's workspace list as the last publish mapped it, kept by
@@ -23,6 +24,8 @@ final class ControlWorkspaceList {
     var tabCount = 0
     /// The generation of the tracking that read the list; nil once it fired.
     var generation: UInt64?
+    /// The tracking that read the list, cancelled when the slot is dropped (a disconnected session's store).
+    var registration: CancellableTracking?
 
     /// Whether the list holds the workspace `key` names.
     func contains(_ key: ObjectIdentifier) -> Bool { index[key] != nil }

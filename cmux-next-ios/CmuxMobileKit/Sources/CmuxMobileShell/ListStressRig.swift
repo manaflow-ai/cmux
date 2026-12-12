@@ -62,6 +62,11 @@ final class ListStressRig: NSObject {
             await bench.run()
             return
         }
+        // The Workspaces paging matrix (`CMUX_MOBILE_PAGING_MATRIX`, verify/paging-matrix/) runs on its own.
+        if let matrix = WorkspacesPagingMatrixRig.configured(shell: shell) {
+            await matrix.run()
+            return
+        }
         guard let screen = settings.screen else { return }
         let rig = ListStressRig(settings: settings, shell: shell)
         running = rig

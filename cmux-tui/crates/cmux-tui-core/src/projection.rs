@@ -1452,7 +1452,7 @@ fn attach(
         if bulk_copy_enabled(std::env::var_os("CMUX_PROJECTION_BULK_COPY").as_deref())
             && projected.overlay.bulk_resume_after_away()
         {
-            spawn_bulk_copy(projected.overlay.clone(), projected.link.clone(), line.name);
+            spawn_bulk_copy(projected.overlay.clone(), line.name);
         }
         let data = json!({"at": at, "attached": true, "read_only": projected.read_only});
         return Ok((projected.clone(), with_pins(data, &projected)));
@@ -1922,7 +1922,7 @@ fn mount(
     // the agent's reads are never behind it. Its report is logged, so a copy that stopped short
     // says why.
     if bulk_copy_enabled(std::env::var_os("CMUX_PROJECTION_BULK_COPY").as_deref()) {
-        spawn_bulk_copy(overlay.clone(), link.clone(), name.to_owned());
+        spawn_bulk_copy(overlay.clone(), name.to_owned());
     }
     let projected = Arc::new(Projected {
         link,

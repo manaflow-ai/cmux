@@ -181,7 +181,7 @@ struct MacScreenHomeSnapshot: Equatable {
     static func emptyNote(_ discovery: DeviceDiscovery) -> String {
         switch discovery {
         case .noDevices:
-            return L.t("macScreen.home.noSharedDevices", "None of your other devices share Mac Screen. On the Mac you want to see, turn on Allow Mac Screen on this Mac.")
+            return L.t("macScreen.home.noSharedDevices", "Turn on Allow Mac Screen on another Mac to connect to it here.")
         case .list, .finding:
             return L.t("macScreen.home.devicesLoading", "Loading your devices…")
         case let .failed(reason, detail):
@@ -245,20 +245,34 @@ extension MacScreenHomeView {
     func yourDevices(_ devices: MacScreenHomeSnapshot.Devices, look: MacScreenDevicesLook = .quiet,
                      placement: MacScreenSetupPlacement = .standard) -> NSView {
         let content: NSView
+        var meta: String?
         switch devices {
         case let .note(text):
-            content = MacScreenHomeParts.note(text)
+            if text == L.t("macScreen.home.noSharedDevices", "Turn on Allow Mac Screen on another Mac to connect to it here.") {
+                content = MacScreenHomeParts.emptyCard(
+                    title: L.t("macScreen.home.noSharedDevicesTitle", "None of your other devices share Mac Screen"),
+                    detail: text
+                )
+            } else if text == L.t("macScreen.home.devicesLoading", "Loading your devices…") {
+                content = MacScreenHomeParts.note(text)
+            } else {
+                content = MacScreenHomeParts.errorCard(detail: text)
+            }
         case let .signedOut(text):
-            let signIn = SignInButton { [weak self] in self?.actions.signIn() }
-            signIn.setAccessibilityIdentifier("macScreen.home.signIn")
-            content = MacScreenStack.make(.vertical, spacing: 8, alignment: .leading, [MacScreenHomeParts.note(text), signIn.withBackendLine(actions.signInBackend)])
+            content = MacScreenHomeParts.signedOutCard(
+                title: L.t("macScreen.home.signInTitle", "Sign in to cmux"),
+                detail: text,
+                backend: actions.signInBackend
+            ) { [weak self] in self?.actions.signIn() }
         case let .list(list):
+            let offline = list.filter { Self.rowState($0) == .offline }.count
+            meta = MacScreenHomeParts.devicesMeta(online: list.count - offline, offline: offline)
             // A long list builds only the rows in view (`MacScreenLazyRows`); the classic look (a debug look) builds all.
             let items = look == .classic ? list.map { d in MacScreenLazyRows.Item(kind: d.id) { self.classicRow(d, placement: placement) } } : quietRows(list, look: look)
             content = MacScreenLazyRows.content(items, eager: look == .classic, separator: colors.borders ? { [weak self] in self?.rowSeparator() ?? NSView() } : nil,
                                                 paint: { [weak self] in self?.paint($0) }, resized: { [weak self] in self?.needsLayout = true })
         }
-        return MacScreenHomeParts.section(L.t("macScreen.home.yourDevices", "Your Devices"), content: content)
+        return MacScreenHomeParts.section(L.t("macScreen.home.yourDevices", "Your Devices"), meta: meta, content: content)
     }
 
     // MARK: Quiet rows (Leo 2026-11-16: "this needs to shut up")
@@ -290,7 +304,7 @@ extension MacScreenHomeView {
     private func quietRows(_ list: [MacScreenHomeSnapshot.Device], look: MacScreenDevicesLook) -> [MacScreenLazyRows.Item] {
         let order: [RowState] = [.usable, .sharingOff, .blocked, .notViewable]
         let row = { [weak self] (d: MacScreenHomeSnapshot.Device, state: RowState) in
-            MacScreenLazyRows.Item(kind: "\(state)\(d.setup.showsStart)" + (d.setup.run == nil ? "" : d.id)) { self?.quietRow(d, state: state) ?? NSView() }
+            MacScreenLazyRows.Item(kind: "\(state)" + (d.setup.run == nil ? "" : d.id)) { self?.quietRow(d, state: state) ?? NSView() }
         }
         var views = order.flatMap { state in list.filter { Self.rowState($0) == state }.map { row($0, state) } }
         let offline = list.filter { Self.rowState($0) == .offline }
@@ -303,106 +317,67 @@ extension MacScreenHomeView {
             views += offline.map { row($0, .offline) }
         case .onlineOnly:
             let count = MacScreenText(String(format: L.t("macScreen.home.offlineCount", "%d offline"), offline.count),
-                                      font: MacScreenType.caption, ink: \.tertiary)
+                                      font: MacScreenType.detail, ink: \.tertiary)
             count.setAccessibilityIdentifier("macScreen.home.offlineCount")
             views.append(MacScreenLazyRows.Item(view: MacScreenStack.make(.horizontal, spacing: 0, alignment: .centerY, [count, MacScreenSpacer()],
-                                                                          insets: NSEdgeInsets(top: 8, left: 54, bottom: 8, right: 14))))
+                                                                          insets: NSEdgeInsets(top: 12, left: 16, bottom: 12, right: 16))))
         }
         return views
     }
 
     private func quietRow(_ device: MacScreenHomeSnapshot.Device, state: RowState) -> NSView {
-        let offline = state == .offline
-        let glyph = MacScreenGlyph(device.glyph, font: MacScreenType.glyph,
-                                   ink: offline ? \.tertiary : \.secondary, width: 26)
-        let name = MacScreenText(device.name, font: offline ? MacScreenType.body : MacScreenType.emphasized,
-                                 ink: offline ? \.secondary : \.primary)
-        name.lineBreakMode = .byTruncatingTail
-        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        name.setAccessibilityIdentifier("macScreen.home.name.\(device.name)")
-        var views: [NSView] = [glyph, name]
-        if !offline { views.append(MacScreenFill.dot(\.success, side: 7)) }
-        views.append(MacScreenSpacer())
         let id = device.id
-        // Set Up cmux sits in the More menu, and Start cmux on NAME is an offline row's one button: the only
-        // thing that row can do now. A blocked row gets neither (`blocking`), a sharing-off row stays one word.
         let setup = device.setup.blocking(allowsRequests: device.access.allowsRequests)
+        let subtitle: String?
+        let subtitleInk: KeyPath<MacScreenColors, NSColor>
+        let subtitleId: String?
+        let trailing: NSView?
         switch state {
         case .usable:
-            views.append(MacScreenButton(L.t("macScreen.hub.view", "View Only"), id: "macScreen.home.view.\(device.name)") { [weak self] in
-                self?.actions.openDevice(id, .view)
-            })
-            views.append(MacScreenButton(L.t("macScreen.hub.control", "Full Control"), role: .primary, id: "macScreen.home.control.\(device.name)") { [weak self] in
-                self?.actions.openDevice(id, .full)
-            })
-            let more = MacScreenMenuButton(symbol: "ellipsis.circle", accessibilityTitle: nil, id: "macScreen.home.more.\(device.name)")
+            (subtitle, subtitleInk, subtitleId) = (L.t("macScreen.home.ready", "Ready"), \.success, nil)
+            let more = MacScreenMenuButton(symbol: "ellipsis", accessibilityTitle: nil, id: "macScreen.home.more.\(device.name)")
             let setupDevice = setup.showsSetup ? device : nil
             more.makeMenu = { [weak self] in self?.moreMenu(id, setup: setupDevice) ?? NSMenu() }
-            views.append(more)
+            trailing = MacScreenStack.make(.horizontal, spacing: 7, alignment: .centerY, [
+                MacScreenButton(L.t("macScreen.hub.view", "View Only"), id: "macScreen.home.view.\(device.name)") { [weak self] in
+                    self?.actions.openDevice(id, .view)
+                },
+                MacScreenButton(L.t("macScreen.hub.control", "Full Control"), role: .primary, id: "macScreen.home.control.\(device.name)") { [weak self] in
+                    self?.actions.openDevice(id, .full)
+                },
+                more,
+            ])
         case .sharingOff, .blocked:
-            let word = state == .blocked ? L.t("macScreen.home.blockedShort", "Not allowed")
-                : L.t("macScreen.home.sharingOff", "Sharing off")
-            let reason = MacScreenText(word, font: MacScreenType.caption, ink: \.secondary)
-            reason.setContentCompressionResistancePriority(.required, for: .horizontal)
-            reason.setAccessibilityIdentifier("macScreen.home.\(state == .blocked ? "blocked" : "notShared").\(device.name)")
-            views.append(reason)
-            // One step its host takes, not just a grey word (Leo, 2026-11-18: "idk why that was greyed").
+            subtitle = state == .blocked ? L.t("macScreen.home.blockedShort", "Not allowed") : L.t("macScreen.home.sharingOff", "Sharing off")
+            subtitleInk = \.secondary
+            subtitleId = "macScreen.home.\(state == .blocked ? "blocked" : "notShared").\(device.name)"
             let fix: ScreenPicker.Fix = state == .blocked ? .deviceAccess : .shareThisMac
             let host = device.name
-            views.append(MacScreenButton(L.t("macScreen.guide.setUp", "Set Up…"), compact: true, id: "macScreen.home.setUp.\(device.name)") { [weak self] in
+            trailing = MacScreenButton(L.t("macScreen.guide.setUp", "Set Up…"), id: "macScreen.home.setUp.\(device.name)") { [weak self] in
                 guard let self, let hub = devices?.box.hub else { return }
                 let thisMac = MacScreenHostSetupGuide.ThisMac(id: hub.identity.id, name: hub.thisDevice?.name ?? hub.deviceName)
                 MacScreenHostSetupGuide(host: host, fix: fix, thisMac: thisMac).present(in: window)
-            })
+            }
         case .notViewable:
-            views.append(notViewableWord(device))
+            (subtitle, subtitleInk, subtitleId, trailing) = (nil, \.tertiary, nil, notViewableWord(device))
         case .offline:
-            if setup.showsStart { views.append(startButton(device, compact: true)) }
+            (subtitle, subtitleInk, subtitleId, trailing) = (L.t("macScreen.home.offline", "Offline"), \.tertiary, nil, nil)
         }
-        let vertical: CGFloat = offline ? 6 : 10
-        let stack = MacScreenStack.make(.horizontal, spacing: 10, alignment: .centerY, views,
-                                        insets: NSEdgeInsets(top: vertical, left: 14, bottom: vertical, right: 14))
-        // A run's checklist goes under the row, from the name's edge (the separators' inset).
-        let body = MacScreenStack.make(.vertical, spacing: 0, alignment: .leading)
-        MacScreenStack.addFullWidth(stack, to: body)
-        if let run = setup.run {
-            let list = setupChecklist(run, device: device)
-            let inset = MacScreenStack.make(.vertical, spacing: 0, alignment: .leading, [list],
-                                            insets: NSEdgeInsets(top: 0, left: 50, bottom: 12, right: 14))
-            list.widthAnchor.constraint(equalTo: inset.widthAnchor, constant: -64).isActive = true
-            MacScreenStack.addFullWidth(inset, to: body)
-        }
-        let row = MacScreenRowView()
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.addSubview(body)
-        NSLayoutConstraint.activate([
-            body.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-            body.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-            body.topAnchor.constraint(equalTo: row.topAnchor),
-            body.bottomAnchor.constraint(equalTo: row.bottomAnchor),
-        ])
-        if state == .usable { row.onDoubleClick = { [weak self] in self?.actions.openDevice(id, nil) } }
-        return row
+        return MacScreenHomeParts.deviceRow(
+            glyph: device.glyph, name: device.name, subtitle: subtitle, subtitleInk: subtitleInk, subtitleId: subtitleId,
+            offline: state == .offline, trailing: trailing,
+            checklist: setup.run.map { setupChecklist($0, device: device) },
+            onDoubleClick: state == .usable ? { [weak self] in self?.actions.openDevice(id, nil) } : nil
+        )
     }
 
-    /// The quiet look's one row for every offline Mac: a chevron, "Offline" and the count; a click opens it.
+    /// The quiet look's disclosure row for offline Macs: clean chevron and "Offline (N)" only.
     private func offlineGroupRow(count: Int) -> NSView {
-        let toggle: () -> Void = { [weak self] in
+        MacScreenHomeParts.offlineDisclosureRow(count: count, expanded: offlineExpanded) { [weak self] in
             guard let self else { return }
             offlineExpanded.toggle()
             if let built { build(built) }
         }
-        // A MacScreenButton draws its symbol or its title, never both: the chevron sits in the rows' glyph
-        // column and the title beside it, so "Offline (N)" lines up with the Macs' names.
-        let chevron = MacScreenButton("", role: .icon, symbol: offlineExpanded ? "chevron.down" : "chevron.right",
-                                      id: "macScreen.home.offlineChevron", action: toggle)
-        chevron.setAccessibilityElement(false)
-        chevron.widthAnchor.constraint(equalToConstant: 26).isActive = true
-        let label = MacScreenButton(String(format: L.t("macScreen.home.offlineGroup", "Offline (%d)"), count), role: .icon,
-                                    id: "macScreen.home.offlineGroup", action: toggle)
-        label.setAccessibilityValue(offlineExpanded ? "expanded" : "collapsed")
-        return MacScreenStack.make(.horizontal, spacing: 6, alignment: .centerY, [chevron, label, MacScreenSpacer()],
-                                   insets: NSEdgeInsets(top: 6, left: 14, bottom: 6, right: 14))
     }
 
     // MARK: Classic rows (Debug Settings `macScreen.devicesLook` = classic)

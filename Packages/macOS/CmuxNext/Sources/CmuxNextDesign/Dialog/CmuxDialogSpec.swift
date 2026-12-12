@@ -34,6 +34,9 @@ public nonisolated struct CmuxDialogSpec: Equatable, Sendable {
     /// Why the last answer did not go through, drawn in the danger ink above the buttons (the request ended,
     /// the network); nil draws none.
     public var error: String?
+    /// Draws the neutral Settings Phase 1 sheet surface (no theme glass tint, quiet translucent surface inputs
+    /// with hairline borders, hairline header/footer dividers, no inline keycaps) even in a floating dialog panel.
+    public var usesNeutralSheetStyle: Bool
 
     /// How a dialog places its buttons and check boxes.
     /// Its raw value is keys.rs `Layout`'s JSON name.
@@ -65,7 +68,8 @@ public nonisolated struct CmuxDialogSpec: Equatable, Sendable {
 
     public init(usesTransientMaterial: Bool = false, title: String, lines: [String] = [], origin: String? = nil, fields: [CmuxDialogField] = [],
                 buttons: [CmuxDialogButton], icon: Data? = nil, leadsWithIcon: Bool = true, info: String? = nil,
-                identifier: String? = nil, layout: Layout = .standard, error: String? = nil) {
+                identifier: String? = nil, layout: Layout = .standard, error: String? = nil,
+                usesNeutralSheetStyle: Bool = false) {
         self.usesTransientMaterial = usesTransientMaterial
         self.title = title
         self.lines = lines
@@ -78,6 +82,7 @@ public nonisolated struct CmuxDialogSpec: Equatable, Sendable {
         self.identifier = identifier
         self.layout = layout
         self.error = error
+        self.usesNeutralSheetStyle = usesNeutralSheetStyle
     }
 
     /// The button Return presses (`dialog.keyButtons`): the first `.default`, else none. A person-only button is never

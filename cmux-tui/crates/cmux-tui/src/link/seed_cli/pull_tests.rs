@@ -1,6 +1,6 @@
 use super::{
     Base, Kept, PARTIAL_FOLDER, Record, Route, SeedBase, SeedError, base_of, deferred,
-    partial_refusal, route,
+    partial_next_step, partial_refusal, route,
 };
 
 #[test]
@@ -43,6 +43,7 @@ fn seed(machine: Option<&str>) -> Record {
         filling: None,
         hop: None,
         snapshot: None,
+        promoted: None,
     }
 }
 
@@ -77,11 +78,31 @@ fn the_first_pass_leaves_a_projected_folder_to_the_frozen_pass() {
     assert!(deferred(&Base::Record, || panic!("only --or-copy asks")).is_none());
 }
 
-/// RFD 0206: Bring Back Local refuses a partial folder, naming the next step and why.
+/// RFD 0206: Bring Back Local refuses a partial folder, naming the next step and why: a chat
+/// there resumes the copy while its source is here, or with no record to say it was ever here.
 #[test]
 fn a_partial_folder_is_refused_with_its_next_step() {
-    let error = partial_refusal("source_missing");
+    let dir = tempfile::tempdir().unwrap();
+    let error = partial_refusal(dir.path(), "/m/widget", "source_missing");
     assert_eq!(error.code, PARTIAL_FOLDER);
     assert!(error.message.contains("source_missing"), "{}", error.message);
     assert!(error.message.contains("Start a chat there again"), "{}", error.message);
+    let gone = dir.path().join("gone");
+    let untracked = partial_next_step(false, &gone, "/m/widget", "source_missing");
+    assert!(untracked.contains("Start a chat there again"), "{untracked}");
+}
+
+/// RFD 0206 option 3: a partial folder whose source on this Mac is gone for good comes back into a
+/// new folder, so the refusal names that fetch and its target instead of a resume that cannot run.
+#[test]
+fn a_partial_folder_whose_source_is_gone_comes_back_into_a_new_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let gone = dir.path().join("widget");
+    let words = partial_next_step(true, &gone, "/m/widget", "source_missing");
+    assert!(words.contains("cmux link seed fetch --adopt"), "{words}");
+    assert!(words.contains(&format!("'{}' '/m/widget'", gone.display())), "{words}");
+    assert!(!words.contains("Start a chat there again"), "{words}");
+    // Another reason is no promotion: the copy resumes.
+    let other = partial_next_step(true, &gone, "/m/widget", "something_else");
+    assert!(other.contains("Start a chat there again"), "{other}");
 }

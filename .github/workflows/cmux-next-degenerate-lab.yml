@@ -43,8 +43,12 @@ on:
 
 permissions: {}
 
+# A dispatch has its own group per ref: it shared `nightly` with nightly-next pushes, so on 2026-12-12 a full-preset
+# dispatch on feat-cmux-next (run 48963758044, from 10:33Z, still running at 12:00Z) held the group and each
+# nightly-next push's run sat pending until the next push superseded it: 48964926453, 48966465944 and 48970353742 all
+# ended cancelled with no job run, so the nightly lab gave no verdict. Pushes still supersede each other's pending run.
 concurrency:
-  group: cmux-next-degenerate-lab-${{ github.event_name == 'pull_request' && github.ref || 'nightly' }}
+  group: cmux-next-degenerate-lab-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref) || 'nightly' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -53,9 +57,17 @@ env:
   PRESET: ${{ github.event_name == 'pull_request' && 'smoke' || inputs.preset || 'nightly' }}
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-degenerate-lab
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # A workflow sweep that reaches this only through workflow files skips its heavy jobs (self-edit-sweep.yml,
   # scripts/ci/self_edit_sweep.py); a pull request under 10 changed files or with full-ci never starts the gate.
   self-edit:
+    needs: ci-infra-overlay
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.changed_files >= 10 && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
     uses: ./.github/workflows/self-edit-sweep.yml
     with:
@@ -117,8 +129,8 @@ jobs:
       # A refused REST read cannot say whether tonight's matrix already ran, and from FAIL_OPEN_FROM_HOUR it planned
       # the whole matrix anyway: on 2026-11-29 run 46306227246 (20:23Z, marked done 21:51Z) and run 46312553805
       # (21:52Z, "API rate limit exceeded for installation" on both reads) each took ~17 one-job
-      # cmux-gcp-perf-jit-x64 VMs for up to 150 min, and the perf cron's Linux parts on that label waited behind
-      # them (NOW red runner:label:cmux-gcp-perf-jit-x64, start p90 33 min over 206 starts, max 2 h 15 min). This
+      # cmux-need-quiet-m VMs for up to 150 min, and the perf cron's Linux parts on that label waited behind
+      # them (NOW red runner:label:cmux-need-quiet-m, start p90 33 min over 206 starts, max 2 h 15 min). This
       # marker is an Actions cache entry saved when a push plans the lab ("Remember tonight's start" below): the
       # cache service is not the REST API, so a refused read still sees it.
       - name: Look for tonight's start
@@ -131,6 +143,13 @@ jobs:
           key: ${{ steps.day.outputs.key }}-started
           lookup-only: true
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'push' && steps.done.outputs.hit != 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Look for tonight's run in this workflow's runs
         id: done-api
         if: github.event_name == 'push' && steps.done.outputs.hit != 'true'
@@ -228,7 +247,7 @@ jobs:
     # from the host's MemAvailable, starved two slots' runners. Every part is also a bench: each cell takes a one-job
     # n2d-standard-8 VM (32 GB), as cmux-next-perf-budgets.yml's Linux parts do, so a p95 measures one machine type
     # and no other slot's CI.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-perf-jit-x64' }} # owned-pool-unfit: the acpmux lib test rustc outgrows a pool slot; a bench needs its VM to itself
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-quiet-m' }} # owned-pool-unfit: the acpmux lib test rustc outgrows a pool slot; a bench needs its VM to itself
     timeout-minutes: 150
     permissions:
       contents: read
@@ -247,10 +266,14 @@ jobs:
           persist-credentials: false
           submodules: false
 
-      # A one-job JIT VM need not carry the pinned toolchain the pool image does.
+      # A one-job JIT VM need not carry the pinned toolchain the pool image does. The webview part needs it too:
+      # webviews' postinstall compiles githubRefs.wasm.ts (scripts/gen-github-refs-wasm.mjs), and a runner with no
+      # rustup skipped it, so the bench's build failed "Could not resolve './githubRefs.wasm'" (run 48693603497).
       - name: Set up pinned Rust
-        if: matrix.part == 'daemon' || matrix.part == 'chat'
+        if: matrix.part == 'daemon' || matrix.part == 'chat' || matrix.part == 'webview'
         uses: ./.github/actions/setup-cmux-tui-rust
+        with:
+          targets: ${{ matrix.part == 'webview' && 'wasm32-unknown-unknown' || '' }}
 
       # About 29 of a daemon or chat cell's ~33 min was a cold release build of acpmux's dependencies at two cargo jobs
       # (more SIGKILLs the 32 GB VM: 50 GB of rustc at eight). cmux-next-degenerate-lab-seed.yml saves that build's
@@ -265,6 +288,13 @@ jobs:
           mode: restore
           name: degenerate-lab-release
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "matrix.part == 'webview'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: matrix.part == 'webview'
         shell: bash

@@ -17,9 +17,44 @@
 // helpers the other shards use are unused there.
 #![cfg_attr(acpmux_test_shard, allow(dead_code, unused_imports, unused_variables, unused_mut))]
 
+/// This crate's directory, read when the code runs rather than when it compiles.
+///
+/// Cargo and nextest set `CARGO_MANIFEST_DIR` for every test, bench and `cargo run`
+/// process. Read with `env!` it was baked into the test binary: the build cache
+/// (kache) keys `CARGO_MANIFEST_DIR` by its absolute path, by design, because an
+/// artifact that embeds it is only right in that one checkout. So the acpmux test
+/// binary was never reused from another checkout, and rebuilding it took ~500 s of
+/// a ~520 s warm build. Outside Cargo it falls back to the current directory.
+#[doc(hidden)]
+pub fn manifest_dir() -> &'static str {
+    static DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| match std::env::var("CARGO_MANIFEST_DIR") {
+        Ok(dir) if !dir.is_empty() => dir,
+        _ => std::env::current_dir()
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| ".".to_owned()),
+    })
+}
+
+/// `manifest_dir()` joined with `suffix` (which starts with `/`), as the
+/// `concat!(env!("CARGO_MANIFEST_DIR"), suffix)` it replaces: one leaked string
+/// per distinct suffix.
+#[doc(hidden)]
+pub fn manifest_path(suffix: &'static str) -> &'static str {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static PATHS: OnceLock<Mutex<HashMap<&'static str, &'static str>>> = OnceLock::new();
+    let mut paths =
+        PATHS.get_or_init(Default::default).lock().unwrap_or_else(|poison| poison.into_inner());
+    paths
+        .entry(suffix)
+        .or_insert_with(|| Box::leak(format!("{}{suffix}", manifest_dir()).into_boxed_str()))
+}
+
 pub mod abi_compat;
 pub mod abi_hello;
-pub mod accept_errors;
+pub use acpmux_sandbox::accept_errors;
+pub mod account_lifecycle;
 pub(crate) mod acp_key_auth;
 pub mod acpmux_mcp;
 pub mod acpmux_mcp_names;
@@ -45,8 +80,6 @@ mod artifacts_fs;
 pub mod artifacts_sync;
 pub mod attach;
 pub mod author;
-/// Auto mode: a chat keeps running in the Cloud when the laptop goes away (`auto_session/`).
-pub mod auto_session;
 pub mod autocloud_enroll;
 /// One budget and background priority for the agent CLIs the daemon starts unasked.
 pub mod background_cli;
@@ -60,6 +93,7 @@ pub mod bg_supervisor;
 pub(crate) mod bounded_child;
 pub mod build_info;
 pub mod byo_endpoint;
+pub(crate) mod cache_rebuild;
 pub mod caller_stats;
 pub mod capabilities;
 pub mod catalog;
@@ -78,18 +112,80 @@ pub mod claude_peers;
 pub mod claude_stdio;
 pub mod claude_token;
 pub mod cli;
+#[path = "cli/cloud_join.rs"]
+pub mod cloud_join;
+#[path = "cli/consent_grant.rs"]
+pub mod consent_grant;
+#[path = "cli/daemon_service.rs"]
+pub mod daemon_service;
+#[path = "cli/errors.rs"]
+pub mod errors;
+pub mod gh_shim_path;
+#[path = "cli/harness_login.rs"]
+pub mod harness_login;
+#[path = "cli/harness_registry.rs"]
+pub mod harness_registry;
+#[path = "cli/host_candidates.rs"]
+pub mod host_candidates;
+#[path = "cli/host_enroll.rs"]
+pub mod host_enroll;
+#[path = "cli/host_join_doctor.rs"]
+pub mod host_join_doctor;
+#[path = "cli/host_peering.rs"]
+pub mod host_peering;
+#[path = "cli/hub_reply.rs"]
+pub mod hub_reply;
+#[path = "cli/join_input.rs"]
+pub mod join_input;
+#[path = "cli/last_reply.rs"]
+pub mod last_reply;
+#[path = "cli/list_read.rs"]
+pub(crate) mod list_read;
+#[path = "cli/ls_far.rs"]
+pub mod ls_far;
+#[path = "cli/ls_ssh.rs"]
+pub mod ls_ssh;
+#[path = "cli/ls_table.rs"]
+pub mod ls_table;
+#[path = "cli/machine_auth.rs"]
+pub mod machine_auth;
+#[path = "cli/output.rs"]
+pub mod output;
+#[path = "cli/owned_child.rs"]
+pub(crate) mod owned_child;
+#[path = "cli/place.rs"]
+pub mod place;
+#[cfg(unix)]
+#[path = "cli/process_census.rs"]
+pub mod process_census;
+#[path = "cli/resolve.rs"]
+pub mod resolve;
+#[path = "cli/send_relay.rs"]
+pub mod send_relay;
+#[path = "cli/sender.rs"]
+pub mod sender;
+#[path = "cli/session_move_plan.rs"]
+pub mod session_move_plan;
+#[path = "cli/session_tail.rs"]
+pub mod session_tail;
+#[path = "cli/ssh_join.rs"]
+pub mod ssh_join;
+#[path = "cli/steer_reply.rs"]
+pub mod steer_reply;
+/// Whether `argv` runs `daemon run` (the acpmux daemon).
+pub(crate) fn is_daemon_run(argv: &[String]) -> bool {
+    argv.windows(2).any(|w| matches!(w, [a, b] if a == "daemon" && b == "run"))
+}
 pub mod cli_caller;
 pub mod client;
 pub(crate) mod client_deadline;
 pub mod clock;
 pub(crate) mod clock_text;
 pub mod close_why;
-pub mod cloud_folder;
 pub mod cloud_host;
 pub mod cloud_model_plane;
 pub mod cloud_readme;
 pub mod cloud_repo_mcp;
-pub mod cloud_rewind;
 /// The pinned cmux-rd a joined Linux machine installs, and its `linux-host enable` (`cmux_rd.rs`).
 pub mod cmux_rd;
 /// The cmux-tui remote daemon this machine serves to its other machines (`cmux_tui_service.rs`).
@@ -146,6 +242,7 @@ pub mod fork_spec;
 #[cfg(all(test, unix))]
 mod fork_tests;
 pub mod forum;
+pub(crate) mod forum_hosted_env;
 pub mod forum_mcp;
 pub mod frame_compress;
 /// The always-on frame tally of the visible chat (`_acpmux/perf {op:"frames"}`).
@@ -167,6 +264,8 @@ pub mod github_rest_op;
 #[cfg(unix)]
 pub mod github_session_env;
 pub mod god_fixture;
+pub mod hook_owned_settings;
+pub mod hook_providers;
 pub mod hypervisor;
 pub mod install_share;
 /// Bounded journal reads reduced once into timestamped replay states.
@@ -177,7 +276,12 @@ pub mod memory_follow;
 pub mod model_router;
 pub mod parked_wait;
 pub(crate) mod pause_quiet;
+#[path = "cli/process_owner.rs"]
+pub mod process_owner;
+pub(crate) mod program_name;
 pub mod spec_exec;
+/// A message to a subagent stopped by an agent says the stop was no person's (`stop_note.rs`).
+pub mod stop_note;
 mod subscription_store;
 mod subscriptions;
 /// GitHub's MCP server needs the Cloud agent's unix socket (`github_mcp.rs`): elsewhere it is
@@ -207,11 +311,16 @@ pub mod hand;
 pub mod happy_dial;
 pub mod harness_admin;
 pub mod harness_config;
+/// Shipped harness profile examples (`cmux harness add --example`): base layer, so the hub reads them.
+pub mod harness_examples;
 pub mod harness_fixture;
 pub mod harness_health;
 pub mod harness_icon_set;
 pub mod harness_install;
 pub mod harness_limits;
+pub(crate) mod harness_magic_keys;
+#[path = "cli/harness_secret.rs"]
+pub mod harness_secret;
 pub(crate) mod harness_secret_ref;
 pub(crate) mod heap_future;
 pub mod heap_profile;
@@ -222,12 +331,22 @@ pub(crate) mod heavy_tool_env;
 pub(crate) mod home_fs;
 #[cfg(all(test, acpmux_tests_rest))]
 mod home_writers_by_path_tests;
+/// The lane-gh broker carried from another machine (`cli/host_broker_forward.rs`). Base layer (RFD 0280):
+/// the hub's machine join and an agent's command env use it, and it uses only base modules.
+#[cfg(unix)]
+#[path = "cli/host_broker_forward.rs"]
+pub mod host_broker_forward;
 pub(crate) mod host_fingerprint;
+pub mod host_label;
 pub mod host_load;
 pub mod host_load_watch;
 pub mod host_pressure;
+#[path = "cli/host_vault.rs"]
+pub mod host_vault;
 pub mod hosted_mcp;
 pub mod hosted_mcp_select;
+#[path = "cli/hosts.rs"]
+pub mod hosts;
 pub mod hub;
 /// The live stream to one's own machines through the platform's relay (`hub_carrier.rs`).
 #[cfg(feature = "hub-carrier")]
@@ -237,11 +356,15 @@ pub mod hub_carrier;
 pub mod hub_carrier_pipe_host;
 #[cfg(all(windows, feature = "hub-carrier"))]
 mod hub_carrier_session_windows;
+pub(crate) mod hub_origin;
 pub mod hunk_summary;
 pub mod idempotency;
 #[cfg(windows)]
 mod job;
 mod joined_model_plane;
+#[path = "server/peer_auth.rs"]
+pub mod peer_auth;
+mod starter_session_marks;
 pub mod terminal_autocompact;
 pub mod turns_file;
 #[cfg(all(test, acpmux_tests_rest))]
@@ -263,8 +386,9 @@ pub mod launch_credential;
 pub mod launch_policy;
 pub mod left_on_mac;
 pub mod link_v2;
+pub(crate) mod machine_env_files;
 #[cfg(target_os = "linux")]
-pub(crate) mod linux_sandbox;
+pub(crate) use acpmux_sandbox::linux_sandbox;
 pub mod list_bytes;
 pub mod listener_record;
 /// The TCP ports listening here, numbers only, for the person's other machines (`listening_ports.rs`).
@@ -356,6 +480,8 @@ pub(crate) mod peer_row_patch;
 pub mod peer_states;
 pub mod person_proof;
 pub mod person_tokens;
+// The model picker's one rule, served as `_acpmux/pick/next` (`hub/pick_view.rs`).
+pub mod pick_rule;
 pub mod place_move;
 // A new chat's place mode (Auto, Cloud, one machine) and where it starts with it.
 pub mod fleet_elastic;
@@ -400,8 +526,9 @@ pub(crate) mod rearm;
 pub(crate) mod rebalance;
 pub mod recovery;
 pub mod registry;
-pub(crate) mod remote_chain_profile;
+pub(crate) use acpmux_sandbox::remote_chain_profile;
 pub(crate) mod replay_rules;
+pub mod reply_to;
 pub mod request_cancel;
 pub mod resume;
 pub mod review_box;
@@ -420,7 +547,6 @@ pub mod secret_mcp;
 pub mod secret_scan;
 pub mod self_command;
 pub mod send_fanout;
-pub mod send_trace;
 pub(crate) mod sender_env;
 pub mod sender_harness;
 pub mod sender_program;
@@ -486,6 +612,7 @@ pub mod start_refusals;
 pub mod stash;
 pub mod stats;
 pub(crate) mod stderr;
+pub(crate) mod stop_continue;
 pub mod store;
 #[cfg(all(test, acpmux_tests_rest))]
 mod stress;
@@ -539,13 +666,18 @@ pub mod usage_insights;
 pub mod usage_stats;
 pub mod user_settings;
 pub mod vault;
+#[cfg(target_os = "macos")]
+mod warm_shell;
 pub mod web_modes;
 pub mod web_tailnet;
 pub mod wire_size;
 pub mod wireguard;
+pub(crate) mod wireguard_config;
+pub(crate) mod worker_term;
 pub mod workflow_journal;
 pub mod workflow_reply;
 pub mod workflow_runs;
+pub(crate) mod workspace_roster;
 pub mod worktree_sessions;
 pub mod wrap_up_suggestion;
 pub mod write_behind;

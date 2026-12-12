@@ -163,12 +163,12 @@ jobs:
   # The macOS staple jobs are admitted only after every saved submission is
   # accepted, so Apple queue latency never reserves signing workers.
   poll:
-    needs: preflight
+    needs: [preflight]
     if: needs.preflight.outputs.ready == 'true'
     outputs:
       all_accepted: ${{ steps.poll.outputs.all_accepted }}
     environment: release
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     timeout-minutes: 90
     concurrency:
       group: notarization-poll-${{ needs.preflight.outputs.channel }}-${{ needs.preflight.outputs.short_sha }}
@@ -210,7 +210,6 @@ jobs:
               test -f "recovery/$variant/cmux-nightly-notarization-recovery-app.tar.gz"
             fi
           done
-
       - name: Poll saved Apple submissions without reserving a Mac
         id: poll
         run: |
@@ -514,8 +513,8 @@ jobs:
       - name: Cleanup signing keychain
         if: always()
         run: |
-          ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
-            || security delete-keychain build.keychain >/dev/null 2>&1 || true
+          ./scripts/ci/signing-keychain.sh delete \
+            || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
 
   poll-outer:
     needs: [preflight, wait-and-staple]
@@ -525,7 +524,7 @@ jobs:
     outputs:
       decided: ${{ steps.poll.outputs.decided }}
       outer_variants: ${{ steps.poll.outputs.outer_variants }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     # A stapled-app DMG is polled until Accepted or its 6 h fallback.
     timeout-minutes: 360
     environment: release
@@ -569,7 +568,6 @@ jobs:
             echo "No outer DMG recovery metadata was uploaded; the failed job was not an outer queue timeout."
             exit 0
           fi
-
       - name: Poll outer DMG submissions without reserving a Mac
         id: poll
         run: ./scripts/ci/poll-outer-notarizations.sh outer "$RUNNER_TEMP/outer-variants" poll-reports
@@ -617,7 +615,6 @@ jobs:
             --name "cmux-${CHANNEL}-outer-notarization-recovery-${VARIANT}-${SHORT_SHA}" --dir recovery
           test -f recovery/cmux-nightly-notarization-recovery.json
           test -f recovery/cmux-nightly-notarization-recovery-app.tar.gz
-
       - name: Resolve exact outer DMG
         run: |
           set -euo pipefail
@@ -808,8 +805,8 @@ jobs:
       - name: Cleanup signing keychain
         if: always()
         run: |
-          ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
-            || security delete-keychain build.keychain >/dev/null 2>&1 || true
+          ./scripts/ci/signing-keychain.sh delete \
+            || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
 
   # An outer DMG without stapled_app=true gets the DMG around its stapled
   # app in staple-outer; one still at Apple is polled here like poll-outer does.
@@ -821,7 +818,7 @@ jobs:
     outputs:
       decided: ${{ steps.poll.outputs.decided }}
       outer_variants: ${{ steps.poll.outputs.outer_variants }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     # A stapled-app DMG is polled until Accepted or its 6 h fallback.
     timeout-minutes: 360
     environment: release
@@ -865,7 +862,6 @@ jobs:
             echo "No stapled-app DMG recovery metadata was uploaded."
             exit 0
           fi
-
       - name: Poll stapled-app DMG submissions without reserving a Mac
         id: poll
         run: ./scripts/ci/poll-outer-notarizations.sh outer "$RUNNER_TEMP/outer-variants" poll-reports
@@ -913,7 +909,6 @@ jobs:
             --name "cmux-${CHANNEL}-stapled-app-notarization-recovery-${VARIANT}-${SHORT_SHA}" --dir recovery
           test -f recovery/cmux-nightly-notarization-recovery.json
           test -f recovery/cmux-nightly-notarization-recovery-app.tar.gz
-
       - name: Resolve exact stapled-app DMG
         run: |
           set -euo pipefail
@@ -1019,7 +1014,6 @@ jobs:
         with:
           name: cmux-${{ needs.preflight.outputs.channel }}-notarization-verified-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}
           path: verified
-
       - name: Verify the exact stapled DMG artifact
         run: |
           set -euo pipefail
@@ -1060,7 +1054,7 @@ jobs:
       actions: read
       contents: write
       issues: write
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     timeout-minutes: 45
     concurrency:
       group: release-publish-${{ needs.preflight.outputs.release_tag }}
@@ -1248,7 +1242,6 @@ jobs:
               fi
             fi
           fi
-
       - name: Publish accepted assets and feeds
         if: env.ALREADY_PUBLISHED != 'true'
         run: |
@@ -1441,7 +1434,6 @@ jobs:
           pattern: cmux-${{ needs.preflight.outputs.channel }}-notarization-verified-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}
           path: nightly-delta/input
           merge-multiple: true
-
       - name: Generate one from-version delta and revised appcast
         run: |
           set -euo pipefail
@@ -1528,7 +1520,6 @@ jobs:
           pattern: cmux-${{ needs.preflight.outputs.channel }}-notarization-deltas-*-${{ needs.preflight.outputs.short_sha }}
           path: nightly-deltas
           merge-multiple: true
-
       - name: Republish deltas only for the current channel head
         id: republish
         run: |

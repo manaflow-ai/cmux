@@ -1095,7 +1095,7 @@
           },
           "help": {
             "key": "settings.sidebar.profileMenu.style.help",
-            "text": "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Usage, Help and Sign Out."
+            "text": "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Help and Sign Out."
           },
           "kind": "choice",
           "choices": [
@@ -1123,7 +1123,6 @@
             "switching",
             "sign out",
             "log out",
-            "usage",
             "menu",
             "claude",
             "codex"

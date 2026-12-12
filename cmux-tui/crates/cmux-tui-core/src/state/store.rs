@@ -23,7 +23,8 @@ use serde_json::{Value, json};
 
 use crate::workspace_registry::personal_store::personal_revision;
 use crate::workspace_registry::resource_store::{prune_resource_mutations, resource_patch_replay};
-use crate::workspace_registry::session_journal::append_resource_journal_record;
+use crate::workspace_registry::session_journal::resource_record::append_state_journal_record;
+use crate::workspace_registry::session_journal::subjects::DocumentSubjects;
 use crate::workspace_registry::{
     ResourcePatchCommit, WorkspaceMutation, WorkspaceRegistry, canonical_json,
     insert_resource_mutation, transaction_resource_revision, validate_identifier,
@@ -165,11 +166,23 @@ pub(crate) struct StateChanges {
     /// The mutation found the stored state equal to what it asks for and
     /// wrote nothing ([`StateChanges::unchanged`]).
     pub(crate) unchanged: bool,
+    /// The journal subjects of a document that `changes` state whole
+    /// ([`StateChanges::naming`]); `None`: each public id in `changes` is a
+    /// subject.
+    pub(crate) documents: Option<DocumentSubjects>,
 }
 
 impl StateChanges {
     pub(crate) fn new(result: Value, changes: Vec<Value>) -> Self {
-        Self { result, changes, unchanged: false }
+        Self { result, changes, unchanged: false, documents: None }
+    }
+
+    /// The journal record of these changes names `documents.changed` for the
+    /// documents of `documents.resource`, not each id that such a document
+    /// holds ([`DocumentSubjects`]).
+    pub(crate) fn naming(mut self, documents: DocumentSubjects) -> Self {
+        self.documents = Some(documents);
+        self
     }
 
     /// The answer of a mutation that changes nothing: the stored state is
@@ -178,7 +191,7 @@ impl StateChanges {
     /// WAL frame. A retry under the same key applies again and gets the same
     /// answer, so no ledger row is needed to replay it.
     pub(crate) fn unchanged(result: Value) -> Self {
-        Self { result, changes: Vec::new(), unchanged: true }
+        Self { result, changes: Vec::new(), unchanged: true, documents: None }
     }
 }
 
@@ -278,7 +291,7 @@ impl WorkspaceRegistry {
         let sqlite_revision =
             i64::try_from(revision).context("resource revision exceeds SQLite range")?;
         let personal_before = personal_revision(&tx)?;
-        let StateChanges { result, changes, unchanged } = apply(&tx)?;
+        let StateChanges { result, changes, unchanged, documents } = apply(&tx)?;
         if unchanged {
             // `apply` wrote nothing: the transaction ends with no write, and
             // the answer names the revision that already holds this state.
@@ -307,16 +320,16 @@ impl WorkspaceRegistry {
             &canonical_json(&result)?,
             sqlite_revision,
         )?;
-        append_resource_journal_record(
+        append_state_journal_record(
             &tx,
             revision,
             previous_revision,
             &mutation.origin,
             &mutation.id,
             operation,
-            None,
             &result,
             &changes,
+            documents.as_ref(),
         )?;
         prune_resource_mutations(&tx)?;
         tx.commit()?;

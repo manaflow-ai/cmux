@@ -1017,8 +1017,7 @@ class PathRoutingStructure(unittest.TestCase):
         swift = jobs["swift-test"]
         self.assertNotIn("same-tree-cmux-tui", swift["needs"])
         # Only `path`, which names where the tree would be and never fetches or waits (#26809's broad pass
-        # reads it once so every shard sees the same tree), and a `fetch` that looks once and never waits
-        # (CMUX_TUI_TREE_WAIT_SECONDS=0 in the same step: the CloudBringBack cases, 2026-12-02).
+        # reads it once so every shard sees the same tree), and a future `fetch` must look once and never wait.
         for step in swift["steps"]:
             run = step.get("run", "")
             calls = re.findall(r"pin-cmux-tui\.sh(?:[ \t]+(\S+))?", run)
@@ -1039,8 +1038,6 @@ class PathRoutingStructure(unittest.TestCase):
         self.assertIn("SWIFT_PRIORITY_FILTER", script)
         self.assertIn("--skip", script)
         self.assertIn("priority", script.lower())
-        cloud = next(step for step in swift["steps"] if step.get("name") == "Run CloudBringBack cases in fresh processes")
-        self.assertNotIn("!contains(env.SWIFT_PRIORITY_FILTER, 'CloudBringBackTests')", cloud["if"])
 
     def test_generated_files_are_checked_outside_the_package_tests(self):
         """a925bd9 went red when PRs that skipped swift test landed a stale export."""
@@ -1253,18 +1250,21 @@ class PathRoutingStructure(unittest.TestCase):
             with self.subTest(job=job_id):
                 self.assertIn("github.event_name != 'pull_request'", step["if"])
                 self.assertTrue(step["continue-on-error"])
-                self.assertEqual(step["with"]["app-id"], "${{ vars.CMUX_BOT_APP_ID }}")
+                if "app-id" in step["with"]:
+                    self.assertEqual(step["with"]["app-id"], "${{ vars.CMUX_BOT_APP_ID }}")
+                else:
+                    self.assertEqual(step["with"]["client-id"], "${{ vars.CMUX_BOT_CLIENT_ID }}")
                 self.assertFalse(any(key.startswith("permission-") and value == "write"
                                      for key, value in step["with"].items()))
 
-    def test_push_head_preflight_skips_superseded_macos_jobs(self):
+    def test_push_head_preflight_gates_macos_jobs(self):
         jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
         preflight = jobs["push-head-preflight"]
         # tip-swift-admission runs first since cmux#73232; the head check is the step with id `head`.
         head = next(step for step in preflight["steps"] if step.get("id") == "head")
         self.assertIn("github.sha", head["env"]["SHA"])
-        self.assertIn("git", head["run"])
-        self.assertIn("ls-remote", head["run"])
+        # A started feat-cmux-next push run finishes (#74900): the step no longer looks up a newer head.
+        self.assertNotIn("ls-remote", head["run"])
         self.assertIn("current", preflight["outputs"])
         for job_id in ("macos-placement", "swift-test", "daemon-test", "generated-files", "release-compile", "cmux-scheme-compile"):
             job = jobs[job_id]
@@ -1449,16 +1449,30 @@ class PathRoutingStructure(unittest.TestCase):
         self.assertNotIn("next-batch", jobs["request-nightly-next"]["if"])
         self.assertNotIn("next-batch", jobs["request-cmux-next-dev-publish"]["if"])
 
-    def test_branch_lookup_uses_git_https_basic_auth_and_a_timeout(self):
+    def test_preflights_look_up_no_newer_head(self):
+        """A feat-cmux-next push run is never superseded by a newer head (#74900, #76246), so neither
+        preflight asks the remote for the branch's head."""
         for filename, job_id, step_id in (("cmux-next.yml", "push-head-preflight", "head"),
                                           ("cmux-tui-artifacts.yml", "tree-preflight", "inspect")):
             document = load_yaml((WORKFLOW.parent / filename).read_text())
             script = preflight_step(document, job_id, step_id)["run"]
             with self.subTest(workflow=filename):
-                self.assertIn("Authorization: Basic", script)
-                self.assertIn("x-access-token:%s", script)
-                self.assertIn("timeout 15 git", script)
-                self.assertNotIn("Authorization: Bearer", script)
+                # cmux-tui-artifacts.yml still uses ls-remote strictly inside the rc/* guard to refuse an RC cut directly at feat-cmux-next tip.
+                checked = re.sub(
+                    r'if \[\[ "\$REF" == refs/heads/rc/\* \]\]; then.*?\n  fi',
+                    "",
+                    script,
+                    flags=re.DOTALL,
+                ) if filename == "cmux-tui-artifacts.yml" else script
+                self.assertNotIn("ls-remote", checked)
+
+    def test_tree_fetch_uses_git_https_basic_auth_and_a_timeout(self):
+        document = load_yaml((WORKFLOW.parent / "cmux-tui-artifacts.yml").read_text())
+        script = preflight_step(document, "tree-preflight", "inspect")["run"]
+        self.assertIn("Authorization: Basic", script)
+        self.assertIn("x-access-token:%s", script)
+        self.assertRegex(script, r"timeout --kill-after=\d+ \"\$1\" bash -c '\n\s+git ")
+        self.assertNotIn("Authorization: Bearer", script)
 
 
 class SwiftCanaryFleetCoverage(unittest.TestCase):
@@ -1697,8 +1711,9 @@ printf '%064d  cmux-tui-aarch64-apple-darwin\\n' 3
     def test_current_push_keeps_native_compile(self):
         self.assertEqual(self.run_preflight()["current"], "true")
 
-    def test_superseded_push_is_not_current(self):
-        self.assertEqual(self.run_preflight(remote="b" * 40)["current"], "false")
+    def test_a_newer_head_does_not_supersede_a_push(self):
+        # Leo: "stop superseding a push just because it is outdated" (#74900).
+        self.assertEqual(self.run_preflight(remote="b" * 40)["current"], "true")
 
     def test_ref_lookup_failure_keeps_current_compile_enabled(self):
         self.assertEqual(self.run_preflight(remote="")["current"], "true")
@@ -1733,10 +1748,10 @@ printf '%064d  cmux-tui-aarch64-apple-darwin\\n' 3
         self.assertEqual(output["run_macos"], "true")
         self.assertEqual(output["superseded"], "false")
 
-    def test_same_tree_superseded_push_skips_complete_tree_build(self):
+    def test_a_newer_head_skips_a_complete_tree_build_without_superseding(self):
         output = self.run_preflight(artifacts=True, remote="b" * 40, published=True)
         self.assertEqual(output["run_macos"], "false")
-        self.assertEqual(output["superseded"], "true")
+        self.assertEqual(output["superseded"], "false")
 
     def test_distinct_tree_superseded_push_keeps_missing_tree_build(self):
         output = self.run_preflight(artifacts=True, remote="b" * 40, remote_tree_key="3" * 40)
@@ -1778,7 +1793,7 @@ def can_run_on_owned_runner(job: dict) -> bool:
         # The fork pull request arm (scripts/ci/one_linux_label.py) names a hosted or Blacksmith label, never a mini.
         runs_on = runs_on.replace("'ubuntu-24.04'", "")
         runs_on = OVERFLOW_FAILOVER.sub("", runs_on)
-        # The repair switch picks the ephemeral GCP repair JIT (cmux-gcp-repair-jit-x64) or the Linux pool, never a mini.
+        # The repair switch picks the ephemeral GCP repair JIT (cmux-need-secret-repair) or the Linux pool, never a mini.
         runs_on = runs_on.replace("vars.CI_REPAIR_SKIP_FLEET != '1'", "")
         runs_on = re.sub(r"fromJSON\(vars\.RUNNER_POOLS\)\.[A-Za-z0-9_]+", "", runs_on)
         # The Linux overflow switch picks a hosted overflow label (Blacksmith, Namespace) or cmux-linux, never a mini.
@@ -1800,6 +1815,13 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
     """
 
     CHECKOUT_FAILED = "steps.checkout.outcome == 'failure'"
+    # RFD 0284: the reset script is scripts/ci, so cmux-infra's ci-stable copy is laid over the checkout first
+    # (tests/test_ci_infra_overlay_steps.py). The lay only downloads into scripts/ci and touches no submodule.
+    LAY = "Lay ci-stable scripts/ci (RFD 0284)"
+
+    def is_lay(self, step: dict) -> bool:
+        return (step.get("name") == self.LAY and str(step.get("uses", "")).startswith("actions/download-artifact@")
+                and (step.get("with") or {}).get("path") == "scripts/ci")
 
     def on_failed_checkout(self, step: dict) -> bool:
         """A step of the failed checkout's retry: its condition is the failure, or the failure and more
@@ -1828,14 +1850,16 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
                     after = index + 1
                     while after < len(job_steps) and self.on_failed_checkout(job_steps[after]):
                         after += 1
+                    if after < len(job_steps) and self.is_lay(job_steps[after]):
+                        after += 1
                     following = job_steps[after] if after < len(job_steps) else {}
                     self.assertIn(RESET_STALE_SUBMODULES, following.get("run", ""),
                                   "the step after checkout must drop stale submodule checkouts")
         # checks, path_route, the nightly-next requests and the web bundles take the one Linux label (cmux-linux)
         # now and never land on a mini. daemon-test-fleet, dev-release-fleet and swift-test-fleet name the frozen
         # gateway label since cmux#68646 (no variable picks it), and release-compile-fleet since cmux#70823, so no
-        # mini's reused workspace reaches them either. fast-tier-fleet-mac runs only the gateway client since
-        # cmux#75070 (no checkout), so it is not here either.
+        # mini's reused workspace reaches them either, nor fast-tier-mac-fleet since its picker went
+        # (2026-12-05-fast-tier-grant-label.md).
         self.assertEqual(sorted(checked), ["cmux-scheme-compile", "daemon-test", "dev-landing-compile",
                                            "fast-tier", "generated-files",
                                            "release-compile", "swift-canary", "swift-test"])
@@ -1880,21 +1904,6 @@ class SupersededCommitIsNotRed(unittest.TestCase):
                 self.assertIn("needs.path_route.outputs.tree_state == 'ready'", condition)
                 self.assertIn("path_route", job["needs"])
 
-    def test_a_job_that_only_looks_once_for_the_tree_gives_no_verdict_on_a_miss(self):
-        # swift-test needs no tree to run: its CloudBringBack cases look once for it, and a miss (a superseded
-        # commit's tree is never published) is no verdict in a step of its own, never a red on the code
-        # (docs/ci/cmux-next-workflow-notes/2026-12-02-cloud-bring-back-no-verdict.md).
-        looking = [(name, index) for name, job in self.jobs().items()
-                   for index, step in enumerate(job.get("steps", []))
-                   if "pin-cmux-tui.sh fetch" in step.get("run", "") and looks_once(step)]
-        self.assertEqual([name for name, _ in looking], ["swift-test"])
-        steps = self.jobs()["swift-test"]["steps"]
-        after = steps[looking[0][1] + 1]
-        self.assertEqual(after["name"], "CloudBringBack cases gave no verdict")
-        self.assertIn("required tests did not run", (ROOT / "scripts/ci/cmux-next-steps/swift-test-cloud-bring-back.sh").read_text())
-
-
-
 class SameTreeIsAnEvent(unittest.TestCase):
     """No runner waits for the same-tree cmux-tui.
 
@@ -1923,7 +1932,11 @@ class SameTreeIsAnEvent(unittest.TestCase):
         self.assertIn("tree_state", route["outputs"])
         runs = " ".join(step.get("run", "") for step in route["steps"])
         self.assertIn("pin-cmux-tui.sh probe", runs)
-        uploads = [step for step in route["steps"] if "upload-artifact" in str(step.get("uses", ""))]
+        uploads = [
+            step for step in route["steps"]
+            if "upload-artifact" in str(step.get("uses", ""))
+            and step.get("with", {}).get("name") != "ci-infra-overlay-run"
+        ]
         self.assertEqual(len(uploads), 1)
         self.assertTrue(uploads[0]["with"]["name"].startswith("cmux-next-tree-wait-"))
         # This job executes checked-out PR scripts, so it can inspect but never
@@ -2077,7 +2090,7 @@ class FastTierBuildsLibghosttyVt(unittest.TestCase):
 
     @staticmethod
     def tier_run(job: dict) -> str:
-        return next(step["run"] for step in job["steps"] if "scripts/cmux-next/fast-tier.py" in step.get("run", ""))
+        return next(step["run"] for step in job["steps"] if "python3 -I scripts/cmux-next/fast-tier.py" in step.get("run", ""))
 
     def test_the_cargo_job_can_build_cmux_tui_core(self):
         """cmux-tui-core's ghostty-vt-sys builds libghostty-vt from the ghostty-next gitlink with
@@ -2109,9 +2122,11 @@ class FastTierBuildsLibghosttyVt(unittest.TestCase):
         cargo_size = sizes["linux_sizes"]["jobs"]["cmux-next.yml#fast-tier-cargo"]
         self.assertEqual(cargo_size.get("size"), 16)
         self.assertNotIn("failover", cargo_size)
-        # Beside the frozen label it asks for a cap only pool VMs register, so no fsr-* runner (which registers
-        # cmux-fleet-linux-x64 too) can start it: 255 of 387 fsr runs timed out on 2026-11-27 (note-206).
-        self.assertIn("|| fromJSON('[\"cmux-fleet-linux-x64\",\"cmux-has-netem\"]') }}", runs_on)
+        # It asks for a label only our own hosts serve, so no fsr-* runner (which registers cmux-fleet-linux-x64 too)
+        # can start it: 255 of 387 fsr runs timed out on 2026-11-27 (note-206). Not cmux-has-netem: only a few jailed
+        # Netem guests carry it now, and the job queued for hours on it (cmux#76218).
+        self.assertIn("|| 'cmux-owned-build-x64' }}", runs_on)
+        self.assertNotIn("cmux-has-netem", runs_on)
         self.assertEqual(str(cargo["timeout-minutes"]), "30")  # the fix is the runner, not a longer timeout
         self.assertNotIn("vars.", runs_on, "no variable picks the cargo job's runner")
         # The same gate, except that the Mac half follows the Mac route (MacFastTierFollowsTheRoute) and a pull
@@ -2768,6 +2783,12 @@ class FastTierStartsWarm(unittest.TestCase):
         self.assertNotIn("ci-cache-writer", text.replace("next-cache-writer", ""))
         for name, job in seed["jobs"].items():
             with self.subTest(job=name):
+                if name == "ci-infra-overlay":
+                    # RFD 0284's overlay caller fetches cmux-infra's scripts/ci and writes no bucket; its shape (a bare
+                    # call of ci-infra-overlay.yml, only CI_INFRA_DEPLOY_KEY) is tests/test_ci_infra_overlay_steps.py's.
+                    self.assertEqual(job.get("uses"), "./.github/workflows/ci-infra-overlay.yml")
+                    self.assertEqual(set(job.get("secrets") or {}), {"CI_INFRA_DEPLOY_KEY"})
+                    continue
                 self.assertIn("github.repository == 'manaflow-ai/cmux'", job.get("if", ""))
                 self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", job.get("if", ""))
                 if "uses" in job:
@@ -2779,7 +2800,9 @@ class FastTierStartsWarm(unittest.TestCase):
         # One lane per pool, not one for the workflow: seed run 39396578253 sat queued on
         # blacksmith-12vcpu-macos-26 from 08:53 to past 20:50 on 2026-10-20 while holding the
         # workflow's group, so the next 299 pushes' seeds were cancelled pending and none landed.
-        self.assertNotIn("concurrency", seed, "a stalled pool never holds another pool's seed")
+        if "concurrency" in seed:
+            self.assertFalse(seed["concurrency"].get("cancel-in-progress", True),
+                             "coalescing push concurrency never cancels a running seed")
         lane = seed["jobs"]["seed"]["concurrency"]
         self.assertIn("matrix.pool", lane["group"])
         self.assertFalse(lane.get("cancel-in-progress", True),
@@ -3146,13 +3169,13 @@ FAST_LANE_CLAUSE = (
 # Under `pr-rescue` a re-run reaches Blacksmith macOS only through the placement's dead-aware retry label
 # (cmux#44966: the plain fallback queued re-runs on a Blacksmith label with no runner online).
 FAST_TIER_REPORT_CLAUSE = (
-    "(contains(fromJSON('[\"success\",\"failure\",\"cancelled\"]'), needs.fast-tier-fleet-mac.result) "
-    "&& needs.fast-tier-fleet-mac.outputs.verdict != 'queued' || "
+    "(contains(fromJSON('[\"success\",\"failure\",\"cancelled\"]'), needs.fast-tier-mac-fleet.result) "
+    "&& needs.fast-tier-mac-fleet.outputs.verdict != 'queued' || "
     "contains(fromJSON('[\"success\",\"failure\",\"cancelled\"]'), needs.fast-tier-fleet.result) "
     "&& needs.fast-tier-fleet.outputs.verdict != 'queued' && needs.fast-tier-fleet.outputs.verdict != 'unavailable') "
     "&& 'cmux-linux' || "
-    "(needs.fast-tier-fleet-mac.outputs.verdict || needs.fast-tier-fleet.outputs.verdict) == 'queued' && needs.fast-tier-handback-placement.outputs.placed_attempt == format('{0}', github.run_attempt) && needs.fast-tier-handback-placement.outputs.runner || "
-    "(needs.fast-tier-fleet-mac.outputs.verdict || needs.fast-tier-fleet.outputs.verdict) == 'queued' && "
+    "(needs.fast-tier-mac-fleet.outputs.verdict || needs.fast-tier-fleet.outputs.verdict) == 'queued' && vars.CI_PR_POOL_OWNED == '1' && format('cmux-{0}-{1}-mac', github.run_id, github.run_attempt) || "
+    "(needs.fast-tier-mac-fleet.outputs.verdict || needs.fast-tier-fleet.outputs.verdict) == 'queued' && "
     "(vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26) || "
 )
 
@@ -3310,13 +3333,17 @@ class ChecksAndRouterTakeOneLabel(unittest.TestCase):
                 self.assertNotIn("vars.", LINUX_OVERFLOW_SWITCH.sub("|| 'cmux-linux' }}", runs_on))
                 self.assertNotIn("needs.", runs_on)
                 # Switch on: an own run takes the overflow label; a fork never reads it.
+                # path_route is frozen-label (it holds a secret that must not reach a vendor runner): it reads no variable.
+                # It takes the owned pool's light slice (#78407), a literal label.
+                own = "cmux-linux"
                 switched = {"vars.CI_OVERFLOW_LINUX": "overflow-linux"}
-                self.assertEqual(evaluate(runs_on, self.context(**switched)), "overflow-linux")
+                want = own if name == "path_route" else "overflow-linux"
+                self.assertEqual(evaluate(runs_on, self.context(**switched)), want)
                 self.assertEqual(evaluate(runs_on, self.context(**switched, **{"github.repository_owner": "someone"})),
                                  "ubuntu-24.04")
                 for attempt in (1, 2, 3):
-                    self.assertEqual(evaluate(runs_on, self.context(**{"github.run_attempt": attempt})), "cmux-linux")
-                self.assertEqual(evaluate(runs_on, self.context(**{"github.event_name": "push"})), "cmux-linux")
+                    self.assertEqual(evaluate(runs_on, self.context(**{"github.run_attempt": attempt})), own)
+                self.assertEqual(evaluate(runs_on, self.context(**{"github.event_name": "push"})), own)
                 self.assertEqual(evaluate(runs_on, self.context(**{"github.repository_owner": "someone"})),
                                  "ubuntu-24.04")
                 fork_pr = self.context(**{"github.event.pull_request.head.repo.full_name": "someone/cmux"})
@@ -3860,6 +3887,36 @@ class SameRepositoryPullRequestsRunTheirTiers(unittest.TestCase):
         same_tree["inputs.same_tree_origin"] = "push"
         self.assertFalse(evaluate(self.jobs()["daemon-test"]["if"], same_tree))
 
+    def test_pr_rescue_dispatch_requires_pull_request_same_tree_origin(self):
+        outputs = self.jobs()["macos-placement"]["outputs"]
+
+        def context(origin: str) -> dict:
+            values = self.context("workflow_dispatch", ref="refs/heads/topic",
+                                  same_tree_sha="a" * 40, same_tree_state="ready",
+                                  same_tree_tiers="daemon", same_tree_origin=origin)
+            values.update({
+                "github.run_attempt": 2,
+                "github.triggering_actor": "github-actions[bot]",
+                "vars.CI_BLACKSMITH_MACOS": "pr-rescue",
+                "vars.RUNNER_POOLS": json.dumps({"macos_26_large": "large", "macos_26": "small"}),
+                "env.CMUX_NEXT_PULL_DISPATCH": "true",
+                "steps.place.outputs.blacksmith_12_jobs": " daemon-test ",
+                "steps.place.outputs.blacksmith_6_jobs": "",
+                "steps.place.outputs.retry_jobs": "",
+                "steps.place.outputs.owned_jobs": "",
+            })
+            return values
+
+        for origin, expected_12, expected_6, expected_daemon in (
+            ("", "", "", ""),
+            ("pull_request", "large", "small", "large"),
+        ):
+            with self.subTest(origin=origin):
+                values = context(origin)
+                self.assertEqual(evaluate(outputs["rescue_runner_12"], values), expected_12)
+                self.assertEqual(evaluate(outputs["rescue_runner_6"], values), expected_6)
+                self.assertEqual(evaluate(outputs["daemon_rescue_runner"], values), expected_daemon)
+
     def test_web_bundles_run_only_for_a_tier_that_restores_them(self):
         only_fast = self.context()
         for tier in ("swift", "daemon", "generated"):
@@ -4020,7 +4077,6 @@ class HeavyMacCompilesBehindFullCi(unittest.TestCase):
             # The build fleet compiled the PR's head (app-compile-fleet), so no Mac Release compile is needed.
             "needs.app-compile-fleet.outputs.verdict": fleet,
             # The cheap gate (note-cheap-gate): Linux cargo is not red.
-            "needs.fast-tier-cargo.result": "success",
             # The shared web producer completed before the scheme consumer.
             "needs.web-bundles.result": "success",
             "needs.release-compile-fast.result": "skipped",
@@ -4111,7 +4167,7 @@ class HeavyMacCompilesBehindFullCi(unittest.TestCase):
 
 
 def with_linux_fast_tier_read(jobs: dict, context: dict) -> dict:
-    """note-560: fast-tier-fleet reads the fleet's verdict from Linux; its Mac fallback, fast-tier-fleet-mac, runs only
+    """note-560: fast-tier-fleet reads the fleet's verdict from Linux; its Mac fallback, fast-tier-mac-fleet, runs only
     when that read ran and gave no verdict. The context as if the read ran wherever its gate passes and answered
     `unavailable`, so the fallback's own gateway gate is what a test exercises."""
     if evaluate(jobs["fast-tier-fleet"]["if"], context):
@@ -4138,9 +4194,7 @@ class BuildFleetGatewayJobsFallBack(unittest.TestCase):
     FALLBACKS = {"app-compile-fleet": ("release-compile", "pull_request"),
                  # A pull request's canary and fast tier are pr-pipeline.yml's `mac` job (note-556): pushes here.
                  "swift-canary-fleet": ("swift-canary", "push"),
-                 "release-compile-fast": ("release-compile", "push"),
-                 # Only while macos-placement lists the tier in fleet_jobs (GatewayRunsOnlyTheFleetClient).
-                 "fast-tier-fleet-mac": ("fast-tier", "push")}
+                 "release-compile-fast": ("release-compile", "push")}
     PINS = ("CI_COMPILE_CHECK_GATEWAY", "side-light", "gateway_runner")
     # Gateway jobs that, with no idle gateway reading, run on Linux instead of skipping: they read the build
     # fleet's own compile of the same sha (2026-11-02: every gateway runner busy from 09:39Z sent pushes 622a6b75
@@ -4181,7 +4235,6 @@ class BuildFleetGatewayJobsFallBack(unittest.TestCase):
             # The router succeeded: on a pull request its `!= 'false'` reads need that (#58306).
             "needs.path_route.result": "success",
             # The PR's live labels as path_route hands them (note-97, #57329): none.
-            "needs.path_route.outputs.labels": ",,",
             # The cheap gate (note-cheap-gate, #58899): Linux cargo is not red.
             "needs.fast-tier-cargo.result": "success",
             "needs.path_route.outputs.native": "true", "needs.path_route.outputs.swift_canary": "true",
@@ -4194,9 +4247,6 @@ class BuildFleetGatewayJobsFallBack(unittest.TestCase):
             "github.base_ref": "feat-cmux-next",
             # Every macOS label full or dead: the fast tier is listed for its build-fleet client.
             "needs.macos-placement.outputs.fleet_jobs": " fast-tier ",
-            # fast-tier-fleet-mac on the gateway Mac, the route this guard covers; by default it waits on
-            # Linux (#67656, GatewayRunsOnlyTheFleetClient).
-            "vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX": "0",
         }
         if reading is not None:
             for placement in ("macos-placement", "app-compile-placement"):
@@ -4253,7 +4303,7 @@ class BuildFleetGatewayJobsFallBack(unittest.TestCase):
                                "needs.release-compile-fast.result": "skipped",
                                "needs.release-compile-fast.outputs.verdict": "",
                                "needs.fast-tier-fleet.result": "skipped", "needs.fast-tier-fleet.outputs.verdict": "",
-                               "needs.fast-tier-fleet-mac.result": "skipped", "needs.fast-tier-fleet-mac.outputs.verdict": ""}
+                               "needs.fast-tier-mac-fleet.result": "skipped", "needs.fast-tier-mac-fleet.outputs.verdict": ""}
                     self.assertTrue(evaluate(jobs[fallback]["if"], skipped), f"{fallback} must run when {name} skips")
                     self.assertIn(fallback, self.cascade_jobs())
                     runs = evaluate(placement_env["CASCADE_RUNS"], skipped).split()
@@ -4276,7 +4326,6 @@ class PullRequestCompileOnTheBuildFleet(unittest.TestCase):
             "github.repository_owner": "manaflow-ai", "vars.CI_COMPILE_CHECK_GATEWAY": gateway,
             "needs.path_route.outputs.native": native, "needs.push-head-preflight.outputs.current": "true",
             # The router succeeded: on a pull request its `!= 'false'` reads need that (#58306).
-            "needs.path_route.result": "success",
             "needs.fast-tier-cargo.result": "success",
             # The router ran: the job checks its result (#56987).
             "needs.path_route.result": "success",
@@ -4649,24 +4698,39 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                 "elif", "else", "fi", "while", "do", "done", "for", "in", "true", "false", "!", "[[", "{", "}",
                 "test", "shift", "break", "continue", ":", "case"}
 
-    # This attempt's re-run reading first (fast-tier-rerun-placement), else macos-placement's. #67656's Linux waiter
-    # (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX, set nowhere) is gone since cmux#75070: the gateway Mac is the only route.
-    CLIENT_RUNS_ON = ("${{ needs.fast-tier-rerun-placement.outputs.gateway_attempt == format('{0}', github.run_attempt) "
-                      "&& needs.fast-tier-rerun-placement.outputs.gateway_runner "
-                      "|| needs.macos-placement.outputs.gateway_runner }}")
+    # No picker (2026-12-05-fast-tier-grant-label.md): one frozen label; #78954 moved the thin client from the
+    # mac-gateway label to the RFD 0030 packed controller slot (cmux-ctl-linux-x64), in an ubuntu container.
+    # A fork pull request leads with a GitHub-hosted label: it never reaches a host we own (fork-reach guard).
+    CLIENT_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'"
+                      " || github.event_name == 'pull_request'"
+                      " && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'"
+                      " || 'cmux-ctl-linux-x64' }}")
+    CLIENT_LABEL = "cmux-ctl-linux-x64"
+    CLIENT_CONTAINER = "ubuntu:24.04"
+    # The packed slot reaches the controller as the host, which refuses a tailnet submit; fleet_client retries by the
+    # run's OIDC token on the public route (#78954), so id-token: write is the one grant beyond reading contents.
+    CLIENT_PERMISSIONS = ({}, {"contents": "read"}, {"contents": "read", "id-token": "write"})
+    # The steps a client job may take before its client: a credential-less sparse checkout of the fleet-client
+    # action, the RFD 0284 lay of ci-stable scripts/ci (this run's own overlay artifact: no token input, no
+    # other run or repository; tests/test_ci_infra_overlay_steps.py), the stale-submodule reset and the action
+    # itself (it exports CMUX_CI_CLIENT).
+    SETUP_USES = ("actions/checkout", "actions/download-artifact", "./.github/actions/fleet-client")
+    LAY_WITH = {"pattern": "ci-infra-overlay-*", "merge-multiple": True, "path": "scripts/ci"}
+    SETUP_RUNS = ("scripts/ci/reset-stale-submodules.sh",)
 
     def jobs(self) -> dict:
         return load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
 
     def client_jobs(self) -> dict:
-        """Jobs whose runs-on can resolve to gateway_runner through fleet_jobs (read by its `if` or its runs-on)."""
+        """Jobs that stand in on the gateway when the fleet's Linux read of a tier gave no verdict."""
         return {name: job for name, job in self.jobs().items()
                 if (route_text := runs_on_text(job)) is None
-                or ("gateway_runner" in route_text and "outputs.fleet_jobs" in str(job.get("if", "")) + route_text)}
+                or (self.CLIENT_LABEL in route_text
+                    and re.search(r"needs\.[\w-]+-fleet\.outputs\.verdict == 'unavailable'", str(job.get("if", ""))))}
 
     def client_step(self) -> dict:
-        """fast-tier-fleet-mac's client step (id client), its only step since cmux#75070 dropped the Linux waiter's."""
-        return next(s for s in self.jobs()["fast-tier-fleet-mac"]["steps"] if s.get("id") == "client")
+        """fast-tier-mac-fleet's client step (id client), after its fleet-client setup (as every mac-gateway job)."""
+        return next(s for s in self.jobs()["fast-tier-mac-fleet"]["steps"] if s.get("id") == "client")
 
     def fleet_client_tiers(self) -> list[str]:
         place = next(step for step in self.jobs()["macos-placement"]["steps"] if step.get("id") == "place")
@@ -4676,7 +4740,7 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
         tiers = self.fleet_client_tiers()
         self.assertEqual(tiers, ["fast-tier"])
         # note-560: the gateway client is the Linux read's Mac fallback.
-        self.assertEqual(set(self.client_jobs()), {f"{tier}-fleet-mac" for tier in tiers})
+        self.assertEqual(set(self.client_jobs()), {f"{tier}-mac-fleet" for tier in tiers})
         placement = self.jobs()["macos-placement"]
         self.assertEqual(placement["outputs"]["fleet_jobs"], "${{ steps.place.outputs.fleet_jobs }}")
 
@@ -4685,13 +4749,24 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertEqual(workflow_jobs.runs_on_cells(job), [self.CLIENT_RUNS_ON])
                 # The Linux waiter's sparse checkout of the fleet-client action reads contents (#67656): no write, no secret.
-                self.assertIn(job.get("permissions"), ({}, {"contents": "read"}), "no write token on the gateway")
-                for key in ("container", "services", "environment", "uses", "secrets", "env", "defaults"):
+                self.assertIn(job.get("permissions"), self.CLIENT_PERMISSIONS, "no write token on the gateway")
+                self.assertEqual(job.get("container"), self.CLIENT_CONTAINER, "only the packed slot's bare container")
+                for key in ("services", "environment", "uses", "secrets", "env", "defaults"):
                     self.assertNotIn(key, job, f"a client job has no {key}")
                 text = yaml.safe_dump(job)
                 self.assertEqual(workflow_jobs.secret_names(job), set())
                 self.assertNotIn("github.token", text)
                 for step in job["steps"]:
+                    if "uses" in step:
+                        self.assertIn(step["uses"].split("@")[0], self.SETUP_USES)
+                        if step["uses"].startswith("actions/checkout"):
+                            self.assertIs(step["with"]["persist-credentials"], False)
+                        if step["uses"].startswith("actions/download-artifact"):
+                            self.assertEqual(step.get("name"), "Lay ci-stable scripts/ci (RFD 0284)")
+                            self.assertEqual(step.get("with"), self.LAY_WITH, "only this run's overlay, no token")
+                        continue
+                    if step.get("run") in self.SETUP_RUNS:
+                        continue
                     self.assertEqual(set(step) - {"name", "id", "env", "run", "if"}, set(),
                                      "a client step is a run step: no uses, no shell override")
                     self.assertNotIn("uses", step)
@@ -4707,7 +4782,7 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
 
     def run_client(self, scenario: dict[str, str], *, client: bool = True, ref: str | None = None
                    ) -> tuple[int, str, str]:
-        """Run fast-tier-fleet-mac's step with PATH empty: a command that is not a builtin fails it."""
+        """Run fast-tier-mac-fleet's step with PATH empty: a command that is not a builtin fails it."""
         step = self.client_step()
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -4782,8 +4857,11 @@ esac
                 script = re.sub(r"\$\{\{.*?\}\}", tmp, step["run"])
                 env = git_fixture_env.fixture_env({"PATH": tmp, "RUNNER_TEMP": tmp,
                       "ARGS_FILE": str(root / "args"), "FFI_REPIN": repin})
-                subprocess.run(["/bin/bash", "-eu", "-c", script], env=env, check=True,
-                               capture_output=True, text=True, timeout=10)
+                # The fleet's Linux check can execute the same script with the pinned Bash 3.2 build.
+                shell = os.environ.get("CMUX_PARSE_BASH", "/bin/bash")
+                result = subprocess.run([shell, "-eu", "-c", script], env=env,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
                 args = (root / "args").read_text().splitlines()
                 self.assertEqual("--only" in args, repin == "true")
                 if repin == "true":
@@ -4839,7 +4917,7 @@ esac
         step = self.client_step()
         listed = {"Packages/Shared/CmuxHomeRender": set(step["env"]["HOME_RENDER_SUITES"].split(",")),
                   "Packages/macOS/CmuxNext": set(step["env"]["CMUX_NEXT_SUITES"].split(","))}
-        self.assertEqual(listed, wanted, "update fast-tier-fleet-mac's suites to fast-tier.json's swift entries")
+        self.assertEqual(listed, wanted, "update fast-tier-mac-fleet's suites to fast-tier.json's swift entries")
         for package in wanted:
             self.assertIn(f'submit {"1" if "Shared" in package else "2"} {package} ', step["run"])
 
@@ -4854,92 +4932,36 @@ esac
                 "needs.macos-placement.outputs.gateway_attempt": gateway[0],
                 "needs.macos-placement.outputs.gateway_runner": gateway[1]})
 
-    def test_the_client_runs_only_when_placement_listed_its_tier_with_an_idle_gateway(self):
-        job = self.jobs()["fast-tier-fleet-mac"]
-        push = self.context(event="push")
-        self.assertTrue(evaluate(job["if"], push))
-        self.assertEqual(evaluate(one_runs_on(job), push), "glaeda-gateway-xcode-26.6")
-        # cmux#75070 dropped #67656's Linux waiter switch (set nowhere): no variable moves the client off the gateway.
-        for variable in ("vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX", "vars.CI_EVAL_STEP_GATEWAY"):
-            self.assertEqual(evaluate(one_runs_on(job), {**push, variable: "1"}), "glaeda-gateway-xcode-26.6")
-        for why, context in (("not listed", self.context(event="push", fleet="")),
-                             ("another tier", self.context(event="push", fleet=" swift-canary ")),
-                             ("no idle gateway", self.context(event="push", gateway=("1", ""))),
-                             ("an earlier attempt's reading", self.context(event="push", attempt=2)),
-                             # A pull request's fast tier is pr-pipeline.yml's `mac` job (note-556).
-                             ("a pull request", self.context()),
-                             ("a fork", self.context(head="someone/cmux"))):
+    def test_the_client_runs_on_the_gateway_only_when_the_linux_read_gave_no_verdict(self):
+        # 2026-12-05-fast-tier-grant-label.md: no picker reads the gateway (fast-tier-rerun-placement is gone); the
+        # job asks for one frozen label (the packed controller slot since #78954), on every attempt alike.
+        job = self.jobs()["fast-tier-mac-fleet"]
+        self.assertEqual(job["needs"], ["fast-tier-fleet", "path_route"])
+        for attempt in (1, 2, 3):
+            context = {**self.context(event="push", attempt=attempt), "needs.fast-tier-fleet.outputs.verdict": "unavailable"}
+            with self.subTest(attempt=attempt):
+                self.assertTrue(evaluate(job["if"], context))
+                self.assertEqual(evaluate(one_runs_on(job), context), self.CLIENT_LABEL)
+        unavailable = {**self.context(event="push"), "needs.fast-tier-fleet.outputs.verdict": "unavailable"}
+        self.assertEqual(evaluate(one_runs_on(job), {**unavailable, "github.repository_owner": "someone"}), "ubuntu-24.04")
+        for why, context in (("a pass", {**unavailable, "needs.fast-tier-fleet.outputs.verdict": "pass"}),
+                             ("a red", {**unavailable, "needs.fast-tier-fleet.outputs.verdict": "fail"}),
+                             ("still queued", {**unavailable, "needs.fast-tier-fleet.outputs.verdict": "queued"}),
+                             ("the read skipped", {**unavailable, "needs.fast-tier-fleet.outputs.verdict": ""}),
+                             ("at land", {**unavailable, "needs.path_route.outputs.at_land": "true"})):
             with self.subTest(why=why):
                 self.assertFalse(evaluate(job["if"], context))
-        # Wherever the route skips the tier, it skips the client: the two gates agree on both events.
-        tier = self.jobs()["fast-tier"]
-        for event in ("pull_request", "push"):
-            for route in ("true", "false"):
-                context = {**self.context(event=event), "needs.path_route.outputs.fast_tier": route,
-                           "inputs.same_tree_sha": "", "inputs.dev_daily": False}
-                with self.subTest(event=event, route=route):
-                    if not evaluate(tier["if"], {**context, "needs.fast-tier-fleet-mac.result": "skipped"}):
-                        self.assertFalse(evaluate(job["if"], context))
-
-    def test_a_persons_rerun_takes_the_fleet_on_this_attempts_reading(self):
-        # #38130 (run 42434830670): a person's re-run of failed jobs carried attempt 1's macos-placement, so
-        # fast-tier-fleet-mac skipped its stale gateway reading and the tier took the same cold Blacksmith 6 vCPU
-        # build that ran out its 20 minutes on attempt 1. fast-tier-rerun-placement, skipped on attempt 1,
-        # runs on the re-run and reads the gateway now: with a runner idle there the client runs on it and
-        # the tier only reports, from Linux.
-        jobs = self.jobs()
-        gateway = "glaeda-gateway-xcode-26.6"
-        place, client, tier = jobs["fast-tier-rerun-placement"], jobs["fast-tier-fleet-mac"], jobs["fast-tier"]
-        self.assertIn("fast-tier-rerun-placement", client["needs"])
-        # A pull request's fast tier is pr-pipeline.yml's `mac` job (note-556): the re-run placement is a push's.
-        rerun = {**self.context(event="push", attempt=2), "github.triggering_actor": "someone", "inputs.same_tree_sha": "",
-                 "inputs.dev_daily": False, "vars.CI_COMPILE_CHECK_GATEWAY": gateway, "vars.CI_PR_POOL_OWNED": "1",
-                 "needs.path_route.outputs.fast_tier": "true"}
-        self.assertTrue(evaluate(place["if"], rerun))
-        self.assertTrue(evaluate(place["if"], {**rerun, "github.run_attempt": 3}))
-        self.assertFalse(evaluate(place["if"], {**rerun, "github.event_name": "pull_request",
-                                                "github.ref": "refs/pull/1/merge"}))
-        for why, context in (("attempt 1: macos-placement places it", {**rerun, "github.run_attempt": 1}),
-                             ("the rescue's re-run: macos-placement places it",
-                              {**rerun, "github.triggering_actor": "github-actions[bot]"}),
-                             ("no gateway", {**rerun, "vars.CI_COMPILE_CHECK_GATEWAY": ""}),
-                             # Owned pools off (vars.CI_PR_POOL_OWNED, as macos-placement honours it): no owned
-                             # gateway route is placed, so the tier keeps its re-run route.
-                             ("owned pools off", {**rerun, "vars.CI_PR_POOL_OWNED": "0"}),
-                             ("owned pools unset", {**rerun, "vars.CI_PR_POOL_OWNED": ""}),
-                             ):
-            with self.subTest(why=why):
-                self.assertFalse(evaluate(place["if"], context))
-        # Attempt 1's reading is carried (no fleet listing, its own attempt); this attempt's reading lists the tier.
-        read = with_linux_fast_tier_read(jobs, {**rerun, "needs.macos-placement.outputs.fleet_jobs": "",
-                "needs.fast-tier-rerun-placement.outputs.fleet_jobs": " fast-tier ",
-                "needs.fast-tier-rerun-placement.outputs.gateway_attempt": "2",
-                "needs.fast-tier-rerun-placement.outputs.gateway_runner": gateway})
-        self.assertTrue(evaluate(client["if"], read))
-        self.assertEqual(evaluate(one_runs_on(client), read), gateway)
-        reported = {**read, "needs.fast-tier-fleet-mac.result": "success", "needs.fast-tier-fleet-mac.outputs.verdict": "pass",
-                    "needs.macos-placement.outputs.placed_attempt": "1"}
-        self.assertEqual(evaluate(one_runs_on(tier), reported), "cmux-linux")
-        self.assertEqual(evaluate(tier["timeout-minutes"], reported), 5)
-        # A reading from another attempt (a later re-run carries this job too), none idle, or none listed:
-        # the client skips and the tier keeps its re-run route.
-        for why, context in (("an earlier attempt's re-run reading", {**read, "github.run_attempt": 3}),
-                             ("no idle gateway", {**read, "needs.fast-tier-rerun-placement.outputs.gateway_runner": ""}),
-                             ("not listed", {**read, "needs.fast-tier-rerun-placement.outputs.fleet_jobs": ""})):
-            with self.subTest(why=why):
-                self.assertFalse(evaluate(client["if"], context))
-        skipped = {**reported, "needs.fast-tier-fleet-mac.result": "skipped"}
-        self.assertEqual(evaluate(one_runs_on(tier), skipped), "blacksmith-6vcpu-macos-26")
-        # Attempt 1 still reads macos-placement alone.
-        first = {**self.context(event="push"), "needs.fast-tier-rerun-placement.outputs.gateway_attempt": "",
-                 "needs.fast-tier-rerun-placement.outputs.gateway_runner": ""}
-        self.assertEqual(evaluate(one_runs_on(client), first), gateway)
+        # The Linux read runs on a re-run macos-placement did not place, so the client's gate is this attempt's.
+        read = self.jobs()["fast-tier-fleet"]
+        self.assertIn("github.run_attempt != 1 && needs.macos-placement.outputs.placed_attempt != format('{0}', github.run_attempt)",
+                      read["if"])
+        self.assertNotIn("fast-tier-rerun-placement", self.jobs())
 
     def test_the_tier_keeps_its_name_and_only_reports_off_the_gateway(self):
         jobs = self.jobs()
         for tier in self.fleet_client_tiers():
             # note-560: the gateway client is the Linux read's Mac fallback; either one's verdict is reported.
-            job, client, read = jobs[tier], f"{tier}-fleet-mac", f"{tier}-fleet"
+            job, client, read = jobs[tier], f"{tier}-mac-fleet", f"{tier}-fleet"
             with self.subTest(tier=tier):
                 self.assertNotIn("gateway_runner", one_runs_on(job), "the tier itself never runs on the gateway")
                 self.assertIn(client, job["needs"])
@@ -5010,17 +5032,17 @@ esac
 
     def test_a_queued_fleet_step_hands_the_tier_its_own_mac_run(self):
         # cmux#38346 (run 42477816945): both fleet steps were still queued after the client's 600 s
-        # (exit 75), so fast-tier-fleet-mac gave no verdict and the tier, in report mode, failed the PR on a
+        # (exit 75), so fast-tier-mac-fleet gave no verdict and the tier, in report mode, failed the PR on a
         # queue wait; the steps then passed 40 minutes later. Now the client waits the class's measured
         # p90 and, when a step is still queued, hands the tier back: it runs its Swift suites itself on
         # Blacksmith macOS, in the same attempt, and that run is the verdict.
         jobs = self.jobs()
-        client, tier = jobs["fast-tier-fleet-mac"], jobs["fast-tier"]
+        client, tier = jobs["fast-tier-mac-fleet"], jobs["fast-tier"]
         self.assertIn('--queue-timeout "${QUEUE_WAIT:-1200}" ', self.client_step()["run"])
-        # The gateway Mac waits 1200 s, with room for the run and the report (cmux#75070 dropped the Linux waiter's 2400 s).
-        wait = 1200
-        self.assertEqual(int(self.client_step()["env"]["QUEUE_WAIT"]), wait)
-        self.assertGreaterEqual(int(client["timeout-minutes"]) * 60, wait + 1500 + 300)
+        # The gateway Mac waits 1200 s, inside its timeout with room for the suites.
+        wait = int(evaluate(str(self.client_step()["env"]["QUEUE_WAIT"]), {}))
+        self.assertEqual(wait, 1200)
+        self.assertGreaterEqual(int(evaluate(str(client["timeout-minutes"]), {})) * 60, wait + 1500 + 300)
         status, output, log = self.run_client({"FAKE_HOME": "queued", "FAKE_NEXT": "pass"})
         self.assertEqual((status, self.verdict(output)), (0, "queued"), log)
         self.assertIn("runs the Swift suites itself", log)
@@ -5029,7 +5051,7 @@ esac
                 "github.event.pull_request.head.repo.full_name": "manaflow-ai/cmux",
                 "needs.macos-placement.outputs.placed_attempt": "1",
                 "needs.macos-placement.outputs.deferred_runner": "glaeda-side-std-xcode-26.6",
-                "needs.fast-tier-fleet-mac.result": "success", "needs.fast-tier-fleet-mac.outputs.verdict": "queued"}
+                "needs.fast-tier-mac-fleet.result": "success", "needs.fast-tier-mac-fleet.outputs.verdict": "queued"}
         for extra in ({}, {"vars.LINUX_RUNNER": "glaeda-linux"}, {"vars.CI_CLOUD_OVERFLOW_SAVED": "1"}):
             with self.subTest(**extra):
                 context = {**base, **extra}
@@ -5038,48 +5060,22 @@ esac
                 # is its own job, so the client's queue wait does not eat into it. 35 cut off passing runs (#55298).
                 self.assertEqual(evaluate(tier["timeout-minutes"], context), 60)
                 self.assertEqual(evaluate(job_env(tier)["CMUX_FAST_TIER_FLEET"], context), "")
-        # The hand-back's own fresh placement (side_lane_placement.handback()) decides where it runs: an idle
-        # owned Mac, Blacksmith 6 vCPU unless excluded, else the owned route. With no reading (the job skipped,
-        # failed or predates it), Blacksmith 6 vCPU, as above.
-        place = jobs["fast-tier-handback-placement"]
-        self.assertIn("fast-tier-handback-placement", tier["needs"])
-        self.assertEqual(place["needs"], ["fast-tier-fleet", "fast-tier-fleet-mac"])
-        for label in ("glaeda-fast-light-xcode-26.6", "glaeda-side-std-xcode-26.6"):
-            with self.subTest(handback=label):
-                handed = {**base, "needs.fast-tier-handback-placement.outputs.runner": label,
-                          "needs.fast-tier-handback-placement.outputs.placed_attempt": "1"}
-                self.assertEqual(evaluate(one_runs_on(tier), handed), label)
-                # A re-run of failed jobs carries the hand-back's reading: never its label then.
-                self.assertEqual(evaluate(one_runs_on(tier), {**handed, "github.run_attempt": 2}),
-                                 "blacksmith-6vcpu-macos-26")
-        self.assertEqual(evaluate(one_runs_on(tier), {**base, "needs.fast-tier-handback-placement.outputs.runner": ""}),
-                         "blacksmith-6vcpu-macos-26")
-        placed = {"github.repository_owner": "manaflow-ai", "vars.CI_PR_POOL_OWNED": "1",
-                  "needs.fast-tier-fleet-mac.outputs.verdict": "queued"}
-        self.assertTrue(evaluate(place["if"], placed))
-        for why, context in (("a verdict", {**placed, "needs.fast-tier-fleet-mac.outputs.verdict": "pass"}),
-                             ("no verdict", {**placed, "needs.fast-tier-fleet-mac.outputs.verdict": "unavailable"}),
-                             ("the client skipped", {**placed, "needs.fast-tier-fleet-mac.outputs.verdict": ""}),
-                             ("owned pools off", {**placed, "vars.CI_PR_POOL_OWNED": "0"}),
-                             ("another owner", {**placed, "github.repository_owner": "someone"})):
+        # The hand-back names this run's own grant label (2026-12-05-fast-tier-grant-label.md): the controller sizes
+        # it by the job name and picks the Mac; no placement job reads one (fast-tier-handback-placement is gone).
+        self.assertNotIn("fast-tier-handback-placement", jobs)
+        self.assertNotIn("fast-tier-handback-placement", tier["needs"])
+        for attempt in (1, 2):
+            with self.subTest(grant_attempt=attempt):
+                owned = {**base, "vars.CI_PR_POOL_OWNED": "1", "github.run_id": "7", "github.run_attempt": attempt}
+                self.assertEqual(evaluate(one_runs_on(tier), owned), f"cmux-7-{attempt}-mac")
+        for why, value in (("owned pools off", "0"), ("owned pools unset", "")):
             with self.subTest(why=why):
-                self.assertFalse(evaluate(place["if"], context))
-        step = next(s for s in place["steps"] if s.get("id") == "place")
-        self.assertEqual(step["env"]["PLACEMENT"], "handback")
-        side = step["env"]["SIDE_LABEL"]
-        self.assertEqual(evaluate(side, {"github.event_name": "pull_request", "github.repository": "manaflow-ai/cmux",
-                                         "github.event.pull_request.head.repo.full_name": "manaflow-ai/cmux",
-                                         "vars.CI_SIDE_LANE_RUNNER": "glaeda-side-std-xcode-26.6"}),
-                         "glaeda-side-std-xcode-26.6")
-        self.assertEqual(evaluate(side, {"github.event_name": "pull_request", "github.repository": "manaflow-ai/cmux",
-                                         "github.event.pull_request.head.repo.full_name": "someone/cmux",
-                                         "vars.CI_SIDE_LANE_RUNNER": "glaeda-side-std-xcode-26.6"}),
-                         "macos-26")
-        self.assertIn("^def handback_main", step["run"])
+                self.assertEqual(evaluate(one_runs_on(tier), {**base, "vars.CI_PR_POOL_OWNED": value, "github.run_id": "7"}),
+                                 "blacksmith-6vcpu-macos-26")
         # A verdict, or no verdict for any other reason, is still only reported.
         for verdict in ("pass", "fail", "unavailable", ""):
             with self.subTest(verdict=verdict):
-                context = {**base, "needs.fast-tier-fleet-mac.outputs.verdict": verdict}
+                context = {**base, "needs.fast-tier-mac-fleet.outputs.verdict": verdict}
                 self.assertEqual(evaluate(job_env(tier)["CMUX_FAST_TIER_FLEET"], context), "report")
                 self.assertEqual(evaluate(one_runs_on(tier), context), "cmux-linux")
 
@@ -5197,9 +5193,15 @@ class FastTierCargoRoute(unittest.TestCase):
         for path in ("cmux-tui/crates/cmux-tui-core/src/lib.rs", "cmux-tui/Cargo.lock", "ghostty-next",
                      "scripts/cmux-next/fast-tier.json", ".github/workflows/cmux-next.yml",
                      ".github/actions/setup-cmux-tui-rust/action.yml", "scripts/perf-bench/budget.py",
-                     "scripts/cmux-next/tests/test_perf_completeness.py"):
+                     "scripts/cmux-next/tests/test_perf_completeness.py", "scripts/cmux-next/perf-budgets.py",
+                     "scripts/cmux-next/perf-budgets.json"):
             with self.subTest(path=path):
                 self.assertTrue(self.reaches("docs/x.md", path))
+
+    def test_the_fast_tier_shell_fixture_does_not_reach_the_perf_script(self):
+        fixture = "scripts/cmux-next/tests/fast-tier.test.sh"
+        self.assertFalse(self.reaches(fixture))
+        self.assertTrue(self.reaches(fixture, "scripts/cmux-next/tests/test_perf_completeness.py"))
 
     def test_a_dependency_crate_or_tree_input_change_waits_for_the_base_run(self):
         # The feat-cmux-next push run and the merge car's cargo_affected.py test these after the merge.

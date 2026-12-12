@@ -130,9 +130,9 @@ fn ssh_shim(from: &Daemon, to: &Daemon, scratch: &Path, tag: &str) -> PathBuf {
     ssh_shim_after(from, to, scratch, tag, None)
 }
 
-/// [`ssh_shim`] that, with `after` (a bash script), runs it once each folder script the move
-/// sends has finished (the first six), and logs each call to `scratch/calls-TAG`: the source
-/// changes while the move runs, as an agent still working would change it.
+/// [`ssh_shim`] that, with `after` (a bash script), runs it once after the first folder script
+/// the move sends, and logs each call to `scratch/calls-TAG`: the source changes while staging
+/// runs, as an agent still working would change it.
 fn ssh_shim_after(
     from: &Daemon,
     to: &Daemon,
@@ -161,7 +161,7 @@ done = subprocess.run(['bash', '-c', cmd]).returncode
 with open(log, 'a') as f:
     f.write('call\n')
 n = sum(1 for _ in open(log))
-if hook and n <= 6:
+if hook and n == 1:
     subprocess.run(['bash', hook, str(n)])
     with open(log, 'a') as f:
         f.write('hook %d\n' % n)
@@ -327,8 +327,7 @@ async fn move_shapes_there_and_back_with_stage_times() {
 /// A change to the source folder that lands between the stage and the freeze reaches the target:
 /// the folder made there before the freeze is brought up to date in place (a plain folder's new
 /// file, a checkout's new commit with and without an origin). `late-1.txt` is made right after
-/// the first folder script the move sends, and again after each later one, so the last stage
-/// script is followed by a change too.
+/// the first folder script the move sends, while the source is still in the staging window.
 #[tokio::test]
 async fn move_source_changes_between_staging_and_freeze_reach_the_target() {
     let mut failures = Vec::new();

@@ -115,7 +115,7 @@ class LifecycleTests(unittest.TestCase):
     def test_unreaped_exited_leader_is_stopped(self):
         # A real exited, unreaped leader: EPERM on macOS, success on Linux.
         module = self.load()
-        process = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+        process = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True, stdin=subprocess.DEVNULL)
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             try:
@@ -142,7 +142,7 @@ class LifecycleTests(unittest.TestCase):
                 f"raise SystemExit(m.run({[sys.executable,'-c',helper]!r}, "
                 f"{[sys.executable,'-c','import signal; signal.pause()']!r}, {str(log)!r}, 10))"
             )
-            proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.DEVNULL)
+            proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
             try:
                 deadline = time.monotonic() + 3
                 while time.monotonic() < deadline:

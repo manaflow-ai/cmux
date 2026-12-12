@@ -9,7 +9,7 @@ message box, a header that shows its tools only on hover, and a sidebar of plain
 
 ## Design intent
 
-Halo v1 optimizes for calm and focus: nothing on screen but the conversation, no color but the content's, generous space around every line. Density is spacious (36 pt sidebar rows, spacious chrome). Type is the system face at 15 px with a 1.65 line height in a centered 720 px column. It sets all three chat layout keys: `agentPane.display.layout.messages` `bubbles`, `.composer` `pill`, `.header` `quiet`.
+Halo v1 optimizes for calm and focus: nothing on screen but the conversation, no color but the content's, generous space around every line. Density is spacious (36 pt sidebar rows, spacious chrome). Type is the system face at 15 px with a 1.65 line height in a centered 720 px column. It sets all three chat layout keys: `agentPane.display.layout.composer` `pill`, `.header` `quiet`.
 
 ## What game cmux plays under this look
 
@@ -62,7 +62,7 @@ Per surface:
 
 | Part | How |
 | --- | --- |
-| Chat layout | `agentPane.display.layout.messages` `bubbles`, `.composer` `pill`, `.header` `quiet` |
+| Chat layout | `agentPane.display.layout.composer` `pill`, `.header` `quiet` |
 | Chat type | `agentPane.display.font.preset` `system` at 15 px with a 1.65 line height, `width` 720, no minimap |
 | Sidebar | `sidebar.density` `comfortable`, no grouping, no timestamps, no icon, branch, folder, status, pull request or notification on a row, `groupPalette` `grayscale`, `controlsOnHover`; `tabs.hideLoneChatTab` |
 | Chrome | `appearance.chromeStyle` `flat`, no borders, `density` `spacious`, a 260 pt sidebar of 36 pt rows (theme files) |

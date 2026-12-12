@@ -239,6 +239,34 @@ export function pageOnOtherMachine(page: {
   );
 }
 
+/** What the pane shows: its chat, and which New Tab page (`newTabGeneration`) it shows. */
+export type CloudIdentityView = { session?: string; generation: number };
+
+/**
+ * Whether the Cloud identity the last handshake gave still names this pane's chat. A send from a
+ * fresh draft adopts its new session and keeps it; another chat or New Tab page drops it until that
+ * page's own handshake.
+ */
+export function cloudIdentityKept(previous: CloudIdentityView, next: CloudIdentityView): boolean {
+  return (
+    previous.generation === next.generation && (previous.session === undefined || previous.session === next.session)
+  );
+}
+
+/**
+ * Whether the pane still shows the same new chat after its session changed: an empty chat whose
+ * agent or model pick opened another session here (`emptyLocalChat`), on the same New Tab page.
+ */
+export function sameNewChat(
+  shown: CloudIdentityView,
+  next: CloudIdentityView,
+  emptyLocalChat: boolean,
+  switching: boolean,
+): boolean {
+  if (!emptyLocalChat || next.session === undefined || shown.generation !== next.generation) return false;
+  return shown.session === undefined || switching;
+}
+
 /// Why Cloud can't start from this tab yet, before anything goes to the host:
 /// - `cloud_checking`: the host hasn't said what this tab holds (`sandbox.checked`: the `sandbox.state`
 ///   read is out or took over 15 s). The send waits and then goes itself (``cloudSendAfterCheck``).

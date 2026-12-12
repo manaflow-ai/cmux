@@ -5,7 +5,8 @@ pub(super) fn call(
     command: AgentSessionCommand,
 ) -> Result<Value, Refused> {
     let session = attachment.session.as_str();
-    let answer: Result<Value, Refusal> = match command {
+    // acpmux's refusals keep its reason code (`Refused::of_link`).
+    let answer: Result<Value, Refused> = match command {
         AgentSessionCommand::Attach(params) => {
             let newest_first = params.after_seq.is_none() || params.before_seq.is_some();
             let mut params = page_params(session, &params, true)?;
@@ -14,8 +15,8 @@ pub(super) fn call(
             }
             let page =
                 attachment.link.call("_acpmux/attach", attachment.stamp(params), CALL_TIMEOUT);
-            page.map_err(Refusal::of)
-                .and_then(|page| attachment.private(bound_page(page, newest_first)))
+            page.map_err(Refused::of_link)
+                .and_then(|page| Ok(attachment.private(bound_page(page, newest_first))?))
         }
         AgentSessionCommand::Events(params) => {
             let newest_first = params.before_seq.is_some();
@@ -25,8 +26,8 @@ pub(super) fn call(
             }
             let page =
                 attachment.link.call("_acpmux/events", attachment.stamp(params), CALL_TIMEOUT);
-            page.map_err(Refusal::of)
-                .and_then(|page| attachment.private(bound_page(page, newest_first)))
+            page.map_err(Refused::of_link)
+                .and_then(|page| Ok(attachment.private(bound_page(page, newest_first))?))
         }
         AgentSessionCommand::Prompt(PromptParams { prompt_id, text, content, steer, .. }) => {
             return prompt(attachment, prompt_id, text, content, steer);
@@ -45,14 +46,20 @@ pub(super) fn call(
             }
             let params = json!({"sessionId": session, "promptId": prompt_id, "turnId": turn_id,
                 "revision": revision});
-            attachment.link.call("_acpmux/queue_approve", params, CALL_TIMEOUT).map_err(Refusal::of)
+            attachment
+                .link
+                .call("_acpmux/queue_approve", params, CALL_TIMEOUT)
+                .map_err(Refused::of_link)
         }
         AgentSessionCommand::QueueDecline(QueueDecisionParams { prompt_id, .. }) => {
             if !valid_prompt_id(&prompt_id) {
                 return Err(Refusal::BadRequest.into());
             }
             let params = json!({"sessionId": session, "promptId": prompt_id});
-            attachment.link.call("_acpmux/queue_decline", params, CALL_TIMEOUT).map_err(Refusal::of)
+            attachment
+                .link
+                .call("_acpmux/queue_decline", params, CALL_TIMEOUT)
+                .map_err(Refused::of_link)
         }
         AgentSessionCommand::Permission(PermissionParams {
             permission_id,
@@ -121,14 +128,18 @@ pub(super) fn call(
             if answered.is_ok() {
                 attachment.forget_permission(&permission_id);
             }
-            answered.map_err(Refusal::of)
+            answered.map_err(Refused::of_link)
         }
         // A shared chat covers that chat only: a teammate lists no descendants.
-        AgentSessionCommand::Children(_) if attachment.author.is_some() => Err(Refusal::NotTrusted),
-        AgentSessionCommand::Children(_) => agent_session_children::list(attachment),
+        AgentSessionCommand::Children(_) if attachment.author.is_some() => {
+            Err(Refusal::NotTrusted.into())
+        }
+        AgentSessionCommand::Children(_) => Ok(agent_session_children::list(attachment)?),
         // Forking creates a machine/transcript descendant and is owner-only. Shared Cloud
         // attachments may read and drive their pinned chat, but must not spend owner resources.
-        AgentSessionCommand::Fork(_) if attachment.author.is_some() => Err(Refusal::NotTrusted),
+        AgentSessionCommand::Fork(_) if attachment.author.is_some() => {
+            Err(Refusal::NotTrusted.into())
+        }
         AgentSessionCommand::Fork(ForkParams { through_seq, live, name, .. }) => {
             if name.as_ref().is_some_and(|name| name.len() > 256) {
                 return Err(Refusal::BadRequest.into());
@@ -146,7 +157,7 @@ pub(super) fn call(
                 // Use acp.session.fork, the validated through-turn boundary. A plain session/fork
                 // strips the internal throughSeq metadata and would copy a later snapshot.
                 .call("acp.session.fork", attachment.stamp(params), CALL_TIMEOUT)
-                .map_err(Refusal::of)?;
+                .map_err(Refused::of_link)?;
             // The fork's id is this machine's acpmux answer, never the request's: follow and
             // remember it like a listed child, so `new-conversation-tab` admits its sibling tab
             // (a fork carries `parentId`, which the children walk does not read).
@@ -158,23 +169,25 @@ pub(super) fn call(
             Ok(forked)
         }
         // A side chat is a new chat on the owner's machine, as a fork is: the owner's only.
-        AgentSessionCommand::Side(_) if attachment.author.is_some() => Err(Refusal::NotTrusted),
-        AgentSessionCommand::Side(params) => side::call(attachment, params),
+        AgentSessionCommand::Side(_) if attachment.author.is_some() => {
+            Err(Refusal::NotTrusted.into())
+        }
+        AgentSessionCommand::Side(params) => Ok(side::call(attachment, params)?),
         AgentSessionCommand::Media(MediaParams {
             path,
             offset: None,
             length: None,
             handle: None,
             ..
-        }) => media(attachment, path),
+        }) => Ok(media(attachment, path)?),
         AgentSessionCommand::Media(MediaParams {
             path,
             offset: Some(offset),
             length,
             handle,
             ..
-        }) => media_range(attachment, path, offset, length, handle),
-        AgentSessionCommand::Media(_) => Err(Refusal::BadRequest),
+        }) => Ok(media_range(attachment, path, offset, length, handle)?),
+        AgentSessionCommand::Media(_) => Err(Refusal::BadRequest.into()),
         // The session is the tab's own; acpmux bounds typing (2 a second, `typing.rate_limited`).
         // acpmux's rate refusal is the attachment's bound (`agent_session.limit`): the pane says
         // so again with its next keystroke.
@@ -186,9 +199,9 @@ pub(super) fn call(
                         if data.get("reason").and_then(Value::as_str)
                             == Some("typing.rate_limited") =>
                     {
-                        Refusal::Limit
+                        Refusal::Limit.into()
                     }
-                    _ => Refusal::of(error),
+                    _ => Refused::of_link(error),
                 }
             })
         }
@@ -203,7 +216,7 @@ pub(super) fn call(
                 fields.insert("seenSeq".into(), json!(seen_seq));
             }
             let params = attachment.stamp(Value::Object(fields));
-            attachment.link.call("_acpmux/view", params, CALL_TIMEOUT).map_err(Refusal::of)
+            attachment.link.call("_acpmux/view", params, CALL_TIMEOUT).map_err(Refused::of_link)
         }
         // The person's picks, on the tab's own session; acpmux's answer goes back unchanged (a
         // set_config_option answers the agent's whole `configOptions`, which the page shows).
@@ -220,10 +233,10 @@ pub(super) fn call(
             let params = json!({"configId": config_id, "value": value});
             setting(attachment, ok, "session/set_config_option", params)
         }
-        AgentSessionCommand::Login(params) => login(attachment, params),
-        AgentSessionCommand::Context(params) => context::call(attachment, params),
-        AgentSessionCommand::Btw(BtwParams { question, .. }) => btw(attachment, question),
+        AgentSessionCommand::Login(params) => Ok(login(attachment, params)?),
+        AgentSessionCommand::Context(params) => Ok(context::call(attachment, params)?),
+        AgentSessionCommand::Btw(BtwParams { question, .. }) => Ok(btw(attachment, question)?),
         AgentSessionCommand::Cancel(_) | AgentSessionCommand::Detach(_) => Ok(json!({})),
     };
-    answer.map_err(Refused::from)
+    answer
 }

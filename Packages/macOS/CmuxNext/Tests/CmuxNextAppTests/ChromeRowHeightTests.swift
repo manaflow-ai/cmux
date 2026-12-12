@@ -161,10 +161,9 @@ import Testing
         #expect(arrowLeft >= iconLeft - pixel, "\(preset): back arrow ink starts at \(arrowLeft), first tab icon box at \(iconLeft)")
         #expect(arrowLeft <= iconLeft + pixel || OmnibarStyle.toolbarInset == 0,
                 "\(preset): back arrow ink starts at \(arrowLeft), first tab icon box at \(iconLeft)")
-        // Compact's 14 pt reload ink calibrates the shared toolbar box (0.617 of its side); the back arrow's
-        // keyline fills 0.6 of that box. Both scale from Default, independently of the small-icon fallback.
+        // The back arrow's keyline fills ~0.6 of the shared 45%-ink toolbar box (`OmnibarMetrics.current.toolbarIconSize`).
         let arrowWidth = arrowInk.upperBound - arrowInk.lowerBound
-        let box = ((14 / 0.9 / 0.617) * CGFloat(preset.omnibarScaleFactor) * 2).rounded() / 2 // Default's toolbar row is Compact's
+        let box = OmnibarMetrics.current.toolbarIconSize
         let ink = box * DensityTokens.toolbarGlyphInkRatio
         #expect(abs(arrowWidth - ink) <= 1, "\(preset): back arrow ink \(arrowWidth) wide, want \(ink)")
     }

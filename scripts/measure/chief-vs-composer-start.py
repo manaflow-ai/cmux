@@ -28,12 +28,23 @@ import socket
 import sys
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.expanduser(os.environ.get("ACPMUX_HOME", "~/.acpmux"))
 SESSIONS = os.path.join(ROOT, "sessions")
 SOCK = os.environ.get("ACPMUX_SOCKET", os.path.join(ROOT, "acpmux.sock"))
 CHIEF_PARTICIPANT = "cmux.chief.participant"
 CHIEF_OWNER = "cmux.chief.owner"
+
+SIZE_PROMPTS = {
+    "small": "Reply with exactly the word OK and nothing else. Do not use any tools.",
+    "medium": "Reply with exactly the word OK and nothing else. Do not use any tools.\n"
+    + ("Context line for the medium chat. " * 64),
+    "large": "Reply with exactly the word OK and nothing else. Do not use any tools.\n"
+    + ("Context line for the large chat. " * 1024),
+    "duress": "Reply with exactly the word OK and nothing else. Do not use any tools.\n"
+    + ("Context line for the duress chat. " * 4096),
+}
 
 
 def pct(xs, p):
@@ -196,14 +207,19 @@ class Conn:
                 on_note(m)
 
 
-def ab_run(path, a, k):
+def ab_run(path, a, k, size):
     caller = None
     if path.startswith("chief"):
         caller = {"sessionId": os.environ["ACPMUX_SESSION_ID"], "token": os.environ["ACPMUX_SESSION_TOKEN"]}
     c = Conn(caller)
     acp = {"harness": a.harness, "model": a.model, "effort": a.effort,
-           "name": f"bench74099-{path}-{k}-{uuid.uuid4().hex[:6]}"}
-    row = {"path": path, "run": k}
+           "name": f"bench74099-{size}-{path}-{k}-{uuid.uuid4().hex[:6]}"}
+    row = {"size": size, "path": path, "run": k}
+    if path == "chief":
+        # `cmux agents chat new` asks acpmux to open the chat for the person even though
+        # the Chief's caller token proves an agent. This production signal selects the
+        # warm person-shaped pool.
+        acp["openedForPerson"] = True
     if path == "composer":
         t = time.time()
         c.call("_acpmux/prewarm", {"harness": a.harness, "cwd": a.cwd, "model": a.model, "wait": True, "immediate": True})
@@ -223,7 +239,9 @@ def ab_run(path, a, k):
         if kind in ("agent_message_chunk", "agent_thought_chunk"):
             first.setdefault("at", time.time())
 
-    c.call("session/prompt", {"sessionId": row["session"], "prompt": [{"type": "text", "text": a.prompt}]}, note)
+    prompt = a.prompt if a.prompt is not None else SIZE_PROMPTS[size]
+    row["prompt_bytes"] = len(prompt.encode())
+    c.call("session/prompt", {"sessionId": row["session"], "prompt": [{"type": "text", "text": prompt}]}, note)
     t2 = time.time()
     row["ttft_ms"] = round((first.get("at", t2) - t0) * 1000)  # from the create, as the person waits
     row["turn_ms"] = round((t2 - t0) * 1000)
@@ -231,23 +249,41 @@ def ab_run(path, a, k):
     return row
 
 
+def _ab_row(a, path, k, size):
+    try:
+        return ab_run(path, a, k, size)
+    except Exception as e:  # noqa: BLE001 - one failed run is a row, not the end
+        return {"size": size, "path": path, "run": k, "error": str(e)}
+
+
 def cmd_ab(a):
     os.makedirs(a.cwd, exist_ok=True)
     rows = []
-    for k in range(a.runs):
-        for p in a.paths.split(","):
-            try:
-                r = ab_run(p, a, k)
-            except Exception as e:  # noqa: BLE001 - one failed run is a row, not the end
-                r = {"path": p, "run": k, "error": str(e)}
-            rows.append(r)
-            print(json.dumps(r), flush=True)
-    for p in a.paths.split(","):
-        ok = [r for r in rows if r["path"] == p and "error" not in r]
-        summary = {"path": p, "runs": len(ok)}
-        for m in ("new_ms", "ttft_ms", "turn_ms"):
-            summary[m] = {"p50": pct([r[m] for r in ok], .5), "p90": pct([r[m] for r in ok], .9)}
-        print(json.dumps({"summary": summary}), flush=True)
+    paths = a.paths.split(",")
+    sizes = [s.strip() for s in a.sizes.split(",") if s.strip()]
+    unknown = [s for s in sizes if s not in SIZE_PROMPTS]
+    if unknown:
+        raise SystemExit(f"unknown size(s): {', '.join(unknown)}")
+    for size in sizes:
+        for k in range(a.runs):
+            jobs = [(p, k, size) for p in paths]
+            # The duress arm keeps the matrix bounded while exercising the shared gateway with
+            # both creation paths active at once. Other arms remain interleaved for attribution.
+            if size == "duress":
+                with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+                    results = list(pool.map(lambda job: _ab_row(a, *job), jobs))
+            else:
+                results = [_ab_row(a, *job) for job in jobs]
+            for r in results:
+                rows.append(r)
+                print(json.dumps(r), flush=True)
+    for size in sizes:
+        for p in paths:
+            ok = [r for r in rows if r["size"] == size and r["path"] == p and "error" not in r]
+            summary = {"size": size, "path": p, "runs": len(ok)}
+            for m in ("new_ms", "ttft_ms", "turn_ms"):
+                summary[m] = {"p50": pct([r[m] for r in ok], .5), "p90": pct([r[m] for r in ok], .9)}
+            print(json.dumps({"summary": summary}), flush=True)
 
 
 def main(argv=None):
@@ -263,7 +299,8 @@ def main(argv=None):
     ab.add_argument("--model", default="claude-opus-5-5")
     ab.add_argument("--effort", default="medium")
     ab.add_argument("--cwd", default="/tmp/bench74099/wd")
-    ab.add_argument("--prompt", default="Reply with exactly the word OK and nothing else. Do not use any tools.")
+    ab.add_argument("--sizes", default="small", help="comma-separated sizes: small,medium,large,duress")
+    ab.add_argument("--prompt", help="override the size prompt for every arm")
     a = ap.parse_args(argv)
     {"logs": cmd_logs, "ab": cmd_ab}[a.cmd](a)
 

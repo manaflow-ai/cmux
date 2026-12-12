@@ -39,8 +39,12 @@ public nonisolated struct OmnibarMetrics: Equatable, Sendable {
     /// Compact's 28 pt bar; Lucas 2026-11-18: "match it 1:1"), or a density's `omnibarStarPlateSize` (Default's 28 pt,
     /// Compact's padding around its 16 pt star) less what the bar is shorter than the density's own `omnibarHeight`.
     public var starPlateSize: CGFloat
-    /// The star's ink height over its drawing side: 27 rows at 2x on a 23.5 pt side.
-    public static let starInkRatio: CGFloat = 13.5 / 23.5
+    /// Explicit box sizes for the 45%-ink omnibar and toolbar glyph table (nil on pure token callers).
+    public var moreIconSize: CGFloat?
+    public var chipIconSize: CGFloat?
+    public var annotateIconSize: CGFloat?
+    /// The rounded Chromium bookmark star has 12.33 units of ink height on its 24-unit grid.
+    public static let starInkRatio: CGFloat = 12.33 / 24
 
     /// `browser.omnibar.height`'s allowed range in points (the settings row's range,
     /// `BrowserOmnibarSetting.heightRange`; `OmnibarDensityTests` keeps the two equal).
@@ -133,7 +137,52 @@ public nonisolated struct OmnibarMetrics: Equatable, Sendable {
         // A text size the person set keeps the room it needs: the bar grows past the tab for it.
         if overrides.height == nil { metrics.barHeight = max(Metrics.tabHeight, overrides.fontSize == nil ? 0 : Self.minimumBarHeight(fontSize: metrics.fontSize)) }
         if overrides.fontSize == nil { metrics.fontSize = Typography.tabTitle.pointSize }
+        // Apply the per-density 45%-ink icon box table while keeping custom row-height and icon-size edits live.
+        let (preset, iconTable) = ToolbarIconTable.forDensity(Metrics.tokens)
+        let baseToolbarGlyph = Metrics.scale(preset.tokens.toolbarGlyphSize)
+        let toolbarScale = baseToolbarGlyph > 0 ? Metrics.toolbarGlyphSize / baseToolbarGlyph : 1
+        let toolbarBox = min(Metrics.scale(iconTable.toolbar) * toolbarScale, metrics.buttonSize)
+        metrics.toolbarIconSize = toolbarBox
+        metrics.extensionsIconSize = toolbarBox
+        metrics.moreIconSize = toolbarBox
+        let baseTabIcon = Metrics.scale(CGFloat(preset.tokens.tokens["tabIconSize"] ?? 16.5))
+        let chipScale = baseTabIcon > 0 ? Metrics.tabIconSize / baseTabIcon : 1
+        metrics.chipIconSize = min(Metrics.scale(iconTable.chip) * chipScale, metrics.barHeight)
+        let plateHeight = min(metrics.barHeight, Metrics.tabHeight)
+        metrics.starPlateSize = min(plateHeight, max(0, plateHeight - 2 * Metrics.scale(2)))
+        metrics.annotateIconSize = min(Metrics.scale(iconTable.annotate), metrics.starPlateSize)
+        metrics.starIconSize = min(Metrics.scale(iconTable.star), metrics.starPlateSize / Self.starInkRatio)
         return metrics
+    }
+
+    /// Per-density icon box table targeting 45% ink height relative to each density's bar height.
+    private struct ToolbarIconTable {
+        let toolbar: CGFloat
+        let chip: CGFloat
+        let annotate: CGFloat
+        let star: CGFloat
+
+        static func forDensity(_ tokens: DensityTokens) -> (DensityPreset, ToolbarIconTable) {
+            let preset = DensityPreset(rawValue: tokens.id)
+                ?? tokens.basedOn.flatMap(DensityPreset.init(rawValue:))
+                ?? fallbackPreset(level: tokens.level)
+            let table: ToolbarIconTable = switch preset {
+            case .ultraCompact: ToolbarIconTable(toolbar: 18.5, chip: 15.0, annotate: 15.0, star: 21.0)
+            case .compact:      ToolbarIconTable(toolbar: 21.0, chip: 17.0, annotate: 17.5, star: 23.5)
+            case .cozy:         ToolbarIconTable(toolbar: 22.5, chip: 18.5, annotate: 18.5, star: 25.0)
+            case .comfortable:  ToolbarIconTable(toolbar: 24.0, chip: 20.0, annotate: 19.5, star: 27.0)
+            case .spacious:     ToolbarIconTable(toolbar: 26.5, chip: 22.0, annotate: 22.0, star: 29.5)
+            }
+            return (preset, table)
+        }
+
+        private static func fallbackPreset(level: Double) -> DensityPreset {
+            if level < -0.15 { return .ultraCompact }
+            if level < 0.25 { return .compact }
+            if level < 0.75 { return .cozy }
+            if level < 1.25 { return .comfortable }
+            return .spacious
+        }
     }
 
     private static func clamp(_ value: Double, _ range: ClosedRange<Double>) -> Double {

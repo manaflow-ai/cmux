@@ -44,6 +44,25 @@ class UnittestShardsCoverTheFile(unittest.TestCase):
                                       text=True, timeout=60)
                 self.assertEqual(done.returncode, 2, bad)
 
+    def test_empty_shard_of_small_nonempty_file_exits_zero(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "test_one.py"
+            target.write_text(
+                "import importlib.util, unittest\n"
+                f"spec = importlib.util.spec_from_file_location('unittest_shard', {str(ROOT / 'tests/unittest_shard.py')!r})\n"
+                "shard = importlib.util.module_from_spec(spec); spec.loader.exec_module(shard)\n"
+                "class Only(unittest.TestCase):\n"
+                "    def test_single(self):\n"
+                "        pass\n"
+                "if __name__ == '__main__':\n"
+                "    shard.main()\n",
+                encoding="utf-8",
+            )
+            for i in range(1, 5):
+                done = subprocess.run([sys.executable, "-I", str(target), "--shard", f"{i}/4"],
+                                      capture_output=True, text=True, timeout=60)
+                self.assertEqual(done.returncode, 0, f"shard {i}/4 failed: {done.stderr}")
+
 
 if __name__ == "__main__":
     unittest.main()

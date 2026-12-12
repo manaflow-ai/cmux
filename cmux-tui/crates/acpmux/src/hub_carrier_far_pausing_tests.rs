@@ -195,3 +195,28 @@ async fn a_held_circuit_whose_far_machine_pauses_gets_no_ping() {
     assert_eq!(far.pings.load(Ordering::SeqCst), before, "holding never wakes a paused machine");
     assert!(!mux.is_closed());
 }
+
+/// Before a VM pauses, idle outbound `Role::Dialer` kept circuits are closed so remote peers and
+/// relays cannot send packets mid-freeze and wake Freestyle (cmux#77188). Non-held idle circuits
+/// suppress auto-reopen; held circuits keep `wants_reopen` for after resume; active streams stay
+/// open.
+#[tokio::test]
+async fn close_idle_dialers_closes_idle_and_spares_busy_streams() {
+    let owner = Arc::new(());
+    let (idle_unheld, _far1) = dialer(&owner).await;
+    let (idle_held, _far2) = dialer(&owner).await;
+    idle_held.hold();
+    let (busy, _far3) = dialer(&owner).await;
+    let _active = busy.register(1, None).expect("registered active stream");
+
+    let circuits = vec![idle_unheld.clone(), idle_held.clone(), busy.clone()];
+    let closed = super::close_idle_dialers(circuits).await;
+    assert_eq!(closed, 2, "only the two idle dialer circuits should close");
+    assert!(idle_unheld.is_closed());
+    assert!(!idle_unheld.wants_reopen(), "unheld idle circuit should not blast reopen on resume");
+    assert!(idle_held.is_closed());
+    assert!(idle_held.wants_reopen(), "held circuit should reopen after pause_quiet ends");
+    assert!(!busy.is_closed(), "active stream must not be cut for a pause");
+
+    busy.close().await;
+}

@@ -76,6 +76,7 @@ function markdownSurface(host: MarkdownAnnotationHost): AnnotationSurface<FileAn
     },
     watched: () => ({ root: host.root() }),
     keeps: (target) => Boolean(host.root()?.contains(target)),
+    scroller: () => host.scroller(),
   };
 }
 

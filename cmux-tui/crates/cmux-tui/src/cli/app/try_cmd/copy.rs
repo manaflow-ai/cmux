@@ -209,7 +209,9 @@ pub(super) fn run(
         Source::Pull(number) => match pull_checkout() {
             Some(repo) => Job::pull(*number, &repo),
             None => {
-                let text = messages.copy_pull_no_checkout.replace("{pr}", &number.to_string());
+                let text = no_checkout_text(
+                    messages.copy_pull_no_checkout.replace("{pr}", &number.to_string()),
+                );
                 return super::failure("try.no_checkout", &text, global.output);
             }
         },
@@ -339,6 +341,65 @@ fn checkout(path: &Path) -> Option<PathBuf> {
     let tree = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
     let tree = tree.canonicalize().unwrap_or(tree);
     tree.join(ENGINE).is_file().then_some(tree)
+}
+
+/// The failure text when no checkout was found: `generic`, led by what is wrong with $CMUX_APP_TRY_REPO
+/// when it is set, so a stale value is named instead of asked for again (2026-12-07: one named a
+/// worktree whose `.git` pointed at a deleted temporary clone, and the refusal said "set
+/// CMUX_APP_TRY_REPO").
+pub(super) fn no_checkout_text(generic: String) -> String {
+    match repo_env_problem() {
+        Some(problem) => format!("{problem}; {generic}"),
+        None => generic,
+    }
+}
+
+/// Why $CMUX_APP_TRY_REPO, when set, names no checkout a copy can run from; None when unset or usable.
+fn repo_env_problem() -> Option<String> {
+    let value = std::env::var_os(REPO_ENV).filter(|repo| !repo.is_empty())?;
+    let path = Path::new(&value);
+    checkout(path).is_none().then(|| checkout_problem(path))
+}
+
+/// Why `path`, the value of $CMUX_APP_TRY_REPO, is not a checkout that carries the engine.
+pub(super) fn checkout_problem(path: &Path) -> String {
+    let named = format!("{REPO_ENV}={}", path.display());
+    if !path.exists() {
+        return format!("{named} does not exist");
+    }
+    if !path.is_dir() {
+        return format!("{named} is not a directory");
+    }
+    if let Some(missing) = dangling_gitfile(path) {
+        return format!(
+            "{named} is not a git checkout (its .git points at missing {})",
+            missing.display()
+        );
+    }
+    match Process::new("git").arg("-C").arg(path).args(["rev-parse", "--show-toplevel"]).output() {
+        Ok(output) if output.status.success() => {
+            let tree = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            format!(
+                "{named} is a git checkout ({tree}) without {ENGINE}: an old or sparse checkout, or not manaflow-ai/cmux"
+            )
+        }
+        Ok(output) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let error = stderr.lines().next().unwrap_or("").trim();
+            let error = if error.is_empty() { "git rev-parse failed" } else { error };
+            format!("{named} is not a git checkout ({error})")
+        }
+        Err(error) => format!("{named} could not be checked: git did not run ({error})"),
+    }
+}
+
+/// The directory a `.git` file's `gitdir:` line names, when it is gone: a linked worktree whose
+/// repository was deleted.
+fn dangling_gitfile(path: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(path.join(".git")).ok()?;
+    let target = text.lines().find_map(|line| line.strip_prefix("gitdir:"))?.trim();
+    let target = path.join(target);
+    (!target.exists()).then_some(target)
 }
 
 /// The human summary of a run that went in.

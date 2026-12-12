@@ -1,0 +1,70 @@
+{
+ "description": "Invariant check: two signer Macs publish at once with the publish lease step skipped. The simulator must flag the race (two publishes overlapping in different concurrency groups, not both under the lease).",
+ "runs": [
+  {
+   "id": "a",
+   "event": "push",
+   "sha": "2222222222222222222222222222222222222222",
+   "at": 0,
+   "jobs": {
+    "nightly-next-one": {
+     "duration": 20
+    }
+   },
+   "steps": {
+    "nightly-next-one": {
+     "lease": {
+      "outcome": "skipped"
+     }
+    }
+   }
+  },
+  {
+   "id": "b",
+   "event": "push",
+   "sha": "3333333333333333333333333333333333333333",
+   "at": 2,
+   "jobs": {
+    "pick-nightly-next-signer": {
+     "result": "success",
+     "outputs": {
+      "host": "signer-b",
+      "pin": "[\"glaeda-trusted-next-signing\",\"signer-b\"]",
+      "attempt": "{run_attempt}",
+      "hedge_pin": ""
+     }
+    },
+    "nightly-next-one": {
+     "duration": 25
+    }
+   },
+   "steps": {
+    "nightly-next-one": {
+     "lease": {
+      "outcome": "skipped"
+     }
+    }
+   }
+  }
+ ],
+ "refs_timeline": [
+  {
+   "at": 2,
+   "ref": "heads/nightly-next",
+   "sha": "3333333333333333333333333333333333333333"
+  }
+ ],
+ "expect": {
+  "violations": [
+   "racing-publish"
+  ],
+  "runs": {
+   "a": {
+    "published": true
+   },
+   "b": {
+    "published": true
+   }
+  }
+ }
+}

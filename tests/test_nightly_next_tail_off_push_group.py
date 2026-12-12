@@ -191,9 +191,9 @@ else:
         if "nightly.yml" not in run or re.findall(r"-f (\w+)=", run) != ["nightly_next_post_publish"]:
             failures.append("dispatch-published-in must dispatch nightly.yml with only -f nightly_next_post_publish=")
     runs_on = workflow_jobs.single_runs_on(dispatch)
-    # Both dispatch jobs hold App keys and now use the dedicated one-job JIT nightly VM.
-    # Keep the route assertion aligned with that isolation boundary, never Blacksmith.
-    if "blacksmith" in runs_on.lower() or "cmux-gcp-nightly-jit-x64" not in runs_on:
+    # The dispatcher has App keys and runs on the owned one-job JIT runner.
+    expected = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}"
+    if runs_on != expected:
         failures.append("dispatch-published-in runs on the dedicated nightly JIT runner, never Blacksmith")
 if TEXT.count("-f nightly_next_post_publish=") > 1:
     failures.append("only dispatch-published-in dispatches a tail run")
@@ -267,7 +267,7 @@ if SCRIPT.exists():
     def run(mode: str, extra: dict[str, str]) -> tuple[int, dict[str, str], str]:
         with tempfile.NamedTemporaryFile("r", suffix=".out") as out:
             proc = subprocess.run([sys.executable, str(SCRIPT), mode], env={**env, **extra, "GITHUB_OUTPUT": out.name},
-                                  capture_output=True, text=True)
+                                  capture_output=True, text=True, stdin=subprocess.DEVNULL)
             return proc.returncode, parse_outputs(out.read()), proc.stdout
 
     code, _, stdout = run("pack", {"RECORD_FILE": str(record_file)})
@@ -336,7 +336,8 @@ if SCRIPT.exists():
 else:
     failures.append("scripts/ci/nightly_published_build.py is missing")
 
-if failures:
-    print("FAIL: nightly-next tail off the push group after the GitHub release\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: nightly-next tail off the push group after the GitHub release")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: nightly-next tail off the push group after the GitHub release\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: nightly-next tail off the push group after the GitHub release")

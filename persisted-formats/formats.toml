@@ -31,6 +31,12 @@
 # (the old key stays named, so stays registered), or the old entry says `retired = "why losing it costs no work"`.
 # A retired key is never named again, and an entry is never deleted.
 
+# unreviewed_max is the ratchet: the count of `unreviewed` entries may only go down. CI fails when more are
+# unreviewed than this, when it is raised, and when fewer are (lower it to the new count in the same change).
+# An unreviewed entry may already say its `downgrade` (with a `downgrade_note`), reviewed but not yet
+# fixture-tested as migrate.
+unreviewed_max = 5
+
 [[format]]
 file = "Packages/Shared/CMUXMobileCore/Sources/CMUXMobileCore/DiagnosticReport.swift"
 const = "currentHumanReadableFormatVersion"
@@ -76,36 +82,45 @@ file = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/IconPicker/IconPickerPrefsSt
 const = "schemaVersion"
 name = "IconPickerPrefsStore#schemaVersion"
 policy = "unreviewed"
+downgrade = "refuses"
+downgrade_note = "the icon picker's prefs, a daemon frontend projection: an older build reads another schema as nil (IconPickerPrefsStore.load); its save of a newer build's document is refused by the daemon (WorkspaceRegistry::put_frontend_projection keeps a higher schema), so the newer prefs stay"
 
 [[format]]
 file = "Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Launch/LaunchSnapshot.swift"
 const = "schemaVersion"
 name = "LaunchSnapshot#schemaVersion"
-policy = "unreviewed"
+policy = "rebuild"
+why = "the daemon's launch snapshot, drawn until the daemon answers; another schema is skipped (LaunchSnapshot.Skip.otherSchema) and the window shows its connecting state, no work lost"
 
 [[format]]
 file = "Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Projection/SavedHostsDocument.swift"
 const = "schemaVersion"
 name = "SavedHostsDocument#schemaVersion"
 policy = "unreviewed"
+downgrade = "refuses"
+downgrade_note = "saved hosts, a frontend projection: an older build reads another schema as empty (SavedHostsStore), and the daemon refuses its save over a higher schema (put_frontend_projection), so the newer hosts stay"
 
 [[format]]
 file = "Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Projection/WindowStateDocument.swift"
 const = "schemaVersion"
 name = "WindowStateDocument#schemaVersion"
 policy = "unreviewed"
+downgrade = "refuses"
+downgrade_note = "window state, a frontend projection: an older build reads another schema as empty (WindowStateStore), and the daemon refuses its save over a higher schema (put_frontend_projection)"
 
 [[format]]
 file = "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Launch/LayoutCache.swift"
 const = "formatVersion"
 name = "LayoutCache#formatVersion"
-policy = "unreviewed"
+policy = "rebuild"
+why = "the launch layout picture cache; Rust drops any other FORMAT_VERSION and the next run draws it again"
 
 [[format]]
 file = "Packages/macOS/CmuxNext/Sources/CmuxNextHangReports/HangReport.swift"
 const = "schemaVersion"
 name = "HangReport#schemaVersion"
-policy = "unreviewed"
+policy = "rebuild"
+why = "an upload, not state: a queued report of another schema is refused by the server and dropped; the next hang writes a new one"
 
 [[format]]
 file = "Packages/macOS/CmuxNext/Sources/CmuxNextBridge/KeptChatFaces.swift"
@@ -126,24 +141,30 @@ file = "Packages/macOS/CmuxNext/Sources/CmuxNextHistory/HiddenHistory.swift"
 const = "schemaVersion"
 name = "HiddenHistory#schemaVersion"
 policy = "unreviewed"
+downgrade = "refuses"
+downgrade_note = "hidden history, a frontend projection: an older build reads another schema as empty (HiddenHistoryStore), and the daemon refuses its save over a higher schema (put_frontend_projection)"
 
 [[format]]
 file = "Packages/macOS/CmuxNext/Sources/CmuxNextHistory/HistoryTrailLocation.swift"
 const = "schemaVersion"
 name = "HistoryTrailLocation#schemaVersion"
 policy = "unreviewed"
+downgrade = "refuses"
+downgrade_note = "the history trail, a frontend projection: an older build reads another schema as empty (DaemonTrailLocation), and the daemon refuses its save over a higher schema (put_frontend_projection)"
 
 [[format]]
 file = "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Managed/ManagedStatusReport.swift"
 const = "schemaVersion"
 name = "ManagedStatusReport#schemaVersion"
-policy = "unreviewed"
+policy = "rebuild"
+why = "a status report the app writes for an admin to read; nothing reads it back"
 
 [[format]]
 file = "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Model/SidebarSnapshotDocument.swift"
 const = "schemaVersion"
 name = "SidebarSnapshotDocument#schemaVersion"
-policy = "unreviewed"
+policy = "rebuild"
+why = "placeholder sidebar rows drawn until the daemon answers; the daemon's state replaces them"
 
 [[format]]
 file = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/LiveSnapshotStore.swift"
@@ -156,20 +177,21 @@ why = "the iPhone Workspaces list's launch cache (list.sqlite, one database an a
 file = "webviews/src/agent-session/acpmux/chatSnapshot/shared.ts"
 const = "SNAPSHOT_VERSION"
 name = "shared#SNAPSHOT_VERSION"
-policy = "unreviewed"
-
-[[format]]
-file = "webviews/src/agent-session/acpmux/cloudWakeHint.ts"
-const = "CLOUD_WAKE_HINT_VERSION"
-name = "cloudWakeHint#CLOUD_WAKE_HINT_VERSION"
 policy = "rebuild"
-why = "not stored: the version of the cloudMachine.wakeHint message the page sends the host"
+why = "a chat's drawn-markup snapshot for the first paint; another version is never drawn (isSnapshot) and the chat renders live"
 
 [[format]]
 file = "webviews/src/agent-session/acpmux/session-info/sessionInfoState.ts"
 const = "SECTIONS_VERSION"
 name = "sessionInfoState#SECTIONS_VERSION"
-policy = "unreviewed"
+policy = "rebuild"
+why = "which session-info sections are folded; another shape falls back to the default folds (sectionsOf), no work"
+
+[[storage_key]]
+key = "cmux.accountEmails.v1"
+
+[[storage_key]]
+key = "cmux.accountLabels.v1"
 
 [[storage_key]]
 key = "cmux.acpmux.addedGitHubRepos.v1"
@@ -188,12 +210,16 @@ key = "cmux.acpmux.detail"
 
 [[storage_key]]
 key = "cmux.acpmux.cloud.signedIn"
+retired = "This cached sign-in hint could be stale. The composer reads the current Cloud account on each page load. No credentials or work were stored here."
 
 [[storage_key]]
 key = "cmux.acpmux.cloudLastPick"
 
 [[storage_key]]
 key = "cmux.acpmux.cloudIncluded.last"
+
+[[storage_key]]
+key = "cmux.acpmux.cloudOptionsByProject"
 
 [[storage_key]]
 key = "cmux.acpmux.composer-draft."
@@ -296,6 +322,9 @@ key = "cmux.acpmux.transcriptView"
 
 [[storage_key]]
 key = "cmux.agent.dismissedFailures"
+
+[[storage_key]]
+key = "cmux.agentChat.headerLook"
 
 [[storage_key]]
 key = "cmux.agentActivity."
@@ -467,7 +496,24 @@ key = "cmux.acpmux.chatChips"
 key = "cmux.acpmux.chatModes"
 
 [[storage_key]]
-key = "cmux.agentChat.headerLook"
+key = "cmux.settings.lastWallpaperOpacity"
 
 [[storage_key]]
-key = "cmux.settings.lastWallpaperOpacity"
+key = "cmux.settings.recentWallpapers"
+
+[[storage_key]]
+key = "cmux.settings.cloud.snapshot.v1"
+
+[[format]]
+file = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceMemoryDatabase.swift"
+const = "formatVersion"
+name = "WorkspaceMemoryDatabase#formatVersion"
+policy = "rebuild"
+why = "the iPhone's last tab per workspace and its workspace group folds (memory.sqlite, a row a workspace and account, a row a Mac and group): view state. A table added within the version is made where it is missing, and an older build of the version leaves it alone. A database of another version or one that is not a database is deleted and made again; losing it means a workspace reopens at its first tab, no work lost"
+
+[[format]]
+file = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NativeBrowserTabsDisk.swift"
+const = "formatVersion"
+name = "NativeBrowserTabsDisk#formatVersion"
+policy = "rebuild"
+why = "the iPhone's memory of the Macs' browser tabs (tabs.sqlite: pages shown, tabs already placed, Macs listed): a database of another version or one that is not a database is deleted and made again, and every Mac is then listed as if for the first time, so its open tabs stay where they are; no work lost"

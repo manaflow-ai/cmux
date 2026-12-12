@@ -21,7 +21,7 @@ enum SidebarContextMenus {
                 return registry.makeContextMenu(for: .sshMachine, target: ActionTargetRef(kind: .machine, id: machine)).themeRows(in: scope)
             }
             // A placeholder row is no workspace yet: no menu, not one that does nothing.
-            guard let first = ids.first, !ids.contains(where: { model.isPlaceholder($0) || CloudCreationRows.isRow($0, services) }) else { return nil }
+            guard let first = ids.first, !ids.contains(where: { model.isPlaceholder($0) }) else { return nil }
             // Dismiss Highlight shows only while the row's workspace draws an attention ring (cx-epgo).
             let owner = (workspaceMachineID ?? model.workspace(first)?.machineID.rawValue).flatMap { services.machines.daemon(machine: $0) }
             let highlighted = owner?.store.workspaces.first { $0.id == first.rawValue }.map(services.notifications.hasHighlight) ?? false

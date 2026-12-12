@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { preparedSearchOptions } from "../preparedSearch";
-import type { SettingsState } from "../store";
+import { useStore } from "../context";
 import { SearchField } from "./SearchField";
-import { buildSidebarSearch, SidebarSearchResults } from "./SidebarSearchResults";
+import { buildSidebarSearch } from "./sidebarSearch";
+import { SidebarSearchResults } from "./SidebarSearchResults";
 
 /** The rehearsed letter: one that finds many settings, so most of the result code runs. */
 const SAMPLE = "s";
@@ -20,11 +21,12 @@ const ignore = () => {};
  * no listener of the page or window hears its key, no lookup finds it and it never takes the focus.
  * The rows carry none of the results' roles or data attributes, so no lookup of the page finds them.
  */
-export function SearchRehearsal({ state, onDone }: { state: SettingsState; onDone: () => void }) {
+export function SearchRehearsal({ onDone }: { onDone: () => void }) {
+  const store = useStore();
   const [offPage] = useState(() => document.createElement("div"));
   const [query, setQuery] = useState("");
   // The page state of the moment it starts: a change meanwhile needs no second rehearsal.
-  const [shown] = useState(state);
+  const [shown] = useState(store.getSnapshot);
   const model = useMemo(() => (query ? buildSidebarSearch(query, shown) : null), [query, shown]);
   useKeyOnceShown(offPage, SAMPLE);
   // Held from the key on: the page is shown, so frames come.

@@ -1834,6 +1834,11 @@ button.acpmux-session-info-scope__parent:focus-visible {
 .acpmux-cloud-repository-error {
   color: var(--agent-error, #d66);
 }
+.acpmux-cloud-repository-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+}
 .acpmux-cloud-repository-connect {
   display: block;
   padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);

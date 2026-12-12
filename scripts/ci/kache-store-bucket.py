@@ -4,7 +4,7 @@
 One trusted writer host pushes compiled crates; the other build Macs read them with a read-only key. Same mechanics as
 repo-archive-store-bucket.py (whose functions this reuses): `check` reads only; `create` creates the bucket when
 missing, keeps it private (no r2.dev, no custom domain), sets one lifecycle rule (objects under kache/v1/ expire after
-EXPIRE_DAYS, so the store stays bounded; the writer pushes again what it still builds), and mints two account-owned
+one day, so the store rotates with the refreshed cache supply; the writer pushes again what it still builds), and mints two account-owned
 tokens scoped to this bucket: Object Write for the writer, Object Read for readers. Each S3 credential is written
 sealed (RSA-OAEP-SHA256) to SEAL_PUBKEY, whose private half stays on the host that dispatched the run. Nothing secret
 is printed or written unsealed. Re-running mints fresh tokens.
@@ -20,7 +20,7 @@ spec.loader.exec_module(store)
 
 store.BUCKET = "cmux-kache"
 store.PREFIX = "kache/v1/"
-store.EXPIRE_DAYS = 30
+store.EXPIRE_DAYS = 1
 store.RULE_ID = "kache-expire-old"
 store.SEALED = "kache"
 store.NOTE = "kache store"

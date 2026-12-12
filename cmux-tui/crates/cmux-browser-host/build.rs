@@ -11,7 +11,8 @@ fn main() {
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
     let dir = Path::new(&manifest_dir).join("js");
     let manifest_path = dir.join("manifest.json");
-    println!("cargo:rerun-if-changed={}", manifest_path.display());
+    // Package-relative paths so warm targets reused across worktrees/slots stay fresh.
+    println!("cargo:rerun-if-changed=js/manifest.json");
     let manifest = std::fs::read_to_string(&manifest_path)
         .unwrap_or_else(|e| panic!("{}: {e}", manifest_path.display()));
     let mut out = String::from(
@@ -26,23 +27,27 @@ fn main() {
         for (index, file) in files.iter().enumerate() {
             let path = dir.join(file);
             assert!(path.is_file(), "js/manifest.json lists {file}, which does not exist");
-            println!("cargo:rerun-if-changed={}", path.display());
             // Forward slashes: packed_str! takes a plain literal, which a Windows path's
             // escaped backslashes are not, and every platform reads `/`.
-            let source = path.display().to_string().replace('\\', "/");
+            // Relative to CARGO_MANIFEST_DIR, not this checkout's absolute path: the generated
+            // file's bytes are then the same at every checkout path and on every machine, so a
+            // compile cache keyed on its contents hits there (scripts/measure/build-key-determinism.py).
+            let source = format!("js/{}", file.replace('\\', "/"));
+            println!("cargo:rerun-if-changed={source}");
             let _ = writeln!(
                 out,
-                "static {constant}_{index}: PackedStr = packed_str!(include_str!({source:?}));"
+                "static {constant}_{index}: PackedStr = packed_str!(include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/{source}\")));"
             );
             let _ = writeln!(table, "    ({file:?}, &{constant}_{index}),");
         }
         out.push_str(&table);
         out.push_str("];\n");
     }
-    let guide = dir.join("guide.md");
-    println!("cargo:rerun-if-changed={}", guide.display());
-    let _ =
-        writeln!(out, "pub static GUIDE: &str = include_str!({:?});", guide.display().to_string());
+    println!("cargo:rerun-if-changed=js/guide.md");
+    let _ = writeln!(
+        out,
+        "pub static GUIDE: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/js/guide.md\"));"
+    );
     let target = Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("js_bundle.rs");
     std::fs::write(&target, out).expect("write js_bundle.rs");
 }

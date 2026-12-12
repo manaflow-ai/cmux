@@ -1,0 +1,1 @@
+scripts/cmux-next/build-optchat-chief.sh	.config/cmux	1	keep	machine marker, not app state: build_allowed reads $HOME/.config/cmux/no-local-builds (override CMUX_NO_LOCAL_BUILDS_FILE), the fleet switch that refuses local builds on this machine (#74951)

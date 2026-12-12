@@ -156,9 +156,12 @@ public struct WindowTitlebar {
         if let inset = CornerFlushChrome.topInset(of: root) { return inset }
         guard minimal, let window = root.window else { return gutter }
         // Under a minimal titlebar the card meets the window's top edge: it stays under the window's lit rim.
-        guard let lights = trafficLightsFrame(in: window) else { return Metrics.windowEdgeInset(gutter, in: window) }
-        let local = root.convert(lights, from: nil)
-        if clearsTrafficLights {
+        // A full screen window shows no lights but keeps the top row's line (``targetTopRowLine(in:look:)``): its card
+        // takes the same place on it as a window's, never the gutter (the user, 2026-12-07: "in fullscreen top left
+        // alignment looks bad"; the band and the + sat on the row's middle, the pills 6 pt lower).
+        let local = trafficLightsFrame(in: window).map { root.convert($0, from: nil) }
+        guard local != nil || targetTopRowLine(in: window) != nil else { return Metrics.windowEdgeInset(gutter, in: window) }
+        if clearsTrafficLights, let local {
             let row = max(local.height, TopRowSpacing.buttonSide)
             return max(gutter, root.bounds.maxY - local.midY + row / 2 + gutter).rounded(.up)
         }
@@ -172,6 +175,7 @@ public struct WindowTitlebar {
         }
         guard let target = targetTopRowLine(in: window) else {
             // No top-row strip (tab bars at the bottom): the card keeps its place from before #38054.
+            guard let local else { return Metrics.windowEdgeInset(gutter, in: window) }
             let card = PaneChromeMetrics.current.cardTopKeepingStripCentering(centeringPillOn: root.bounds.maxY - local.midY,
                                                                               scale: window.backingScaleFactor)
             return Metrics.windowEdgeInset(min(gutter, card), in: window)
@@ -181,17 +185,28 @@ public struct WindowTitlebar {
 
     /// Whether `view` sits in the window's titlebar band (a full-size
     /// content view in the top row, even when the layout pads it a few
-    /// points below the window's top edge).
+    /// points below the window's top edge), where a press can move the window: never in full screen, which has no band.
     public static func isInTopRow(_ view: NSView) -> Bool {
         guard let window = view.window else { return false }
-        return isInTopRow(view.convert(view.bounds, to: nil), in: window)
+        return overlaps(view.convert(view.bounds, to: nil), TitlebarDragPolicy.bandRect(in: window))
     }
 
-    /// Whether `frame` (window coordinates) lies in `window`'s titlebar band: a view's frame where
-    /// its pane will rest, for chrome that lays out once for its final place.
+    /// Whether `frame` (window coordinates) lies in `window`'s top row: a view's frame where its pane will rest, for
+    /// chrome that lays out once for its final place on the row's line. In full screen the titlebar band is empty
+    /// (`contentLayoutRect` is the whole content), yet the row keeps its line (``lightsCenterY(in:content:)``): its
+    /// band is the native titlebar's height at the content's top, so the tabs and the pane's buttons stay on it.
     public static func isInTopRow(_ frame: CGRect, in window: NSWindow) -> Bool {
-        let band = TitlebarDragPolicy.bandRect(in: window)
-        return band.height > 0 && frame.maxY > band.minY && frame.minY < band.maxY
+        var band = TitlebarDragPolicy.bandRect(in: window)
+        if band.height <= 0, window.styleMask.contains(.fullScreen), let content = window.contentView {
+            let bounds = content.convert(content.bounds, to: nil)
+            band = CGRect(x: bounds.minX, y: bounds.maxY - TrafficLightsLine.nativeTitlebarHeight, width: bounds.width,
+                          height: TrafficLightsLine.nativeTitlebarHeight)
+        }
+        return overlaps(frame, band)
+    }
+
+    private static func overlaps(_ frame: CGRect, _ band: CGRect) -> Bool {
+        band.height > 0 && frame.maxY > band.minY && frame.minY < band.maxY
     }
 }
 

@@ -13,7 +13,16 @@ fn addresses() -> (IpAddr, IpAddr) {
 }
 
 fn hello(mode: UltraMode, instance: u64, challenge: u64, echo: Option<u64>) -> Hello {
-    Hello { mode, instance, challenge, echo, acknowledged: false, metered: false, legacy: false }
+    Hello {
+        mode,
+        instance,
+        challenge,
+        echo,
+        acknowledged: false,
+        metered: false,
+        lossy: false,
+        legacy: false,
+    }
 }
 
 #[test]
@@ -21,10 +30,16 @@ fn a_hello_round_trips_through_its_packet() {
     let (a, b) = addresses();
     for mode in [UltraMode::Off, UltraMode::Duplicate { copies: 3 }, FEC, RS] {
         for echo in [None, Some(0), Some(u64::MAX)] {
-            for (acknowledged, metered) in [(false, false), (true, false), (false, true)] {
+            for (acknowledged, metered, lossy) in [
+                (false, false, false),
+                (true, false, false),
+                (false, true, false),
+                (false, false, true),
+            ] {
                 let hello = Hello {
                     acknowledged,
                     metered,
+                    lossy,
                     ..hello(mode, 0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210, echo)
                 };
                 assert_eq!(decode(&packet(a, b, hello)), Some(hello));
@@ -228,6 +243,7 @@ impl Endpoint for Version1 {
             echo: self.peer.map(|_| 0),
             acknowledged: true,
             metered: false,
+            lossy: false,
             legacy: true,
         };
         self.answer = false;
@@ -640,4 +656,43 @@ fn advertising_the_same_mode_sends_no_hello() {
     let later = start + Duration::from_secs(60);
     auto.advertise(UltraMode::Off, false);
     assert!(quiet(&auto, later));
+}
+
+/// A side that starts losing tells the peer at once, through loss on the
+/// hellos themselves, and again when it stops; the mode stays as agreed.
+#[test]
+fn a_lossy_report_reaches_the_peer_and_clears() {
+    let start = Instant::now();
+    for mask in losses() {
+        let mut receiver = Negotiation::with_numbers(UltraMode::Off, 1, 100);
+        let mut sender = Negotiation::with_numbers(UltraMode::Off, 2, 200);
+        exchange(&mut receiver, &mut sender, start, 200, &|_| false);
+        assert!(!sender.peer_lossy());
+
+        let lossy = start + Duration::from_secs(60);
+        receiver.report_lossy(true);
+        assert!(receiver.due(lossy).is_some(), "the report goes out at once");
+        exchange(&mut receiver, &mut sender, lossy, 200, &lose(mask));
+        assert!(sender.peer_lossy(), "lost {mask:010b}");
+        assert_eq!((receiver.mode(), sender.mode()), (UltraMode::Off, UltraMode::Off));
+
+        let clean = lossy + Duration::from_secs(60);
+        receiver.report_lossy(false);
+        exchange(&mut receiver, &mut sender, clean, 200, &lose(mask));
+        assert!(!sender.peer_lossy(), "cleared, lost {mask:010b}");
+        let later = clean + Duration::from_secs(120);
+        assert!(quiet(&receiver, later) && quiet(&sender, later), "lost {mask:010b}");
+    }
+}
+
+/// Reporting what was already reported sends nothing.
+#[test]
+fn the_same_lossy_report_sends_no_hello() {
+    let start = Instant::now();
+    let mut receiver = Negotiation::with_numbers(UltraMode::Off, 1, 100);
+    let mut sender = Negotiation::with_numbers(UltraMode::Off, 2, 200);
+    exchange(&mut receiver, &mut sender, start, 200, &|_| false);
+    let later = start + Duration::from_secs(60);
+    receiver.report_lossy(false);
+    assert!(quiet(&receiver, later));
 }

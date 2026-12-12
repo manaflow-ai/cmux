@@ -57,8 +57,8 @@
 # dependency save), and record's removal left them a dangling link, so the darwin leg saved
 # neither (job 140189679068, 2026-11-26: "pool tree removed after record", then "cargo delta:
 # no cmux-tui/target ...; nothing packed" and "r2-cache: cmux-tui/target does not exist").
-# On a pool tree's first job the workflow's R2 restore has filled cmux-tui/target; restore
-# moves it into the empty tree instead of refusing, so the tree starts from R2 (kept only
+# After a pool probe misses, the workflow's R2 restore may fill cmux-tui/target; restore
+# replaces the missed tree with that checkout instead of refusing, so later jobs warm up (kept only
 # when MACHINE_CHANNEL_WARM_SEED_EXACT=true says the restore was an exact, same-stamp hit).
 # `probe` prints hit when DISK holds a recorded tree built with the current toolchain stamp
 # (the workflow skips the R2 restore then), else miss.
@@ -74,15 +74,57 @@ set -euo pipefail
 # script under their host's own name and every slot's .env sets the job-done
 # hook below. Keyed on the name alone, the aarch64-apple-darwin leg of Chip run 46640264235 (2026-12-01, on an
 # owned server) found no warm target and rebuilt every workspace crate: 65 min.
+# An owned elastic runner (cmux-ci tools/owned-runners/tools/owned_elastic_runners.py) is one systemd unit per job,
+# cmux-el-<host>-el-<hex> (or a persistent cmux-elp-<host>-el-pN), and every unit on a host shares HOME
+# (CMUX_RUNNER_HOME), which outlives them. Its job-done hook is /opt/cmux-elastic/job-completed.sh, so the check
+# above said no, and its name is new each job, so a tree keyed by it would never be found again: the owned
+# aarch64-apple-darwin leg built cold, 40+ min for the build step (run 48157395094, 2026-12-08, a hosted runner),
+# where Blacksmith's sticky disk hit and built in about 7. claim_tree below hands it the tree a finished unit left.
+elastic_runner() { [[ "$RUNNER_NAME" == *-el-* && -n "${CMUX_RUNNER_HOME:-}" && "$CMUX_RUNNER_HOME" == "$HOME" ]]; }
 pool_runner() {
   [[ "${RUNNER_NAME:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && "${HOME:-}" == /* ]] || return 1
-  [[ "$RUNNER_NAME" == cmux-runner-pool-* || "${ACTIONS_RUNNER_HOOK_JOB_COMPLETED:-}" == /usr/local/sbin/cmux-runner-job-done.sh ]]
+  [[ "$RUNNER_NAME" == cmux-runner-pool-* || "${ACTIONS_RUNNER_HOOK_JOB_COMPLETED:-}" == /usr/local/sbin/cmux-runner-job-done.sh ]] \
+    || elastic_runner
 }
-pool_root() { printf '%s' "$HOME/.cache/cmux-next-ci/cmux-tui-fat-warm"; }
+pool_namespace="${MACHINE_CHANNEL_WARM_POOL_NAMESPACE:-fat}"
+[[ "$pool_namespace" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid pool namespace: $pool_namespace" >&2; exit 2; }
+pool_root() {
+  local base="$HOME/.cache/cmux-next-ci/cmux-tui-fat-warm"
+  # Keep the historical fat path stable; new namespaces (thin) get an isolated tree.
+  if [[ "$pool_namespace" == fat ]]; then printf '%s' "$base"; else printf '%s/%s' "$base" "$pool_namespace"; fi
+}
+
+# A unit is gone only when systemd says so for both names it can have ("inactive" or "failed"); no systemctl, or
+# an answer it cannot give, keeps the tree where it is: a cold build, never a tree pulled from under a live job.
+unit_gone() {
+  local u state
+  for u in "cmux-el-$1.service" "cmux-elp-$1.service"; do
+    state="$(systemctl show -p ActiveState --value "$u" 2>/dev/null)" || return 1
+    [[ "$state" == inactive || "$state" == failed ]] || return 1
+  done
+}
+# The newest tree a gone elastic unit left for TRIPLE moves (one rename, so two jobs never get the same one) to
+# this unit's own path; pool_disk and the rest key on RUNNER_NAME as for any pool slot.
+claim_tree() {
+  local mine cand owner
+  mine="$(pool_root)/$RUNNER_NAME/$1"
+  [[ ! -e "$mine" ]] && elastic_runner && command -v systemctl >/dev/null 2>&1 || return 0
+  while IFS= read -r cand; do
+    owner="$(basename "$(dirname "$cand")")"
+    [[ "$owner" != "$RUNNER_NAME" && "$owner" == *-el-* ]] && unit_gone "$owner" || continue
+    mkdir -p "$(dirname "$mine")"
+    if mv -T "$cand" "$mine" 2>/dev/null; then
+      rmdir "$(dirname "$cand")" 2>/dev/null || true
+      echo "pool warm target: claimed the tree $owner left" >&2
+      return 0
+    fi
+  done < <(ls -1dt "$(pool_root)"/*/"$1" 2>/dev/null)
+}
 
 if [[ "${1:-}" == pool-dir ]] && (($# == 2)); then
   [[ "$2" =~ ^[a-z0-9_]+-[a-z0-9_-]+$ ]] || { echo "invalid triple: $2" >&2; exit 2; }
   pool_runner || exit 0
+  claim_tree "$2"
   printf '%s/%s/%s\n' "$(pool_root)" "$RUNNER_NAME" "$2"
   exit 0
 fi
@@ -121,7 +163,36 @@ pool_disk() {
   [[ "$disk" == "$(pool_root)/$RUNNER_NAME/$triple" ]]
 }
 usable_disk() { mountpoint -q "$disk" 2>/dev/null || pool_disk; }
-free_bytes() { df -B1 --output=avail "$1" 2>/dev/null | tail -n 1 | tr -cd '0-9'; }
+df_bytes() {
+  local field="$1" path="$2" value column
+  value="$(df -B1 --output="$field" "$path" 2>/dev/null | tail -n 1 | tr -cd '0-9')"
+  if [[ -n "$value" ]]; then
+    printf '%s\n' "$value"
+    return 0
+  fi
+  case "$field" in
+    size) column=2 ;;
+    used) column=3 ;;
+    avail) column=4 ;;
+    *) return 1 ;;
+  esac
+  df -k "$path" 2>/dev/null | tail -n 1 | awk -v column="$column" '{print $column * 1024}'
+}
+free_bytes() { df_bytes avail "$1"; }
+du_bytes() {
+  if du --version >/dev/null 2>&1; then
+    du -sxB1 "$1" | cut -f1
+  else
+    du -sk "$1" | awk '{print $1 * 1024}'
+  fi
+}
+copy_without_overwriting() {
+  local source="$1" destination="$2"
+  if cp -a --update=none "$source" "$destination" 2>/dev/null; then
+    return 0
+  fi
+  cp -R -n "$source" "$destination"
+}
 # A pool tree below the free-space floor goes: the host's other jobs need the room more.
 pool_room() {
   pool_disk || return 0
@@ -157,8 +228,10 @@ restore() {
     return 0
   fi
   pool_room || { echo "warm target: cold build"; return 0; }
-  # A pool tree's first job: the R2 restore filled cmux-tui/target; it seeds the empty tree.
-  if pool_disk && [[ -d "$link" && ! -L "$link" ]] && [[ ! -e "$target" || -z "$(ls -A "$target")" ]]; then
+  # A probe miss can leave a nonempty tree (an old toolchain or an interrupted record).
+  # Prefer the fallback restored into this checkout, then link and record it normally.
+  # Returning early because both exist would leave every later job cold as well.
+  if pool_disk && [[ -d "$link" && ! -L "$link" ]]; then
     rm -rf "$target"
     mv "$link" "$target"
     # An exact R2 hit's key carries this toolchain stamp, so its objects are this toolchain's;
@@ -200,7 +273,7 @@ restore() {
       local kept="$disk/cargo-registry"
       rm -f "$registry"
       mkdir -p "$registry"
-      [[ ! -d "$kept" ]] || cp -a --update=none "$kept/." "$registry/"
+      [[ ! -d "$kept" ]] || copy_without_overwriting "$kept/." "$registry/"
       rm -rf "$kept"
       echo "warm target: $registry was a link into the pool tree; made a directory again"
     fi
@@ -211,7 +284,7 @@ restore() {
   fi
   # Crates fetched before this step (cargo install) join the disk's registry.
   if [[ -d "$registry" && ! -L "$registry" ]]; then
-    cp -a --update=none "$registry/." "$disk/cargo-registry/"
+    copy_without_overwriting "$registry/." "$disk/cargo-registry/"
     rm -rf "$registry"
   fi
   mkdir -p "$(dirname "$registry")"
@@ -230,11 +303,16 @@ record() {
   # disk than measured never fills. Printed with the largest entries, so growth is attributable.
   local bound=$max_bytes disk_bytes prune="$repo/scripts/blacksmith-testbox-target-prune.sh"
   ! pool_disk || ((pool_max_bytes >= bound)) || bound=$pool_max_bytes
-  disk_bytes="$(df -B1 --output=size "$disk" 2>/dev/null | tail -n 1 | tr -cd '0-9')" || disk_bytes=""
+  disk_bytes="$(df_bytes size "$disk")" || disk_bytes=""
   if [[ -n "$disk_bytes" ]] && ((disk_bytes > 0 && disk_bytes * 8 / 10 < bound)); then
     bound=$((disk_bytes * 8 / 10))
   fi
-  df -B1 --output=size,used,avail "$disk" 2>/dev/null | sed 's/^/warm target: disk /' || true
+  local disk_df
+  if disk_df="$(df -B1 --output=size,used,avail "$disk" 2>/dev/null)"; then
+    printf '%s\n' "$disk_df" | sed 's/^/warm target: disk /'
+  else
+    df -k "$disk" 2>/dev/null | sed 's/^/warm target: disk /' || true
+  fi
   echo "warm target: prune bound $bound bytes (configured $max_bytes, disk ${disk_bytes:-unknown})"
   du -xB1 -d 2 "$target" 2>/dev/null | sort -rn | sed -n '2,9p' | sed "s#$target/##; s/^/warm target: largest /" || true
   # Keep the triple this leg built (3 = the prune's default stale days, then the kept entry):
@@ -245,7 +323,7 @@ record() {
   # never prunes, so a build never starts by removing warm output it would use.
   bash "$repo/scripts/ci/timeout.sh" 600 bash "$prune" "$target" "$bound" 3 "$triple" \
     || echo "warning: prune failed; recording as is" >&2
-  if (( $(du -sxB1 "$target" | cut -f1) > bound )); then
+  if (( $(du_bytes "$target") > bound )); then
     bash "$repo/scripts/ci/timeout.sh" 600 bash "$prune" "$target" "$bound" \
       || echo "warning: prune failed; recording as is" >&2
   fi

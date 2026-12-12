@@ -163,7 +163,8 @@ fn terminal_move_that_empties_its_pane_emits_tree_changed() {
 
 /// An ordinary tab move between panes keeps the split index (moved from
 /// mux.rs, which is at its godfile budget) and sends the adopted tab's
-/// `tab-changed` before one `tree-changed`.
+/// `tab-changed` and no `tree-changed`: the delta names the tab's new pane, so no delta
+/// client reads the whole tree again for a move that kept every pane.
 #[test]
 fn ordinary_tab_moves_do_not_rebuild_the_split_index() {
     let mux = Mux::new_for_test("tab-deltas-split-index", SurfaceOptions::default());
@@ -183,11 +184,10 @@ fn ordinary_tab_moves_do_not_rebuild_the_split_index() {
     let events = mux.subscribe();
     assert!(mux.move_tab(extra.id, second_pane, 0));
     mux.with_state(|state| assert!(state.split_screens.contains_key(&sentinel)));
-    // The adopted tab's tab-changed, then one tree-changed.
+    // The adopted tab's tab-changed, and no tree-changed.
     let received = events.try_iter().collect::<Vec<_>>();
     assert!(received.iter().any(|event| matches!(event, MuxEvent::TreeDelta(TreeDelta {
         kind: TreeDeltaKind::TabChanged, surface, pane, ..
     }) if *surface == Some(extra.id) && *pane == Some(second_pane))));
-    assert!(matches!(received.last(), Some(MuxEvent::TreeChanged)));
-    assert_eq!(received.iter().filter(|event| matches!(event, MuxEvent::TreeChanged)).count(), 1);
+    assert_eq!(received.iter().filter(|event| matches!(event, MuxEvent::TreeChanged)).count(), 0);
 }

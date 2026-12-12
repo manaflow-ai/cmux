@@ -35,6 +35,7 @@ import { imageOnlyItems, proseImages, videoPair, type ThumbItem } from "./inline
 import { acpmuxPerf } from "../perf";
 import { useStartedMentions } from "../started/startedSessionCardModel";
 import { entranceAllowed } from "../../shared/pageReveal";
+import { watchStalledEntrances } from "./entranceClock";
 
 import { type MdBlock, parseMarkdown, footnoteOrder, MAX_REPLY_DATA_URLS, dataUrlsOverBudget } from "./markdownModel";
 import { ReplyScan } from "./replyScan";
@@ -123,7 +124,7 @@ function Block({
         );
       // Only images (a before/after pair, a screenshot alone on its line): a row of thumbnails, once
       // the paragraph has finished arriving (a half-written line may still turn into prose).
-      const images = tail || opts.thumbnails === false ? undefined : imageOnlyItems(block.text);
+      const images = tail ? undefined : shownMedia(imageOnlyItems(block.text), opts, true);
       if (images)
         return (
           <p className={`cv-p cv-p--images${motion}`}>
@@ -134,7 +135,7 @@ function Block({
         );
       // An image path in a sentence stays its chip there; its thumbnail draws under the paragraph,
       // once the paragraph has finished arriving.
-      const named = tail || opts.thumbnails === false ? [] : proseImages(block.text);
+      const named = tail ? [] : (shownMedia(proseImages(block.text), opts) ?? []);
       return (
         <>
           <p className={`cv-p${motion}`}>{inline(block.text)}</p>
@@ -298,9 +299,20 @@ function Block({
   }
 }
 
+/// The images and videos a block draws. A sent prompt (`thumbnails: false`) draws no image thumbnails, as
+/// the images it sent show above its bubble (UserBubble.tsx), but a web video it links has no other place
+/// to play, so it plays as a reply's does (Lawrence, 2026-12-04: every place a chat names a video). `whole`
+/// (a paragraph of only media) keeps the row only when every item is such a video, else it reads as prose.
+function shownMedia(items: ThumbItem[] | undefined, opts: InlineOptions, whole = false): ThumbItem[] | undefined {
+  if (!items || opts.thumbnails !== false) return items;
+  const videos = items.filter((item) => isRemoteMedia(item.src));
+  if (whole) return videos.length && videos.length === items.length ? videos : undefined;
+  return videos;
+}
+
 /// A list item's image paths, as thumbnails under its text (a last item still arriving has none yet).
 function ItemThumbs({ text, opts, streaming }: { text: string; opts: InlineOptions; streaming: boolean }) {
-  const named = streaming || opts.thumbnails === false ? [] : proseImages(text);
+  const named = streaming ? [] : (shownMedia(proseImages(text), opts) ?? []);
   return named.length ? (
     <span className="cv-li__images">
       <Thumbs items={named} opts={opts} />
@@ -580,6 +592,11 @@ export function Markdown({
   // came while the user was away: it never enters (WebKit would play its suspended entrance on
   // return, shared/pageReveal.ts). It still hands its code over like any live block.
   const away = streaming && !entranceAllowed();
+  // A streamed block's entrance (`.cv-enter`) that WebKit never plays is finished, not left at
+  // opacity 0 (entranceClock.ts). One timer per page, armed only while a reply streams.
+  useLayoutEffect(() => {
+    if (streaming) watchStalledEntrances();
+  });
   const draw = (entry: KeyedBlock, index: number) => {
     if (!artifactRevisions.current.has(entry.block)) artifactRevisions.current.set(entry.block, artifactRevision);
     const live = !atMount.current!.has(entry.key);

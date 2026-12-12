@@ -480,5 +480,35 @@ class SharedDeadlineTests(unittest.TestCase):
         self.assertLessEqual(deadline + 60, limit, (deadline, limit))
 
 
+class BuildOutputsLeaveGitTests(unittest.TestCase):
+    """The real tree: a "build" generator's outputs are made where they are used, so git never tracks one.
+
+    ci/test-reads.txt and ci/shell-guard-reads.txt moved to "build" (ci_steps.BUILT_INPUTS builds them as the
+    table loads), but git kept tracking them, so the guard refused every pull request that carried a regenerated
+    copy ("tracked and generated ... but neither a committed generator nor the baseline lists it"), cmux#78641
+    among them (cmuxterm-hq RFD 0048; Leo, 2026-10-21: "don't commit generatable files")."""
+
+    def test_no_build_output_is_tracked_and_each_is_gitignored(self) -> None:
+        manifest = json.loads((ROOT / guard.MANIFEST).read_text(encoding="utf-8"))
+        builds = [g for g in manifest["generators"] if g.get("status") == "build"]
+        self.assertTrue(builds, "no \"build\" generator: this detector checks nothing")
+        tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=True,
+                                 timeout=120).stdout.decode("utf-8", "surrogateescape").split("\0")
+        for found in builds:
+            for pattern in found["outputs"]:
+                regex = guard.glob_regex(pattern)
+                with self.subTest(generator=found["id"], output=pattern):
+                    hits = [path for path in tracked if path and regex.match(path)]
+                    self.assertEqual(hits, [], f"{found['id']} is status \"build\" in {guard.MANIFEST}, but git "
+                                               f"tracks its output: git rm --cached {' '.join(hits[:5])}, and "
+                                               "gitignore it")
+                    if any(char in pattern for char in "*?["):
+                        continue
+                    ignored = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", "--no-index", pattern],
+                                             timeout=60)
+                    self.assertEqual(ignored.returncode, 0, f"{pattern} ({found['generator']}'s output) belongs "
+                                                            "in .gitignore")
+
+
 if __name__ == "__main__":
     unittest.main()

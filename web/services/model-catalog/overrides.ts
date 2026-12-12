@@ -1,4 +1,4 @@
-import type { EffortValue, HarnessModel } from "./types";
+import type { EffortValue, HarnessModel, SearchWords } from "./types";
 
 // cmux's layer over the public model feed: which harnesses the composer lists, which feed models
 // each one offers, and what the feed does not say (display names, harness ids, fast mode, effort).
@@ -74,6 +74,22 @@ const GATEWAY_VARIANTS = [
   "*-fast", "*-highspeed", "*-flashx", "*-exp", "*-pro", "*-nano", "*-chat-latest",
   "*-tts", "*-image", "*-image-preview", "*-live", "*-live-extended-thinking", "*-transcribe",
 ];
+
+/** The catalog's `searchWords`: spellings the app's model search reads besides model names. A word added
+ *  here reaches every app at its next catalog refresh (about an hour), with no app release. The app
+ *  keeps its own copy of these as a fallback and never lets a word here change one it already knows.
+ *  A level or mode spelling is never a model word: pick one no model name uses ("pro", "mini" would
+ *  hide those models from search). */
+export const SEARCH_WORDS: SearchWords = {
+  efforts: {
+    medium: ["med", "mid"],
+    low: ["lo"],
+    high: ["hi"],
+    xhigh: ["xh", "x-high", "extrahigh", "extra-high"],
+    max: ["maximum"],
+  },
+  modes: { ultracode: ["ultracode", "uc"] },
+};
 
 export const HARNESS_OVERRIDES: HarnessOverride[] = [
   {
@@ -166,4 +182,5 @@ export const HARNESS_OVERRIDES: HarnessOverride[] = [
   { id: "hermes", docsUrl: "https://github.com/NousResearch/hermes-agent", name: "Hermes Agent", brand: "hermes", families: ["hermes"], modelSource: "probe" },
   { id: "deepseek", name: "DeepSeek", brand: "deepseek", families: ["deepseek"], modelSource: "probe" },
   { id: "openclaw", docsUrl: "https://github.com/openclaw/openclaw", name: "OpenClaw", brand: "openclaw", families: ["openclaw"], modelSource: "probe" },
+  { id: "kiro", docsUrl: "https://kiro.dev/docs/cli/acp/", name: "Kiro", brand: "kiro", families: ["kiro"], modelSource: "probe" },
 ];

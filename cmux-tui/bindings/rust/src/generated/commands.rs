@@ -2312,6 +2312,8 @@ pub struct ListWorkspacesRequest {
     pub limit: Optional<u64>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub since: Optional<T::ListWorkspacesSince>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub snapshot: Optional<T::ListWorkspacesSnapshot>,
 }
 
 #[rustfmt::skip]
@@ -2582,6 +2584,8 @@ pub struct MoveTabToSplitRequest {
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub keep_focus: Option<bool>,
     pub pane: T::Id,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub pane_id: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub ratio: Optional<f32>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -4102,6 +4106,8 @@ pub struct ShutdownDaemonRequest {
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub force: Option<bool>,
     pub generation: String,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub hand_listener_to: Optional<String>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub if_idle: Option<bool>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
@@ -5468,6 +5474,9 @@ impl CmuxClient {
         if !request.since.is_missing() {
             self.require_capability_field("list-workspaces", "workspace-list-delta-v1")?;
         }
+        if !request.snapshot.is_missing() {
+            self.require_capability_field("list-workspaces", "list-workspaces-snapshot-v1")?;
+        }
         self.execute(&LIST_WORKSPACES_METADATA, &request)
     }
 
@@ -5581,6 +5590,10 @@ impl CmuxClient {
         if request.keep_focus.is_some() {
             self.require_protocol_field("move-tab-to-split", 12)?;
             self.require_capability_field("move-tab-to-split", "tab-split-keep-focus-v1")?;
+        }
+        if !request.pane_id.is_missing() {
+            self.require_protocol_field("move-tab-to-split", 12)?;
+            self.require_capability_field("move-tab-to-split", "tab-split-client-pane-v1")?;
         }
         if !request.respawn.is_missing() {
             self.require_protocol_field("move-tab-to-split", 12)?;
@@ -6347,6 +6360,10 @@ impl CmuxClient {
         if request.force.is_some() {
             self.require_protocol_field("shutdown-daemon", 10)?;
             self.require_capability_field("shutdown-daemon", "daemon-handoff-force-v1")?;
+        }
+        if !request.hand_listener_to.is_missing() {
+            self.require_protocol_field("shutdown-daemon", 12)?;
+            self.require_capability_field("shutdown-daemon", "daemon-takeover-v1")?;
         }
         if request.if_idle.is_some() {
             self.require_protocol_field("shutdown-daemon", 12)?;

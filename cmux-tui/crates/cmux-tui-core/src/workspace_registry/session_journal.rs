@@ -2,7 +2,7 @@ use cmux_json::JsonSet as _;
 
 mod plugin_generation;
 mod reader;
-mod subjects;
+pub(crate) mod subjects;
 use super::output_cleanup::pruned_gap;
 use super::*;
 use base64::Engine;
@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-use subjects::{collect_patch_subjects, collect_subjects};
+use subjects::{DocumentSubjects, collect_record_subjects, collect_subjects};
 pub(crate) use subjects::{expand_topology_subjects, terminal_topology_subjects_batch};
 
 pub(crate) mod salvage;
@@ -617,6 +617,7 @@ pub(crate) fn migrate_resource_events_to_session_journal(
             None,
             &result,
             &changes,
+            None,
             0,
             false,
         )?;
@@ -727,6 +728,7 @@ fn append_resource_journal_record_at(
     patch: Option<&ResourcePatch>,
     result: &Value,
     changes: &Value,
+    documents: Option<&DocumentSubjects>,
     occurred_at_ms: u64,
     with_current_state: bool,
 ) -> anyhow::Result<Value> {
@@ -748,11 +750,7 @@ fn append_resource_journal_record_at(
         .prepare_cached("SELECT value FROM meta WHERE key = 'session_public_id'")?
         .query_row([], |row| row.get::<_, String>(0))?;
     let mut subjects = BTreeSet::from([JournalSubject { kind: "session".into(), id: session_id }]);
-    if let Some(patch) = patch {
-        collect_patch_subjects(patch, &mut subjects);
-    }
-    collect_subjects(result, &mut subjects);
-    collect_subjects(changes, &mut subjects);
+    collect_record_subjects(patch, result, changes, documents, &mut subjects);
     expand_topology_subjects(transaction, &mut subjects)?;
     let subjects = subjects.into_iter().collect::<Vec<_>>();
     let producer = JournalProducer { kind: "resource_operation".into(), id: origin.into() };
@@ -2184,7 +2182,7 @@ pub(crate) mod kind_read;
 pub(crate) mod kind_read_tests;
 mod live_terminal;
 pub(crate) mod reducer_records;
-mod resource_record;
+pub(crate) mod resource_record;
 use digest_reader::DigestReader;
 pub(crate) use resource_record::{append_resource_journal_record, journal_resource_record};
 #[cfg(test)]

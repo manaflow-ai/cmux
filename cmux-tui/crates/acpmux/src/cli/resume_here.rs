@@ -71,7 +71,7 @@ pub async fn run(
     stop_background: bool,
 ) -> Result<()> {
     let chat = crate::cli::run::session_info(&client, key, true).await?;
-    let id = crate::cli::resolve::routed_id(&chat)?;
+    let id = crate::resolve::routed_id(&chat)?;
     // The tab is named after the chat from the start: until the harness runs it would show the
     // line that was typed to get here, for as long as the release waits for the chat's turn.
     if !print && let Some(title) = chat_title(&chat) {

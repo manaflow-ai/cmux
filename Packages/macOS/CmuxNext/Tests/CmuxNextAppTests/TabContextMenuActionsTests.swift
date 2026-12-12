@@ -414,16 +414,18 @@ struct TabContextMenuActionsTests {
 
     // MARK: Tests
 
-    /// The top level of a terminal tab's menu, in the order Leo's screenshot shows it.
-    @Test func aTerminalTabsMenuShowsTheRowsInLeosScreenshot() async throws {
+    /// The top level of a terminal tab's menu after the Menu Redesign: no Copy ▸ IDs or More ▸ dumpster.
+    @Test func aTerminalTabsMenuShowsTheCuratedRows() async throws {
         try await PinnedPageTests.withApp { services, connection in
             let recorder = Self.install(services)
             let stage = try await Self.stage(.terminal, services, connection, recorder)
             let top = Self.menu(stage).items.filter { !$0.isSeparatorItem && !$0.isHidden }.map { ActionRegistry.menuRun(of: $0)?.id.rawValue ?? $0.title }
-            let expected = ["newTab.toRight", "tabGroup.create", "tabGroup.addTab", "duplicateTab", "palette.toggleTabPin",
+            let expected = ["newTab.toRight", "duplicateTab", "renameTab", "palette.toggleTabPin",
+                            "tabGroup.create", "tabGroup.addTab", "tab.moveToNewWindow",
+                            "palette.copySurfaceLink",
                             "closeTab", "closeOtherTabsInPane", "closeTabsToRight"]
             #expect(Array(top.prefix(expected.count)) == expected, "\(top)")
-            #expect(top.count == expected.count + 3, "after Close Tabs to the Right: Copy, More, Customize Menu…; got \(top)")
+            #expect(top.count == expected.count + 1, "after Close Tabs to the Right: Customize Menu… only; got \(top)")
         }
     }
 

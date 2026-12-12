@@ -120,6 +120,78 @@ struct AgentPaneGitHubCheckoutTests {
         #expect(config.contains("https://github.com/acme/api.git"))
     }
 
+    /// cmux#76281: the Send's one click starts the clone; by the time the worktree is made that click is spent (and a
+    /// big clone outlasts its 30 s anyway). The checkout and the chat's worktree are still the pane's roots, so the
+    /// chat the page starts there next (any harness) passes the folder check instead of "outside the folders this pane
+    /// may use".
+    @Test func theClonesOneClickMakesTheCheckoutAndTheChatsWorktreeRoots() async throws {
+        let rig = try await Self.rig()
+        defer { try? FileManager.default.removeItem(at: rig.scratch) }
+        let worktree = rig.scratch.appending(path: "worktrees/api/lane").path
+        try FileManager.default.createDirectory(atPath: worktree, withIntermediateDirectories: true)
+        rig.model.onGitWrite = { write, cwd in
+            rig.sent.calls.append((write, cwd))
+            return Data(#"{"value":{"root":"\#(worktree)","branch":"cmux/lane"},"replayed":false}"#.utf8)
+        }
+        rig.model.transport.gestures.record()
+        let reply = await rig.model.respond(to: Self.request("acme/api"))
+        #expect(reply["ok"] as? Bool == true, "\(reply)")
+        let roots = rig.model.transport.addedRoots
+        #expect(roots.contains(try #require(AcpmuxPathPolicy.canonical(rig.root.appending(path: "acme/api").path))))
+        #expect(roots.contains(try #require(AcpmuxPathPolicy.canonical(worktree))))
+        // The page's own `workspace.useFolder` of the worktree, with no click left, answers ok and adds nothing new.
+        let used = await rig.model.respond(to: AgentPaneRequest(body: ["method": "workspace.useFolder", "params": ["cwd": worktree]]))
+        #expect(Self.value(used)?["status"] as? String == "ok", "\(used)")
+        // No click was ever given twice: a page script alone still clones nothing.
+        let scripted = await rig.model.respond(to: Self.request("acme/api", key: "k2"))
+        #expect((scripted["error"] as? [String: Any])?["code"] as? String == AgentPaneTransportError.gestureRequired.rawValue)
+    }
+
+    /// cmux#76281 end-to-end through the relay: a clone that outlasts the gesture's 30 s lifetime still lets the held
+    /// `session/new` (any harness: Antigravity, Claude, …) and its first `session/prompt` reach acpmux in the worktree.
+    @Test func aSlowCloneStartsTheChatAndSendsItsFirstPromptForAnyHarness() async throws {
+        @MainActor final class Clock { var now: TimeInterval = 1000 }
+        let clock = Clock()
+        let during = DuringClone()
+        during.run = { clock.now += AgentPaneUserGestures.lifetime * 4 }
+        let rig = try await Self.rig(duringClone: during)
+        defer { try? FileManager.default.removeItem(at: rig.scratch) }
+        let server = AcpmuxStandInServer()
+        try await server.start()
+        defer { server.stop() }
+        let inbox = AgentPaneRelayedAllowTests.PageInbox()
+        let transport = AgentPaneTransport(limits: AgentPaneTransport.Limits(), gestures: AgentPaneUserGestures(now: { clock.now }))
+        transport.promptJournal = nil
+        transport.deliver = { event, done in inbox.deliver(event.frames); done() }
+        transport.roots = { [] }
+        transport.homeFolder = "/nonexistent-home-\(UUID().uuidString)"
+        let id = try await transport.open(AcpmuxConnection(url: server.url, dashboardToken: "t", localAppToken: nil))
+        #expect(await transport.send(connection: id, frames: [#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#]) == nil)
+        let model = AgentPaneModel(host: NoHost(), transport: transport)
+        model.workspaceRoots = { [] }
+        model.gitWritesHere = { true }
+        model.gitHub = rig.model.gitHub
+        let worktree = rig.scratch.appending(path: "worktrees/api/lane").path
+        try FileManager.default.createDirectory(atPath: worktree, withIntermediateDirectories: true)
+        model.onGitWrite = { _, _ in Data(#"{"value":{"root":"\#(worktree)","branch":"cmux/lane"},"replayed":false}"#.utf8) }
+
+        model.transport.gestures.record()
+        let reply = await model.respond(to: Self.request("acme/api"))
+        #expect(reply["ok"] as? Bool == true, "\(reply)")
+        let used = await model.respond(to: AgentPaneRequest(body: ["method": "workspace.useFolder", "params": ["cwd": worktree]]))
+        #expect(Self.value(used)?["status"] as? String == "ok", "\(used)")
+        let canonical = try #require(AcpmuxPathPolicy.canonical(worktree))
+        let antigravity = #"{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"\#(canonical)","mcpServers":[],"_meta":{"acpmux":{"harness":"antigravity"}}}}"#
+        #expect(await transport.send(connection: id, frames: [antigravity]) == nil, "session/new refused for antigravity")
+        _ = await inbox.frame(containing: #""id":1"#)
+        let prompt = #"{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"s-new","prompt":[{"type":"text","text":"1+1"}],"_meta":{"acpmux":{"promptId":"p-1"}}}}"#
+        #expect(await transport.send(connection: id, frames: [prompt]) == nil, "first prompt refused after slow clone")
+        #expect(await server.wait { peers in peers.first?.frames.contains { $0.contains("\"1+1\"") } == true })
+        let claude = #"{"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":"\#(canonical)","mcpServers":[],"_meta":{"acpmux":{"harness":"claude"}}}}"#
+        #expect(await transport.send(connection: id, frames: [claude]) == nil, "session/new refused for claude")
+        _ = await inbox.frame(containing: #""id":3"#)
+    }
+
     /// A folder picked while the clone runs wins: the clone finishes (the next pick finds it), but no worktree is made.
     @Test func aFolderPickedDuringTheCloneMakesNoWorktree() async throws {
         let during = DuringClone()

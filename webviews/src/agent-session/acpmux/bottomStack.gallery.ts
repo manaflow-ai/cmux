@@ -151,11 +151,9 @@ const trustThenPermission: Play = async (ctx) => {
     )
   )
     throw new Error("Permission card is missing its unified request surface");
-  const individual = Boolean(ctx.document.querySelector(".acpmux-permission-ask"));
-  const allowOnce = "Allow once";
-  const allowAlways = individual ? "Always allow" : "Allow for this chat";
-  ctx.find({ role: "button", name: allowAlways });
-  ctx.find({ role: "button", name: allowOnce });
+  // Unified C2: the single card and the grouped panel answer with the same three words.
+  ctx.find({ role: "button", name: "Always Allow" });
+  ctx.find({ role: "button", name: "Allow" });
   geometry(ctx);
   // The granted trust is revoked from the chat menu's Revoke Granted Access (or Session Info's
   // Environment), never from the composer's mode menu
@@ -173,10 +171,7 @@ const trusted: Play = async (ctx) => {
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-trust-ask"));
   await ctx.click({ role: "button", name: "Trust folder" });
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-permission-card"));
-  ctx.find({
-    role: "button",
-    name: ctx.document.querySelector(".acpmux-permission-ask") ? "Always allow" : "Allow for this chat",
-  });
+  ctx.find({ role: "button", name: "Always Allow" });
   // It folds out on the fold's clock (App.tsx `trustFold`), then goes.
   await ctx.waitFor(() => !ctx.document.querySelector(".acpmux-trust-ask"));
   geometry(ctx);

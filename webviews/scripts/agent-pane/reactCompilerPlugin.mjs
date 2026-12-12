@@ -91,6 +91,9 @@ export function reactCompilerPlugin({
   onDiagnostic = () => {},
   cacheDir = process.env.CMUX_VITE_TRANSFORM_CACHE,
 }) {
+  if (mode !== "babel" && mode !== "oxc") {
+    throw new Error(`reactCompilerPlugin requires CMUX_REACT_COMPILER="babel" or "oxc", got ${JSON.stringify(mode)}`);
+  }
   const uncached = mode === "oxc" ? compileWithOxc : compileWithBabel;
   const compile = cacheDir ? cachedCompile(uncached, mode, srcRoot, cacheDir) : uncached;
   return {

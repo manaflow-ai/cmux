@@ -69,7 +69,7 @@ impl Peer {
             } else {
                 0
             };
-            // A peer down for a day or more is parked on an hourly retry (`PeerLink::retry_delay`).
+            // A peer down past `COLD_AFTER_MS` is parked on an hourly retry (`Link::retry_delay`).
             // Scheduled before the notice goes out: the hub saves `next_retry_at` to the peer
             // cache while handling it, so a daemon restart mid-wait keeps the parked deadline.
             let delay = (!restarting).then(|| {
@@ -162,6 +162,9 @@ impl Peer {
         self.open.store(false, Ordering::SeqCst);
         self.connected.store(false, Ordering::SeqCst);
         if matches!(&outcome, Ok(LinkEnd::Restarting)) {
+            // Its reads in flight go again on the next link, to the next daemon
+            // (`fail_link_requests`).
+            self.restarted.store(true, Ordering::SeqCst);
             // The peer's daemon restarts (an update): a stable link's backoff starts over, as at
             // its drop, or each restart's failures add up and the next waits out a minute.
             let now = crate::store::now_ms();

@@ -827,8 +827,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "f4ead2f49c7ebb45ab79cd1e419530a132a1764213440dce7e975dcb530f2097",
-      "size": 89494
+      "sha256": "eef07b6eded443eed51da20095ee399227c06982e47918fa889816b6eab26d4c",
+      "size": 89714
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -1942,8 +1942,8 @@
     },
     {
       "path": "ListWorkspacesRequest.java",
-      "sha256": "aa3aff4864993d5ec445bd319aa2537308e497a9dc49b57c164b3ba2819e4cc6",
-      "size": 3894
+      "sha256": "ab27d22d690d3bb77519424edf814629045d030c51b43b47e8b7a291bffb10a1",
+      "size": 4540
     },
     {
       "path": "ListWorkspacesSince.java",
@@ -2087,8 +2087,8 @@
     },
     {
       "path": "MoveTabToSplitRequest.java",
-      "sha256": "1016a6594865a105e6b4d37d2c8eb2aedd54ccee780273a39cc69fcfeea4eb6b",
-      "size": 6741
+      "sha256": "f9bc1837520769b3526cd3a5868eb77789fa47d11db665b00780ab55f569609d",
+      "size": 7377
     },
     {
       "path": "MoveTabToWorkspaceRequest.java",
@@ -2392,7 +2392,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "d03638e8db0c907d7641e8d21ebc31c7af9e7af0e985b61e3e4d858f641ff41b",
+      "sha256": "234b13c0b0cba24d14ed09ff74c9728c74ab4962cd8105bfb0fbfcfe57db725c",
       "size": 8753
     },
     {
@@ -3207,8 +3207,8 @@
     },
     {
       "path": "ShutdownDaemonRequest.java",
-      "sha256": "a52698d0550159d4fd71b76f2a30afc3e5f8d54ba8a52b1953d02eaaf27872f5",
-      "size": 5953
+      "sha256": "af9bc90f41aa17ae6cf95f2faf22672e8196b7ce8a6815dbe412def372189180",
+      "size": 6752
     },
     {
       "path": "ShutdownDaemonResult.java",
@@ -3742,8 +3742,8 @@
     },
     {
       "path": "Tree.java",
-      "sha256": "7764697156cd30cbf4205cd919e95b4b457832d8dbb2194a5467c4a4b29ea1ec",
-      "size": 13502
+      "sha256": "66f87dc7eb43ed6527310cee0a4262a45f81a94795b452105afd3dc6b6104a04",
+      "size": 16941
     },
     {
       "path": "TreeChangedEvent.java",
@@ -4002,7 +4002,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "c5f279ee3bf1e432c74e58694943730ecc2b9f608fcf8175500a1b22b1835129",
+  "ir_sha256": "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

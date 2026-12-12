@@ -2,7 +2,7 @@
 import { settingsPageEntry, type PageFixtureStep, type SettingsPageVariant } from "../../gallery/format";
 import { GALLERY_NOW } from "../../gallery/clock";
 import { chatgptDeviceError, mockChatGPTDevice, mockModels } from "./mockModels";
-import type { AccountsState, ModelsState } from "./ops";
+import type { AccountsState, ModelsState, ProviderAccount } from "./ops";
 import { ACCOUNT_LISTS } from "../shared/signIn/galleryFixtures";
 
 const click = (selector: string): PageFixtureStep => ({ selector, action: "click" });
@@ -37,6 +37,34 @@ const custom = [
   input('[data-models-endpoint-form] input[type="url"]', "https://inference.example.com/v1"),
   input(secret, "example-key"),
 ];
+// Plan usage on each account row: the 5-hour window and the week, with the time until each resets.
+const nowSeconds = Math.floor(GALLERY_NOW / 1000);
+const usageAccount = (
+  id: string,
+  family: string,
+  name: string,
+  plan: string,
+  session: number,
+  weekly: number,
+): ProviderAccount => ({
+  id,
+  family,
+  name,
+  home: null,
+  shadowOf: null,
+  signedIn: true,
+  plan,
+  email: "alex@example.com",
+  enabled: true,
+  builtin: true,
+  usage: {
+    plan,
+    windows: [
+      { id: "session", usedPercent: session, resetsAt: nowSeconds + 84 * 60, windowMins: 300 },
+      { id: "weekly", usedPercent: weekly, resetsAt: nowSeconds + 21 * 3600 + 54 * 60, windowMins: 10080 },
+    ],
+  },
+});
 // A host that signs in in place: it lists the sign-in accounts (the rest of Settings > Accounts is
 // not on this page).
 const signInHost: AccountsState = {
@@ -116,6 +144,21 @@ export default settingsPageEntry({
       steps: [click('[data-menu="connection-openrouter-key"]'), click('[data-value="edit"]'), wait(secret)],
     },
     "mac-logins": { ...page, models: mockModels.macLogins },
+    usage: {
+      ...page,
+      models: mockModels.macOnly,
+      harnesses: {
+        loading: false,
+        problem: null,
+        harnesses: [],
+        accounts: [
+          usageAccount("codex-login", "codex", "ChatGPT (Codex CLI login)", "pro", 51, 14),
+          usageAccount("claude-login", "claude", "Claude Code login", "max", 82, 37),
+        ],
+      },
+      note: "Each account's plan and its 5-hour and weekly usage, with the time until each resets; amber from 80%.",
+      steps: [shown],
+    },
     "chatgpt-pending": variant(
       mockModels.chatgptPending,
       "Continue with ChatGPT pressed: waiting on the browser, with Cancel.",
@@ -164,6 +207,45 @@ export default settingsPageEntry({
         click('[role="menuitem"][data-value="signInAgain"]'),
         wait('[data-connection-sign-in="claude-login"] .signin[data-state="waiting"]'),
       ],
+    },
+    // Leo, 2026-12-08, on the Connect dialogs: their styling is broken (paraphrased). One
+    // primary per sign-in dialog, no paragraphs; ChatGPT's code is a quiet link.
+    "connect-chatgpt": {
+      ...page,
+      models: mockModels.macLogins,
+      accounts: signInHost,
+      note: "Add a Connection > ChatGPT: Sign in with ChatGPT (the browser), Use a code instead as a link.",
+      steps: [...pick("chatgpt"), wait('[data-models-action="chatgptBrowser"]')],
+    },
+    "connect-claude": {
+      ...page,
+      models: mockModels.macLogins,
+      accounts: signInHost,
+      note: "Add a Connection > Claude: one Connect; Paste a token instead stays a collapsed link.",
+      steps: [...pick("claude"), wait("[data-models-dialog] .models-footer-buttons")],
+    },
+    "connect-claude-update": {
+      ...page,
+      models: mockModels.macLogins,
+      // acpmux harness health's `updateNeeded` (minimum.rs): the one record the Update prompt reads.
+      harnesses: {
+        loading: false,
+        problem: null,
+        harnesses: [
+          {
+            id: "claude",
+            name: null,
+            kind: "claude-stdio",
+            source: "path",
+            problem: null,
+            version: "2.0.5",
+            updateNeeded: true,
+          },
+        ],
+      },
+      accounts: signInHost,
+      note: "Claude Code below the minimum: the one action updates it in place; no red line.",
+      steps: [...pick("claude"), wait("[data-models-claude-update]")],
     },
     "mac-only": { ...page, models: mockModels.macOnly },
     "signed-out": { ...page, models: mockModels.signedOut },

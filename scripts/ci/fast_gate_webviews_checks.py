@@ -155,8 +155,18 @@ PID = re.compile(r"\b(pid['\"]?\s*[:=]\s*)\d+")
 # bundle-pages.log`), whose random suffix differs between the base's run and the merge's, so the base's own bundle red
 # read as the merge's one new finding (cmux#54186's fast gates, run 46043766720, 11-27). The dir's name is kept, its
 # suffix dropped; a dir under a temp root, macOS's /var/folders/../T included.
-TEMP_DIR = re.compile(r"((?:/private)?(?:/tmp|/var/tmp|/var/folders/[^/\s]+/[^/\s]+/T|/home/runner/work/_temp)/"
-                      r"[\w-]+)\.[A-Za-z0-9]{6,}(?=/|\s|$)")
+TEMP_ROOT = r"(?:/private)?(?:/tmp|/var/tmp|/var/folders/[^/\s]+/[^/\s]+/T|/home/runner/work/_temp)"
+TEMP_DIR = re.compile(rf"({TEMP_ROOT}/[\w-]+)\.[A-Za-z0-9]{{6,}}(?=/|\s|$)")
+# Two more temp names carry a random part into that comparison: Python's tempfile dirs (`tmp` and 8 of [a-z0-9_],
+# `/tmp/tmpk3j_x9ab`) and a GitHub-hosted runner's `$RUNNER_TEMP/<uuid>` dirs. Only directly under a temp root, so a
+# real directory that happens to look like one keeps its name.
+PY_TEMP = re.compile(rf"({TEMP_ROOT}/tmp)[a-z0-9_]{{8}}(?=[/\s'\":]|$)")
+UUID_TEMP = re.compile(rf"({TEMP_ROOT}/)[0-9a-f]{{8}}(?:-[0-9a-f]{{4}}){{3}}-[0-9a-f]{{12}}(?=[/\s'\":]|$)")
+
+
+def untemp(text: str) -> str:
+    """A temp dir's random part (mktemp suffix, Python tempfile name, runner uuid) as <tmp>."""
+    return UUID_TEMP.sub(r"\1<tmp>", PY_TEMP.sub(r"\1<tmp>", TEMP_DIR.sub(r"\1.<tmp>", text)))
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # Oxlint's graphical report (the type check, `vp lint`): `  x typescript(TS2339): message`, wrapped lines of the
 # message, `   ,-[path:line:col]`, a code frame and `help:` lines. One finding per diagnostic, its whole message.
@@ -203,7 +213,8 @@ def annotation(line: str, root: str = "") -> tuple[str, str] | None:
     where = ":".join(part for part in (path, props.get("line", ""), props.get("col", "")) if part)
     tag = f" [{level} {title}]" if title else f" [{level}]"
     shown = f"{where}: {message}{tag}" if where else f"{message}{tag}"
-    return f"{level} {unroot(path, root)}: {title}: {message}", shown
+    # The key drops a temp dir's random part (untemp) like a plain line's: a finding in a mktemp dir is the base's too.
+    return untemp(f"{level} {unroot(path, root)}: {title}: {message}"), shown
 
 
 # The run's count, a line that falls when the change fixes one of the base's errors: the type check's `Found 1 error
@@ -289,7 +300,7 @@ def key(line: str, root: str = "") -> str:
     """A line as a finding: stripped, its checkout root, `path:line[:col]` numbers, timings, process ids, Vite's
     temp config stamp and a mktemp dir's suffix dropped."""
     text = VITE_TEMP.sub(r".timestamp.\1", PID.sub(r"\1<pid>", unroot(line, root).strip()))
-    text = TEMP_DIR.sub(r"\1.<tmp>", text)
+    text = untemp(text)
     return TIMING.sub("<time>", LINE_REF.sub(r"\1", text))
 
 
@@ -315,7 +326,7 @@ def findings(output: str, root: str = "") -> list[tuple[str, str]]:
             path = record["path"]
             # The message is unrooted too: a type error naming a node_modules type prints the checkout's root in it
             # (fast gates 45874767698 charged the base's bench/browsers.ts TS2345 to cmux#57053).
-            found = unroot(f"{path}: {message}" if path else message, root)
+            found = untemp(unroot(f"{path}: {message}" if path else message, root))
             out.append((found, f"{path}: {message}" if path else message))
         record = None
 
@@ -416,8 +427,8 @@ def generate_strings(webviews: Path) -> None:
 def bun_install(cwd: Path) -> int:
     """bun install --frozen-lockfile in CWD. bun unpacks into a temporary directory ($BUN_TMPDIR, else the system
     one) and answers `error: EACCES accessing temporary directory. set $BUN_TMPDIR or $BUN_INSTALL` when it cannot
-    write there: cmux-next fast gates run 46038329362 (hetzner-1-23, 2026-11-27 17:01Z) and run 46050092532
-    (hetzner-2-17, 18:33Z) failed so, a gate red on a base nobody had changed (cmux#60053 stopped on it). A
+    write there: cmux-next fast gates run 46038329362 (a Linux host, 2026-11-27 17:01Z) and run 46050092532
+    (another Linux host, 18:33Z) failed so, a gate red on a base nobody had changed (cmux#60053 stopped on it). A
     first failure is asked again once with BUN_TMPDIR in a directory this process makes under the runner's own
     temp ($RUNNER_TEMP), which it owns."""
     code = subprocess.run(["bun", "install", "--frozen-lockfile"], cwd=cwd).returncode
@@ -436,7 +447,7 @@ def bun_install(cwd: Path) -> int:
 
 
 # The base worktree's holder in the temp folder, ~1.1 GB (webviews and its node_modules). A run killed by a timeout,
-# SIGKILL or a closed session never reaches close(), and acpmux keeps the session TMPDIR it sits in (gcp-codex-lane-5,
+# SIGKILL or a closed session never reaches close(), and acpmux keeps the session TMPDIR it sits in (a cloud lane VM,
 # 2026-11-27: 5.4 GiB of them in one session's TMPDIR, five holders 1.2 to 6.4 h old, none with an owner file, so no
 # sweep could tell a dead run's from a live one). Each holder names its owner (.owner-pid) and the next base checkout
 # removes the holders whose owner is gone, as fast-gates-base-* and ci-receipt-* do (tests/test_ci_holder_sweep.py).
@@ -508,7 +519,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.advisory_out is not None:
         # The nightly runs only the checks that block it. A lint-class check is PR-time: the fast gates run it on
         # every pull request and ci-web on every push, so on the nightly it only repeated them and flooded the run's
-        # annotations (run 47727630581: UI review hand-set-role, narration, mixed-row-weight). Leo, 2026-12-07,
+        # annotations (run 47727630581: UI review hand-set-role, narration, mixed-row-weight). Leo, 2026-12-06,
         # flagged that run and asked why every check runs on every build.
         checks = [c for c in checks if CHECK_CLASSES[c][0] != "lint" or c in args.only]
     repo = args.repo.resolve()

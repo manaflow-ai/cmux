@@ -784,4 +784,32 @@ describe("GitHub token endpoint", { timeout: 60_000 }, () => {
     const phone = await signedInWithInstall("gh-token-5", "ios")
     expect((await token(phone.installToken, { team: phone.team, repo: "acme/web", permissions: { contents: "read" } })).body.error.code).toBe("auth.forbidden")
   })
+
+  it("team policy allow_personal_login_proxy defaults to true and can be disabled and re-enabled", async () => {
+    const a = await signedInWithInstall("gh-policy-personal-proxy", "cli")
+    const getStatus = async () =>
+      (await (await worker.fetch(`https://api.test/v1/integrations/github/status?team=${a.team}`, { headers: { authorization: `Bearer ${a.installToken}` } })).json()) as any
+
+    // Default: allowed (true) even before any GitHub App connection is linked.
+    expect(await getStatus()).toMatchObject({ configured: true, allowed: true, allow_personal_login_proxy: true, connection: null })
+    const defaultPolicy = (await read(a.session, "integration.policy.get")).body.value
+    expect(defaultPolicy.github.allow_personal_login_proxy).toBeUndefined()
+
+    await linkGitHub(a.session, a.team)
+    expect(await getStatus()).toMatchObject({ allow_personal_login_proxy: true, connection: { allow_personal_login_proxy: true } })
+
+    // Org/team admin disables personal Mac GitHub login proxying.
+    await policy(a.session, a.team, { github: { allow_personal_login_proxy: false } })
+    const disabledPolicy = (await read(a.session, "integration.policy.get")).body.value
+    expect(disabledPolicy.github.allow_personal_login_proxy).toBe(false)
+    expect(await getStatus()).toMatchObject({ allow_personal_login_proxy: false, connection: { allow_personal_login_proxy: false } })
+
+    // Exposed in team.policy.get as github.allowPersonalLoginProxy as well.
+    const teamPol = (await read(a.session, "team.policy.get")).body.value.policy
+    expect(teamPol.values["github.allowPersonalLoginProxy"]).toEqual({ value: false, mode: "enforced" })
+
+    // Re-enabling restores default true.
+    await policy(a.session, a.team, { github: { allow_personal_login_proxy: true } })
+    expect(await getStatus()).toMatchObject({ allow_personal_login_proxy: true, connection: { allow_personal_login_proxy: true } })
+  })
 })

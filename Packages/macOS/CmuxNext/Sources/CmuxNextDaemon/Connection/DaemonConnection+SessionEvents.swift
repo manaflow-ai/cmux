@@ -36,6 +36,55 @@ extension DaemonConnection {
         }
     }
 
+    /// Drops the current socket only (app health's restart of a connection that stopped answering): the
+    /// close reaches ``transportClosed(serial:reason:)``, which reconnects. Unlike ``close()``, it never
+    /// stops the reconnect or finishes `events`.
+    public func dropTransport() {
+        if let ready { ready.transport.close() }
+    }
+
+    /// On the reader thread, for each event line of connection `serial`: an `overflow` (the daemon ended
+    /// this subscription because the app fell behind, and keeps the socket) holds the gate and
+    /// subscribes again before the store hears of it, so the resync it asks for comes after the new
+    /// stream started and no event falls between the two. Later event lines wait in the gate; replies
+    /// do not (they go to their requests). True when it took the event.
+    nonisolated static func resubscribes(after envelope: DaemonEventEnvelope, serial: UInt64, gate: EventGate,
+                                         on connection: DaemonConnection?,
+                                         _ yield: @escaping @Sendable (DaemonEventEnvelope) -> Void) -> Bool {
+        guard case .overflow(let reason) = envelope.event, let connection, gate.hold() else { return false }
+        // task-owner: one paced subscribe request with the request deadline; a stale or failed one leaves this
+        // gate to its dropped transport (the reconnect subscribes in its handshake, the store resyncs on it)
+        Task {
+            guard await connection.resubscribe(serial: serial, reason: reason) else { return }
+            gate.open(first: envelope, yield)
+        }
+        return true
+    }
+
+    /// The daemon ended the event subscription of connection `serial` with `overflow` (this client
+    /// fell behind its 4,096-event mailbox) and kept the socket open: without a new `subscribe` the
+    /// store heard no event again while every request still answered (workspaces closed by the
+    /// daemon stayed in their windows, splits on them failed). Subscribes again after the
+    /// ``ResubscribePolicy`` wait; true when the new subscription started. A failed subscribe drops
+    /// the socket, so the reconnect subscribes in its handshake: the store is never left deaf.
+    func resubscribe(serial: UInt64, reason: String) async -> Bool {
+        guard isReady, self.serial == serial, configuration.role != .pageRelay else { return false }
+        let wait = resubscribePacer.next(at: .now)
+        logger.notice("daemon ended the event subscription (\(reason, privacy: .public)); subscribing again in \(String(describing: wait), privacy: .public)")
+        if wait > .zero {
+            try? await clock.sleep(for: wait) // wakeup-allow: one paced wait per overflow in a row (ResubscribePolicy), never periodic
+            guard isReady, self.serial == serial else { return false }
+        }
+        do {
+            _ = try await request(SubscribeRequest(treeEvents: configuration.treeEvents), timeout: configuration.requestTimeout, on: serial)
+            return true
+        } catch {
+            logger.error("subscribe after overflow failed, dropping the connection: \(String(describing: error), privacy: .public)")
+            if self.serial == serial { dropTransport() }
+            return false
+        }
+    }
+
     /// Routes stream lifecycle the reader saw: reopen a stream that ended
     /// with `gap`.
     func sessionStreamEvent(_ item: SessionStreamItem, serial: UInt64) async {

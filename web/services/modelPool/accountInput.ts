@@ -25,74 +25,89 @@ function validateAccountInput(
   if (typeof provider !== "string") return null;
   const label = optionalLabel(body.label);
   if (label === false) return null;
+  const labelled = label ? { label } : {};
 
   switch (provider) {
-    case "claude": {
-      const claudeAiOauth = body.claudeAiOauth;
-      if (!isRecord(claudeAiOauth)) return null;
-      if (
-        !requiredString(claudeAiOauth.accessToken) ||
-        !requiredString(claudeAiOauth.refreshToken)
-      ) {
-        return null;
-      }
-      const expiresAt = claudeAiOauth.expiresAt;
-      if (
-        typeof expiresAt !== "number" ||
-        !Number.isFinite(expiresAt) ||
-        expiresAt <= 0
-      ) {
-        return null;
-      }
-      return {
-        provider,
-        ...(label ? { label } : {}),
-        claudeAiOauth: {
-          accessToken: claudeAiOauth.accessToken.trim(),
-          refreshToken: claudeAiOauth.refreshToken.trim(),
-          expiresAt,
-          ...optionalStringField(claudeAiOauth, "subscriptionType"),
-          ...optionalStringField(claudeAiOauth, "rateLimitTier"),
-        },
-      };
-    }
-    case "anthropic-apikey": {
-      const apiKey = trimmedString(body.apiKey);
-      return apiKey.startsWith("sk-ant-")
-        ? { provider, ...(label ? { label } : {}), apiKey }
-        : null;
-    }
-    case "codex": {
-      const tokens = body.tokens;
-      if (!isRecord(tokens)) return null;
-      if (
-        !requiredString(tokens.accessToken) ||
-        !requiredString(tokens.refreshToken) ||
-        !requiredString(tokens.idToken) ||
-        !requiredString(tokens.accountID)
-      ) {
-        return null;
-      }
-      return {
-        provider,
-        ...(label ? { label } : {}),
-        tokens: {
-          accessToken: tokens.accessToken.trim(),
-          refreshToken: tokens.refreshToken.trim(),
-          idToken: tokens.idToken.trim(),
-          accountID: tokens.accountID.trim(),
-        },
-      };
-    }
-    case "openai-apikey": {
-      const apiKey = trimmedString(body.apiKey);
-      return apiKey.startsWith("sk-")
-        ? { provider, ...(label ? { label } : {}), apiKey }
-        : null;
-    }
+    case "claude":
+      return claudeAccountInput(body.claudeAiOauth, labelled);
+    case "anthropic-apikey":
+      return apiKeyAccountInput(provider, body.apiKey, "sk-ant-", labelled);
+    case "codex":
+      return codexAccountInput(body.tokens, labelled);
+    case "openai-apikey":
+      return apiKeyAccountInput(provider, body.apiKey, "sk-", labelled);
     default:
       return null;
   }
+}
+
+type Labelled = { readonly label?: string };
+
+function claudeAccountInput(
+  claudeAiOauth: unknown,
+  labelled: Labelled,
+): ModelPoolAccountInput | null {
+  if (!isRecord(claudeAiOauth)) return null;
+  if (
+    !requiredString(claudeAiOauth.accessToken) ||
+    !requiredString(claudeAiOauth.refreshToken)
+  ) {
+    return null;
+  }
+  const expiresAt = claudeAiOauth.expiresAt;
+  if (
+    typeof expiresAt !== "number" ||
+    !Number.isFinite(expiresAt) ||
+    expiresAt <= 0
+  ) {
+    return null;
+  }
+  return {
+    provider: "claude",
+    ...labelled,
+    claudeAiOauth: {
+      accessToken: claudeAiOauth.accessToken.trim(),
+      refreshToken: claudeAiOauth.refreshToken.trim(),
+      expiresAt,
+      ...optionalStringField(claudeAiOauth, "subscriptionType"),
+      ...optionalStringField(claudeAiOauth, "rateLimitTier"),
+    },
+  };
+}
+
+function codexAccountInput(
+  tokens: unknown,
+  labelled: Labelled,
+): ModelPoolAccountInput | null {
+  if (!isRecord(tokens)) return null;
+  if (
+    !requiredString(tokens.accessToken) ||
+    !requiredString(tokens.refreshToken) ||
+    !requiredString(tokens.idToken) ||
+    !requiredString(tokens.accountID)
+  ) {
+    return null;
+  }
+  return {
+    provider: "codex",
+    ...labelled,
+    tokens: {
+      accessToken: tokens.accessToken.trim(),
+      refreshToken: tokens.refreshToken.trim(),
+      idToken: tokens.idToken.trim(),
+      accountID: tokens.accountID.trim(),
+    },
+  };
+}
+
+function apiKeyAccountInput(
+  provider: "anthropic-apikey" | "openai-apikey",
+  value: unknown,
+  prefix: string,
+  labelled: Labelled,
+): ModelPoolAccountInput | null {
+  const apiKey = trimmedString(value);
+  return apiKey.startsWith(prefix) ? { provider, ...labelled, apiKey } : null;
 }
 
 function optionalLabel(value: unknown): string | false | undefined {

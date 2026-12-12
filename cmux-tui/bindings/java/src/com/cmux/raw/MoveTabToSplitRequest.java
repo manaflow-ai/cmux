@@ -15,6 +15,7 @@ public final class MoveTabToSplitRequest implements WireValue {
     private final String edge;
     private final Field<Boolean> keepFocus;
     private final UInt64 pane;
+    private final Field<String> paneId;
     private final Field<Double> ratio;
     private final Field<SplitRespawn> respawn;
     /** Atomic split sizing policy applied in the same layout commit (even or halve). */
@@ -28,6 +29,7 @@ public final class MoveTabToSplitRequest implements WireValue {
         this.keepFocus = builder.keepFocus;
         if (!builder.paneSet) throw new IllegalArgumentException("pane is required");
         this.pane = Wire.nonNull(builder.pane, "pane");
+        this.paneId = builder.paneId;
         this.ratio = builder.ratio;
         this.respawn = builder.respawn;
         this.sizing = builder.sizing;
@@ -41,6 +43,7 @@ public final class MoveTabToSplitRequest implements WireValue {
     public String edge() { return edge; }
     public Field<Boolean> keepFocus() { return keepFocus; }
     public UInt64 pane() { return pane; }
+    public Field<String> paneId() { return paneId; }
     public Field<Double> ratio() { return ratio; }
     public Field<SplitRespawn> respawn() { return respawn; }
     public Field<SplitSizingPolicy> sizing() { return sizing; }
@@ -58,6 +61,10 @@ public final class MoveTabToSplitRequest implements WireValue {
         }
         Object rawPane = Wire.required(object, "pane");
         builder.pane(Wire.uint64(rawPane, "MoveTabToSplitRequest.pane"));
+        Object rawPaneId = Wire.optional(object, "pane_id");
+        if (!Wire.isMissing(rawPaneId)) {
+            builder.paneId(rawPaneId == null ? null : Wire.string(rawPaneId, "MoveTabToSplitRequest.pane_id"));
+        }
         Object rawRatio = Wire.optional(object, "ratio");
         if (!Wire.isMissing(rawRatio)) {
             builder.ratio(rawRatio == null ? null : Wire.float64(rawRatio, "MoveTabToSplitRequest.ratio"));
@@ -85,6 +92,7 @@ public final class MoveTabToSplitRequest implements WireValue {
         Wire.put(object, "edge", edge);
         Wire.put(object, "keep_focus", keepFocus);
         Wire.put(object, "pane", pane);
+        Wire.put(object, "pane_id", paneId);
         Wire.put(object, "ratio", ratio);
         Wire.put(object, "respawn", respawn);
         Wire.put(object, "sizing", sizing);
@@ -96,11 +104,11 @@ public final class MoveTabToSplitRequest implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof MoveTabToSplitRequest that)) return false;
-        return Objects.equals(edge, that.edge) && Objects.equals(keepFocus, that.keepFocus) && Objects.equals(pane, that.pane) && Objects.equals(ratio, that.ratio) && Objects.equals(respawn, that.respawn) && Objects.equals(sizing, that.sizing) && Objects.equals(surface, that.surface) && Objects.equals(transaction, that.transaction);
+        return Objects.equals(edge, that.edge) && Objects.equals(keepFocus, that.keepFocus) && Objects.equals(pane, that.pane) && Objects.equals(paneId, that.paneId) && Objects.equals(ratio, that.ratio) && Objects.equals(respawn, that.respawn) && Objects.equals(sizing, that.sizing) && Objects.equals(surface, that.surface) && Objects.equals(transaction, that.transaction);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(edge, keepFocus, pane, ratio, respawn, sizing, surface, transaction); }
+    public int hashCode() { return Objects.hash(edge, keepFocus, pane, paneId, ratio, respawn, sizing, surface, transaction); }
 
     @Override
     public String toString() { return "MoveTabToSplitRequest" + toWire(); }
@@ -111,6 +119,7 @@ public final class MoveTabToSplitRequest implements WireValue {
         private Field<Boolean> keepFocus = Field.omitted();
         private UInt64 pane;
         private boolean paneSet;
+        private Field<String> paneId = Field.omitted();
         private Field<Double> ratio = Field.omitted();
         private Field<SplitRespawn> respawn = Field.omitted();
         private Field<SplitSizingPolicy> sizing = Field.omitted();
@@ -130,6 +139,10 @@ public final class MoveTabToSplitRequest implements WireValue {
         public Builder pane(UInt64 value) {
             this.pane = value;
             this.paneSet = true;
+            return this;
+        }
+        public Builder paneId(String value) {
+            this.paneId = Field.ofNullable(value);
             return this;
         }
         public Builder ratio(Double value) {

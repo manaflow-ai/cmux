@@ -1,4 +1,5 @@
-// Phase 1 bespoke rows (General > Local storage, Updates > Changelog, Appearance > Image).
+// Phase 1 bespoke rows (General > Local storage, Appearance > Image) and the Updates app card's
+// View changelog button (ChangelogButton).
 // Every action calls a real host operation via SettingsStore with zero synthetic placeholder numbers.
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -8,7 +9,7 @@ import { useSettingsSelector, useSettingsState, useStore } from "../context";
 import { settingsFileName } from "../format";
 import type { Phase1CustomRowKey } from "../phase1Overhaul";
 import { rowsByKey } from "../schema";
-import { archivedQuery, channelsQuery } from "../sectionQueries";
+import { archivedQuery, channelsQuery, sectionActionsQuery } from "../sectionQueries";
 import { t } from "../strings";
 import { ActionRow } from "./ActionRow";
 import { Card } from "./cardModules";
@@ -39,9 +40,38 @@ export function Phase1CustomRow({ rowKey }: { rowKey: Phase1CustomRowKey }) {
       return <LocalStorageRow />;
     case "general.resetAll":
       return <ResetAllSettingsRow />;
-    case "updates.changelog":
-      return <ChangelogRow />;
+    case "keyboard.shortcuts":
+      return <KeyboardShortcutsRow />;
   }
+}
+
+function KeyboardShortcutsRow() {
+  const store = useStore();
+  const actions = useQuery(sectionActionsQuery(store, "keyboard")).data;
+  const openAction = actions?.find((action) => action.id === "keybindings.open");
+  return (
+    <div className="row" data-row-key="keyboard.shortcuts" data-kind="action" tabIndex={-1}>
+      <div className="row-main">
+        <div className="row-label">
+          <div className="row-title">Keyboard shortcuts</div>
+          <div className="row-help">View and customize shortcuts for every cmux command.</div>
+        </div>
+        <div className="row-control" data-section-actions="keyboard">
+          <Button
+            type="button"
+            variant="subtle"
+            className="button"
+            data-action="keybindings.open"
+            disabled={openAction ? !openAction.enabled : false}
+            title={openAction?.hint ?? undefined}
+            onClick={() => store.runSectionAction("keybindings.open")}
+          >
+            {openAction?.title ?? "Open Keyboard Shortcuts"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function ResetAllSettingsRow() {
@@ -210,7 +240,10 @@ function LocalStorageRow() {
   );
 }
 
-function ChangelogRow() {
+/** The Updates app card's View changelog, next to the version (Leo 2026-12-08: the separate
+ * Changelog row is cut, "View changelog" sits on the app card): opens recent builds, pull requests
+ * and release notes across update channels in a dialog. */
+export function ChangelogButton() {
   const store = useStore();
   const [open, setOpen] = useState(false);
   const ring = useSettingsSelector((state) => state.rows.get("updates.channel")?.value);
@@ -219,25 +252,16 @@ function ChangelogRow() {
 
   return (
     <>
-      <div className="row" data-row-key="updates.changelog" data-kind="action" tabIndex={-1}>
-        <div className="row-main">
-          <div className="row-label">
-            <div className="row-title">Changelog</div>
-            <div className="row-help">Read what changed in recent cmux releases.</div>
-          </div>
-          <div className="row-control">
-            <Button
-              type="button"
-              variant="subtle"
-              className="button"
-              data-phase1-action="changelog"
-              onClick={() => setOpen(true)}
-            >
-              View changelog
-            </Button>
-          </div>
-        </div>
-      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="button update-changelog"
+        data-phase1-action="changelog"
+        onClick={() => setOpen(true)}
+      >
+        View changelog
+      </Button>
 
       <Dialog
         open={open}

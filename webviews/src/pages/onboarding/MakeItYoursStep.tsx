@@ -61,6 +61,7 @@ import {
 import { SHELF_SETUPS, keepSetup, revertSetup, shelfValues, trySetup, type SetupId, type Shelf } from "./setupShelf";
 import { Faces } from "./walkLook";
 import { rangeDrag } from "../../ui/rangeRelease";
+import { useReleaseFlag } from "../../experiments/releaseFlags";
 
 /** The looks of the screen (the gallery's variant switch): `preview` ships. */
 export type MakeItYoursLook = "preview" | "segmented" | "form" | "cards" | "rows";
@@ -472,6 +473,7 @@ export function MakeItYoursStep({
   opened?: WalkValues | null;
 }) {
   const { strings, store } = useOnboarding();
+  const cloudOn = useReleaseFlag("cloudRelease");
   // The walk's Tune asks density as three levels, the outer two behind More (hq RFD 0057, S6); it opens
   // on all of them when the setting is already an outer one.
   const [outerShown, setOuterShown] = useState(() => !DENSITY_THREE.includes(choices?.density ?? "cozy"));
@@ -537,9 +539,9 @@ export function MakeItYoursStep({
       </div>
     </Group>
   );
-  // An older host sends no `chatsRunIn`: no row.
+  // An older host sends no `chatsRunIn`: no row. Nor while cmux Cloud is off by release flag: This Mac is the only place.
   const runIn =
-    choices.chatsRunIn == null ? null : (
+    choices.chatsRunIn == null || !cloudOn ? null : (
       <Group look={look} className="onb-make-run-in" label={strings.t("onboarding.makeItYours.runIn.label")}>
         <div
           className="onb-make-segments ui-slide-host"

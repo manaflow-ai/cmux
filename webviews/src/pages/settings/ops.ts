@@ -9,7 +9,7 @@ import type { AcpmuxUsageLimits } from "../../agent-session/acpmux/model";
 import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import type { WorktreeRecipe } from "../../worktreeRecipe";
-import type { AccountFamily, AccountRowWire, SignInFinishWire, SignInStartWire } from "../shared/signIn/accountSignIn";
+import type { AccountRowWire, SignInFamily, SignInFinishWire, SignInStartWire } from "../shared/signIn/accountSignIn";
 import { OWNER_SENTENCE } from "../shared/userMessage";
 
 /** A museum search result (cmux.settings.art.search); thumbnail at `museum/<key>`. */
@@ -23,6 +23,10 @@ export type MuseumArtResult = {
 };
 
 /** A workspace's own background (null follows appearance.background). */
+/** A theme level of the active window: its space (`room`) or its workspace. A terminal has no level
+ * of its own; it takes its workspace's theme. */
+export type ThemeLevel = "room" | "workspace";
+
 export type WorkspaceBackground = { workspace: string; title: string; value: string | null; opacity?: number | null };
 
 export type ManagedInfo = { source: string; reason: string; team?: string | null };
@@ -244,14 +248,14 @@ export type HostLists = {
   browser_profiles: BrowserProfile[];
   profile_colors: Array<{ name: string; swatch: string; fill: string }>;
   /**
-   * Theme levels of the active window (`room`, `workspace`, `terminal`) with each theme; a level's
+   * Theme levels of the active window (`room`, `workspace`) with each theme; a level's
    * theme overrides appearance.theme there (P4). `config` is the Ghostty config's own theme colors,
    * sent while appearance.theme is unset (preview of "Use Ghostty Config"). App theme is
    * appearance.appTheme.
    */
   theme?: {
-    levels: string[];
-    current: Record<string, string | null>;
+    levels: ThemeLevel[];
+    current: Partial<Record<ThemeLevel, string | null>>;
     config?: GhosttyTheme | null;
     /** The Mac's own light/dark (side of a pair terminals use). The page's prefers-color-scheme
      * is its window's, set by a light or dark App Theme. */
@@ -279,8 +283,6 @@ export type HostLists = {
   web_updates?: WebUpdatesState | null;
   /** Updates > App Update: status, download progress, buttons; host-localized. */
   app_update?: AppUpdateState | null;
-  /** Settings > Chief > Voice input: Debug toggle home.voiceInput; null in Release. */
-  voice_input?: { on: boolean } | null;
   /** Settings > Menus: each right-click menu's rows and the person's arrangement. */
   context_menus?: ContextMenusHostState;
   /**
@@ -550,7 +552,13 @@ export type AccountsTeams = {
  */
 export type AccountsCmux = {
   title: string;
+  /** The signed-in user's display name (e.g. "Austin Wang"), or null when signed out / unset. */
+  name?: string | null;
   detail: string | null;
+  /** The signed-in user's profile picture as an inline `data:image/...` URL, once loaded. */
+  avatar?: string | null;
+  /** Up to two initials for the signed-in user's fallback avatar circle, or null when signed out. */
+  initials?: string | null;
   status: string;
   statusKind: "success" | "attention" | "neutral" | "quiet";
   busy: boolean;
@@ -653,6 +661,8 @@ export type GitHubConnectionState = {
   connections: Array<{
     id: string;
     account: string;
+    /** Canonical installation/account key (`github:installation:<id>`) when reported by the host. */
+    accountKey?: string | null;
     status: string;
     permissions: string[];
     canDisconnect: boolean;
@@ -851,9 +861,11 @@ export interface AccountUsage {
   /** A per-seat plan's seats. `can_manage`: the reader may add or remove one (a team admin). */
   seats?: { used: number; total: number; can_manage?: boolean } | null;
   bars: AccountUsageBar[];
-  /** Top-up credits: one balance for machine time and model usage alike. An older backend answers one wallet
-   * per kind; the page then shows their sum. */
+  /** Top-up credits for model usage (with `machine_credits`), or, on a backend with one balance, for machine time
+   * and model usage alike. An older backend answers one wallet per kind; the page then shows their sum. */
   credits: AccountCredits | AccountCreditWallet[];
+  /** Machine minutes bought apart from model usage, in vCPU-minutes; absent where the backend has one balance. */
+  machine_credits?: { minutes: number; can_buy?: boolean; expires_at?: number | null } | null;
   /** How much of the team's credits the reader may draw, where the team sets a limit per member. */
   credit_draw?: { used: number; limit: number | null } | null;
   retained: {
@@ -875,7 +887,16 @@ export interface AccountUsage {
     max_cap_usd: number;
     used_usd: number;
   };
-  packs: { id: string; price_usd: number; credits: number }[];
+  /** `kind` and `minutes`: a pack of machine minutes, where the backend sells them apart; `grants`: the credits
+   * the pack adds where that is more than the cents paid. */
+  packs: {
+    id: string;
+    price_usd: number;
+    credits: number;
+    grants?: number;
+    kind?: AccountCreditKind;
+    minutes?: number;
+  }[];
   can_grant: boolean;
 }
 
@@ -1003,7 +1024,13 @@ export type ModelsState = {
   /** Null without a team. */
   members: { ownConnections: boolean; chooseRunout: boolean; canEdit: boolean } | null;
   /** `attempt`: a Continue with ChatGPT sign-in awaiting the browser; `error`: last failure code (`access_denied`, `no_chatgpt_account`, ...). */
-  chatgpt: { attempt: string | null; error: string | null };
+  chatgpt: {
+    attempt: string | null;
+    error: string | null;
+    target?: string | null;
+    actual?: string | null;
+    expected?: string | null;
+  };
   chatgptDevice?: ChatGPTDeviceState;
   deviceProvider?: ModelDeviceProvider;
   deviceRegion?: string | null;
@@ -1044,7 +1071,7 @@ export type ModelsRun =
   | { action: "enable"; id: string; on: boolean }
   | { action: "rename"; id: string; instance: string | null; name: string }
   | { action: "remove"; id: string; instance: string | null }
-  | { action: "connectChatGPT"; id?: string }
+  | { action: "connectChatGPT"; id?: string; servesCloud?: boolean }
   | { action: "cancelChatGPT" }
   | {
       action: "connectChatGPTDevice";
@@ -1145,7 +1172,7 @@ export type AccountsRun = {
   /** In-place sign-in gestures (ACCOUNT_ACTIONS): login, pasted code, new account's family. */
   loginId?: string;
   code?: string;
-  family?: AccountFamily;
+  family?: SignInFamily;
 };
 
 /** Answer of `cmux.settings.accounts.run`. A sign-in gesture adds `signIn` (start), `finished` (finish), `reason` (refusal, SignInFailure). */
@@ -1256,6 +1283,9 @@ export type HarnessRow = {
   update?: { command: string; elevated: boolean } | null;
   /** The update owner runs this channel (npm, Bun or native); without it Update is not offered. */
   ownerUpdate?: boolean;
+  /** Older than the oldest version cmux runs (acpmux `harness_health/minimum.rs` `updateNeeded`): the
+   * one record every Update prompt reads. `outdated` (a newer release exists) is no reason to ask. */
+  updateNeeded?: boolean;
   /** acpmux auto-updates when a check finds it outdated (on unless turned off). */
   autoUpdate?: boolean;
   /** What auto-update last did for it. */
@@ -1301,6 +1331,8 @@ export type HarnessesState = {
   harnesses: HarnessRow[];
   /** acpmux's provider accounts; null or absent without `_acpmux/accounts`. */
   accounts?: ProviderAccount[] | null;
+  /** Plan usage read for sign-ins that are no listed account (Antigravity's own login), by connection id. */
+  nativeUsage?: Record<string, AcpmuxUsageLimits | null> | null;
   /** Receipts and terminal observations from the captured update owner. */
   jobs?: Array<{
     machine: string;
@@ -2880,8 +2912,6 @@ export type SettingsOps = {
   "cmux.settings.web_updates.rollback": [Record<string, never>, Record<string, never>];
   /** Native: General > Language's Relaunch: relaunches so menus take app.language (person's gesture only). */
   "cmux.settings.language.relaunch": [Record<string, never>, Record<string, never>];
-  /** Native: Settings > Chief > Voice input switch writes home.voiceInput (person's gesture only). */
-  "cmux.settings.voice_input.set": [{ on: boolean }, Record<string, never>];
   /** Native: Settings > Menus saves a menu's arrangement; null (Reset) removes it (person's gesture only). */
   "cmux.settings.context_menus.set": [{ menu: string; layout: MenuLayout | null }, Record<string, never>];
   /** Native: Settings > Menus toggles Customize Menu… at the end of every menu. */
@@ -3013,11 +3043,15 @@ export type SettingsOps = {
   /** Native, person's click: a local key's value is deleted (record stays, revoked); a provider
    * key is deleted at the provider. */
   "cmux.settings.keys.revoke": [{ id: string }, unknown];
-  /** Native: Settings > Agents > Worktree Setup: session host's `project.list`, `git.worktree.setup`
-   * and (on click) `project.update` field `worktree`, on the app's own connection; a page can't reach them. */
+  /** Native: Settings > Agents > Worktree Setup & Settings > Environments: session host's `project.list`,
+   * `git.worktree.setup`, (on click) `project.update` field `worktree`, project/GitHub icon lookup,
+   * native macOS folder picker, and connected GitHub repositories list. */
   "cmux.settings.worktree.list": [{ limit?: number }, unknown];
   "cmux.settings.worktree.read": [{ path: string }, unknown];
   "cmux.settings.worktree.save": [Mutation<{ path: string; worktree: WorktreeRecipe | null }>, unknown];
+  "cmux.settings.worktree.icon": [{ path?: string; repo?: string }, { src?: string; glyph?: string }];
+  "cmux.settings.worktree.pick_folder": [Record<string, never>, unknown];
+  "cmux.settings.worktree.github_repos": [{ query?: string }, unknown];
   /** Native: Settings > Extensions: daemon `apps.settings.list` and (on click or key)
    * `apps.settings.set {app, values}`. A `null` value resets the setting; the daemon refuses
    * values the manifest disallows (`cmux.apps.settings.invalid`). */
@@ -3230,6 +3264,7 @@ export function errorCode(error: WireError): ErrorCode {
 /** Only catalog actions Settings may run via `cmux.app.action.run`; the page bridge and mock refuse all others. */
 export const settingsPageActions = [
   "palette.openCmuxSettingsFile",
+  "palette.openGhosttySettings",
   "openSettings",
   "browserProfile.new",
   "server.addServer",

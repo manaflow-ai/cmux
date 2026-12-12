@@ -192,7 +192,7 @@ public final class GlassPanelView: NSView {
 final class ActiveLookGlassEffectView: NSGlassEffectView {
     /// The app's one scope (its composition root makes it), which this view's updates feed; nil
     /// takes the window owner's (``NSWindow/inheritedActiveLook``) once the window has one.
-    private let pinnedScope: ActiveLookScope?
+    let pinnedScope: ActiveLookScope?
 
     init(scope: ActiveLookScope?) {
         pinnedScope = scope
@@ -208,8 +208,8 @@ final class ActiveLookGlassEffectView: NSGlassEffectView {
     override func viewWillDraw() { during { super.viewWillDraw() } }
     /// The window this view counts in (``ActiveLookScope/attach(to:)``), while it is in one, and
     /// the scope it counts there.
-    private weak var countedWindow: NSWindow?
-    private var countedScope: ActiveLookScope?
+    weak var countedWindow: NSWindow?
+    var countedScope: ActiveLookScope?
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if let countedWindow, countedWindow !== newWindow {
@@ -235,11 +235,6 @@ final class ActiveLookGlassEffectView: NSGlassEffectView {
         scope.attach(to: window)
         (countedWindow, countedScope) = (window, scope)
         return scope
-    }
-
-    private func during(_ body: () -> Void) {
-        guard let scope else { return body() }
-        scope.during(window, body)
     }
 
     // AppKit lays out and updates constraints for the subtree (the glass's own hosting view, where

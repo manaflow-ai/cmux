@@ -307,7 +307,7 @@ KEYS = {"macos", "display", "sip", "xcode_tools", "swiftc", "brew", "python", "n
 guest = {}
 for line in open(sys.argv[1]):
     key, _, value = line.rstrip("\n").partition("=")
-    if key in KEYS:  # Lume's own log lines share this stream
+    if key in KEYS:  # Lume writes its own log lines to this stream too
         guest[key] = value
 print(json.dumps({**json.loads(sys.argv[8]), "schema": "cmux.cu-driver-bench.vm/1", "host": sys.argv[3],
                   "host_macos": sys.argv[2], "image": sys.argv[4], "digest": sys.argv[5], "lume_sha256": sys.argv[6],
@@ -403,7 +403,7 @@ if [[ "$suite" == route || "$suite" == bench-v2 || "$suite" == arena || "$suite"
   retries=0 answered=0 started=$(date +%s)
   for wait_s in 15 30 60 0; do
     guest_n 'cd /tmp && env -i HOME="$HOME" USER="$USER" LANG=en_US.UTF-8 PATH=/opt/homebrew/bin:/usr/bin:/bin \
-      perl -e "alarm shift; exec @ARGV" 150 /opt/homebrew/bin/claude -p --model claude-haiku-4-5 --setting-sources project \
+      perl -e "\$t=shift; defined(\$p=fork) or die qq(fork \$!); if(!\$p){setpgrp; exec @ARGV or die qq(exec \$ARGV[0]: \$!)} \$SIG{\$_}=sub{kill KILL=>-\$p,\$p; exit 142} for qw(ALRM INT TERM HUP); alarm \$t; waitpid \$p,0; exit(\$?&127 ? 128+(\$?&127) : \$?>>8)" 150 /opt/homebrew/bin/claude -p --model claude-haiku-4-5 --setting-sources project \
       --strict-mcp-config --tools "" --no-session-persistence --max-turns 1 "Reply with the word OK."' >"$out/route-probe.txt" 2>&1
     if grep -qiw ok "$out/route-probe.txt" && ! grep -qiE 'error|529|overloaded' "$out/route-probe.txt"; then answered=1; break; fi
     grep -qiE '529|overloaded' "$out/route-probe.txt" || break

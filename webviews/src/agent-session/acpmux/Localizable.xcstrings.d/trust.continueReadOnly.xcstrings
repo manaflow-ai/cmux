@@ -32,7 +32,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Or read it here: the agent can read and search this folder but not change it. Project hooks, settings and MCP servers stay off."
+            "value" : "Read and search files without making edits. Hooks, settings, and MCP servers stay off."
           }
         },
         "es" : {

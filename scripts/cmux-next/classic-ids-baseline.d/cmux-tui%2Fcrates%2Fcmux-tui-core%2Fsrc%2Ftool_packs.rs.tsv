@@ -1,0 +1,1 @@
+cmux-tui/crates/cmux-tui-core/src/tool_packs.rs	join("cmux")	1	keep	the bundled cmux CLI binary in the app's Contents/Resources/bin, passed as CMUX_CLI to the downloaded Cloud v2 bridge: a file name in the app bundle, not a state root

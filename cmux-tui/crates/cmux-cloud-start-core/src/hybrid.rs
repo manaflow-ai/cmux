@@ -1,7 +1,7 @@
 //! A hybrid chat's start: the chat answers here at once while its Cloud machine boots, then goes
 //! on there (Leo, 2026-11-23: "we don't have to wait for cloud machines to be up and running
 //! before we start a model ... start them all in parallel, in tandem"; "decouple the creation of
-//! computers, the cloud, the setup"). Pure, as the start's sequencer is ([`crate::sequence`]): the
+//! computers, the cloud, the setup"). Pure: the
 //! caller sends the state, one event and its monotonic clock in milliseconds; this answers the
 //! next state and the effects to run, in order.
 //!
@@ -31,7 +31,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// What every time line starts with, as the start's own lines do ([`crate::sequence::PREFIX`]).
+/// What every time line starts with.
 pub const PREFIX: &str = "hybrid start step: ";
 
 /// How many times a start tries the move before the chat stays here.
