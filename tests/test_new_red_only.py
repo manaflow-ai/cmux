@@ -77,7 +77,15 @@ class WrapperTest(unittest.TestCase):
         rc, out = self.run_pair("FAILED tests/test_a.sh (exit 1)\n",
                                 "FAILED tests/test_a.sh (exit 1)\nFAILED tests/test_b.sh (exit 1)\n")
         self.assertNotEqual(rc, 0, out)
-        self.assertIn("FAILED tests/test_b.sh (exit 1)", out)
+        self.assertIn("FAILED tests/test_b.sh (exit", out)
+
+    def test_a_file_the_base_fails_is_not_new_for_another_exit_status(self):
+        # cmux#81354 and cmux#81601 (12-12): test_ci_self_hosted_guard.sh ran past its time on the head (exit 124) and
+        # failed the same guard on the base (exit 1); the exit status alone read as a new red.
+        rc, out = self.run_pair("FAILED tests/test_a.sh (exit 1)\n", "FAILED tests/test_a.sh (exit 124)\n")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.run_pair("FAILED: tests/test_a.py (exit 1)\n", "FAILED: tests/test_a.py (exit 2)\n")
+        self.assertEqual(rc, 0, out)
 
     def test_green_base_red_head_fails(self):
         self.assertNotEqual(self.run_pair("", "FAIL: test_a (m.C)\n")[0], 0)
@@ -275,7 +283,9 @@ class OptOutsTest(unittest.TestCase):
         }
         # Each line counts, not only a run that is one line: shell-guards-reading-changes ran its map drift test bare
         # as its first line, and a drift the base had (fixed forward by #76265) failed cmux#75457's land gates.
-        lone = re.compile(r"\s*python3( -I)? tests/test_\w+\.py\s*")
+        # `|| status=1` too: workflow-runner-guards ran three files that way, bare, and a base red in them failed the
+        # land gates of every workflow change (cmux#81354, cmux#81601, 12-12).
+        lone = re.compile(r"\s*python3( -I)? tests/test_\w+\.py\s*(\|\|\s*status=1\s*)?")
         bare = [k for k, v in all_steps().items()
                 if v.get("land_gate") and k not in exempt and any(lone.fullmatch(line) for line in v["run"].splitlines())]
         self.assertEqual(bare, [], "run these land gates through scripts/ci/new_red_only.sh NAME -- CMD")
