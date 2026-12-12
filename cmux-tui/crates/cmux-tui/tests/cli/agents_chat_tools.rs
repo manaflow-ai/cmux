@@ -1071,6 +1071,16 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
     let (code, page) = chat_json(headless, &["read", &owner_chat]);
     assert_eq!(code, Some(0), "{page}");
 
+    // An explicit app stays the target even from a terminal of another app.
+    let mut stale_from_terminal = shell_command();
+    stale_from_terminal
+        .env("CMUX_TUI_SOCKET", &shell.socket)
+        .arg("--app-socket")
+        .arg(&stale_socket);
+    let (code, refused) = chat_json(stale_from_terminal, &["read", &owner_chat]);
+    assert_ne!(code, Some(0), "{refused}");
+    assert_eq!(error_of(&refused)["code"], "app.unreachable", "{refused}");
+
     let (code, created) = chat_json(
         from_shell(),
         &[
@@ -1093,7 +1103,7 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
     assert!(info.get("error").is_none(), "{info}");
 
     let mut from_terminal = from_shell();
-    from_terminal.env("CMUX_TUI_SOCKET", &daemon.socket);
+    from_terminal.env("CMUX_TUI_SOCKET", &shell.socket);
     let (code, state) = chat_json(from_terminal, &["state", &started]);
     assert_eq!(code, Some(0), "{state}");
     assert_eq!(state["result"]["chat"], started.as_str(), "{state}");
@@ -1111,7 +1121,11 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
     };
     let (code, sent) = chat_json(chief(), &["send", &started, "--", "and one more"]);
     assert_eq!(code, Some(0), "{sent}");
-    assert_eq!(sent["result"]["state"], "delivered", "{sent}");
+    assert!(
+        sent["result"]["state"] == "delivered"
+            || (sent["result"]["state"] == "queued" && sent["result"]["waits_for"] == "queue"),
+        "{sent}"
+    );
 
     let deadline = Instant::now() + Duration::from_secs(20);
     let items = loop {

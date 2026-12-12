@@ -40,12 +40,13 @@ impl ChatRoute {
         }
         let Ok(socket) = app::socket_path(global) else { return Ok(route) };
         route.global.app_socket = Some(socket);
-        // The existing resolver marks paths from terminal or Chief environments as
-        // caller-managed. A named session is explicit even when its path was derived.
-        let daemon_named = !chief_owner_fallback
-            && (global.session.is_some()
-                || global.socket.is_some()
-                || matches!(&daemon, Ok((_, false))));
+        // An explicit app choice overrides the terminal's inherited daemon. Check
+        // both routes when the caller also passed --socket or --session.
+        let daemon_named = global.session.is_some()
+            || global.socket.is_some()
+            || (global.app_socket.is_none()
+                && !chief_owner_fallback
+                && matches!(&daemon, Ok((_, false))));
         let needs_daemon = match target {
             ChatTarget::ExistingChat => true,
             ChatTarget::NewChat { in_existing_workspace } => in_existing_workspace,
