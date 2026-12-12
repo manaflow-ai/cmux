@@ -711,6 +711,21 @@ describe("the reader's place", () => {
     expect(rig.engine.scrollToRow("no-such-row")).toBe(false);
   });
 
+  test("flushes a pending place when the list is destroyed", () => {
+    const rig = makeRig({ rows: makeRows(100) });
+    const places: unknown[] = [];
+    rig.engine.listen({ rested: (place) => places.push(place) });
+    rig.render();
+    rig.scroll(-500);
+    rig.scroll(-500);
+    expect(places).toEqual([]);
+
+    rig.engine.destroy();
+
+    expect(places).toEqual([{ rowId: "row-76", offset: 7 }]);
+    expect(rig.pendingFrames).toBe(0);
+  });
+
   test("a chat opens at the place it was left, and that place holds as rows above are measured", () => {
     const rig = makeRig({ rows: makeRows(100), openAt: { rowId: "row-40", offset: 30 } });
     for (let index = 0; index < 40; index += 1) rig.setHeight(`row-${index}`, 80);

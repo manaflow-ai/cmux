@@ -1914,7 +1914,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     }
   }, [pendingScroll, rows, box.height, checkOlder, maybeFetchNewer]);
 
-  useEffect(
+  useLayoutEffect(
     () => () => {
       stopListGlide();
       cancelAnimationFrame(clampRetryRafRef.current);
@@ -1923,9 +1923,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       writeGraceRafRef.current = 0;
       cancelAnimationFrame(reportRafRef.current);
       reportRafRef.current = 0;
-      if (restTimerRef.current !== undefined) clearTimeout(restTimerRef.current);
+      if (restTimerRef.current !== undefined) {
+        clearTimeout(restTimerRef.current);
+        restTimerRef.current = undefined;
+        placeDueRef.current = false;
+        onAnchor?.(followingRef.current ? null : currentAnchor());
+      }
     },
-    [stopListGlide],
+    [currentAnchor, onAnchor, stopListGlide],
   );
 
   useEffect(() => {
@@ -2579,9 +2584,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   // Expose imperative handles (`anchorNow`, `inViewNow`, `placeNow`) and `onJumpShownChange`.
   useEffect(() => {
     if (!anchorNow) return;
-    fillRef(anchorNow, () => (followingRef.current ? null : currentAnchor()));
+    fillRef(anchorNow, () => {
+      if (positionedSessionRef.current !== sessionId) return undefined;
+      return followingRef.current ? null : currentAnchor();
+    });
     return () => fillRef(anchorNow, undefined);
-  }, [anchorNow, currentAnchor]);
+  }, [anchorNow, currentAnchor, sessionId]);
 
   useEffect(() => {
     if (!inViewNow) return;

@@ -6341,7 +6341,6 @@ function TranscriptView({
   };
   // After the placement pass: its offset is what this reads, and the state it sets renders again before paint.
   useLayoutEffect(giveRoomNearTop);
-  useEffect(() => () => clearTimeout(anchorTimer.current), []);
   // A report that came due while the pane was hidden, sent once it has a viewport.
   const anchorDeferred = useRef(false);
   useEffect(() => {
@@ -6405,6 +6404,22 @@ function TranscriptView({
   // Find's stable callback reports through the latest sink, even if it appeared after mount.
   const reportAnchorRef = useRef(reportAnchor);
   reportAnchorRef.current = reportAnchor;
+  // A quick chat switch can unmount the transcript before its settled-scroll timer fires. Persist the
+  // current place before cancelling that timer, so reopening the chat does not fall back to an older place.
+  useLayoutEffect(
+    () => () => {
+      if (anchorTimer.current === undefined) return;
+      clearTimeout(anchorTimer.current);
+      anchorTimer.current = undefined;
+      const anchor = seenAnchor.current;
+      if (anchor === undefined || !onAnchorRef.current) return;
+      const key = JSON.stringify(anchor);
+      if (key === reportedAnchor.current) return;
+      reportedAnchor.current = key;
+      onAnchorRef.current(anchor);
+    },
+    [],
+  );
   useEffect(() => {
     if (height > 0 && anchorDeferred.current) reportAnchor();
   });

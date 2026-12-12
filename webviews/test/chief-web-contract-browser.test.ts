@@ -1,8 +1,9 @@
 // l10n-allow-file: browser fixture labels, not shipped UI.
 // cmux-web-test-timeout: 300
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
-import { chromium, type Browser, type Page, type WebSocketRoute } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Page, type WebSocketRoute } from "playwright";
 import type { ViteDevServer } from "vite";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
@@ -29,7 +30,9 @@ await requireBrowserLane("chief-web-contract-browser.test.ts", async () => {
     meStatus?: number;
     ticketStatus?: number;
     messageResults?: { status: number; ok?: boolean }[];
+    transcriptLength?: number;
   };
+  const pageOptions = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 };
   setDefaultTimeout(240_000);
   let vite: ViteDevServer | undefined;
   let bundleServer: ReturnType<typeof Bun.serve> | undefined;
@@ -87,12 +90,8 @@ await requireBrowserLane("chief-web-contract-browser.test.ts", async () => {
     await bundleServer?.stop(true);
   });
 
-  async function open(fixture: Fixture = {}, locale = "en-US") {
-    const page = await browser.newPage({
-      viewport: { width: 390, height: 844 },
-      deviceScaleFactor: 2,
-      locale,
-    });
+  async function open(fixture: Fixture = {}, locale = "en-US", context?: BrowserContext) {
+    const page = context ? await context.newPage() : await browser.newPage({ ...pageOptions, locale });
     // Exercise the normal browser fallback when asynchronous start cannot open a popup.
     await page.addInitScript(() => {
       window.open = () => null;
@@ -148,7 +147,20 @@ await requireBrowserLane("chief-web-contract-browser.test.ts", async () => {
                         },
                       },
                     ]
-                  : [],
+                  : Array.from({ length: fixture.transcriptLength ?? 0 }, (_, index) => {
+                      const id = `note-${index + 1}`;
+                      return {
+                        key: id,
+                        n: index + 1,
+                        row: {
+                          id,
+                          seq: index + 1,
+                          author: "user_alex",
+                          conversation: conversation.id,
+                          parts: [{ type: "text", text: `Sample transcript message ${index + 1}` }],
+                        },
+                      };
+                    }),
               },
             }),
           );
@@ -420,6 +432,67 @@ await requireBrowserLane("chief-web-contract-browser.test.ts", async () => {
     await page.getByRole("textbox", { name: "Message your Chief" }).fill("Build me a hello page");
     await page.getByRole("button", { name: "Send", exact: true }).click();
   }
+
+  test("reopening a Chief transcript restores the scrolled row and offset", async () => {
+    const context = await browser.newContext(pageOptions);
+    const fixture = { transcriptLength: 120 };
+    const selector = ".chief-web__transcript .acpmux-scroll";
+    const rowSelector = (rowId: string) => `[data-row-id="${rowId}"]`;
+    const artifacts = process.env.FAST_CHECKS_OUT;
+    try {
+      if (artifacts) await mkdir(artifacts, { recursive: true });
+      const { page } = await open(fixture, "en-US", context);
+      const scroller = page.locator(selector);
+      await page.locator(rowSelector("note-120")).waitFor();
+      await scroller.hover();
+      const initialTop = await scroller.evaluate((node) => node.scrollTop);
+      await page.mouse.wheel(0, -957);
+      await page.waitForFunction(
+        ({ selector, initialTop }) => (document.querySelector(selector)?.scrollTop ?? initialTop) < initialTop - 500,
+        { selector, initialTop },
+      );
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      const before = await scroller.evaluate((node) => {
+        const top = node.getBoundingClientRect().top;
+        const row = Array.from(node.querySelectorAll<HTMLElement>("[data-row-id^=note-]")).find(
+          (candidate) => candidate.getBoundingClientRect().bottom > top,
+        );
+        if (!row?.dataset.rowId) throw new Error("No transcript row at the top of the scroller");
+        return { rowId: row.dataset.rowId, offset: row.getBoundingClientRect().top - top, scrollTop: node.scrollTop };
+      });
+      if (artifacts) await page.screenshot({ path: path.join(artifacts, "chief-scroll-before-close.png") });
+      await Promise.all([page.waitForEvent("close"), page.close({ runBeforeUnload: true })]);
+
+      const { page: reopened } = await open(fixture, "en-US", context);
+      try {
+        await reopened.waitForFunction(
+          ({ selector, row, offset }) => {
+            const top = document.querySelector(selector)?.getBoundingClientRect().top;
+            const rowTop = document.querySelector(row)?.getBoundingClientRect().top;
+            return top !== undefined && rowTop !== undefined && Math.abs(rowTop - top - offset) <= 2;
+          },
+          { selector, row: rowSelector(before.rowId), offset: before.offset },
+          { timeout: 5_000 },
+        );
+      } finally {
+        const after = await reopened.evaluate(
+          ({ selector, row }) => {
+            const scroller = document.querySelector(selector);
+            const rect = document.querySelector(row)?.getBoundingClientRect();
+            return {
+              offset: scroller && rect ? rect.top - scroller.getBoundingClientRect().top : null,
+              scrollTop: scroller?.scrollTop,
+            };
+          },
+          { selector, row: rowSelector(before.rowId) },
+        );
+        console.log("Chief scroll restoration", { initialTop, before, after });
+        if (artifacts) await reopened.screenshot({ path: path.join(artifacts, "chief-scroll-after-reopen.png") });
+      }
+    } finally {
+      await context.close();
+    }
+  });
 
   test("Chief composer draft survives a reload and clears after send", async () => {
     const fixture = await open();
