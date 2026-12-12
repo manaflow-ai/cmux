@@ -45,7 +45,10 @@ pub(super) fn check_save_to(raw: &str, home: Option<&Path>) -> Result<PathBuf, S
     if !path.is_absolute() {
         return Err("saveTo must be absolute or start with ~/".into());
     }
-    if path.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir)) {
+    // The raw segments: `Path::components` drops a `.` inside a path, so it cannot see one.
+    if raw.split('/').any(|seg| seg == "." || seg == "..")
+        || path.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    {
         return Err("saveTo must not hold . or ..".into());
     }
     if !path.starts_with(home) || path == home {
