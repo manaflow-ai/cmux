@@ -161,6 +161,15 @@ jobs:
           # as a fleet step does (reload.sh, build-cmux-tui-client.sh).
           if ! scripts/cmux-next/pin-cmux-tui.sh probe 2>/dev/null | grep -q ': ready ('; then
             echo "cmux-tui for this tree is not published: building its client set on this runner"
+            # A pool Mac's runner PATH may carry no cargo and only Homebrew's older zig, while ghostty-vt-sys builds
+            # ghostty-next with the Zig it pins: "cargo is required to build cmux-tui" (job 150769796949) and
+            # "ghostty-next pins Zig 0.17.0 ... no zig of that series was found" (job 150776456697). Install both,
+            # the Zig under a per-runner cache as media_build_app.sh does (never over the Mac's zig).
+            # Detector: tests/test_ci_local_cmux_tui_client_builds_set_up_toolchains.py.
+            ./scripts/install-rust-ci.sh
+            export PATH="$HOME/.cargo/bin:$PATH"
+            CMUX_ZIG="$(scripts/ci/media_pinned_zig.sh "$PWD")"
+            export CMUX_ZIG
             CMUX_TUI_CLIENT_LOCAL="$(scripts/cmux-next/build-cmux-tui-client.sh --print-path)"
             export CMUX_TUI_CLIENT_LOCAL
           fi
