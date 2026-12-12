@@ -2,6 +2,20 @@ import AppKit
 import CmuxHomeCore
 import UniformTypeIdentifiers
 
+/// Non-UI pasteboard reads safe to run off the main thread (`NSPasteboard`, `NSPasteboardItem`,
+/// or a value in tests): types, bytes, text and items.
+nonisolated protocol HomePasteboardReadable {
+    func hasType(_ types: [NSPasteboard.PasteboardType]) -> Bool
+    func data(forType type: NSPasteboard.PasteboardType) -> Data?
+    func string(forType type: NSPasteboard.PasteboardType) -> String?
+    /// The pasteboard's items, in order; empty when the board is its one item.
+    var readableItems: [any HomePasteboardReadable] { get }
+}
+
+nonisolated extension HomePasteboardReadable {
+    var readableItems: [any HomePasteboardReadable] { [] }
+}
+
 /// What the intake reads from a pasteboard: `NSPasteboard` (drop and
 /// paste), or a value in tests (a ci-step mini has no pasteboard server).
 protocol HomePasteboardContents {
@@ -37,13 +51,20 @@ protocol HomeFilePromise: AnyObject {
 
 extension NSFilePromiseReceiver: HomeFilePromise {}
 
+nonisolated extension NSPasteboard: HomePasteboardReadable {
+    func hasType(_ types: [NSPasteboard.PasteboardType]) -> Bool { availableType(from: types) != nil }
+    var readableItems: [any HomePasteboardReadable] { pasteboardItems ?? [] }
+}
+
+nonisolated extension NSPasteboardItem: HomePasteboardReadable {
+    func hasType(_ wanted: [NSPasteboard.PasteboardType]) -> Bool { availableType(from: wanted) != nil }
+}
+
 extension NSPasteboard: HomePasteboardContents {
     var fileURLs: [URL] {
         let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
         return readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
     }
-
-    func hasType(_ types: [NSPasteboard.PasteboardType]) -> Bool { availableType(from: types) != nil }
 
     var filePromises: [any HomeFilePromise] {
         readObjects(forClasses: [NSFilePromiseReceiver.self], options: nil) as? [NSFilePromiseReceiver] ?? []
@@ -57,8 +78,6 @@ extension NSPasteboardItem: HomePasteboardContents {
         guard let link = string(forType: .fileURL), let url = URL(string: link), url.isFileURL else { return [] }
         return [url]
     }
-
-    func hasType(_ wanted: [NSPasteboard.PasteboardType]) -> Bool { availableType(from: wanted) != nil }
 }
 
 /// What a pasteboard (drop or paste) offers as attachments: file URLs
@@ -83,7 +102,7 @@ enum HomeAttachmentIntake {
     } + [NSPasteboard.PasteboardType("Apple files promise pasteboard type")]
     /// Picture (and PDF) types a paste or drop may carry, in preference order:
     /// Preview's selection carries TIFF and PDF, a browser's picture its own bytes.
-    private static let pictureTypes: [NSPasteboard.PasteboardType] = [
+    nonisolated private static let pictureTypes: [NSPasteboard.PasteboardType] = [
         .png, NSPasteboard.PasteboardType("public.jpeg"), NSPasteboard.PasteboardType("public.heic"),
         NSPasteboard.PasteboardType("com.compuserve.gif"), NSPasteboard.PasteboardType("org.webmproject.webp"), .tiff, .pdf,
     ]
@@ -163,6 +182,18 @@ enum HomeAttachmentIntake {
         return .data(data, typeIdentifier: type.rawValue)
     }
 
+    /// Picture bytes off the main thread for clipboard history (same type preference as paste).
+    nonisolated static func pictures(from board: any HomePasteboardReadable) -> [HomeDraftInput] {
+        let pictures = board.readableItems.compactMap(readablePicture)
+        if !pictures.isEmpty { return pictures }
+        return readablePicture(board).map { [$0] } ?? []
+    }
+
+    nonisolated private static func readablePicture(_ board: any HomePasteboardReadable) -> HomeDraftInput? {
+        guard let type = acceptedPictureType(board), let data = board.data(forType: type) else { return nil }
+        return .data(data, typeIdentifier: type.rawValue)
+    }
+
     /// The files inside a board's RTFD (Notes, TextEdit, Mail, Pages) the data side takes, in
     /// their order in the text; empty without RTFD.
     private static func richTextPictures(_ board: any HomePasteboardContents) -> [HomeDraftInput] {
@@ -199,7 +230,17 @@ enum HomeAttachmentIntake {
     static func hasText(_ board: any HomePasteboardContents) -> Bool {
         guard board.hasType([.string]) else { return false }
         if board.hasType(richTextTypes) && !board.hasType([.URL]) { return true }
-        let text = (board.string(forType: .string) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return isPlainText(board.string(forType: .string) ?? "")
+    }
+
+    nonisolated static func hasText(_ board: any HomePasteboardReadable) -> Bool {
+        guard board.hasType([.string]) else { return false }
+        if board.hasType(richTextTypes) && !board.hasType([.URL]) { return true }
+        return isPlainText(board.string(forType: .string) ?? "")
+    }
+
+    nonisolated private static func isPlainText(_ raw: String) -> Bool {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { return false }
         if text.contains(where: \.isWhitespace) { return true }
         guard let url = URL(string: text), let scheme = url.scheme?.lowercased() else { return true }
@@ -207,11 +248,15 @@ enum HomeAttachmentIntake {
     }
 
     /// Rich text types an app writes beside a picture of its own selection.
-    private static let richTextTypes: [NSPasteboard.PasteboardType] = [
+    nonisolated private static let richTextTypes: [NSPasteboard.PasteboardType] = [
         .rtf, .rtfd, NSPasteboard.PasteboardType("com.apple.flat-rtfd"),
     ]
 
     private static func acceptedPictureType(_ board: any HomePasteboardContents) -> NSPasteboard.PasteboardType? {
+        pictureTypes.first { board.hasType([$0]) && HomeAttachmentPolicy.accepts(typeIdentifier: $0.rawValue) }
+    }
+
+    nonisolated private static func acceptedPictureType(_ board: any HomePasteboardReadable) -> NSPasteboard.PasteboardType? {
         pictureTypes.first { board.hasType([$0]) && HomeAttachmentPolicy.accepts(typeIdentifier: $0.rawValue) }
     }
 }

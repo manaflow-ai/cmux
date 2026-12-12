@@ -1,6 +1,8 @@
 import AppKit
 @testable import CmuxNextHome
 import CmuxNextHomeModel
+import Dispatch
+import os
 import Testing
 
 /// The Chief composer's + menu: Attach Files or Images… first, then the recent clipboard
@@ -9,7 +11,7 @@ import Testing
 /// no pasteboard server).
 @MainActor
 struct HomeClipboardHistoryTests {
-    private struct Board: HomePasteboardContents {
+    private nonisolated struct Board: HomePasteboardReadable, Sendable {
         var types: [NSPasteboard.PasteboardType: Data] = [:]
         var text: String?
         var fileURLs: [URL] = []
@@ -21,16 +23,62 @@ struct HomeClipboardHistoryTests {
         func string(forType type: NSPasteboard.PasteboardType) -> String? { type == .string ? text : nil }
     }
 
-    private final class Source: HomeClipboardSource {
-        var changeCount = 0
-        var board = Board()
-        var readsWithoutAsking = true
-        var reads = 0
-        var contents: any HomePasteboardContents { reads += 1; return board }
-        func copy(_ board: Board) { self.board = board; changeCount += 1 }
+    private nonisolated final class Source: HomeClipboardSource, Sendable {
+        private struct State: Sendable {
+            var changeCount = 0
+            var board = Board()
+            var readsWithoutAsking = true
+            var reads = 0
+            var readOnMainThread = false
+            var startedReads = 0
+        }
+
+        private let state = OSAllocatedUnfairLock(initialState: State())
+        private let gate: (@Sendable (Int) -> Void)?
+
+        init(gate: (@Sendable (Int) -> Void)? = nil) {
+            self.gate = gate
+        }
+
+        var readsWithoutAsking: Bool {
+            get { state.withLock { $0.readsWithoutAsking } }
+            set { state.withLock { $0.readsWithoutAsking = newValue } }
+        }
+
+        var reads: Int { state.withLock { $0.reads } }
+        var readOnMainThread: Bool { state.withLock { $0.readOnMainThread } }
+        var startedReads: Int { state.withLock { $0.startedReads } }
+
+        func copy(_ board: Board) {
+            state.withLock {
+                $0.board = board
+                $0.changeCount += 1
+            }
+        }
+
+        func read(backgroundRead: Bool, readAtDefaultAccess: Bool, lastChangeCount: Int?) -> HomeClipboardRead {
+            let onMain = Thread.isMainThread
+            let callIndex = state.withLock { state -> Int in
+                if onMain { state.readOnMainThread = true }
+                state.startedReads += 1
+                return state.startedReads
+            }
+            gate?(callIndex)
+            return state.withLock { state -> HomeClipboardRead in
+                if backgroundRead, !state.readsWithoutAsking { return .blockedByPrivacy }
+                guard state.changeCount != lastChangeCount else { return .unchanged }
+                state.reads += 1
+                return .read(changeCount: state.changeCount, content: HomeClipboardLog.content(of: state.board))
+            }
+        }
     }
 
     private static let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+
+    /// Waits up to 2 s for `done` (off-main clipboard reads settle on BackgroundWork's `.system` lane).
+    private func eventually(_ done: () -> Bool) async {
+        for _ in 0..<400 where !done() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
 
     // MARK: What is kept
 
@@ -108,44 +156,138 @@ struct HomeClipboardHistoryTests {
 
     // MARK: Reading the pasteboard
 
-    @Test func readsOnlyWhenTheClipboardChangedAndWhileOn() {
+    @Test func readsOnlyWhenTheClipboardChangedAndWhileOn() async {
         let source = Source()
         let history = HomeClipboardHistory(pasteboard: source)
         // Off until the app wires the setting.
         source.copy(Board(text: "first"))
-        #expect(history.recent(6).isEmpty)
+        #expect(await history.recent(6).isEmpty)
         #expect(source.reads == 0)
         history.isEnabled = { true }
-        #expect(history.recent(6).map(\.content) == [.text("first")])
-        #expect(history.recent(6).count == 1)
+        #expect(await history.recent(6).map(\.content) == [.text("first")])
+        #expect(await history.recent(6).count == 1)
         #expect(source.reads == 1, "the same change count is read once")
+        #expect(!source.readOnMainThread, "pasteboard reads must run off the main thread")
         source.copy(Board(text: "second"))
-        history.recordIfAllowed(backgroundRead: true)
-        #expect(history.recent(6).map(\.content) == [.text("second"), .text("first")])
+        await history.recordIfAllowed(backgroundRead: true)
+        #expect(await history.recent(6).map(\.content) == [.text("second"), .text("first")])
 
         // Off: nothing is read, and the history goes.
         var on = false
         history.isEnabled = { on }
         source.copy(Board(text: "third"))
         let reads = source.reads
-        history.recordIfAllowed(backgroundRead: true)
-        #expect(history.recent(6).isEmpty)
+        await history.recordIfAllowed(backgroundRead: true)
+        #expect(await history.recent(6).isEmpty)
         #expect(history.log.entries.isEmpty)
         #expect(source.reads == reads)
         on = true
-        #expect(history.recent(6).map(\.content) == [.text("third")])
+        #expect(await history.recent(6).map(\.content) == [.text("third")])
     }
 
-    @Test func anActivationNeverReadsWhereTheSystemWouldAsk() {
+    @Test func anActivationNeverReadsWhereTheSystemWouldAsk() async {
         let source = Source()
         source.readsWithoutAsking = false
         let history = HomeClipboardHistory(pasteboard: source)
         history.isEnabled = { true }
         source.copy(Board(text: "secret"))
-        history.recordIfAllowed(backgroundRead: true)
+        await history.recordIfAllowed(backgroundRead: true)
         #expect(source.reads == 0)
         // Opening the + menu is the person's own click: it reads.
-        #expect(history.recent(6).map(\.content) == [.text("secret")])
+        #expect(await history.recent(6).map(\.content) == [.text("secret")])
+    }
+
+    /// Regression test for cmux#77182: activation reads run off the main thread so a slow
+    /// `pboard` daemon or lazy pasteboard provider never stalls `MainActor`.
+    @Test func activationReadsOffTheMainThreadWithoutBlocking() async {
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let source = Source { _ in
+            _ = release.wait(timeout: .now() + .seconds(5))
+        }
+        let history = HomeClipboardHistory(pasteboard: source)
+        history.isEnabled = { true }
+        source.copy(Board(text: "from-other-app"))
+
+        // Must return immediately on MainActor even while the pasteboard read is blocked.
+        history.appDidBecomeActive()
+        #expect(history.log.entries.isEmpty)
+        await eventually { source.startedReads == 1 }
+        #expect(source.startedReads == 1)
+        #expect(!source.readOnMainThread, "activation read ran on the main thread")
+
+        release.signal()
+        await eventually { history.log.entries.map(\.content) == [.text("from-other-app")] }
+        #expect(history.log.entries.map(\.content) == [.text("from-other-app")])
+    }
+
+    /// Turning `home.clipboardHistory` off while an off-main read is in flight discards the stale read.
+    @Test func disablingWhileReadIsInFlightDropsTheStaleEntry() async {
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let source = Source { _ in
+            _ = release.wait(timeout: .now() + .seconds(5))
+        }
+        let history = HomeClipboardHistory(pasteboard: source)
+        var enabled = true
+        history.isEnabled = { enabled }
+        source.copy(Board(text: "stale-secret"))
+
+        history.appDidBecomeActive()
+        await eventually { source.startedReads == 1 }
+
+        enabled = false
+        #expect(await history.recent(6).isEmpty)
+        release.signal()
+        await eventually { source.reads == 1 }
+        // Give the main actor a turn in case the stale task tried to commit.
+        try? await Task.sleep(for: .milliseconds(25))
+        #expect(history.log.entries.isEmpty, "stale in-flight read must not re-populate a disabled history")
+    }
+
+    /// Multiple activations while a pasteboard read is blocked coalesce to at most one follow-up read.
+    @Test func rapidActivationsCoalesceWhileReadIsInFlight() async {
+        let releaseFirst = DispatchSemaphore(value: 0)
+        defer { releaseFirst.signal() }
+        let source = Source { call in
+            if call == 1 { _ = releaseFirst.wait(timeout: .now() + .seconds(5)) }
+        }
+        let history = HomeClipboardHistory(pasteboard: source)
+        history.isEnabled = { true }
+        source.copy(Board(text: "first"))
+
+        history.appDidBecomeActive()
+        await eventually { source.startedReads == 1 }
+
+        // Five more activations arrive while the first read is still blocked.
+        source.copy(Board(text: "latest"))
+        for _ in 0..<5 { history.appDidBecomeActive() }
+
+        releaseFirst.signal()
+        await eventually { history.log.entries.first?.content == .text("latest") }
+        #expect(history.log.entries.first?.content == .text("latest"))
+        #expect(source.startedReads == 2, "rapid activations should coalesce into a single follow-up read")
+    }
+
+    /// Opening the `+` menu when the pasteboard is hung returns cached entries promptly instead of hanging.
+    @Test func recentTimesOutOnHungPasteboardAndReturnsCachedEntries() async {
+        let releaseHung = DispatchSemaphore(value: 0)
+        defer { releaseHung.signal() }
+        let source = Source { call in
+            if call >= 2 { _ = releaseHung.wait(timeout: .now() + .seconds(5)) }
+        }
+        let history = HomeClipboardHistory(pasteboard: source, readTimeout: .milliseconds(40))
+        history.isEnabled = { true }
+        source.copy(Board(text: "cached"))
+        await history.recordIfAllowed(backgroundRead: true)
+        #expect(history.log.entries.map(\.content) == [.text("cached")])
+
+        source.copy(Board(text: "hung-provider"))
+        let items = await history.recent(6)
+        #expect(items.map(\.content) == [.text("cached")])
+        #expect(!source.readOnMainThread)
+        releaseHung.signal()
+        await eventually { history.log.entries.first?.content == .text("hung-provider") }
     }
 
     /// Only "Always Allow" (or no pasteboard privacy) reads at activation; macOS's default asks

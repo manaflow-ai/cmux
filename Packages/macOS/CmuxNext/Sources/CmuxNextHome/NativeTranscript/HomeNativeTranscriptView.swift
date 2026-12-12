@@ -61,7 +61,7 @@ public final class HomeNativeTranscriptView: NSView {
     public var clipboardHistory: HomeClipboardHistory?
     /// Builds a + menu row from the app's registered action, when the host supplies one.
     public var plusMenuRow: ((Int, Int, String) -> NSMenuItem?)?
-    var plusMenuItems: [[HomePlusMenuItem]] = []
+    let plusMenu = HomePlusMenuState()
     /// The chain of attachment preparations, in the order they arrived.
     // task-owner: replaced by the next intake; awaited by attachmentsReady
     var intake: Task<Void, Never>?
@@ -299,7 +299,7 @@ public final class HomeNativeTranscriptView: NSView {
         guard !stopped else { return }
         stopped = true
         if let linkPreviews { linkPreviews.coordinator.unregister(linkPreviews) }
-        intake?.cancel()
+        intake?.cancel(); plusMenu.cancel()
         languageWatch?.cancel()
         closeAgentCard()
         voice.close()

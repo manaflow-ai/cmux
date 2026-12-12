@@ -67,10 +67,10 @@ nonisolated struct HomeClipboardLog: Sendable, Equatable {
 
     /// What a pasteboard holds that the history keeps, or nil (marked, files, blank, text too large).
     /// Pictures follow the paste rule (`HomeAttachmentIntake`): a picture beside real text is
-    /// that text's own image, so the text is kept.
-    @MainActor static func content(of board: any HomePasteboardContents) -> HomeClipboardContent? {
+    /// that text's own image, so the text is kept. Safe to run off the main thread.
+    static func content(of board: any HomePasteboardReadable) -> HomeClipboardContent? {
         if board.hasType(skippedTypes) || board.hasType([.fileURL]) { return nil }
-        if !HomeAttachmentIntake.hasText(board), let picture = HomeAttachmentIntake.inputs(from: board).first,
+        if !HomeAttachmentIntake.hasText(board), let picture = HomeAttachmentIntake.pictures(from: board).first,
            case let .data(data, type) = picture {
             return .image(data, typeIdentifier: type)
         }

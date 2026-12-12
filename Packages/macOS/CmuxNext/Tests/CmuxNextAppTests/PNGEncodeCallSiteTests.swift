@@ -23,7 +23,6 @@ struct PNGEncodeCallSiteTests {
         "CmuxNextAgentPane/HarnessSymbolImages.swift": "SF Symbol, encoded once and cached",
         "CmuxNextMobileHost/PairingQRCode.swift": "one QR code when pairing opens",
         "CmuxNextAgentPane/AgentPaneImageCopies+Menu.swift": "STILL MAIN ACTOR: the lazy pasteboard provider (#68683) encodes only when an app pastes PNG, never at Copy; the provider answers synchronously",
-        "CmuxNextRemoteView/Clipboard/RemoteClipboardBridge.swift": "STILL MAIN ACTOR: a screen share copy whose pasteboard has TIFF and no PNG (#68739), once per copy; next to move",
         "CmuxNextNotifications/StatusNotificationImage.swift": "small status glyph, cached by key",
         "CmuxNextSidebar/Views/GroupEditor/GroupEditorSession.swift": "32 pt icon on an explicit user pick",
         "CmuxNextDesign/Text/LabelParityProbe.swift": "debug probe, never in a user flow",
