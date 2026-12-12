@@ -92,7 +92,7 @@ extension WindowManager {
         return landed
     }
 
-    func removedHostSpace(_ profile: ProfileID) -> Bool { services.remoteSpaces.coordinator.hostForgotten(profile) && services.machines.daemons.allSatisfy { WindowProfiles.workspaces(of: $0, in: profile, machines: services.machines).isEmpty } } // a forgotten host's Space that shows no workspace : Space next/previous steps over it (`switchProfile` refuses it for a window with nothing there)
+    func removedHostSpace(_ profile: ProfileID) -> Bool { services.remoteSpaces.coordinator.hostForgotten(profile) && services.machines.daemons.allSatisfy { WindowProfiles.workspaces(of: $0, in: profile, machines: services.machines).isEmpty } } // a forgotten host's Space that shows no workspace: Space next/previous steps over it (`switchProfile` refuses it for a window with nothing there)
 
     /// Next (+1) or previous (-1) profile of the local daemon that the window lists (its instance's), clamped at the ends; false when there is none that way.
     @discardableResult func stepProfile(by delta: Int, in state: WindowState) -> Bool {
