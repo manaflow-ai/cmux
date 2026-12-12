@@ -61,6 +61,9 @@ export type AgentSessionTheme = {
   /// `data-status-indicators` on the root; under `static` no status loop runs and color-only
   /// marks draw a shape each. Absent means the stylesheet defaults (animated).
   statusIndicators?: "animated" | "static";
+  /// appearance.statusIndicator.style (CmuxNextDesign StatusIndicatorStyle): how loading indicators look.
+  /// Sets `data-status-indicator-style` on the root: `arc` (default), `native`, `dot`, `braille`, `none`.
+  statusIndicatorStyle?: "arc" | "native" | "dot" | "braille" | "none";
   /// How agent work shows (Debug Settings `status.working`, CmuxNextDesign StatusWorkingLook): sets
   /// `data-working-look` on the root. Absent means the stylesheet default, the spinner.
   workingLook?: "breathe" | "shimmer" | "spinner";

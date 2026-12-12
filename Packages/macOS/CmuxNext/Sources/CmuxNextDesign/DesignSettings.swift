@@ -368,7 +368,11 @@ public final class DesignSettings {
     public var attention = AttentionSettings()
     /// `appearance.statusIndicator.*`: loading and status indicators on
     /// sidebar rows, tabs, sections and pane headers.
-    public var statusIndicator = StatusIndicatorSettings()
+    public var statusIndicator = StatusIndicatorSettings() {
+        didSet {
+            if statusIndicator != oldValue { ThemeScope.app.store.repaintAll() }
+        }
+    }
     /// cmux's terminal font override (`terminal.fontFamily` in cmux.json),
     /// so chrome that imitates the terminal (the braille status indicator)
     /// draws in it. Nil (no override) uses the system monospaced font there;

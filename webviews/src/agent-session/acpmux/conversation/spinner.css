@@ -32,3 +32,39 @@
     animation: none;
   }
 }
+
+/* LOADING-INDICATOR-STYLE: Settings > Loading Indicator > Indicator style (appearance.statusIndicator.style),
+   which `Spinner` reads from `<html data-status-indicator-style>` (ui/statusIndicatorStyle.ts) and draws as
+   `data-spinner-style`. The default arc has no attribute and keeps every rule above. Each style moves on the
+   shared spinner period like the native StatusIndicatorPlan of the same style; the static look and Reduce
+   Motion hold it still on its first frame. */
+.cv-spinner[data-spinner-style] {
+  animation: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* The macOS spinner: its spokes step round one at a time (StatusIndicatorPlan `.native`, `.step`). */
+  :root:not([data-status-indicators="static"]) .cv-spinner[data-spinner-style="native"] {
+    animation: cmux-spin var(--cmux-spinner-period, 2000ms) steps(8, end) infinite;
+  }
+  /* A small pulsing dot (`.dot`, `.pulse`). */
+  :root:not([data-status-indicators="static"]) .cv-spinner[data-spinner-style="dot"] .cv-spinner__pulse {
+    animation: cmux-breathe var(--cmux-breath-period, 2.4s) var(--cmux-breath-ease, ease-in-out) infinite;
+  }
+  /* The braille frames in turn, one cycle per spinner period (`.braille`, `.frames`): the strip of frames
+     moves up a frame at a time behind the 16-unit window. */
+  :root:not([data-status-indicators="static"]) .cv-spinner[data-spinner-style="braille"] .cv-spinner__braille {
+    animation: cmux-braille-frames var(--cmux-spinner-period, 2000ms) steps(10, end) infinite;
+  }
+}
+.cv-spinner[data-spinner-style="braille"] {
+  overflow: hidden;
+}
+.cv-spinner__braille {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 14px;
+}
+@keyframes cmux-braille-frames {
+  to {
+    transform: translateY(-160px);
+  }
+}

@@ -32,6 +32,9 @@ public nonisolated struct WebTheme: Equatable, Sendable {
     /// page's stylesheets stop their status loops. Static under Reduce Motion or
     /// `appearance.statusIndicator.animation: "static"` (`StatusIndicatorConfig.isStatic`).
     public let statusIndicators: String
+    /// `arc`, `native`, `dot`, `braille` or `none` (`appearance.statusIndicator.style`):
+    /// `data-status-indicator-style` on `<html>`, how loading indicators look.
+    public let statusIndicatorStyle: String
     /// `breathe`, `shimmer` or `spinner` (``StatusWorkingLook``): `data-working-look` on `<html>`,
     /// how a page draws agent work.
     public let workingLook: String
@@ -252,6 +255,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
         terminal = Terminal(tokens, fontFamily: DesignSettings.shared.effectiveTerminalFontFamily,
                             fallbackFamilies: DesignSettings.shared.terminalConfigFontFamilies)
         statusIndicators = !Motion.indicators.animatesLoops || DesignSettings.shared.statusIndicator.animation == .static ? "static" : "animated"
+        statusIndicatorStyle = DesignSettings.shared.statusIndicator.style.rawValue
         workingLook = StatusWorkingLook.tunable.value.rawValue
         motion = Self.motionValue(Motion.web.policy)
         self.glass = DesignSettings.shared.liquidGlass ? (glass ?? .current).rawValue : Self.glassOff
@@ -303,6 +307,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
     public var payloadJSON: String {
         var object: [String: Any] = ["variables": variables, "colorScheme": colorScheme, "scrollers": scrollers,
                                      "terminal": terminal.json, "transition": transition, "statusIndicators": statusIndicators,
+                                     "statusIndicatorStyle": statusIndicatorStyle,
                                      "workingLook": workingLook, "motion": motion, "glass": glass, "glassLevels": glassLevels, "fontSmoothing": fontSmoothing,
                                      "appFont": appFont]
         if !decorations.isEmpty { object["decorations"] = decorations }
@@ -476,6 +481,8 @@ public nonisolated struct WebTheme: Equatable, Sendable {
           root.style.colorScheme = payload.colorScheme;
           if (payload.scrollers) root.setAttribute('data-scrollers', payload.scrollers);
           if (payload.statusIndicators) root.setAttribute('data-status-indicators', payload.statusIndicators);
+          if (payload.statusIndicatorStyle) root.setAttribute('data-status-indicator-style', payload.statusIndicatorStyle);
+          else root.removeAttribute('data-status-indicator-style');
           if (payload.workingLook) root.setAttribute('data-working-look', payload.workingLook);
           if (payload.motion) root.setAttribute('data-cmux-motion', payload.motion);
           if (payload.glass) {

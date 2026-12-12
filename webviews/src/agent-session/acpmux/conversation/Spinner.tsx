@@ -1,6 +1,7 @@
 // The one working mark every spinner draws. Its own module, importing no icon pack, so a page that needs only the
 // spinner (the diff viewer) stays small.
 import type { CSSProperties } from "react";
+import { type StatusIndicatorStyle, useStatusIndicatorStyle } from "../../../ui/statusIndicatorStyle";
 import "./spinner.css";
 
 type SpinnerProps = {
@@ -18,7 +19,22 @@ type SpinnerProps = {
 /// `dots` three pulsing dots; both stay for the gallery's side by sides (BackgroundSpinner.gallery.ts).
 export type SpinnerLook = "track" | "arc" | "dots";
 
-export const Spinner = ({ size = 16, className, style, strokeWidth, loading = false, look = "arc" }: SpinnerProps) => {
+/// The terminal's braille spinner (CmuxNextDesign `BrailleSpinnerImage.frames`), one frame per tenth of a spinner period.
+export const BRAILLE_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
+
+/// The macOS spinner's spokes (CmuxNextDesign `NativeSpinnerImage`, `nativeSteps` 8): the top one solid, each
+/// one after it clockwise fainter, so the stepping turn reads as the native control's.
+const NATIVE_SPOKES = Array.from({ length: 8 }, (_, i) => ({ angle: i * 45, opacity: 1 - i / 8 }));
+
+export const Spinner = (props: SpinnerProps) => {
+  // Settings > Loading Indicator > Indicator style (appearance.statusIndicator.style). The default arc keeps the
+  // drawing below as it was; the gallery's dots are a look of their own and stay.
+  const indicator = useStatusIndicatorStyle();
+  if (indicator !== "arc" && props.look !== "dots") return <StyledSpinner {...props} indicator={indicator} />;
+  return <WorkingMark {...props} />;
+};
+
+const WorkingMark = ({ size = 16, className, style, strokeWidth, loading = false, look = "arc" }: SpinnerProps) => {
   // The ring takes the line icons' weight (iconSize.ts ICON_STROKE) so it sits with the clock and terminal beside it.
   const weight = strokeWidth ?? (look === "track" ? 1.25 : 1.5);
   return (
@@ -63,3 +79,49 @@ export const Spinner = ({ size = 16, className, style, strokeWidth, loading = fa
     </svg>
   );
 };
+
+/// The working mark in a style other than the default arc: the native spokes stepping round, a pulsing dot, the
+/// braille frames, or nothing (the slot keeps its size so the row does not shift).
+const StyledSpinner = ({
+  size = 16,
+  className,
+  style,
+  loading = false,
+  indicator,
+}: SpinnerProps & { indicator: Exclude<StatusIndicatorStyle, "arc"> }) => (
+  <svg
+    className={`cv-spinner${className ? ` ${className}` : ""}`}
+    style={style}
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    aria-hidden="true"
+    data-working={loading ? undefined : ""}
+    data-spinner-style={indicator}
+  >
+    {indicator === "native" &&
+      NATIVE_SPOKES.map(({ angle, opacity }) => (
+        <path
+          key={angle}
+          className="cv-spinner__native-spoke"
+          d="M8 1.75v3"
+          transform={`rotate(${angle} 8 8)`}
+          stroke="currentColor"
+          strokeWidth={1.5}
+          strokeLinecap="round"
+          opacity={opacity}
+        />
+      ))}
+    {indicator === "dot" && <circle className="cv-spinner__pulse" cx="8" cy="8" r="3" fill="currentColor" />}
+    {indicator === "braille" && (
+      <g className="cv-spinner__braille">
+        {BRAILLE_FRAMES.map((frame, i) => (
+          <text key={frame} x="8" y={8 + i * 16} textAnchor="middle" dominantBaseline="central" fill="currentColor">
+            {frame}
+          </text>
+        ))}
+      </g>
+    )}
+  </svg>
+);
