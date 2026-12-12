@@ -1,0 +1,17 @@
+{
+  "id": "chat-jump-top-lands",
+  "title": "Jump to top with the swap route lands on the chat's first turn in one motion: never on the oldest row in the list while older turns wait or are on the Mac, with no row put in above after, and held in place (nothing moves) while the first page is still coming",
+  "source": ["report:aziz-2026-12-11"],
+  "kit": ["CmuxMobileAgentChatTests/ChatJumpToTopOlderPageTests"],
+  "ui": ["ChatJumpTopLandsUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatTranscriptList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatJumpTop.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatScrollBench.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/StressCodexMac.swift",
+    "cmux-next-ios/UITests/ChatJumpTopLandsUITests.swift"
+  ]
+}

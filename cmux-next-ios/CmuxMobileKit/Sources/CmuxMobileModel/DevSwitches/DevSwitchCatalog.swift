@@ -57,12 +57,14 @@ extension DevSwitches {
         .paletteStyle,
         .workspacesKnob,
         .tabsPageMenu,
+        .chatJumpTop,
         .debugCaretTrace,
         .chatIndicator,
         .tabsHiddenPause,
         .workspacesDeflate,
         .workspacesOmitEmpty,
         .workspacesSlim,
+        .tabsHiddenPause,
         .terminalDeflateStream,
     ]
 }
