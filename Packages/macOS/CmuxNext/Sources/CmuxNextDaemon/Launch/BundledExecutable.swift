@@ -38,6 +38,20 @@ public final class BundledExecutable: Sendable {
         BundledExecutable(resources: resources, name: "cmux", work: work, override: environment[DaemonLauncher.binaryOverrideKey])
     }
 
+    /// The app's side-by-side `cmuxd` v2 microkernel daemon binary: `CMUX_NEXT_DAEMON_V2_BIN` when set,
+    /// else `<Resources>/bin/cmuxd`.
+    public static func cmuxd(resources: URL?, work: BackgroundWork,
+                             environment: [String: String] = ProcessInfo.processInfo.environment) -> BundledExecutable {
+        BundledExecutable(resources: resources, name: "cmuxd", work: work, override: environment["CMUX_NEXT_DAEMON_V2_BIN"])
+    }
+
+    /// The app's thin schema-driven `cmuxd-cli` binary: `CMUX_NEXT_DAEMON_V2_CLI_BIN` when set,
+    /// else `<Resources>/bin/cmuxd-cli`.
+    public static func cmuxdCLI(resources: URL?, work: BackgroundWork,
+                                environment: [String: String] = ProcessInfo.processInfo.environment) -> BundledExecutable {
+        BundledExecutable(resources: resources, name: "cmuxd-cli", work: work, override: environment["CMUX_NEXT_DAEMON_V2_CLI_BIN"])
+    }
+
     /// The executable, or nil when this build does not carry it. The first call reads the file system on the
     /// files lane; later calls answer at once. A read the caller's cancel dropped is not kept.
     public func resolve() async -> URL? {

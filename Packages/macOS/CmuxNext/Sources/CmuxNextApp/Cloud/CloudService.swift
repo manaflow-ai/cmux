@@ -215,7 +215,7 @@ final class CloudService {
             guard let connection = local?.connection else { return }
             provider.handle(event) { result in _ = try await connection.request(result) }
         }
-        observers.append(Task { await CloudCredentialRegistration.follow(local.store, connection: { [weak local] in local?.connection }, provider: provider) })
+        observers.append(Task { await CloudCredentialRegistration.follow(local.store, connection: { [weak local] in local?.supports("apps-v1") == true ? local?.connection : nil }, provider: provider) })
     }
 
     func readPlan(account: [String?]? = nil) {

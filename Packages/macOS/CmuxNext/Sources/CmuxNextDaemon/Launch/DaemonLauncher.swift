@@ -288,8 +288,11 @@ public struct DaemonLauncher: Sendable {
 
     // MARK: - Resolution
 
-    /// `CMUX_NEXT_TUI_BIN`, then `Contents/Resources/bin/cmux-tui`.
+    /// `CMUX_NEXT_DAEMON_V2_BIN`/`bin/cmuxd` by default, or `CMUX_NEXT_TUI_BIN`/`bin/cmux-tui` when `CMUX_NEXT_DAEMON_V1=1`.
     public static func resolveBinary(bundle: Bundle, environment: [String: String]) throws -> URL {
+        if CmuxDaemonV2Bridge.isV2PrimaryEnabled(environment: environment) {
+            return try CmuxDaemonV2Bridge.resolveV2Binary(bundle: bundle, environment: environment)
+        }
         var searched: [String] = []
         let fileManager = FileManager.default
         if let override = environment[binaryOverrideKey], !override.isEmpty {
@@ -313,12 +316,9 @@ public struct DaemonLauncher: Sendable {
         URL(fileURLWithPath: path).pathComponents.contains("org.sparkle-project.Sparkle")
     }
 
-    /// True when `binary` is `bundle`'s `Contents/Resources/bin/cmux-tui`.
+    /// True when `binary` is `bundle`'s bundled `bin/cmuxd` or `bin/cmux-tui`.
     static func isBundledBinary(_ binary: URL, bundle: Bundle) -> Bool {
-        guard let resources = bundle.resourceURL else { return false }
-        let bundled = resources.appendingPathComponent("bin/cmux-tui")
-        return binary.standardizedFileURL.resolvingSymlinksInPath().path
-            == bundled.standardizedFileURL.resolvingSymlinksInPath().path
+        CmuxDaemonV2Bridge.isBundledDaemonBinary(binary, bundle: bundle)
     }
 
     /// The untagged channel builds (bundle id to channel), each with its own

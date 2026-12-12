@@ -8,6 +8,67 @@ mod build_support;
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let target = env::var("TARGET").unwrap();
+
+    println!("cargo:rerun-if-env-changed=CMUX_GHOSTTY_VT_ARCHIVE");
+    println!("cargo:rerun-if-env-changed=CMUX_GHOSTTY_VT_BINDINGS");
+
+    // Fast path: reuse a prebuilt, target-matched libghostty-vt static archive
+    // (and optional prebuilt bindings.rs) provided by CI CAS or local cache.
+    if let Ok(archive_env) = env::var("CMUX_GHOSTTY_VT_ARCHIVE")
+        && !archive_env.is_empty()
+    {
+        let archive_src = PathBuf::from(&archive_env);
+        if archive_src.is_file() {
+            emit_cargo_path_directive("rerun-if-changed", &archive_src);
+            let lib_dir = out_dir.join("ghostty-vt").join("lib");
+            std::fs::create_dir_all(&lib_dir)
+                .unwrap_or_else(|e| panic!("failed to create {}: {e}", lib_dir.display()));
+            if target.contains("windows") {
+                let dst_name = if target.contains("windows-gnu") {
+                    "libghostty-vt-static.a"
+                } else {
+                    "ghostty-vt-static.lib"
+                };
+                let dst = lib_dir.join(dst_name);
+                std::fs::copy(&archive_src, &dst).unwrap_or_else(|e| {
+                    panic!("failed to copy {} to {}: {e}", archive_src.display(), dst.display())
+                });
+                emit_cargo_path_directive("rustc-link-search=native", &lib_dir);
+                println!("cargo:rustc-link-lib=static=ghostty-vt-static");
+            } else {
+                let dst = lib_dir.join("libghostty-vt.a");
+                std::fs::copy(&archive_src, &dst).unwrap_or_else(|e| {
+                    panic!("failed to copy {} to {}: {e}", archive_src.display(), dst.display())
+                });
+                emit_cargo_path_directive("rustc-link-search=native", &lib_dir);
+                println!("cargo:rustc-link-lib=static=ghostty-vt");
+            }
+
+            if let Ok(bindings_env) = env::var("CMUX_GHOSTTY_VT_BINDINGS")
+                && !bindings_env.is_empty()
+            {
+                let bindings_src = PathBuf::from(&bindings_env);
+                if bindings_src.is_file() {
+                    emit_cargo_path_directive("rerun-if-changed", &bindings_src);
+                    std::fs::copy(&bindings_src, out_dir.join("bindings.rs")).unwrap_or_else(|e| {
+                        panic!("failed to copy {} to bindings.rs: {e}", bindings_src.display())
+                    });
+                    return;
+                }
+            }
+
+            let ghostty_dir = match env::var("CMUX_GHOSTTY_SRC") {
+                Ok(p) if !p.is_empty() => PathBuf::from(p),
+                _ => manifest_dir.join("../../../ghostty-next"),
+            };
+            let ghostty_dir = require_vt_source(&ghostty_dir);
+            println!("cargo:rerun-if-env-changed=CMUX_GHOSTTY_SRC");
+            emit_cargo_path_directive("rerun-if-changed", &ghostty_dir.join("include"));
+            generate_bindings(&ghostty_dir, &out_dir);
+            return;
+        }
+    }
 
     // libghostty-vt comes from the `ghostty-next` submodule at the cmux repo
     // root (manaflow-ai/ghostty-next: upstream libghostty-vt with the snapshot
@@ -80,7 +141,6 @@ fn main() {
         env::var("CI").ok().as_deref(),
     );
     let prefix = out_dir.join("ghostty-vt");
-    let target = env::var("TARGET").unwrap();
     let host = env::var("HOST").unwrap();
     let mut command = Command::new(&zig);
     command

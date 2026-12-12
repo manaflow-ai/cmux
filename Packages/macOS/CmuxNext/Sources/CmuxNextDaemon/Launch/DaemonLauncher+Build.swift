@@ -59,9 +59,10 @@ extension DaemonLauncher {
         return try await bundledBuildCommit().map { DaemonBuildStamp(commit: $0, id: nil) }
     }
 
-    /// `<bin>/cmux-tui.version.json` beside `binary` (`bin/cmux-tui`, a link to `bin/cmux`).
+    /// `<bin>/cmuxd.version.json` for `cmuxd`, or `<bin>/cmux-tui.version.json` for `cmux-tui`.
     static func buildStampFile(beside binary: URL) -> URL {
-        binary.deletingLastPathComponent().appendingPathComponent("cmux-tui.version.json")
+        let name = binary.lastPathComponent == "cmuxd" ? "cmuxd.version.json" : "cmux-tui.version.json"
+        return binary.deletingLastPathComponent().appendingPathComponent(name)
     }
 
     /// The packaged `--version --json` of `binary`; nil when there is no file or it does not parse.

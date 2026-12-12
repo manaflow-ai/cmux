@@ -224,6 +224,9 @@ public struct LaunchIdentity: Sendable, Equatable {
     /// names it for a fence experiment. Kept through the strip like ``inTreePagesKey``; another cmux's goes.
     public static let resizeFenceOverrideKey = "CMUX_CEF_RESIZE_FENCE_MS"
 
+    /// `cmuxd` v2 launch knobs allowed through the inherited-environment strip.
+    public static let daemonV2Keys = ["CMUX_DAEMON_V2", "CMUX_DAEMON_V1", "CMUXD_SOCKET_PATH", "CMUXD_STATE_DIR"]
+
     /// Whether this launch ignores every layer: the argument, the variable set to anything but
     /// empty, `0`, `false` or `no`, or Option and Shift held as the app starts (`keysHeld`).
     public static func ignoresCustomizations(arguments: [String] = ProcessInfo.processInfo.arguments,
@@ -255,7 +258,8 @@ public struct LaunchIdentity: Sendable, Equatable {
             if key == disableAutoUpdateKey || key == devKeepHelpersKey { return false }
             if key == captureShellHomeKey, isDebugBuild, !fromOtherCmux { return false }
             if key == liveCodeDirKey || key == noCustomizationsKey || key == egressModeKey || key == traceFileKey
-                || key == inTreePagesKey || key == resizeFenceOverrideKey, !fromOtherCmux { return false }
+                || key == inTreePagesKey || key == resizeFenceOverrideKey
+                || daemonV2Keys.contains(key), !fromOtherCmux { return false }
             if cloudSelectionKnobs.contains(key) { return fromOtherCmux && !namesThisApp }
             if key.hasPrefix("CMUX_NEXT_") { return fromOtherCmux && stateRootKnobs.contains(key) }
             if key.hasPrefix("CMUX") { return true }

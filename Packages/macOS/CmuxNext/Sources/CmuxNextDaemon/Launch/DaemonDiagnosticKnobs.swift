@@ -28,6 +28,7 @@ public nonisolated struct DaemonDiagnosticKnobs: Sendable, Equatable {
         ("CMUX_NEXT_TUI_TERMINAL_HOST_MODEL", "CMUX_TUI_TERMINAL_HOST_MODEL"),
         ("CMUX_NEXT_TUI_RDS_INPUT", inputLaneDaemonName),
         ("CMUX_NEXT_TUI_CLIENT_SEND_BUFFER", "CMUX_TUI_CLIENT_SEND_BUFFER"),
+        ("CMUX_NEXT_DAEMON_V2", "CMUX_DAEMON_V2"),
         ("CMUX_NEXT_HOLDER_TEST_OPENPTY_FAILURES", "CMUX_HOLDER_TEST_OPENPTY_FAILURES"),
     ]
 

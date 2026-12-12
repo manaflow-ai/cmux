@@ -1,0 +1,28 @@
+[package]
+name = "cmuxd-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Cross-platform thin schema-driven CLI for cmuxd v2 with zero clap derive bloat"
+
+[lib]
+name = "cmuxd_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cmuxd-cli"
+path = "src/main.rs"
+
+[dependencies]
+cmuxd-net.workspace = true
+cmuxd-proto.workspace = true
+cmuxd-rpc.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "time"] }
+
+[dev-dependencies]
+cmuxd = { path = "../cmuxd" }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }

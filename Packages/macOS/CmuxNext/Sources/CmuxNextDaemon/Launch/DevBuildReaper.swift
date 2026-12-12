@@ -19,8 +19,9 @@ public struct DevBuildReaper: Sendable, Equatable {
     /// The NEXT DEV daily, a Release build people run as their app.
     static let dailyTag = "next"
     static let tool = "Contents/Resources/bin/cmux-tui"
+    static let toolV2 = "Contents/Resources/bin/cmuxd"
 
-    /// The bundled `cmux-tui`.
+    /// The bundled daemon binary (`cmuxd` v2 when v2 primary is active, else `cmux-tui`).
     public let executable: URL
     /// The app bundle whose tree it ends.
     public let bundle: URL
@@ -37,7 +38,8 @@ public struct DevBuildReaper: Sendable, Equatable {
         else { return nil }
         let tag = String(bundleIdentifier.dropFirst(Self.developmentBundlePrefix.count))
         guard !tag.isEmpty, tag != Self.dailyTag, bundleURL.pathExtension == "app" else { return nil }
-        let executable = bundleURL.appendingPathComponent(Self.tool)
+        let rel = CmuxDaemonV2Bridge.isV2PrimaryEnabled(environment: environment) ? Self.toolV2 : Self.tool
+        let executable = bundleURL.appendingPathComponent(rel)
         guard isExecutable(executable.path) else { return nil }
         self.executable = executable
         self.bundle = bundleURL

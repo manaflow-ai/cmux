@@ -1,0 +1,27 @@
+[package]
+name = "cmuxd-term"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Cross-platform isolated PTY and pluggable TerminalScreen runtime for cmuxd v2"
+
+[features]
+default = []
+# Strictly isolated optional Ghostty VT backend (zero leakage into any other cmuxd crate).
+ghostty = ["dep:ghostty-vt"]
+
+[dependencies]
+base64.workspace = true
+cmux-terminal-sizing = { path = "../../../cmux-tui/crates/cmux-terminal-sizing" }
+cmuxd-proto.workspace = true
+flate2.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync", "time"] }
+ghostty-vt = { path = "../../../cmux-tui/crates/ghostty-vt", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

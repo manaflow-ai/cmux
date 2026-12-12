@@ -1,0 +1,13 @@
+[package]
+name = "cmuxd-kernel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Pure, deterministic, I/O-free event-sourced microkernel for cmuxd v2"
+
+[dependencies]
+cmuxd-proto.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true

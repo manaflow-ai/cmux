@@ -13,6 +13,11 @@ struct DevBuildReaperTests {
     @Test func aTaggedDevBuildStartsIt() throws {
         let reaper = try #require(Self.reaper("com.cmuxterm.app.debug.55842-quit-reaps"))
         #expect(reaper.tag == "55842-quit-reaps")
+        #expect(reaper.executable.path == "/Users/me/dev-builds/t/cmux DEV t.app/Contents/Resources/bin/cmuxd")
+    }
+
+    @Test func v1EscapeHatchSelectsLegacyTuiReaper() throws {
+        let reaper = try #require(Self.reaper("com.cmuxterm.app.debug.t", environment: ["CMUX_NEXT_DAEMON_V1": "1"]))
         #expect(reaper.executable.path == "/Users/me/dev-builds/t/cmux DEV t.app/Contents/Resources/bin/cmux-tui")
     }
 
@@ -32,7 +37,7 @@ struct DevBuildReaperTests {
         let reaper = try #require(Self.reaper("com.cmuxterm.app.debug.t"))
         let arguments = reaper.arguments(appPID: 4242, log: "/tmp/r.log")
         #expect(arguments == ["-c", #"set -m; "$@" >>"$0" 2>&1 </dev/null &"#, "/tmp/r.log",
-                              "/Users/me/dev-builds/t/cmux DEV t.app/Contents/Resources/bin/cmux-tui",
+                              "/Users/me/dev-builds/t/cmux DEV t.app/Contents/Resources/bin/cmuxd",
                               "__dev-reaper", "--app-pid", "4242", "--bundle", "/Users/me/dev-builds/t/cmux DEV t.app",
                               "--bundle-id", "com.cmuxterm.app.debug.t"])
     }
