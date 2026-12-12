@@ -156,7 +156,7 @@ public final class UpdaterService {
     /// Whether the windows hold unsaved documents (set by the App): such a relaunch stays plain, so its quit asks on screen.
     @ObservationIgnored public var hasUnsavedDocuments: (() -> Bool)?
     /// The relaunch under way opens the installed build beside this copy (``relaunchInstalled(_:)``).
-    @ObservationIgnored var relaunchesBesideNow = false
+    @ObservationIgnored public internal(set) var relaunchesBesideNow = false
     /// Restart to Update was taken and the app has not relaunched yet (Sparkle's install, the quit): the
     /// card reads Installing… and stays clickable, and a repeat click installs again. Leo 2026-11-29: "restart to update is
     /// sometimes unresponsive/i click and it doesnt seem to do anything". Cleared when the phase leaves

@@ -40,6 +40,11 @@ enum DebugUpdater {
             services.updater.updaterWillRelaunchApplication()
             terminate()
             return .object(["relaunching": true])
+        case "simulateRelaunch":
+            // The update relaunch into the installed build (Restart to Update's, `cmux app relaunch`'s): beside this copy
+            // first unless CMUX_NEXT_UPDATE_HANDOFF=0 (RFD 0082 path 1); scripts/cmux-next/update-handoff-bench.py.
+            services.updater.simulateUpdateRelaunch()
+            return .object(["relaunching": true, "beside": .bool(services.updater.relaunchesBesideNow)])
         case "stage":
             let staged = UpdateSimulation.stageSample(services.updater, version: params["version"]?.stringValue, changes: params["changes"]?.doubleValue)
             return .object(["staged": .string(staged.version), "changes": JSONValue(staged.changes)])
