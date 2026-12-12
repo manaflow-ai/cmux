@@ -22,6 +22,7 @@ from nightly_workflow_text import nightly_text, write_out_step_aliases
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
 TEXT = write_out_step_aliases(nightly_text())
+SCALAR_ANCHORS = dict(re.findall(r"^ +[A-Z_]+: &([\w-]+) (.+)$", TEXT, re.M))
 FOUR = ["appcast-arm64.xml", "appcast-x86_64.xml", "appcast-universal.xml", "appcast.xml"]
 
 
@@ -169,6 +170,10 @@ def build_env(body, outputs):
     for key, value in re.findall(r"^ +([A-Z_]+): (.+)$", body, re.M):
         if key not in ("NIGHTLY_FAST_BUILD", "NIGHTLY_COMPILE_ARCHS", "CMUX_NEXT_ACPMUX_ARCHS"):
             continue
+        if value.startswith("*"):
+            value = SCALAR_ANCHORS[value[1:]]
+        elif value.startswith("&"):
+            _, value = value.split(maxsplit=1)
         value = value.strip('"')
         match = re.fullmatch(r"\$\{\{ needs\.decide\.outputs\.([a-z_]+) \}\}", value)
         values[key] = str(outputs.get(match[1], "")) if match else value
