@@ -295,7 +295,6 @@ class PrePushGateTests(unittest.TestCase):
             "scripts/merge-baseline.py",
             "scripts/merge-daemon-capabilities.py",
             "scripts/merge-insertions.py",
-            "scripts/merge-workflow-overlay-if.py",
             "scripts/merge-cargo-lock.py",
             # The ci-infra-overlay `if` merge driver the installer copies (install-git-hooks.sh).
             "scripts/merge-workflow-overlay-if.py",
