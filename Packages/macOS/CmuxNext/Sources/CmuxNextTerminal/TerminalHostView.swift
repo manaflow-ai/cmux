@@ -325,7 +325,7 @@ public final class TerminalHostView: NSView {
     private func makeScroller() -> TerminalScroller {
         let scroller = TerminalScroller()
         scroller.onStyleChange = { [weak self] in self?.needsLayout = true }
-        scroller.onScrollToRow = { [weak self] row in _ = self?.current?.performBindingAction("scroll_to_row:\(row)") }
+        scroller.onScrollToRow = { [weak self] row in _ = self?.current?.performBindingAction(.scrollToRow, "\(row)") }
         scroller.onWheel = { [weak self] event in self?.current?.scrollWheel(with: event) }
         self.scroller = scroller
         // Above the surface and a held frame, below the accessory, the status label and the overlays.

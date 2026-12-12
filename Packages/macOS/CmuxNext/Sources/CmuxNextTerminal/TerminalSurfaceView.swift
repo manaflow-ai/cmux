@@ -741,18 +741,6 @@ public final class TerminalSurfaceView: NSView {
 
     // MARK: Binding actions
 
-    /// Runs a Ghostty binding action such as `copy_to_clipboard` or
-    /// `search:foo` (ghostty.h:1665).
-    @discardableResult
-    public func performBindingAction(_ action: String) -> Bool {
-        guard let surface else { return false }
-        return clipboardRequests.asUserClipboardWrite {
-            action.withCString { pointer in
-                ghostty_surface_binding_action(surface, pointer, UInt(action.utf8.count))
-            }
-        }
-    }
-
     public var hasSelection: Bool {
         guard let surface else { return false }
         return ghostty_surface_has_selection(surface)

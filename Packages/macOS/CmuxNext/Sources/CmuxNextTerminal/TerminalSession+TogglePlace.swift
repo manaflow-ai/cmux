@@ -29,7 +29,7 @@ extension TerminalSession {
 
     /// Scrolls row `row` to the viewport's top, or to the newest rows for nil.
     public func togglePlaceScroll(toRow row: Int?) {
-        _ = surfaceView.performBindingAction(row.map { "scroll_to_row:\($0)" } ?? "scroll_to_bottom")
+        _ = surfaceView.performBindingAction(row == nil ? .scrollToBottom : .scrollToRow, row.map { "\($0)" })
     }
 }
 
