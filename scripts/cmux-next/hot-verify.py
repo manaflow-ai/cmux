@@ -825,7 +825,7 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
         # cat-files and is-ancestor, with no merge base, lag, gap or diff to ask git about.
         out = {"source": src["marker_source"], "head": head, "marker_sha": head, "base": base, "fork": head,
                "layers": [], "needs_build": False, "build": {}, "changed": [],
-               "notes": src["notes"] + ["the app already contains SHA"]}
+               "notes": src["notes"] + ["the app already contains SHA"], "flow": None}
         if src.get("pr"):
             out["pr"] = src["pr"]
         out["fleet_app"] = can_build_swift_app(out)
