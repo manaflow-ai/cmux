@@ -90,11 +90,24 @@ final class HomeTurnStatusView: NSView {
         guard details != shown else { return }
         shown = details
         for v in stack.arrangedSubviews { stack.removeArrangedSubview(v); v.removeFromSuperview() }
-        let title = label(CmuxStrings.turnTitle, size: 12, weight: .semibold, color: .labelColor)
-        let total = label(CmuxStrings.turnTotal(Self.duration(details.total)), size: 11, weight: .regular, color: .secondaryLabelColor)
+        let heading = details.isCompleted ? "Completed turn" : CmuxStrings.turnTitle
+        let title = label(heading, size: 12, weight: .semibold, color: .labelColor)
+        let total = label(CmuxStrings.turnTotal(Self.duration(details.total)), size: 11, weight: .regular, color: .secondaryLabelColor, mono: true)
         addRow(title, total)
+        if !details.thoughts.isEmpty {
+            let thoughtsHeading = label("Thinking", size: 10, weight: .medium, color: .tertiaryLabelColor)
+            stack.addArrangedSubview(thoughtsHeading)
+            for thought in details.thoughts.suffix(6) {
+                let thoughtLabel = label(thought, size: 11, weight: .regular, color: .secondaryLabelColor)
+                thoughtLabel.lineBreakMode = .byTruncatingTail
+                thoughtLabel.setHomeToolTip(thought)
+                stack.addArrangedSubview(thoughtLabel)
+                thoughtLabel.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor, constant: -(stack.edgeInsets.left + stack.edgeInsets.right)).isActive = true
+            }
+        }
         for step in details.steps.suffix(Self.visibleRows) {
-            let line = label(step.line, size: 11, weight: step.running ? .medium : .regular,
+            let prefix = step.running ? "● " : "✓ "
+            let line = label(prefix + step.line, size: 11, weight: step.running ? .medium : .regular,
                              color: step.running ? .labelColor : .secondaryLabelColor)
             line.lineBreakMode = .byTruncatingTail
             line.setHomeToolTip(step.line)
