@@ -11,17 +11,23 @@ import Testing
         DeviceHub(client: makeClient(stub, identity: me), secrets: secrets, deviceName: "Studio", now: fixedNow)
     }
 
-    #if DEBUG
-    @Test func cloudScreenHostsAreNotPersonalDevices() {
-        let hub = DeviceHub.fixture(devices: [
-            .init(id: "vm", name: "Build", platform: .linux, kind: "linux-desktop", online: true),
-            .init(id: "old", name: "Offline", platform: .linux, kind: "cloud"),
-            .init(id: "desk", name: "Cloud", platform: .linux, kind: "linux-desktop", online: true),
-        ])
+    // Through the hub's own list fetch (no DEBUG-only fixture), so the test runs in every build mode.
+    @Test func cloudScreenHostsAreNotPersonalDevices() async {
+        let me = self.me
+        let stub = StubHub { request in
+            if request.url.path == "/v1/auth/stack" { return (200, #"{"session":"hub-session","userId":"u","expiresAt":1800003600000}"#) }
+            if request.method == "POST" { return (200, #"{"device":{"id":"\#(me.id)","name":"Studio"}}"#) }
+            return (200, #"{"devices":[{"id":"vm","name":"Build","platform":"linux","kind":"linux-desktop","online":true},"#
+                + #"{"id":"old","name":"Offline","platform":"linux","kind":"cloud"},"#
+                + #"{"id":"desk","name":"Cloud","platform":"linux","kind":"linux-desktop","online":true}]}"#)
+        }
+        let hub = DeviceHub(client: makeClient(stub, identity: me), socket: DeviceHubSocket(connector: FakeConnector([])),
+                            secrets: MemoryRelaySecretStore(), deviceName: "Studio", now: fixedNow)
+        await hub.start()
         #expect(hub.otherDevices(excludingCloud: ["vm"]).map(\.id) == ["desk"])
         #expect(hub.otherDevices.count == 3)
+        hub.stop()
     }
-    #endif
 
     @Test func aDevicesPushRefetchesTheDevices() async {
         let me = self.me, phone = self.phone
