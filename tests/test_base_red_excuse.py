@@ -18500,6 +18500,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "classic-api-guard.yml", "cmux-next-batch.yml", "cmux-next-car-guards.yml",
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",
             "release-rails.yml", "repair-nightly-appcast-content-types.yml", "risk-tier-tests.yml",
+            # Proves the ci-infra overlay action lays one stable scripts/ci and tests revision, so its red reads the action placement.
+            "ci-infra-lay-smoke.yml",
             # Simulates the pull request's nightly workflow and checks the CI-scripts ref it names.
             "nightly-sim.yml",
             # The bundle-size budget (scripts/cmux-next/bundle-size-pr.py): reads the pull request's own diff and body.

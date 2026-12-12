@@ -18,6 +18,36 @@ from typing import Optional
 
 TERM_GRACE_SECONDS = 5.0
 KILL_REAP_SECONDS = 1.0
+CGROUP_ROOT = Path("/sys/fs/cgroup")
+PROC_CGROUP = Path("/proc/self/cgroup")
+
+
+def usable_cpus(proc_cgroup: Path = PROC_CGROUP, cgroup_root: Path = CGROUP_ROOT) -> int:
+    """The CPUs this process may run on: its affinity set, under every cgroup v2 cpu.max quota on its path (a pool
+    slot's cmux-ci.slice CPUQuota), not the host's thread count os.cpu_count() reads. Size worker pools with this:
+    a two-slot 8-vCPU pool VM reports 8 to each slot, and steps that each took os.cpu_count() workers ran 32+ test
+    processes at once and hit their budgets with exit 124 (cmux#81673 job 150752143446, cmux-infra#6550). A Mac, or a
+    host with no cgroup v2, gets its affinity or os.cpu_count()."""
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        rel = next(line.split(":", 2)[2] for line in proc_cgroup.read_text().splitlines() if line.startswith("0::"))
+    except (OSError, StopIteration, IndexError):
+        return max(1, cpus)
+    node = cgroup_root / rel.strip().lstrip("/")
+    while True:
+        try:
+            quota, period = (node / "cpu.max").read_text().split()[:2]
+            if quota != "max":
+                cpus = min(cpus, max(1, int(quota) // int(period)))
+        except (OSError, ValueError):
+            pass
+        if node == cgroup_root or node.parent == node:
+            break
+        node = node.parent
+    return max(1, cpus)
 
 
 def process_tree(root: int) -> list[tuple[int, str]]:
@@ -216,3 +246,8 @@ def run_bounded(
     if check:
         done.check_returncode()
     return done
+
+
+if __name__ == "__main__":
+    # `python3 -I scripts/ci/ci_process_tree.py` prints usable_cpus(): the shell scripts' worker count.
+    print(usable_cpus())
