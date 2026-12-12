@@ -141,11 +141,16 @@ done
 # acpmux home as a Cloud-serving connection (codex-stub-home.py cloud-login). Without it run 48257106572 refused 9 of
 # 10 Codex moves to Cloud "team unreachable ... not signed in". A refusal is printed and the rows run on as before.
 if [[ ",$harness," == *",codex,"* && -z "$install_fail" ]]; then
-  # The copy's acpmux home: cli-env names it only for a --fresh copy; otherwise the managed install's path is under it.
+  # The copy's acpmux home: cli-env names it only for a --fresh copy; otherwise it is the one the launched app's daemon
+  # uses, ~/.acpmux/builds/BUNDLE-ID under the account's own home. Not the step's $HOME: a fleet step's HOME is its
+  # work folder, which the launched app never sees and whose .acpmux/builds carries the work folder's writable ACL,
+  # so acpmux refused it (run 48315826475: "cloud-login refused codex.import_daemon ... builds has a writable
+  # extended ACL", and the first Codex move to Cloud failed "Codex is not signed in").
   login_home="${ACPMUX_HOME:-}"
   if [[ -z "$login_home" ]]; then
-    login_home="$(tail -n 1 "$out/harness-install-codex.log" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("path") or "")' 2>/dev/null || true)"
-    [[ "$login_home" == */codex-runtime/* ]] && login_home="${login_home%%/codex-runtime/*}" || login_home=""
+    bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null || true)"
+    account_home="$(python3 -c 'import os,pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')"
+    [[ -n "$bundle_id" && -d "$account_home" ]] && login_home="$account_home/.acpmux/builds/$bundle_id"
   fi
   echo "CMM codex Cloud login (home ${login_home:-none}): $(ACPMUX_HOME="$login_home" python3 scripts/measure/codex-stub-home.py cloud-login "$app" 2>&1 | tail -n 1)"
 fi
@@ -172,8 +177,8 @@ if [[ ",$harness," == *",codex,"* && -s "$out/harness-install-codex.log" ]]; the
     # ... under $HOME" with the stub's Codex in $work/codex-home. A cmux-ci step's HOME is its own folder, so the
     # stub's Codex goes in $HOME/.codex there; a HOME whose ~/.codex holds a login or config (a person's Mac) keeps
     # it, and the stub gets the run's own folder (its moves then fail the same way, said in the report).
-    codex_home="$work/codex-home"
-    if [[ ! -e "$HOME/.codex/auth.json" && ! -e "$HOME/.codex/config.toml" ]]; then codex_home="$HOME/.codex"; fi
+    # codex-stub-home.py pick-home: an earlier run's stub sign-in there is reused, a real one never touched.
+    codex_home="$(python3 -I scripts/measure/codex-stub-home.py pick-home "$HOME" "$work")" || codex_home="$work/codex-home"
     echo "CMM codex home: $codex_home"
     codex_home_arg=()
     if stub="$(python3 -I scripts/measure/codex-stub-home.py local "$codex_home" "$out" 2>"$out/codex-stub.err")"; then

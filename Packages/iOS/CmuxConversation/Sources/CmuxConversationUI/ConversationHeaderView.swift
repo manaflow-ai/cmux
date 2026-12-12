@@ -56,7 +56,27 @@ final class ConversationHeaderView: UIView {
             if let label = presentation.avatarAccessibilityLabel { avatarTapButton.accessibilityLabel = label }
             if let hint = presentation.avatarAccessibilityHint { avatarTapButton.accessibilityHint = hint }
             if presentation.leading != oldValue.leading { applyLeading() }
+            if presentation.systemBar != oldValue.systemBar { applySystemBar() }
         }
+    }
+
+    /// How far the header rises above its top safe area: under a host's navigation bar
+    /// (``ConversationHeaderPresentation/systemBar``) the bar's height, so the avatar sits on the
+    /// bar's row between its items, as it sat between the header's own circles.
+    var topLift: CGFloat = 0 {
+        didSet { if topLift != oldValue { setNeedsLayout() } }
+    }
+
+    /// The top the header lays out from: its safe area's, less ``topLift``.
+    private var layoutTop: CGFloat { max(0, safeAreaInsets.top - topLift) }
+
+    /// Under the host's navigation bar (``ConversationHeaderPresentation/systemBar``) the bar's items
+    /// are Back and the trailing control: the header's own glass circles go.
+    private func applySystemBar() {
+        let bar = presentation.systemBar
+        backGlass.isHidden = bar
+        trailingGlass.isHidden = bar
+        setNeedsLayout()
     }
 
     /// Back's chevron, or the host's own leading button (``ConversationHeaderPresentation/leading``).
@@ -287,7 +307,7 @@ final class ConversationHeaderView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let top = safeAreaInsets.top
+        let top = layoutTop
         let margins = sideMargins
         let margin = margins.left
         let hasUnread = !unreadPill.isHidden
@@ -304,7 +324,8 @@ final class ConversationHeaderView: UIView {
         }
 
         trailingGlass.frame = CGRect(x: bounds.width - margins.right - 44, y: top, width: 44, height: 44)
-        trailingButton.frame = trailingGlass.bounds
+        // In a host's bar (``ConversationHeaderPresentation/systemBar``) the bar places it.
+        if trailingButton.superview === trailingGlass.contentView { trailingButton.frame = trailingGlass.bounds }
 
         if isCompact {
             layoutCompact(margin: margin)
@@ -353,11 +374,11 @@ final class ConversationHeaderView: UIView {
     var isCompact: Bool { traitCollection.verticalSizeClass == .compact && traitCollection.userInterfaceIdiom == .phone }
 
     /// The header's height below the safe top: the 92 pt stack, or the
-    /// compact bar's bottom.
+    /// compact bar's bottom, from the top it lays out from (``topLift``).
     var heightBelowSafeTop: CGFloat {
-        guard isCompact else { return Self.contentHeight }
+        guard isCompact else { return layoutTop + Self.contentHeight - safeAreaInsets.top }
         let bar = ConversationHeaderGeometry.compactBarTop
-        return max(safeAreaInsets.top, bar) + ConversationHeaderGeometry.compactBarHeight - safeAreaInsets.top
+        return max(layoutTop, bar) + ConversationHeaderGeometry.compactBarHeight - safeAreaInsets.top
     }
 
     private var avatarShadowScale: CGFloat = 0
@@ -402,7 +423,7 @@ final class ConversationHeaderView: UIView {
         let maxName = max(0, groupCap - ConversationHeaderGeometry.compactAvatarSize - 24 - chevronSize.width)
         let nameSize = CGSize(width: min(nameLabel.bounds.width, maxName), height: ceil(nameLabel.font.lineHeight))
         let layout = ConversationHeaderGeometry.compactLayout(
-            width: bounds.width, safeTop: safeAreaInsets.top, nameSize: nameSize, chevronSize: chevronSize, centerX: centerX
+            width: bounds.width, safeTop: layoutTop, nameSize: nameSize, chevronSize: chevronSize, centerX: centerX
         )
         backGlass.frame.origin.y = layout.barTop
         trailingGlass.frame.origin.y = layout.barTop
@@ -446,49 +467,6 @@ final class ConversationHeaderView: UIView {
         // Pass touches through the empty header area to the transcript.
         let view = super.hitTest(point, with: event)
         return view === self ? nil : view
-    }
-}
-/// Messages' top scroll edge: the transcript washes out toward the
-/// background under the header without blurring. Measured on iOS 26
-/// Messages: a flat 85.5% wash (60% in dark mode) down to 74 pt above the
-/// header's bottom, then an S-shaped ramp that clears 46 pt below it. The
-/// system soft edge effect blurs the whole header height instead, so this
-/// replaces it.
-///
-/// Over a conversation background there is no single color to wash toward
-/// (gradients, animated looks, photos), so the transcript is masked with the
-/// same ramp instead (`TranscriptCollectionView.topFadeHeaderBottom`): its
-/// content fades out and the background itself shows under the header.
-final class ConversationTopEdgeFade: UIView {
-    static let extent = ConversationTopEdgeGeometry.extent
-
-    private let gradient = CAGradientLayer()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        layer.addSublayer(gradient)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        gradient.frame = bounds
-        guard bounds.height > 0 else { return }
-        let color = ConversationTheme.background.resolvedColor(with: traitCollection)
-        let ramp = ConversationTopEdgeGeometry.ramp(height: bounds.height, headerBottom: bounds.height - Self.extent, dark: traitCollection.userInterfaceStyle == .dark)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        gradient.colors = ramp.map { color.withAlphaComponent($0.wash).cgColor }
-        gradient.locations = ramp.map { NSNumber(value: Double($0.location)) }
-        CATransaction.commit()
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        setNeedsLayout()
     }
 }
 #endif

@@ -571,6 +571,11 @@ impl Swap for ExeSwap {
         for k in super::STARTER_SESSION_MARKS {
             successor.env_remove(k);
         }
+        // Nor its starter's turn values and git context (`config::is_caller_scoped_key`): a
+        // daemon an older build started from a git hook hands the successor none of it.
+        for k in crate::config::inherited_caller_scoped_keys() {
+            successor.env_remove(k);
+        }
         // It follows the owner this daemon follows now (a relaunched app adopted after an update,
         // `owner_exit::adopt_if_relaunched`), not the pid this daemon inherited, which an update
         // quit; and it learns the owner's executable, so it can adopt the relaunched app too.
@@ -686,7 +691,7 @@ fn service_restart() -> ServiceRestart {
                 "--user",
                 "restart",
                 "--no-block",
-                crate::cli::daemon_service::SYSTEMD_SERVICE,
+                crate::daemon_service::SYSTEMD_SERVICE,
             ]
             .map(String::from)
             .to_vec(),
@@ -722,7 +727,7 @@ fn service_restart() -> ServiceRestart {
 /// Whether an XPC marker names one of acpmux's launchd jobs.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn is_acpmux_launchd_label(label: &str) -> bool {
-    label == crate::cli::daemon_service::LAUNCHD_LABEL
+    label == crate::daemon_service::LAUNCHD_LABEL
         || label.starts_with(crate::daemon::login_placement::LABEL_PREFIX)
 }
 
@@ -766,7 +771,7 @@ fn launchd_restart_plan(
     // The legacy LaunchAgent has a stable, exact label. If launchctl's GUI output is
     // unavailable or has no parseable pid, keep the old label-specific handoff rather
     // than detaching a second daemon. Hashed LaunchDaemon labels remain fail-closed.
-    if label == crate::cli::daemon_service::LAUNCHD_LABEL && gui_without_pid {
+    if label == crate::daemon_service::LAUNCHD_LABEL && gui_without_pid {
         return ServiceRestart::Command(vec![
             "launchctl".into(),
             "kickstart".into(),

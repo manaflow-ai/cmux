@@ -8,7 +8,7 @@ use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 
 use crate::cli::command::SendNotice;
-use crate::cli::errors::AppError;
+use crate::errors::AppError;
 
 /// A checked notice: `{sender, host?, severity, title, links?}`.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,7 +31,7 @@ pub(crate) fn default_sender(
 ) -> Option<String> {
     let set = |v: Option<String>| v.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
     set(from.map(str::to_owned))
-        .or_else(|| set(env(crate::cli::sender::FROM_ENV)))
+        .or_else(|| set(env(crate::sender::FROM_ENV)))
         .or_else(|| set(env(SESSION_NAME_ENV)))
 }
 

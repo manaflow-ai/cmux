@@ -61,6 +61,10 @@ pub struct Config {
     /// Only a filesystem smaller than this (bytes) keeps a repository cloned partially here
     /// partial-only (`Mirrors::mark_partial_only`, `PARTIAL_ONLY_BELOW`).
     pub partial_only_below: u64,
+    /// Whether a mirror's first fill and full repack wait for a quiet host on an interactive Mac
+    /// (`quiet`). On by default; the proxy's integration tests turn it off so a busy CI Mac's load
+    /// does not hold their small fills (a fleet Mac at load 16.4 on 14 cores, 2026-12-10).
+    pub quiet_gate: bool,
 }
 
 /// The partial-only rule is for a disk a full mirror does not fit beside the machine's own
@@ -99,6 +103,7 @@ impl Config {
             upstream_deadline: UPSTREAM_DEADLINE,
             upstream_cooldown: crate::breaker::COOLDOWN,
             partial_only_below: PARTIAL_ONLY_BELOW,
+            quiet_gate: true,
         }
     }
 }
@@ -259,7 +264,9 @@ impl State {
             probe,
             archives: crate::archive::Archives::default(),
             auth: AuthCache::new(cfg.auth_ttl),
-            mirrors: Mirrors::new(cfg.cache_root.clone()).with_http(http.clone()),
+            mirrors: Mirrors::new(cfg.cache_root.clone())
+                .with_http(http.clone())
+                .with_quiet_gate(cfg.quiet_gate),
             stats: Arc::new(Stats::default()),
             crate_stats: crate::crates::CrateStats::default(),
             cfg,

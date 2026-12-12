@@ -248,11 +248,11 @@ CefRefPtr<CefRequestContext> ExistingRequestContext(const std::string& cache_pat
 }
 
 static void ForkObserver(void*, int event, int window_id, int browser_id, int a) {
-  // A tab that had no URL at its creation (a Command-click's), inserted: who opened it and how (CMUX_SHIM_POPUP with request -1), before the
-  // insertion that places it (CEFOrphanTabs.placeUnplaced).
+  // A tab with no URL at creation (Command-click): match opener/disposition and inherit its navigation guard before insertion.
   if (event == 0) {
     std::string features, url;
     if (const int64_t created = TakeInsertedCreatedBy(browser_id, &features, &url)) {
+      InheritNavigationGuard(browser_id, static_cast<int>(created >> 32));
       Emit(CMUX_SHIM_POPUP, browser_id, -1, window_id, created, url, features);
     }
   }

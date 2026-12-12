@@ -63,7 +63,7 @@ eval "$("$side" cli-env "$name")"
 acpmux="$(find "$copy/Contents" -type f \( -name 'cmux-tui-acpmux' -o -name 'acpmux' \) -perm -u+x | head -1)"
 [[ -x "$acpmux" ]] || { echo "HLW no acpmux CLI in the app"; find "$copy/Contents" -maxdepth 3 -type f -perm -u+x | head -20; exit 3; }
 echo "HLW acpmux $acpmux"
-"$side" launch "$name" --front >>"$out/side.log" 2>&1 || { echo "HLW side launch failed"; exit 3; }
+"$side" launch "$name" --front -- --skip-onboarding >>"$out/side.log" 2>&1 || { echo "HLW side launch failed"; exit 3; }
 sleep 8
 
 cua="$root/scripts/measure/first-run-setup-walk-cua.py"
@@ -152,7 +152,7 @@ walk() {
 
 walk fresh
 # The existing profile: what the fresh pass left (profiles, tokens, a restarted app), walked again.
-"$side" stop "$name" >>"$out/side.log" 2>&1; "$side" launch "$name" --front >>"$out/side.log" 2>&1; sleep 8
+"$side" stop "$name" >>"$out/side.log" 2>&1; "$side" launch "$name" --front -- --skip-onboarding >>"$out/side.log" 2>&1; sleep 8
 walk existing
 
 if command -v ffmpeg >/dev/null 2>&1 && ls "$out"/shots/*.png >/dev/null 2>&1; then

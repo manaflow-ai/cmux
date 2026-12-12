@@ -234,6 +234,9 @@
       "Browser tabs reach the machine's loopback services over a dedicated",
       "connection (`LoopbackForwardClient`, plans/cmux-next/remote-localhost.md)."
     ]},
+    {"case": "remoteEgress", "wire": "remote-egress-v1", "tier": "optional", "doc": [
+      "Browser tabs in a remote workspace may proxy non-loopback destinations through the remote machine (`LoopbackForwardClient`, `CloudBrowserEgress`)."
+    ]},
     {"case": "browserRuntime", "wire": "browser-runtime-v1", "tier": "optional", "doc": [
       "The daemon starts the remote browser host on its machine",
       "(`browser-runtime-*`, cx-2cob slice 2); the app reaches it through",
