@@ -104,11 +104,10 @@ pub(super) struct Word {
 pub(super) fn words(args: &[String], takes: &[&str]) -> Vec<Word> {
     let mut out = Vec::new();
     let mut i = 0;
-    while i < args.len() {
-        let arg = args[i].as_str();
+    while let Some(arg) = args.get(i).map(String::as_str) {
         i += 1;
         if arg == "--" {
-            out.extend(args[i..].iter().enumerate().map(|(j, a)| Word {
+            out.extend(args.get(i..).unwrap_or_default().iter().enumerate().map(|(j, a)| Word {
                 flag: None,
                 value: a.clone(),
                 at: i + j,
@@ -148,12 +147,12 @@ pub(super) fn words(args: &[String], takes: &[&str]) -> Vec<Word> {
             continue;
         }
         let chars: Vec<char> = arg.chars().collect();
-        for j in 1..chars.len() {
-            let flag = format!("-{}", chars[j]);
+        for (j, ch) in chars.iter().enumerate().skip(1) {
+            let flag = format!("-{ch}");
             if !takes.contains(&flag.as_str()) {
                 continue;
             }
-            let rest: String = chars[j + 1..].iter().collect();
+            let rest: String = chars.get(j + 1..).unwrap_or_default().iter().collect();
             if rest.is_empty() {
                 out.push(Word {
                     flag: Some(flag),
@@ -262,7 +261,9 @@ pub(super) async fn check(args: &[String], cwd: Option<&str>) -> Result<Target, 
         .enumerate()
         .position(|(i, a)| a == "--" && !values.contains(&i))
         .unwrap_or(args.len());
-    let acks: Vec<usize> = (0..end).filter(|i| args[*i] == ACK && !values.contains(i)).collect();
+    let acks: Vec<usize> = (0..end)
+        .filter(|i| args.get(*i).map(String::as_str) == Some(ACK) && !values.contains(i))
+        .collect();
     if acks.len() > 1 {
         return Err(refused(&format!("duplicate acknowledgement; next: supply {ACK} once")));
     }
