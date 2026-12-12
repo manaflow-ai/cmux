@@ -109,6 +109,7 @@ final class ChatSendFlightView: UIView {
     }
 
     private func add(key: String, to layer: CALayer, from: CGFloat, to: CGFloat, easing: ChatSendMotion.Easing, sentAt: CFTimeInterval) {
+        // motion: allow the flight view exists only when Reduce Motion is off (ChatKeyboardDock makes it under `!reducesMotion()`)
         let animation = CABasicAnimation(keyPath: key)
         animation.fromValue = from
         animation.toValue = to
