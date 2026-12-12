@@ -217,6 +217,31 @@ fn compare_reads_two_doctor_reports() {
 
 #[test]
 fn perf_parse_accepts_each_verb() {
+    let Command::Profile(profile) = super::parse(&words(&["profile"])).unwrap() else { panic!() };
+    assert_eq!(profile.seconds, super::DEFAULT_PROFILE_SECONDS);
+    assert_eq!(profile.out, None);
+    assert_eq!(profile.label, None);
+    assert!(!profile.probe);
+    assert_eq!(profile.probe_samples, super::DEFAULT_PROBE_SAMPLES);
+    let Command::Profile(profile) = super::parse(&words(&[
+        "profile",
+        "--seconds",
+        "12",
+        "--out",
+        "report.json",
+        "--label",
+        "loaded",
+        "--probe-samples",
+        "40",
+    ]))
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(profile.seconds, 12);
+    assert_eq!(profile.out, Some(PathBuf::from("report.json")));
+    assert_eq!(profile.label.as_deref(), Some("loaded"));
+    assert!(profile.probe);
+    assert_eq!(profile.probe_samples, 40);
     assert_eq!(
         super::parse(&words(&["compare", "a.json", "b.json"])).unwrap(),
         Command::Compare { before: "a.json".into(), after: "b.json".into() }
@@ -314,7 +339,11 @@ fn perf_parse_refuses_bad_input() {
         &["sim", "--scale", "101"],
         &["sim", "--build-seconds", "0"],
         &["sim", "--build-seconds", "3601"],
-        &["profile"],
+        &["profile", "--seconds", "0"],
+        &["profile", "--seconds", "601"],
+        &["profile", "--probe-samples", "0"],
+        &["profile", "--probe-samples", "501"],
+        &["profile", "--probe-samples", "x"],
         &["bogus"],
         &[],
     ] {
