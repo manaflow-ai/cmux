@@ -631,7 +631,7 @@ fn iphone_mirroring_without_mirroring_or_with_computer_use_off_is_refused() {
 #[derive(Default)]
 struct Bluetooth {
     connected: bool,
-    written: std::sync::Mutex<Vec<Vec<u8>>>,
+    written: Mutex<Vec<Vec<u8>>>,
 }
 
 impl cmux_computer_use::iphone_bluetooth::Backend for Bluetooth {
