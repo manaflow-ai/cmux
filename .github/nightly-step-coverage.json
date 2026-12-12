@@ -900,6 +900,12 @@
         }
       },
       "build-sign-notarize-nightly": {
+        "Refuse stray processes before the manual signing reservation": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
+        },
+        "Confirm the manual source reservation before signing": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
+        },
         "Check RC DMG aliases before deduplicating upload": {
           "plumbing": true
         },
@@ -1270,6 +1276,12 @@
       "publish-nightly": {
         "Restore RC DMG aliases for publication": {
           "plumbing": true
+        },
+        "Refuse stray processes before the manual publication reservation": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
+        },
+        "Confirm the manual source reservation before publishing": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
         },
         "Hold .publish-tooling outside the workspace during the publish-ref checkout": {
           "plumbing": true
@@ -2489,6 +2501,30 @@
         },
         "Write one row per signer and flag a split verdict": {
           "nightly_only": "compares nightly-next-one's and the hedge compile's results on the two signer Macs; pull requests run neither (scripts/ci/nightly_next_hedge_verdict.py, docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-hedge.md)"
+        }
+      },
+      "admit-manual-nightly-next-source": {
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
+          "nightly_only": "authenticates the Nightly job's trusted checkout"
+        },
+        "Reserve this Nightly build source and check its appcasts": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
+        },
+        "Read the admission scripts from the host's git mirror": {
+          "plumbing": true,
+          "note": "reads the admission scripts from the host's git mirror (continue-on-error; the sparse actions/checkout step after it is the fallback); no check of its own"
+        }
+      },
+      "release-manual-nightly-next-source": {
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
+          "nightly_only": "authenticates the Nightly job's trusted checkout"
+        },
+        "Read the admission scripts from the host's git mirror": {
+          "plumbing": true,
+          "note": "reads the admission scripts from the host's git mirror (continue-on-error; the sparse actions/checkout step after it is the fallback); no check of its own"
+        },
+        "Release the manual build source after split publication": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
         }
       },
       "nightly-next-one": {
