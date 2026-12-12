@@ -413,6 +413,9 @@ type Props = {
   /// Initial prompt text, e.g. inherited from another tab. Each new value fills an empty prompt
   /// once, caret at end; never sent by itself.
   draft?: string;
+  /// The composer drew `draft` (`onDraftTaken`): the pane lets go of it, so a remount or a session
+  /// shown again never puts it back after it was sent or deleted.
+  onDraftTaken?(): void;
   /// The durable session whose unsent prompt belongs here.
   sessionId?: string;
   /// A harness switch is under way (another provider's model picked): typed text stays instead
@@ -808,6 +811,7 @@ function ComposerFrame({
   readLocalQueueDraft,
   onQueueRestoreUnavailable,
   draft,
+  onDraftTaken,
   chatKnown = true,
   stackAbove = false,
   hasRunningSubagents = false,
@@ -1700,6 +1704,22 @@ function ComposerFrame({
     writeText(initial, initial.length);
     pendingCaret.current = initial.length;
   }, [sessionId, draft]);
+  // The draft fills the prompt once (`draft`): drawn here (on mount, merged above, or by the session
+  // effect), the pane drops it. Kept, it came back over a prompt that was sent: a Cloud chat's page
+  // opened with what its New Tab held (the follow-up typed while Cloud started) put the sent words
+  // back in the composer each time the chat's session was shown again, as a reconnect does
+  // (cmux#76210). After the effects above, which read it on this commit.
+  useEffect(() => {
+    if (!draft) return;
+    // Not sent yet and acpmux's draft read has not answered: the remount cache keeps the prompt, as
+    // text typed before that read, so a composer drawn again before it answers still shows it.
+    const session = persistedSession.current;
+    if (session && hydratedSession.current !== session) {
+      editedBeforeHydration.current = true;
+      cachePersistedDraft(session, promptRef.current.text);
+    }
+    onDraftTaken?.();
+  }, [draft, onDraftTaken]);
   // The pane closes: its queued text still goes to acpmux, but no quit compares it again.
   useEffect(() => () => forgetQueuedDraft(persistedSession.current), []);
   // The chat's own chips return with its prompt; a switch carries held ones (keptAttachments.ts).
@@ -2397,8 +2417,12 @@ function ComposerFrame({
       if (field.current && rest) field.current.type(rest);
       else edit(rest, rest.length);
       if (sentDoneWhen !== undefined && doneWhenRef.current === sentDoneWhen) setDoneWhen("");
-      // The sent text is no draft any more: a read still on its way never brings it back.
+      // The sent text is no draft any more: a read still on its way never brings it back, nor do the
+      // relaunch copy's prompt (restoredDraft.ts) or the remount cache, which a composer drawn again
+      // reads while acpmux's draft read has not answered.
       noteDraftSent(persistedSession.current);
+      replacedRestoredDraft(persistedSession.current);
+      cachePersistedDraft(persistedSession.current, rest);
       sentAt.current = Date.now();
       refocusSend.current = fromSend;
     };

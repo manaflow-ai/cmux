@@ -1250,6 +1250,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [liveTreeEnabled, setLiveTreeEnabled] = useState(initialChat?.liveTree === true);
   /// What a chat opened from another tab inherited (#16620); the composer starts with it.
   const [draft, setDraft] = useState<string | undefined>();
+  /// The composer drew the handshake's draft (Composer `onDraftTaken`): it fills the prompt once, never again.
+  const dropDraft = useCallback(() => setDraft(undefined), []);
   /// Where this New Tab page's new chat starts, as the app knew it at load (AgentPaneNewTabStart): the first frame draws its project with no acpmux round trip.
   const [injectedStart] = useState(() => startFromContext(injectedNewTabContext()?.start));
   const [newSession, setNewSession] = useState(injectedStart?.newSession === true);
@@ -12599,6 +12601,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     sessionInfo,
     compactChat,
     draft,
+    dropDraft,
     setDraftSettled,
     onNewChatDraft,
     onCloudTyping,
