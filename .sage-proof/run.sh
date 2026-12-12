@@ -15,6 +15,8 @@ edits = [
      '    if not lanes:\n        return no_entry\n    return all(lane in _TEST_REGISTRY_INERT_LANES for lane in lanes)'),
     ('    if not _registry_lane_is_inert(root, test):\n        return False\n    stem = Path(test).stem',
      '    if not _registry_lane_is_inert(root, test, no_entry=True):\n        return False\n    stem = Path(test).stem'),
+    ('        elif namer.endswith((".sh", ".bash", ".zsh")) and _shell_runner_names(root, namer, test) is False:\n            continue\n        return False',
+     '        elif namer.endswith((".sh", ".bash", ".zsh")) and _shell_runner_names(root, namer, test) is False:\n            continue\n        elif namer.startswith("scripts/") and namer.endswith((".sh", ".bash", ".zsh")):\n            hand = _files_naming(root, Path(namer).stem)\n            if hand is not None and not [n for n in hand if n != namer]:\n                continue\n        return False'),
 ]
 for old, new in edits:
     assert s.count(old) == 1, old
