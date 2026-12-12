@@ -7079,7 +7079,7 @@ jobs:
           path: ${{ runner.temp }}/nightly-source
           if-no-files-found: error
           overwrite: true
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           compression-level: 0
       - &one-paths
         name: Point the signing steps at the build products
