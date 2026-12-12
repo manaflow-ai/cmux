@@ -918,9 +918,19 @@ jobs:
                   keep[name] = [blob.decode(), os.lstat(name).st_mtime_ns]
               except OSError:
                   pass
-          part = record.with_suffix('.part')
-          part.write_text(json.dumps({'files': keep, 'target': target_state()}))
-          part.replace(record)
+          # One temp file per writer in the record's own directory (made here when no cache restored it), then an
+          # atomic replace: a shared `.part` name failed with FileNotFoundError (run 49003891172) and two writers
+          # would interleave on it. The last replace wins whole; the reader already treats a missing record as none.
+          import tempfile
+          record.parent.mkdir(parents=True, exist_ok=True)
+          fd, part = tempfile.mkstemp(prefix=record.name + '.', suffix='.part', dir=record.parent)
+          try:
+              with os.fdopen(fd, 'w') as f:
+                  json.dump({'files': keep, 'target': target_state()}, f)
+              os.replace(part, record)
+          except BaseException:
+              pathlib.Path(part).unlink(missing_ok=True)
+              raise
           print(f'recorded {len(keep)} tracked file mtimes ({len(changed)} modified files left out)')
           PY
 
