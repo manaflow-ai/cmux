@@ -530,16 +530,32 @@ function sessionSnapshot(value: unknown): SessionSnapshot {
 
 function workspaceSnapshot(value: unknown): WorkspaceSnapshot {
   const payload = unwrap(value, ["workspace"]);
+  let sidebarPosition: number | null | undefined;
+  if (Object.hasOwn(payload, "sidebar_position")) {
+    sidebarPosition = payload.sidebar_position === null
+      ? null
+      : requiredUnsignedInteger(payload, "sidebar_position");
+  }
   return Object.freeze({
     ...snapshotFields(
       payload,
       workspaceId,
-      ["session_id", "name", "index", "focused"],
+      [
+        "session_id", "name", "index", "focused",
+        "pinned", "group_id", "group_name", "sidebar_position",
+      ],
     ),
     sessionId: requiredId(payload, ["session_id"], sessionId),
     name: requiredString(payload, "name"),
     index: requiredUnsignedInteger(payload, "index"),
     focused: requiredBoolean(payload, "focused"),
+    ...optionalProperty(
+      "pinned",
+      Object.hasOwn(payload, "pinned") ? requiredBoolean(payload, "pinned") : undefined,
+    ),
+    ...optionalProperty("groupId", optionalNullableStringProperty(payload, "group_id")),
+    ...optionalProperty("groupName", optionalNullableStringProperty(payload, "group_name")),
+    ...optionalProperty("sidebarPosition", sidebarPosition),
   });
 }
 
