@@ -22,3 +22,6 @@ Storage values. That is how #75865 (CEF 159) and #76493 each signed everyone out
   store, so cleanup before it leaves `git -C . fetch` with no repository and fails every source-pinned Nightly.
 - Tests: `tests/test_cmux_next_safe_storage_keys.py` (each refusal on real commits, and the step end to end) and
   `tests/test_ci_nightly_push_throttle.py` (the wiring and the sparse checkout).
+
+Runs before the git store is dropped: safe_storage_keys.py fetches HEAD_SHA and PUBLISHED_SHA into
+$GITHUB_WORKSPACE/.git (run 48810249363 failed "not a git repository" with the drop first).

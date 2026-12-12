@@ -646,8 +646,6 @@ jobs:
         run: bash scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh || true
 
       # Why: docs/ci/nightly-workflow-notes/2026-12-09-decide-refuse-an-update-that-drops-saved-data.md
-      # Runs before the git store is dropped: safe_storage_keys.py fetches HEAD_SHA and PUBLISHED_SHA into
-      # $GITHUB_WORKSPACE/.git (run 48810249363 failed "not a git repository" with the drop first).
       - name: Refuse an update that could drop saved cookies or passwords
         id: saved-data
         if: ${{ !cancelled() && github.ref == 'refs/heads/nightly-next' && steps.decide.outputs.should_build == 'true' }}
@@ -1998,8 +1996,7 @@ jobs:
           restore-keys: |
             ${{ steps.chief-cache-key.outputs.restore_prefix }}
 
-      # Why: docs/ci/nightly-workflow-notes.md#note-13. Before the Chief build too:
-      # it generates the memory inspector page it compiles in (RFD 0048).
+      # Why: docs/ci/nightly-workflow-notes/2026-12-11-chief-inspector-page.md
       - &restore-bun-web-bundles
         name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: &shared-if-2 (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
@@ -2016,17 +2013,10 @@ jobs:
         with:
           bun-version: "1.4.4"
 
-      # The inspector page the Chief compiles in is build output (RFD 0048): made
-      # here in the foreground, so its webviews `bun install` never runs beside
-      # the web bundle step's; the background Chief build reads this copy.
       - &x24page
         name: Build the OptChat Chief memory inspector page (cmux-next)
         if: *shared-if-2
-        run: |
-          set -euo pipefail
-          inspector_dir="$RUNNER_TEMP/cmux-next-optchat-inspector"
-          scripts/cmux-next/build-optchat-inspector-web.sh --out "$inspector_dir"
-          echo "CMUX_NEXT_OPTCHAT_INSPECTOR_PAGE=$inspector_dir/index.html" >> "$GITHUB_ENV"
+        run: bash scripts/ci/nightly-steps/chief-inspector-page.sh
 
       - &x24
         name: Build the OptChat Chief (cmux-next)
