@@ -115,8 +115,8 @@ impl Coordinator {
     }
 }
 
-/// The sample states, in the table's order: every session against every
-/// restore run and team list, then the two sign-out captures.
+/// The full finite sample region product: every session, restore run and team
+/// list with and without an open sign-out capture. Ticket contents remain sampled.
 pub(crate) fn sample_states() -> Vec<Coordinator> {
     let user = sample_user;
     let sessions = [
@@ -126,17 +126,16 @@ pub(crate) fn sample_states() -> Vec<Coordinator> {
         Session::SignedIn { user: user() },
     ];
     let mut states = Vec::new();
-    for session in &sessions {
-        for restore in [Restore::Idle, Restore::Running { id: RESTORE_ID }] {
-            for teams in
-                [Teams::Unloaded, Teams::Loaded { teams: vec![AuthTeam::new("team-a", "A")] }]
-            {
-                states.push(Coordinator::sample(session.clone(), restore, teams, false));
+    for capturing in [false, true] {
+        for session in &sessions {
+            for restore in [Restore::Idle, Restore::Running { id: RESTORE_ID }] {
+                for teams in
+                    [Teams::Unloaded, Teams::Loaded { teams: vec![AuthTeam::new("team-a", "A")] }]
+                {
+                    states.push(Coordinator::sample(session.clone(), restore, teams, capturing));
+                }
             }
         }
-    }
-    for session in [Session::SignedOut { shown: None }, Session::SignedIn { user: user() }] {
-        states.push(Coordinator::sample(session, Restore::Idle, Teams::Unloaded, true));
     }
     states
 }

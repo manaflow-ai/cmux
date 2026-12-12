@@ -314,6 +314,97 @@ fn an_older_capture_answering_last_ends_the_capture() {
     assert!(!d.c.is_authenticated());
 }
 
+/// Exercise every completion order, not just the two possible orders of two
+/// captures. Re-sign in immediately after the current capture clears; older
+/// captures can finish on either side of the new session.
+#[test]
+fn five_sign_out_captures_and_replacement_account_survive_every_completion_order() {
+    fn permutations(order: &mut [u64], at: usize, visit: &mut impl FnMut(&[u64])) {
+        if at == order.len() {
+            visit(order);
+            return;
+        }
+        for i in at..order.len() {
+            order.swap(at, i);
+            permutations(order, at + 1, visit);
+            order.swap(at, i);
+        }
+    }
+
+    let mut orders = [1, 2, 3, 4, 5];
+    let mut visited = 0;
+    permutations(&mut orders, 0, &mut |order| {
+        let mut d = Driver::signed_out();
+        d.sign_in("u1", Ok(teams(&["t1"])));
+        let initial_epoch = d.c.sign_out_revision();
+        for _ in 0..order.len() {
+            d.send(Event::SignOutRequested);
+            assert_eq!(d.c.published_session_identity(), None, "{order:?}");
+            assert_eq!(d.c.team_scope(), None, "{order:?}");
+        }
+
+        let newest = d.c.sign_out_revision();
+        let mut replacement = false;
+        for (i, offset) in order.iter().enumerate() {
+            let epoch = initial_epoch + offset;
+            let answer = Event::SignOutLocalCleared { sign_out_epoch: epoch };
+            let generation = d.c.session_generation();
+            let last = i + 1 == order.len();
+            let fx = d.send(answer.clone());
+            assert_eq!(
+                fx.contains(&Effect::EndSignOutCredentialCapture),
+                last,
+                "capture lifetime: {order:?}, step {i}"
+            );
+            assert_eq!(fx.last(), Some(&Effect::ServerTeardown), "{order:?}");
+
+            if epoch == newest {
+                assert!(!d.c.is_authenticated(), "{order:?}");
+                assert!(fx.contains(&Effect::ClearCachedUser), "{order:?}");
+                assert!(fx.contains(&Effect::ClearSessionCache), "{order:?}");
+                assert_eq!(d.c.session_generation(), generation + 1, "{order:?}");
+                d.sign_in("u2", Ok(teams(&["t2"])));
+                replacement = true;
+            } else {
+                let expected = if last {
+                    vec![
+                        Effect::EndSignOutCredentialCapture,
+                        Effect::WaitForPostSignInHooks,
+                        Effect::ServerTeardown,
+                    ]
+                } else {
+                    vec![Effect::WaitForPostSignInHooks, Effect::ServerTeardown]
+                };
+                assert_eq!(fx, expected, "older capture cleared local state: {order:?}");
+                assert_eq!(d.c.session_generation(), generation, "{order:?}");
+            }
+
+            let before_duplicate = d.c.clone();
+            assert!(d.send(answer).is_empty(), "duplicate ran effects: {order:?}");
+            assert_eq!(d.c, before_duplicate, "duplicate changed state: {order:?}");
+            let account = if replacement { "u2" } else { "u1" };
+            assert_eq!(d.c.current_user(), Some(&user(account)), "{order:?}");
+            assert_eq!(d.c.session_token_transition_is_active(), !last, "{order:?}");
+            assert_eq!(d.c.published_session_identity().is_some(), last, "{order:?}");
+            assert_eq!(d.c.team_scope().is_some(), last, "{order:?}");
+            if last {
+                assert_eq!(d.c.resolved_team_id().as_deref(), Some("t2"), "{order:?}");
+            }
+        }
+
+        // All already-consumed callbacks remain inert on the replacement account.
+        let settled = d.c.clone();
+        for offset in order {
+            assert!(d.send(Event::SignOutLocalCleared {
+                sign_out_epoch: initial_epoch + offset,
+            }).is_empty(), "{order:?}");
+        }
+        assert_eq!(d.c, settled, "{order:?}");
+        visited += 1;
+    });
+    assert_eq!(visited, 120);
+}
+
 // MARK: - Property: an answer delivered again changes nothing
 
 /// What the coordinator shows the app.

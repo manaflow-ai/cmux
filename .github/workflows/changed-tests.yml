@@ -124,8 +124,18 @@ jobs:
           sys.path.insert(0, "scripts/ci")
           from changed_test_files import kind_of
 
-          paths = Path(sys.argv[1]).read_text().splitlines()
-          print("full=true" if any(kind_of(path.strip()) for path in paths) else "full=false")
+          paths = [path.strip() for path in Path(sys.argv[1]).read_text().splitlines()]
+          auth_reducer = any(
+              path.startswith("cmux-tui/crates/cmux-auth-coordinator/")
+              or path.startswith(".github/actions/setup-cmux-tui-rust/")
+              or path.startswith(".github/actions/runner-cargo-home/")
+              or path in {"schemas/auth-coordinator/table.json", "cmux-tui/Cargo.toml",
+                          "cmux-tui/Cargo.lock", "cmux-tui/rust-toolchain.toml",
+                          ".cargo/config.toml", ".github/workflows/changed-tests.yml"}
+              for path in paths
+          )
+          print(f"auth_reducer={str(auth_reducer).lower()}")
+          print("full=true" if auth_reducer or any(kind_of(path) for path in paths) else "full=false")
           PY
 
       # A changed test can read files anywhere in the repository. Restore the full tree before routing or running it.
@@ -194,3 +204,50 @@ jobs:
           # on PATH, as the car guards do: scripts/ci/car-guard-python.sh.
           pinned="$(bash scripts/ci/car-guard-python.sh)"
           PATH="$(dirname "$pinned"):$PATH" python3 scripts/ci/changed_test_files.py --timeout 1500 --run "${files[@]}"
+
+      # A green changed-test route is not proof that a Rust test actually ran.
+      # This pure crate needs neither an app nor a daemon build. Regenerate from
+      # its own reducer, retain the exact output, then check for export drift.
+      - name: Set up pinned Rust for auth reducer
+        if: steps.candidates.outputs.auth_reducer == 'true'
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      - name: Isolate auth reducer cargo home
+        if: steps.candidates.outputs.auth_reducer == 'true'
+        uses: ./.github/actions/runner-cargo-home
+
+      - name: Regenerate auth behavior table from production reducer
+        id: auth-export
+        if: steps.candidates.outputs.auth_reducer == 'true'
+        timeout-minutes: 15
+        working-directory: cmux-tui
+        env:
+          CMUX_UPDATE_AUTH_COORDINATOR_TABLE: "1"
+          CARGO_BUILD_JOBS: "4"
+        run: |
+          set -euo pipefail
+          # A zero-match test filter must never upload the old committed table.
+          rm ../schemas/auth-coordinator/table.json
+          cargo test --locked -p cmux-auth-coordinator --lib committed_auth_table_is_current
+          test -s ../schemas/auth-coordinator/table.json
+
+      - name: Retain generated auth table
+        if: ${{ !cancelled() && steps.auth-export.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: auth-coordinator-table
+          path: schemas/auth-coordinator/table.json
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Exercise actual auth reducer and ticket permutations
+        if: steps.candidates.outputs.auth_reducer == 'true'
+        timeout-minutes: 10
+        working-directory: cmux-tui
+        env:
+          CARGO_BUILD_JOBS: "4"
+        run: cargo test --locked -p cmux-auth-coordinator
+
+      - name: Reject stale committed auth behavior table
+        if: steps.candidates.outputs.auth_reducer == 'true'
+        run: git diff --exit-code -- schemas/auth-coordinator/table.json

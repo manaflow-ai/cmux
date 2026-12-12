@@ -39,12 +39,19 @@ fn every_auth_state_against_every_event_is_decided() {
     }
     let kinds: BTreeSet<String> = states.iter().map(Coordinator::kind).collect();
     assert_eq!(kinds.len(), states.len(), "every sample state has its own name");
+    assert_eq!(states.len(), 2 * Session::KINDS.len() * Restore::KINDS.len() * Teams::KINDS.len());
     let mut refusals = 0;
     for state in &states {
         for event in &events {
             let mut next = state.clone();
             match next.step(event.clone()) {
-                Ok(_) => {}
+                Ok(_) => assert!(
+                    kinds.contains(&next.kind()),
+                    "{} / {} reaches undeclared state {}",
+                    state.kind(),
+                    event.kind(),
+                    next.kind()
+                ),
                 Err(refusal) => {
                     assert!(Refusal::ALL.contains(&refusal));
                     assert_eq!(

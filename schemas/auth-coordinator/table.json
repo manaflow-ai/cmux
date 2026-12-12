@@ -186,9 +186,107 @@
       "tokenTransition": true
     },
     {
+      "isAuthenticated": false,
+      "isRestoringSession": false,
+      "state": "signed_out/idle/loaded/capturing",
+      "teamScope": false,
+      "tokenTransition": true
+    },
+    {
+      "isAuthenticated": false,
+      "isRestoringSession": false,
+      "state": "signed_out/running/unloaded/capturing",
+      "teamScope": false,
+      "tokenTransition": true
+    },
+    {
+      "isAuthenticated": false,
+      "isRestoringSession": false,
+      "state": "signed_out/running/loaded/capturing",
+      "teamScope": false,
+      "tokenTransition": true
+    },
+    {
+      "isAuthenticated": false,
+      "isRestoringSession": true,
+      "state": "restoring/idle/unloaded/capturing",
+      "teamScope": false,
+      "tokenTransition": true
+    },
+    {
+      "isAuthenticated": false,
+      "isRestoringSession": true,
+      "state": "restoring/idle/loaded/capturing",
+      "teamScope": false,
+      "tokenTransition": true
+    },
+    {
+      "isAuthenticated": false,
+      "isRestoringSession": true,
+      "state": "restoring/running/unloaded/capturing",
+      "teamScope": false,
+      "tokenTransition": true
+    },
+    {
+      "isAuthenticated": false,
+      "isRestoringSession": true,
+      "state": "restoring/running/loaded/capturing",
+      "teamScope": false,
+      "tokenTransition": true
+    },
+    {
+      "isAuthenticated": true,
+      "isRestoringSession": true,
+      "state": "restoring_signed_in/idle/unloaded/capturing",
+      "teamScope": false,
+      "tokenTransition": true
+    },
+    {
+      "isAuthenticated": true,
+      "isRestoringSession": true,
+      "state": "restoring_signed_in/idle/loaded/capturing",
+      "teamScope": false,
+      "tokenTransition": true
+    },
+    {
+      "isAuthenticated": true,
+      "isRestoringSession": true,
+      "state": "restoring_signed_in/running/unloaded/capturing",
+      "teamScope": false,
+      "tokenTransition": true
+    },
+    {
+      "isAuthenticated": true,
+      "isRestoringSession": true,
+      "state": "restoring_signed_in/running/loaded/capturing",
+      "teamScope": false,
+      "tokenTransition": true
+    },
+    {
       "isAuthenticated": true,
       "isRestoringSession": false,
       "state": "signed_in/idle/unloaded/capturing",
+      "teamScope": false,
+      "tokenTransition": true
+    },
+    {
+      "isAuthenticated": true,
+      "isRestoringSession": false,
+      "state": "signed_in/idle/loaded/capturing",
+      "teamScope": false,
+      "tokenTransition": true
+    },
+    {
+      "isAuthenticated": true,
+      "isRestoringSession": false,
+      "state": "signed_in/running/unloaded/capturing",
+      "teamScope": false,
+      "tokenTransition": true
+    },
+    {
+      "isAuthenticated": true,
+      "isRestoringSession": false,
+      "state": "signed_in/running/loaded/capturing",
       "teamScope": false,
       "tokenTransition": true
     }
@@ -4366,6 +4464,2855 @@
         "probe_stored_tokens"
       ],
       "event": "restore_launch",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "restore_foreground",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "event": "restore_team_scope_signal",
+      "from": "signed_out/idle/loaded/capturing",
+      "refusal": "team_scope_not_needed"
+    },
+    {
+      "event": "tokens_probed",
+      "from": "signed_out/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "token_storage_availability",
+      "from": "signed_out/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "probe_retry_due",
+      "from": "signed_out/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "cached_session_validated",
+      "from": "signed_out/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "surviving_refresh_token_read",
+      "from": "signed_out/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "stale_session_cleared",
+      "from": "signed_out/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "auto_login_finished",
+      "from": "signed_out/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "effects": [
+        "quiesce_token_work"
+      ],
+      "event": "sign_in_requested",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "check_online"
+      ],
+      "event": "token_work_quiesced",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "run_exchange"
+      ],
+      "event": "online_checked",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "record_latest_sign_in_refresh_token",
+        "fetch_user"
+      ],
+      "event": "exchange_finished",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_team_scope_recovery",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "sign_in_user_fetched",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "refresh_teams"
+      ],
+      "event": "teams_requested",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "session_check_succeeded"
+      ],
+      "event": "teams_refreshed",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "publish_session_identity",
+        "sign_in_succeeded"
+      ],
+      "event": "post_sign_in_hook_finished",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/idle/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_scope_recovery_due",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "sleep_team_scope_recovery"
+      ],
+      "event": "team_scope_recovery_check_finished",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "persist_selected_team"
+      ],
+      "event": "set_selected_team",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/idle/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_selection_mutated",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/idle/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_list_mutated",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_started",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_finished",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/idle/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "debug_credentials_remembered",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_in_flight_work",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "clear_phase_dampers",
+        "capture_teardown_credentials_and_clear_local_session"
+      ],
+      "event": "sign_out_requested",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "end_sign_out_credential_capture",
+        "log_sign_out",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "drop_pending_code",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "wait_for_post_sign_in_hooks",
+        "server_teardown"
+      ],
+      "event": "sign_out_local_cleared",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/idle/unloaded"
+    },
+    {
+      "effects": [
+        "fail_token_read"
+      ],
+      "event": "token_read_unauthorized",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "fail_token_read"
+      ],
+      "event": "dev_auth_access_token_finished",
+      "from": "signed_out/idle/loaded/capturing",
+      "to": "signed_out/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "join_restore"
+      ],
+      "event": "restore_launch",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "join_restore"
+      ],
+      "event": "restore_foreground",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "event": "restore_team_scope_signal",
+      "from": "signed_out/running/unloaded/capturing",
+      "refusal": "team_scope_not_needed"
+    },
+    {
+      "effects": [
+        "set_has_tokens",
+        "validate_cached_session"
+      ],
+      "event": "tokens_probed",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "token_storage_availability",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "probe_retry_due",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "cached_session_validated",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_has_tokens",
+        "publish_session_identity",
+        "restore_finished"
+      ],
+      "event": "surviving_refresh_token_read",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "restore_finished"
+      ],
+      "event": "stale_session_cleared",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "restore_finished"
+      ],
+      "event": "auto_login_finished",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "quiesce_token_work"
+      ],
+      "event": "sign_in_requested",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "check_online"
+      ],
+      "event": "token_work_quiesced",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "run_exchange"
+      ],
+      "event": "online_checked",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "record_latest_sign_in_refresh_token",
+        "fetch_user"
+      ],
+      "event": "exchange_finished",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_team_scope_recovery",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "sign_in_user_fetched",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "refresh_teams"
+      ],
+      "event": "teams_requested",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "session_check_succeeded"
+      ],
+      "event": "teams_refreshed",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "publish_session_identity",
+        "sign_in_succeeded"
+      ],
+      "event": "post_sign_in_hook_finished",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_scope_recovery_due",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "sleep_team_scope_recovery"
+      ],
+      "event": "team_scope_recovery_check_finished",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "persist_selected_team"
+      ],
+      "event": "set_selected_team",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_selection_mutated",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_list_mutated",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_started",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_finished",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "debug_credentials_remembered",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_in_flight_work",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "clear_phase_dampers",
+        "capture_teardown_credentials_and_clear_local_session"
+      ],
+      "event": "sign_out_requested",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "end_sign_out_credential_capture",
+        "log_sign_out",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "drop_pending_code",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "wait_for_post_sign_in_hooks",
+        "server_teardown"
+      ],
+      "event": "sign_out_local_cleared",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded"
+    },
+    {
+      "effects": [
+        "fail_token_read"
+      ],
+      "event": "token_read_unauthorized",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "fail_token_read"
+      ],
+      "event": "dev_auth_access_token_finished",
+      "from": "signed_out/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "join_restore"
+      ],
+      "event": "restore_launch",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "join_restore"
+      ],
+      "event": "restore_foreground",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "event": "restore_team_scope_signal",
+      "from": "signed_out/running/loaded/capturing",
+      "refusal": "team_scope_not_needed"
+    },
+    {
+      "effects": [
+        "set_has_tokens",
+        "validate_cached_session"
+      ],
+      "event": "tokens_probed",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "token_storage_availability",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "probe_retry_due",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "cached_session_validated",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_has_tokens",
+        "publish_session_identity",
+        "cancel_team_scope_recovery",
+        "restore_finished"
+      ],
+      "event": "surviving_refresh_token_read",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "restore_finished"
+      ],
+      "event": "stale_session_cleared",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_team_scope_recovery",
+        "restore_finished"
+      ],
+      "event": "auto_login_finished",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "quiesce_token_work"
+      ],
+      "event": "sign_in_requested",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "check_online"
+      ],
+      "event": "token_work_quiesced",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "run_exchange"
+      ],
+      "event": "online_checked",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "record_latest_sign_in_refresh_token",
+        "fetch_user"
+      ],
+      "event": "exchange_finished",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_team_scope_recovery",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "sign_in_user_fetched",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "refresh_teams"
+      ],
+      "event": "teams_requested",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "session_check_succeeded"
+      ],
+      "event": "teams_refreshed",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "publish_session_identity",
+        "sign_in_succeeded"
+      ],
+      "event": "post_sign_in_hook_finished",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_scope_recovery_due",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "sleep_team_scope_recovery"
+      ],
+      "event": "team_scope_recovery_check_finished",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "persist_selected_team"
+      ],
+      "event": "set_selected_team",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_selection_mutated",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_list_mutated",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_started",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_finished",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "debug_credentials_remembered",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_in_flight_work",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "clear_phase_dampers",
+        "capture_teardown_credentials_and_clear_local_session"
+      ],
+      "event": "sign_out_requested",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "end_sign_out_credential_capture",
+        "log_sign_out",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "drop_pending_code",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "wait_for_post_sign_in_hooks",
+        "server_teardown"
+      ],
+      "event": "sign_out_local_cleared",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/unloaded"
+    },
+    {
+      "effects": [
+        "fail_token_read"
+      ],
+      "event": "token_read_unauthorized",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "fail_token_read"
+      ],
+      "event": "dev_auth_access_token_finished",
+      "from": "signed_out/running/loaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "restore_launch",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "restore_foreground",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "event": "restore_team_scope_signal",
+      "from": "restoring/idle/unloaded/capturing",
+      "refusal": "team_scope_not_needed"
+    },
+    {
+      "event": "tokens_probed",
+      "from": "restoring/idle/unloaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "token_storage_availability",
+      "from": "restoring/idle/unloaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "probe_retry_due",
+      "from": "restoring/idle/unloaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "cached_session_validated",
+      "from": "restoring/idle/unloaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "surviving_refresh_token_read",
+      "from": "restoring/idle/unloaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "stale_session_cleared",
+      "from": "restoring/idle/unloaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "auto_login_finished",
+      "from": "restoring/idle/unloaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "effects": [
+        "quiesce_token_work"
+      ],
+      "event": "sign_in_requested",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "restoring/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "check_online"
+      ],
+      "event": "token_work_quiesced",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "restoring/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "run_exchange"
+      ],
+      "event": "online_checked",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "restoring/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "record_latest_sign_in_refresh_token",
+        "fetch_user"
+      ],
+      "event": "exchange_finished",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "restoring/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_team_scope_recovery",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "sign_in_user_fetched",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "refresh_teams"
+      ],
+      "event": "teams_requested",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "restoring/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "session_check_succeeded"
+      ],
+      "event": "teams_refreshed",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "restoring/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "publish_session_identity",
+        "sign_in_succeeded"
+      ],
+      "event": "post_sign_in_hook_finished",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "restoring/idle/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_scope_recovery_due",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "restoring/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "sleep_team_scope_recovery"
+      ],
+      "event": "team_scope_recovery_check_finished",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "restoring/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "persist_selected_team"
+      ],
+      "event": "set_selected_team",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "restoring/idle/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_selection_mutated",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "restoring/idle/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_list_mutated",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "restoring/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_started",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "restoring/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_finished",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "restoring/idle/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "debug_credentials_remembered",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "restoring/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_in_flight_work",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "clear_phase_dampers",
+        "capture_teardown_credentials_and_clear_local_session"
+      ],
+      "event": "sign_out_requested",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "restoring/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "end_sign_out_credential_capture",
+        "log_sign_out",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "drop_pending_code",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "wait_for_post_sign_in_hooks",
+        "server_teardown"
+      ],
+      "event": "sign_out_local_cleared",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "signed_out/idle/unloaded"
+    },
+    {
+      "effects": [
+        "fail_token_read"
+      ],
+      "event": "token_read_unauthorized",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "restoring/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "fail_token_read"
+      ],
+      "event": "dev_auth_access_token_finished",
+      "from": "restoring/idle/unloaded/capturing",
+      "to": "signed_out/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "restore_launch",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "restore_foreground",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "event": "restore_team_scope_signal",
+      "from": "restoring/idle/loaded/capturing",
+      "refusal": "team_scope_not_needed"
+    },
+    {
+      "event": "tokens_probed",
+      "from": "restoring/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "token_storage_availability",
+      "from": "restoring/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "probe_retry_due",
+      "from": "restoring/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "cached_session_validated",
+      "from": "restoring/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "surviving_refresh_token_read",
+      "from": "restoring/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "stale_session_cleared",
+      "from": "restoring/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "auto_login_finished",
+      "from": "restoring/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "effects": [
+        "quiesce_token_work"
+      ],
+      "event": "sign_in_requested",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "restoring/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "check_online"
+      ],
+      "event": "token_work_quiesced",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "restoring/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "run_exchange"
+      ],
+      "event": "online_checked",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "restoring/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "record_latest_sign_in_refresh_token",
+        "fetch_user"
+      ],
+      "event": "exchange_finished",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "restoring/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_team_scope_recovery",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "sign_in_user_fetched",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "refresh_teams"
+      ],
+      "event": "teams_requested",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "restoring/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "session_check_succeeded"
+      ],
+      "event": "teams_refreshed",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "restoring/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "publish_session_identity",
+        "sign_in_succeeded"
+      ],
+      "event": "post_sign_in_hook_finished",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "restoring/idle/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_scope_recovery_due",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "restoring/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "sleep_team_scope_recovery"
+      ],
+      "event": "team_scope_recovery_check_finished",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "restoring/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "persist_selected_team"
+      ],
+      "event": "set_selected_team",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "restoring/idle/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_selection_mutated",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "restoring/idle/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_list_mutated",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "restoring/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_started",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "restoring/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_finished",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "restoring/idle/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "debug_credentials_remembered",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "restoring/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_in_flight_work",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "clear_phase_dampers",
+        "capture_teardown_credentials_and_clear_local_session"
+      ],
+      "event": "sign_out_requested",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "restoring/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "end_sign_out_credential_capture",
+        "log_sign_out",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "drop_pending_code",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "wait_for_post_sign_in_hooks",
+        "server_teardown"
+      ],
+      "event": "sign_out_local_cleared",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "signed_out/idle/unloaded"
+    },
+    {
+      "effects": [
+        "fail_token_read"
+      ],
+      "event": "token_read_unauthorized",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "restoring/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "fail_token_read"
+      ],
+      "event": "dev_auth_access_token_finished",
+      "from": "restoring/idle/loaded/capturing",
+      "to": "signed_out/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "join_restore"
+      ],
+      "event": "restore_launch",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "join_restore"
+      ],
+      "event": "restore_foreground",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "event": "restore_team_scope_signal",
+      "from": "restoring/running/unloaded/capturing",
+      "refusal": "team_scope_not_needed"
+    },
+    {
+      "effects": [
+        "set_has_tokens",
+        "validate_cached_session"
+      ],
+      "event": "tokens_probed",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "token_storage_availability",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "probe_retry_due",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "cached_session_validated",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_has_tokens",
+        "publish_session_identity",
+        "restore_finished"
+      ],
+      "event": "surviving_refresh_token_read",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "restore_finished"
+      ],
+      "event": "stale_session_cleared",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "signed_out/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "restore_finished"
+      ],
+      "event": "auto_login_finished",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "quiesce_token_work"
+      ],
+      "event": "sign_in_requested",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "check_online"
+      ],
+      "event": "token_work_quiesced",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "run_exchange"
+      ],
+      "event": "online_checked",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "record_latest_sign_in_refresh_token",
+        "fetch_user"
+      ],
+      "event": "exchange_finished",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_team_scope_recovery",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "sign_in_user_fetched",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "refresh_teams"
+      ],
+      "event": "teams_requested",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "session_check_succeeded"
+      ],
+      "event": "teams_refreshed",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "publish_session_identity",
+        "sign_in_succeeded"
+      ],
+      "event": "post_sign_in_hook_finished",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_scope_recovery_due",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "sleep_team_scope_recovery"
+      ],
+      "event": "team_scope_recovery_check_finished",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "persist_selected_team"
+      ],
+      "event": "set_selected_team",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_selection_mutated",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_list_mutated",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_started",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_finished",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "debug_credentials_remembered",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_in_flight_work",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "clear_phase_dampers",
+        "capture_teardown_credentials_and_clear_local_session"
+      ],
+      "event": "sign_out_requested",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "end_sign_out_credential_capture",
+        "log_sign_out",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "drop_pending_code",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "wait_for_post_sign_in_hooks",
+        "server_teardown"
+      ],
+      "event": "sign_out_local_cleared",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded"
+    },
+    {
+      "effects": [
+        "fail_token_read"
+      ],
+      "event": "token_read_unauthorized",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "fail_token_read"
+      ],
+      "event": "dev_auth_access_token_finished",
+      "from": "restoring/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "join_restore"
+      ],
+      "event": "restore_launch",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "join_restore"
+      ],
+      "event": "restore_foreground",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "event": "restore_team_scope_signal",
+      "from": "restoring/running/loaded/capturing",
+      "refusal": "team_scope_not_needed"
+    },
+    {
+      "effects": [
+        "set_has_tokens",
+        "validate_cached_session"
+      ],
+      "event": "tokens_probed",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "token_storage_availability",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "probe_retry_due",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "cached_session_validated",
+      "from": "restoring/running/loaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_has_tokens",
+        "publish_session_identity",
+        "cancel_team_scope_recovery",
+        "restore_finished"
+      ],
+      "event": "surviving_refresh_token_read",
+      "from": "restoring/running/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "restore_finished"
+      ],
+      "event": "stale_session_cleared",
+      "from": "restoring/running/loaded/capturing",
+      "to": "signed_out/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_team_scope_recovery",
+        "restore_finished"
+      ],
+      "event": "auto_login_finished",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "quiesce_token_work"
+      ],
+      "event": "sign_in_requested",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "check_online"
+      ],
+      "event": "token_work_quiesced",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "run_exchange"
+      ],
+      "event": "online_checked",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "record_latest_sign_in_refresh_token",
+        "fetch_user"
+      ],
+      "event": "exchange_finished",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_team_scope_recovery",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "sign_in_user_fetched",
+      "from": "restoring/running/loaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "refresh_teams"
+      ],
+      "event": "teams_requested",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "session_check_succeeded"
+      ],
+      "event": "teams_refreshed",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "publish_session_identity",
+        "sign_in_succeeded"
+      ],
+      "event": "post_sign_in_hook_finished",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_scope_recovery_due",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "sleep_team_scope_recovery"
+      ],
+      "event": "team_scope_recovery_check_finished",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "persist_selected_team"
+      ],
+      "event": "set_selected_team",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_selection_mutated",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_list_mutated",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_started",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_finished",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "debug_credentials_remembered",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_in_flight_work",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "clear_phase_dampers",
+        "capture_teardown_credentials_and_clear_local_session"
+      ],
+      "event": "sign_out_requested",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "end_sign_out_credential_capture",
+        "log_sign_out",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "drop_pending_code",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "wait_for_post_sign_in_hooks",
+        "server_teardown"
+      ],
+      "event": "sign_out_local_cleared",
+      "from": "restoring/running/loaded/capturing",
+      "to": "signed_out/running/unloaded"
+    },
+    {
+      "effects": [
+        "fail_token_read"
+      ],
+      "event": "token_read_unauthorized",
+      "from": "restoring/running/loaded/capturing",
+      "to": "restoring/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "fail_token_read"
+      ],
+      "event": "dev_auth_access_token_finished",
+      "from": "restoring/running/loaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "restore_launch",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "restore_foreground",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "event": "restore_team_scope_signal",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "refusal": "team_scope_not_needed"
+    },
+    {
+      "event": "tokens_probed",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "token_storage_availability",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "probe_retry_due",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "cached_session_validated",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "surviving_refresh_token_read",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "stale_session_cleared",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "auto_login_finished",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "effects": [
+        "quiesce_token_work"
+      ],
+      "event": "sign_in_requested",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "restoring_signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "check_online"
+      ],
+      "event": "token_work_quiesced",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "restoring_signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "run_exchange"
+      ],
+      "event": "online_checked",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "restoring_signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "record_latest_sign_in_refresh_token",
+        "fetch_user"
+      ],
+      "event": "exchange_finished",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "restoring_signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_team_scope_recovery",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "sign_in_user_fetched",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "refresh_teams"
+      ],
+      "event": "teams_requested",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "restoring_signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "session_check_succeeded"
+      ],
+      "event": "teams_refreshed",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "restoring_signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "publish_session_identity",
+        "sign_in_succeeded"
+      ],
+      "event": "post_sign_in_hook_finished",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "restoring_signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_scope_recovery_due",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "restoring_signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "sleep_team_scope_recovery"
+      ],
+      "event": "team_scope_recovery_check_finished",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "restoring_signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "persist_selected_team"
+      ],
+      "event": "set_selected_team",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "restoring_signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_selection_mutated",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "restoring_signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_list_mutated",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "restoring_signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_started",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "restoring_signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_finished",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "restoring_signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "debug_credentials_remembered",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "restoring_signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_in_flight_work",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "clear_phase_dampers",
+        "capture_teardown_credentials_and_clear_local_session"
+      ],
+      "event": "sign_out_requested",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "restoring_signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "end_sign_out_credential_capture",
+        "log_sign_out",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "drop_pending_code",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "wait_for_post_sign_in_hooks",
+        "server_teardown"
+      ],
+      "event": "sign_out_local_cleared",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "signed_out/idle/unloaded"
+    },
+    {
+      "effects": [
+        "fail_token_read"
+      ],
+      "event": "token_read_unauthorized",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "restoring_signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "fail_token_read"
+      ],
+      "event": "dev_auth_access_token_finished",
+      "from": "restoring_signed_in/idle/unloaded/capturing",
+      "to": "signed_out/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "restore_launch",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "restore_foreground",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "event": "restore_team_scope_signal",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "refusal": "team_scope_not_needed"
+    },
+    {
+      "event": "tokens_probed",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "token_storage_availability",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "probe_retry_due",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "cached_session_validated",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "surviving_refresh_token_read",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "stale_session_cleared",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "auto_login_finished",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "effects": [
+        "quiesce_token_work"
+      ],
+      "event": "sign_in_requested",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "restoring_signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "check_online"
+      ],
+      "event": "token_work_quiesced",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "restoring_signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "run_exchange"
+      ],
+      "event": "online_checked",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "restoring_signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "record_latest_sign_in_refresh_token",
+        "fetch_user"
+      ],
+      "event": "exchange_finished",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "restoring_signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_team_scope_recovery",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "sign_in_user_fetched",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "refresh_teams"
+      ],
+      "event": "teams_requested",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "restoring_signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "session_check_succeeded"
+      ],
+      "event": "teams_refreshed",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "restoring_signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "publish_session_identity",
+        "sign_in_succeeded"
+      ],
+      "event": "post_sign_in_hook_finished",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "restoring_signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_scope_recovery_due",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "restoring_signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "sleep_team_scope_recovery"
+      ],
+      "event": "team_scope_recovery_check_finished",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "restoring_signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "persist_selected_team"
+      ],
+      "event": "set_selected_team",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "restoring_signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_selection_mutated",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "restoring_signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_list_mutated",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "restoring_signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_started",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "restoring_signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_finished",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "restoring_signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "debug_credentials_remembered",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "restoring_signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_in_flight_work",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "clear_phase_dampers",
+        "capture_teardown_credentials_and_clear_local_session"
+      ],
+      "event": "sign_out_requested",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "restoring_signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "end_sign_out_credential_capture",
+        "log_sign_out",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "drop_pending_code",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "wait_for_post_sign_in_hooks",
+        "server_teardown"
+      ],
+      "event": "sign_out_local_cleared",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "signed_out/idle/unloaded"
+    },
+    {
+      "effects": [
+        "fail_token_read"
+      ],
+      "event": "token_read_unauthorized",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "restoring_signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "fail_token_read"
+      ],
+      "event": "dev_auth_access_token_finished",
+      "from": "restoring_signed_in/idle/loaded/capturing",
+      "to": "signed_out/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "join_restore"
+      ],
+      "event": "restore_launch",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "join_restore"
+      ],
+      "event": "restore_foreground",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "event": "restore_team_scope_signal",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "refusal": "team_scope_not_needed"
+    },
+    {
+      "effects": [
+        "set_has_tokens",
+        "validate_cached_session"
+      ],
+      "event": "tokens_probed",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "token_storage_availability",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "probe_retry_due",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "cached_session_validated",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_has_tokens",
+        "publish_session_identity",
+        "restore_finished"
+      ],
+      "event": "surviving_refresh_token_read",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "restore_finished"
+      ],
+      "event": "stale_session_cleared",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "signed_out/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "restore_finished"
+      ],
+      "event": "auto_login_finished",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "quiesce_token_work"
+      ],
+      "event": "sign_in_requested",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "check_online"
+      ],
+      "event": "token_work_quiesced",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "run_exchange"
+      ],
+      "event": "online_checked",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "record_latest_sign_in_refresh_token",
+        "fetch_user"
+      ],
+      "event": "exchange_finished",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_team_scope_recovery",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "sign_in_user_fetched",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "refresh_teams"
+      ],
+      "event": "teams_requested",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "session_check_succeeded"
+      ],
+      "event": "teams_refreshed",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "publish_session_identity",
+        "sign_in_succeeded"
+      ],
+      "event": "post_sign_in_hook_finished",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_scope_recovery_due",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "sleep_team_scope_recovery"
+      ],
+      "event": "team_scope_recovery_check_finished",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "persist_selected_team"
+      ],
+      "event": "set_selected_team",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_selection_mutated",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_list_mutated",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_started",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_finished",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "debug_credentials_remembered",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_in_flight_work",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "clear_phase_dampers",
+        "capture_teardown_credentials_and_clear_local_session"
+      ],
+      "event": "sign_out_requested",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "end_sign_out_credential_capture",
+        "log_sign_out",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "drop_pending_code",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "wait_for_post_sign_in_hooks",
+        "server_teardown"
+      ],
+      "event": "sign_out_local_cleared",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded"
+    },
+    {
+      "effects": [
+        "fail_token_read"
+      ],
+      "event": "token_read_unauthorized",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "fail_token_read"
+      ],
+      "event": "dev_auth_access_token_finished",
+      "from": "restoring_signed_in/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "join_restore"
+      ],
+      "event": "restore_launch",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "join_restore"
+      ],
+      "event": "restore_foreground",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "event": "restore_team_scope_signal",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "refusal": "team_scope_not_needed"
+    },
+    {
+      "effects": [
+        "set_has_tokens",
+        "validate_cached_session"
+      ],
+      "event": "tokens_probed",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "token_storage_availability",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "probe_retry_due",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "cached_session_validated",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_has_tokens",
+        "publish_session_identity",
+        "cancel_team_scope_recovery",
+        "restore_finished"
+      ],
+      "event": "surviving_refresh_token_read",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "restore_finished"
+      ],
+      "event": "stale_session_cleared",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "signed_out/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_team_scope_recovery",
+        "restore_finished"
+      ],
+      "event": "auto_login_finished",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "quiesce_token_work"
+      ],
+      "event": "sign_in_requested",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "check_online"
+      ],
+      "event": "token_work_quiesced",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "run_exchange"
+      ],
+      "event": "online_checked",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "record_latest_sign_in_refresh_token",
+        "fetch_user"
+      ],
+      "event": "exchange_finished",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_team_scope_recovery",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "sign_in_user_fetched",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "refresh_teams"
+      ],
+      "event": "teams_requested",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "session_check_succeeded"
+      ],
+      "event": "teams_refreshed",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "publish_session_identity",
+        "sign_in_succeeded"
+      ],
+      "event": "post_sign_in_hook_finished",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_scope_recovery_due",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "sleep_team_scope_recovery"
+      ],
+      "event": "team_scope_recovery_check_finished",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "persist_selected_team"
+      ],
+      "event": "set_selected_team",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_selection_mutated",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_list_mutated",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_started",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_finished",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "debug_credentials_remembered",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_in_flight_work",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "clear_phase_dampers",
+        "capture_teardown_credentials_and_clear_local_session"
+      ],
+      "event": "sign_out_requested",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "end_sign_out_credential_capture",
+        "log_sign_out",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "drop_pending_code",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "wait_for_post_sign_in_hooks",
+        "server_teardown"
+      ],
+      "event": "sign_out_local_cleared",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "signed_out/running/unloaded"
+    },
+    {
+      "effects": [
+        "fail_token_read"
+      ],
+      "event": "token_read_unauthorized",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "restoring_signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "fail_token_read"
+      ],
+      "event": "dev_auth_access_token_finished",
+      "from": "restoring_signed_in/running/loaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "restore_launch",
       "from": "signed_in/idle/unloaded/capturing",
       "to": "signed_in/running/unloaded/capturing"
     },
@@ -4599,6 +7546,795 @@
       "event": "dev_auth_access_token_finished",
       "from": "signed_in/idle/unloaded/capturing",
       "to": "signed_out/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "restore_launch",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "restore_foreground",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "event": "restore_team_scope_signal",
+      "from": "signed_in/idle/loaded/capturing",
+      "refusal": "team_scope_not_needed"
+    },
+    {
+      "event": "tokens_probed",
+      "from": "signed_in/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "token_storage_availability",
+      "from": "signed_in/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "probe_retry_due",
+      "from": "signed_in/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "cached_session_validated",
+      "from": "signed_in/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "surviving_refresh_token_read",
+      "from": "signed_in/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "stale_session_cleared",
+      "from": "signed_in/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "event": "auto_login_finished",
+      "from": "signed_in/idle/loaded/capturing",
+      "refusal": "stale_restore"
+    },
+    {
+      "effects": [
+        "quiesce_token_work"
+      ],
+      "event": "sign_in_requested",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "check_online"
+      ],
+      "event": "token_work_quiesced",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "run_exchange"
+      ],
+      "event": "online_checked",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "record_latest_sign_in_refresh_token",
+        "fetch_user"
+      ],
+      "event": "exchange_finished",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_team_scope_recovery",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "sign_in_user_fetched",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "refresh_teams"
+      ],
+      "event": "teams_requested",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "session_check_succeeded"
+      ],
+      "event": "teams_refreshed",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "publish_session_identity",
+        "sign_in_succeeded"
+      ],
+      "event": "post_sign_in_hook_finished",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_scope_recovery_due",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "sleep_team_scope_recovery"
+      ],
+      "event": "team_scope_recovery_check_finished",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "persist_selected_team"
+      ],
+      "event": "set_selected_team",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_selection_mutated",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_list_mutated",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_started",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_finished",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "debug_credentials_remembered",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_in_flight_work",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "clear_phase_dampers",
+        "capture_teardown_credentials_and_clear_local_session"
+      ],
+      "event": "sign_out_requested",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "end_sign_out_credential_capture",
+        "log_sign_out",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "drop_pending_code",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "wait_for_post_sign_in_hooks",
+        "server_teardown"
+      ],
+      "event": "sign_out_local_cleared",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_out/idle/unloaded"
+    },
+    {
+      "effects": [
+        "fail_token_read"
+      ],
+      "event": "token_read_unauthorized",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "fail_token_read"
+      ],
+      "event": "dev_auth_access_token_finished",
+      "from": "signed_in/idle/loaded/capturing",
+      "to": "signed_out/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "join_restore"
+      ],
+      "event": "restore_launch",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "join_restore"
+      ],
+      "event": "restore_foreground",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "event": "restore_team_scope_signal",
+      "from": "signed_in/running/unloaded/capturing",
+      "refusal": "team_scope_not_needed"
+    },
+    {
+      "effects": [
+        "set_has_tokens",
+        "validate_cached_session"
+      ],
+      "event": "tokens_probed",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "token_storage_availability",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "probe_retry_due",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "cached_session_validated",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_has_tokens",
+        "publish_session_identity",
+        "restore_finished"
+      ],
+      "event": "surviving_refresh_token_read",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "restore_finished"
+      ],
+      "event": "stale_session_cleared",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_out/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "restore_finished"
+      ],
+      "event": "auto_login_finished",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "quiesce_token_work"
+      ],
+      "event": "sign_in_requested",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "check_online"
+      ],
+      "event": "token_work_quiesced",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "run_exchange"
+      ],
+      "event": "online_checked",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "record_latest_sign_in_refresh_token",
+        "fetch_user"
+      ],
+      "event": "exchange_finished",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_team_scope_recovery",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "sign_in_user_fetched",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "refresh_teams"
+      ],
+      "event": "teams_requested",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "session_check_succeeded"
+      ],
+      "event": "teams_refreshed",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "publish_session_identity",
+        "sign_in_succeeded"
+      ],
+      "event": "post_sign_in_hook_finished",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_scope_recovery_due",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "sleep_team_scope_recovery"
+      ],
+      "event": "team_scope_recovery_check_finished",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "persist_selected_team"
+      ],
+      "event": "set_selected_team",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_selection_mutated",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_list_mutated",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_started",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_finished",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "debug_credentials_remembered",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_in_flight_work",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "clear_phase_dampers",
+        "capture_teardown_credentials_and_clear_local_session"
+      ],
+      "event": "sign_out_requested",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "end_sign_out_credential_capture",
+        "log_sign_out",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "drop_pending_code",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "wait_for_post_sign_in_hooks",
+        "server_teardown"
+      ],
+      "event": "sign_out_local_cleared",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded"
+    },
+    {
+      "effects": [
+        "fail_token_read"
+      ],
+      "event": "token_read_unauthorized",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "fail_token_read"
+      ],
+      "event": "dev_auth_access_token_finished",
+      "from": "signed_in/running/unloaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "join_restore"
+      ],
+      "event": "restore_launch",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "join_restore"
+      ],
+      "event": "restore_foreground",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "event": "restore_team_scope_signal",
+      "from": "signed_in/running/loaded/capturing",
+      "refusal": "team_scope_not_needed"
+    },
+    {
+      "effects": [
+        "set_has_tokens",
+        "validate_cached_session"
+      ],
+      "event": "tokens_probed",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "token_storage_availability",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "probe_stored_tokens"
+      ],
+      "event": "probe_retry_due",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "cached_session_validated",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_has_tokens",
+        "publish_session_identity",
+        "cancel_team_scope_recovery",
+        "restore_finished"
+      ],
+      "event": "surviving_refresh_token_read",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "restore_finished"
+      ],
+      "event": "stale_session_cleared",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_out/idle/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_team_scope_recovery",
+        "restore_finished"
+      ],
+      "event": "auto_login_finished",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/idle/loaded/capturing"
+    },
+    {
+      "effects": [
+        "quiesce_token_work"
+      ],
+      "event": "sign_in_requested",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "check_online"
+      ],
+      "event": "token_work_quiesced",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "run_exchange"
+      ],
+      "event": "online_checked",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "record_latest_sign_in_refresh_token",
+        "fetch_user"
+      ],
+      "event": "exchange_finished",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_team_scope_recovery",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "save_cached_user",
+        "set_has_tokens",
+        "refresh_teams"
+      ],
+      "event": "sign_in_user_fetched",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "refresh_teams"
+      ],
+      "event": "teams_requested",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "session_check_succeeded"
+      ],
+      "event": "teams_refreshed",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading",
+        "publish_session_identity",
+        "sign_in_succeeded"
+      ],
+      "event": "post_sign_in_hook_finished",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_scope_recovery_due",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "sleep_team_scope_recovery"
+      ],
+      "event": "team_scope_recovery_check_finished",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "persist_selected_team"
+      ],
+      "event": "set_selected_team",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_selection_mutated",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "team_list_mutated",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_started",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "set_loading"
+      ],
+      "event": "send_code_finished",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [],
+      "event": "debug_credentials_remembered",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "cancel_in_flight_work",
+        "notify_session_will_transition",
+        "publish_session_identity",
+        "clear_phase_dampers",
+        "capture_teardown_credentials_and_clear_local_session"
+      ],
+      "event": "sign_out_requested",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/unloaded/capturing"
+    },
+    {
+      "effects": [
+        "end_sign_out_credential_capture",
+        "log_sign_out",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "drop_pending_code",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "wait_for_post_sign_in_hooks",
+        "server_teardown"
+      ],
+      "event": "sign_out_local_cleared",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_out/running/unloaded"
+    },
+    {
+      "effects": [
+        "fail_token_read"
+      ],
+      "event": "token_read_unauthorized",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_in/running/loaded/capturing"
+    },
+    {
+      "effects": [
+        "log_sign_out",
+        "notify_session_will_transition",
+        "cancel_team_scope_recovery",
+        "forget_latest_sign_in_refresh_token",
+        "clear_cached_user",
+        "clear_session_cache",
+        "persist_selected_team",
+        "publish_session_identity",
+        "fail_token_read"
+      ],
+      "event": "dev_auth_access_token_finished",
+      "from": "signed_in/running/loaded/capturing",
+      "to": "signed_out/running/unloaded/capturing"
     }
   ],
   "version": 1
