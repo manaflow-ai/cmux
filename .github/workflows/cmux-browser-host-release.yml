@@ -268,9 +268,24 @@ jobs:
           python3 scripts/cmux-next/browser-host-release.py entries "$base" "$VERSION" dist/*.tar.gz > dist/manifest-entries.json
           (cd dist && sha256sum ./*.tar.gz manifest-entries.json > SHA256SUMS)
           cat dist/manifest-entries.json
+
+      - name: Mint the cmux-bot attestation token
+        id: attest-token
+        if: github.repository == 'manaflow-ai/cmux' && vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-attestations: write
+
       - name: Attest
         uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
         with:
+          github-token: ${{ steps.attest-token.outputs.token || github.token }}
           subject-path: |
             dist/*.tar.gz
             dist/manifest-entries.json
