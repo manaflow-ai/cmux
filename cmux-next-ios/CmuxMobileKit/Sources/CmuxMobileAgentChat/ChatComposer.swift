@@ -351,6 +351,8 @@ struct ChatComposer: View {
         // less takes the offer, and the grown draft ran outside the rounded
         // card (user report 2026-11-12, the same rule as the terminal composer).
         .fixedSize(horizontal: false, vertical: true)
+        // The card as drawn, for the trace that judges a send's frames (DEBUG, under the trace only).
+        .chatSendTransitionMark(ChatSendTransitionMark.card)
         .glassEffect(.regular, in: .rect(cornerRadius: collapsed ? ChatComposerMetrics.restHeight / 2 : ChatComposerMetrics.cardRadius,
                                          style: .continuous))
         // ChatGPT's widths: 24 pt from the screen's sides with the keyboard down, 12 pt with it up.
@@ -737,6 +739,8 @@ struct ChatComposer: View {
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: ChatComposerMetrics.sendCircle, height: ChatComposerMetrics.sendCircle)
                 .cmuxMobilePressBackground(state == .empty ? Color.cmuxMobileFill : Color.cmuxMobileAccent, in: .circle)
+                // The circle as drawn, for the trace that judges a send's frames (DEBUG, under the trace only).
+                .chatSendTransitionMark(ChatSendTransitionMark.sendButton)
                 .overlay {
                     if state == .queue {
                         Circle().strokeBorder(.secondary, lineWidth: 2).padding(-4)

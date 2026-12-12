@@ -129,4 +129,8 @@ final class ChatSendFlightView: UIView {
         return (origin, CGFloat((bubble.layer.presentation() ?? bubble.layer).opacity))
     }
 }
+#if DEBUG
+/// The DEBUG keyboard pin trace judges each send's frames by it (`ChatSendTransitionMeter`).
+extension ChatTranscriptController: ChatSendTransitionSource {}
+#endif
 #endif

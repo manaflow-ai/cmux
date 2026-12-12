@@ -206,6 +206,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// list no longer draws them once the transcript is at its new offset.
     private var sendScrollSnapshot: UIView?
     private static let sendScrollKey = "send.scroll"
+    #if DEBUG
+    /// The send that started a turn last, for the trace's `ChatSendTransitionMeter`: how many there
+    /// were, when it was sent, whether the chat showed rows then, and the newest row it showed.
+    private var sendTraced: (serial: Int, at: CFTimeInterval, hadTurns: Bool, olderRow: String?)?
+    #endif
     /// How long before its first frame the running chase began (`ChatFollowChase.step`'s `late`).
     private var chaseLate: Double = 0
     /// Rows hidden while the flying copy stands in for them.
@@ -988,6 +993,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             topIntent = false
             surface.following = true
         }
+        #if DEBUG
+        if ChatMotionLog.isOn {
+            let rows = list.visibleRowIDs
+            sendTraced = ((sendTraced?.serial ?? 0) + 1, sent.at, !rows.isEmpty, rows.last)
+        }
+        #endif
         let moves = !reducesMotion()
         sendScrollFrom = moves ? sent.at : nil
         var flight = SendFlight(sent: sent)
@@ -1208,6 +1219,45 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // A scroll that never started (the row never came) is not started by a later change.
         if let from = sendScrollFrom, CACurrentMediaTime() - from > 1 { sendScrollFrom = nil }
     }
+
+    #if DEBUG
+    /// The send that started a turn last, as drawn now (`ChatSendTransitionMeter`): whether the
+    /// person's message, the turn's "Working" line and anything of the older turns are on screen
+    /// between the header and the composer, and where the newest row of before the send is drawn.
+    func chatSendTransition(in window: UIWindow) -> ChatSendTransitionReading? {
+        guard let traced = sendTraced, isViewLoaded, view.window === window else { return nil }
+        let probe = MobileKeyboardProbe()
+        let top = view.convert(CGPoint(x: 0, y: headerBottom), to: window).y
+        let bottom = min(window.bounds.maxY, chatPinComposerTop(in: window) ?? window.bounds.maxY)
+        func shown(_ view: UIView) -> Bool {
+            let rect = probe.onScreen(view, in: window)
+            return rect.maxY > top + 1 && rect.minY < bottom - 1 && ChatSendTransitionMark.drawnOpacity(of: view) > 0.05
+        }
+        let sentRow = list.sentRowID
+        let sentTurn = sentRow.map { String($0.dropFirst(2)) }
+        var message = sendFlight?.copy != nil
+        var working = false
+        var older = sendScrollSnapshot != nil
+        for id in list.visibleRowIDs {
+            guard let cell = list.cell(for: id), shown(cell.contentView) else { continue }
+            if id == sentRow {
+                message = true
+            } else if let sentTurn, list.row(id)?.turnID == sentTurn {
+                if id.hasPrefix("w-") { working = true }
+            } else {
+                older = true
+            }
+        }
+        var olderY: CGFloat?
+        if let row = traced.olderRow, let rowTop = list.layout.top(of: row) {
+            let drawnOffset = (scrollView.layer.presentation() ?? scrollView.layer).bounds.minY
+            let y = probe.onScreen(scrollView, in: window).minY + rowTop - drawnOffset
+            if y > top - 4, y < bottom { olderY = y }
+        }
+        return ChatSendTransitionReading(serial: traced.serial, sentAt: traced.at, hadTurns: traced.hadTurns,
+                                         messageShown: message, workingShown: working, olderShown: older, olderRowY: olderY)
+    }
+    #endif
 
     /// Room the rows gave back stays until the content has been still for
     /// `ChatFollowChase.quietSeconds` (each change starts the wait again), then goes in one glide.
