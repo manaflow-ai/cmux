@@ -1255,11 +1255,15 @@ on_origin_branch() {
 # True when <binary> reports a build commit whose tree key is this
 # checkout's: the fleet compiled it from this source.
 local_build_matches() {
-  local binary="$1" commit
+  local binary="$1" commit built_key head_key
   [[ -n "$binary" && -x "$binary" ]] || return 1
   commit="$("$binary" --version 2>/dev/null | head -n 1 | sed -n 's/.*(\([0-9a-f]\{40\}\).*/\1/p')"
   [[ -n "$commit" ]] || return 1
-  [[ "$(tree_key "$commit" 2>/dev/null)" == "$(tree_key HEAD)" ]]
+  # A missing object, partial clone or failed key process is a cache miss.
+  # Comparing substitutions directly accepted two empty (failed) keys.
+  built_key="$(tree_key "$commit" 2>/dev/null)" || return 1
+  head_key="$(tree_key HEAD)" || return 1
+  [[ "$built_key" =~ ^[0-9a-f]{40}$ && "$head_key" == "$built_key" ]]
 }
 
 # Fetches a companion binary of tree <key> into <dir>: cmux-tui-<artifact>-<target>

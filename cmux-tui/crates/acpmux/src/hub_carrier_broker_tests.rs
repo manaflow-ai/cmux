@@ -45,7 +45,29 @@ fn small() -> Limits {
         caller_bulk_inflight: 2,
         caller_cheap_per_min: 100,
         caller_bulk_per_min: 100,
+        create_reserve: 1,
     }
+}
+
+/// A queued create jumps ahead of the machine's routine bulk calls: with every bulk slot held by
+/// state syncs and fetches, a `pr_create` still takes a reserved slot; a routine call does not,
+/// and a second create past the reserve is busy as before.
+#[test]
+fn a_create_takes_the_reserve_when_routine_calls_hold_every_bulk_slot() {
+    let budget = Budget::new(small());
+    let now = Instant::now();
+    let _s = budget.admit("m", "a", Cost::Bulk, now).unwrap();
+    let _f = budget.admit("m", "b", Cost::Bulk, now).unwrap();
+    assert_eq!(budget.admit("m", "c", Cost::Bulk, now).unwrap_err().why, Refused::MachineSlots);
+    let line = br#"{"op":"call","tool":"pr_create","repo":"a/b","lane":"c","args":{}}"#;
+    let got = classify(line);
+    assert!(got.create);
+    assert!(!classify(br#"{"op":"call","tool":"state_put","lane":"c"}"#).create);
+    let _c = budget.admit_call("m", "c", got.cost, None, got.create, now).unwrap();
+    assert_eq!(
+        budget.admit_call("m", "d", Cost::Bulk, None, true, now).unwrap_err().why,
+        Refused::MachineSlots
+    );
 }
 
 #[test]
@@ -55,6 +77,9 @@ fn pings_and_reads_are_cheap_and_everything_else_is_bulk() {
         r#"{"op":"call","tool":"get","repo":"a/b","lane":"x","args":{}}"#,
         r#"{"op":"call","tool":"ci_status","lane":"x"}"#,
         r#"{"op":"call","tool":"ci_wait","lane":"x"}"#,
+        // Control reads that gate creates and key lookups never wait behind bulk calls.
+        r#"{"op":"call","tool":"content_pause","repo":"a/b","args":{}}"#,
+        r#"{"op":"call","tool":"now_keys","repo":"a/b","args":{}}"#,
     ];
     for line in cheap {
         assert_eq!(classify(line.as_bytes()).cost, Cost::Cheap, "{line}");
@@ -281,6 +306,33 @@ mod stream {
         }
         // The slots came back.
         assert_eq!(ask(&socket, &budget, &push("l2")).await.0["ok"], true);
+    }
+
+    /// A caller whose side never ends (its process gone, its circuit dropped without a close)
+    /// gives its slot back once the broker has answered and closed: before, the stream and its
+    /// slot stayed for the daemon's life, and a machine's bulk slots all filled that way
+    /// (2026-12-10: "all of this machine's bulk slots are held" with no call at the broker).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_caller_that_never_closes_gives_its_slot_back_once_the_broker_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let (socket, release, _broker) = fake_broker(dir.path(), 2);
+        release.send(true).unwrap();
+        let budget = Budget::new(small());
+        let (mut client, server) = tokio::io::duplex(PIPE_BYTES);
+        tokio::spawn(serve(server, socket.to_path_buf(), "m".into(), budget.clone()));
+        client.write_all(format!("{}\n", push("l0")).as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        BufReader::new(&mut client).read_line(&mut answer).await.unwrap();
+        assert!(answer.contains(r#""ok":true"#), "{answer}");
+        // `client` stays open: no close ever reaches the stream from the caller's side.
+        tokio::time::timeout(ANSWERED_GRACE + Duration::from_secs(3), async {
+            while budget.table.lock().unwrap().machines.get("m").map_or(0, |m| m.bulk) > 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the bulk slot was still held after the broker answered and closed");
+        drop(client);
     }
 
     /// The number for the PR: a broker with 3 workers and bulk calls that hold them for

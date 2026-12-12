@@ -929,7 +929,8 @@ def browser_event_proof(events: list[dict]) -> dict:
         output = "\n".join([*call_output.get(call_id, []), "".join(terminal_output.get(call_id, []))]).strip()
         if output:
             browser_said = output
-        if call_status.get(call_id) in {"completed", "complete", "success", "succeeded"}:
+        # Cloud v2's raw events say "done" (its protocol ToolStatus); ACP says "completed".
+        if call_status.get(call_id) in {"completed", "complete", "done", "success", "succeeded"}:
             browser_result_seen |= "example domain" in output.lower()
     return {
         "raw_event_count": len(events),

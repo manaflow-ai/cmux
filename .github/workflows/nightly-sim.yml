@@ -17,6 +17,8 @@ on:
       - ".github/actions/**"
       - "scripts/ci/**"
       - "scripts/nightly-sim/**"
+      # Its README is prose: a docs-only change starts nothing (tests/test_ci_docs_only_prs.py).
+      - "!scripts/nightly-sim/**/*.md"
       - "scripts/cmux-next/lib/origin-net.sh"
   workflow_dispatch:
 

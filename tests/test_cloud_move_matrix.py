@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from runpy import run_path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/measure/cloud-move-matrix.py"
@@ -92,13 +92,51 @@ class CloudMoveMatrixTests(unittest.TestCase):
         reply = {"thread_id": thread, "machine_id": machine, "sent": True, "state": "ended", "timed_out": False,
                  "reply": matrix["PAUSED_REPLY"]}
         for change, expected in (({}, True), ({"state": "running"}, False), ({"reply": "ok"}, False),
-                                 ({"machine_id": "different_machine"}, False)):
+                                 ({"machine_id": "different_machine"}, False), ({"thread_id": "th_other"}, False)):
             with self.subTest(change=change):
                 cli = Mock()
                 cli.bridge.return_value = (0, {**reply, **change}, "receipt")
                 scenario = matrix["Scenario"](cli, "claude", "paused-vm", Path("repo"), Path("out"), "cloud")
-                scenario.send_on_paused_cloud_thread(thread, machine)
+                scenario.send_on_cloud_thread(
+                    thread, matrix["PAUSED_PROMPT"], expect_reply=matrix["PAUSED_REPLY"], machine=machine
+                )
                 self.assertEqual(scenario.row["steps"][0]["ok"], expected)
+
+    def test_round_trip_sends_the_cloud_turn_to_the_thread_returned_by_move(self):
+        matrix = run_path(str(SCRIPT))
+        thread, machine = "th_moved_chat", "machine_cloud_v2"
+        cli = Mock(return_value=(0, {"turn_ms": {"first_output": 1}, "reply": "ok"}, ""))
+        cli.bridge.return_value = (0, {"thread_id": thread, "machine_id": machine, "sent": True,
+                                       "state": "ended", "timed_out": False, "reply": "ok"}, "")
+        scenario = matrix["Scenario"](cli, "claude", "clean", Path("repo"), Path("out"), "other-machine")
+        scenario.move = Mock(side_effect=[{"ok": True, "machine": None, "thread": thread}, {"ok": True}])
+
+        matrix["round_trip"](scenario)
+
+        cli.bridge.assert_called_once_with(["cloud", "send", thread, matrix["PROMPT"], "--wait", "--timeout",
+                                            str(matrix["SEND_S"]), "--json"], matrix["SEND_S"] + 60, "cloud-send")
+        self.assertEqual(scenario.move.call_args_list, [call("other-machine"), call("here")])
+        self.assertEqual([step["ok"] for step in scenario.row["steps"]], [True, True])
+
+    def test_both_edit_does_not_edit_the_mac_if_the_cloud_turn_fails(self):
+        matrix = run_path(str(SCRIPT))
+        thread = "th_moved_chat"
+        cli = Mock(return_value=(1, {}, "Cloud send failed"))
+        cli.bridge.return_value = (0, {"thread_id": thread, "machine_id": "machine_cloud_v2", "sent": True,
+                                       "state": "running", "timed_out": True, "reply": "ok"}, "")
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            readme = folder / "README.md"
+            readme.write_text("original\n")
+            scenario = matrix["Scenario"](cli, "claude", "both-edit", folder, folder, "other-machine")
+            scenario.hang_evidence = Mock()
+            scenario.move = Mock(return_value={"ok": True, "machine": None, "thread": thread, "text": ""})
+
+            matrix["sc_both_edit"](scenario)
+
+            self.assertEqual(readme.read_text(), "original\n")
+            scenario.move.assert_called_once_with("other-machine")
+            self.assertEqual(scenario.row["fail_step"], "the Cloud agent edits README.md")
 
     def test_cli_keeps_only_the_selected_copys_acpmux_home(self):
         cli_type = run_path(str(SCRIPT))["Cli"]
