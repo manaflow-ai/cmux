@@ -647,6 +647,7 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
         label={item.title}
         detail={credit}
         className={credit ? "ui-card" : undefined}
+        side="top"
       >
         <Button
           bare
