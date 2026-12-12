@@ -982,7 +982,7 @@ export function ComposerContext({
   const placeName =
     waitingName ??
     (savedPick ? savedEnvironmentLabel(savedPick) : undefined) ??
-    (currentComputer?.kind === "local" ? (routeOffMac ? ownName : undefined) ?? t("composer.thisMac") : currentComputer?.label) ??
+    (currentComputer?.kind === "local" ? (routeOffMac ? (ownMachineName(summary, undefined, peerKinds, route) ?? t("composer.otherDevices")) : undefined) ?? t("composer.thisMac") : currentComputer?.label) ??
     t(CONTEXT_LABELS.chooseComputer);
   const pickEnvironment = (id: string) => {
     if (pickCloudMachine(id)) return;
@@ -1138,7 +1138,7 @@ export function ComposerContext({
   const runToggle = environmentsShown && layout === "cloud-toggle";
   // The machine and Cloud chips' face: a server, the machine's name and live dot (Codex desktop's machine chip).
   // This Mac shows its own name; Cloud with no machine says Cloud (Send reuses or makes one; Leo, 2026-11-04).
-  const localMachine = currentComputer?.kind === "local" && !savedPick && !waiting;
+  const localMachine = currentComputer?.kind === "local" && !routeOffMac && !savedPick && !waiting;
   const machineValue =
     cloudPicked && v2Pick
       ? v2Pick.name

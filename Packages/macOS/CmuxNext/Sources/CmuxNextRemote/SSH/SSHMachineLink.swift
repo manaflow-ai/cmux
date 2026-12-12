@@ -209,7 +209,7 @@ public actor SSHMachineLink {
             personWait = nil
             tearDown()
         }
-        if promoted || machine.status != before || renewals != renewalsBefore { onStatus(machine.status) } // promoted: the session mirrored connecting already
+        if promoted || machine.status != before || renewals != renewalsBefore { onStatus(machine.status) } // promoted: the session can mirror connecting (its own Connect) while this link reads connected before and after
     }
 
     public func socketPath() async throws -> String {

@@ -2060,7 +2060,7 @@ def live_link_state():
                                         ("install", "remote.install", {"confirm": True}, {"kind": "machine", "id": row.get("id")})):
         seen, done = [], threading.Event()
 
-        def sample():
+        def sample(seen=seen, done=done):
             while not done.is_set():
                 seen.append(link_state()[:2])
                 time.sleep(0.25)  # sleep-ok: the sampling interval of the link's state, not a synchronization

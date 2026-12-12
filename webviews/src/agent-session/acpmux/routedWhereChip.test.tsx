@@ -73,14 +73,14 @@ async function teardown(): Promise<void> {
 
 afterEach(teardown);
 
-async function computerChip(route: ChatPlace | undefined): Promise<string> {
+async function computerChip(route: ChatPlace | undefined, machine: string | undefined = "cmuxnp-dev-sshtest"): Promise<string> {
   await teardown();
   const container = installDom();
   root = createRoot(container);
   await act(async () => {
     root!.render(
       <ComposerContext
-        summary={{ sessionId: "", harness: "claude", turnCount: 0, machine: "cmuxnp-dev-sshtest" }}
+        summary={{ sessionId: "", harness: "claude", turnCount: 0, ...(machine ? { machine } : {}) }}
         sessions={[]}
         environments
         localName="Lab Mac"
@@ -100,6 +100,19 @@ test("a new chat whose page reaches an SSH host never says This Mac", async () =
   const shown = await computerChip({ origin: "remote" });
   expect(shown).not.toContain("This Mac");
   expect(shown).toContain("cmuxnp-dev-sshtest");
+});
+
+test("the Where chip's visible face names the host, not Choose machine", async () => {
+  const shown = await computerChip({ origin: "remote" });
+  const face = shown.split(" || ")[1] ?? "";
+  expect(face).toContain("cmuxnp-dev-sshtest");
+  expect(face).not.toContain("Choose machine");
+});
+
+test("a routed page with no machine name says neither This Mac nor this Mac's name", async () => {
+  const shown = await computerChip({ origin: "remote" }, undefined);
+  expect(shown).not.toContain("This Mac");
+  expect(shown).not.toContain("Lab Mac");
 });
 
 test("a new chat on a page of this Mac still says This Mac", async () => {
