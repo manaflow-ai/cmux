@@ -20,13 +20,14 @@ name: screen stream eval
 # Daily: main's screen-stream-eval-dispatch.yml starts it (a schedule here would never fire, since
 # scheduled workflows run only from the default branch): the default targets, and an iPhone viewer run
 # (targets=iphone-sim) pinned to a Mac with an iOS simulator runtime.
-# Each run is named by its targets (the defaults keep the plain name), so a run's baseline is the last
+# Each run is named by its targets (the defaults keep the plain name; an iphone_renderer run adds it, so it is never
+# the daily run's baseline), so a run's baseline is the last
 # daily run with the same targets, the dispatcher tells a pending run of each apart, and the two runs
 # wait for each other only on the fleet (each step is exclusive), never in a concurrency group whose
 # newer pending run would cancel the other. The group also names the worker input, so a run pinned to
 # one Mac never waits behind a run of the same targets queued on another (a drained or locked Mac
 # would otherwise hold every later run of those targets, wherever it is pinned).
-run-name: ${{ (inputs.targets && inputs.targets != 'rd,webrtc') && format('screen stream eval ({0})', inputs.targets) || 'screen stream eval' }}
+run-name: ${{ inputs.iphone_renderer && format('screen stream eval ({0}, iphone-renderer={1})', inputs.targets, inputs.iphone_renderer) || ((inputs.targets && inputs.targets != 'rd,webrtc') && format('screen stream eval ({0})', inputs.targets) || 'screen stream eval') }}
 on:
   workflow_dispatch:
     inputs:
@@ -41,6 +42,9 @@ on:
         default: "3"
       worker:
         description: "fleet worker (empty: vars.SCREEN_STREAM_EVAL_WORKER, else a granted console measure worker, cmux20-bench first)"
+        default: ""
+      iphone_renderer:
+        description: "iphone-sim renderer: layer or metal (empty: the app default, metal)"
         default: ""
       budget:
         description: "budget overrides for this run, STAGE=MS separated by spaces (proving the gate; the daily run passes none)"
@@ -147,6 +151,7 @@ jobs:
           REPEATS: ${{ inputs.repeats || '3' }}
           WORKER: ${{ inputs.worker || vars.SCREEN_STREAM_EVAL_WORKER || '' }}
           BUDGET: ${{ inputs.budget || '' }}
+          IPHONE_RENDERER: ${{ inputs.iphone_renderer || '' }}
           # Seconds the step may wait in the fleet queue (see timeout-minutes above).
           QUEUE_TIMEOUT: "34800"
         run: |
@@ -272,7 +277,7 @@ jobs:
           "$client" run --class exclusive --measurement --label measure --label gui-session-v1 --label cores-12 ${target[@]+"${target[@]}"} \
             --script scripts/measure/screen-stream-eval.sh --ref "$sha" --timeout 7200 \
             --artifact artifacts/screen-stream-eval/results.json \
-            --arg="targets=$TARGETS" --arg="samples=$SAMPLES" --arg="repeats=$REPEATS" 2>&1 | tee -a "$log" || status=${PIPESTATUS[0]}
+            --arg="targets=$TARGETS" --arg="samples=$SAMPLES" --arg="repeats=$REPEATS" --arg="iphone-renderer=$IPHONE_RENDERER" 2>&1 | tee -a "$log" || status=${PIPESTATUS[0]}
           if [[ -n "$follower" ]]; then
             # One last read of the log, then the follower ends; bounded so it never holds the step.
             touch "$RUNNER_TEMP/gate.stop"
