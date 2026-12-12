@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { AcpmuxApp, type InitialChat } from "./App";
 import { PaneBoundary } from "./PaneBoundary";
 import { AcpmuxDirectClient, nextFrame } from "./direct";
+import { commitInFrame } from "./frameCommit";
 import { watchKeys } from "./schedule/keyFrame";
 import { UiProvider } from "../../ui/UiProvider";
 import { nativePopupHost } from "../../ui/popupHost";
@@ -47,6 +48,8 @@ reportChatSnapshot(postNative);
 
 // One transcript snapshot per display frame, however many deltas land in it.
 AcpmuxDirectClient.scheduleFrame = nextFrame;
+// The frame's snapshot commits before that frame paints (frameCommit.ts).
+AcpmuxDirectClient.commitInFrame = commitInFrame;
 // A key here, or in any other chat page of this renderer, keeps stream work out of its frame.
 watchKeys();
 document.documentElement.dataset.cmuxWebviewKind = "acpmux-agent-session";

@@ -1837,6 +1837,11 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// lane/ios-attachment-send).
     func promptBlocks(text: String, attachments: [AgentAttachment], promptID: String, hub: AcpmuxHub, directory: String?,
                       prestaged: [String: AttachmentPrestager.Entry] = [:]) async throws -> [JSONValue] {
+        // A file's upload goes on over the Mac's next link when this one drops mid-file.
+        let resume = LinkUpload.Resume { [weak hub] in
+            guard let hub, await hub.waitUntilReady(timeout: .seconds(120), clock: ContinuousClock()) else { return nil }
+            return await hub.macLink
+        }
         var promptUpload: (@Sendable (LinkUpload.Payload, String) async throws -> AttachmentPrestager.Result)?
         if hub.supportsPromptUploads, let connection = hub.connection {
             let session = sessionID
@@ -1847,7 +1852,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         return try await Self.promptBlocks(text: text, attachments: attachments, link: hub.macLink, cwd: directory,
                                            macName: summary.macName, prestaged: prestaged,
-                                           promptUpload: promptUpload)
+                                           promptUpload: promptUpload, resume: resume)
     }
 
     /// A prompt's content for any session in `cwd`, without a chat source: PDFs inline when
@@ -1855,7 +1860,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     static func promptBlocks(text: String, attachments: [AgentAttachment], link: (any MacLink)?, cwd: String?,
                              macName: String, progress: (@Sendable (AgentUploadProgress) -> Void)? = nil,
                              prestaged: [String: AttachmentPrestager.Entry] = [:],
-                             promptUpload: (@Sendable (LinkUpload.Payload, String) async throws -> AttachmentPrestager.Result)? = nil) async throws -> [JSONValue] {
+                             promptUpload: (@Sendable (LinkUpload.Payload, String) async throws -> AttachmentPrestager.Result)? = nil,
+                             resume: LinkUpload.Resume? = nil) async throws -> [JSONValue] {
         var uploaded: [String: String] = [:]
         // A PDF small enough goes whole as a `document` block (the Mac's), read here, not uploaded;
         // past the prompt's inline budget the rest go as links to their uploaded copies.
@@ -1896,7 +1902,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 }
             } else {
                 guard let link else { throw LinkError(code: "offline", message: "Connect to \(macName) to send \(attachment.name).") }
-                uploaded[attachment.id] = try await Self.upload(payload, name: attachment.name, cwd: cwd, link: link, macName: macName)
+                uploaded[attachment.id] = try await Self.upload(payload, name: attachment.name, cwd: cwd, link: link, macName: macName,
+                                                                resume: resume)
             }
         }
         // Base64 of PDFs and video frames (megabytes) is made off the main actor.
@@ -1943,11 +1950,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     /// Uploads into the session's folder; a folder the Mac won't write to
     /// (not one of its tabs' folders) falls back to its uploads folder.
-    static func upload(_ payload: LinkUpload.Payload, name: String, cwd: String?, link: any MacLink, macName: String) async throws -> String {
+    static func upload(_ payload: LinkUpload.Payload, name: String, cwd: String?, link: any MacLink, macName: String,
+                       resume: LinkUpload.Resume? = nil) async throws -> String {
         do {
-            return try await LinkUpload.upload(payload, name: name, cwd: LinkUpload.folder(cwd), over: link)
+            return try await LinkUpload.upload(payload, name: name, cwd: LinkUpload.folder(cwd), over: link, resume: resume)
         } catch let failure as LinkUpload.Failure where failure.code == "forbidden" || failure.code == "not_found" {
-            return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link)
+            return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link, resume: resume)
         } catch let failure as LinkUpload.Failure where failure.code == "cancelled" {
             // Stop cancelled the engine's upload: the message comes back as stopped, not failed.
             throw CancellationError()
