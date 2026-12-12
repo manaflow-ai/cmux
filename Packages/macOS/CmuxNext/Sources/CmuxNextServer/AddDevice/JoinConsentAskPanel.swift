@@ -133,6 +133,8 @@ public final class JoinConsentAskView: CmuxDialogHostView {
             if id == "allow" { (self?.window as? JoinConsentAskPanel)?.allowActionPressed() }
         }
         card.buttonView("allow")?.setAccessibilityIdentifier("cmux.joinConsentAsk.allow")
+        // An Accessibility press never reaches Allow's action (CmuxDialogButtonView): the sheet still says why.
+        card.buttonView("allow")?.refusedPress = { [weak self] in (self?.window as? JoinConsentAskPanel)?.allowActionPressed() }
         card.buttonView("deny")?.setAccessibilityIdentifier("cmux.joinConsentAsk.deny")
         card.buttonView("settings")?.setAccessibilityIdentifier("cmux.joinConsentAsk.settings")
         // Both stay disabled while a write is in flight: no press lands over a grant still landing.

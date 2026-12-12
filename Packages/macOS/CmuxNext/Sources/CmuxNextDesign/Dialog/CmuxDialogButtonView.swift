@@ -140,9 +140,16 @@ public final class CmuxDialogButtonView: ClickableButton {
         return resigned
     }
 
-    /// Accessibility presses never activate `personOnly` buttons (only hardware mouse clicks do).
+    /// A refused Accessibility press on a `personOnly` button (``accessibilityPerformPress()``): the prompt says
+    /// why instead of doing nothing. It grants nothing.
+    public var refusedPress: (@MainActor () -> Void)?
+
+    /// Accessibility presses never activate `personOnly` buttons (only hardware mouse clicks do); ``refusedPress`` hears them.
     public override func accessibilityPerformPress() -> Bool {
-        guard !button.personOnly else { return false }
+        guard !button.personOnly else {
+            refusedPress?()
+            return false
+        }
         return super.accessibilityPerformPress()
     }
 
