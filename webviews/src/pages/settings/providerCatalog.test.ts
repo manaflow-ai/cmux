@@ -1,4 +1,4 @@
-import { canAddProvider, cloudProviderForFamily, listedInConnectPicker, providerById } from "./providerCatalog";
+import { canAddProvider, cloudProviderForFamily, providerById, listedInConnectPicker } from "./providerCatalog";
 import { expect, test } from "bun:test";
 import { providerCatalog, providerGroupName, providerGroups, searchProviders } from "./providerCatalog";
 
@@ -52,6 +52,8 @@ test("subscription families resolve to their Cloud provider", () => {
   expect(cloudProviderForFamily("codex")).toBe("chatgpt");
   expect(cloudProviderForFamily("claude")).toBe("claude");
   expect(cloudProviderForFamily("grok")).toBe("xai");
+  expect(cloudProviderForFamily("supergrok")).toBe("xai");
+  expect(cloudProviderForFamily("x-ai")).toBe("xai");
   expect(cloudProviderForFamily("github-copilot")).toBeUndefined();
   // Capy.ai's providers launch in Cloud (#69330): Kimi Code is its own Cloud provider.
   expect(cloudProviderForFamily("kimi-code")).toBe("kimi-code");
