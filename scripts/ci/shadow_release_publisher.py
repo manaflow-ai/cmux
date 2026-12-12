@@ -2,7 +2,7 @@
 """Shadow release publisher (clean-sheet CI RFD 0217, part 6): pick the release from git and the
 manifest store, write it to a shadow feed no app reads, and compare it with the real feed.
 
-Per landing on nightly-next it walks the newest first-parent commits, computes each one's
+After a feed write on nightly-next it walks the newest first-parent commits, computes each one's
 app-input digest (app_input_digest.py), and picks the newest commit whose digest has a build
 manifest (<prefix>builds/app/<digest>/manifest.json, written by app_build_manifest.py only after a
 notarized publish). That pick is what a merge-event publisher would ship: a commit whose app
@@ -11,14 +11,16 @@ inputs match a notarized build needs no build of its own.
 It writes, all under <prefix>shadow/ (NIGHTLY_NEXT_R2_PREFIX + "shadow/"):
   shadow/appcast.xml             the picked build's item (copied from the real feed when the real
                                  feed still lists that commit, else an unsigned stub item)
-  shadow/compare/<run>.json      one comparison row: the shadow pick vs the real feed's newest item
+  shadow/compare/<run>.json      one comparison row: the shadow pick vs the build this run published
   shadow/latest.json             the newest row
 Reads only git and the artifact store: zero GitHub API calls. It cannot fail or change a publish:
 every error is logged and the exit code is 0.
 
 Environment: AWS_*, R2_ENDPOINT, NIGHTLY_NEXT_R2_BUCKET, NIGHTLY_NEXT_R2_PREFIX, RUN_ID, optional
 SHADOW_HEAD (default HEAD), SHADOW_DEPTH (default 40), NIGHTLY_FEEDS (real feed name, default
-appcast.xml). Usage: shadow_release_publisher.py [--dry-run]  (--dry-run prints the row, writes nothing)
+appcast-arm64.xml), SHADOW_PUBLISHED_BUILD and SHADOW_PUBLISHED_SHA (the publishing job's
+outputs, paired). Without these outputs a diagnostic run samples the current feed.
+Usage: shadow_release_publisher.py [--dry-run]  (--dry-run prints the row, writes nothing)
 """
 from __future__ import annotations
 
@@ -101,15 +103,30 @@ def newest_item(feed: bytes | None) -> tuple[bytes, int | None, str | None] | No
     return max(listed, key=lambda entry: entry[1] or 0) if listed else None
 
 
-def real_side(feed: bytes | None, digest_of: Callable[[str], str | None], fetch: Fetch, prefix: str) -> dict:
-    newest = newest_item(feed)
-    if newest is None:
-        return {"build": None, "source_commit": None, "digest": None, "bundle_sha256": None}
-    _, build, source = newest
+def real_side(feed: bytes | None, digest_of: Callable[[str], str | None], fetch: Fetch, prefix: str,
+              *, published: tuple[int, str] | None = None) -> dict:
+    if published is not None:
+        # The feed may already have rolled past this run, even past its retained items.
+        build, source = published
+    else:
+        _, build, source = newest_item(feed) or (None, None, None)
     digest = digest_of(source) if source else None
     manifest = read_manifest(fetch, prefix, digest) if digest else None
+    # A digest is write-once. A later build of the same inputs can have different bytes.
+    if manifest and (build is None or bundle_build(manifest) != build):
+        manifest = None
     return {"build": build, "source_commit": source, "digest": digest,
             "bundle_sha256": manifest["bundle_sha256"] if manifest else None}
+
+
+def publication(environ) -> tuple[int, str] | None:
+    if "SHADOW_PUBLISHED_BUILD" not in environ and "SHADOW_PUBLISHED_SHA" not in environ:
+        return None
+    build = environ.get("SHADOW_PUBLISHED_BUILD", "")
+    source = environ.get("SHADOW_PUBLISHED_SHA", "")
+    if not re.fullmatch(r"[1-9][0-9]*", build) or not SHA.fullmatch(source):
+        raise ValueError("incomplete publication receipt")
+    return int(build), source
 
 
 def bundle_build(shadow: dict | None) -> int | None:
@@ -119,9 +136,7 @@ def bundle_build(shadow: dict | None) -> int | None:
 
 
 def compare(shadow: dict | None, real: dict, head: str, run_id: str, at: str) -> dict:
-    # The real feed's items carry no source commit, so its manifest is usually unknown; the
-    # build number (sparkle:version, the same number the bundle is named by) still says
-    # whether both sides serve the same build.
+    # Without a manifest for this exact build, compare the version in the bundle name.
     shadow_build = bundle_build(shadow)
     if shadow is not None and real["bundle_sha256"] is not None:
         match, match_by = shadow["bundle_sha256"] == real["bundle_sha256"], "bundle_sha256"
@@ -135,7 +150,9 @@ def compare(shadow: dict | None, real: dict, head: str, run_id: str, at: str) ->
 
 def shadow_feed(shadow: dict, real_feed: bytes | None) -> bytes:
     """The real feed's own (signed) item for the picked build's commit if it is still listed; else a stub."""
-    item = next((entry[0] for entry in items(real_feed or b"") if entry[2] == shadow["built_commit"]), None)
+    build = bundle_build(shadow)
+    item = next((entry[0] for entry in items(real_feed or b"")
+                 if entry[2] == shadow["built_commit"] and build is not None and entry[1] == build), None)
     if item is None:
         item = (f"<item><title>shadow {shadow['commit'][:12]}</title>"
                 f"<cmux:sourceCommit>{shadow['built_commit']}</cmux:sourceCommit>"
@@ -206,11 +223,15 @@ def run(environ, dry_run: bool) -> dict:
     head = app_input_digest.git("rev-parse", environ.get("SHADOW_HEAD", "HEAD")).strip()
     commits = first_parent(head, int(environ.get("SHADOW_DEPTH", "40")))
     shadow = pick(commits, lambda c: digest_or_none(c) or "", fetch, prefix)
-    feed_name = (environ.get("NIGHTLY_FEEDS", "") or "appcast.xml").split()[0]
+    published = publication(environ)
+    feeds = environ.get("NIGHTLY_FEEDS", "").split()
+    feed_name = next((name for name in feeds if name == "appcast-arm64.xml"),
+                     feeds[0] if feeds else "appcast-arm64.xml")
     real_feed = fetch(prefix + feed_name)
-    real = real_side(real_feed, digest_or_none, fetch, prefix)
+    real = real_side(real_feed, digest_or_none, fetch, prefix, published=published)
     run_id = environ.get("RUN_ID", "") or "local"
     row = compare(shadow, real, head, run_id, dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    row["comparison_target"] = "publication" if published else "current_feed"
     log(json.dumps(row, sort_keys=True))
     if dry_run:
         return row
