@@ -26,11 +26,14 @@ catalog="$package/.build/linux-action-catalog"
 scratch="$package/.build/linux-action-exports"
 rm -rf -- "$scratch/package"
 mkdir -p "$scratch/package/Sources/CmuxNextActions" "$scratch/package/Sources/CmuxNextActionExports"
+# sources.txt is the seed; check-linux-export-sources.py --sources adds each unlisted file that declares a type or an
+# extension member a compiled file uses (#76650 moved ActionID.isPaletteOnly to an unlisted file and the build failed).
+python3 -I "$root/scripts/cmux-next/check-linux-export-sources.py" --sources "$package" > "$scratch/sources.txt"
 while IFS= read -r file; do
   case "$file" in ''|'#'*) continue ;; esac
   mkdir -p "$scratch/package/Sources/CmuxNextActions/$(dirname "$file")"
   ln -s "$package/Sources/CmuxNextActions/$file" "$scratch/package/Sources/CmuxNextActions/$file"
-done < "$tool/sources.txt"
+done < "$scratch/sources.txt"
 ln -s "$tool/main.swift" "$scratch/package/Sources/CmuxNextActionExports/main.swift"
 # SwiftPM takes no target path outside the package: the module map and header, linked in.
 ln -s "$catalog/include" "$scratch/package/Sources/CCmuxActionCatalogFFI"

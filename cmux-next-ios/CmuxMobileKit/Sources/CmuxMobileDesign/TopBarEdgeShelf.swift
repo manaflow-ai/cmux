@@ -26,8 +26,12 @@ import UIKit
 ///   ScrollEdgeElementContainerInteraction, assign the contentScrollView and the edge, then add it to the
 ///   buttonsContainerView" (WWDC25, Build a UIKit app with the new design).
 ///
-/// iOS 26 keeps the container empty and the page's own style: its pages draw their own fade under the
-/// bar there (the fleet's simulators run iOS 27.2, so this shape on iOS 26 is unverified).
+/// The same element on iOS 26 (Aziz, 2026-12-05: every hand-drawn edge replaced by the native one): the
+/// pages' iOS 26 gradient fallbacks are gone, so the container carries the element there too (the fleet's
+/// simulators and the team's phones run iOS 27, so the iOS 26 shape is unverified).
+///
+/// Top only: at a bottom edge iOS 27.2 drew no edge for this stand-in element (nor for a clear label
+/// with text or an empty button), so the agent chat keeps its drawn bottom fade (`ChatKeyboardDock`).
 public final class TopBarEdgeShelf: UIView {
     private let edge = UIScrollEdgeElementContainerInteraction()
 
@@ -37,14 +41,12 @@ public final class TopBarEdgeShelf: UIView {
         accessibilityElementsHidden = true
         edge.edge = .top
         addInteraction(edge)
-        if #available(iOS 27, *) {
-            let element = UILabel(frame: bounds)
-            // A space: the label draws nothing.
-            element.text = " "
-            element.isAccessibilityElement = false
-            element.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            addSubview(element)
-        }
+        let element = UILabel(frame: bounds)
+        // A space: the label draws nothing.
+        element.text = " "
+        element.isAccessibilityElement = false
+        element.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(element)
         self.scrollView = scrollView
     }
 

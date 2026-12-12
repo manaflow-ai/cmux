@@ -89,6 +89,20 @@ public final class CmuxFeatureFlagsStore {
         return snapshot.flags[flag.key]?.value.boolValue ?? flag.defaultBool
     }
 
+    /// Whether a release gate (``CmuxFeatureFlag/releaseGates``) is open, without an exposure. Dev builds keep every
+    /// gate open so local work and UI tests still reach Cloud, Particle and pricing; nightly, rc and stable follow
+    /// the server, closed until it says otherwise. `CMUX_FEATURE_FLAGS` wins in every build.
+    public func released(_ flag: CmuxFeatureFlag) -> Bool {
+        if let override = localOverrides[flag.key]?.boolValue { return override }
+        if channel == "dev" { return true }
+        return snapshot.flags[flag.key]?.value.boolValue ?? flag.defaultBool
+    }
+
+    /// Every release gate by its page key (`cloudRelease`), each explicitly `true` or `false`.
+    public func releaseGateValues() -> [String: Bool] {
+        Dictionary(uniqueKeysWithValues: CmuxFeatureFlag.releaseGates.map { ($0.pageKey, released($0.flag)) })
+    }
+
     /// Evaluates a boolean flag and emits a lazy deduped exposure once remote or cached flag data is present.
     public func bool(_ flag: CmuxFeatureFlag) -> Bool {
         if let override = localOverrides[flag.key]?.boolValue {
@@ -102,13 +116,22 @@ public final class CmuxFeatureFlagsStore {
         return value
     }
 
+    /// Reads a string/multivariate flag without emitting an exposure event (e.g. for state hydration before a screen is reached).
+    public func peekString(_ flag: CmuxFeatureFlag) -> String? {
+        if let override = localOverrides[flag.key]?.stringValue {
+            return override
+        }
+        let evaluated = snapshot.flags[flag.key]
+        return evaluated?.value.stringValue ?? evaluated?.variant ?? flag.defaultString
+    }
+
     /// Evaluates a string/multivariate flag and emits a lazy deduped exposure once remote or cached flag data is present.
     public func string(_ flag: CmuxFeatureFlag) -> String? {
         if let override = localOverrides[flag.key]?.stringValue {
             return override
         }
         let evaluated = snapshot.flags[flag.key]
-        let value = evaluated?.variant ?? evaluated?.value.stringValue ?? flag.defaultString
+        let value = evaluated?.value.stringValue ?? evaluated?.variant ?? flag.defaultString
         if let value, hasLoadedRemote || evaluated != nil {
             recordExposureIfNeeded(key: flag.key, value: .string(value), evaluated: evaluated)
         }

@@ -157,7 +157,7 @@ class CargoEndToEnd(unittest.TestCase):
         out = root / "out"
         env = {**os.environ, "CARGO_TARGET_DIR": str(root / "target"), "GITHUB_STEP_SUMMARY": ""}
         got = subprocess.run([sys.executable, "-I", str(HERE / "fixit_compile.py"), "run", "--kind", "cargo", "--out",
-                              str(out), "--", "cargo", "check"], cwd=root, capture_output=True, text=True, env=env)
+                              str(out), "--", "cargo", "check"], cwd=root, capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         return got, out
 
     def test_every_error_fixable_writes_the_patch_and_keeps_the_red(self):
@@ -193,7 +193,7 @@ class TscHelperFailures(unittest.TestCase):
         check.chmod(0o755)
         env = {**os.environ, "FIXIT_COMPILE_TS_RUNNER": str(runner), "GITHUB_STEP_SUMMARY": ""}
         return subprocess.run([sys.executable, "-I", str(HERE / "fixit_compile.py"), "run", "--kind", "tsc", "--out",
-                               str(root / "out"), "--", str(check)], cwd=root, capture_output=True, text=True, env=env)
+                               str(root / "out"), "--", str(check)], cwd=root, capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
 
     def test_a_helper_that_prints_no_plan_leaves_the_red_as_it_is(self):
         got = self.run_tsc("cat >/dev/null\nexit 0\n")

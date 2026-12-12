@@ -29,6 +29,9 @@ if [[ "${CMUX_PREBUILT_APP:-}" == 1 ]]; then
 fi
 client_arch=universal
 [[ "${NIGHTLY_COMPILE_ARCHS:-}" == arm64 ]] && client_arch=arm64
+if [[ "${TRACK:-}" == rc || " ${NIGHTLY_COMPILE_ARCHS:-} " == *" x86_64 "* ]]; then
+  export CMUX_TUI_TREE_REQUIRE_X86_64=1
+fi
 app="build-universal/Build/Products/Release/cmux.app"
 cmux_tui_commit="$CMUX_TUI_CLIENT_COMMIT"
 client_key="$CMUX_TUI_CLIENT_KEY"
@@ -194,7 +197,9 @@ prefetched_fallback_out() {
 }
 search_fallback_now() {
   local out="" commit key source
-  [[ "${CMUX_TUI_TREE_CLIENT_FALLBACK:-on}" != off ]] && (( fallback_search_seconds > 0 )) || return 1
+  # A tree miss (the wait ended without the tree) falls back even with CMUX_TUI_TREE_CLIENT_FALLBACK=off
+  # (tree match on): RFD 0021 option 4. The flag only decides whether to skip waiting for an exact tree.
+  [[ "${CMUX_TUI_TREE_CLIENT_FALLBACK:-on}" != off || "${tree_miss:-}" == 1 ]] && (( fallback_search_seconds > 0 )) || return 1
   if [[ -z "${prefetched_fallback_read:-}" ]]; then
     prefetched_fallback_read=1
     out="$(prefetched_fallback_out)" || out=""
@@ -247,8 +252,51 @@ prefetched_exact_commit() {
   [[ "$key" == "$CMUX_TUI_CLIENT_KEY" && "$key" =~ ^[0-9a-f]{40}$ && "$commit" =~ ^[0-9a-f]{40}$ && -z "$extra" ]] || return 1
   printf '%s\n' "$commit"
 }
+# The in-run tree (RFD 0021's end state). Leo, 2026-12-10: "ok in these cases i hope you're just building off
+# the latest". The build commit is always the tip (resolve-tree-pending.sh); when the tip's tree is not
+# published at one look, this installs the client set the run built from the tip beside the compile
+# (app-prefetch-pending-cmux-tui.sh in-run, build-cmux-tui-client.sh), or builds it here when that never
+# started, instead of waiting for the tree or taking an older one. Its version file names the tip and its
+# own tree key, which is what require-app-cmux-tui-tree.sh and await-tree-marker.sh accept for it.
+# arm64 only (the host builds its own arch); CMUX_TUI_TREE_IN_RUN=off keeps the wait below.
+in_run_path=""
+in_run_client() {
+  [[ "${CMUX_TUI_TREE_IN_RUN:-on}" != off && "$client_arch" == arm64 ]] || return 1
+  local dir="${RUNNER_TEMP:-/nonexistent}/cmux-tui-prefetch" state="${RUNNER_TEMP:-/nonexistent}/nightly-helper-builds" path=""
+  if [[ -n "${RUNNER_TEMP:-}" && -f "$state/cmux-tui-in-run.pid" ]]; then
+    echo "joining the in-run cmux-tui client build started beside the compile" >&2
+    python3 scripts/ci/background_build.py join --state "$state" cmux-tui-in-run \
+      --timeout "${CMUX_TUI_TREE_IN_RUN_JOIN_SECONDS:-2400}" 2>&1 | tail -n 40 | sed 's/^::error::/::warning::/' >&2 || true
+    [[ -s "$dir/in-run.out" ]] && path="$(tail -n 1 "$dir/in-run.out")"
+    [[ -f "$path" ]] || { echo "::warning title=cmux-tui client::the in-run client build beside the compile failed" >&2; return 1; }
+  else
+    echo "building the build commit's cmux-tui client set here (build-cmux-tui-client.sh)" >&2
+    # The same warm build as app-prefetch-pending-cmux-tui.sh in-run (tree-keyed output, its in-run profile).
+    path="$(CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CMUX_TUI_IN_RUN_CODEGEN_UNITS:-256}" CARGO_PROFILE_RELEASE_LTO=off \
+      CARGO_PROFILE_RELEASE_INCREMENTAL=true CARGO_INCREMENTAL=1 RUSTC_WRAPPER="$PWD/scripts/ci/nightly-steps/rustc-parallel-acpmux.sh" CARGO_BUILD_RUSTC_WRAPPER="$PWD/scripts/ci/nightly-steps/rustc-parallel-acpmux.sh" \
+      bash scripts/cmux-next/build-cmux-tui-client.sh --print-path | tail -n 1)" || return 1
+  fi
+  [[ -x "$path" ]] || return 1
+  in_run_path="$path"
+}
+# take_exact_or_in_run: the tip's tree if one look finds it, else the in-run client set. Sets
+# cmux_tui_commit, client_key and tree_used; fails (the wait below then runs) only when neither is there.
+take_exact_or_in_run() {
+  [[ "${CMUX_TUI_TREE_IN_RUN:-on}" != off && "$client_arch" == arm64 ]] || return 1
+  read -r -a c < <(printf '%s\n' "$TREE_CANDIDATES")
+  if cmux_tui_commit="$(await_tree 0)"; then
+    echo "::notice title=cmux-tui client::exact tree $CMUX_TUI_CLIENT_KEY is available (${cmux_tui_commit:0:12})"
+    return 0
+  fi
+  cmux_tui_commit=""
+  in_run_client || return 1
+  cmux_tui_commit="$(git rev-parse HEAD)" client_key="$CMUX_TUI_CLIENT_KEY" tree_used=in-run
+  echo "::notice title=cmux-tui client::tree $CMUX_TUI_CLIENT_KEY of the build commit is not published yet; bundling the client set this run built from ${cmux_tui_commit:0:12} (in-run tree)"
+}
 if [[ "$TREE_PENDING" == true ]] && cmux_tui_commit="$(prefetched_exact_commit)"; then
   echo "::notice title=cmux-tui client::exact tree $CMUX_TUI_CLIENT_KEY was verified by prefetch (${cmux_tui_commit:0:12}); skipping tree discovery"
+elif [[ "$TREE_PENDING" == true ]] && take_exact_or_in_run; then
+  :
 elif [[ "$TREE_PENDING" == true ]]; then
   read -r -a c < <(printf '%s\n' "$TREE_CANDIDATES")
   cmux_tui_commit=""
@@ -279,7 +327,20 @@ elif [[ "$TREE_PENDING" == true ]]; then
     # the two-unreadable bound above is for a wait that has a fallback tree to bundle. NIGHTLY 46565402781
     # (2026-12-01, the first build with #70609 and #70744) failed here after two 403 reads while the artifacts run
     # of its own commit was building the tree.
-    if ! cmux_tui_commit="$(unreadable_checks=0 await_tree)"; then
+    # A publisher that failed or is rebuilding a failed macOS leg ends this wait at its first check: the tree
+    # lands too late for this Mac, and waiting out the budget on it cost NIGHTLY 48196219702 1799 s.
+    # LIVE_PRODUCER_BUDGET (NIGHTLY run 48382413235 and six runs before it, 2026-12-09): the tree's artifacts run was
+    # alive and building the whole time (its builds took 33 to 45 min beside a dozen lane dispatches, tree published
+    # 70 min after the push), but this wait ended at the 1800 s step budget, failed the signer, and the retry
+    # waited again. With no fallback tree the signer has nothing else to do, and await-tree-client.sh already ends
+    # the wait when the publisher fails, rebuilds or stops making progress, so a live publisher may take up to
+    # CMUX_TUI_TREE_LIVE_PRODUCER_BUDGET_SECONDS (default 5400, inside the job's timeout) from the step's start.
+    live_budget="${CMUX_TUI_TREE_LIVE_PRODUCER_BUDGET_SECONDS:-5400}"
+    [[ "$live_budget" =~ ^[0-9]+$ ]] || { echo "error: CMUX_TUI_TREE_LIVE_PRODUCER_BUDGET_SECONDS must be whole seconds" >&2; exit 2; }
+    live_budget=$((10#$live_budget))
+    (( live_budget <= wait_budget )) || wait_budget=$live_budget
+    if ! cmux_tui_commit="$(CMUX_TUI_TREE_CLIENT_REBUILD_ENDS="$rebuild_ends" CMUX_TUI_TREE_CLIENT_FAILED_ENDS="$failed_ends" unreadable_checks=0 await_tree)"; then
+      tree_miss=1
       if search_fallback_now "the wait for tree $CMUX_TUI_CLIENT_KEY failed"; then
         cmux_tui_commit="$fallback_commit" client_key="$fallback_key" tree_used=fallback
         echo "::warning title=cmux-tui client::the build commit's tree $CMUX_TUI_CLIENT_KEY will not be published; bundling the newest published tree $fallback_key (published by $fallback_commit) instead"
@@ -300,7 +361,7 @@ fi
 state="$RUNNER_TEMP/nightly-helper-builds"
 join_timeout=120
 [[ "$TREE_PENDING" == true ]] && join_timeout=180
-if [[ "$tree_used" == fallback && -f "$state/cmux-tui-client.pid" ]]; then
+if [[ "$tree_used" == fallback || "$tree_used" == in-run ]] && [[ -f "$state/cmux-tui-client.pid" ]]; then
   # The pending prefetch waits for the tip's tree, which this build no longer installs. Only it:
   # other helpers (webview-checks) are joined later.
   python3 scripts/ci/background_build.py stop --state "$state" cmux-tui-client
@@ -317,6 +378,17 @@ elif [[ -f "$state/cmux-tui-client.pid" ]]; then
   fi
 fi
 install_client() {
+  if [[ "$tree_used" == in-run ]]; then
+    CMUX_TUI_CLIENT_LOCAL="$in_run_path" ./scripts/install-cmux-tui-client.sh "$app" \
+      --arch "$client_arch" --require-capability wireguard-hub --require-acpmux || return 1
+    # The local install takes the companions staged beside the binary (or folds them into it), but does
+    # not enforce them the way --require-companions does for a manifest: check the set here.
+    local companion
+    for companion in cmux-tui-host cmux-cloud-plugin cmux-holder; do
+      [[ -e "$app/Contents/Resources/bin/$companion" ]] || { echo "::error title=cmux-tui client::the in-run client set installed no bin/$companion" >&2; return 1; }
+    done
+    return 0
+  fi
   ./scripts/install-cmux-tui-client.sh \
     "$app" \
     --arch "$client_arch" \

@@ -5,6 +5,15 @@
 
 use super::*;
 
+/// Pages from one copy of the tree (`list-workspaces-snapshot-v1`).
+#[path = "list_workspaces_snapshot.rs"]
+pub(super) mod list_workspaces_snapshot;
+pub use list_workspaces_snapshot::LIST_WORKSPACES_SNAPSHOT_CAPABILITY;
+
+/// A `list-workspaces` request's `snapshot` and the connection's held snapshot.
+pub(super) type ListSnapshotAsk<'a> =
+    (&'a list_workspaces_snapshot::SnapshotParam, &'a Arc<list_workspaces_snapshot::ListSnapshots>);
+
 /// The nodes of the whole tree, built from a copy of the state.
 #[path = "tree_reply_nodes.rs"]
 pub(super) mod tree_reply_nodes;
@@ -77,6 +86,7 @@ pub(super) fn list_workspaces_reply_since(
     after: usize,
     remote_view: Option<&incognito_remote::Hidden>,
     shape: tree_json::RowShape,
+    snapshot: Option<ListSnapshotAsk<'_>>,
 ) -> anyhow::Result<Value> {
     if let Some(hidden) = remote_view {
         return list_workspaces_reply_seen(mux, known, limit, after, hidden, shape);
@@ -115,7 +125,12 @@ pub(super) fn list_workspaces_reply_since(
         }));
     }
     if let Some(limit) = limit {
-        let (mut reply, whole) = list_workspaces_reply_first(mux, limit, after, None, shape)?;
+        let (mut reply, whole) = match snapshot {
+            Some((snapshot, held)) => list_workspaces_snapshot::list_workspaces_snapshot_page(
+                mux, held, snapshot, limit, after, shape,
+            )?,
+            None => list_workspaces_reply_first(mux, limit, after, None, shape)?,
+        };
         // A part of the tree is not a tree to hold: only a whole one gets the revision
         // a later `known` sends back.
         if whole {

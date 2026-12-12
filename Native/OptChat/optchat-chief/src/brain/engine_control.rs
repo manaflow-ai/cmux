@@ -212,13 +212,14 @@ impl Brain {
         let recent: Vec<Value> = ends.iter().rev().take(RECENT).map(turn_summary).collect();
         // The picker's lists: acpmux's models for the turn harness (none
         // when it does not answer; the panel then keeps the current one).
-        let models = self
+        let mut models = self
             .agents
             .offered_models(&engine.harness)
             .unwrap_or_else(|e| {
                 (self.log)(&format!("engine answer: acpmux models: {e}"));
                 Vec::new()
             });
+        with_default_row(&mut models, || self.agents.default_model(&engine.harness));
         // The speeds the turns' harness runs (Fast only on codex), as a set checks.
         let family = self.family_of(&engine.harness);
         let speeds: Vec<&str> = crate::engine::SPEEDS
@@ -363,4 +364,54 @@ fn turn_summary(end: &Value) -> Value {
         "reply": end["reply"]["prefix"],
         "error": end["error"]["prefix"],
     })
+}
+
+/// Adds the `default` row the Chief card reads as what runs while no model is
+/// chosen (`resolvedModel`, as Claude Code's own "default" row carries): the
+/// harness's catalog default (`default`). Without it the card selected its
+/// first row: right after a switch to Codex, before acpmux's probe of it
+/// answered, that was "GPT-6.1 Sol Healthcare" rather than GPT-6.2 Sol. A list
+/// that has a `default` row, or does not offer the default, is left alone.
+fn with_default_row(models: &mut Vec<Value>, default: impl FnOnce() -> Option<String>) {
+    if models.is_empty() || models.iter().any(|m| m["id"] == "default") {
+        return;
+    }
+    let Some(id) = default() else { return };
+    if models.iter().any(|m| m["id"] == id.as_str()) {
+        models.push(json!({"id": "default", "name": "default", "resolvedModel": id}));
+    }
+}
+
+#[cfg(test)]
+mod default_row_tests {
+    use serde_json::json;
+
+    use super::with_default_row;
+
+    #[test]
+    fn the_harness_default_becomes_the_default_row() {
+        let mut models = vec![json!({"id": "gpt-6.1-sol-healthcare"}), json!({"id": "gpt-6.2-sol"})];
+        with_default_row(&mut models, || Some("gpt-6.2-sol".into()));
+        assert_eq!(
+            models.last(),
+            Some(&json!({"id": "default", "name": "default", "resolvedModel": "gpt-6.2-sol"}))
+        );
+    }
+
+    #[test]
+    fn a_list_with_a_default_row_or_without_the_default_is_left_alone() {
+        let claude = vec![json!({"id": "default", "resolvedModel": "claude-opus-5-5"}), json!({"id": "opus"})];
+        let mut kept = claude.clone();
+        with_default_row(&mut kept, || panic!("a list with a default row asks nothing"));
+        assert_eq!(kept, claude);
+        let mut missing = vec![json!({"id": "gpt-6.2-astra"})];
+        with_default_row(&mut missing, || Some("gpt-6.2-sol".into()));
+        assert_eq!(missing, vec![json!({"id": "gpt-6.2-astra"})]);
+        let mut empty = Vec::new();
+        with_default_row(&mut empty, || Some("gpt-6.2-sol".into()));
+        assert!(empty.is_empty());
+        let mut unknown = vec![json!({"id": "gpt-6.2-sol"})];
+        with_default_row(&mut unknown, || None);
+        assert_eq!(unknown, vec![json!({"id": "gpt-6.2-sol"})]);
+    }
 }

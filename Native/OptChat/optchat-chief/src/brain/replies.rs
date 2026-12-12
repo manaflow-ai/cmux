@@ -20,7 +20,8 @@ const REPLY_INLINE_CHARS: usize = 500;
 
 /// Outcome of looking up the parent message that `message.reply_to` points at.
 pub(super) enum ReplyParentLookup {
-    Found(Message),
+    /// Boxed: a whole `Message` beside two empty variants (clippy large_enum_variant).
+    Found(Box<Message>),
     NotFound,
     Unavailable,
 }
@@ -179,14 +180,14 @@ impl Brain {
             return ReplyParentLookup::Unavailable;
         };
         if let Some(found) = known.and_then(|ms| ms.iter().find(|m| m.id == parent.message_id)) {
-            return ReplyParentLookup::Found(found.clone());
+            return ReplyParentLookup::Found(Box::new(found.clone()));
         }
         let Some(daemon) = self.daemon.as_mut() else {
             return ReplyParentLookup::Unavailable;
         };
         match daemon.history(conversation, message.seq, TRANSCRIPT_MAX) {
             Ok(older) => match older.into_iter().find(|m| m.id == parent.message_id) {
-                Some(found) => ReplyParentLookup::Found(found),
+                Some(found) => ReplyParentLookup::Found(Box::new(found)),
                 None => ReplyParentLookup::NotFound,
             },
             Err(e) => {

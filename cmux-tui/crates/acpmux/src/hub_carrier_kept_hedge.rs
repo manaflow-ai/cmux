@@ -19,6 +19,15 @@
 //! its stream on the fresh one. Dials that hit the same silent circuit meanwhile wait on the one
 //! fresh open, as parallel dials wait on one first open. A dial with early bytes keeps the old
 //! wait: those bytes may have reached the far service, and no other circuit sends them again.
+//!
+//! A quiet spell is not a failure (Leo, 2026-12-10: "why do we flake instantly instead of just
+//! going back"). A fresh circuit that opened while the old one stayed silent no longer takes the
+//! slot at once: the old circuit gets until [`RIDE_THROUGH`] after the dial to answer the PING
+//! behind its OPEN (its keepalive probe). One that answers rides through: it keeps the slot and
+//! its streams, and the fresh circuit is closed. Only an old circuit that failed (its open ended
+//! without early bytes out) or stayed silent the whole way is replaced. On the fleet, each Mac
+//! replaced 13 to 54 kept circuits an hour this way while their machines were up (`closing a
+//! retired kept circuit`), most after a quiet spell under 2 s: a TCP retransmit or a busy relay.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -34,6 +43,44 @@ use super::{CircuitLane, HubCarrier, HubStream, Path, ServiceRefusal, mux};
 /// peer is 20 to 150 ms; the far machine's reader answers the PING before the service reads the
 /// OPEN.
 pub(crate) const KEPT_HEDGE: Duration = Duration::from_millis(500);
+
+/// How long after a dial a silent kept circuit may still answer and keep its slot when a fresh
+/// circuit is already open beside it: the old wait for an answer ([`mux::ANSWER_SUSPECT`]).
+pub(crate) const RIDE_THROUGH: Duration = mux::ANSWER_SUSPECT;
+
+/// How often the ride-through wait looks for a record heard on the old circuit.
+const RIDE_POLL: Duration = Duration::from_millis(20);
+
+/// What the old circuit did while a fresh one waited beside it.
+pub(super) enum Ride<O> {
+    /// It heard a record: alive, only slow. It keeps the slot.
+    Spoke,
+    /// Its open ended (answered, refused or failed).
+    Settled(O),
+    /// Silent until [`RIDE_THROUGH`] after the dial.
+    Silent,
+}
+
+/// Wait on `old`, silent since `asked`, until it speaks, its `open` ends, or [`RIDE_THROUGH`]
+/// after `asked` passes.
+pub(super) async fn ride_through<F: std::future::Future>(
+    old: &mux::Mux,
+    asked: Instant,
+    mut open: std::pin::Pin<&mut F>,
+) -> Ride<F::Output> {
+    loop {
+        if old.heard_since(asked) {
+            return Ride::Spoke;
+        }
+        if asked.elapsed() >= RIDE_THROUGH {
+            return Ride::Silent;
+        }
+        tokio::select! {
+            opened = open.as_mut() => return Ride::Settled(opened),
+            () = tokio::time::sleep(RIDE_POLL) => {}
+        }
+    }
+}
 
 /// What a dial's open on a kept circuit came to.
 pub(super) enum Hedged {
@@ -124,7 +171,22 @@ impl HubCarrier {
             fresh = &mut fresh => match fresh {
                 Ok(Fresh::Already) if !old.heard_since(asked) => Hedged::Replaced,
                 Ok(Fresh::New(kept, circuit)) if !old.heard_since(asked) => {
-                    self.replace(old, kept, circuit, path).await
+                    match ride_through(old, asked, open.as_mut()).await {
+                        Ride::Spoke => {
+                            // Free the slot and close the fresh circuit before the old answers.
+                            drop((kept, circuit));
+                            tracing::info!(
+                                "hub carrier: a quiet kept circuit answered {}ms into a dial; it rides through",
+                                asked.elapsed().as_millis()
+                            );
+                            Hedged::Old(open.await)
+                        }
+                        Ride::Settled(Err(e)) if !e.early_out => {
+                            self.replace(old, kept, circuit, path).await
+                        }
+                        Ride::Settled(opened) => Hedged::Old(opened),
+                        Ride::Silent => self.replace(old, kept, circuit, path).await,
+                    }
                 }
                 // The old circuit spoke while the fresh one opened: it is alive, only slow.
                 Ok(_) => Hedged::Old(open.await),

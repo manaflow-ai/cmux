@@ -5,7 +5,7 @@ xcodebuild reads binary targets (Iroh, Sentry-Dynamic, WebRTC) from the absolute
 SourcePackages/workspace-state.json. A SourcePackages tree copied from another directory keeps those paths, so a
 build reads the artifacts of the tree it was copied from. The nightly host build root's tree was seeded from one
 runner slot's (nightly_build_state.py seed_packages), and when that slot's own tree lost its artifacts every slot
-of the Mac failed with "There is no XCFramework found at .../cmux7s-mac-mini-glaeda-nightly-only-2/.../
+of the Mac failed with "There is no XCFramework found at .../HOST-glaeda-nightly-only-2/.../
 SourcePackages/artifacts/iroh-ffi/Iroh/Iroh.xcframework" (run 43304572615, runner -5).
 
 Before the build this lists every binary artifact the packages in play declare, read from their Package.swift
@@ -24,6 +24,14 @@ places holds it, and a missing one is asked for where a resolve puts it. It also
 workspace-state.json records. One that is missing, or recorded outside SOURCE_PACKAGES/artifacts, drops
 workspace-state.json and artifacts/ (the checkouts stay, so nothing is cloned again) and runs RESOLVE_CMD
 (`xcodebuild -resolvePackageDependencies` with the build's -clonedSourcePackagesDirPath), then checks again.
+
+The same happens when workspace-state.json records a remote artifact under a checksum other than the one the
+manifest now pins for that url (a literal `checksum:`, or a pin file such as CmuxNext's app-ffi-pin.json): SwiftPM
+refuses that build with "artifact of binary target 'CCmuxAppFFI' has changed checksum; this is a potential security
+risk so the new artifact won't be downloaded" and xcodebuild exits 74 (nightly run 48362972296, the host build
+root's .spm-cache recorded 33125bb2... for the cmux-app-ffi-48dec1292802 zip the pin names as e12b255b...). The
+resolve after the drop still verifies the download against the pinned checksum: SwiftPM's check is untouched, only
+the stale record of an earlier download goes.
 
 Usage: spm_artifact_preflight.py SOURCE_PACKAGES [--resolved PACKAGE_RESOLVED]... [--xcodeproj XCODEPROJ]...
        [--package PACKAGE_DIR]... [-- RESOLVE_CMD...]
@@ -45,6 +53,11 @@ STATE = 'workspace-state.json'
 # A binary target: its name, `url` or `path`, and the path when it is a string literal. A `url:` one (or a `path:` to a
 # .zip) is unpacked into artifacts/; a `path:` to an xcframework stays in the package's own tree.
 BINARY_TARGET = re.compile(r'\.binaryTarget\(\s*name:\s*"([^"]+)"\s*,\s*(url|path):\s*(?:"([^"]*)")?')
+# A remote binary target with literal url and checksum.
+URL_CHECKSUM = re.compile(r'\.binaryTarget\(\s*name:\s*"[^"]+"\s*,\s*url:\s*"([^"]+)"\s*,\s*checksum:\s*"([0-9a-fA-F]{64})"')
+# A pin file next to Package.swift that the manifest loads its binary target's url and checksum from
+# (CmuxNext's app-ffi-pin.json, read by the fixed loader block scripts/ci/app_ffi_pin.py checks).
+PIN_FILE_GLOB = '*-pin.json'
 # A local package dependency, `.package(path: "../X")` or `.package(name: "X", path: "../X")`.
 LOCAL_PACKAGE = re.compile(r'\.package\(\s*(?:name:\s*"[^"]*"\s*,\s*)?path:\s*"([^"]+)"')
 # A local package an Xcode project references: `relativePath = Packages/macOS/CmuxNext;` in its
@@ -77,6 +90,22 @@ def strip_comments(text: str) -> str:
 def binary_targets(package_dir: Path) -> list[tuple[str, str, str]]:
     """(name, 'url' or 'path', literal path or '') of each binary target the package's manifest declares."""
     return BINARY_TARGET.findall(strip_comments(manifest(package_dir)))
+
+
+def declared_checksums(package_dir: Path) -> dict[str, str]:
+    """url -> checksum of each remote binary target the package pins: literal ones in Package.swift, and the
+    {url, checksum} of each pin file beside it."""
+    pinned = {url: checksum.lower() for url, checksum in URL_CHECKSUM.findall(strip_comments(manifest(package_dir)))}
+    try:
+        pin_files = sorted(package_dir.glob(PIN_FILE_GLOB)) if package_dir.is_dir() else []
+    except OSError:
+        pin_files = []
+    for pin_file in pin_files:
+        pin = read_json(pin_file)
+        url, checksum = pin.get('url'), pin.get('checksum')
+        if isinstance(url, str) and isinstance(checksum, str) and re.fullmatch(r'[0-9a-fA-F]{64}', checksum):
+            pinned[url] = checksum.lower()
+    return pinned
 
 
 def local_dependencies(package_dir: Path) -> list[Path]:
@@ -124,12 +153,10 @@ def expected_place(declared: dict[Path, str], artifacts: Path) -> Path:
     return next(iter(declared))
 
 
-def expected_artifacts(source_packages: Path, resolved_files: list[Path],
-                       local_roots: list[Path] | None = None) -> dict[Path, str]:
-    """Every binary target xcframework the packages in play need, mapped to why it is expected. LOCAL_ROOTS are
-    local package directories or Xcode projects (read for their local package references)."""
-    expected: dict[Path, str] = {}
-    artifacts = source_packages / 'artifacts'
+def packages_in_play(source_packages: Path, resolved_files: list[Path],
+                     local_roots: list[Path] | None = None) -> list[tuple[str, Path]]:
+    """(identity, package directory) of every package the graph holds: local ones, Package.resolved pins and
+    workspace-state.json's dependencies."""
     packages: list[tuple[str, Path]] = [(package_dir.name.lower(), package_dir)
                                         for package_dir in local_packages(local_roots or [])]
     state = read_json(source_packages / STATE).get('object') or {}
@@ -159,7 +186,16 @@ def expected_artifacts(source_packages: Path, resolved_files: list[Path],
         if checkouts.is_dir():
             packages.extend((checkout.name.lower(), checkout) for checkout in sorted(checkouts.iterdir())
                             if (checkout / 'Package.swift').is_file())
-    for identity, package_dir in packages:
+    return packages
+
+
+def expected_artifacts(source_packages: Path, resolved_files: list[Path],
+                       local_roots: list[Path] | None = None) -> dict[Path, str]:
+    """Every binary target xcframework the packages in play need, mapped to why it is expected. LOCAL_ROOTS are
+    local package directories or Xcode projects (read for their local package references)."""
+    expected: dict[Path, str] = {}
+    artifacts = source_packages / 'artifacts'
+    for identity, package_dir in packages_in_play(source_packages, resolved_files, local_roots):
         # One target name, each place a declaration of it puts the xcframework: more than one when the manifest
         # selects between declarations (see the module's text).
         places: dict[str, dict[Path, str]] = {}
@@ -191,6 +227,15 @@ def problems(source_packages: Path, resolved_files: list[Path],
             found.append(f'{STATE} records {recorded}, outside {artifacts}')
         elif not recorded.is_dir():
             found.append(f'{STATE} records {recorded}, which is missing')
+    pinned: dict[str, str] = {}
+    for _, package_dir in packages_in_play(source_packages, resolved_files, local_roots):
+        pinned.update(declared_checksums(package_dir))
+    for artifact in state.get('artifacts') or []:
+        source = artifact.get('source') or {}
+        url, checksum = str(source.get('url') or ''), str(source.get('checksum') or '').lower()
+        if url in pinned and checksum and checksum != pinned[url]:
+            found.append(f'{STATE} records checksum {checksum[:12]} for {url}, which the manifest pins as '
+                         f'{pinned[url][:12]} (SwiftPM would refuse it: "has changed checksum")')
     expected = expected_artifacts(source_packages, resolved_files, local_roots)
     for path, why in sorted(expected.items()):
         if not path.is_dir():
@@ -241,7 +286,10 @@ def main(argv: list[str]) -> int:
         print('Swift package artifacts: dropped the artifact state; the build resolves it again')
         return 0
     print(f'Swift package artifacts: resolving again: {" ".join(resolve_cmd)}', flush=True)
+    started = time.monotonic()
     status = subprocess.run(resolve_cmd).returncode
+    print(f'Swift package artifacts: resolve including extraction elapsed_seconds={time.monotonic() - started:.3f} '
+          f'status={status}', flush=True)
     still = problems(source_packages, args.resolved, roots)
     if status != 0 or still:
         for problem in still:

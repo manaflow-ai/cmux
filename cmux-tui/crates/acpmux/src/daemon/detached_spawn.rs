@@ -46,8 +46,7 @@ pub(super) fn daemon_command(this: &crate::self_command::SelfCommand) -> cmux_pr
 /// The starter chat's session marks a daemon never keeps (`spawn_detached`, the upgrade
 /// handover in `daemon/exe_swap.rs`).
 #[cfg_attr(not(unix), allow(dead_code))]
-pub(crate) const STARTER_SESSION_MARKS: [&str; 4] =
-    ["ACPMUX_SESSION_ID", "ACPMUX_SESSION_NAME", "ACPMUX_HOST_NONCE", "ACPMUX_BG_TASK"];
+pub(crate) use crate::starter_session_marks::STARTER_SESSION_MARKS;
 
 /// Name the binary a start runs and why, in the daemon log the new daemon writes to and in this
 /// command's own log, so a daemon that came back from an unexpected build says who chose it.

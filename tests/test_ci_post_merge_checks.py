@@ -339,13 +339,13 @@ class CloudProbeRequestRoutingTest(unittest.TestCase):
                     env = dict(os.environ, EVENT_NAME=event, OPERATION=operation, BEFORE=before,
                                GITHUB_SHA=head, GITHUB_OUTPUT=str(output), GH_TOKEN="")
                     env.pop("BASH_ENV", None)
-                    subprocess.run(["bash", "-c", route], cwd=root, env=env, check=True)
+                    subprocess.run(["bash", "-c", route], cwd=root, env=env, check=True, stdin=subprocess.DEVNULL)
                     self.assertEqual(output.read_text(), f"count={want_count}\nsurge={want_surge}\n")
             env["EVENT_NAME"], env["OPERATION"] = "workflow_dispatch", "typo"
-            result = subprocess.run(["bash", "-c", route], cwd=root, env=env, capture_output=True)
+            result = subprocess.run(["bash", "-c", route], cwd=root, env=env, capture_output=True, stdin=subprocess.DEVNULL)
             self.assertNotEqual(result.returncode, 0)
             env["EVENT_NAME"], env["BEFORE"] = "push", "0" * 40
-            result = subprocess.run(["bash", "-c", route], cwd=root, env=env, capture_output=True)
+            result = subprocess.run(["bash", "-c", route], cwd=root, env=env, capture_output=True, stdin=subprocess.DEVNULL)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(b"dispatch one explicit probe", result.stderr)
 

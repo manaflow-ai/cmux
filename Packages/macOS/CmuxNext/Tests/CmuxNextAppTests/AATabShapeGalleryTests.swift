@@ -7,6 +7,7 @@ import CmuxNextTestSupport
 import CmuxTheme
 import Foundation
 import ImageIO
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The tab shape gallery (`appearance.tabShape`; Leo, 2026-11-18: "the blockiness of tabs both horizontal the the
@@ -18,7 +19,7 @@ import Testing
 /// selection through three tabs and three sidebar rows under gooey: the flare moves with the selection and no tab or
 /// row moves. Written under `tab-shape-gallery/` with `all.png`, bundled to `tab-shape-gallery.tar` for
 /// `cmux-ci run --artifact`. Runs only with `CMUX_TEST_REQUIRE_GUI=1`; the no-jump check runs always.
-@MainActor @Suite(.serialized, .closesItsWindows) struct AATabShapeGalleryTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct AATabShapeGalleryTests {
     /// The gallery's looks: the two tab shapes, and the goo, which is the flush corner's `flush-goo` (one setting per look).
     enum Look: String, CaseIterable {
         case block, rounded, gooey
@@ -190,14 +191,21 @@ import Testing
         }
     }
 
+    /// Block and rounded never run a sidebar row into the card. Only Connected Tab Sheet connects the selected tab
+    /// (#76900, `TabLayoutStyle.connectsActiveTab`): under it only block's selected tab is a folder; under Flat, the
+    /// default window style, neither shape's is.
     @Test func blockAndRoundedNeverRunTheSidebarRowIntoTheCard() throws {
         for look in [Look.block, .rounded] {
-            try Self.with(look, .subtleTone) {
-                let scene = try Self.scene(dark: false)
-                defer { scene.window.close() }
-                #expect(scene.list.rowViews.values.allSatisfy { !$0.runsIntoCard }, "\(look)")
-                let tab = try #require(scene.strip.cells[TabID("tab1")])
-                #expect(tab.runsIntoCard == (look == .block), "\(look): only block's selected tab is a folder under Subtle Tone")
+            for style in [ChromeStyle.flat, .connectedTabSheet] {
+                try Self.with(look, .subtleTone) {
+                    DesignSettings.shared.chromeStyle = style // `with` puts the style back
+                    let scene = try Self.scene(dark: false)
+                    defer { scene.window.close() }
+                    #expect(scene.list.rowViews.values.allSatisfy { !$0.runsIntoCard }, "\(look) \(style)")
+                    let tab = try #require(scene.strip.cells[TabID("tab1")])
+                    #expect(tab.runsIntoCard == (look == .block && style == .connectedTabSheet),
+                            "\(look) \(style): only block's selected tab is a folder, and only under Connected Tab Sheet")
+                }
             }
         }
     }

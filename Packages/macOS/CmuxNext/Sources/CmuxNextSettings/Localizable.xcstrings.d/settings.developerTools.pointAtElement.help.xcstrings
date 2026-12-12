@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.developerTools.pointAtElement.help" : {
+      "comment" : "Help text under the Point at Element in Menus switch. \"Point at Element…\" is the menu row; translate it as agentPane.menu.pointAtElement.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "يضيف «الإشارة إلى عنصر…» إلى قوائم النقر بزر الماوس الأيمن."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dodaje „Pokaži na element…“ u menije desnog klika."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tilføjer \"Peg på element…\" til højreklikmenuer."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Fügt „Auf Element zeigen…“ zu Kontextmenüs hinzu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adds Point at Element… to right-click menus."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Añade «Señalar elemento…» a los menús contextuales."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ajoute « Désigner un élément… » aux menus contextuels."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Aggiunge \"Indica elemento…\" ai menu contestuali."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "右クリックメニューに「要素を指す…」を追加します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "បន្ថែម «ចង្អុលទៅធាតុ…» ទៅម៉ឺនុយចុចខាងស្តាំ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "오른쪽 클릭 메뉴에 \"요소 가리키기…\"를 추가합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Legger til «Pek på element…» i høyreklikkmenyer."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dodaje „Wskaż element…” do menu kontekstowych."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Adiciona \"Apontar para elemento…\" aos menus de clique direito."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Добавляет «Указать на элемент…» в контекстные меню."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เพิ่ม \"ชี้ที่องค์ประกอบ…\" ในเมนูคลิกขวา"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sağ tık menülerine \"Öğeyi işaret et…\" ekler."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Додає «Вказати на елемент…» до контекстних меню."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Thêm \"Trỏ vào phần tử…\" vào menu chuột phải."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "在右键菜单中添加“指向元素…”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "在右鍵選單中加入「指向元素…」。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

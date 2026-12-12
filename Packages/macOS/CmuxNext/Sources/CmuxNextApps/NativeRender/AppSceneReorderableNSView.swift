@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 
 /// The gesture belongs to this list. Its app owns the order and sends new children after a move.
 final class AppSceneReorderableNSView: AppSceneStackNSView, NSGestureRecognizerDelegate {
@@ -59,7 +60,7 @@ final class AppSceneReorderableNSView: AppSceneStackNSView, NSGestureRecognizerD
         switch sender.state {
         case .began, .changed:
             if let place {
-                insertion.backgroundColor = NSColor.controlAccentColor.cgColor
+                insertion.backgroundColor = performWithTheme { Palette.textPrimary }.cgColor // the theme's ink, not the system accent
                 insertion.frame = CGRect(x: 0, y: max(0, min(bounds.height - 1, place.edge)), width: bounds.width, height: 1)
                 insertion.isHidden = false
             }

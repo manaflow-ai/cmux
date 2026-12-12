@@ -165,6 +165,7 @@ as a gate. `stress` has a dispatch-only compare workflow (`cmux-next-stress-benc
 | `mcp-fanout` | agents | N chats | no |
 | `mobile-flows` | iOS | per flow | no |
 | `newtab` | tabs | idle and loaded | no |
+| `nightly-publication-clock` | Nightly publication (workflow start to the public arm64 appcast write, `scripts/measure/nightly-publication-clock.py`) | one Nightly run | no |
 | `omnibar` | omnibar | n/a | no |
 | `pane-compile` | agent pane web | n/a | no |
 | `pane-resize-drag` | agent chat web | 200-2,000 turns | no |
@@ -185,6 +186,7 @@ as a gate. `stress` has a dispatch-only compare workflow (`cmux-next-stress-benc
 | `tailnet-stable-node` | network | n/a | no |
 | `terminal-throughput-quick` | terminal | n/a | no |
 | `tool-transport` | acpmux daemon | n/a | no |
+| `warm-build-duress` | dev loop (warm Debug/dev helper starts during a long live session and offline chat-sim, `scripts/measure/warm-build-duress.py`) | 4 live sessions x 20 turns, and offline | no |
 | `windowserver` | WindowServer and GPU | idle, typing, spinner, glass/blur, many panes | no |
 | `transcript-shifts` | agent chat | 500 and 50k rows | no |
 | `tui-idle` | acpmux daemon | idle | no |
@@ -221,8 +223,10 @@ whether it fails on a number.
 | `BrowserChromeSwitchBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserChromeSwitchBench.swift` | none | one render per switch |
 | `ChangingBytesTests` | `Packages/Shared/CmuxVNCWebRTC/Tests/CmuxVNCWebRTCTests/ChangingBytesTests.swift` | none | yes |
 | `ChatTailJSONPathBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/ChatTailJSONPathBench.swift` | `CMUX_CHAT_TAIL_BENCH` | after faster than before |
+| `ChiefBenchPressureUITests` | `cmux-next-ios/UITests/ChiefBenchUITests.swift` | none | no (Chief pressure UI bench, `scripts/chief-bench.py`) |
+| `ChiefBenchTopTapUITests` | `cmux-next-ios/UITests/ChiefBenchUITests.swift` | none | no (Chief status-bar top-tap UI bench, `scripts/chief-bench.py`) |
+| `ChiefBenchUITests` | `cmux-next-ios/UITests/ChiefBenchUITests.swift` | none | no (Chief conversation UI bench, `scripts/chief-bench.py`) |
 | `ChiefFaceFlushBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefFaceFlushBenchTests.swift` | none | one flush under 250 ms at 1,104 rows × 5 Chiefs, 160 KB |
-| `ChiefLiveLayoutPerformanceTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefLiveLayoutPerformanceTests.swift` | `CMUX_CHIEF_LIVE_PERF` | no |
 | `ClassicUpgradeSimulationPerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ClassicUpgradeSimulationPerfTests.swift` | `CMUX_CLASSIC_UPGRADE_PERF` | no |
 | `CmdPRankBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextPaletteTests/CmdPRankBench.swift` | `CMUX_CMDP_RANK_BENCH` | no |
 | `CmdWEmptiedSplitPaneLeavesInItsTurnTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CmdWEmptiedSplitPaneLeavesInItsTurnTests.swift` | none | no |
@@ -289,6 +293,7 @@ whether it fails on a number.
 | `TabSwitchViewSwapBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TabSwitchViewSwapBench.swift` | `CMUX_TAB_SWITCH_BENCH` | no |
 | `TerminalLaunchFrameKeeperBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TerminalLaunchFrameKeeperBenchTests.swift` | `CMUX_KEEP_FRAMES_BENCH` | no |
 | `TerminalPredictionLatencyTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextTerminalTests/TerminalPredictionLatencyTests.swift` | none | yes |
+| `WorkspaceListApplyBenchTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/WorkspaceListApplyBenchTests.swift` | `CMUX_LIST_APPLY_BENCH` | no (prints the Workspaces list apply median at 1,500, 2,500 and 5,000 workspaces, #78799) |
 | `WorkspacesCachePerfTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileInstantPerfTests/WorkspacesCachePerfTests.swift` | none | no |
 | `WorkspaceSyncPerformanceTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/WorkspaceSyncPerformanceTests.swift` | none | no |
 
@@ -371,6 +376,7 @@ and gates nothing. The rest run in the perf cron's web UI suite or by hand.
 | `webviews/bench/hidden-stream-heap.bench.ts` | memory | no |
 | `webviews/bench/state-growth.bench.ts` | memory | no |
 | `webviews/bench/page-row-store.bench.ts` | row store | no |
+| `webviews/bench/page-row-store-duress.bench.ts` | row store publish ordering under duress (#79028) | no |
 | `webviews/bench/height-index.bench.ts` | row store | no |
 | `webviews/bench/notes-check-dedupe.bench.ts` | changelog notes check, defect de-duplication (#65703) | no |
 | `webviews/bench/people-picker-filter.bench.ts` | people picker row list (#61643) | no |

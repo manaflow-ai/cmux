@@ -367,6 +367,14 @@ impl Surface {
         tracker.apply(end, 3_000, &mut Line(""));
     }
 
+    /// Applies the shell mark `mark` at `at_ms` to this terminal's activity (busy, prompt), as an
+    /// OSC 133 mark in its output does.
+    #[cfg(test)]
+    pub(crate) fn shell_mark_for_test(&self, mark: crate::shell_history::ShellMark, at_ms: u64) {
+        let pty = self.as_pty().expect("a PTY surface");
+        pty.terminal_metadata.lock().unwrap().activity.observe(mark, at_ms);
+    }
+
     /// Start `command` on this terminal's tracker (OSC 133 C) without
     /// finishing it, as a dev server that still runs.
     #[cfg(test)]

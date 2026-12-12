@@ -204,7 +204,7 @@ fn remove_stray_join_relay(home: &Path) -> Result<Vec<&'static str>> {
 }
 
 fn leave_error(code: &str, exit: i32, message: String) -> anyhow::Error {
-    crate::cli::errors::AppError::new(crate::cli::errors::Code::Runtime, code, &message)
+    crate::errors::AppError::new(crate::errors::Code::Runtime, code, &message)
         .with_exit(exit)
         .into()
 }
@@ -252,7 +252,7 @@ pub(super) async fn run(local_only: bool, json_out: bool) -> Result<()> {
         let removed = remove_stray_join_relay(&home).map_err(store_error_from)?;
         let out = json!({"left": false, "joined": false, "removed": removed});
         if json_out {
-            crate::cli::output::print_json(&out);
+            crate::output::print_json(&out);
         } else {
             println!("not joined; nothing to revoke");
         }
@@ -344,7 +344,7 @@ pub(super) async fn run(local_only: bool, json_out: bool) -> Result<()> {
             json!(format!("the hub still lists this machine; revoke it from your Mac: {mac}"));
     }
     if json_out {
-        crate::cli::output::print_json(&out);
+        crate::output::print_json(&out);
     } else {
         let hub = match &answer {
             HubAnswer::Revoked => "revoked at the hub".to_owned(),
@@ -381,7 +381,7 @@ mod tests {
 
     /// The exit status and message of a leave's error.
     fn failed(e: &anyhow::Error) -> (i32, String) {
-        let app = e.downcast_ref::<crate::cli::errors::AppError>().expect("a typed leave error");
+        let app = e.downcast_ref::<crate::errors::AppError>().expect("a typed leave error");
         (app.exit_status(), app.message.clone())
     }
 

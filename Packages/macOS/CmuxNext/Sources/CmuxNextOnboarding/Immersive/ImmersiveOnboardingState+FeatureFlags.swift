@@ -6,21 +6,28 @@ public nonisolated struct OnboardingFeatureFlags: Equatable, Sendable, Encodable
     public var pricingWall: Bool
     /// Shows the iOS QR screen (TestFlight) after Computer Use.
     public var mobileQR: Bool
-    /// Shows the cmux Cloud onboarding flow.
-    public var cloud: Bool
+    /// Server-configurable iOS download/TestFlight link encoded in the Mobile QR screen.
+    public var mobileQRURL: String
 
-    public init(pricingWall: Bool = false, mobileQR: Bool = false, cloud: Bool = false) {
+    public init(pricingWall: Bool = false, mobileQR: Bool = false, mobileQRURL: String? = nil) {
         self.pricingWall = pricingWall
         self.mobileQR = mobileQR
-        self.cloud = cloud
+        self.mobileQRURL = ImmersiveOnboardingQRCode.validatedURL(mobileQRURL)
     }
 }
 
 public extension ImmersiveStage {
     /// Canonical presentation order across both base and feature-flagged stages.
     static let presentationOrder: [ImmersiveStage] = [
-        .splash, .tour, .agents, .permissions, .mobileQR,
-        .importData, .personalize, .pricingWall, .cloud, .welcomeCard,
+        .splash,
+        .tour,
+        .agents,
+        .permissions,
+        .mobileQR,
+        .importData,
+        .personalize,
+        .pricingWall,
+        .welcomeCard,
     ]
 
     /// Closed-schema analytics identifier for PostHog/Axiom onboarding funnel correlation.
@@ -34,7 +41,6 @@ public extension ImmersiveStage {
         case .importData: "import_data"
         case .personalize: "personalize"
         case .pricingWall: "pricing_wall"
-        case .cloud: "cloud"
         case .welcomeCard: "welcome_card"
         }
     }
@@ -50,7 +56,6 @@ public extension ImmersiveStage {
         case "card", "welcomecard", "welcome_card", "finale", "6": self = .welcomeCard
         case "mobileqr", "mobile_qr", "qr", "ios", "iphone", "testflight", "7": self = .mobileQR
         case "pricing", "pricingwall", "pricing_wall", "plans", "8": self = .pricingWall
-        case "cloud", "9": self = .cloud
         default: return nil
         }
     }
@@ -97,7 +102,6 @@ public extension ImmersiveOnboardingState {
         switch stage {
         case .mobileQR: featureFlags.mobileQR
         case .pricingWall: featureFlags.pricingWall
-        case .cloud: featureFlags.cloud
         default: true
         }
     }
@@ -130,12 +134,20 @@ public extension ImmersiveOnboardingState {
     }
 
     func recordBranchPointExposure(leaving current: ImmersiveStage) {
-        if current == .permissions { onRecordFeatureFlagExposure?(.mobileQR) }
-        else if current == .personalize { onRecordFeatureFlagExposure?(.pricingWall); onRecordFeatureFlagExposure?(.cloud) }
+        switch current {
+        case .permissions:
+            onRecordFeatureFlagExposure?(.mobileQR)
+        case .personalize:
+            onRecordFeatureFlagExposure?(.pricingWall)
+        default:
+            break
+        }
     }
 
     func recordExposureIfGated(_ entered: ImmersiveStage) {
-        if entered == .mobileQR || entered == .pricingWall || entered == .cloud { onRecordFeatureFlagExposure?(entered) }
+        if entered == .mobileQR || entered == .pricingWall {
+            onRecordFeatureFlagExposure?(entered)
+        }
     }
 
     func recordStageTransition(to entered: ImmersiveStage, isStart: Bool) {
@@ -149,7 +161,7 @@ public extension ImmersiveOnboardingState {
         onTrackAnalyticsEvent?("onboarding_finished", OnboardingAnalytics.finishProps(stage: stage, completed: completed, activeCount: activeStages.count))
     }
 
-    /// Wires live runtime feature flags, exposure reporting, analytics funnel events, billing checkout, and Cloud sign-in hooks.
+    /// Wires live runtime feature flags, exposure reporting, analytics funnel events, billing checkout, and account sign-in hooks.
     @discardableResult
     func bindRuntimeFeatureFlags(
         read: @escaping @MainActor () -> OnboardingFeatureFlags, isSignedIn: @escaping @MainActor () -> Bool,
@@ -166,7 +178,7 @@ public extension ImmersiveOnboardingState {
             openBilling(plan)
         }
         onSignInToCmux = { [weak self] in
-            self?.onTrackAnalyticsEvent?("onboarding_cta_clicked", OnboardingAnalytics.ctaProps(stage: self?.stage ?? .cloud, action: "cmux_sign_in"))
+            self?.onTrackAnalyticsEvent?("onboarding_cta_clicked", OnboardingAnalytics.ctaProps(stage: self?.stage ?? .agents, action: "cmux_sign_in"))
             // task-owner: one onboarding sign-in; HostBrowserSignInFlow deduplicates active attempts and reshow on re-click
             Task { await signIn(); self?.isSignedInToCmux = isSignedIn(); refresh() }
         }

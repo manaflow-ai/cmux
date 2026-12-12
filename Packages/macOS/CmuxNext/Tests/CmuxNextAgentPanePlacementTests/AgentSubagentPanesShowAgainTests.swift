@@ -19,6 +19,7 @@ struct AgentSubagentPanesShowAgainTests {
             AgentSubagentPanes.Hooks(
                 isOpen: { [unowned self] key in self.open.contains(key) },
                 focus: { [unowned self] key, _ in self.focused.append(key) },
+                reveal: { [unowned self] key, reveal in self.revealed.append((key, reveal)) },
                 place: { [unowned self] _, _, created, finished in
                     self.places += 1
                     let key = "tab-\(self.places)"
@@ -28,8 +29,7 @@ struct AgentSubagentPanesShowAgainTests {
                     return true
                 },
                 again: { _ in },
-                watchUser: { _ in {} },
-                reveal: { [unowned self] key, reveal in self.revealed.append((key, reveal)) }
+                watchUser: { _ in {} }
             )
         }
     }

@@ -76,7 +76,7 @@ class RoundTrip(unittest.TestCase):
             source.write_text("int main(void) { return 0; }\n")
             binary = nested / "cmux"
             subprocess.run(["clang", str(source), "-o", str(binary), "-Wl,-rpath," + PRODUCER], check=True)
-            subprocess.run([sys.executable, str(SCRIPT), str(products)], check=True, capture_output=True)
+            subprocess.run([sys.executable, str(SCRIPT), str(products)], check=True, capture_output=True, stdin=subprocess.DEVNULL)
             self.assertEqual(relocate.rpaths(binary), ["@loader_path/../../../../PackageFrameworks"])
             subprocess.run([str(binary)], check=True)
 
@@ -89,7 +89,7 @@ class RoundTrip(unittest.TestCase):
             binary = products / "tool"
             subprocess.run(["clang", str(source), "-o", str(binary), "-Wl,-rpath," + PRODUCER,
                             "-Wl,-rpath,/private" + PRODUCER], check=True)
-            subprocess.run([sys.executable, str(SCRIPT), str(products)], check=True, capture_output=True)
+            subprocess.run([sys.executable, str(SCRIPT), str(products)], check=True, capture_output=True, stdin=subprocess.DEVNULL)
             self.assertEqual(relocate.rpaths(binary), ["@loader_path/PackageFrameworks"])
             subprocess.run(["codesign", "--verify", "--strict", str(binary)], check=True)
 
@@ -108,7 +108,7 @@ class RoundTrip(unittest.TestCase):
             shutil.copy2(binary, copy)
 
             first = subprocess.run([sys.executable, str(SCRIPT), str(products)], check=True,
-                                   capture_output=True, text=True)
+                                   capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertIn("pointed 1 Mach-O file(s)", first.stdout)
             self.assertEqual(relocate.rpaths(binary),
                              ["@loader_path/PackageFrameworks", "@executable_path/../Frameworks"])
@@ -117,7 +117,7 @@ class RoundTrip(unittest.TestCase):
             subprocess.run([str(binary)], check=True)
 
             second = subprocess.run([sys.executable, str(SCRIPT), str(products)], check=True,
-                                    capture_output=True, text=True)
+                                    capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertIn("nothing to rewrite", second.stdout)
 
 

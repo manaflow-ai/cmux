@@ -42,12 +42,6 @@ impl Hub {
         let ending = EndUnderWay { hub: self, session, turn_id };
         // Named in this turn's `turn_result`, so a restart before it starts still runs it.
         let carried_next = next.filter(|_| !detached);
-        // A question steered into this turn that its agent reads only in the turn taking its
-        // place is answered there: its reply goes at that turn's end (`question_replies.rs`).
-        // Moved now, before anything here waits, so the carried turn cannot end first.
-        if let Some(n) = carried_next {
-            self.question_replies_carried(session, turn_id, &n.carried.prompt_ids, &n.next.turn_id);
-        }
         // The turn a Stop was stopping has ended (`cancel.rs`): it no longer reads `stopping`,
         // unless its agent runs on in the turn that takes its place (`carried_turn.rs`).
         let was_stopping = take_if_turn(&session.stopping, turn_id);
@@ -62,7 +56,9 @@ impl Hub {
         let carried_to = || {
             carried_next.map(|n| {
                 let live = session.turn().filter(|t| t.turn_id == n.next.turn_id);
-                n.record(live.map_or(n.next.control, |t| t.control))
+                let (control, device) =
+                    live.map_or((n.next.control, n.next.device.clone()), |t| (t.control, t.device));
+                n.record(control, self.recorded_device(control, device.as_deref()))
             })
         };
         session.queue_moved.notify_waiters();
@@ -382,9 +378,17 @@ impl Hub {
             if signed_out || crate::recovery::auth_kind(&e.message).is_some() {
                 let harness = session.read_meta(|m| m.harness.clone());
                 self.pool_evict_harness(&harness);
+                // The account the chat ran on shows `expired` on every surface
+                // (`account_lifecycle.rs`), not only in this chat.
+                let kind = crate::recovery::auth_kind(&e.message)
+                    .unwrap_or(crate::recovery::kind::AUTH_SIGNED_OUT);
+                self.note_account_auth(session, Some((kind.to_owned(), e.message.clone())));
             }
             // After the agent's own reason: its fallback could not take the turn, and why.
             super::fallback_start::say_fallback(e);
+        } else if crate::account_lifecycle::Registry::global().any_expired() {
+            // A turn that worked clears its account's refusal.
+            self.note_account_auth(session, None);
         }
         let mut git = super::turn_git::turn_git(session).await;
         // The folder as this turn left it, for a rewind or a fork (`turn_checkpoint.rs`; off by
@@ -616,7 +620,7 @@ impl Hub {
         self.checkpoint_at_turn_end(session, child);
         self.send_offer_result(session);
         self.lane_turn_ended(session, true, turn);
-        self.inbox_turn_ended(session, turn_id, turn, true);
+        self.inbox_turn_ended(session, true);
         match stopped_early {
             Some(e) => Err(e),
             None => result,
@@ -770,7 +774,7 @@ impl Hub {
             self.save_meta(session);
             self.settle_view_at_turn_end(session);
             self.lane_turn_ended(session, false, turn);
-            self.inbox_turn_ended(session, turn_id, turn, false);
+            self.inbox_turn_ended(session, false);
             return;
         }
         let mut e = e.clone();
@@ -807,7 +811,7 @@ impl Hub {
         // The turn was counted: its lane's parent hears it failed, with no reply of its own
         // (`lane_reports.rs`).
         self.lane_turn_ended(session, false, turn);
-        self.inbox_turn_ended(session, turn_id, turn, false);
+        self.inbox_turn_ended(session, false);
         // A full disk clears by itself: the refused turn goes on once it has room, as a turn a
         // full disk cut does (`auto_resume/disk_wait.rs`), instead of leaving the chat stranded.
         if refused

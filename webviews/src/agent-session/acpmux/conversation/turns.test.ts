@@ -503,3 +503,18 @@ test("a reloaded running turn draws its read-at-open finished calls folded, and 
   const live = turnView([reloaded[0]!, watched], new Set(), { now: 5_000, working: true, turnStartedAtMs: 1_000 });
   expect(live.flatMap((row) => tools(row))).toContain("old-1");
 });
+
+test("a single-chunk structured thought summary draws immediately at the start of a run", () => {
+  const singleChunk = {
+    kind: "thought" as const,
+    text: "**Analyzing the request**\n\nInspecting how Normal mode filters thoughts before calling tools.",
+    startedAt: 2_000,
+    endedAt: 2_000,
+  };
+  const shown = turnView(
+    [user(1_000), { id: "act", version: 1, at: 2_000, kind: "activity", items: [singleChunk], streaming: true }],
+    new Set(),
+    { now: 2_050, working: true },
+  );
+  expect(shown.find((row) => row.id === "act")?.items?.map((item) => item.text)).toEqual([singleChunk.text]);
+});

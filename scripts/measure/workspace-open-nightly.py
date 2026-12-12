@@ -2,6 +2,7 @@
 """Select fresh local and loopback-peer workspaces in an isolated Nightly copy, optionally under chat load."""
 
 import argparse
+from collections import deque
 from contextlib import nullcontext
 from datetime import datetime
 import hashlib
@@ -30,6 +31,7 @@ import idle_cost_load as load
 
 PAINT = re.compile(r"chat-open painted ms=(\d+).*\bseen=true\b")
 FORCED_REVEAL = "agent pane page did not report its first paint in sight; showing it"
+HANDOFF_MARKS = (" runs agent launch ", " runs in login session ", "; handing off to ")
 HISTORY_LIMIT = 400
 NATIVE_CPU_WINDOW_MS = 1000
 NATIVE_CPU_OVERRUN_MS = 100
@@ -105,7 +107,7 @@ def action(app, operation, **params):
     return result
 
 
-def read_log(process, events, ready):
+def read_log(process, events, ready, handoffs):
     for line in process.stdout:
         if line.startswith("Filtering the log data "):
             ready.set()
@@ -115,6 +117,11 @@ def read_log(process, events, ready):
         except ValueError:
             continue
         if "eventMessage" in packet:
+            if packet.get("category") == "agent-pane.acpmux":
+                message = packet["eventMessage"]
+                if message.startswith("acpmux ") and any(mark in message for mark in HANDOFF_MARKS):
+                    handoffs.append(message)
+                continue
             events.put(packet)
             ready.set()
 
@@ -131,7 +138,8 @@ def wait_for_paint(events, session, begin, deadline):
         forced_reveal = FORCED_REVEAL in message
         if not forced_reveal and session_field not in message.split():
             continue
-        when = datetime.fromisoformat(packet["timestamp"]).timestamp()
+        # Unified log timestamps use a compact UTC offset, such as +0000.
+        when = datetime.strptime(packet["timestamp"], "%Y-%m-%d %H:%M:%S.%f%z").timestamp()
         if when < begin:
             if not forced_reveal and PAINT.search(message):
                 last_mark = "session painted before selection"
@@ -474,17 +482,24 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                 report["load"].update(background_chat_workspaces=workspace_fill, target_workspaces=target_workspaces,
                                       other_topology_workspaces=shown - expected_workspaces)
             executable = bundle / "Contents/MacOS" / info["CFBundleExecutable"]
+            handoffs = deque(maxlen=12)
+            handoff_filter = ""
+            if relaunch_app:
+                messages = " OR ".join(f"eventMessage CONTAINS {json.dumps(mark)}" for mark in HANDOFF_MARKS)
+                handoff_filter = f' OR (category == "agent-pane.acpmux" AND ({messages}))'
             predicate = ('subsystem == "com.cmuxterm.app.next" AND '
                          '(category == "chat-open" OR (category == "agent-pane.webview" AND '
-                         f'eventMessage CONTAINS {json.dumps(FORCED_REVEAL)})) AND '
+                         f'eventMessage CONTAINS {json.dumps(FORCED_REVEAL)}){handoff_filter}) AND '
                          f"processImagePath == {json.dumps(str(executable))}")
             log = ["/usr/bin/log", "stream", "--style", "ndjson", "--predicate", predicate]
+            if relaunch_app:
+                log += ["--level", "info"]
             with (nullcontext() if native_frame else subprocess.Popen(log, stdout=subprocess.PIPE, text=True)) as process:
                 try:
                     events = None
                     if process is not None:
                         events, ready = Queue(), Event()
-                        Thread(target=read_log, args=(process, events, ready), daemon=True).start()
+                        Thread(target=read_log, args=(process, events, ready, handoffs), daemon=True).start()
                         if not ready.wait(timeout=5):
                             raise RuntimeError("the app's chat-open log stream did not become ready")
                     live_sessions = background[:streaming]
@@ -549,12 +564,17 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                         if sample["status"] != "painted":
                             report["relaunch"] = {"status": "target_not_painted"}
                         else:
+                            handoffs.clear()
                             try:
                                 report["relaunch"] = measure_relaunch(side, bundle, socket, pid, session, events,
                                                                     relaunch_app, local_socket, live_sessions, expected_source)
                             except (OSError, RuntimeError) as error:
-                                report["relaunch"] = {"status": "invalid", "reason": str(error)}
+                                diagnostics = list(handoffs.copy())
+                                report["relaunch"] = {"status": "invalid", "reason": str(error),
+                                                      "daemon_handoff_log": diagnostics}
                                 print(f"workspace-open relaunch invalid: {error}", flush=True)
+                                for message in diagnostics:
+                                    print(f"workspace-open relaunch daemon: {message}", flush=True)
                     if live_sessions:
                         later = stream_latest(local_socket, live_sessions)
                         advancing = sum(old != new for old, new in zip(earlier, later))
@@ -731,7 +751,7 @@ def measure_copy(args):
             with launch() as launcher:
                 if launcher.wait(timeout=120):
                     raise RuntimeError("could not launch the side instance")
-            subprocess.run([side, "agents-ready", name, "--timeout", "120"], env=env, check=True)
+            # The side CLI is ready. measure() starts and verifies its own chat harness.
             measure(Path(env["CMUX_SIDE_ROOT"]) / name, args.report, args.pairs, args.rows, args.timeout,
                     args.workspace_fill, args.streaming, expected_source=args.source, artifact_digest=args.sha256,
                     relaunch_app=launch if args.relaunch else None, cold_peer=args.cold_peer,
@@ -743,6 +763,28 @@ def measure_copy(args):
             # A shutdown helper can leave a final client.log while remove clears the copy's state.
             if subprocess.run(command, env=env).returncode:
                 subprocess.run(command, env=env, check=True)
+
+
+def run_measurement(args):
+    try:
+        if args.side:
+            measure(args.side, args.report, args.pairs, args.rows, args.timeout, args.workspace_fill, args.streaming,
+                    cold_peer=args.cold_peer, registry_fill=args.registry_fill, native_frame=args.native_frame)
+        else:
+            measure_copy(args)
+    except Exception as error:
+        if not args.report.exists():
+            with args.report.open("x") as handle:
+                json.dump({
+                    "status": "failed",
+                    "requested_build": args.build,
+                    "expected_source": args.source,
+                    "artifact_sha256": args.sha256,
+                    "error": {"type": type(error).__name__, "message": str(error), "traceback": traceback.format_exc()},
+                }, handle, indent=2)
+                handle.write("\n")
+        raise
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -789,8 +831,4 @@ if __name__ == "__main__":
     elif args.sha256 or args.source:
         parser.error("--sha256 and --source apply to a managed build")
     args.report.parent.mkdir(parents=True, exist_ok=True)
-    if args.side:
-        measure(args.side, args.report, args.pairs, args.rows, args.timeout, args.workspace_fill, args.streaming,
-                cold_peer=args.cold_peer, registry_fill=args.registry_fill, native_frame=args.native_frame)
-    else:
-        measure_copy(args)
+    run_measurement(args)

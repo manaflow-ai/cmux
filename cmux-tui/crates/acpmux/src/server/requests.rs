@@ -14,12 +14,14 @@ mod composer;
 mod context;
 mod create_marks;
 mod events;
+mod handoff_start;
 mod info;
 mod initialize;
 pub(super) use initialize::note_initialize;
 pub(crate) mod last;
 #[path = "requests/mailbox.rs"]
 mod mailbox;
+mod opencode_access;
 mod permission_respond;
 pub(super) mod person_stop;
 mod prompt_sender;
@@ -111,9 +113,8 @@ fn attach_shows(conn: &Conn, params: &Value) -> bool {
     }
 }
 
-/// A create's admission ask (`hub/admission.rs`): `_meta.acpmux.forceAdmit`
-/// (`acpmux new --force-admit`), and whether the person asks here (proven, or
-/// this host's app pane; a peer's `via: app` is its client's word, not proof).
+/// A create's admission ask (`hub/admission.rs`): `forceAdmit`, the Chief's tag
+/// (`chief_asked`), whether the person asks (proven, or this app's pane).
 pub(super) fn ask<'a>(
     conn: &'a Conn,
     params: &Value,
@@ -122,7 +123,8 @@ pub(super) fn ask<'a>(
     let can_force = can_force(conn.origin);
     let force = can_force && force_asked(params);
     let person = person_asks(conn);
-    // A Web client, here or through a peer, learns no host name or path.
+    let chief = can_force && crate::hub::admission::chief_asked(params);
+    // A Web client, here or via a peer, learns no host name or path.
     let web =
         super::remote_guard::control_of(conn.origin, conn.auth, params) == crate::hub::Control::Web;
     let name = create_name(params);
@@ -138,13 +140,14 @@ pub(super) fn ask<'a>(
             conn.send(&Message::notification(method::MUX_ADMISSION_WAITING, note));
         }) as crate::hub::admission::Waiting<'a>
     });
-    // The harness it asks for, as `session/new` reads it; none: the default harness.
+    // The harness it asks for, as `session/new` reads it; none: the default.
     let harness = mux_meta(params).and_then(|m| m.get("harness")).and_then(Value::as_str);
     let harness = harness.map(str::to_owned);
     crate::hub::admission::Ask {
         force,
         can_force,
         person,
+        chief,
         who,
         local: !web,
         peers,
@@ -2345,7 +2348,7 @@ async fn dispatch_method(
             }
             // A `$/cancel_request` of this request stops its prompt, and the prompt runs on to
             // its turn's end, never dropped half way (`prompt_cancel.rs`).
-            let stop = super::prompt_cancel::PromptStop::new(hub, &s, reader);
+            let stop = super::prompt_cancel::PromptStop::new(hub, conn, &params, &s, reader);
             opts.on_accepted = stop.watch(opts.on_accepted.take());
             let hub = hub.clone();
             let run = async move {
@@ -2374,6 +2377,9 @@ async fn dispatch_method(
             let s = resolved_session(hub, resolved.as_ref(), &params)?;
             let mode = str_param(&params, "modeId")
                 .ok_or_else(|| RpcError::invalid_params("modeId is required"))?;
+            if let Some(policy) = opencode_access::pick(mode) {
+                return heap(|| opencode_access::apply(hub, conn, &s, policy)).await;
+            }
             // The person's pick of a mode that does not ask widens a narrower policy first
             // (`policy_mode.rs`, user 20336); so does the owner's phone's (T45).
             if conn.picks_as_person(hub) {
@@ -3134,8 +3140,9 @@ async fn dispatch_method(
             }
             reply
         }
-        name if super::account_sign_in::METHODS.contains(&name) => {
-            heap(|| super::account_sign_in::handle(hub, conn, name, &params)).await
+        // Recorded in the account lifecycle around the sign-in itself (`account_lifecycle.rs`).
+        name if super::account_sign_in::lifecycle::handles(name) => {
+            heap(|| super::account_sign_in::lifecycle::handle(hub, conn, name, &params)).await
         }
         method::MUX_ACCOUNTS | method::MUX_ACCOUNT_SET | method::MUX_ACCOUNT_USAGE => {
             let reply = heap(|| super::accounts::handle(hub, conn.origin, m, &params)).await;
@@ -4106,13 +4113,7 @@ async fn dispatch_method(
         }
         method::MUX_HANDOFF_GET => hub.handoff_get(&params),
         method::MUX_HANDOFF_DRAFT => hub.handoff_draft(&params).await,
-        method::MUX_HANDOFF_START => {
-            let control = super::remote_guard::control_of(conn.origin, conn.auth, &params);
-            // Its first prompt is the person's only by the same proof as a prompt's.
-            let sender = (!person_admitted(conn, &params))
-                .then(|| crate::prompt_provenance::HandoffSender { transport: transport_of(conn) });
-            hub.handoff_start(&params, control, sender).await
-        }
+        method::MUX_HANDOFF_START => handoff_start::handle(hub, conn, &params).await,
         method::MUX_HANDOFF_DISCARD => heap(|| hub.handoff_discard(&params)).await,
         // A session move's wait handoff (`bg_rearm.rs`): the person's, here or from a peer.
         method::MUX_BG_REARM => super::bg_rearm::handle(hub, conn, &params).await,

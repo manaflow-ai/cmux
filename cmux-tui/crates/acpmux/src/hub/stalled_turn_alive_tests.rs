@@ -29,17 +29,21 @@ fn a_heard_turn_logs_alive_at_most_once_a_period() {
     assert_eq!(alive_records(&hub, &session), 0, "no turn runs: nothing to keep");
     *session.turn.lock().unwrap() =
         Some(TurnInfo::prompted("cli", "go", "t1", "p1", Default::default()));
+    hub.watch_stalled_turn(&session, None);
     clock.advance(std::time::Duration::from_secs(1));
+    hub.harness_beat(&session);
     for _ in 0..50 {
         hub.heard_now(&session);
         clock.advance(std::time::Duration::from_secs(1));
     }
     assert_eq!(alive_records(&hub, &session), 1);
+    hub.model_heard_now(&session);
+    assert_eq!(alive_records(&hub, &session), 2, "the first answer survives an immediate swap");
     clock.advance(ALIVE_EVERY);
     for _ in 0..50 {
-        hub.heard_now(&session);
+        hub.model_heard_now(&session);
     }
-    assert_eq!(alive_records(&hub, &session), 2);
+    assert_eq!(alive_records(&hub, &session), 3);
     let every = ALIVE_EVERY.as_secs();
     assert!(every * 4 < 10 * 60, "a period of {every}s leaves an adopted count too stale");
 }

@@ -199,6 +199,13 @@ impl Tail {
         self.covered_from.map(|from| from.max(self.lost_at.unwrap_or(0)))
     }
 
+    /// Drops the message ids kept to tell repeats: a finished subagent is never read again, so
+    /// they only weigh on every save. A coordinator chat with hundreds of finished subagents kept
+    /// 64 ids each, half of its 770 KB tracker, rewritten whole once a minute while it ran.
+    fn forget_ids(&mut self) {
+        self.recent = VecDeque::new();
+    }
+
     /// A record that should have counted could not be read: `at` is its time, else now.
     fn lose(&mut self, at: u64) {
         self.lost_at = Some(self.lost_at.map_or(at, |lost| lost.max(at)));
@@ -673,6 +680,8 @@ impl Tracker {
             }
             let mut agent = self.subagents.remove(&path).unwrap_or_default();
             if agent.done {
+                // A save from before this kept a finished subagent's ids: drop them here too.
+                agent.tail.forget_ids();
                 self.subagents.insert(path, agent);
                 continue;
             }
@@ -710,6 +719,9 @@ impl Tracker {
             agent.tail = tail;
             agent.live = !finished && modified.saturating_add(LIVE_QUIET_MS) > now;
             agent.done = finished && read;
+            if agent.done {
+                agent.tail.forget_ids();
+            }
             self.subagents.insert(path, agent);
         }
         covered

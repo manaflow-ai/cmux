@@ -1,0 +1,118 @@
+{
+ "description": "Shared defaults: the production repository variables the nightly reads (behaviour flags only), the normal-path outputs of steps the simulator does not run, and four commits in landing order.",
+ "commits": [
+  "1111111111111111111111111111111111111111",
+  "2222222222222222222222222222222222222222",
+  "3333333333333333333333333333333333333333",
+  "4444444444444444444444444444444444444444",
+  "5555555555555555555555555555555555555555"
+ ],
+ "state": {
+  "published_sha": "1111111111111111111111111111111111111111",
+  "published_commit_age_hours": 3
+ },
+ "refs": {
+  "heads/nightly-next": "2222222222222222222222222222222222222222",
+  "heads/feat-cmux-next": "2222222222222222222222222222222222222222"
+ },
+ "vars": {
+  "NIGHTLY_NEXT_ONE_JOB": "on",
+  "NIGHTLY_NEXT_PREBUILD": "on",
+  "NIGHTLY_NEXT_SLOTS": "3",
+  "NIGHTLY_NEXT_WRITER": "mac",
+  "NIGHTLY_NEXT_NOTARY_PAUSED": "0",
+  "NIGHTLY_NEXT_VISUAL_GATE": "off",
+  "NIGHTLY_PUSH_MIN_INTERVAL_HOURS": "0",
+  "NIGHTLY_NEXT_MIN_INTERVAL_HOURS": "0.25",
+  "NIGHTLY_NEXT_DEV_RING": "off",
+  "CMUX_BOT_APP_ID": "set",
+  "GLAEDA_ROUTE_APP_ID": "set",
+  "CI_PR_POOL_OWNED": "1",
+  "CI_SIGN_OWNED": "1"
+ },
+ "durations": {
+  "decide": 1,
+  "resolve-nightly-cmux-tui-client": 2,
+  "admit-nightly-next-source": 1,
+  "pick-nightly-next-signer": 1,
+  "nightly-next-prebuild": 15,
+  "nightly-next-build": 15,
+  "nightly-next-one": 25,
+  "nightly App Store shelf": 10
+ },
+ "jobs": {
+  "pick-nightly-next-signer": {
+   "result": "success",
+   "why": "signer pick (baseline outputs)",
+   "outputs": {
+    "host": "signer-a",
+    "pin": "[\"glaeda-trusted-next-signing\",\"signer-a\"]",
+    "attempt": "{run_attempt}",
+    "hedge_pin": "",
+    "hedge_host": "",
+    "guest_pin": ""
+   }
+  }
+ },
+ "baseline_steps": {
+  "resolve-nightly-cmux-tui-client": {
+   "pending": {
+    "outputs": {
+     "tree_pending": "false"
+    }
+   },
+   "resolve": {
+    "outputs": {
+     "commit": "{sha}",
+     "key": "tree-{sha}",
+     "source_commit": "{sha}"
+    }
+   },
+   "build": {
+    "outputs": {
+     "build_sha": "{sha}",
+     "build_short_sha": "{sha}",
+     "already_published": "false",
+     "behind": "0",
+     "behind_hours": "0"
+    }
+   }
+  },
+  "admit-nightly-next-source": {
+   "acquire": {
+    "outputs": {
+     "attempt": "{run_attempt}",
+     "published": "false"
+    }
+   }
+  },
+  "nightly-next-one": {
+   "nightly-product": {
+    "outputs": {
+     "hit": "true"
+    }
+   },
+   "source": {
+    "outputs": {
+     "source": "built",
+     "build_sha": "{sha}",
+     "build": "{run_id}01",
+     "tip_sha": "{sha}"
+    }
+   },
+   "upload_next_appcasts": {
+    "outputs": {
+     "feed_written": "true",
+     "feed_current": "true"
+    }
+   },
+   "tag-outcome": {
+    "outputs": {
+     "tag_status": "updated"
+    }
+   }
+  }
+ },
+ "runs": [],
+ "expect": {}
+}

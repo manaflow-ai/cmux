@@ -222,16 +222,16 @@ class LabelHasProvider(unittest.TestCase):
 
     def test_the_scan_reads_each_source(self):
         # The labels of 2026-11-19 and one of each source, so a scan that silently reads nothing fails here.
-        for label, source in (("cmux-fleet-linux-x64", "scripts/ci/"), ("cmux-need-l", "runs-on"),
+        for label, source in (("cmux-owned-build-x64", "scripts/ci/"), ("cmux-need-l", "runs-on"),
                               ("blacksmith-4vcpu-ubuntu-2404", ".github/runners.json"),
-                              ("glaeda-side-std-xcode-26.6", "runs-on")):
+                              ("macos-26", "runs-on")):
             self.assertIn(label, self.labels)
             self.assertTrue(any(source in s for s in self.labels[label]), (label, self.labels[label]))
         self.assertEqual(providers_of("cmux-fleet-linux-x64", self.data["providers"]), ["gha-runners"])
 
     def test_an_unserved_label_fails(self):
-        labels = {**self.labels, "cmux-need-hq-m": {"fixture.yml job runs-on"}}
-        self.assertIn("cmux-need-hq-m", unprovided(labels, self.data))
+        labels = {**self.labels, "cmux-unserved-fixture": {"fixture.yml job runs-on"}}
+        self.assertIn("cmux-unserved-fixture", unprovided(labels, self.data))
         both = {"providers": {"a": {"kind": "vendor", "serves": ["x-*"]}, "b": {"kind": "vendor", "serves": ["x-1"]}}}
         self.assertIn("2 providers", unprovided({"x-1": {"f"}}, both)["x-1"])
 

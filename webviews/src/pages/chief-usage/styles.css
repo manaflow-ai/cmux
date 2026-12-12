@@ -411,3 +411,132 @@ a.cu-top-row:focus-visible {
   .cu-segment-button.is-selected { outline: 1px solid CanvasText; }
   .cu-segment { stroke: Canvas; stroke-width: 1; }
 }
+
+/* Usage & Billing (UsageBillingPage): the plan, model usage and Cloud as three parts on one scroll,
+   each a heading with its action beside it over a bordered card of rows, the same separator and
+   radius as the tiles; the Chief ledger sits inside Model usage under its own subheading. */
+.ub-part {
+  margin-top: var(--ds-space-5);
+  min-width: 0;
+}
+
+.ub-part-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  margin-bottom: var(--ds-space-2);
+}
+
+.ub-part-title {
+  margin: 0;
+  font-size: var(--text-heading);
+  line-height: var(--text-heading--line-height);
+  font-weight: var(--weight-emphasis);
+  letter-spacing: var(--text-heading--letter-spacing);
+}
+
+.ub-card {
+  border: 1px solid var(--page-separator);
+  /* Concentric with its rows' buttons: their corner plus the row's padding. */
+  border-radius: calc(var(--ds-radius-control) + var(--ds-space-3));
+  overflow: hidden;
+}
+
+.ub-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+  margin: 0;
+  padding: var(--ds-space-3);
+}
+
+.ub-row + .ub-row {
+  border-top: 1px solid var(--page-separator);
+}
+
+.ub-row-split {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+}
+
+.ub-plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+  min-width: 0;
+}
+
+.ub-plan-name {
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+  font-weight: var(--weight-emphasis);
+}
+
+.ub-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+}
+
+.ub-help,
+.ub-error {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+
+.ub-help {
+  color: var(--page-text-3);
+}
+
+.ub-error {
+  color: var(--ds-color-danger);
+}
+
+.ub-figure {
+  font-variant-numeric: tabular-nums;
+}
+
+.ub-bar {
+  height: var(--ds-space-1);
+  border-radius: var(--ds-radius-sm);
+  background: var(--page-hover);
+  overflow: hidden;
+}
+
+.ub-bar-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--cmux-accent, var(--page-text));
+}
+
+.ub-bar-fill.is-near {
+  background: var(--ds-color-attention);
+}
+
+.ub-bar-fill.is-over {
+  background: var(--ds-color-danger);
+}
+
+.ub-tiles {
+  margin-bottom: var(--ds-space-2);
+}
+
+.cu-embedded {
+  margin-top: var(--ds-space-4);
+  min-width: 0;
+}
+
+.cu-subtitle {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+  font-weight: var(--weight-emphasis);
+  letter-spacing: var(--text-body--letter-spacing);
+}

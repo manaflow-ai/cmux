@@ -113,6 +113,16 @@ fn adopt_starts_a_handshake_with_every_online_peer_once_running() {
     // Through WireGuard (a disco ping starts no handshake), detached, bounded, skipping offline peers.
     assert!(s.contains("--self=false") && s.contains("!~ / offline/") && s.contains("head -n 64"));
     assert!(s.contains(" -c 1 --timeout 3s"));
+    // Disco pings first, until the peer answers two in a row (it then holds the new disco key and
+    // has confirmed this side's path), bounded: the handshake is not spent down the dead path.
+    assert!(
+        s.contains("pk() { p=$1; shift; tailscale ping --until-direct=false -c 1 --timeout 0.2s")
+    );
+    let disco =
+        s.find("until pk \"$ip\" pk \"$ip\" tailscale ping --tsmp").expect("two disco pongs first");
+    assert!(online < disco && disco < kick && s.contains("[ $j -ge 20 ] && {"));
+    // On the pong's line: the CLI sleeps 1 s after a pong before it exits.
+    assert!(s.contains("| { grep -q '^pong' && \"$@\"; }"));
     // Waits (bounded, 2 s) until the node knows its own endpoints, so the first handshake can go direct.
     let wait = s.find("--peers=false").expect("waits for its own endpoints");
     assert!(wait < kick && s.contains("[ $i -gt 20 ] && break"));

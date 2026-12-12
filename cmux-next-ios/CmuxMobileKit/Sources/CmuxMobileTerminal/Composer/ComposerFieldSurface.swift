@@ -18,9 +18,10 @@ import UIKit
 /// background): nothing scrolls behind the field, so the glass has nothing to bend, and its look
 /// there is a fill and a 1 pt rim. Over a dark backing this draws the one-line glass's fill and rim
 /// for that backing (`ComposerFieldLook.glass26(over:)`), so the field keeps that look as it grows,
-/// and a touch lights it the way the interactive glass does (`ComposerFieldPress`). That look follows
-/// any dark theme, gray or colored (Catppuccin Frappé's slate, Tomorrow Night Blue's navy): the gray
-/// glass at the backing's luma, tinted by its color. Over a light theme's backing (relative luminance
+/// and a touch lights it the way the interactive glass does (`ComposerTouchLight`, which Chief's and
+/// New Message's drawn field shares). That look follows any dark theme, gray or colored (Catppuccin
+/// Frappé's slate, Tomorrow Night Blue's navy): the gray glass at the backing's luma, tinted by its
+/// color. Over a light theme's backing (relative luminance
 /// one half or more, where the page takes light chrome) the iOS 26 glass turns light and moves by at
 /// most 6 as it grows, so the field stays glass there. The paperclip and voice circles beside it stay
 /// real glass: they are always 40 pt, and the drawn field reads as they do.
@@ -46,53 +47,32 @@ struct ComposerFieldSurface: ViewModifier {
                 let drawn = look ?? .glass26Opaque
                 ZStack {
                     shape.inset(by: ComposerFieldLook.rimWidth).fill(drawn.fill)
-                    if look != nil, let press { touchLight(press, in: shape) }
+                    if look != nil, let press { ComposerTouchLight(press: press, cornerRadius: cornerRadius) }
                     // visible-only: the rim's three fixed rings, always drawn and never reordered, not a list.
                     ForEach(drawn.rim.indices, id: \.self) { ring in
                         shape.inset(by: CGFloat(ring) * ComposerFieldLook.ringWidth)
                             .strokeBorder(drawn.rim[ring], lineWidth: ComposerFieldLook.ringWidth)
                     }
                 }
-                .modifier(TouchGrow(press: look == nil || reduceMotion ? nil : press))
+                .modifier(TouchGrow(press: press, drawn: look != nil, reduceMotion: reduceMotion))
                 .opacity(look == nil ? 0 : 1)
             }
             .glassEffect(look == nil ? .regular.interactive() : .identity, in: shape)
     }
-
-    /// The interactive glass's light under a finger: a soft white glow centered on the touch that
-    /// follows it, flares as the finger lands and settles while it stays, and fades as it lifts.
-    private func touchLight(_ press: ComposerFieldPress, in shape: RoundedRectangle) -> some View {
-        let radius = ComposerFieldLook.touchLightRadius
-        let down = press.isDown
-        return Circle()
-            .fill(RadialGradient(stops: ComposerFieldLook.touchLightStops, center: .center, startRadius: 0, endRadius: radius))
-            .frame(width: 2 * radius, height: 2 * radius)
-            .position(press.point)
-            .keyframeAnimator(initialValue: 0.0, trigger: press.touches) { light, level in
-                light.opacity(level)
-            } keyframes: { _ in
-                KeyframeTrack {
-                    LinearKeyframe(1.0, duration: ComposerFieldLook.touchFlare)
-                    CubicKeyframe(ComposerFieldLook.touchHeld, duration: ComposerFieldLook.touchSettle)
-                }
-            }
-            .opacity(down ? 1 : 0)
-            .animation(down ? nil : .easeOut(duration: ComposerFieldLook.touchFade), value: down)
-            .clipShape(shape.inset(by: ComposerFieldLook.rimWidth))
-            .allowsHitTesting(false)
-    }
 }
 
 /// The interactive glass grows about 1.6 pt a side under a finger and settles back as it lifts; the
-/// drawn surface does the same. Not with Reduce Motion.
+/// drawn surface does the same (`ComposerFieldLook.grows`, which Chief's UIKit surface asks too).
 private struct TouchGrow: ViewModifier {
     let press: ComposerFieldPress?
+    let drawn: Bool
+    let reduceMotion: Bool
 
     func body(content: Content) -> some View {
-        let down = press?.isDown ?? false
+        let down = ComposerFieldLook.grows(isDown: press?.isDown ?? false, drawn: drawn, reduceMotion: reduceMotion)
         content
             .padding(down ? -ComposerFieldLook.touchGrow : 0)
-            .animation(.spring(duration: ComposerFieldLook.touchFade, bounce: 0.3), value: down)
+            .animation(.spring(duration: ComposerFieldLook.touchFade, bounce: ComposerFieldLook.touchGrowBounce), value: down)
     }
 }
 

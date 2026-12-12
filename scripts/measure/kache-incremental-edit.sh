@@ -32,14 +32,16 @@ done
 git diff --quiet -- "$file" || { echo "kache-incremental-edit: $file has local changes" >&2; exit 2; }
 
 kache="${KACHE_BIN:-/opt/kache/kache}"
+[[ "$kache" == /* ]] || kache="$root/$kache"
 sock=/run/kache/daemon.sock; [ "$(uname -s)" = Darwin ] && sock=/var/run/kache/daemon.sock
 [ -x "$kache" ] && [ -S "$sock" ] || { echo "kache-incremental-edit: no running kache daemon ($kache, $sock)" >&2; exit 78; }
 "$kache" --version
 
 out="$(mktemp -d "${TMPDIR:-/tmp}/kache-inc.XXXXXX")"
-restore() { git checkout -- "$file" 2>/dev/null || true; }
-trap 'restore; rm -rf -- "$out"' EXIT
-trap 'exit 130' INT TERM
+restore() { git checkout -- "${file:-}" 2>/dev/null || true; }
+trap 'rm -rf -- "$out"; restore' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 now() { python3 -c 'import time; print(time.time())'; }
 cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu)"
 echo "KACHE-INCREMENTAL-MACHINE $(uname -sm) cores=$cores host=$(hostname -s) commit=$(git rev-parse --short HEAD)"
@@ -47,8 +49,9 @@ echo "KACHE-INCREMENTAL-MACHINE $(uname -sm) cores=$cores host=$(hostname -s) co
 build() { # MODE: one `cargo build -p PKG` through kache into the mode's target; prints seconds
   local mode="$1" s e
   s="$(now)"
-  RUSTC_WRAPPER="$kache" CARGO_INCREMENTAL="$mode" CARGO_TARGET_DIR="$out/target-inc$mode" CARGO_TERM_COLOR=never \
-    cargo build --manifest-path cmux-tui/Cargo.toml -p "$pkg" >"$out/build.log" 2>&1 \
+  (cd "$root/cmux-tui" && \
+    RUSTC_WRAPPER="$kache" CARGO_INCREMENTAL="$mode" CARGO_TARGET_DIR="$out/target-inc$mode" CARGO_TERM_COLOR=never \
+      cargo build -p "$pkg") >"$out/build.log" 2>&1 \
     || { tail -n 30 "$out/build.log" >&2; echo "kache-incremental-edit: build failed (CARGO_INCREMENTAL=$mode)" >&2; exit 1; }
   e="$(now)"
   python3 -c "print(round($e - $s, 2))"

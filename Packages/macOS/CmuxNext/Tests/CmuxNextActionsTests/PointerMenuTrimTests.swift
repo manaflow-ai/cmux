@@ -42,11 +42,10 @@ struct PointerMenuTrimTests {
                 #expect(descriptor.surfacePlan.contextMenuExemption == .pointerMenuTrim, "\(id)")
             }
         }
-        // Shared commands retain their agent chat pointer surface.
-        for (context, id): (ActionMenuContext, ActionID) in [(.agentChat, "home.messageAbout"),
-                                                            (.agentChat, "cloudMove"), (.agentChat, "cloudBringBack")] {
-            #expect(catalog.referencedIDs(catalog.entries(for: context)).contains(id))
-        }
+        // The menu redesign (a6787f360cb, #76346) condensed the agent chat menu too: Message About and the
+        // cloud moves left it with the tab's long tail, so it holds exactly these rows.
+        #expect(catalog.referencedIDs(catalog.entries(for: .agentChat))
+            == ["palette.forkAgentConversation", "agentPane.toggleSessionRecap", "find"])
     }
 
     @Test func thePaneMenuKeepsCommonAndConditionalActionsAndExemptsTheLongTail() throws {
