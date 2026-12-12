@@ -62,6 +62,7 @@ import { modeBucket } from "./modeBucket";
 import type { NewChatPrewarm } from "../newChatPrewarm";
 import { harnessProfiles } from "../harnessProfiles";
 import { setStartModeSource } from "../startMode";
+import { openCodePolicy } from "../openCodePolicy";
 import { setAttachmentView } from "../composerSettings";
 import { setStartRecoveryPreview } from "../startRecoveryPreview";
 import { setPromptSurfaces } from "../surfaces/promptSurface";
@@ -2273,6 +2274,13 @@ export function paneSnapshotEffect({
           if (!configurationSessionMatches(expectedSessionId, sessionId))
             // l10n-allow: refusal for the host action's caller, which drops a stale pick; never shown.
             throw new Error("the agent chat session changed");
+          // Chat permissions never follow a pending model switch or a future chat.
+          if (openCodePolicy(String(modeId))) {
+            if (!sessionId || expectedSessionId !== sessionId || !snapshotRef.current?.summary?.openCodeAccess)
+              // l10n-allow: discarded stale composer gesture, as above.
+              throw new Error("the agent chat session changed");
+            return setMode(String(modeId));
+          }
           if (harnessSwitch.pickMode(String(modeId))) return;
           // A Cloud or other remote chat starts with its first send: an earlier pick is held, its
           // gesture taken now, and the send's new session takes it first.

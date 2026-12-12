@@ -24,3 +24,31 @@ fn both_titles_carry_the_limit_in_the_schema() {
         assert_eq!(title["minLength"], 1, "{title}");
     }
 }
+
+#[test]
+fn suggest_tasks_schema_and_request_forward_cwd() {
+    let tools = tools();
+    let item_props = &tools[1]["inputSchema"]["properties"]["tasks"]["items"]["properties"];
+    assert_eq!(item_props["cwd"]["type"], "string", "{item_props}");
+
+    let req = task_offer_request(
+        "sess-1",
+        "g-abc",
+        &json!({
+            "title": "Fix webview bug",
+            "prompt": "Fix the bug in cmux.",
+            "cwd": "/Users/example/cmux",
+            "worktree": true,
+            "harness": "claude",
+            "model": "opus",
+            "ignored": "nope",
+        }),
+    );
+    assert_eq!(req["sessionId"], "sess-1");
+    assert_eq!(req["groupId"], "g-abc");
+    assert_eq!(req["cwd"], "/Users/example/cmux");
+    assert_eq!(req["worktree"], true);
+    assert_eq!(req["harness"], "claude");
+    assert_eq!(req["model"], "opus");
+    assert!(req.get("ignored").is_none());
+}
