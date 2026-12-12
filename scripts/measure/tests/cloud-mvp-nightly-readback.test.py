@@ -259,6 +259,36 @@ class CloudFirstSendTest(unittest.TestCase):
 
 
 class ReadTest(unittest.TestCase):
+    def test_refused_action_stops_without_exposing_the_driver_payload(self):
+        def refused(tool, args):
+            return {"status": "refused", "refusal": {"message": "private account"}}
+
+        with patch.object(rb, "CUA_DRIVER", SimpleNamespace(call=refused)):
+            with self.assertRaises(rb.RigFailure) as failure:
+                rb.press(1, {"_window": 7, "element_index": 1})
+        self.assertIn("refused click", str(failure.exception))
+        self.assertNotIn("private account", str(failure.exception))
+
+    def test_unindexed_structured_row_keeps_the_markdown_click_target(self):
+        fake = FakeCua({"elements": [{"role": "AXRow", "label": "Cloud"}],
+                        "tree_markdown": '- [4] AXRow "Cloud"', "snapshot_id": "latest"})
+        with patch.object(rb, "CUA_DRIVER", SimpleNamespace(call=fake)), \
+                patch.object(rb.lkr, "wait_for", lambda fn, *args, **kwargs: fn()):
+            rb.click_control(1, 7, "Cloud")
+        self.assertEqual(fake.calls[-1], ("click", {"pid": 1, "window_id": 7, "element_token": "latest:4"}))
+
+    def test_missing_control_requires_a_complete_read_and_no_visible_match(self):
+        for label, cut, error in [("Cloud", False, rb.RigFailure), ("This Mac", True, rb.RigFailure),
+                                  ("This Mac", False, rb.ProductFailure)]:
+            fake = FakeCua({"elements": [{"role": "AXRow", "label": label},
+                                         {"role": "AXStaticText", "label": "private account"}], "truncated": cut})
+            with self.subTest(label=label, cut=cut), patch.object(rb, "CUA_DRIVER", SimpleNamespace(call=fake)), \
+                    patch.object(rb.lkr, "wait_for", lambda fn, *args, **kwargs: fn()):
+                with self.assertRaises(error) as failure:
+                    rb.click_control(1, 7, "Cloud")
+                self.assertNotIn("private account", str(failure.exception))
+                self.assertEqual([tool for tool, _ in fake.calls], ["get_window_state"])
+
     def read(self, state):
         fake = FakeCua(state)
         old, rb.lkr.cua = rb.lkr.cua, fake
@@ -461,6 +491,12 @@ class ReadTest(unittest.TestCase):
         self.assertIn('CMUX_NEXT_ACCESSIBILITY=1 "$side" launch', script)
         side = (ROOT / "scripts/cmux-next/side-instance.sh").read_text()
         self.assertIn("--env CMUX_NEXT_ACCESSIBILITY=1", side)
+
+    def test_the_copy_and_cli_share_an_isolated_state_root(self):
+        script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
+        self.assertIn('CMUX_NEXT_STATE_ROOT="$CMUX_SIDE_ROOT/state"', script)
+        self.assertIn('mkdir -m 700 "$CMUX_NEXT_STATE_ROOT"', script)
+        self.assertIn('--bundle-env "CMUX_NEXT_STATE_ROOT=$CMUX_NEXT_STATE_ROOT"', script)
 
     def test_sentinel_only_models_stop_the_rig_before_the_ui_flow(self):
         script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()

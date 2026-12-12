@@ -188,8 +188,8 @@ final class ScreenBarController {
         case .addToGroup(let id, let group, let index):
             let inGroup = index.map { Self.groupIndex($0, moving: id, group: group, in: model) }
             if let screen = screen(id) { ScreenGroupCommands.add([screen], to: ScreenGroupID(rawValue: group.rawValue), index: inGroup, daemon: daemon) }
-        case .removeFromGroup(let id, _):
-            if let screen = screen(id) { ScreenGroupCommands.remove([screen], daemon: daemon) }
+        case .removeFromGroup(let id, let index):
+            if let screen = screen(id) { ScreenGroupCommands.remove([screen], movingTo: daemon.supports(DaemonCapability.screenMetadata.rawValue) ? index : nil, daemon: daemon) }
         case .createGroup(let item, let ids):
             ScreenGroupCommands.create(ids.compactMap(screen), in: content.workspace, name: item.name, color: item.tint, daemon: daemon)
         case .group(let command):

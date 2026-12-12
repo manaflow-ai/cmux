@@ -23,10 +23,12 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 ACTION = ROOT / ".github" / "actions" / "fleet-client" / "action.yml"
 # The owned Linux pool, overflowing through the switch when it is full (#75392, tests/test_ci_linux_overflow_switch_read.py).
 LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
+HARNESS_PARITY = "acpmux-harness-parity-nightly.yml#parity-fleet"
 
 GATEWAY_CLIENTS = frozenset({
     "cmux-next-fast-tier-batch.yml#swift-fleet",  # private fallback only
     "cmux-next-head-compile.yml#compile-fleet",
+    "cmux-next-swift-typecheck.yml#swift-typecheck-fleet",  # #80148 submits the pre-land typecheck from a packed slot
     # linux-pickers-gone froze these to the label, as release-compile-fleet below (#68646: they took the gateway by
     # vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'); each submits one ledger-admitted fleet Mac step and waits.
     "cmux-next.yml#daemon-test-fleet",
@@ -60,7 +62,6 @@ GATEWAY_CLIENTS = frozenset({
     # cmux#79783: the ultra presented-frame pair on signed-in NIGHTLY copies, two paired fleet steps and a wait, the
     # same shape as mac-move-matrix (the production agent pair is in its environment; cmux-linux has no controller route).
     "screen-share-ultra-presented.yml#presented-fleet",
-    "acpmux-harness-parity-nightly.yml#parity-fleet",  # #66051: one fleet step per harness, the same shape as readback-fleet
     "cmux-next-agent-conn-chaos.yml#chaos-fleet",
     "cmux-next-scale-fixture.yml#measure-fleet",  # #63279: same shape as split-table's measure-fleet
     "cmux-next-pane-transport-bench.yml#bench-fleet",
@@ -292,6 +293,17 @@ def overflow_jobs_that_need_the_controller() -> list[str]:
 
 
 class GatewayJobsOnLinuxTests(unittest.TestCase):
+    def test_harness_parity_waits_outside_the_packed_slot(self) -> None:
+        filename, job = HARNESS_PARITY.split("#")
+        parity = yaml.safe_load((WORKFLOWS / filename).read_text(encoding="utf-8"))["jobs"][job]
+        self.assertEqual(
+            parity["runs-on"],
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}",
+        )
+        self.assertNotIn("container", parity)
+        self.assertEqual(parity["permissions"]["id-token"], "write")
+        self.assertIn("./.github/actions/fleet-client", [step.get("uses") for step in parity["steps"]])
+
     def test_no_new_job_holds_a_gateway_mac_and_the_list_only_shrinks(self) -> None:
         gateway = {key for key, job in jobs() if on_gateway(job)}
         clients = gateway - GATEWAY_CONTROL_JOBS
@@ -387,6 +399,9 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
     def test_no_fleet_client_job_names_only_the_pool(self) -> None:
         bare = []
         for key, job in jobs():
+            if key == HARNESS_PARITY:
+                # Its measurement is admitted over OIDC. The native client must stay alive for the full wait.
+                continue
             steps = [s for s in job.get("steps") or [] if isinstance(s, dict)]
             uses = [str(s.get("uses", "")) for s in steps]
             # The action, or the fetch it wraps run inline: on CI_OVERFLOW_LINUX (Blacksmith, off the tailnet) an inline
