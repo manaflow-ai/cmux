@@ -1,5 +1,6 @@
 //! Deterministic harness lines to book operations. The actor owns bodies and raw files.
 //! Restore the entire checkpoint before replay; never restore only the row counter.
+mod answer;
 mod asks;
 #[cfg(test)]
 mod asks_tests;
@@ -421,6 +422,13 @@ struct Stream {
     row: OwnedRow,
     block: blocks::Block,
     facts: fold::Reply,
+    /// The open row's own text as the page judges one reply row (`answer.rs`); `facts` is the
+    /// whole reply's, over its rows.
+    #[serde(default)]
+    own: fold::Reply,
+    /// The open row has a character the page draws.
+    #[serde(default)]
+    seen: bool,
     deferred_cut: bool,
     plain_next: bool,
 }
@@ -494,6 +502,9 @@ pub struct State {
     forced_rows: u64,
     dropped_fold_steers: u64,
     fold: fold::Fold,
+    /// The turn's answer row so far, which its group row names (`answer.rs`).
+    #[serde(default)]
+    answer: answer::Answer,
     ignored_supersedes: u64,
     #[serde(skip)]
     invalid_records: u64,
@@ -1061,11 +1072,15 @@ impl State {
     fn close_text(&mut self, out: &mut input::Output<'_>) {
         if let Some(reply) = &self.reply {
             self.fold.reply(&reply.facts);
+            self.answer.settle(reply.row.id, reply.seen, reply.own.takeaway());
         }
         Self::close_stream(&mut self.reply, out);
         Self::close_stream(&mut self.thought, out);
     }
     fn close_reply_for_work(&mut self, out: &mut input::Output<'_>) {
+        if let Some(reply) = &self.reply {
+            self.answer.settle(reply.row.id, reply.seen, reply.own.takeaway());
+        }
         if let Some(facts) = self.reply.as_ref().map(|reply| reply.facts.clone()) {
             self.fold.reply(&facts);
         }
@@ -1075,6 +1090,18 @@ impl State {
                 out.row(&reply.row);
             }
             reply.plain_next = true;
+        }
+    }
+    /// The group row names the turn's answer as it changes (`answer.rs`), so a page shaping the
+    /// running turn reads it too.
+    fn write_answer(&mut self, out: &mut input::Output<'_>) {
+        let field = self.answer.field();
+        if let Some(group) = &mut self.group
+            && group.fields.get("answer") != Some(&field)
+            && (field != "null" || group.fields.contains_key("answer"))
+        {
+            group.fields.insert("answer".into(), field);
+            out.row(group);
         }
     }
     fn mark_steer(&mut self) {
@@ -1094,11 +1121,13 @@ impl State {
             if let Ok(visible) = serde_json::to_string(&self.fold.out()) {
                 group.fields.insert("out".into(), visible);
             }
+            group.fields.insert("answer".into(), self.answer.field());
         }
         Self::close_row(&mut self.group, out);
         self.dropped_fold_steers =
             self.dropped_fold_steers.saturating_add(self.fold.dropped_steers);
         self.fold = fold::Fold::default();
+        self.answer = answer::Answer::default();
         self.turn_key.clear();
         // A turn that ended with no notice (cut off, or no end at all) leaves no tokens to the next.
         self.claude = ClaudeTurn::default();
@@ -1258,6 +1287,8 @@ impl State {
         }
         if let Some(mut stream) = self.reply.take() {
             self.fold.forget(&stream.facts.runs);
+            self.answer.forget(&stream.facts.runs);
+            self.write_answer(out);
             for (index, run) in stream.facts.runs.iter().enumerate() {
                 // The ninth-run fallback widens the eighth range only to keep
                 // the bounded fold safe. It is not an exact reply range.
@@ -1689,6 +1720,7 @@ impl State {
             } else {
                 if !thinking && let Some(reply) = &slot {
                     self.fold.reply(&reply.facts);
+                    self.answer.settle(reply.row.id, reply.seen, reply.own.takeaway());
                 }
                 Self::close_stream(&mut slot, out);
             }
@@ -1713,6 +1745,8 @@ impl State {
                 row,
                 block: blocks::Block::default(),
                 facts,
+                own: fold::Reply::default(),
+                seen: false,
                 deferred_cut: false,
                 plain_next: false,
             }
@@ -1754,6 +1788,14 @@ impl State {
             }
             stream.row.bytes = stream.row.bytes.saturating_add(ch.len_utf8() as u64);
             stream.facts.push(ch);
+            if !thinking {
+                stream.own.push(ch);
+                if !stream.seen && answer::visible(ch) {
+                    stream.seen = true;
+                    self.answer.reply(stream.row.id);
+                    self.write_answer(out);
+                }
+            }
             if ch == '\n' {
                 stream.row.lines = stream.row.lines.saturating_add(1);
             }
@@ -1810,6 +1852,9 @@ impl State {
         continuation: bool,
         out: &mut input::Output<'_>,
     ) -> Result<(), Error> {
+        if stream.row.kind == RowKind::Text {
+            self.answer.settle(stream.row.id, stream.seen, stream.own.takeaway());
+        }
         if stream.row.open {
             stream.row.open = false;
             out.row(&stream.row);
@@ -1840,6 +1885,8 @@ impl State {
         row.fields.clear();
         stream.row = row;
         stream.facts.row(stream.row.id);
+        stream.own = fold::Reply::default();
+        stream.seen = false;
         Ok(())
     }
     fn bound_open_rows(&mut self, out: &mut input::Output<'_>) {
@@ -1972,8 +2019,38 @@ impl State {
             self.dropped_tool_updates = self.dropped_tool_updates.saturating_add(1);
             return Ok(());
         }
+        let meta = |name: &str| metadata.iter().find(|(k, _)| *k == name).map(|(_, v)| *v);
         if !self.tools.contains_key(key) {
             self.fold.work();
+            // The answer's work (`answer.rs`): an edit is none, a render call none once rendered.
+            let edit = matches!(meta("kind"), Some("edit" | "fileChange"));
+            let title = parts
+                .iter()
+                .find(|(field, _, _)| matches!(field, BodyField::Title))
+                .and_then(|(_, _, raw)| serde_json::from_str::<String>(raw.get()).ok());
+            let render = (title.as_deref().is_some_and(answer::render_name)
+                || meta("tool").is_some_and(answer::render_name))
+            .then(|| {
+                parts.iter().any(|(field, _, raw)| {
+                    matches!(field, BodyField::Input) && answer::has_html(raw)
+                })
+            });
+            self.answer.call(key, edit, render);
+            self.write_answer(out);
+        } else if self.answer.holds(key) {
+            for (field, _, raw) in parts {
+                if matches!(field, BodyField::Input) {
+                    self.answer.render_input(key, answer::has_html(raw));
+                }
+            }
+        }
+        if ended && self.answer.holds(key) {
+            // renderCall.ts: a failed call, or one `cmux mcp` refused (`state: "not_run"`), did not render.
+            let refused = parts.iter().any(|(field, _, raw)| {
+                matches!(field, BodyField::Content) && raw.get().contains("not_run")
+            });
+            self.answer.render_ended(key, meta("status") != Some("failed") && !refused);
+            self.write_answer(out);
         }
         let mut row = if let Some(row) = self.tools.remove(key) {
             row

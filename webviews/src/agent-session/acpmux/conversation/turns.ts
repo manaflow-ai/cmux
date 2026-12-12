@@ -1936,6 +1936,9 @@ const isWork = (row: AcpmuxRow) =>
 /// answer, nor its calls work after it: the turn's own reply drew as a folded note under the background
 /// turn's words (transcript-oddities.md T3).
 function answerAt(rows: readonly AcpmuxRow[]): number {
+  // Rows the daemon shaped name their answer (acpmux-book translate/answer.rs, RFD 0226 section 6): the page
+  // finds it and walks nothing. The walk below is for v1's rows, until v1-folded chats get rows (step 4).
+  if (rows.some((row) => row.turnAnswer !== undefined)) return rows.findLastIndex((row) => row.turnAnswer === true);
   const own = rows.some((row) => row.inBackground === undefined && isReply(row));
   const others = (row: AcpmuxRow) => own && row.inBackground !== undefined;
   if (rows.some((row) => row.kind === "assistant" && row.assistantPhase !== undefined)) {

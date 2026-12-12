@@ -579,6 +579,9 @@ export type AcpmuxRow = {
   textComplete?: boolean;
   /// A reply or summary's real turn start, kept after the live clock clears.
   turnStartedAtMs?: number;
+  /// A reply read from rows: whether its turn's group row names it the turn's answer (`answer`,
+  /// acpmux-book translate/answer.rs). Unset on v1 and from a daemon that names none.
+  turnAnswer?: boolean;
   /// A finished reply's checked claims ("tests pass") from acpmux `claim_checks` (hub/claim_check.rs);
   /// each phrase draws a mark (conversation/ClaimMark.tsx).
   claims?: ClaimCheck[];
