@@ -17,8 +17,9 @@ public struct DevBuildMark: Equatable, Sendable {
     ///   - info: The bundle's Info.plist (`Bundle.main.infoDictionary`).
     ///   - identity: The running build's identity; only `.dev` makes a mark.
     public init?(info: [String: Any], identity: BuildIdentity) {
-        // A cmux bundle only: a test host or a tool linking this module is no build of ours.
-        guard identity.kind == .dev, let id = identity.bundleID, id.hasPrefix("com.cmuxterm.app") else { return nil }
+        // A cmux bundle only: a test host or a tool linking this module is no build of ours. A DEV id always has a
+        // suffix (com.cmuxterm.app.debug[.tag]); the bare Classic id is Release, so the trailing dot loses nothing.
+        guard identity.kind == .dev, let id = identity.bundleID, id.hasPrefix("com.cmuxterm.app.") else { return nil }
         commit = (info["CMUXCommit"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         dirty = info["CMUXCommitDirty"] as? Bool ?? false
         slot = identity.tag.flatMap { $0.isEmpty ? nil : $0 }
