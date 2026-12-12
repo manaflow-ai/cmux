@@ -1038,10 +1038,10 @@ class NeverBoundTests(unittest.TestCase):
 
     def test_a_memory_503_keeps_its_op_and_reason(self):
         """The memory route answered sync with 503 memory.error and the reader dropped every line, so the
-        cause could not be read; cmux-platform now logs msg memory.error with op and an rpcFailure reason."""
-        row = logs.line(event({"msg": "memory.error", "op": "get", "reason": "overloaded",
+        cause could not be read; cmux-platform now logs msg memory.error with the failing step, op and an rpcFailure reason."""
+        row = logs.line(event({"msg": "memory.error", "step": "machine", "op": "GET", "reason": "overloaded",
                                "message": "Durable Object is overloaded. secret_path"}))
-        self.assertEqual(row["log"], {"msg": "memory.error", "op": "get", "reason": "overloaded"})
+        self.assertEqual(row["log"], {"msg": "memory.error", "step": "machine", "op": "GET", "reason": "overloaded"})
 
     def test_a_mesh_503_keeps_its_op_kind_and_type(self):
         """Lane VM daemons got ~610 503 mesh.authority_unavailable 2026-11-29 12:00-15:10Z; cmux-platform#2831 logs
