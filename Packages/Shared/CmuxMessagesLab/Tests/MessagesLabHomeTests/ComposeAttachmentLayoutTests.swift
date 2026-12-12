@@ -49,6 +49,32 @@ import Testing
         #expect(height <= ComposeAttachmentStrip.imageMaxHeight + ComposeAttachmentStrip.gap + 0.5)
     }
 
+    private func video(_ id: String, poster: String?) -> MessagesLabHome.Attachment {
+        MessagesLabHome.Attachment(id: id, kind: "video", fileName: "\(id).mov", mimeType: "video/quicktime", byteSize: 33_400_000,
+                   asset: nil, poster: poster, width: 2880, height: 1800, durationSeconds: 30, transfer: .done)
+    }
+
+    /// A dropped screen recording shows its poster as a picture, not a "QuickTime movie" pill (user 2026-11-29).
+    @Test func aVideoWithItsPosterIsAPicture() throws {
+        let v = video("v", poster: "/tmp/v.jpg")
+        #expect(ComposeAttachmentStrip.pictureAsset(v) == "/tmp/v.jpg")
+        let (tiles, _) = ComposeAttachmentStrip.layout([v], width: 600, scale: 2)
+        let tile = try #require(tiles.first)
+        #expect(tile.image)
+        #expect(abs(tile.rect.width / tile.rect.height - 2880.0 / 1800.0) < 0.05)
+        let size = ComposeInlineAttachment.size(of: v, scale: 2)
+        #expect(size.width > ComposeAttachmentStrip.fileHeight && size.height > ComposeAttachmentStrip.fileHeight)
+        #expect(!ComposeAttachmentStrip.isImage(v))   // the picture viewer stays for images
+    }
+
+    /// No poster yet (or none to make): the file pill.
+    @Test func aVideoWithoutAPosterIsAPill() throws {
+        let v = video("v", poster: nil)
+        #expect(ComposeAttachmentStrip.pictureAsset(v) == nil)
+        let (tiles, _) = ComposeAttachmentStrip.layout([v], width: 600, scale: 2)
+        #expect(try #require(tiles.first).rect.height == ComposeAttachmentStrip.fileHeight)
+    }
+
     @Test func noAttachmentsAddNoHeight() {
         #expect(ComposeAttachmentStrip.layout([], width: 600, scale: 2).height == 0)
     }
