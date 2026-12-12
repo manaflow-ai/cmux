@@ -305,6 +305,10 @@ public actor DeviceHubClient {
         }
         try buildSpace.apply(to: &request)
         let account = try await accountSession()
+        // Account providers may complete an actor hop after their caller was
+        // cancelled. Do not let that late result turn a cancelled request into
+        // a signed network call.
+        try Task.checkCancellation()
         request.setValue("Bearer \(account.token)", forHTTPHeaderField: "Authorization")
         do { try signer.sign(&request) } catch { throw DeviceHubError.identity("\(error)") }
         return request
