@@ -163,7 +163,26 @@ async fn usage_open_at(total: usize) {
         &first,
         Some(hub.usage_answer_builds_for_test() - builds),
     );
-    assert_eq!(first.usage, pages.usage, "the same stats as every page's rows");
+    // A read past `REFRESH_EVERY_MS` (5 s) runs a pass that restamps `updatedAt`; a loaded
+    // runner takes longer than that over the 10k chats' pages (8.6 s in a full hub run), so the
+    // stats compare as the pass compares them (`same` in `usage_view.rs`): all but that stamp.
+    let unstamped = |usage: &BTreeMap<String, Value>| -> BTreeMap<String, Value> {
+        usage
+            .iter()
+            .map(|(id, stats)| {
+                let mut stats = stats.clone();
+                if let Some(map) = stats.as_object_mut() {
+                    map.remove("updatedAt");
+                }
+                (id.clone(), stats)
+            })
+            .collect()
+    };
+    assert_eq!(
+        unstamped(&first.usage),
+        unstamped(&pages.usage),
+        "the same stats as every page's rows"
+    );
     let digest = reply["digest"].as_str().unwrap().to_owned();
 
     let pages_again = open_by_pages(&hub).await;
@@ -201,7 +220,11 @@ async fn usage_open_at(total: usize) {
     assert_ne!(reply["digest"], json!(digest), "the change is a new answer");
     assert_eq!(changed.usage["local-3"]["tokens24h"], 99_999, "the new own stats");
     assert_eq!(changed.usage["remote-5"]["tokens24h"], 1_000_005, "the peer's new stats");
-    assert_eq!(changed.usage, pages_changed.usage, "the same stats as every page's rows");
+    assert_eq!(
+        unstamped(&changed.usage),
+        unstamped(&pages_changed.usage),
+        "the same stats as every page's rows"
+    );
 
     // The kept answer is one, whatever the total: its size is the chats with usage.
     let kept = hub.usage_answers.last.lock().unwrap().clone().expect("an answer is kept");
