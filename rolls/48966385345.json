@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48966385345",
+  "recorded_at": "2026-12-12T11:06:44Z",
+  "reason": "cmux-tui 8d456d34a54c changes the image's cmux-tui (pinned 01665e2f567f)",
+  "dry_run": false,
+  "cmux_tui": "8d456d34a54c843afe80b2469bc51a74107e4767",
+  "fixes": [
+    {
+      "sha": "883fff7a55c3610e191ec052597379130fab27fb",
+      "mergedAt": "2026-12-12T09:54:58Z",
+      "subject": "acpmux: a forked chat scrolls back through its fork lineage, each copied message once (#81128)"
+    },
+    {
+      "sha": "1488ee625af109106c6e3ad20de4f5ba0c961b5a",
+      "mergedAt": "2026-12-12T09:52:33Z",
+      "subject": "Rebase live agent chat controls onto current base (#80580)"
+    },
+    {
+      "sha": "9afc817145e3860c6c1ca9dec7c3196ebc0eb895",
+      "mergedAt": "2026-12-12T09:52:29Z",
+      "subject": "acpmux harness doctor: speak to a codex app-server profile through the Codex bridge (#81020)"
+    },
+    {
+      "sha": "d3c755792b493c61d0849529d3cc913b8e3a40c6",
+      "mergedAt": "2026-12-12T09:01:57Z",
+      "subject": "cmux-tui: compile the Windows cargo check again (#70474)"
+    },
+    {
+      "sha": "6bf3bedb5f7b98ebde5fdb3786564d8ecb67ad09",
+      "mergedAt": "2026-12-12T08:57:00Z",
+      "subject": "cmux-tui-hook: preserve OpenCode --model/-m on session resume (#81281)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-12T11:06:44Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
