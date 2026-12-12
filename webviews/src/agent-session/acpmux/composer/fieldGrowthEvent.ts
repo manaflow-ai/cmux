@@ -1,8 +1,7 @@
 /// The prompt field's growth motion, told to what moves with it (fieldGrowth.ts). Dispatched on the
 /// field (`.acpmux-md-field`), bubbling, in the edit's own task as the motion starts or retargets.
-/// The transcript (VirtualTranscript) takes the field's end height into its room at once, in one
-/// render, and moves its rows from where they are drawn on the same curve and clock, so no frame of
-/// the motion renders it again.
+/// The transcript reserves the final height once. Both dock observers derive the row offset
+/// from the measured field height before paint.
 export const FIELD_GROWTH_EVENT = "acpmux-field-growth";
 
 /// An attachment tile in the text took a new shape with no edit (its header read, its loading tile
@@ -34,6 +33,8 @@ export function growthPendingIn(root: Element): boolean {
 }
 
 export type FieldGrowthDetail = {
+  /// The drawn height when this edit took over, including a retarget mid-flight.
+  from: number;
   /// The height the field lands on (px); its drawn height minus this is what the stack has yet to grow.
   to: number;
   /// The motion's curve as progress points from 0 to 1, run linearly over `duration` (the spring
@@ -41,7 +42,7 @@ export type FieldGrowthDetail = {
   progress?: readonly number[];
   easing: string;
   duration: number;
-  /// The field's own animation: what moves with it starts on its start time (the same frame).
+  /// The field animation identifies this edit and signals its finish or cancellation.
   animation: Animation;
   /// Set for a change of the value from outside (a send clearing a tall prompt): the field lands at
   /// once, as such a change always did, unless a listener calls `claim` during the dispatch and plays
@@ -51,17 +52,32 @@ export type FieldGrowthDetail = {
 
 export type FieldGrowthEvent = CustomEvent<FieldGrowthDetail>;
 
-/// `delta` px to 0 on the growth's curve, as translate keyframes (what moves with the field).
-export function growthTranslate(detail: FieldGrowthDetail, delta: number): Keyframe[] {
-  const progress = detail.progress ?? [0, 1];
-  return progress.map((value) => ({ translate: `0 ${delta * (1 - value)}px` }));
+/** The dock observer already runs before paint whenever the field changes height. Read that
+ *  height there, so even a stalled frame or a retarget cannot advance the rows independently.
+ *  Use transform for this offset alone. The reader's follow chase owns translate and can add
+ *  its own offset. Neither the spring nor a timeline is an input to this calculation. */
+export function followFieldHeight(
+  rows: HTMLElement,
+  field: HTMLElement,
+  { from, to }: Pick<FieldGrowthDetail, "from" | "to">,
+  start: number,
+  end: number,
+) {
+  const prior = rows.style.transform;
+  const suffix = prior && prior !== "none" ? ` ${prior}` : "";
+  const update = () => {
+    const height = field.getBoundingClientRect().height;
+    const progress = from === to ? 1 : (height - from) / (to - from);
+    const y = start + (end - start) * progress;
+    rows.style.transform = `translateY(${y}px)${suffix}`;
+  };
+  update();
+  return {
+    update,
+    cancel() {
+      rows.style.transform = prior;
+    },
+  };
 }
 
-/// `frames` (translate keyframes, as `growthTranslate` makes) moved by `by` px each: a move replayed on
-/// the same clock this far over draws where the first did, laid out `by` px higher.
-export function shiftTranslate(frames: readonly Keyframe[], by: number): Keyframe[] {
-  return frames.map((frame) => {
-    const y = Number.parseFloat(String(frame.translate ?? "0 0").split(" ")[1] ?? "") || 0;
-    return { ...frame, translate: `0 ${y + by}px` };
-  });
-}
+export type FieldFollower = ReturnType<typeof followFieldHeight>;

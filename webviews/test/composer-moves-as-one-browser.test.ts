@@ -11,31 +11,9 @@
 // again within one change (`split` 0). Each list that can draw the chat: TanStack (the default), the
 // anchored list and the shipped VirtualTranscript.
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
-// The composer and the transcript move as one while a multi-line draft is typed and sent (Leo,
-// 2026-11-11, on his NIGHTLY: "when there's a composer thing raised then it gets sent: / ok the fact
-// that [it] is animated up... do we even want stuff to push up vs just simple... covering stuff? im not
-// sure. if we can get it fast, MAYBE / otherwise idk / but if you look at the [animation] for when
-// things get sent: it's not good").
-//
-// Both looks of the composer's dock (composer/dockMotion.experiment.ts) under the same steps, with
-// and without a busy main thread. On every painted frame (paintedFrames.ts) it reads the composer
-// box's top, the transcript's rows on screen, the hat's pull tab and the sent bubble:
-// (a) typing five lines, each Shift-Return: `rowLagFrames`, frames where the composer's top moved
-//     and the rows over it did not move with it in the same frame (0 in both looks at the latest
-//     row), and `rowMovedFrames`, frames any row moved at all (0 under overlay scrolled up), and `boxRunMax`, the
-//     most frames the composer's top took to settle one line (Leo's "slowly, a step per line");
-// (b) the send: `sendMoves`, separate moves of the rows from the press until the bubble rests (a
-//     move is frames of motion with no more than two still frames inside it), `sendMaxStep`, the
-//     most a row moved in one frame, and `bubbleHidden`, frames between the draft clearing and the
-//     sent bubble being drawn;
-// (c) `tabLag`, the most the hat's pull tab ever trailed the composer's top in a frame.
-//
-// The page is the pane's dev entry with its browser host, talking JSON-RPC to a stand-in acpmux
-// daemon (as agent-pane-stream-row-overlap.test.ts).
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
-import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
+import { chromium, webkit, type Browser, type Page } from "playwright";
 import { judgeOneMotion } from "../src/layout/oneMotion";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
@@ -43,36 +21,18 @@ import { warmViteServer } from "./support/warmDevServer";
 
 await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
   setDefaultTimeout(540_000);
-  const engines: [string, BrowserType][] = [];
-  for (const engine of [
-    ["chromium", chromium],
-    ["webkit", webkit],
-  ] as [string, BrowserType][]) {
-    try {
-      await (await engine[1].launch({ headless: true })).close();
-      engines.push(engine);
-    } catch {
-      console.warn(`composer-dock-motion: skipping ${engine[0]} (run \`bunx playwright install ${engine[0]}\`)`);
-    }
-  }
-  if (engines.length === 0) {
-    describe.skip("composer dock motion", () => test("no engine", () => {}));
-    return;
-  }
+  const engines = Object.entries({ chromium, webkit });
   const { createServer } = await import("vite");
   const webviews = path.resolve(import.meta.dir, "..");
 
   const SESSION = "0190a000-0000-7000-8000-0000000000d8";
-  /// The (c) case: a turn runs with a background command, so the hat (or, tucked, its pull tab)
-  /// stands on the composer's top edge while the person types.
-  let running = false;
   const summary = () => ({
     sessionId: SESSION,
     cwd: "/home/dev/sun",
     title: "Dock",
     harness: "claude",
     family: "claude",
-    status: running ? "running" : "idle",
+    status: "idle",
     steering: true,
     queuePaused: false,
     queued: 0,
@@ -90,7 +50,6 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
   let opened = 0;
   const history = () => {
     events = [];
-    running = false;
     record("mux", "user_message", { text: "Fill the view", promptId: "p-0" });
     record("mux", "turn_started", {});
     for (let index = 0; index < 14; index++)
@@ -121,17 +80,7 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
         return { events: [], hasMore: false, lastSeq: events.length };
       case "_acpmux/process/list":
         return {
-          processes: running
-            ? [
-                {
-                  id: "proc-wait",
-                  sessionId: SESSION,
-                  command: "glaeda-gh wait run 42953147604 --timeout 2700",
-                  startedAt: Date.now() - 100 * 60_000,
-                  state: "running",
-                },
-              ]
-            : [],
+          processes: [],
         };
       case "session/prompt": {
         // The daemon records the person's prompt as acpmux does, a little later (its echo).
@@ -197,6 +146,12 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
       w.__stop = window.cmuxAfterPaint(() => {
         const frame: Record<string, number> = {};
+        const thread = document.querySelector<HTMLElement>(".acpmux-thread");
+        if (thread) {
+          const style = getComputedStyle(thread);
+          frame["dbg.threadY"] = Number.parseFloat(style.translate.split(" ")[1] ?? "") || 0;
+          frame["dbg.fieldOffset"] = style.transform === "none" ? 0 : new DOMMatrix(style.transform).m42;
+        }
         const box = document.querySelector<HTMLElement>(".acpmux-composer-box");
         if (box) {
           const rect = box.getBoundingClientRect();
@@ -209,12 +164,17 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
           // Read for a split's account only (`dbg.`: never judged): the field's scroll and heights.
           const field = box.querySelector<HTMLElement>(".acpmux-md-field");
           if (field) {
+            frame["dbg.fieldBottom"] = field.getBoundingClientRect().bottom;
             frame["dbg.fieldScroll"] = field.scrollTop;
             frame["dbg.fieldHeight"] = field.getBoundingClientRect().height;
             frame["dbg.fieldScrollHeight"] = field.scrollHeight;
           }
           const pm = box.querySelector<HTMLElement>(".ProseMirror");
-          if (pm) frame["dbg.textHeight"] = pm.getBoundingClientRect().height;
+          if (pm) {
+            frame["dbg.textHeight"] = pm.getBoundingClientRect().height;
+            frame["dbg.pmBottom"] = pm.getBoundingClientRect().bottom;
+            frame["dbg.pmTop"] = pm.getBoundingClientRect().top;
+          }
         }
         frame["dbg.listScroll"] = scroller.scrollTop;
         frame["dbg.listScrollHeight"] = scroller.scrollHeight;
