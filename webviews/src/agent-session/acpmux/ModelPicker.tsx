@@ -1979,7 +1979,7 @@ export function ModelPicker(given: ModelPickerProps) {
     : undefined;
   // The chip's logo, name and effort are one ``ChipFace`` (chipFace.ts): a switch names only its target
   // harness; else the composer's face for the model it names, else one made here from the held,
-  // running or predicted model. The logo is that model's provider, never its harness.
+  // running or predicted model. The logo is the harness the chat runs on, as its tab draws it (cmux#80027).
   const face = switchingTo
     ? harnessFace(switchingMark, switchingTo.name)
     : (props.face ??
