@@ -157,10 +157,10 @@ import Foundation
             }
             hops += 1
         }
-        guard let target, let anchorIndex = pane.tabs.firstIndex(where: { $0.surface == target }) else {
+        guard let target, let anchorIndex = pane.tabs.firstIndex(where: { $0.surface == target }),
+              let anchor = pane.tabs[checked: anchorIndex] else {
             return pane.tabs.count
         }
-        let anchor = pane.tabs[anchorIndex]
         if let group = anchor.tabGroup {
             if tab.tabGroup == nil {
                 var snap = tab.snapshot
@@ -170,9 +170,9 @@ import Foundation
             return anchorIndex + 1
         }
         var slot = anchorIndex + 1
-        if slot < pane.tabs.count, let group = pane.tabs[slot].tabGroup,
-           slot > 0, pane.tabs[slot - 1].tabGroup == group {
-            while slot < pane.tabs.count, pane.tabs[slot].tabGroup == group { slot += 1 }
+        if let group = pane.tabs[checked: slot]?.tabGroup,
+           pane.tabs[checked: slot - 1]?.tabGroup == group {
+            while pane.tabs[checked: slot]?.tabGroup == group { slot += 1 }
         }
         return slot
     }
