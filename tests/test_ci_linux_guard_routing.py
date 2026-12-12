@@ -13,6 +13,10 @@ from pathlib import Path
 
 import yaml
 
+# `python3 -I` does not put the tests directory on sys.path.
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "tests") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tests"))
 from test_ci_change_areas import (
     linux_preflight_needs,
     module,
@@ -25,7 +29,6 @@ from test_ci_change_areas import (
 )
 
 
-ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "scripts/ci/detect_linux_guard_changes.py"
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import detect_linux_guard_changes
