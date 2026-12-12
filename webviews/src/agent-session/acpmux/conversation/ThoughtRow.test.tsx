@@ -640,3 +640,18 @@ test("a folded row reads its cut from the ResizeObserver's report, not in the co
   expect(toggle()).toBeNull();
   expect(whole()).not.toBeNull();
 });
+
+test("thoughtHead splits inline bold lead-ins into a clean title and body without raw asterisks", () => {
+  expect(thoughtHead("**Analyzing the bug:** Let me check chatDetail.ts.\n\nMore detail.")).toEqual({
+    line: "Analyzing the bug",
+    title: true,
+    rest: "Let me check chatDetail.ts.\n\nMore detail.",
+    gap: false,
+  });
+  expect(thoughtHead("**Step 1**: Check the logs.")).toEqual({
+    line: "Step 1",
+    title: true,
+    rest: "Check the logs.",
+    gap: false,
+  });
+});

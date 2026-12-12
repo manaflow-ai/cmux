@@ -54,6 +54,7 @@ fn tools() -> Value {
                         "properties": {
                             "title": {"type": "string", "minLength": 1, "maxLength": MAX_TITLE_CHARS, "description": "What the card says: a few words, e.g. \"Add tests for the cart total\" (at most 80 characters)."},
                             "prompt": {"type": "string", "description": "The new chat's first message: the whole task, with the context it needs (files, what you saw)."},
+                            "cwd": {"type": "string", "description": "The folder it runs in, as an absolute path. Default: this chat's folder."},
                             "worktree": {"type": "boolean", "description": "Start it in a new git worktree of this project, so its changes stay apart from this chat's. Default false."},
                             "harness": {"type": "string", "description": "The agent to run it, e.g. claude or codex. Default: the user's default agent."},
                             "model": {"type": "string", "description": "The model to run it on. Default: the agent's default."}
@@ -131,12 +132,7 @@ async fn suggest_tasks(daemon: &Client, session: &str, arguments: &Value) -> Val
     let group = format!("g-{nonce}");
     let mut offered = Vec::new();
     for (n, task) in tasks.iter().enumerate() {
-        let mut request = json!({"sessionId": session, "groupId": group});
-        for key in ["title", "prompt", "worktree", "harness", "model"] {
-            if let Some(value) = task.get(key) {
-                request[key] = value.clone();
-            }
-        }
+        let request = task_offer_request(session, &group, task);
         match daemon.request(method::MUX_OFFER_SESSION, request).await {
             Ok(result) => offered.push(result),
             Err(e) => {
@@ -159,6 +155,17 @@ async fn suggest_tasks(daemon: &Client, session: &str, arguments: &Value) -> Val
     );
     let structured = json!({"groupId": group, "offers": offered});
     json!({"content": [{"type": "text", "text": text}], "structuredContent": structured, "isError": false})
+}
+
+/// Builds one `_acpmux/offer_session` request from a `suggest_tasks` item.
+fn task_offer_request(session: &str, group: &str, task: &Value) -> Value {
+    let mut request = json!({"sessionId": session, "groupId": group});
+    for key in ["title", "prompt", "cwd", "worktree", "harness", "model"] {
+        if let Some(value) = task.get(key) {
+            request[key] = value.clone();
+        }
+    }
+    request
 }
 
 /// Why the daemon would refuse `task`'s title or prompt, if it would.

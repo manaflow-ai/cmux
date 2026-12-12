@@ -5,6 +5,9 @@
 # on cmux's workflows: it went red on every cmux-infra main commit from 03:19Z, and ci-stable (which advances only on a
 # green main guard) stood still, so fixes merged in cmux-infra reached no cmux pull request. The checker is the
 # ci-stable overlay's copy; new_red_only.sh fails the pull request only on a red its base lacks. Under a second.
+# A checked-in scripts/ci workflow uses `ci-infra-scripts-local` instead of the ci-stable anchor, so the overlay
+# checker has no live-ref contract to enforce for that workflow. Keep this guard exact because the checker accepts
+# anchor names by substring and would otherwise treat `ci-infra-scripts-local` as the remote anchor.
 [step.live-ref-steps]
 job = "linux"
 land_gate = true
@@ -21,6 +24,10 @@ inputs = [
 run = '''
 if [ ! -f scripts/ci/live_ref_steps.py ]; then
   echo "::warning::scripts/ci/live_ref_steps.py is not in the ci-stable overlay; check skipped"
+  exit 0
+fi
+if ! grep -Eq '^[[:space:]]*-[[:space:]]*[*&]ci-infra-scripts[[:space:]]*$' .github/workflows/nightly.yml; then
+  echo "::notice::nightly.yml uses checked-in scripts/ci; ci-stable live-ref check is not applicable"
   exit 0
 fi
 scripts/ci/new_red_only.sh live-ref-steps -- python3 -IB scripts/ci/live_ref_steps.py --check .github/workflows/*.yml

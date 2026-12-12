@@ -154,9 +154,16 @@ public final class DeviceHub {
 
     /// The user's other devices, one per physical device (``DeviceList``): this Mac's other builds and
     /// a Mac's stale records are not listed again (Leo, 2026-11-16: the same Mac listed two and three times).
-    public var otherDevices: [HubDevice] {
+    public var otherDevices: [HubDevice] { otherDevices(excludingCloud: nil) }
+
+    /// Omit an entire machine when one of its screen registrations belongs to Cloud.
+    /// Keep the hub records intact for connections made through the Cloud picker.
+    public func otherDevices(excludingCloud ids: Set<String>?) -> [HubDevice] {
         let byID = Dictionary(devices.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return deviceList.others.compactMap { byID[$0.id] }
+        return deviceList.others.compactMap { machine in
+            if let ids, machine.ids.contains(where: { ids.contains($0) || byID[$0]?.kind == "cloud" }) { return nil }
+            return byID[machine.id]
+        }
     }
 
     /// Every hub record of the device `id` lists as (``otherDevices``), `id` first; just `id` when unknown.

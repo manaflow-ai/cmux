@@ -77,8 +77,5 @@ impl Hub {
 /// this process; the next answer tries again.
 fn save_pick_memory(file: &Path, saved: &crate::pick_rule::Saved) {
     let Ok(bytes) = serde_json::to_vec(saved) else { return };
-    let tmp = file.with_extension(format!("json.{}.tmp", std::process::id()));
-    if std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, file).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
+    let _ = crate::home_fs::write(file, bytes);
 }

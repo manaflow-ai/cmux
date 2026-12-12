@@ -67,24 +67,32 @@ class Invariants(unittest.TestCase):
         self.assertNotIn("resume-unsafe", rules(job(start, ("b", "true"), guarded)))
 
 
-class RcDmgDownloadBudget(unittest.TestCase):
+class RcArtifactDownloadBudget(unittest.TestCase):
     def test_rc_range_budget_fits_step_and_job_deadlines(self) -> None:
         workflow = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
-        job = workflow["jobs"]["verify-final-dmg-nightly"]
-        step = next(s for s in job["steps"] if s.get("id") == "fetch-final-dmg")
-        # cmux-infra#5407 scales the default budget up to 900 seconds.
-        for track in ("rc", "nightly-next", "classic"):
-            for variant in ("arm64", "x86_64", "universal"):
-                with self.subTest(track=track, variant=variant):
-                    ctx = {"needs": {"decide": {"outputs": {"track": track}}}, "matrix": {"variant": variant}}
-                    ev = expr.Evaluator(ctx, {})
-                    job_minutes = int(expr.render(job["timeout-minutes"], ev))
-                    step_minutes = int(expr.render(step["timeout-minutes"], ev))
-                    if track == "rc":
-                        self.assertGreaterEqual(step_minutes, 18)
-                        self.assertGreaterEqual(job_minutes - step_minutes, 25)
-                    else:
-                        self.assertEqual((job_minutes, step_minutes), (30, 5))
+        handoffs = (
+            ("verify-signed-nightly", "fetch-signed-app", 40),
+            ("verify-final-dmg-nightly", "fetch-final-dmg", 30),
+        )
+        for job_id, step_id, normal_job_minutes in handoffs:
+            job = workflow["jobs"][job_id]
+            step = next(s for s in job["steps"] if s.get("id") == step_id)
+            self.assertIn("args.push('--budget', process.env.FETCH_BUDGET)", step["with"]["script"])
+            for track in ("rc", "nightly-next", "classic"):
+                for variant in ("arm64", "x86_64", "universal"):
+                    with self.subTest(job=job_id, track=track, variant=variant):
+                        ctx = {"needs": {"decide": {"outputs": {"track": track}}}, "matrix": {"variant": variant}}
+                        ev = expr.Evaluator(ctx, {})
+                        job_minutes = int(expr.render(job["timeout-minutes"], ev))
+                        step_minutes = int(expr.render(step["timeout-minutes"], ev))
+                        budget = expr.render(step["env"]["FETCH_BUDGET"], ev)
+                        if track == "rc":
+                            self.assertEqual(budget, "900")
+                            self.assertGreaterEqual(step_minutes * 60 - int(budget), 180)
+                            self.assertGreaterEqual(job_minutes - step_minutes, 25)
+                        else:
+                            self.assertEqual(budget, "")
+                            self.assertEqual((job_minutes, step_minutes), (normal_job_minutes, 5))
 
 
 class RcPreparationRecovery(unittest.TestCase):

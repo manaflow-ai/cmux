@@ -18,7 +18,7 @@ runs on a cron instead, only on idle fleet capacity, behind every nightly and de
   measure (gateway) runs only on its own runner label (vars.CI_PERF_CRON_GATEWAY), skips unless the part's host
                     (the measurement's, else cmux20-bench) is idle and no dev build waits in the controller queue,
                     then runs ONE part (its run_seconds: 15 minutes, the build 20, STRESS and sidebar 25, workspace
-                    scaling 60 because it seeds and measures a 1000-row topology) as a
+                    scaling 60 because it seeds and measures a 1000-row topology, workspace scale 60 for 5,000) as a
                     background (lowest priority) measurement step on that host, and cancels it when a foreground
                     job queues that the host could run (its labels, its name, or a target worker).
   request (controller) with no gateway label and vars.CMUX_NEXT_PERF_CRON_CONTROLLER=1: a job named for the part;
@@ -257,6 +257,14 @@ PARTS = [
     # part: seeding and measuring all three topologies is intentionally longer than the normal 15-minute tick.
     {"name": "workspace-scaling", "args": [*MEASURE, "--vdisplay-hold=3600", "--suite=workspace-scaling"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "workspace-scaling", "run_seconds": 3600},
+    # 1,000 and 5,000 workspaces, judged (workspace-scaling-bench.py --scale): new workspace, sidebar switch and scroll,
+    # and the sidebar's app CPU idle and with 15 agents ticking, each p95 over its smallest topology's (budget 1.10:
+    # Leo, cost stays constant as workspaces grow, never linear), and the CPU rows also under the sidebar's 10 %. Its
+    # own part, so the 1/100/1000 trend keeps its hour: two app launches, each growing one list to 5,000 rows.
+    # run_seconds: the part ran about 2,400 s on a measure Mac (a cold app build of about 1,750 s, the two probes 642 s),
+    # plus margin for the 5,000-row seeding it could not reach there (the app held 4,096).
+    {"name": "workspace-scale", "args": [*MEASURE, "--vdisplay-hold=3600", "--suite=workspace-scaling", "--scale"],
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "workspace-scale", "run_seconds": 3000},
     {"name": "home-idle", "args": [*MEASURE, "--suite=budgets", "--only=home,idle"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets"},
     # Wakeups and threads per process kind at idle (scripts/cmux-next/idle-budget.py, its `light` session: the launch
@@ -302,6 +310,13 @@ PARTS = [
          "memory-agents-cron.py", "bench_memory.py", "chat_renderer_crash.py", "diff_tab_cells.py", "macos_libs.py",
          "safe_log.py", "state_wait.py", "thread_wakes.py", "vmmap_regions.py")],
      "run_seconds": 2700},  # 1800 s for the bench (with its settled samples), plus a cold bench build (800 s) when this part runs first
+    # The app's memory growth per simulated hour (memory-day-replay.py): a typical day of use replayed in about 18
+    # minutes on the bench build (a chat workspace, a terminal tab with output, a browser tab, switches, the oldest
+    # workspace closed, each simulated hour), MB/h per process kind (app, Chromium renderers, GPU, daemons, total).
+    # Target flat: each row's budget is its noise floor (memory-day-replay.py FLOOR_MB_PER_H).
+    {"name": "memory-day", "args": [*MEASURE, "--config=bench", "--suite=memory-day"],
+     "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "memory-day",
+     "run_seconds": 3600},  # measured 3152 s on a measure host (2026-11-19, step e76354f35bf3): a cold bench build (about 2100 s) and the replay (about 1050 s)
     # Terminal throughput (scripts/cmux-next/terminal-throughput-bench.py): a 200 MB burst through a NEXT terminal and
     # through standalone Ghostty on the same host, MB/s each and NEXT/Ghostty. Reporting only (REPORT_ONLY_ROW_RE): the
     # CMUX-571 goal terminal-throughput reads terminal.throughput.ratio. One step runs both terminals. NEXT runs in the
@@ -423,9 +438,9 @@ PARTS = [
                  "scripts/measure/graceful-swap-fleet.sh", "scripts/measure/graceful-swap.py",
                  "webviews/dev-server/hotSwapTiming.ts",
                  *[f"scripts/cmux-next/{m}" for m in (
-                     "bench_launch.py", "bench_memory.py", "chat_renderer_crash.py", "diff_tab_cells.py",
-                     "macos_libs.py", "perf-stress-session.py", "safe_log.py", "state_wait.py", "tag_teardown.py",
-                     "thread_wakes.py", "vmmap_regions.py")]]},
+                     "bench_launch.py", "bench_memory.py", "build_names.py", "chat_renderer_crash.py",
+                     "diff_tab_cells.py", "macos_libs.py", "perf-stress-session.py", "safe_log.py", "state_wait.py",
+                     "tag_teardown.py", "thread_wakes.py", "vmmap_regions.py")]]},
     # Goal infinite-tabs-flat: the app with 500 browser tabs, 200 workspaces and 100 chats, all but the front workspace
     # hibernated, over the same app empty (scripts/measure/infinite-tabs-cron.py over bench_infinite_tabs.py;
     # infinite_tabs.mac.*, report-only). NOW's infinite_tabs_memory_vs_empty_mac came only from a person's
@@ -590,8 +605,8 @@ ROW_PARTS = [
     (r"^(cmd_t|ctrl_backtick)\.idle_\d+ws\.", "tabs"), (r"^tab_switch\.terminal\.(2|30)\.", "tabs"), (r"^tab_close\.", "tabs"),
     (r"^(cmd_n|cmd_t|ctrl_backtick|cmd_d|cmd_shift_d)\.", "motion"),
     (r"^(tab_switch|palette)\.", "switch"), (r"^perf_gate\.", "perf-gate"), (r"^(sidebar|workspace_switch)\.", "sidebar"),
-    (r"^workspace_scaling\.", "workspace-scaling"),
-    (r"^memory\.app_agents\.", "memory-agents"), (r"^idle_budget\.", "idle-budget"), (r"^(home|idle)\.", "home-idle"), (r"^(acp|anim)\.", "chat-anim"), (r"^launch\.dock\.", "launch-dock"),
+    (r"^workspace_scaling\.", "workspace-scaling"), (r"^workspace_scale\.", "workspace-scale"),
+    (r"^memory\.app_agents\.", "memory-agents"), (r"^memory\.day_replay\.", "memory-day"), (r"^idle_budget\.", "idle-budget"), (r"^(home|idle)\.", "home-idle"), (r"^(acp|anim)\.", "chat-anim"), (r"^launch\.dock\.", "launch-dock"),
     (r"^launch\.cold\.", "launch-cold"), (r"^launch\.chat\.", "launch-chat"),
     (r"^launch\.relaunch\.", "relaunch"), (r"^launch\.wake_proxy\.", "wake"), (r"^launch\.", "launch"),
     (r"^terminal\.throughput\.", "throughput"), (r"^typing\.", "typing-load"),
@@ -3606,7 +3621,7 @@ def supported_parts_at(sha):
             bench = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/bench-startup.py"],
                                    capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
             ok = '"--activation"' in bench and "SEED_CHAT_ACTION" in bench
-        elif need in ("perf-gate", "launch", "memory-agents", "relaunch", "wake", "power", "chat-size", "cef-resize",
+        elif need in ("perf-gate", "launch", "memory-agents", "memory-day", "relaunch", "wake", "power", "chat-size", "cef-resize",
                       "chat-snappy", "graceful-swap", "infinite-tabs"):
             text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
@@ -3629,6 +3644,10 @@ def supported_parts_at(sha):
             text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
             ok = "--suite=workspace-scaling" in text and has_path(sha, "scripts/cmux-next/workspace-scaling-bench.py")
+        elif need == "workspace-scale":
+            text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/workspace-scaling-bench.py"],
+                                  capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
+            ok = '"--scale"' in text
         else:
             ok = True
         if ok:
@@ -4821,18 +4840,31 @@ def finish_measurement(state, part_rows, refresh_ms, host, run_url, t, budgets_m
         if not isinstance(p95, (int, float)):
             regressions.append(prev)
             continue
-        streak = [v for v in prev.get("recovering") or [] if isinstance(v, dict)]
+        # A recovery streak is of one runner speed (same_speed): a regression opened before the canary has a baseline
+        # of no known speed, so values of either kind of host judge it, and a value of the other kind neither ends
+        # nor fills this one's streak. One the slow kind alone shows closes on RECOVER_RUNS fast values in a row; a
+        # real one is worse on both kinds and stays open (cmux#47368, cmux#24569).
+        kept = [v for v in prev.get("recovering") or [] if isinstance(v, dict)]
+        streak = [v for v in kept if same_speed(v.get("speed"), judged[name].get("speed"))]
+        others = [v for v in kept if v not in streak]
         streak.append({"sha": cur["sha"], "p95": p95, "at": iso(t), "run_url": run_url,
                        **({"speed": judged[name]["speed"]} if known_speed(judged[name].get("speed")) else {})})
         if len(streak) < RECOVER_RUNS:
             # Its newest reading, so the probe and NOW read this run's value, not the one it was detected at.
-            regressions.append({**prev, "recovering": streak, "last_p95": p95, "last_at": iso(t)})
+            regressions.append({**prev, "recovering": others + streak, "last_p95": p95, "last_at": iso(t)})
         else:
             closing[name] = streak[:-1]
     for r in [r for r in regs if r["name"] in old] + confirmed:
         prev = old.get(r["name"])
         # Judged against the reference it was confirmed against (judging_rows) until it closes.
         r["ref"] = prev["ref"] if prev and isinstance(prev.get("ref"), (int, float)) else r.get("ref", r.get("base"))
+        if prev:
+            # A worse value ends only its own runner speed's recovery streak (see the recovery loop above).
+            now_speed = (part_rows.get(r["name"]) or {}).get("speed")
+            others = [v for v in prev.get("recovering") or [] if isinstance(v, dict) and known_speed(now_speed)
+                      and known_speed(v.get("speed")) and not same_speed(v["speed"], now_speed)]
+            if others:
+                r["recovering"] = others
         if prev and prev.get("range"):
             r["range"], r["first_bad"] = prev["range"], prev.get("first_bad")
         else:

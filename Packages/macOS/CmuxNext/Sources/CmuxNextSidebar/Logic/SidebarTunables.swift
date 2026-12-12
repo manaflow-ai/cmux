@@ -1,26 +1,6 @@
 public import CmuxNextDesign
 public import CoreGraphics
 
-/// How a machine's group shows its room (`sidebar.remoteMachines.resources`): free RAM, cores
-/// busy and free disk, from the reading acpmux's link keeps (Leo 2026-10-24: "how much RAM do you
-/// have before you start ... how much CPU utilization").
-public nonisolated enum RemoteMachineResourcesStyle: String, Sendable, CaseIterable, Hashable, TunableChoice {
-    /// An unfolded group's first row: "31 GB free · CPU 12/32" (free disk too when it is low).
-    case row
-    /// The header after the name: "huge-blue · 31 GB free", folded or not.
-    case header
-    /// Neither.
-    case off
-
-    public var tunableTitle: String {
-        switch self {
-        case .row: "Row under the machine (unfolded)"
-        case .header: "Free RAM after the machine's name"
-        case .off: "Off"
-        }
-    }
-}
-
 /// Prototype variants for the sidebar's width transition (Debug Settings
 /// `sidebar.collapseMotion`). The default keeps the existing slide-only
 /// behavior; the fade variant is opt-in so the two looks can be compared
@@ -180,12 +160,6 @@ public nonisolated enum SidebarTunables {
         help: "Gives workspace rows sample subagents (running, done, failed), to see the hover card's count and the failed mark without real sessions.",
         default: false, code: "SidebarTunables.subagentFixture")
 
-    /// How a remote machine's group shows its free RAM, cores busy and free disk (`RemoteMachinesSidebar`).
-    public static let remoteMachineResources = Tunable<RemoteMachineResourcesStyle>.choice(
-        "sidebar.remoteMachines.resources", .sidebar, "Remote machines' room",
-        help: "How a machine's group shows its free RAM, cores busy and free disk, from the reading acpmux takes every minute.",
-        default: .row, code: "SidebarTunables.remoteMachineResources")
-
     /// Leo 2026-10-21 (item D, multi-view): a press on a workspace row selects nothing; the click
     /// (mouse-up on the same row) navigates, and a hold-then-drag moves the row without leaving the
     /// workspace on screen. Rows of every workspace on screen draw a soft fill (`SidebarModel.onScreen`). A row dropped
@@ -279,7 +253,6 @@ public nonisolated enum SidebarTunables {
             laneStatus.descriptor,
             rowStatus.descriptor,
             laneFixture.descriptor,
-            remoteMachineResources.descriptor,
             nowLine.descriptor,
             multiView.descriptor,
             NotificationBadgeLook.tunable.descriptor,

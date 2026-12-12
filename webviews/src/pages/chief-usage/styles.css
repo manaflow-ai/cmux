@@ -504,8 +504,7 @@ a.cu-top-row:focus-visible {
 }
 
 .ub-bar {
-  --ub-bar-height: 6px;
-  height: var(--ub-bar-height);
+  height: var(--ds-space-1);
   border-radius: var(--ds-radius-sm);
   background: var(--page-hover);
   overflow: hidden;

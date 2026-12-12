@@ -606,7 +606,13 @@ status=0
 # no_shallow_dev_fetch red at base 6dc02c050769 failed every .github change's land gates).
 for p in "${pids[@]}"; do
   t="${p#*:}"
-  wait "${p%%:*}" && continue
+  if wait "${p%%:*}"; then
+    # Successful guard output is normally quiet; retain actionable size warnings.
+    if [[ "$t" == workflow_file_size ]]; then
+      grep "^::warning::" "$CI_TOOLS/shape-$t.log" || true
+    fi
+    continue
+  fi
   if [[ "$t" == fallbacks ]]; then
     status=1; echo "::error title=workflow shape guard red::$t"; cat "$CI_TOOLS/shape-$t.log"; continue
   fi
@@ -4031,6 +4037,8 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/agent_start/*",
   "cmux-tui/crates/cmux-tui/src/cli/agents/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/perf/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/perf/captures/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/health/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/join/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/live/*",
