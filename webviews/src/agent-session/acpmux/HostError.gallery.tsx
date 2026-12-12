@@ -11,6 +11,21 @@ import {
   HostRecoveringLine,
 } from "./HostError";
 import { HostFoot, HostFootStatus } from "./HostFoot";
+import { SessionPulse } from "./SessionPulse";
+import type { ComposerStatus } from "./composerStatusModel";
+
+/// A chat with 3 subagents running and 2 messages queued, and the rundown acpmux sends with them.
+const PULSE: ComposerStatus = {
+  items: [],
+  facts: [
+    { kind: "machine", text: "studio", live: false },
+    { kind: "folder", text: "cmux/webviews", live: false },
+    { kind: "branch", text: "lane/composer-footer-host-status", live: false },
+    { kind: "harness", text: "Claude Code", live: false },
+    { kind: "subagents", count: 3, live: true },
+    { kind: "queued", count: 2, live: true },
+  ],
+};
 
 type Props = {
   message: string;
@@ -40,12 +55,24 @@ type Props = {
   /// Shipped: the host status in the composer's quiet row (HostFoot.tsx), not over the transcript
   /// (Leo, 2026-11-22: "it overlays and overlaps with text"). `restoring` is the restore's chip words,
   /// `failed` the failure line with its action and Details.
-  foot?: "restoring" | "failed";
+  foot?: "restoring" | "failed" | "idle";
+  /// The session's live counters beside it (SessionPulse.tsx).
+  pulse?: boolean;
 };
 
 /// The pane's dock around the host line: three transcript rows above, the composer under. The slot sits
 /// between them, so a chip over it shows where the line is drawn and that the rows never move.
-function MockDock({ children, slotted, foot }: { children: ReactNode; slotted: boolean; foot?: boolean }) {
+function MockDock({
+  children,
+  slotted,
+  foot,
+  pulse,
+}: {
+  children: ReactNode;
+  slotted: boolean;
+  foot?: boolean;
+  pulse?: boolean;
+}) {
   return (
     <div className="acpmux-dock" style={{ width: "100%" }}>
       {[0.9, 0.7, 0.5].map((width) => (
@@ -72,6 +99,7 @@ function MockDock({ children, slotted, foot }: { children: ReactNode; slotted: b
           <HostFootStatus.Provider value={children}>
             <HostFoot />
           </HostFootStatus.Provider>
+          {pulse && <SessionPulse status={PULSE} />}
           <span style={{ opacity: 0.7 }}>Opus 5.5 Medium</span>
         </div>
       )}
@@ -115,6 +143,7 @@ function GalleryHostError({
   outage,
   chip,
   foot,
+  pulse,
 }: Props) {
   const [retrying, setRetrying] = useState(initialRetrying);
   const [restarting, setRestarting] = useState(false);
@@ -122,7 +151,7 @@ function GalleryHostError({
   const slotted = !outage && !connecting && !harness;
   return (
     <div className="acpmux-shell" data-host-error-fixture>
-      <MockDock slotted={slotted} foot={foot !== undefined}>
+      <MockDock slotted={slotted} foot={foot !== undefined} pulse={pulse}>
         {foot === "failed" ? (
           <HostUnavailableLine
             message={message}
@@ -130,12 +159,8 @@ function GalleryHostError({
             restarting={restarting}
             onRestart={() => setRestarting(true)}
           />
-        ) : foot ? (
-          <HostRecoveringLine
-            linkDown
-            restoring={{ waitedMs: 12_000, at: 0 }}
-            now={12_000}
-          />
+        ) : foot === "idle" ? null : foot ? (
+          <HostRecoveringLine linkDown restoring={{ waitedMs: 12_000, at: 0 }} now={12_000} />
         ) : chip ? (
           <HostRecoveringLine
             linkDown
@@ -227,6 +252,14 @@ export default componentEntry<Props>({
     // Leo, 2026-11-21: "these messages should not be pushing up the text... a small unobtrusive thing
     // somewhere without needing to block any content ... as a symbol or short thing, not a sentence.
     // stop layout shifting". Picked: "chip".
+    "foot-pulse": {
+      props: { message: "", initialRetrying: false, withRetry: false, foot: "idle", pulse: true },
+      note: "Shipped: 3 subagents running and 2 messages queued as two muted counters in the quiet row (RFD 0130's pulse); hover names the count and the machine, folder, branch and harness. Nothing shows at zero.",
+    },
+    "foot-pulse-restoring": {
+      props: { message: "", initialRetrying: false, withRetry: false, foot: "restoring", pulse: true },
+      note: "Shipped: the counters beside the host's restore words, both in the same row; neither moves the other.",
+    },
     "foot-restoring": {
       props: { message: "", initialRetrying: false, withRetry: false, foot: "restoring" },
       note: 'Shipped: "Restoring sessions… m:ss" fades in in the composer\'s quiet row between the mode and the model, never over the chat\'s text (Leo, 2026-11-22: "it overlays and overlaps with text"). No dot (Leo, 2026-11-30).',
