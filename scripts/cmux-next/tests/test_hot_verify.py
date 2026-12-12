@@ -652,7 +652,10 @@ class PlanTest(unittest.TestCase):
             self.assertTrue(planned["needs_build"])
             self.assertIn("Rust the app links (FFI)", planned["build"])
             self.assertEqual(hv.plan(bare, "pr:9", None, tip)["layers"], ["rust"])
-            self.assertTrue((Path(os.environ["CMUX_HOT_VERIFY_CACHE"]) / "rules" / tip / hv.ROUTE).is_file())
+            cached = list((hv.cache_dir() / "rules").glob(f"{tip}-*"))
+            self.assertEqual(len(cached), 1)
+            self.assertTrue((cached[0] / hv.ROUTE).is_file())
+            self.assertTrue(hv.same_store(cached[0], bare))
         finally:
             h.ROOT = root
 
