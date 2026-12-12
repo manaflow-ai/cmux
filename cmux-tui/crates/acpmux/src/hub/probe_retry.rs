@@ -200,13 +200,23 @@ impl ProbeState {
         !self.confirmed.contains(harness)
     }
 
+    /// A retry is pending and the latest answer of any kind was a failure: the budget is per
+    /// kind, the display is the base's (the latest answer), so a live success shows available
+    /// while an ACP episode keeps its count.
     fn checking(&self, harness: &str) -> bool {
         self.transient(harness)
+            && self.errors.contains_key(harness)
             && [ProbeKind::Acp, ProbeKind::Live].into_iter().any(|k| {
                 self.failures
                     .get(&(harness.to_owned(), k))
                     .is_some_and(|n| *n >= 1 && *n <= PROBE_RETRY_DELAYS.len())
             })
+    }
+
+    /// Test only: the tries `kind` has spent in `harness`'s current episode.
+    #[cfg(all(test, acpmux_tests_hub))]
+    pub(crate) fn attempts(&self, harness: &str, kind: ProbeKind) -> usize {
+        self.failures.get(&(harness.to_owned(), kind)).copied().unwrap_or(0)
     }
 
     fn between_decide_and_write(&mut self) {
@@ -461,15 +471,17 @@ mod tests {
         enum Event {
             Fail(&'static str),
             Refuse(&'static str),
-            Answer,
+            Answer(Option<ProbeKind>),
         }
         let events = [
             Event::Fail("timed out"),
             Event::Fail("spawn failed"),
             Event::Refuse("Authentication required"),
-            Event::Answer,
+            Event::Answer(None),
+            Event::Answer(Some(ProbeKind::Acp)),
+            Event::Answer(Some(ProbeKind::Live)),
         ];
-        // Every sequence of up to five events over the four kinds (1364 sequences).
+        // Every sequence of up to five events over the six kinds.
         let mut sequences: Vec<Vec<Event>> = vec![vec![]];
         for _ in 0..5 {
             let longer: Vec<Vec<Event>> = sequences
@@ -492,8 +504,8 @@ mod tests {
                         state.refused("h", r);
                         base.insert("h".into(), r.into());
                     }
-                    Event::Answer => {
-                        state.answered("h", None);
+                    Event::Answer(kind) => {
+                        state.answered("h", kind);
                         base.remove("h");
                     }
                 }
@@ -516,12 +528,12 @@ mod tests {
         let mut retries = 0;
         loop {
             let after = state.failed("codex", ProbeKind::Acp, "timed out");
+            let pending = matches!(after, AfterFailure::Retry { .. });
+            assert_eq!(state.view("codex").2, pending, "Checking only while a retry is pending");
             state.answered("codex", Some(ProbeKind::Live));
+            assert_eq!(state.view("codex"), (None, false, false), "a live answer shows available");
             match after {
-                AfterFailure::Retry { .. } => {
-                    retries += 1;
-                    assert!(state.view("codex").2, "Checking while the ACP episode retries");
-                }
+                AfterFailure::Retry { .. } => retries += 1,
                 AfterFailure::Stands { .. } => break,
             }
             assert!(retries <= PROBE_RETRY_DELAYS.len(), "past the bound");
@@ -540,6 +552,25 @@ mod tests {
             state.failed("codex", ProbeKind::Acp, "timed out"),
             AfterFailure::Retry { n: 0, .. }
         ));
+    }
+
+    /// A live success after ACP failures shows available (the base's latest answer) and leaves
+    /// the ACP episode's count as it was; the next ACP failure shows Checking again.
+    #[test]
+    fn a_live_answer_shows_available_and_keeps_the_acp_count() {
+        let mut state = ProbeState::default();
+        state.failed("codex", ProbeKind::Acp, "timed out");
+        assert_eq!(state.view("codex"), (None, false, true));
+        assert_eq!(state.attempts("codex", ProbeKind::Acp), 1);
+        assert!(state.answered("codex", Some(ProbeKind::Live)), "open pickers re-read");
+        assert_eq!(state.view("codex"), (None, false, false));
+        assert_eq!(state.attempts("codex", ProbeKind::Acp), 1, "the ACP count is unchanged");
+        assert!(state.base_errors().is_empty());
+        assert!(matches!(
+            state.failed("codex", ProbeKind::Acp, "timed out"),
+            AfterFailure::Retry { n: 1, .. }
+        ));
+        assert_eq!(state.view("codex"), (None, false, true));
     }
 
     #[test]
