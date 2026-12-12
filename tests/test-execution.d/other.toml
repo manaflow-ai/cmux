@@ -460,6 +460,10 @@ path = "tests/test_fleet_fallback.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_fleet_launch_tailnet_guard.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_fleet_test_host.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_fleet_test_host.py"
