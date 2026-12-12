@@ -239,7 +239,8 @@
     "community": "ชุมชน",
     "jobs": "ตำแหน่งงาน",
     "github": "GitHub",
-    "classicDocs": "เอกสาร classic"
+    "classicDocs": "เอกสาร classic",
+    "tryV2": "ลองใช้ cmux NEXT<description> ซึ่งเป็น cmux รุ่นถัดไป</description>"
   },
   "footer": {
     "product": "ผลิตภัณฑ์",
@@ -382,7 +383,8 @@
     "typingCodingAgents": "เอเจนต์เขียนโค้ด",
     "typingMultitasking": "มัลติทาสกิ้ง",
     "subtitle": "แอป macOS เนทีฟที่เป็นโอเพนซอร์สและใช้งานได้ฟรี สร้างบน Ghostty แท็บแนวตั้ง, วงแหวนแจ้งเตือนเมื่อ agent ต้องการความสนใจ, แยกหน้าจอ และ <cliLink>CLI</cliLink> สำหรับการเขียนโปรแกรม",
-    "nextCallout": "ใหม่: ลองใช้ <link>cmux NEXT</link> เวอร์ชันพรีวิวของ cmux รุ่นถัดไป",
+    "nextCallout": "ใหม่: ลองใช้ <link>cmux NEXT</link> ซึ่งเป็น cmux รุ่นถัดไป",
+    "tryV2Callout": "ลองใช้ <link>cmux v2</link>",
     "features": "ฟีเจอร์",
     "faq": "คำถามที่พบบ่อย",
     "communitySection": "ชุมชน",
@@ -3544,7 +3546,7 @@
     "download": "ดาวน์โหลด NEXT NIGHTLY สำหรับ Mac",
     "warning": "บิลด์ NEXT NIGHTLY อาจมีบั๊กหรือฟีเจอร์ที่ยังไม่สมบูรณ์ หากพบปัญหา โปรดรายงานที่ <githubLink>GitHub</githubLink> หรือใน <discordLink>#nightly-bugs บน Discord</discordLink> แล้วเปลี่ยนกลับไปใช้เวอร์ชันเสถียร",
     "landing": {
-      "classicCallout": "ลองใช้ <link>cmux classic</link>",
+      "classicCallout": "รุ่นเดิม: <link>cmux classic</link>",
       "tagline": "มัลติเพล็กเซอร์โอเพนซอร์สสำหรับงานเอเจนต์",
       "subtitle": "เทอร์มินัล Ghostty แชตเอเจนต์ และเบราว์เซอร์ Chromium ในแอปเดียว โดยมี Chief ประสานงานทั้งหมด แท็บแนวตั้ง, วงแหวนแจ้งเตือนเมื่อ agent ต้องการความสนใจ, แยกหน้าจอ และ CLI สำหรับการเขียนโปรแกรม",
       "requirements": "Apple silicon · macOS 14 ขึ้นไป",

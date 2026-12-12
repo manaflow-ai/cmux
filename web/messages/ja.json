@@ -1709,7 +1709,8 @@
     "jobs": "採用情報",
     "pricing": "料金",
     "github": "GitHub",
-    "classicDocs": "クラシック ドキュメント"
+    "classicDocs": "クラシック ドキュメント",
+    "tryV2": "cmux NEXT を試す<description>（cmuxの次世代版）</description>"
   },
   "footer": {
     "product": "プロダクト",
@@ -2207,7 +2208,8 @@
     "typingProgrammability": "プログラマビリティ",
     "taglineStatic": "マルチタスク、整理、プログラマビリティのために作られたターミナル。",
     "subtitle": "無料・オープンソースのGhosttyベースのネイティブmacOSターミナル。縦タブ、エージェントが注意を必要とするときの通知リング、分割ペイン、プログラマビリティのための<cliLink>CLI</cliLink>を搭載。",
-    "nextCallout": "新登場: 次期cmuxのプレビュー版、<link>cmux NEXT</link>をお試しください。",
+    "nextCallout": "新登場: cmuxの次世代版、<link>cmux NEXT</link>をお試しください。",
+    "tryV2Callout": "<link>cmux v2</link> を試す",
     "features": "機能",
     "faq": "FAQ",
     "communitySection": "コミュニティ",
@@ -5090,7 +5092,7 @@
     "download": "Mac版 NEXT NIGHTLYをダウンロード",
     "warning": "NEXT NIGHTLYビルドにはバグや未完成の機能が含まれる場合があります。問題が発生した場合は<githubLink>GitHub</githubLink>または<discordLink>Discordの#nightly-bugs</discordLink>で報告し、安定版に切り替えてください。",
     "landing": {
-      "classicCallout": "<link>cmux classic</link>を試す",
+      "classicCallout": "旧版: <link>cmux classic</link>",
       "tagline": "エージェントワークのための、オープンソースのマルチプレクサ。",
       "subtitle": "Ghosttyターミナル、エージェントチャット、Chromiumブラウザをひとつのアプリに。すべてをChiefがまとめます。縦タブ、エージェントが注意を必要とするときの通知リング、分割ペイン、プログラマビリティのためのCLIを搭載。",
       "requirements": "Apple silicon · macOS 14以降",

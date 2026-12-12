@@ -1211,6 +1211,8 @@
 
 /* At rest a tonal step over the toolbar: the capture's bar is the chrome +9 in each channel. */
 .cmux-demo .cm-omnibar {
+  padding-inline: 4px 2px;
+  gap: 3px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.037);
   transition: background-color 110ms ease-out;
@@ -1223,35 +1225,31 @@
 /* Page-info chip: a 24 px plate whose 16.5 px glyph sits on a tab icon's column, 0.75 px under the
    bar's center line (chipCenterShift). */
 .cmux-demo .cm-bar-btn.cm-omni-chip {
-  position: absolute;
-  left: 4px;
-  top: 3.75px;
   width: 24px;
   height: 24px;
   border-radius: 6px;
+  transform: translateY(0.75px);
 }
 
 /* The URL starts on the tab title's column, 31 px into the bar, in the tab title's 14 px. */
 .cmux-demo .cm-omni-url {
   flex: 1;
   min-width: 0;
-  padding: 0 60px 0 31px;
+  padding: 0;
   font-size: 14px;
   line-height: 30px;
   color: #f5f8fe;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: clip;
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 78px), transparent calc(100% - 60px));
-  mask-image: linear-gradient(to right, #000 calc(100% - 78px), transparent calc(100% - 60px));
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
 }
 
 /* Annotate and the star: 26 px plates (starPlateSize, the bar less 2 px each side) at the bar's end. */
 .cmux-demo .cm-omni-right {
-  position: absolute;
-  right: 2px;
-  top: 2px;
   display: flex;
+  flex: none;
   gap: 0.5px;
 }
 
@@ -3908,6 +3906,14 @@
   isolation: isolate;
 }
 
+:root:not(.dark) .cmux-demo .cm-camera-viewport {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.1),
+    0 0 0 0.5px rgba(0, 0, 0, 0.2),
+    0 12px 32px -12px rgba(0, 0, 0, 0.18),
+    0 3px 8px -3px rgba(0, 0, 0, 0.12);
+}
+
 .cmux-demo .cm-camera-viewport > .cm-camera-rig > .cm-window {
   border-radius: 0;
   box-shadow: none;
@@ -4103,8 +4109,8 @@
   padding: 0 12px 0 6px;
   border: 0;
   border-radius: 999px;
-  background: rgba(20, 22, 26, 0.42);
-  color: rgba(255, 255, 255, 0.92);
+  background: rgba(235, 233, 229, 0.42);
+  color: rgba(0, 0, 0, 0.92);
   font: inherit;
   font-size: 13px;
   font-weight: 500;
@@ -4115,17 +4121,18 @@
   cursor: pointer;
   backdrop-filter: blur(14px) saturate(1.4);
   -webkit-backdrop-filter: blur(14px) saturate(1.4);
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.22);
   transition: background-color 150ms ease-out, transform 120ms ease-out;
 }
 
 .dark .cm-tour-play-cta {
   background: rgba(20, 22, 26, 0.42);
   color: rgba(255, 255, 255, 0.92);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.22);
 }
 
 .cm-tour-play-cta:hover {
-  background: rgba(20, 22, 26, 0.6);
+  background: rgba(235, 233, 229, 0.6);
 }
 
 .dark .cm-tour-play-cta:hover {
@@ -4140,7 +4147,7 @@
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(0, 0, 0, 0.18);
   display: grid;
   place-items: center;
   padding-left: 1px;

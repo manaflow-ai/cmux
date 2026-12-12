@@ -31,13 +31,17 @@ class CanaryUnregistersItsCopies(unittest.TestCase):
 
     def test_every_app_under_both_copies_is_unregistered_by_path(self) -> None:
         self.assertIn(f"lsregister={LSREGISTER}", self.body)
-        self.assertIn('for root in "$RUNNER_TEMP/canary-app" "$RUNNER_TEMP/canary-mount"; do', self.body)
+        self.assertIn("INSTALL_ROOT: ${{ steps.app.outputs.install_root }}", self.body)
+        self.assertIn('for root in "$INSTALL_ROOT" "$RUNNER_TEMP/canary-mount"; do', self.body)
         self.assertIn("find \"$root\" -type d -name '*.app'", self.body)
         self.assertIn('"$lsregister" -u "$bundle"', self.body)
 
     def test_unregister_comes_before_the_copy_is_removed_and_the_dmg_detached(self) -> None:
         unregister = self.body.index('"$lsregister" -u')
-        self.assertLess(unregister, self.body.index('rm -rf "$RUNNER_TEMP/canary-app"'))
+        self.assertLess(unregister, self.body.index('rm -rf "$INSTALL_ROOT"'))
+        self.assertIn('case "$INSTALL_ROOT" in', self.body)
+        self.assertIn('"$RUNNER_TEMP"/canary-app.*)', self.body)
+        self.assertIn('if [ -n "$INSTALL_ROOT" ]; then', self.body)
         self.assertLess(unregister, self.body.index('hdiutil detach "$RUNNER_TEMP/canary-mount"'))
 
     def test_no_step_opens_the_app_by_name(self) -> None:

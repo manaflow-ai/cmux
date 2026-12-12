@@ -100,7 +100,8 @@ class ReadFailed(Refused):
 # gh's stderr for a GitHub 5xx or a dropped connection: the next read can succeed.
 TRANSIENT = re.compile(r"HTTP 5\d\d|bad gateway|service unavailable|gateway time-?out|timed? ?out|"
                        r"connection (reset|refused|closed)|error connecting|unexpected EOF|TLS handshake|"
-                       r"temporary failure|something went wrong", re.I)
+                       r"temporary failure|something went wrong|"
+                       r"login request slots.*stayed busy", re.I)
 MIN_BACKOFF, MAX_BACKOFF = 1, 300
 
 
