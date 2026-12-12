@@ -113,6 +113,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
     working = false,
     jumpButton = false,
     needsYou,
+    loadTurnPreview,
     dock,
     dockPending = false,
     queueIds,
