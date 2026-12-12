@@ -25,11 +25,8 @@ extension SidebarDocStore {
     /// bands as shown). Anchors follow the earlier ops of the same list,
     /// so several adds at consecutive indexes keep their order.
     public func docOps(for ops: [SidebarLayoutOp], layout: SidebarLayoutDocument) throws(LayoutOpGap) -> [[String: Any]] {
-        var planner = LayoutOpPlanner(records: drawnRecords, confirmed: settledRecords, shown: shown, layout: layout,
-                                      room: newItemRoom())
-        var out: [[String: Any]] = []
-        for op in ops { out += try planner.ops(for: op) }
-        return out
+        try LayoutOpPlanner(records: drawnRecords, confirmed: settledRecords, shown: shown, layout: layout, room: newItemRoom())
+            .ops(for: ops)
     }
 
     /// The `item.update` ops that store the acting window's space `room` on `items` moving into `section`: a link,
@@ -100,8 +97,9 @@ extension SidebarDocStore {
     }
 }
 
-/// Plans document ops for band edits, keeping the band's item order as
-/// the earlier ops of one list change it.
+/// Plans document ops for band edits. The rules (which document ops each band edit becomes, and the anchors that
+/// follow the earlier ops of one list) are Rust's (`sidebar_layout_ops`, cmux-layout-reducer); this sends the
+/// records, the bands as shown and the ops.
 @MainActor
 private struct LayoutOpPlanner {
     /// The records as drawn: a pending Chief too (it moves and comes off before its echo).
@@ -112,8 +110,6 @@ private struct LayoutOpPlanner {
     let layout: SidebarLayoutDocument
     /// The space a Pinned item is made in or moved into Pinned in (`SidebarDocStore.newItemRoom`).
     let room: String?
-    /// The top-level item ids of each band section in shown order, as the planned ops leave them.
-    var siblings: [String: [String]]
     typealias Gap = SidebarDocStore.LayoutOpGap
 
     init(records: SidebarDocRecords, confirmed: SidebarDocRecords, shown: SidebarDocProjection?, layout: SidebarLayoutDocument,
@@ -123,217 +119,115 @@ private struct LayoutOpPlanner {
         self.confirmed = confirmed
         self.shown = shown
         self.layout = layout
-        siblings = Dictionary(layout.sections.map { ($0.id.rawValue, $0.items.map(\.id.rawValue)) }, uniquingKeysWith: { a, _ in a })
     }
 
-    private static let workspaces = SidebarLayoutDocument.workspacesSectionID
-
-    mutating func ops(for op: SidebarLayoutOp) throws(Gap) -> [[String: Any]] {
-        switch op {
-        case let .sectionAdd(section, index):
-            switch section.content {
-            case .items: break
-            // The workspace list is exactly one section (L1): the machine sections stand for it.
-            case .workspaces: throw .rejected(.workspacesRequired)
-            // An app section (`<app id>#<section id>`) is a document section of kind app; it holds no items.
-            case .app:
-                guard section.owningAppID != nil, let contribution = section.contribution,
-                      !contribution.hasSuffix("#") else { throw .rejected(.invalidContribution) }
-                guard section.items.isEmpty else { throw .rejected(.itemsNotAllowed) }
-                guard records.sections[section.id.rawValue] == nil else { return [] }
-                return [sectionAdd(section, index: index, kind: ["type": "app", "contribution": contribution])]
+    /// The document ops of `ops`, in order.
+    func ops(for ops: [SidebarLayoutOp]) throws(Gap) -> [[String: Any]] {
+        guard !ops.isEmpty else { return [] }
+        var itemRooms: [String: String] = [:]
+        for op in ops {
+            switch op {
+            case let .itemAdd(item, _, _): if let room = item.room { itemRooms[item.id.rawValue] = room }
+            case let .sectionAdd(section, _):
+                for item in section.items { if let room = item.room { itemRooms[item.id.rawValue] = room } }
+            default: break
             }
-            // A section added with its first items (Add to Top, Pin into a new Pinned): the items follow it.
-            // A section the document already has (Pinned, shown only when it holds something) takes just the items.
-            var out: [[String: Any]] = []
-            if records.sections[section.id.rawValue] == nil {
-                out.append(sectionAdd(section, index: index))
+        }
+        let request = Request(ops: ops, layout: layout.sections.map(Band.init), records: Records(records),
+                              confirmed: Records(confirmed), shown: shown.map(Shown.init), room: room, itemRooms: itemRooms)
+        guard let data = try? JSONEncoder().encode(request),
+              let bytes = RustSidebarClient.reply("sidebar_layout_ops", json: data),
+              let reply = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { throw .unsupported }
+        if let gap = reply["gap"] { throw Self.gap(gap) }
+        return reply["ops"] as? [[String: Any]] ?? []
+    }
+
+    /// `Gap`'s wire: a name, or `{"rejected": reason}`.
+    private static func gap(_ wire: Any) -> Gap {
+        switch wire as? String {
+        case "workspace_list": return .workspaceList
+        case "unknown_item": return .unknownItem
+        case .some: return .unsupported
+        case nil:
+            let reason = (wire as? [String: Any])?["rejected"] as? String
+            return reason.flatMap(SidebarLayoutReject.init(rawValue:)).map(Gap.rejected) ?? .unsupported
+        }
+    }
+
+    private struct Request: Encodable {
+        let ops: [SidebarLayoutOp]
+        let layout: [Band]
+        let records: Records
+        let confirmed: Records
+        let shown: Shown?
+        let room: String?
+        let itemRooms: [String: String]
+
+        enum CodingKeys: String, CodingKey {
+            case ops, layout, records, confirmed, shown, room
+            case itemRooms = "item_rooms"
+        }
+    }
+
+    private struct Band: Encodable {
+        let id: String, region: String, items: [String]
+        init(_ section: LayoutSection) {
+            id = section.id.rawValue
+            region = section.region.rawValue
+            items = section.items.map(\.id.rawValue)
+        }
+    }
+
+    private struct Records: Encodable {
+        struct Section: Encodable { let id: String, machine: Bool }
+        struct Item: Encodable {
+            let id: String, section: String, ref: LayoutItemRef, workspace: Workspace?
+            let group: Bool, other: Bool, space: Bool, room: String?
+        }
+
+        let sections: [Section]
+        let items: [Item]
+
+        /// Items sorted by id, so a lookup by ref (the first match) does not hang on dictionary order.
+        init(_ records: SidebarDocRecords) {
+            sections = records.sections.values.sorted { $0.id < $1.id }.map { Section(id: $0.id, machine: $0.session != nil) }
+            items = records.items.values.sorted { $0.id < $1.id }.map { item in
+                var other = false
+                if case .other = item.body { other = true }
+                return Item(id: item.id, section: item.section, ref: SidebarDocProjection.ref(item.body, id: item.id),
+                            workspace: item.body.workspace.map(Workspace.init), group: item.body.isGroup, other: other,
+                            space: item.body.belongsToASpace, room: item.room)
             }
-            for item in section.items { out += try add(item, to: section.id, index: Int.max) }
-            return out
-        case let .sectionUpdate(id, patch):
-            // The workspace list is every machine section: only how its rows look applies to each one.
-            if id == Self.workspaces, patch.title != nil || patch.room != nil || patch.showsTitle != nil { throw .workspaceList }
-            var wire: [String: Any] = [:]
-            if let title = patch.title { wire["title"] = Self.update(title) }
-            if let showsTitle = patch.showsTitle { wire["shows_title"] = showsTitle }
-            if let look = patch.look { wire["look"] = look.rawValue }
-            if let arrangement = patch.layout { wire["arrangement"] = arrangement.rawValue }
-            if let columns = patch.columns { wire["columns"] = Self.update(columns) }
-            if let align = patch.align { wire["align"] = align.rawValue }
-            if let gap = patch.gap { wire["gap"] = Self.update(gap) }
-            if let maxRows = patch.maxRows { wire["max_rows"] = Self.update(maxRows) }
-            if let room = patch.room { wire["room"] = Self.update(room) }
-            guard !wire.isEmpty else { return [] }
-            let ids = id == Self.workspaces ? (shown?.machineOrder ?? []) : [id.rawValue]
-            return ids.map { ["op": "section.update", "id": $0, "patch": wire] }
-        case let .sectionMove(id, region, index):
-            guard id != Self.workspaces else { throw .workspaceList }
-            return [["op": "section.move", "id": id.rawValue, "place": sectionPlace(id, region: region, index: index)]]
-        case let .sectionRemove(id):
-            guard id != Self.workspaces else { throw .workspaceList }
-            return [["op": "section.remove", "id": id.rawValue]]
-        case let .itemAdd(item, section, index):
-            return try add(item, to: section, index: index)
-        case let .itemMove(id, section, index):
-            guard let record = records.items[id.rawValue] else { throw .unknownItem }
-            if section == Self.workspaces { return backToMachine(record) }
-            let move: [[String: Any]] = [["op": "move", "items": [record.id], "to": target(section.rawValue, index: index, moving: record.id)]]
-            return move + SidebarDocStore.roomOps(moving: [record.id], into: section.rawValue, room: room, records: confirmed)
-        case let .itemRemove(id):
-            guard let record = records.items[id.rawValue] else { throw .unknownItem }
-            return remove(record)
-        case let .itemRemoveRef(ref):
-            // Every item with the ref, in any section and at any depth (a link listed in a machine section too).
-            let matching = records.items.values.filter { SidebarDocProjection.ref($0.body, id: $0.id) == ref }
-            guard !matching.isEmpty else { return [] }
-            // A workspace has one item: out of a band it goes back to its machine section at its place
-            // (the document's item.remove_ref would drop the item, and the workspace would draw at the section's end).
-            if let workspace = matching.first(where: { $0.body.workspace != nil }) { return remove(workspace) }
-            // A group or an unknown body has no document ref (the client names it by item id): remove it by id.
-            if matching.contains(where: { record in
-                if case .group = record.body { return true }
-                if case .other = record.body { return true }
-                return false
-            }) {
-                return matching.sorted(by: { $0.id < $1.id }).flatMap { drop($0.id, op: ["op": "item.remove", "id": $0.id]) }
-            }
-            // Anything else: the document's own op removes every item that shows the ref, in one change. It also
-            // removes a group it leaves empty, which the planner does not follow: it must be the batch's last op.
-            let gone = Set(matching.map(\.id))
-            for key in siblings.keys { siblings[key]?.removeAll { gone.contains($0) } }
-            return [["op": "item.remove_ref", "ref": ["kind": ref.kind, "value": ref.value]]]
-        case let .itemUpdate(id, showsLabel):
-            guard confirmed.items[id.rawValue] != nil else { throw .unknownItem }
-            return [["op": "item.update", "id": id.rawValue, "patch": ["shows_label": showsLabel]]]
-        case .reset:
-            // The default sections again; the daemon's inverse makes it one undo step. The planner does not follow
-            // the reset (records and shown stay as they were): it must be the batch's last op.
-            siblings = [:]
-            return [["op": "reset"]]
         }
     }
 
-    /// `section.add` of `section` as a document section of `kind` (a custom section unless named).
-    private mutating func sectionAdd(_ section: LayoutSection, index: Int, kind: [String: String] = ["type": "custom"]) -> [String: Any] {
-        var wire: [String: Any] = ["id": section.id.rawValue, "kind": kind, "shows_title": section.showsTitle,
-                                   "region": section.region.rawValue, "look": section.look.rawValue,
-                                   "arrangement": section.arrangement.layout.rawValue,
-                                   "align": section.arrangement.align.rawValue]
-        if let gap = section.arrangement.gap { wire["gap"] = gap }
-        if let title = section.title { wire["title"] = title }
-        if let columns = section.arrangement.columns { wire["columns"] = columns }
-        if let maxRows = section.maxRows { wire["max_rows"] = maxRows }
-        if let room = section.room { wire["room"] = room }
-        siblings[section.id.rawValue] = []
-        return ["op": "section.add", "section": wire, "place": sectionPlace(section.id, region: section.region, index: index)]
-    }
-
-    /// An item into a band. A workspace has one place: its item moves there
-    /// (or is adopted there when the document does not place it yet).
-    private mutating func add(_ item: LayoutItem, to section: LayoutSectionID, index: Int) throws(Gap) -> [[String: Any]] {
-        if item.ref.kind == LayoutItemRef.workspaceKind {
-            guard let ref = Self.workspaceRef(item.ref.value) else { throw .unknownItem }
-            // A pending-only placement (no confirmed record) is adopted again, so this change does not depend on it.
-            if let placed = shown?.items[ref].flatMap({ records.items[$0] == nil ? nil : $0 }) ?? records.item(for: ref)?.id {
-                if section == Self.workspaces {
-                    guard let record = records.items[placed] else { return [] }
-                    return backToMachine(record)
-                }
-                return [["op": "move", "items": [placed], "to": target(section.rawValue, index: index, moving: placed)]]
-            }
-            let wireRef: [String: Any] = ["session_id": ref.sessionID, "workspace_id": ref.workspaceID]
-            if section == Self.workspaces { return [["op": "adopt", "refs": [wireRef]]] }
-            let id = SidebarDocStore.adoptedID(ref)
-            return [["op": "adopt", "refs": [wireRef], "to": target(section.rawValue, index: index, moving: id)]]
+    private struct Workspace: Encodable {
+        let sessionID: String, workspaceID: String
+        init(_ ref: SidebarDocWorkspaceRef) {
+            sessionID = ref.sessionID
+            workspaceID = ref.workspaceID
         }
-        guard section != Self.workspaces else { throw .unsupported }
-        var wire: [String: Any] = ["id": item.id.rawValue, "body": Self.body(item), "shows_label": item.showsLabel]
-        if let span = item.span { wire["span"] = span }
-        // A link, tab or app pinned in one space is that space's (spaces.md); other bands are not per space.
-        if section == SidebarLayoutDocument.pinnedSectionID, item.ref.belongsToASpace, let room = item.room ?? room { wire["extra"] = ["room": room] }
-        return [["op": "item.add", "item": wire, "to": target(section.rawValue, index: index, moving: item.id.rawValue)]]
-    }
 
-    /// A band item out of its band: a workspace or group goes back to its
-    /// machine section (unpin); any other item is removed.
-    private mutating func remove(_ record: SidebarDocItem) -> [[String: Any]] {
-        if records.sections[record.section]?.session != nil { return [] } // already in its machine section
-        return record.body.workspace != nil || record.body.isGroup ? backToMachine(record) : drop(record.id, op: ["op": "item.remove", "id": record.id])
-    }
-
-    private mutating func backToMachine(_ record: SidebarDocItem) -> [[String: Any]] {
-        if records.sections[record.section]?.session != nil { return [] }
-        return drop(record.id, op: ["op": "unpin", "items": [record.id]])
-    }
-
-    private mutating func drop(_ id: String, op: [String: Any]) -> [[String: Any]] {
-        for key in siblings.keys { siblings[key]?.removeAll { $0 == id } }
-        return [op]
-    }
-
-    /// Where an item lands at `index` (counted without it) of a band
-    /// section: before the item shown there, else the section's end. The
-    /// planned order takes the item at once.
-    private mutating func target(_ section: String, index: Int, moving: String) -> [String: Any] {
-        for key in siblings.keys { siblings[key]?.removeAll { $0 == moving } }
-        var list = siblings[section] ?? []
-        var to: [String: Any] = ["section": section]
-        if index >= 0, index < list.count {
-            to["before"] = list[index]
-            list.insert(moving, at: index)
-        } else {
-            list.append(moving)
-        }
-        siblings[section] = list
-        return to
-    }
-
-    /// Where a section lands among its region's sections (counted without
-    /// it, as the bands show them). The workspace list stands for the
-    /// machine sections; it is the first of them, so an index up to it
-    /// counts the same in the document.
-    private func sectionPlace(_ id: LayoutSectionID, region: SidebarRegion, index: Int) -> [String: Any] {
-        var place: [String: Any] = ["region": region.rawValue]
-        let others = layout.sections.filter { $0.region == region && $0.id != id }
-        guard index >= 0, index < others.count else { return place }
-        let anchor = others[index].id
-        if anchor != Self.workspaces {
-            place["before"] = anchor.rawValue
-        } else if let first = shown?.machineOrder.first {
-            place["before"] = first // the first machine section in the document's order
-        } else {
-            place["index"] = index
-        }
-        return place
-    }
-
-    /// `<session>:<ws_…>` -> a document workspace ref.
-    static func workspaceRef(_ value: String) -> SidebarDocWorkspaceRef? {
-        guard let colon = value.firstIndex(of: ":") else { return nil }
-        let session = String(value[..<colon]), workspace = String(value[value.index(after: colon)...])
-        return session.isEmpty || workspace.isEmpty ? nil : SidebarDocWorkspaceRef(sessionID: session, workspaceID: workspace)
-    }
-
-    /// The document body of a non-workspace layout item.
-    static func body(_ item: LayoutItem) -> [String: Any] {
-        let value = item.ref.value
-        switch item.ref.kind {
-        case LayoutItemRef.builtInKind: return ["type": "builtin", "id": value]
-        case LayoutItemRef.appKind: return ["type": "app", "id": value]
-        case LayoutItemRef.urlKind:
-            var body: [String: Any] = ["type": "url", "url": value]
-            if let label = item.label { body["title"] = label }
-            return body
-        case LayoutItemRef.tabKind: return ["type": "tab", "ref": value]
-        case LayoutItemRef.roomKind: return ["type": "room", "id": value]
-        case LayoutItemRef.savedGroupKind: return ["type": "saved_group", "id": value]
-        default: return ["type": "ref", "kind": item.ref.kind, "value": value]
+        enum CodingKeys: String, CodingKey {
+            case sessionID = "session_id"
+            case workspaceID = "workspace_id"
         }
     }
 
-    /// A patch field: its value, or null to clear it.
-    static func update<Value>(_ update: OptionalUpdate<Value>) -> Any {
-        update.value.map { $0 as Any } ?? NSNull()
+    private struct Shown: Encodable {
+        struct Placement: Encodable { let ref: Workspace, item: String }
+        let items: [Placement]
+        let machineOrder: [String]
+
+        init(_ shown: SidebarDocProjection) {
+            items = shown.items.map { Placement(ref: Workspace($0.key), item: $0.value) }
+                .sorted { ($0.ref.sessionID, $0.ref.workspaceID) < ($1.ref.sessionID, $1.ref.workspaceID) }
+            machineOrder = shown.machineOrder
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case items
+            case machineOrder = "machine_order"
+        }
     }
 }
