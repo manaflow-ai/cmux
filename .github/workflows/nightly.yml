@@ -5291,6 +5291,9 @@ jobs:
       - *github-token-for-git
       - *checkout-publication-tooling-a
 
+      - name: Claim the signing slot
+        run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
+
       - name: Select the build to publish
         id: source
         env:
@@ -7751,7 +7754,6 @@ jobs:
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
-            /scripts/ci/result_key.py
       - *ci-infra-scripts-local
       - name: Pick the release from git and the manifest store, write the shadow feed and the comparison row
         env:
