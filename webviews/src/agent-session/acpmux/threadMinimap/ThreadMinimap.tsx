@@ -101,6 +101,7 @@ import {
   railEntries,
   sameEntries,
   railShowsOffered,
+  railVisibility,
   type RowTops,
 } from "./model";
 import { type Anchor, type TickRef, tickIndex, prependedBy } from "./threadMinimapModel";
@@ -704,7 +705,8 @@ function ThreadMinimapView({
   const placement = useRailPlacement(scroller, width, columnWidth, side);
   const edge = placement.reserve + placement.left;
   const [cardFocus, setCardFocus] = useState(false);
-  const railVisible = !placement.overlapsText || railRevealed || domFocus !== undefined || cardFocus || scrubbing;
+  const railState = railVisibility(placement.overlapsText, railRevealed, domFocus !== undefined, cardFocus, scrubbing);
+  const railVisible = railState.interactive;
   // A rail narrower than a magnified tick and its dot (TICK_BOX + 4 px) widens over the text while
   // in use (hovered, focused, scrubbed, revealed) so ticks draw whole; at rest it keeps its gutter.
   const inUse = railRevealed || hovered !== undefined || domFocus !== undefined || cardFocus || scrubbing;
@@ -1884,12 +1886,13 @@ function ThreadMinimapView({
               "--acpmux-minimap-lit": lit,
               "--acpmux-minimap-mark": mark.bar,
               "--acpmux-minimap-mark-dot": mark.dot,
+              visibility: railState.rendered ? "visible" : "hidden",
               ...(incomingLook.dim === false ? {} : { "--acpmux-minimap-incoming": incomingLook.dim }),
             } as React.CSSProperties
           }
           data-hovering={hovered !== undefined || undefined}
           data-text-press={textPress || undefined}
-          data-occluded={!railVisible || undefined}
+          data-occluded={railState.occluded || undefined}
           // The `dimmed` gutter arm (gutter.experiment.ts) draws the occluded rail faint, not hidden.
           data-dim={(placement.gutterArm === "dimmed" && !railVisible) || undefined}
           // Whether a short gutter shortens resting ticks (restTick.experiment.ts, threadMinimap.css).
