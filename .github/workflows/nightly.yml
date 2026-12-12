@@ -2016,7 +2016,7 @@ jobs:
       - &x24page
         name: Build the OptChat Chief memory inspector page (cmux-next)
         if: *shared-if-2
-        run: bash scripts/ci/nightly-steps/chief-inspector-page.sh
+        run: bash .github/scripts/nightly/chief-inspector-page.sh
 
       - &x24
         name: Build the OptChat Chief (cmux-next)

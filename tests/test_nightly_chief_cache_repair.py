@@ -108,8 +108,7 @@ class ChiefCacheRepairTests(unittest.TestCase):
         page_step = "Build the OptChat Chief memory inspector page (cmux-next)"
         self.assertLess(self.names.index("Set up Bun (cmux-next web bundles)"), self.names.index(page_step))
         self.assertLess(self.names.index(page_step), self.names.index("Build the OptChat Chief (cmux-next)"))
-        self.assertEqual(self.step(page_step)["run"], "bash scripts/ci/nightly-steps/chief-inspector-page.sh")
-        page_run = (ROOT / "scripts/ci/nightly-steps/chief-inspector-page.sh").read_text(encoding="utf-8")
+        page_run = self.step(page_step)["run"]
         self.assertIn("build-optchat-inspector-web.sh --out", page_run)
         self.assertIn('CMUX_NEXT_OPTCHAT_INSPECTOR_PAGE=$inspector_dir/index.html" >> "$GITHUB_ENV"', page_run)
         # build-web-bundles.sh writes the page with the other bundles and never compares it.
