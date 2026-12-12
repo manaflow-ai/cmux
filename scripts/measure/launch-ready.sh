@@ -528,7 +528,7 @@ second_links() {
     i=$((i + 1))
     read -r inode links < <(stat -L -f '%i %l' "$path" 2>/dev/null) || continue
     [[ "${links:-1}" -gt 1 ]] || continue
-    other="$(/usr/bin/perl -e 'alarm shift; exec @ARGV' 60 find /private/var/folders "$out" -xdev -inum "$inode" 2>/dev/null \
+    other="$(/usr/bin/perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 60 find /private/var/folders "$out" -xdev -inum "$inode" 2>/dev/null \
       | grep -vxF "$(/usr/bin/perl -MCwd -e 'print Cwd::abs_path(shift)' "$path")" | head -3 | paste -sd , -)"
     echo "LR-LINK $side $label ${names[$((i - 1))]} inode=$inode links=$links other=${other:-not-found}"
   done < <(binary_paths "$app")

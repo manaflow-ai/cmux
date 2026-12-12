@@ -13,7 +13,10 @@ import os
 import re
 import subprocess
 
-from nightly_version import Refused, SOURCE, published_source
+import sys  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from nightly_version import Refused, SOURCE, published_source  # noqa: E402
 
 
 def is_ancestor(sha, published, *, run=subprocess.run):
