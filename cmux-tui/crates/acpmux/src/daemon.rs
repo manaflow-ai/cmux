@@ -1259,6 +1259,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // The turn count as a file, for `host load` on a machine too busy to answer (`turns_file.rs`).
     #[cfg(target_os = "linux")]
     hub.start_turns_file();
+    crate::ssh_hops::sweep(&hub.scope);
     {
         let peers = hub.clone();
         hub.scope.spawn_until_cancelled("peer-start-gate", async move {

@@ -607,6 +607,7 @@ pub mod sr2_priority;
 pub mod ssh_config_hosts;
 pub(crate) mod ssh_forward;
 pub(crate) mod ssh_forward_owners;
+pub(crate) mod ssh_hops;
 pub(crate) mod ssh_master_sockets;
 pub mod start_refusals;
 pub mod stash;
