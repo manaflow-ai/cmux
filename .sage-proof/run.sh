@@ -45,6 +45,10 @@ edits = [
      '    if is_test_registry_path(test) or not _registry_lane_is_inert(root, test, no_entry=True):\n        return False\n    stem = Path(test).stem'),
     ('    if _is_run_request_file(path) or _is_github_table(path):\n        return "data"\n',
      '    if _is_run_request_file(path) or _is_github_table(path):\n        return "data"\n    if path.startswith("ci/") and path.endswith((".json", ".toml")):\n        return "data"\n'),
+    ('            if role == "script":\n                tokens.append(Path(referrer).stem)\n                continue',
+     '            if role == "script":\n                tokens.append(Path(referrer).stem if Path(referrer).suffix else referrer)\n                continue'),
+    ('    return frozenset(macos | steps[0]), frozenset(everywhere | steps[1])',
+     '    return frozenset(macos), frozenset(everywhere | steps[0] | steps[1])'),
 ]
 for old, new in edits:
     assert s.count(old) == 1, old

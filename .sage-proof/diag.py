@@ -5,7 +5,7 @@ sys.path.insert(0, "scripts/ci")
 import detect_ci_change_areas as d
 root = Path(".")
 refs = d._load_macos_job_test_references(root)
-for p in ("scripts/blacksmith-testbox-source-mtimes.py", "scripts/ci/owned_build_state.py"):
+for p in ("scripts/" + "blacksmith-testbox-" + "source-mtimes.py", "scripts/ci/" + "owned_" + "build_state.py"):
     why = []
     print("WHY", p, d.ci_helper_areas(p, root, refs, base_root=root, why=why), why, flush=True)
 shutil.copyfile(str(Path(__file__).parent / "test_detect_ci_change_areas_test_runners.py"),
