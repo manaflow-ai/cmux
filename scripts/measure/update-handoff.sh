@@ -18,6 +18,7 @@ bench_args=() shots=0
 for arg in "$@"; do
   case "$arg" in
     --rounds=*|--seconds=*) bench_args+=("$arg") ;;
+    --arm=*) bench_args+=(--arm "${arg#--arm=}") ;;
     --shots) shots=1; bench_args+=(--shots) ;;
     *) echo "update-handoff.sh: unknown argument $arg" >&2; exit 2 ;;
   esac

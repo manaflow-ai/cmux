@@ -5,6 +5,8 @@ import Foundation
 extension UpdaterService {
     /// The environment variable that turns the hand-off off (`CMUX_NEXT_UPDATE_HANDOFF=0`): every relaunch is the plain one.
     static let besideSwitch = "CMUX_NEXT_UPDATE_HANDOFF"
+    /// The environment variable that opens the installed build without waiting for the pages' pictures (`=0`).
+    static let picturesSwitch = "CMUX_NEXT_UPDATE_HANDOFF_PICTURES"
 
     /// Relaunches into the installed build: beside this copy first when ``UpdateHandoffRules/plan(_:)`` says so (the
     /// installed build restores its windows held invisible while this copy's stay on screen, and only then does this
@@ -26,7 +28,8 @@ extension UpdaterService {
         guard plan.beside else { return plain() }
         // The installed build draws this copy's pages over its panes until they paint: it opens once they are saved.
         let open: @MainActor () -> Void = { [weak self] in self?.openBeside(plain, environment: environment) }
-        if let saves = savesBeforeBeside { saves(open) } else { open() }
+        // `CMUX_NEXT_UPDATE_HANDOFF_PICTURES=0` opens it at once, as before (the bench's `handoff-early` arm).
+        if let saves = savesBeforeBeside, environment[Self.picturesSwitch] != "0" { saves(open) } else { open() }
     }
 
     private func openBeside(_ plain: @escaping () -> Void, environment: [String: String]) {

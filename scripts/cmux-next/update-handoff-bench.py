@@ -7,7 +7,8 @@ Each round launches a tagged DEV app fresh (BenchApp), lets its launch window se
 (`debug.updater simulateRelaunch`: UpdaterService.simulateUpdateRelaunch, the path Restart to Update and
 `cmux app relaunch` take into an installed build) while window-sampler.swift reads the on-screen window list about
 every 16 ms. `--arm plain` launches with CMUX_NEXT_UPDATE_HANDOFF=0 (today's quit then relaunch), `--arm handoff`
-without it.
+without it, `--arm handoff-early` with CMUX_NEXT_UPDATE_HANDOFF_PICTURES=0 (the hand-off opening the installed build
+before the pages' pictures are saved, as it did first).
 
   python3 scripts/cmux-next/update-handoff-bench.py --app "cmux DEV <tag>.app" --arm handoff [--rounds 5] [--out DIR] [--shots]
 
@@ -161,7 +162,7 @@ class Recorder:
 def one_round(app, arm, n, out, sampler, shots, seconds):
     executable = bundle_executable(app)
     end_all(executable)
-    env = {"CMUX_NEXT_UPDATE_HANDOFF": "0"} if arm == "plain" else {}
+    env = {"plain": {"CMUX_NEXT_UPDATE_HANDOFF": "0"}, "handoff-early": {"CMUX_NEXT_UPDATE_HANDOFF_PICTURES": "0"}}.get(arm, {})
     bench = BenchApp(app, out=os.path.join(out, f"{arm}-{n}"), env=env, launch="launchservices", teardown=False)
     bench.launch()
     time.sleep(3)  # the launch settles: restore, pages
@@ -213,7 +214,7 @@ def main():
         return reread_blank(sys.argv[2])
     parser = argparse.ArgumentParser()
     parser.add_argument("--app", required=True)
-    parser.add_argument("--arm", choices=["plain", "handoff"], action="append")
+    parser.add_argument("--arm", choices=["plain", "handoff", "handoff-early"], action="append")
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--seconds", type=float, default=14)
     parser.add_argument("--out", default="artifacts/update-handoff")
