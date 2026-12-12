@@ -1194,8 +1194,10 @@ pub fn routed(mut answer: Value, route: Option<&str>) -> Value {
     if let Some(route) = route
         && answer.get("state").and_then(Value::as_str) == Some("signInRequired")
     {
-        answer["state"] = json!("ready");
-        answer["route"] = json!(route);
+        if let Some(fields) = answer.as_object_mut() {
+            fields.insert("state".into(), json!("ready"));
+            fields.insert("route".into(), json!(route));
+        }
     }
     answer
 }
