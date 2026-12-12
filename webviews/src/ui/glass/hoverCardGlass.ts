@@ -13,6 +13,16 @@ import type { CoveredCandidates, SeeThroughOptions } from "./seeThroughBlur";
  * the transcript (bottomStack.css); elsewhere it is `display: contents`, so its parts are matched. */
 export const CHAT_DOCK = ".acpmux-dock, .acpmux-dock > *";
 
+/** The New Tab composer's card (NewTabScreen's `.nt-box`, the classic page's `.acpmux-newtab-box`). It
+ * is outside the chat stage, so nothing blurs it in place, and the App draws its own glass under it: a
+ * menu over it that dropped its underlay showed that glass as a dark band behind its top rows, the
+ * card's placeholder crisp through it, and clear glass below the card (cmux#76077, the Cloud options
+ * menu). A glass over it keeps its underlay there, as over the chat's dock. */
+export const NEW_TAB_COMPOSER = ".nt-box, .acpmux-newtab-box";
+
+/** Every composer a floating glass keeps its underlay over (`keepUnderlayOver`). */
+export const COMPOSERS = `${CHAT_DOCK}, ${NEW_TAB_COMPOSER}`;
+
 /** What a hover card covers: it is portaled out of the shell, so the page's chat stage blocks and
  * Session Info (a menu over Session Info's card blurs its rows too). */
 export const hoverCardUnder: CoveredCandidates = (surface) =>
@@ -21,5 +31,5 @@ export const hoverCardUnder: CoveredCandidates = (surface) =>
 /** A hover card's in-place blur: its blocks carry data-glass-under="hover-card" (glass.css). */
 export const hoverCardGlass: SeeThroughOptions = {
   owner: "hover-card",
-  keepUnderlayOver: (surface) => surface.ownerDocument.querySelectorAll(CHAT_DOCK),
+  keepUnderlayOver: (surface) => surface.ownerDocument.querySelectorAll(COMPOSERS),
 };
