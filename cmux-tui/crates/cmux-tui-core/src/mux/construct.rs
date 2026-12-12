@@ -186,7 +186,7 @@ impl Mux {
             unmarked_from: agent_roster_unmarked_from,
         } = agent_roster_restore::restore_agent_roster(&registry)?;
         enter(RestorePhase::MuxBuild);
-        let feed_local = Mutex::new(registry.open_feed_local()?);
+        let feed_local = feed_local::LocalFeed::new(registry.open_feed_local()?);
         let presentation = registry.presentation_snapshot()?;
         let journal_producers = registry.journal_producer_manifests()?;
         let session_public_id = registry.session_id().clone();

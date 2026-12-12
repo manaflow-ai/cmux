@@ -57,6 +57,7 @@ mod dock_columns;
 #[cfg(unix)]
 mod exit_journal_row;
 mod exit_snapshot_cost;
+mod feed_lock_held;
 pub(crate) mod floating_panes;
 mod history_agent_fold;
 #[cfg(unix)]

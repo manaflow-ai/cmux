@@ -791,9 +791,9 @@ pub struct Mux {
     /// The event number and poster of each ledger row this run posted
     /// (`notification_post`), dropped with the row.
     notification_posts: Mutex<HashMap<NotificationPublicId, NotificationPost>>,
-    /// The local feed owner's items (mux/feed_local.rs). Lock order: this, then
-    /// `workspace_registry`, then `state`; never take it while holding either.
-    feed_local: Mutex<cmux_feed_core::Feed>,
+    /// The local feed owner's items and their readers' copy (mux/feed_local.rs). Lock order:
+    /// its `live` lock, then `workspace_registry`, then `state`; never while holding either.
+    feed_local: feed_local::LocalFeed,
     /// Shared presentation metadata (workspace groups and workspace
     /// presentation fields), replaced after each registry commit.
     presentation: Mutex<Arc<crate::workspace_registry::PresentationSnapshot>>,

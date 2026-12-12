@@ -22,6 +22,11 @@
 //! (`agent_reports.rs`). It decides the post first, then takes the registry,
 //! the state and the agent records' lock for the one commit of both. No
 //! holder of one of those 3 takes the feed lock.
+//!
+//! A reader (`feed-local-list`) takes none of these: it reads `LocalFeed::view`, the feed that
+//! the last write installed (`install_feed`). A notification commit holds the feed lock
+//! while it waits for the registry, and the reader would otherwise wait behind that registry
+//! holder too.
 
 use cmux_feed_core::{
     Actor, Changes, Context as FeedContext, Feed, FeedError, Item, ListFilter, Notice,
@@ -33,6 +38,27 @@ use super::*;
 use crate::workspace_registry::feed_local_store::{
     feed_item_id, notify_dedupe_key, record_feed_local_folded, write_feed_local_changes,
 };
+
+/// The local feed owner's items: the live feed that writers decide on under `live`, and the copy
+/// `view` that readers take. Every write replaces both, the view under the `live` lock.
+pub(crate) struct LocalFeed {
+    pub(crate) live: Mutex<Arc<Feed>>,
+    pub(crate) view: Mutex<Arc<Feed>>,
+}
+
+impl LocalFeed {
+    pub(crate) fn new(feed: Feed) -> Self {
+        let feed = Arc::new(feed);
+        Self { live: Mutex::new(feed.clone()), view: Mutex::new(feed) }
+    }
+}
+
+/// Makes `next` the live feed and the readers' copy (`LocalFeed::view`), under the feed lock.
+fn install_feed(feed: &mut Arc<Feed>, view: &Mutex<Arc<Feed>>, next: Feed) {
+    let next = Arc::new(next);
+    *lock(view) = next.clone();
+    *feed = next;
+}
 
 /// The daemon hosts the local feed owner: notifications are local items,
 /// selection never clears unread (only `ack-tab-notifications` does), and
@@ -77,7 +103,8 @@ pub(crate) fn refused_json(refused: &[FeedError]) -> Value {
 /// committed yet. It holds the feed lock, so no other post comes between the
 /// decision and the commit.
 pub(super) struct PendingFeedPost<'a> {
-    feed: MutexGuard<'a, Feed>,
+    feed: MutexGuard<'a, Arc<Feed>>,
+    view: &'a Mutex<Arc<Feed>>,
     next: Feed,
     /// The item that took the notice when it now shows the notice's own text (not an echo
     /// folded into an agent's item): the Feed texts the announcement keeps go on it too.
@@ -87,15 +114,16 @@ pub(super) struct PendingFeedPost<'a> {
 impl PendingFeedPost<'_> {
     /// The copy replaces the live feed.
     fn install(self) {
-        let Self { mut feed, next, .. } = self;
-        *feed = next;
+        let Self { mut feed, view, next, .. } = self;
+        install_feed(&mut feed, view, next);
     }
 }
 
 impl Mux {
     /// The local owner's items matching `filter`, oldest first.
     pub fn feed_local_list(&self, filter: &ListFilter) -> Vec<Item> {
-        lock(&self.feed_local).list(filter).into_iter().cloned().collect()
+        let feed = lock(&self.feed_local.view).clone();
+        feed.list(filter).into_iter().cloned().collect()
     }
 
     /// Commit a successful `notification.create` effect together with its
@@ -172,8 +200,8 @@ impl Mux {
     ) -> (PendingFeedPost<'_>, crate::workspace_registry::OwnedTransactionWrite) {
         let notice = self.feed_notice(notification, actor);
         let item_id = notice.id.clone();
-        let feed = lock(&self.feed_local);
-        let mut next = (*feed).clone();
+        let feed = lock(&self.feed_local.live);
+        let mut next = Feed::clone(&feed);
         // The item that took the notice (its own, or the one it coalesced
         // into); the folded set records it so the ledger pass never posts
         // the notice again.
@@ -196,7 +224,7 @@ impl Mux {
                     "local feed post of item {item_id} refused: {}",
                     error.code()
                 ));
-                next = (*feed).clone();
+                next = Feed::clone(&feed);
                 Changes::default()
             }
         };
@@ -218,7 +246,7 @@ impl Mux {
                     None => Ok(()),
                 }
             });
-        (PendingFeedPost { feed, next, shown_by }, write)
+        (PendingFeedPost { feed, view: &self.feed_local.view, next, shown_by }, write)
     }
 
     /// The copy of a committed post replaces the live feed, and the ring goes
@@ -232,8 +260,8 @@ impl Mux {
         notification: &ResourceNotification,
         numeric_id: u64,
     ) -> (bool, Option<String>) {
-        let PendingFeedPost { mut feed, next, shown_by } = post;
-        *feed = next;
+        let PendingFeedPost { mut feed, view, next, shown_by } = post;
+        install_feed(&mut feed, view, next);
         let ring = self.raise_notification_ring(notification, numeric_id);
         drop(feed);
         (ring, shown_by)
@@ -377,8 +405,8 @@ impl Mux {
     /// entries are acknowledged in the same transaction, so a restart does
     /// not bring the ring back.
     pub fn feed_local_read(&self, ids: &[String]) -> anyhow::Result<Vec<Item>> {
-        let mut feed = lock(&self.feed_local);
-        let mut next = (*feed).clone();
+        let mut feed = lock(&self.feed_local.live);
+        let mut next = Feed::clone(&feed);
         let changes = next.read(ids, now_ms())?;
         if changes.is_empty() {
             return Ok(ids.iter().filter_map(|id| next.get(id).cloned()).collect());
@@ -444,7 +472,7 @@ impl Mux {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .ack_notifications_durable(&acked, now_ms(), Vec::new(), Some(&write))?;
-        *feed = next;
+        install_feed(&mut feed, &self.feed_local.view, next);
         // Clear the markers before the feed lock is released. A notification
         // raises its ring in its commit, under this lock, together with its
         // item, so this sees a newer notification's ring and unread item
@@ -494,14 +522,14 @@ impl Mux {
         &self,
         op: impl FnOnce(&mut Feed) -> Result<(Item, Changes), FeedError>,
     ) -> anyhow::Result<Item> {
-        let mut feed = lock(&self.feed_local);
-        let mut next = (*feed).clone();
+        let mut feed = lock(&self.feed_local.live);
+        let mut next = Feed::clone(&feed);
         let (item, changes) = op(&mut next)?;
         self.workspace_registry
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .commit_feed_local_handoff(&item, &changes)?;
-        *feed = next;
+        install_feed(&mut feed, &self.feed_local.view, next);
         Ok(item)
     }
 
@@ -553,19 +581,19 @@ impl Mux {
             &Feed,
         ) -> anyhow::Result<bool>,
     ) -> anyhow::Result<bool> {
-        let mut feed = lock(&self.feed_local);
+        let mut feed = lock(&self.feed_local.live);
         let selection = resolve();
         let matches = |item: &Item| matches(&selection, item);
         if !feed.items().any(|item| item.is_unread() && matches(item)) {
             commit(&selection, None, &feed)?;
             return Ok(false);
         }
-        let mut next = (*feed).clone();
+        let mut next = Feed::clone(&feed);
         let (changes, _owned_elsewhere) = next.read_where(now_ms(), matches);
         let write = |tx: &rusqlite::Transaction<'_>| write_feed_local_changes(tx, &changes);
         let wrote = !changes.is_empty();
         if commit(&selection, wrote.then_some(&write), &next)? {
-            *feed = next;
+            install_feed(&mut feed, &self.feed_local.view, next);
             return Ok(wrote);
         }
         Ok(false)
@@ -645,8 +673,8 @@ impl Mux {
             }
             (None, None) => false,
         };
-        let mut feed = lock(&self.feed_local);
-        let mut next = (*feed).clone();
+        let mut feed = lock(&self.feed_local.live);
+        let mut next = Feed::clone(&feed);
         let (changes, refused) = next.read_where(now_ms(), of_tab);
         // Rings follow unread items (9.1 rule 6): an item another owner holds
         // stays unread here, and so does its ring.
@@ -661,7 +689,7 @@ impl Mux {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .ack_notifications_durable(ids, now_ms(), subjects, extra)?;
-        *feed = next;
+        install_feed(&mut feed, &self.feed_local.view, next);
         // The marker clears under the feed lock (see `raise_notification_ring`).
         let cleared = !unread_left
             && match terminal {
