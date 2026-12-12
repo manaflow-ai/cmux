@@ -636,7 +636,11 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
     ...(harness.defaultModel ? { defaultModel: harness.defaultModel } : {}),
     ...(harness.docsUrl ? { docsUrl: harness.docsUrl } : {}),
     topModels: menuModels(chosen?.topModels, live, offered, reported, join),
-    models: live ? offered.map((model) => withLiveOptions(model, live)) : offered,
+    models: live
+      ? offered.map((model) =>
+          !runs || model.id === runs || model.release === runs ? withLiveOptions(model, live) : model,
+        )
+      : offered,
   };
 }
 
@@ -716,7 +720,11 @@ function uncataloguedHarness(entry: AcpmuxHarness, join: Join): PickerHarness {
     ...(entry.probeFailed ? { probeFailed: true } : {}),
     ...(kin ? { kin: kin.id } : {}),
     topModels: menuModels(entry.topModels, live, offered, reported, join),
-    models: live ? offered.map((model) => withLiveOptions(model, live)) : offered,
+    models: live
+      ? offered.map((model) =>
+          !runs || model.id === runs || model.release === runs ? withLiveOptions(model, live) : model,
+        )
+      : offered,
   };
 }
 
@@ -1144,11 +1152,10 @@ function withLiveOptions(model: PickerModel, options: ConfigOptions): PickerMode
     .filter((value): value is EffortValue => EFFORT_ORDER.includes(value as EffortValue));
   // An adapter can list one set for every model (Claude Code's): the model's own levels bound it.
   // Levels the profile declared or the user set (none included) are only narrowed, never widened.
-  const narrowed =
-    offered && (model.efforts.length > 0 || model.own?.efforts)
+  const efforts =
+    offered && (model.efforts.length > 0 || model.effortsDeclared)
       ? offered.filter((value) => model.efforts.includes(value))
       : offered;
-  const efforts = narrowed && (narrowed.length > 0 || model.own?.efforts) ? narrowed : offered;
   // An adapter can offer fast mode for every model too (Claude Code's, honored on a few): a model
   // the catalog describes keeps its own, and so does one whose profile or user set it.
   const fast =
@@ -1157,7 +1164,8 @@ function withLiveOptions(model: PickerModel, options: ConfigOptions): PickerMode
     options.some((option) => option.id === "fast" || option.id === "fast_mode" || option.id === "fast-mode");
   return {
     ...model,
-    ...(efforts && efforts.length > 0 ? { efforts } : {}),
+    ...(efforts ? { efforts, effortsDeclared: true } : {}),
+    ...(efforts && model.defaultEffort && !efforts.includes(model.defaultEffort) ? { defaultEffort: undefined } : {}),
     ...(fast ? { fast: true } : {}),
   };
 }

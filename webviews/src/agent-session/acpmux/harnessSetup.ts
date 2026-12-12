@@ -6,7 +6,7 @@
 // model (ComposerPickers). One setup at a time, page-wide, so the model menu and its chip show the
 // same progress however often the menu opens and closes; a new pick replaces it.
 import { useSyncExternalStore } from "react";
-import { confirmedLogin, type HarnessHealth, needsLogin } from "./harnessHealthNoticeModel";
+import { confirmedLogin, discoverAfterInstall, type HarnessHealth, needsLogin } from "./harnessHealthNoticeModel";
 import { HostCommandFailed, runHostCommand } from "./harnesses/hostCommand";
 
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
@@ -140,7 +140,13 @@ async function setUp(run: number, setup: SetupDeps, id: string, gesture: boolean
   }
   if (!alive(run)) return;
   phase(run, { kind: "checking" });
-  const checked = await health(run, setup, id, setup.install !== undefined);
+  const checked = setup.install
+    ? await discoverAfterInstall(
+        () => health(run, setup, id, true),
+        () => alive(run),
+        setup.pollMs,
+      )
+    : await health(run, setup, id, false);
   if (!alive(run)) return;
   // A successful installer exit can leave the executable outside the host's PATH.
   // Older hosts omit verdict, but can still provide a path or an explicit auth check.

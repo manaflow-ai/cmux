@@ -368,7 +368,10 @@ fn native_install_in(home: Option<&std::path::Path>, system: &[&str], bin: &str)
     }
     let under_home =
         home.into_iter().flat_map(|h| HOME_INSTALL_DIRS.iter().map(move |d| h.join(d)));
-    let dirs = under_home.chain(system.iter().map(std::path::PathBuf::from));
+    // The unified Grok installer publishes its own link before ~/.local/bin.
+    // Never discover its other aliases (notably agent) as another harness.
+    let grok = home.filter(|_| bin == "grok").map(|h| h.join(".grok/bin"));
+    let dirs = under_home.chain(system.iter().map(std::path::PathBuf::from)).chain(grok);
     for dir in dirs {
         let candidate = dir.join(bin);
         // A stale or non-executable file there is no installed CLI (as `harness install` checks).

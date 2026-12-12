@@ -145,6 +145,12 @@ function verdictStatus(verdict: HarnessVerdict, unavailable: string | undefined)
   return unavailable ? "unavailable" : "ready";
 }
 
+/// A failed launch can leave an installed, unpickable catalog row even after
+/// discovery reports the binary missing. Only known installers can repair it.
+export function missingInstaller(id: string, health: HarnessHealth | undefined): boolean {
+  return health?.verdict === "missing" && Object.hasOwn(INSTALL_COMMANDS, id);
+}
+
 export function harnessRows(
   catalog: PickerCatalog,
   acpmux: AcpmuxSnapshot["catalog"],
@@ -154,7 +160,10 @@ export function harnessRows(
 ): HarnessRow[] {
   const rows = catalog.harnesses
     // A routing entry (a terminal harness) is not something to connect.
-    .filter((entry) => entry.pickable || !entry.installed)
+    .filter((entry) => {
+      const id = entry.acpmuxHarness ?? entry.id;
+      return entry.pickable || !entry.installed || missingInstaller(id, health[id]);
+    })
     .map((entry): HarnessRow => {
       const harness = entry.acpmuxHarness ?? entry.id;
       const checked = health[harness];

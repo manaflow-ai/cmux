@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEscapeCloses } from "../../../ui/escapeDismiss";
 import { AgentMark } from "../../shared/AgentMark";
 import { WaitSpinner } from "../conversation/WaitSpinner";
-import { confirmedLogin, type HarnessHealth } from "../harnessHealthNoticeModel";
+import { confirmedLogin, discoverAfterInstall, type HarnessHealth } from "../harnessHealthNoticeModel";
 import { type StringKey, useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import type { AcpmuxSnapshot } from "../model";
@@ -125,7 +125,7 @@ export function HarnessesScreen({
   const installed = useMemo(
     () =>
       catalog.harnesses
-        .filter((entry) => entry.installed && entry.pickable)
+        .filter((entry) => entry.installed && (entry.pickable || entry.unavailable))
         .map((entry) => entry.acpmuxHarness ?? entry.id)
         .join("\n"),
     [catalog],
@@ -212,10 +212,17 @@ export function HarnessesScreen({
     void callNative("tab.open", { kind: "browser", text: row.docsUrl, keep: true }).catch(() => undefined);
   /// acpmux looks for harnesses again (PATH and profiles, `rescan`), and the page reads its catalog.
   const rescan = useCallback(
-    async (row: HarnessRow) => {
+    async (row: HarnessRow, installedNow = false) => {
       const id = target(row);
       try {
-        remember(id, await callNative("harness.health", { id, refresh: true, rescan: true }));
+        const read = async () => {
+          const reply = await callNative("harness.health", { id, refresh: true, rescan: true }).catch(() => undefined);
+          const found = (reply as { health?: HarnessHealth } | undefined)?.health;
+          return found?.id === id ? found : undefined;
+        };
+        const result = installedNow ? await discoverAfterInstall(read, () => live.current) : await read();
+        if (!live.current) return;
+        remember(id, { health: result });
         await refreshCatalog?.();
       } catch {
         // The row shows what the catalog says.
@@ -240,7 +247,7 @@ export function HarnessesScreen({
           },
         });
         if (ended === "stopped" || !live.current) return;
-        await rescan(row);
+        await rescan(row, row.status === "notInstalled");
         mark(row.harness, { kind: "done" });
       } catch (error) {
         // The installer's last line becomes plain words (a dropped network, a terminal-only hint

@@ -782,7 +782,9 @@ for (const health of [
 }
 
 test("a fresh install can still need sign-in", async () => {
-  expect(await runSetup([{ id: "grok", verdict: "installed-signed-out", login: "grok login --device-auth" }], true)).toBe("signIn");
+  expect(
+    await runSetup([{ id: "grok", verdict: "installed-signed-out", login: "grok login --device-auth" }], true),
+  ).toBe("signIn");
 });
 
 for (const auth of ["unknown", "signedIn"]) {
@@ -800,5 +802,13 @@ for (const auth of ["unknown", "signedIn"]) {
 }
 
 test("an install waits for discovery when the first rescan is still missing", async () => {
-  expect(await runSetup([{id:"grok", verdict:"missing"}, {id:"grok", verdict:"installed-signed-out", login:"grok login --device-auth"}], true)).toBe("signIn");
+  expect(
+    await runSetup(
+      [
+        { id: "grok", verdict: "missing" },
+        { id: "grok", verdict: "installed-signed-out", login: "grok login --device-auth" },
+      ],
+      true,
+    ),
+  ).toBe("signIn");
 });

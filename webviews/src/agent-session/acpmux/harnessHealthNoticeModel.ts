@@ -83,3 +83,19 @@ export type UpdateOffer = {
 export const UpdateOfferContext = createContext<UpdateOffer | undefined>(undefined);
 
 export const useUpdateOffer = () => useContext(UpdateOfferContext);
+
+/// A completed installer and daemon discovery can race. Repeat only the read,
+/// never the install, and stop when a replacement setup owns the page.
+export async function discoverAfterInstall(
+  read: () => Promise<HarnessHealth | undefined>,
+  alive: () => boolean,
+  interval = 500,
+): Promise<HarnessHealth | undefined> {
+  let row = await read();
+  for (let attempt = 0; attempt < 2 && alive() && (!row || row.verdict === "missing"); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, interval));
+    if (!alive()) return undefined;
+    row = await read();
+  }
+  return row;
+}
