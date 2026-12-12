@@ -364,7 +364,8 @@ extension ConversationViewController {
     /// Opens a photo full screen, as Messages does: it flies out of its
     /// bubble (the outline morphing to the square photo), and Close or a
     /// drag down flies it back into the bubble's rounded, tailed shape.
-    func presentPhotoViewer(from imageView: UIImageView) {
+    /// A video's bubble opens the same way from its poster, and plays there.
+    func presentPhotoViewer(from imageView: UIImageView, video: URL? = nil) {
         guard let image = imageView.image else { return }
         let cell = sequence(first: imageView as UIView, next: { $0.superview }).lazy.compactMap { $0 as? MessageCell }.first
         let model = cell?.model
@@ -372,7 +373,8 @@ extension ConversationViewController {
         let tailed = model.map {
             $0.showsTail && index == (cell?.cellLayout?.imageFrames.count ?? 0) - 1 && cell?.cellLayout?.lastPiece == .image
         } ?? false
-        presentPhoto(image, source: ConversationPhotoSource(view: imageView, side: model?.isOutgoing == false ? .leading : .trailing, tailed: tailed), model: model)
+        let source = ConversationPhotoSource(view: imageView, side: model?.isOutgoing == false ? .leading : .trailing, tailed: tailed, isVideo: video != nil)
+        presentPhoto(image, video: video, source: source, model: model)
     }
 
     /// A document's bubble was tapped: a photo sent as a file opens in the
@@ -401,11 +403,11 @@ extension ConversationViewController {
         visibleCell(rowID: rowID)?.fileViews.filter { !$0.isHidden } ?? []
     }
 
-    private func presentPhoto(_ image: UIImage, source: ConversationPhotoSource, model: MessageRowModel?) {
+    private func presentPhoto(_ image: UIImage, video: URL? = nil, source: ConversationPhotoSource, model: MessageRowModel?) {
         guard presentedViewController == nil else { return }
         dismissPhotoDrawer()
         view.endEditing(true)
-        let viewer = ConversationPhotoViewerController(image: image)
+        let viewer = ConversationPhotoViewerController(image: image, video: video)
         if let model, model.message.seq != nil {
             let message = model.message
             viewer.onReply = { [weak self] in self?.enterReplyMode(for: message) }
@@ -645,9 +647,10 @@ extension ConversationViewController {
         }
     }
 
-    /// Plays a transcript video full screen in AVKit's player. A video sent from here plays from the
-    /// bytes its row keeps; a received one is read from the owner first, its tile's play disc
-    /// spinning meanwhile (``ConversationStore/videoData(for:)``).
+    /// Plays a transcript video full screen: it flies out of its bubble into the viewer, as a photo
+    /// does, and plays there. A video sent from here plays from the bytes its row keeps; a received
+    /// one is read from the owner first, its tile's play disc spinning meanwhile
+    /// (``ConversationStore/videoData(for:)``).
     func playVideo(_ attachment: ConversationAttachment, from sourceView: UIView?) {
         guard loadingVideoID == nil else { return }
         // VoiceOver's Play Video reaches here with the Photos drawer up (a tap on the transcript
@@ -660,7 +663,7 @@ extension ConversationViewController {
         guard presentedViewController == nil else { return }
         view.endEditing(true)
         if let url = attachment.directVideoURL {
-            presentVideoPlayer(url: url)
+            openVideo(url, from: sourceView)
             return
         }
         loadingVideoID = attachment.id
@@ -679,7 +682,17 @@ extension ConversationViewController {
                 return
             }
             guard self.presentedViewController == nil, self.view.window != nil else { return }
-            self.presentVideoPlayer(url: file)
+            self.openVideo(file, from: sourceView)
+        }
+    }
+
+    /// A video whose poster shows in its bubble opens out of it into the viewer; one without a
+    /// poster (nothing to fly) plays in the system player.
+    private func openVideo(_ url: URL, from sourceView: UIView?) {
+        if let tile = sourceView as? UIImageView, tile.image != nil, tile.window != nil {
+            presentPhotoViewer(from: tile, video: url)
+        } else {
+            presentVideoPlayer(url: url)
         }
     }
 

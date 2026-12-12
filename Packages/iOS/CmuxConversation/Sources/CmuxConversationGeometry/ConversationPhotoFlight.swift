@@ -1,14 +1,25 @@
 import CoreGraphics
 import Foundation
 
-/// Geometry of the photo zoom between a bubble and the full-screen viewer
-/// on iOS 26, where Messages hands photos to Quick Look.
+/// Geometry of the photo and video zoom between a bubble and the full-screen
+/// viewer on iOS 26, where Messages hands media to Quick Look.
 ///
-/// Measured in the iOS 26.5 simulator's Messages at 60 fps: the photo flies
-/// on a critically damped spring, faster out of the bubble (omega 26.5 /s)
-/// than back into it (omega 19.4 /s, both from the close button and from a
-/// released drag). Dragging down shrinks the photo by 1 pt per 1320 pt of
-/// travel while the black veil over the transcript fades out over 400 pt.
+/// Measured at 60 fps, first in the iOS 26.5 simulator's Messages and again
+/// from a recording of Messages on an iPhone (iOS 26, 440 pt wide):
+/// - Opening, the media flies on a critically damped spring (omega 26.5 /s).
+///   The bubble's own picture and play button leave on the first frame; the
+///   full-screen picture fades in as it grows, its opacity the spring's
+///   progress, over a black veil with that same opacity.
+/// - Closing (the button, a flick or a released drag), the bubble's own
+///   content flies back: its center on a critically damped spring (omega
+///   19.4 /s) that keeps the finger's velocity, its size on a spring with a
+///   little bounce that starts already moving (omega 13.5 /s, damping 0.65,
+///   starting at 7.5 changes per second: it lands 9% of the change too
+///   small, 0.25 s after the lift, and is at rest by 0.53 s). It is as
+///   opaque as the transcript is visible through the veil.
+/// - Dragging down shrinks the media by 1 pt per 1320 pt of travel while the
+///   veil fades out over 500 pt (480 and 520 pt on the recording's two
+///   drags; the 402 pt wide simulator read 400 pt).
 // lint:allow namespace-type -- vendored CmuxConversation snapshot
 public enum ConversationPhotoFlight {
     public static let openOmega: Double = 26.5
@@ -50,8 +61,95 @@ public enum ConversationPhotoFlight {
     }
 
     /// How much of the viewer (its veil and chrome) shows while dragged.
+    /// On the iPhone recording the transcript's white text reads 18% of its
+    /// brightness at 88 to 93 pt of travel, 36% at 174 to 189 pt and 52% at
+    /// 248 pt.
     public static func dragPresentation(translation: CGFloat) -> CGFloat {
-        min(1, max(0, 1 - translation / 400))
+        min(1, max(0, 1 - translation / 500))
+    }
+
+    // MARK: Close
+
+    public static let closeSizeOmega: Double = 13.5
+    public static let closeSizeDamping: Double = 0.65
+    /// The size spring's starting speed, in whole changes per second: the
+    /// same for a slow drag and a flick on the recording.
+    public static let closeSizeKick: Double = 7.5
+    /// The finger's speed a close keeps, in points per second per axis.
+    public static let maxReleaseSpeed: CGFloat = 3000
+
+    /// The bouncy spring of the closing media's size, from 0 to 1: it passes
+    /// 1 (the media lands a little smaller than its bubble) and comes back.
+    public static func closeSizeProgress(at t: Double) -> CGFloat {
+        guard t > 0 else { return 0 }
+        guard t < closeSettleTime else { return 1 }
+        let decay = closeSizeDamping * closeSizeOmega
+        let damped = closeSizeOmega * (1 - closeSizeDamping * closeSizeDamping).squareRoot()
+        return CGFloat(1 - exp(-decay * t) * (cos(damped * t) + (decay - closeSizeKick) / damped * sin(damped * t)))
+    }
+
+    /// When a close is at rest: the size spring within 1% of the change
+    /// (a point or less), which is after the center's spring has settled.
+    public static var closeSettleTime: Double {
+        let decay = closeSizeDamping * closeSizeOmega
+        let damped = closeSizeOmega * (1 - closeSizeDamping * closeSizeDamping).squareRoot()
+        let amplitude = (1 + pow((decay - closeSizeKick) / damped, 2)).squareRoot()
+        return max(log(amplitude / 0.01) / decay, settleTime(omega: closeOmega))
+    }
+
+    /// How far a critically damped spring still is from its end at `t`, when
+    /// it started `remaining` away (signed) and that distance was changing by
+    /// `velocity` a second (the finger's own velocity on that axis).
+    public static func remaining(_ remaining: CGFloat, velocity: CGFloat, omega: Double, at t: Double) -> CGFloat {
+        guard t > 0 else { return remaining }
+        let speed = min(maxReleaseSpeed, max(-maxReleaseSpeed, velocity))
+        return (remaining + (speed + CGFloat(omega) * remaining) * CGFloat(t)) * CGFloat(exp(-omega * t))
+    }
+
+    /// The closing media's frame `t` seconds after the lift: the center
+    /// springs from `from`'s to `to`'s with the finger's `velocity`, the size
+    /// on the bouncy spring.
+    public static func closeFrame(from: CGRect, to: CGRect, velocity: CGPoint = .zero, at t: Double) -> CGRect {
+        guard t < closeSettleTime else { return to }
+        let x = to.midX + remaining(from.midX - to.midX, velocity: velocity.x, omega: closeOmega, at: t)
+        let y = to.midY + remaining(from.midY - to.midY, velocity: velocity.y, omega: closeOmega, at: t)
+        let size = closeSizeProgress(at: t)
+        let width = max(1, from.width + (to.width - from.width) * size)
+        let height = max(1, from.height + (to.height - from.height) * size)
+        return CGRect(x: x - width / 2, y: y - height / 2, width: width, height: height)
+    }
+
+    /// A drag let go too early springs back to full screen on the close's
+    /// own spring, keeping the finger's velocity: `offset` is how far the
+    /// media's center is from rest. On the recording a video let go 54 pt
+    /// down while moving up 480 pt a second is 42 pt away 1.5 frames later,
+    /// 26 pt at 3.5, 15 pt at 5.5, 8 pt at 7.5 and 2 pt at 12.5.
+    public static func cancelOffset(_ offset: CGPoint, velocity: CGPoint, at t: Double) -> CGPoint {
+        guard t < cancelSettleTime else { return .zero }
+        return CGPoint(x: remaining(offset.x, velocity: velocity.x, omega: closeOmega, at: t),
+                       y: remaining(offset.y, velocity: velocity.y, omega: closeOmega, at: t))
+    }
+
+    /// The share of a cancelled drag's shrink and fade still to undo at `t`.
+    public static func cancelRemaining(at t: Double) -> CGFloat {
+        guard t < cancelSettleTime else { return 0 }
+        return remaining(1, velocity: 0, omega: closeOmega, at: t)
+    }
+
+    public static var cancelSettleTime: Double { settleTime(omega: closeOmega) }
+
+    // MARK: Opacity
+
+    /// The opening media's opacity at spring progress `p`: it fades in as it
+    /// grows (11%, 22%, 35%, 70% on the first four frames of the recording).
+    public static func openOpacity(progress p: CGFloat) -> CGFloat {
+        min(1, max(0, p))
+    }
+
+    /// The closing media's opacity over a veil of opacity `veil`: the bubble's
+    /// content shows as much as the transcript around it does.
+    public static func closeOpacity(veil: CGFloat) -> CGFloat {
+        min(1, max(0, 1 - veil))
     }
 
     public static func interpolate(_ a: CGRect, _ b: CGRect, _ p: CGFloat) -> CGRect {
