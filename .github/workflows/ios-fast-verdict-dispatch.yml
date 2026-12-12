@@ -201,6 +201,13 @@ jobs:
             scripts/**/*.bash
             .github/workflows/ci-guards.yml
             .gitmodules
+            scripts/ci/app_ffi_pin.py
+            scripts/ci/cargo_affected.py
+            scripts/ci/cmux_next_route.py
+            scripts/ci/gh_expressions.py
+            scripts/ci/run_python_test_lane.py
+            scripts/ci/select_package_tests.py
+            scripts/ci/test_execution_registry.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       # The cmux-bot App's own REST budget, as the land tier and fast-gates statuses post with: the job's

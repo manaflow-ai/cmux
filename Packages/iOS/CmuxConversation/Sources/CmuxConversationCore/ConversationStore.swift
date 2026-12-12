@@ -363,6 +363,19 @@ public final class ConversationStore {
     /// the pager or `loadThrough`) carries what the server had then, below the
     /// window recovery refreshes, so its reply is dropped and asked for again.
     private var olderGeneration = 0
+    /// The page above the window, read ahead of the reader (``prefetchOlder()``) and held until
+    /// ``loadOlder()`` lands it. `beforeSeq` and `generation` name the window it continues: one
+    /// read for another window is never landed.
+    private struct OlderPageAhead {
+        var beforeSeq: Int
+        var generation: Int
+        var page: ConversationHistoryPage
+        /// Read from the device's history: the server's copy follows it (``refreshOlder``).
+        var fromDevice: Bool
+    }
+    private var olderAhead: OlderPageAhead?
+    /// The read of ``olderAhead`` on its way.
+    private var olderAheadRead: (beforeSeq: Int, generation: Int, task: Task<Void, Never>)?
     private var newestTask: Task<Void, Never>?
     private var typingExpiry: [String: Task<Void, Never>] = [:]
     private var olderWanted = false
@@ -546,6 +559,7 @@ public final class ConversationStore {
         arrivedTask?.cancel()
         scheduledRefreshTask?.cancel()
         olderTask?.cancel()
+        dropOlderAhead()
         // A page read from the device lands in no stopped store (it would save this window under
         // the key the store that replaced this one writes).
         newerGeneration += 1
@@ -674,6 +688,8 @@ public final class ConversationStore {
             // reset backend restarts its sequence below it. Hold the row and
             // judge it against the recovered window instead.
             if recoveryBaseline != nil { bufferedLive.append(incoming) }
+            // A page read ahead is as it was before this change: it is read again.
+            dropOlderAhead()
             return
         }
         // The window is away from the newest messages: what arrives below it joins the ones
@@ -1177,7 +1193,103 @@ public final class ConversationStore {
     /// The lowest server sequence in the loaded window, if any.
     private var oldestLoadedSeq: Int? { messages.compactMap(\.seq).min() }
 
-    /// Requests the page above the oldest loaded message. Safe to call on
+    /// Reads the page above the oldest loaded message ahead of the reader and holds it, so
+    /// ``loadOlder()`` lands it with no wait once the reader is near the top. The transcript
+    /// does not change: nothing above the reader grows until then. Safe to call on every scroll
+    /// tick. A read that fails is not tried again here: ``loadOlder()`` reads the page, with its backoff.
+    public func prefetchOlder() {
+        guard hasLoadedNewest, older == .idle, let oldestSeq = messages.first(where: { $0.seq != nil })?.seq else { return }
+        let generation = olderGeneration
+        if let olderAhead, olderAhead.beforeSeq == oldestSeq, olderAhead.generation == generation { return }
+        if let olderAheadRead, olderAheadRead.beforeSeq == oldestSeq, olderAheadRead.generation == generation { return }
+        dropOlderAhead()
+        let task = Task { [weak self] in
+            let read = try? await self?.readOlder(beforeSeq: oldestSeq)
+            guard let self, !Task.isCancelled, let reading = self.olderAheadRead,
+                  reading.beforeSeq == oldestSeq, reading.generation == generation else { return }
+            // A read that failed stays the read for this window, so a scroll does not ask
+            // again on every tick: `loadOlder` reads it, with its backoff.
+            guard let read, self.olderGeneration == generation else { return }
+            self.olderAheadRead = nil
+            self.olderAhead = OlderPageAhead(beforeSeq: oldestSeq, generation: generation, page: read.page, fromDevice: read.fromDevice)
+        }
+        olderAheadRead = (oldestSeq, generation, task)
+    }
+
+    /// Forgets the page read ahead and the read on its way.
+    private func dropOlderAhead() {
+        olderAhead = nil
+        olderAheadRead?.task.cancel()
+        olderAheadRead = nil
+    }
+
+    /// The page above `beforeSeq`: from the device's history when it holds it (the whole
+    /// history of a synced conversation is there, so there is no wait), else from the server.
+    private func readOlder(beforeSeq: Int) async throws -> (page: ConversationHistoryPage, fromDevice: Bool) {
+        if let cache = transcriptCache, let key = transcriptCacheKey,
+           let stored = await cache.olderStored(key, beforeSeq: beforeSeq, limit: pageSize),
+           transcriptCache === cache, transcriptCacheKey == key {
+            return (stored, true)
+        }
+        return (try await backend.history(beforeSeq: beforeSeq, limit: pageSize), false)
+    }
+
+    /// The page read ahead for this window (waiting for one on its way), else a read now.
+    private func takeOlder(beforeSeq: Int, generation: Int) async throws -> (page: ConversationHistoryPage, fromDevice: Bool) {
+        if let reading = olderAheadRead, reading.beforeSeq == beforeSeq, reading.generation == generation {
+            await reading.task.value
+        }
+        if let ahead = olderAhead, ahead.beforeSeq == beforeSeq, ahead.generation == generation {
+            olderAhead = nil
+            return (ahead.page, ahead.fromDevice)
+        }
+        return try await readOlder(beforeSeq: beforeSeq)
+    }
+
+    /// Reads the server's copy of a page that landed from the device's history. An edit, a
+    /// tapback or an unsend made while this phone was away is on the server only, and one that
+    /// arrived for a message above the window was not kept (`ingestLive`). What differs is
+    /// updated in place, and so in the device's history. A message that changed here since the
+    /// page landed keeps that state: it is newer than this reply. A read that fails leaves the
+    /// device's copy (a reconnect's recovery reads the window again).
+    private func refreshOlder(_ landed: ConversationHistoryPage, beforeSeq: Int, generation: Int) {
+        var baseline: [String: ConversationMessage] = [:]
+        for message in landed.messages {
+            if let index = indexByID[message.id] { baseline[message.id] = messages[index] }
+        }
+        guard !baseline.isEmpty else { return }
+        let limit = max(pageSize, landed.messages.count)
+        Task { [weak self] in
+            guard let page = try? await self?.backend.history(beforeSeq: beforeSeq, limit: limit),
+                  let self, !self.isStopped, self.olderGeneration == generation else { return }
+            self.applyRefreshedOlder(page, baseline: baseline)
+        }
+    }
+
+    private func applyRefreshedOlder(_ page: ConversationHistoryPage, baseline: [String: ConversationMessage]) {
+        var changed = false
+        for incoming in page.messages {
+            guard let landed = baseline[incoming.id], !deletedMessageIDs.contains(incoming.id) else { continue }
+            let stored = ConversationHistoryDatabase.stored(incoming)
+            guard incoming != landed, stored != ConversationHistoryDatabase.stored(landed) else { continue }
+            guard let index = indexByID[incoming.id] else {
+                // It left the window since (a trim): the device's copy takes the server's.
+                if let transcriptCache, let transcriptCacheKey { transcriptCache.update(transcriptCacheKey, message: incoming) }
+                continue
+            }
+            guard messages[index] == landed else { continue }
+            upsert(incoming)
+            if let index = indexByID[incoming.id], messages[index] != landed { changed = true }
+        }
+        guard changed else { return }
+        notify(.live(insertedRowIDs: [], sentByMe: false))
+        refreshReadState()
+        scheduleTranscriptSave()
+    }
+
+    /// Lands the page above the oldest loaded message: the one read ahead
+    /// (``prefetchOlder()``), else one read now, from the device's history when it holds the
+    /// page and from the server when it does not. Safe to call on
     /// every scroll tick; it coalesces and retries with backoff on failure.
     public func loadOlder() {
         olderWanted = true
@@ -1202,9 +1314,10 @@ public final class ConversationStore {
             while !Task.isCancelled {
                 guard let self else { return }
                 do {
-                    let page = try await self.backend.history(beforeSeq: oldestSeq, limit: self.pageSize)
+                    let read = try await self.takeOlder(beforeSeq: oldestSeq, generation: generation)
                     guard self.olderGeneration == generation else { return }
-                    self.applyOlder(page, expectedOldest: oldestSeq)
+                    self.applyOlder(read.page, expectedOldest: oldestSeq)
+                    if read.fromDevice { self.refreshOlder(read.page, beforeSeq: oldestSeq, generation: generation) }
                     return
                 } catch {
                     guard self.olderGeneration == generation else { return }
