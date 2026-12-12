@@ -300,12 +300,17 @@ final class ChiefMediaOpenUITests: XCTestCase {
         let before = XCUIScreen.main.screenshot()
         var trace: [String] = []
         defer { note("\(name)-arrival", "difference from the loading tile, every half second: \(trace.joined(separator: " "))") }
+        // The picture is there when the tile differs from the loading tile by the same amount three looks
+        // running: a second of stillness, longer than one pass of the band (0.7 s), and a dark poster on
+        // the dark tile differs by little (10.5 measured), so the amount is not what tells them apart.
+        var steady = 0
         var last = 0.0
         for _ in 0..<120 {
             pause(0.5)
             let change = difference(before, XCUIScreen.main.screenshot(), in: rect)
             trace.append(String(format: "%.1f", change))
-            if change > 12, abs(change - last) < 1 { return true }
+            steady = change > 6 && abs(change - last) < 0.5 ? steady + 1 : 0
+            if steady >= 2 { return true }
             last = change
         }
         return false
