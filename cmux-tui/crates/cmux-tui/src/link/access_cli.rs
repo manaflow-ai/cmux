@@ -313,11 +313,22 @@ pub(super) fn run(args: &[String]) -> i32 {
                 eprintln!("{USAGE}");
                 return 64;
             };
-            grant(socket, machine, session, &root, mode, Path::new(&positional[0])).and_then(
+            let Some(local_path) = positional.first() else {
+                eprintln!("{USAGE}");
+                return 64;
+            };
+            grant(socket, machine, session, &root, mode, Path::new(local_path)).and_then(
                 |mut granted| {
                     if args.attach {
-                        let remote = granted["grant"]["remote"].as_str().unwrap_or_default();
-                        let folder = granted["grant"]["folder"].as_str().unwrap_or_default();
+                        let grant_obj = granted.get("grant");
+                        let remote = grant_obj
+                            .and_then(|g| g.get("remote"))
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let folder = grant_obj
+                            .and_then(|g| g.get("folder"))
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
                         let attached = attach::attach(socket, session, remote, Path::new(folder))?;
                         granted.set("attached", attached);
                     }
