@@ -21,6 +21,8 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub(crate) const PI_NPM_PACKAGE: &str = "@earendil-works/pi-coding-agent";
+
 /// The agents this command installs, with the page a person can install them from by hand.
 pub const AGENTS: &[(&str, &str, &str)] = &[
     ("claude", "Claude Code", "https://docs.anthropic.com/en/docs/claude-code/setup"),
@@ -39,7 +41,7 @@ pub fn npm_packages(id: &str) -> &'static [(&'static str, &'static str)] {
     match id {
         "opencode" => &[("opencode", "opencode-ai")],
         // pi-acp spawns `pi --mode rpc`: the adapter alone does not run.
-        "pi" => &[("pi", "@mariozechner/pi-coding-agent"), ("pi-acp", "pi-acp")],
+        "pi" => &[("pi", PI_NPM_PACKAGE), ("pi-acp", "pi-acp")],
         _ => &[],
     }
 }

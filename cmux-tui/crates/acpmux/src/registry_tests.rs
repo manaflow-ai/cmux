@@ -236,3 +236,49 @@ fn minion_code_uvx_start_pins_acp_to_the_range_it_imports_from() {
         }
     );
 }
+
+#[test]
+fn pi_acp_npx_launch_installs_the_cli_alongside_the_adapter() {
+    let reg = one(
+        r#"{"id":"pi-acp","name":"Pi ACP","version":"0.0.35","distribution":{"npx":{"package":"pi-acp@0.0.35","args":["--quiet"]}}}"#,
+    );
+    let pi = reg.agent("pi-acp").expect("registry entry");
+    assert_eq!(
+        pi.launch(None, &on_path(&["npx"])),
+        Launch::Npx {
+            argv: [
+                "/u/bin/npx",
+                "-y",
+                "--package",
+                "pi-acp@0.0.35",
+                "--package",
+                "@earendil-works/pi-coding-agent@1.7.0",
+                "--",
+                "pi-acp",
+                "--quiet",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            env: BTreeMap::new(),
+        }
+    );
+}
+
+#[test]
+fn harn_registry_launch_selects_an_isolated_session_environment() {
+    let reg = one(
+        r#"{"id":"harn","name":"Harn","version":"0.10.204","distribution":{"binary":{"linux-x86_64":{
+            "cmd":"./harn","args":["serve","acp"],"archive":"https://example.org/harn.tar.gz"
+        }}}}"#,
+    );
+    let agent = reg.agent("harn").expect("registry entry");
+    let platform = Some("linux-x86_64");
+    let which = on_path(&["harn"]);
+    let expected = ["/u/bin/harn", "serve", "acp", "--session-environment", "isolated"];
+    assert_eq!(
+        agent.launch(platform, &which),
+        Launch::Installed { argv: expected.map(str::to_owned).to_vec(), env: BTreeMap::new() }
+    );
+    let profiles = discovered(&reg, platform, &which, &|_| false);
+    assert_eq!(profiles.get("harn").expect("discovered profile").argv, expected);
+}

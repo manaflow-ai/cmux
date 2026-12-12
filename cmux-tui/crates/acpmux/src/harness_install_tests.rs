@@ -29,7 +29,7 @@ fn npm_installs_end_on_the_program_discovery_runs() {
     let last = |id| npm_packages(id).last().unwrap().0;
     assert_eq!(last("opencode"), "opencode");
     assert_eq!(last("pi"), "pi-acp");
-    assert!(npm_packages("pi").iter().any(|(bin, _)| *bin == "pi"));
+    assert!(npm_packages("pi").contains(&("pi", "@earendil-works/pi-coding-agent")));
     assert!(npm_packages("claude").is_empty());
     assert!(npm_packages("gemini").is_empty());
 }

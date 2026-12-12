@@ -513,6 +513,11 @@ impl Agent {
         {
             let mut argv = vec![path];
             argv.extend(target.args.iter().cloned());
+            // Harn requires an explicit environment policy for ACP session creation.
+            // Its launcher option lets standard ACP clients create a session.
+            if self.id == "harn" && target.args == ["serve", "acp"] {
+                argv.extend(["--session-environment".into(), "isolated".into()]);
+            }
             return Some(Launch::Installed { argv, env: target.env.clone() });
         }
         let npx = self.npx.as_ref()?;
@@ -534,7 +539,21 @@ impl Agent {
         if let Some(npx) = &self.npx
             && let Some(runner) = which("npx")
         {
-            let mut argv = vec![runner, "-y".into(), npx.package.clone()];
+            let mut argv = vec![runner, "-y".into()];
+            if self.id == "pi-acp" && npx.package.starts_with("pi-acp@") {
+                // pi-acp starts `pi --mode rpc` from PATH. Have npx put both
+                // binaries on the child's PATH, without a global install.
+                argv.extend([
+                    "--package".into(),
+                    npx.package.clone(),
+                    "--package".into(),
+                    format!("{}@1.7.0", crate::harness_install::PI_NPM_PACKAGE),
+                    "--".into(),
+                    "pi-acp".into(),
+                ]);
+            } else {
+                argv.push(npx.package.clone());
+            }
             argv.extend(npx.args.iter().cloned());
             return Launch::Npx { argv, env: npx.env.clone() };
         }
