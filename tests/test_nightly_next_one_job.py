@@ -434,6 +434,28 @@ echo provenance > "$2.ref"
                      "daemon_build", "daemon_version", "feed_check", "refusal_reason", "feed_written"):
             self.assertIn(name, outputs)
 
+    def test_daemon_attestation_uses_cmux_bot_after_keeping_the_bundle(self) -> None:
+        steps = self.jobs["attest-nightly-remote-daemon"]["steps"]
+        by_id = {step["id"]: step for step in steps if "id" in step}
+        mint = by_id["daemon-attestation-token"]
+        store = by_id["store_daemon"]
+        self.assertLess(steps.index(by_id["daemon-provenance-upload"]), steps.index(mint))
+        self.assertLess(steps.index(mint), steps.index(store))
+        self.assertEqual(
+            one_line(mint["if"]),
+            "steps.sign_daemon.outcome == 'success' && github.repository == 'manaflow-ai/cmux'"
+            " && vars.CMUX_BOT_CLIENT_ID != ''",
+        )
+        self.assertTrue(mint["continue-on-error"])
+        self.assertTrue(mint["uses"].startswith("actions/create-github-app-token@"))
+        self.assertEqual(mint["with"]["repositories"], "${{ github.event.repository.name }}")
+        self.assertEqual(
+            {key: value for key, value in mint["with"].items() if key.startswith("permission-")},
+            {"permission-attestations": "write"},
+        )
+        self.assertEqual(store["env"]["GH_TOKEN"], "${{ steps.daemon-attestation-token.outputs.token || github.token }}")
+        self.assertTrue(store["continue-on-error"])
+
     # Build-time code and the app's own code share this job with the signing and publication secrets, so each set
     # of secrets is fenced by a stray-process check, and nothing from the bundle runs while signing secrets exist.
     # The Sparkle key's step runs after the bundle's checks (they run beside the keyless deltas), behind its own check.

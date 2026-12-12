@@ -593,6 +593,9 @@
         "Sign the SSH daemon provenance offline": {
           "nightly_only": "signs the daemon assets' build provenance with the run's OIDC identity (attest-offline/sign.mjs); a pull request has no id-token to sign with"
         },
+        "Mint the cmux-bot token for the daemon attestation": {
+          "nightly_only": "mints a repository-scoped cmux-bot token to upload the daemon attestation after Nightly signs it"
+        },
         "Store the daemon attestation (one try, no budget wait)": {
           "nightly_only": "stores the signed bundle through the attestations API with a write token (attest-store.sh); a pull request writes no attestation"
         }
