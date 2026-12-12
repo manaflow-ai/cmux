@@ -38,13 +38,16 @@ struct WatchedDoneReadTests {
                        dismissal: NotificationDismissal = .focus) throws -> Arrival {
         _ = NSApplication.shared
         let store = DaemonStore()
-        let pane = PaneSnapshot(id: 1, tabs: [TabSnapshot(surface: 1, terminalResourceID: "term_7", notification: marker)])
+        let wire = #"{"notification":5,"title":"\#(title)","body":"","level":"\#(level)","surface":1,"source":"\#(source)"}"#
+        let notification = try JSONDecoder().decode(DaemonNotification.self, from: Data(wire.utf8))
+        // The event adds to history. The daemon's tree carries the tab's unread marker.
+        let unread = marker ?? TabNotification(notification: notification.notification, unread: true,
+                                               level: notification.level, source: notification.source)
+        let pane = PaneSnapshot(id: 1, tabs: [TabSnapshot(surface: 1, terminalResourceID: "term_7", notification: unread)])
         let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [pane])
         store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "w", screens: [screen])]))
         let line = #"{"type":"stream_item","item":{"kind":"snapshot","snapshot":{"terminals":[{"id":"term_7","extra":{"program_status":\#(records)}}],"extra":{"state":{}}}}}"#
         store.session.apply(try #require(SessionStreamItem.decode(Data(line.utf8))), in: store)
-        let wire = #"{"notification":5,"title":"\#(title)","body":"","level":"\#(level)","surface":1,"source":"\#(source)"}"#
-        let notification = try JSONDecoder().decode(DaemonNotification.self, from: Data(wire.utf8))
         store.apply(.notification(notification))
         let workspace = try #require(store.workspaces.first)
         let paneModel = try #require(workspace.screens.first?.panes.first)
@@ -61,6 +64,7 @@ struct WatchedDoneReadTests {
     @Test func aTurnThatFinishesInAWatchedPaneIsReadButStaysInTheHistory() throws {
         let arrival = try Self.arrive(source: "agent", level: "info", title: "Claude finished", visibility: Self.watched)
         #expect(arrival.read, "the user watched it finish")
+        #expect(!arrival.located.tab.showsUnread, "the read should clear the dot immediately")
         #expect(arrival.store.notifications.map(\.notification.rawValue) == [5], "the history keeps it")
         #expect(arrival.service.desktop.posted.isEmpty)
     }
@@ -94,6 +98,7 @@ struct WatchedDoneReadTests {
         let arrival = try Self.arrive(source: "agent", level: "info", title: "Claude finished", visibility: Self.watched,
                                       dismissal: .click)
         #expect(!arrival.read, "the ring cleared with no click in the pane")
+        #expect(arrival.located.tab.showsUnread, "the dot stays until the person clicks the pane")
         #expect(arrival.service.desktop.posted.isEmpty, "a watched finish posted a banner")
     }
 

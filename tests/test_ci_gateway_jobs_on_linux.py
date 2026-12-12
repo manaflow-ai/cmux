@@ -200,6 +200,59 @@ def on_gateway(job: dict) -> bool:
     return any(label in runs_on for label in ("glaeda-gateway", "mac-gateway", "cmux-ctl-linux-x64", "CI_EVAL_STEP_GATEWAY"))
 
 
+# A packed cmux-ctl-linux-x64 slot submits by OIDC on the controller's public route, which admits only the listed
+# ci-step scripts and delivers no sign-in session (delivery needs a submitter the tailnet verified). A job whose
+# client runs `--sign-in` was refused there ("controller HTTP 400: script is not a ci-step script", chat-move
+# readback run 48891418363, after #78954 moved it), so it runs on mac-gateway, a tailnet peer.
+SIGN_IN = re.compile(r"(?<![\w-])--sign-in\b")
+
+
+def signs_in(job: dict) -> bool:
+    runs = (str(step.get("run", "")) for step in job.get("steps") or [] if isinstance(step, dict))
+    return any(SIGN_IN.search(line) for run in runs for line in run.splitlines() if not line.lstrip().startswith("#"))
+
+
+# A packed cmux-ctl-linux-x64 slot hands the job's steps to a Linux pool machine, which has no ~/.local/bin/cmux-ci (a
+# gateway Mac had one). Since #78954 moved the gateway clients there, a job that falls back to that path with no
+# .github/actions/fleet-client step before it failed in seconds: "cmux-ci is not installed on runner ..."
+# (ios-sim-linux-build.yml build-fleet, run 48973380617, 2026-12-12).
+INSTALLED_CLIENT = re.compile(r"\.local/bin/cmux-ci\b")
+INLINE_FETCH = re.compile(r"fleet_client_fetch\.py\"?\s+fetch\b")
+# Packed-slot jobs that still read the installed client with no fetch before it: each fails "cmux-ci is not
+# installed" when it runs. The list only shrinks (fleet-compile-check left it with cmux#81447).
+PACKED_NO_CLIENT_KNOWN = frozenset({
+    "cmux-next-agent-conn-chaos.yml#chaos-fleet",
+    "cmux-next-fast-tier-batch.yml#swift-fleet",
+    "cmux-next-ios-energy-nightly.yml#bench",
+    "cmux-next-ios-keyboard-motion.yml#bench",
+    "cmux-next-iphone-clips.yml#record",
+    "cmux-next-perf-bench.yml#bench",
+    "cmux-next-perf-budgets.yml#measure",
+    "cmux-next-web-perf.yml#stress-measure",
+    "ios-review-gate.yml#gate-products-fleet",
+    "screen-stream-eval.yml#eval",
+    "stable-next.yml#perf-budgets-fleet",
+})
+
+
+def reads_installed_client(steps: list[dict]) -> bool:
+    return any(INSTALLED_CLIENT.search(str(step.get("run", ""))) for step in steps)
+
+
+def packed_jobs_without_a_client() -> list[str]:
+    found = []
+    for key, job in jobs():
+        runs_on = yaml.safe_dump(job.get("runs-on", ""))
+        if "cmux-ctl-linux-x64" not in runs_on or "container" not in job:
+            continue
+        steps = [s for s in job.get("steps") or [] if isinstance(s, dict)]
+        fetch = next((i for i, s in enumerate(steps) if str(s.get("uses", "")).endswith("/.github/actions/fleet-client")
+                      or INLINE_FETCH.search(str(s.get("run", "")))), len(steps))
+        if reads_installed_client(steps[:fetch]):
+            found.append(key)
+    return sorted(found)
+
+
 # The overflow switches (vars.CI_OVERFLOW_LINUX, vars.CI_GATE_LINUX) put a job on a hosted overflow VM, which is no
 # tailnet peer, so a job that must reach the tailnet-only controller never reads them; the owned cmux-linux slots
 # reach it (cmuxterm-hq build-fleet/owned-ci/README.md, "oc-net"). Swift packages on Linux run 48241880444: its Mac
@@ -239,13 +292,33 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
 
     def test_gateway_clients_use_the_packed_slot_and_container_hook(self) -> None:
         for key, job in jobs():
-            if not on_gateway(job) or key in GATEWAY_CONTROL_JOBS:
-                continue
+            if not on_gateway(job) or key in GATEWAY_CONTROL_JOBS or signs_in(job):
+                continue  # a signed-in client is test_signed_in_clients_stay_on_the_tailnet_gateway's
             runs_on = yaml.safe_dump(job.get("runs-on", ""))
             with self.subTest(job=key):
                 self.assertIn("cmux-ctl-linux-x64", runs_on, "gateway clients use the packed controller slot")
                 self.assertNotIn("mac-gateway", runs_on, "a thin client must not reserve a raw Mac runner")
                 self.assertIn("container", job, "RFD 0030 slots require the container hook")
+
+    def test_signed_in_clients_stay_on_the_tailnet_gateway(self) -> None:
+        signed_in = sorted(key for key, job in jobs() if on_gateway(job) and signs_in(job))
+        self.assertIn("chat-move-nightly-readback.yml#readback-fleet", signed_in)
+        for key, job in jobs():
+            if key not in signed_in:
+                continue
+            runs_on = yaml.safe_dump(job.get("runs-on", ""))
+            with self.subTest(job=key):
+                self.assertNotIn("cmux-ctl-linux-x64", runs_on,
+                                 "a --sign-in step submitted from a packed slot is refused \"script is not a ci-step "
+                                 "script\": run it on mac-gateway")
+                self.assertIn("mac-gateway", runs_on, "a signed-in client submits from the tailnet gateway runner")
+                self.assertNotIn("container", job, "mac-gateway runs the job on the host, not in a container")
+
+    def test_the_sign_in_detector_reads_commands_not_comments(self) -> None:
+        self.assertTrue(signs_in({"steps": [{"run": '"$client" run --class exclusive --sign-in agent \\\n  --script x'}]}))
+        self.assertFalse(signs_in({"steps": [{"run": "# the client's `--sign-in agent` account\nrun --script x"}]}))
+        self.assertFalse(signs_in({"steps": [{"run": "cmux-ci run --no-sign-in --script x"}]}))
+        self.assertFalse(signs_in({"steps": [{"uses": "./.github/actions/fleet-client"}]}))
 
     def test_a_new_gateway_job_is_one_the_hook_takes(self) -> None:
         refused = set(gateway_jobs_the_hook_refuses())
@@ -289,6 +362,15 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
                 self.assertEqual(steps[client]["with"]["controller"], "${{ vars.CMUX_FLEET_CONTROLLER }}")
                 later = yaml.safe_dump(steps[client + 1:])
                 self.assertIn(marker, later, "the fleet step runs after the client is in place")
+
+    def test_packed_slot_jobs_fetch_the_client_before_they_run_it(self) -> None:
+        found = set(packed_jobs_without_a_client())
+        self.assertEqual(sorted(found - PACKED_NO_CLIENT_KNOWN), [],
+                         "a packed cmux-ctl-linux-x64 slot runs the steps on a pool machine with no ~/.local/bin/cmux-ci: "
+                         "run ./.github/actions/fleet-client (sparse-checkout it with /scripts/ci/fleet_client_fetch.py "
+                         "and scripts/ci/deadline_http.py) before the step that runs the client")
+        self.assertEqual(sorted(PACKED_NO_CLIENT_KNOWN - found), [],
+                         "fetches the client now: drop it from PACKED_NO_CLIENT_KNOWN")
 
     def test_no_fleet_client_job_names_only_the_pool(self) -> None:
         bare = []
@@ -363,7 +445,8 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         # #67068 names the script once ($fetch, checked present first, so a sparse checkout fails loudly) and runs it
         # isolated (-I).
         self.assertIn('fetch="$GITHUB_ACTION_PATH/../../../scripts/ci/fleet_client_fetch.py"', run)
-        call = 'python3 -I "$fetch" fetch "$client_dir" "$CONTROLLER" --tries 3 || exit 1'
+        # #81496 passes --public and the run's OIDC token when the runner has a public route to the controller.
+        call = 'python3 -I "$fetch" fetch "$client_dir" "$CONTROLLER" --tries 3 ${with_public[@]+"${with_public[@]}"} || exit 1'
         self.assertIn(call, run)
         # The exports come last, after the fetch succeeded; every failure path exits red before them (at least as
         # strict as the gateway Mac, whose client was always installed: no silent no-verdict green).
