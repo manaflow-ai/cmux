@@ -163,5 +163,16 @@
     "revision": "ci-48947820289-1",
     "at": "2026-12-12T07:51:29Z"
   },
-  "rolled_back": false
+  "rolled_back": false,
+  "production": {
+    "commit": "26e5c7d07050c38ecf27ef2035bbe64cbff69583",
+    "run": "https://github.com/manaflow-ai/cmux/actions/runs/48949124588",
+    "deploy": "success",
+    "product_smoke": "success",
+    "boot_image": "cloud-native-auto-e0645511-48947820289-1",
+    "smoke_done_at": "2026-12-12T08:10:17Z",
+    "green": true,
+    "superseded": false
+  },
+  "rollback": null
 }
