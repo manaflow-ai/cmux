@@ -1841,10 +1841,18 @@ def two_windows_one_waits():
         record("reconnect", "R9", "UNVERIFIED", why="no Space or no window", create=made, windows=first)
         return
     focus = rpc("debug.focus").get("windows") or []
-    waiting = next((w.get("id") for w in focus if w.get("is_key")), first[0])  # the run's own window
-    second = next((w for w in first if w != waiting), None)  # a second window an earlier run opened: reused
+    key = next((w.get("id") for w in focus if w.get("is_key")), first[0])  # the run's own window
+    # Both windows in the main Space instance, which has the Default Space and the CLI's new Space: a window of another
+    # instance (an earlier run's New Window) does not enter it (rs-int-18 run 2: the waiting window never waited).
+    def in_main(window):
+        act("space.switch", {"space": "default"}, target={"kind": "window", "id": window})
+        return wait(lambda: (next((x for x in rpc("debug.windows").get("windows") or [] if x.get("id") == window), {})
+                             .get("space") == "default") or None, "a window of the main instance", 5)
+    main = [w for w in [key] + [w for w in first if w != key] if in_main(w)][:2]
+    waiting = main[0] if main else key
+    second = main[1] if len(main) > 1 else None  # a second window an earlier run opened: reused
     if not second:
-        act("newWindow")
+        act("space.newWindow", {"space": "default"})  # a window of the main instance (a plain New Window starts its own)
         second = wait(lambda: next(iter(set(window_ids()) - set(first)), None), "the second window", 20)
     if not second:
         record("reconnect", "R9", "UNVERIFIED", why="newWindow opened no window", windows=window_ids())
@@ -2202,6 +2210,20 @@ def relaunch_connected():
 
 @owns("R16")
 def removed_host():
+    """R16 (``removed_host_steps``), and its windows closed on every way out: an early UNVERIFIED left W3, a window of
+    another Space instance, open for the next run, whose R9 then took it as its waiting window (rs-int-18 run 2)."""
+    made = S["r16_made"] = []
+    try:
+        removed_host_steps()
+    finally:
+        for window in made:
+            if window and window in window_ids() and bring_to_front(window):
+                act("closeWindow")
+        if S.get("main_window") in window_ids():
+            bring_to_front(S["main_window"])
+
+
+def removed_host_steps():
     """R16, the reviewer's case: a window in the Space of a host the person removed never waits with no end and never
     shows a workspace of This Mac there (D3). A real Forget (`remote.forget`, written at once for automation): it removes
     the host's record with its pins and follows (the Spaces keep their default session), and the GUI Mac's acpmux peers
@@ -2281,6 +2303,7 @@ def removed_host():
     before = set(window_ids())
     made = act("space.newWindow", {"space": b})
     w2 = wait(lambda: next((w for w in set(window_ids()) - before if in_space(w, b)), None), "the R16 window in B", 30)
+    S["r16_made"].append(w2)
     evidence.update(w2=w2, new_window=str(made)[:200])
     if not w2 or not in_space(w1, a):
         return record("reconnect", "R16", "UNVERIFIED", why="New Window in Space B made no window in B, or W1 left A", windows=window_ids(),
@@ -2302,6 +2325,7 @@ def removed_host():
     before3 = set(window_ids())
     act("newWindow")
     w3 = wait(lambda: next(iter(set(window_ids()) - before3), None), "the R16 window of a new instance", 30)
+    S["r16_made"].append(w3)
     s3 = row_of(w3).get("space") if w3 else None
     s3_workspaces = list((w3 and wait(lambda: row_of(w3).get("workspaces"), "W3's first workspace", 20)) or [])
     evidence.update(w3=w3, space_s3=s3, w3_front=bool(w3) and bring_to_front(w3))
